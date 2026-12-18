@@ -826,7 +826,8 @@ fn apply_saved_view_names(
     }
 }
 
-pub fn read_layout(root: &Path, id: &str) -> Result<LayoutDocument, String> {
+/// Reads one layout file's exact bytes, with the same safety and size checks as the reader.
+pub(crate) fn read_layout_bytes(root: &Path, id: &str) -> Result<Vec<u8>, String> {
     if !safe_layout_id(id) {
         return Err("layout ID must be a simple file name".into());
     }
@@ -858,6 +859,11 @@ pub fn read_layout(root: &Path, id: &str) -> Result<LayoutDocument, String> {
             "layout file exceeds the {MAX_LAYOUT_BYTES}-byte size limit"
         ));
     }
+    Ok(bytes)
+}
+
+pub fn read_layout(root: &Path, id: &str) -> Result<LayoutDocument, String> {
+    let bytes = read_layout_bytes(root, id)?;
     let predicates = crate::predicates::PredicateRegistry::load(root).unwrap_or_default();
     let mut layout = parse_layout_with_predicates(&bytes, id, &predicates)?;
     let view_names = crate::views::SavedViewRegistry::load(root)
@@ -1020,6 +1026,181 @@ pub fn copy_layout(
     }
     parse_layout(&copied, new_id)?;
     Ok(copied)
+}
+
+/// One layout-maker change to the file as it is on disk. `base_json` is the text the maker last
+/// read (its hash is `expected_hash`); it lets the core tell whether the part being edited changed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct LayoutMakerEditRequest {
+    pub id: String,
+    pub edit: LayoutEdit,
+    pub expected_hash: String,
+    pub base_json: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+pub struct LayoutMakerEditResult {
+    pub document: LayoutDocument,
+    /// The file text after the change, for the maker's undo history.
+    pub text: String,
+    /// The file text the change was applied to.
+    pub previous_text: String,
+    /// False when the change altered nothing; the file was not written.
+    pub changed: bool,
+    /// True when the file changed on disk after the maker read it and the single change was
+    /// applied again to the newer text.
+    pub reapplied: bool,
+}
+
+/// Restores exact file text (undo and redo) when the file still has the revision the maker wrote.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct LayoutRestoreTextRequest {
+    pub id: String,
+    pub text: String,
+    pub expected_hash: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct LayoutCopyRequest {
+    pub source_id: String,
+    pub new_id: String,
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct LayoutDeleteRequest {
+    pub id: String,
+    pub expected_hash: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct LayoutDeleteResult {
+    /// The file name the layout now has inside `.notes-app/layouts/.deleted/`.
+    pub deleted_as: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct LayoutUndeleteRequest {
+    pub id: String,
+    pub deleted_as: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LayoutMakerError {
+    /// The file no longer reads as a layout. Nothing is written.
+    Unreadable(String),
+    /// The part being edited changed on disk. Nothing is written.
+    Conflict(String),
+    /// The reader or the edit refused the result.
+    Rejected(String),
+}
+
+impl LayoutMakerError {
+    pub fn message(&self) -> &str {
+        match self {
+            Self::Unreadable(message) | Self::Conflict(message) | Self::Rejected(message) => {
+                message
+            }
+        }
+    }
+}
+
+/// The containers an edit reads and rewrites. A change is applied again to a newer file only when
+/// every one of them is still what the maker last read. Edits that move nodes across levels also
+/// cover the container above.
+fn layout_edit_regions(edit: &LayoutEdit) -> Vec<LayoutPath> {
+    fn container(path: &[LayoutPathSegment]) -> LayoutPath {
+        match path {
+            [
+                rest @ ..,
+                LayoutPathSegment::Key(array),
+                LayoutPathSegment::Index(_),
+            ] if array == "children" || array == "tabs" => rest.to_vec(),
+            [rest @ .., LayoutPathSegment::Key(array)]
+                if array == "children" || array == "tabs" =>
+            {
+                rest.to_vec()
+            }
+            _ => path.to_vec(),
+        }
+    }
+    let wide = |path: &[LayoutPathSegment]| container(&container(path));
+    match edit {
+        LayoutEdit::AddPanel { group, .. } => vec![container(group)],
+        LayoutEdit::AddNode { node, .. }
+        | LayoutEdit::DuplicateNode { node }
+        | LayoutEdit::MoveSibling { node, .. }
+        | LayoutEdit::DeleteNode { node }
+        | LayoutEdit::SplitPane { node, .. } => vec![wide(node)],
+        LayoutEdit::IndentNode { node } | LayoutEdit::OutdentNode { node } => vec![wide(node)],
+        LayoutEdit::MoveNode {
+            node, destination, ..
+        } => vec![wide(node), wide(destination)],
+        LayoutEdit::MergePanes { source, target } => vec![wide(source), wide(target)],
+        LayoutEdit::RemovePanel { panel }
+        | LayoutEdit::RenamePanel { panel, .. }
+        | LayoutEdit::SetFollowFocus { panel, .. } => vec![container(panel)],
+        LayoutEdit::ResizeSplit { node, .. } => vec![container(node)],
+        LayoutEdit::SetLayoutName { .. } => Vec::new(),
+    }
+}
+
+/// Applies one maker edit to `current`, the file as it is now. When `current` differs from `base`
+/// (the text the maker last read) the edit is applied again only if the containers it touches are
+/// unchanged; a layout that no longer reads, or a touched part that changed, writes nothing.
+/// The result is `current` itself when the edit alters nothing.
+pub fn apply_layout_maker_edit(
+    base: &[u8],
+    current: &[u8],
+    id: &str,
+    edit: LayoutEdit,
+) -> Result<(Vec<u8>, bool), LayoutMakerError> {
+    let reapplied = base != current;
+    if reapplied {
+        if let Err(message) = parse_layout(current, id) {
+            return Err(LayoutMakerError::Unreadable(format!(
+                "The layout file changed and no longer reads as a layout, so nothing was written: {message}"
+            )));
+        }
+        let conflict = || {
+            LayoutMakerError::Conflict(
+                "The layout file changed on disk in the part you were editing, so nothing was written. Reload the layout and try again."
+                    .into(),
+            )
+        };
+        let base_value =
+            serde_json::from_slice::<OrderedLayoutValue>(base).map_err(|_| conflict())?;
+        let current_value =
+            serde_json::from_slice::<OrderedLayoutValue>(current).map_err(|_| conflict())?;
+        for region in layout_edit_regions(&edit) {
+            let before = layout_value_at_path(&base_value, &region);
+            let now = layout_value_at_path(&current_value, &region);
+            if before.is_none() || before != now {
+                return Err(conflict());
+            }
+        }
+    }
+    let edited = apply_layout_edit(current, id, edit).map_err(LayoutMakerError::Rejected)?;
+    Ok((edited, reapplied))
+}
+
+/// Checks text the maker is about to restore with the layout reader.
+pub fn validate_layout_text(bytes: &[u8], id: &str) -> Result<(), String> {
+    if bytes.len() as u64 > MAX_LAYOUT_BYTES {
+        return Err(format!(
+            "layout file exceeds the {MAX_LAYOUT_BYTES}-byte size limit"
+        ));
+    }
+    let document = parse_layout(bytes, id)?;
+    if document.read_only {
+        return Err("a layout with a newer format cannot be rewritten".into());
+    }
+    Ok(())
 }
 
 struct LayoutArrayContext {

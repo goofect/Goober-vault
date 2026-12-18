@@ -8105,3 +8105,368 @@ fn obsidian_canvas_imports_as_a_new_view_and_exports_without_replacing_a_file() 
         Err(Error::InvalidQuery(_))
     ));
 }
+
+mod layout_maker {
+    use super::*;
+    use crate::layouts::{
+        LayoutCopyRequest, LayoutDeleteRequest, LayoutEdit, LayoutMakerEditRequest,
+        LayoutPathSegment, LayoutRestoreTextRequest, LayoutUndeleteRequest,
+    };
+
+    // Hand-written with four-space indentation, no final newline and unknown members.
+    const HAND_WRITTEN: &str = r#"{
+    "format": 2,
+    "id": "main",
+    "future_layout_member": { "keep": true },
+    "root": {
+        "type": "row",
+        "weights": [2, 1],
+        "future_node_member": "keep",
+        "children": [
+            { "tabs": [{ "name": "first", "kind": "list", "source": { "folder": "/" }, "future_panel_member": 1 }] },
+            { "tabs": [{ "id": "second", "kind": "list", "source": { "folder": "/" } }] }
+        ]
+    }
+}"#;
+
+    fn key(name: &str) -> LayoutPathSegment {
+        LayoutPathSegment::Key(name.into())
+    }
+
+    fn index(value: usize) -> LayoutPathSegment {
+        LayoutPathSegment::Index(value)
+    }
+
+    fn group(position: usize) -> Vec<LayoutPathSegment> {
+        vec![key("root"), key("children"), index(position)]
+    }
+
+    struct Setup {
+        dir: tempfile::TempDir,
+        session: VaultSession,
+        _index_dir: Box<dyn std::any::Any>,
+    }
+
+    impl std::ops::Deref for Setup {
+        type Target = VaultSession;
+        fn deref(&self) -> &VaultSession {
+            &self.session
+        }
+    }
+
+    fn setup(text: &str) -> Setup {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("Alpha.md"), "item\n").unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let layouts = dir.path().join(".notes-app/layouts");
+        fs::create_dir_all(&layouts).unwrap();
+        fs::write(layouts.join("main.json"), text).unwrap();
+        Setup {
+            dir,
+            session,
+            _index_dir: Box::new(_index_dir),
+        }
+    }
+
+    fn read(setup: &Setup) -> String {
+        fs::read_to_string(setup.dir.path().join(".notes-app/layouts/main.json")).unwrap()
+    }
+
+    fn request(text: &str, edit: LayoutEdit) -> LayoutMakerEditRequest {
+        LayoutMakerEditRequest {
+            id: "main".into(),
+            edit,
+            expected_hash: blake3::hash(text.as_bytes()).to_hex().to_string(),
+            base_json: text.into(),
+        }
+    }
+
+    #[test]
+    fn a_no_op_edit_leaves_the_file_byte_identical() {
+        let setup = setup(HAND_WRITTEN);
+        let result = setup
+            .apply_layout_maker_edit(request(
+                HAND_WRITTEN,
+                LayoutEdit::SetLayoutName { name: None },
+            ))
+            .unwrap();
+        assert!(!result.changed);
+        assert_eq!(read(&setup), HAND_WRITTEN);
+    }
+
+    #[test]
+    fn moving_a_panel_writes_its_explicit_id_first_and_keeps_unknown_members() {
+        let setup = setup(HAND_WRITTEN);
+        let result = setup
+            .apply_layout_maker_edit(request(
+                HAND_WRITTEN,
+                LayoutEdit::MoveSibling {
+                    node: group(0),
+                    offset: 1,
+                },
+            ))
+            .unwrap();
+        assert!(result.changed);
+        assert_eq!(result.previous_text, HAND_WRITTEN);
+        let written = read(&setup);
+        assert_eq!(written, result.text);
+        assert!(written.ends_with("}\n"));
+        assert!(written.contains("\n  \"format\": 2"));
+        assert_eq!(
+            result.document.raw["root"]["children"][1]["tabs"][0]["id"],
+            "main:/root/children/0/tabs/0:list"
+        );
+        assert_eq!(result.document.raw["future_layout_member"]["keep"], true);
+        assert_eq!(result.document.raw["root"]["future_node_member"], "keep");
+        assert_eq!(
+            result.document.raw["root"]["children"][1]["tabs"][0]["future_panel_member"],
+            1
+        );
+        assert_eq!(
+            result.document.raw["root"]["weights"],
+            serde_json::json!([1, 2])
+        );
+        assert!(result.document.diagnostics.is_empty());
+        let positions = [
+            "\"format\"",
+            "\"id\"",
+            "\"future_layout_member\"",
+            "\"root\"",
+        ]
+        .map(|name| written.find(name).unwrap());
+        assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
+    }
+
+    #[test]
+    fn a_rejected_edit_writes_nothing() {
+        let setup = setup(HAND_WRITTEN);
+        // A list panel needs a source, so the reader would report a diagnostic.
+        let outcome = setup.apply_layout_maker_edit(request(
+            HAND_WRITTEN,
+            LayoutEdit::AddPanel {
+                group: group(0),
+                index: 1,
+                panel: serde_json::json!({ "kind": "list" }),
+            },
+        ));
+        assert!(matches!(outcome, Err(Error::InvalidQuery(_))));
+        assert_eq!(read(&setup), HAND_WRITTEN);
+    }
+
+    #[test]
+    fn an_unparseable_file_writes_nothing_and_says_why() {
+        let broken = "{ \"format\": 2, \"id\": ";
+        let setup = setup(broken);
+        let outcome = setup.apply_layout_maker_edit(request(
+            broken,
+            LayoutEdit::SetLayoutName {
+                name: Some("Alpha".into()),
+            },
+        ));
+        assert!(matches!(outcome, Err(Error::InvalidQuery(_))));
+        assert_eq!(read(&setup), broken);
+    }
+
+    #[test]
+    fn a_hand_edit_elsewhere_is_kept_when_the_single_change_is_applied_again() {
+        let setup = setup(HAND_WRITTEN);
+        let edited_by_hand = HAND_WRITTEN.replace(
+            "\"id\": \"second\"",
+            "\"id\": \"second\", \"name\": \"Beta\"",
+        );
+        fs::write(
+            setup.dir.path().join(".notes-app/layouts/main.json"),
+            &edited_by_hand,
+        )
+        .unwrap();
+        let result = setup
+            .apply_layout_maker_edit(request(
+                HAND_WRITTEN,
+                LayoutEdit::RenamePanel {
+                    panel: vec![
+                        key("root"),
+                        key("children"),
+                        index(0),
+                        key("tabs"),
+                        index(0),
+                    ],
+                    name: Some("Alpha".into()),
+                },
+            ))
+            .unwrap();
+        assert!(result.reapplied);
+        assert_eq!(
+            result.document.raw["root"]["children"][0]["tabs"][0]["name"],
+            "Alpha"
+        );
+        assert_eq!(
+            result.document.raw["root"]["children"][1]["tabs"][0]["name"],
+            "Beta"
+        );
+    }
+
+    #[test]
+    fn a_hand_edit_in_the_edited_part_is_a_conflict_and_the_file_is_untouched() {
+        let setup = setup(HAND_WRITTEN);
+        let edited_by_hand = HAND_WRITTEN.replace("\"first\"", "\"hand\"");
+        fs::write(
+            setup.dir.path().join(".notes-app/layouts/main.json"),
+            &edited_by_hand,
+        )
+        .unwrap();
+        let outcome = setup.apply_layout_maker_edit(request(
+            HAND_WRITTEN,
+            LayoutEdit::RenamePanel {
+                panel: vec![
+                    key("root"),
+                    key("children"),
+                    index(0),
+                    key("tabs"),
+                    index(0),
+                ],
+                name: Some("Alpha".into()),
+            },
+        ));
+        assert!(matches!(outcome, Err(Error::StalePlan(_))));
+        assert_eq!(read(&setup), edited_by_hand);
+    }
+
+    #[test]
+    fn a_file_that_stopped_parsing_after_the_read_is_not_written() {
+        let setup = setup(HAND_WRITTEN);
+        let broken = "not json";
+        fs::write(
+            setup.dir.path().join(".notes-app/layouts/main.json"),
+            broken,
+        )
+        .unwrap();
+        let outcome = setup.apply_layout_maker_edit(request(
+            HAND_WRITTEN,
+            LayoutEdit::SetLayoutName {
+                name: Some("Alpha".into()),
+            },
+        ));
+        assert!(matches!(outcome, Err(Error::InvalidQuery(_))));
+        assert_eq!(read(&setup), broken);
+    }
+
+    #[test]
+    fn undo_and_redo_restore_the_exact_text_and_refuse_a_changed_file() {
+        let setup = setup(HAND_WRITTEN);
+        let changed = setup
+            .apply_layout_maker_edit(request(
+                HAND_WRITTEN,
+                LayoutEdit::SetLayoutName {
+                    name: Some("Alpha".into()),
+                },
+            ))
+            .unwrap();
+        let undone = setup
+            .restore_layout_text(LayoutRestoreTextRequest {
+                id: "main".into(),
+                text: changed.previous_text.clone(),
+                expected_hash: changed.document.hash.clone(),
+            })
+            .unwrap();
+        assert_eq!(read(&setup), HAND_WRITTEN);
+        let redone = setup
+            .restore_layout_text(LayoutRestoreTextRequest {
+                id: "main".into(),
+                text: changed.text.clone(),
+                expected_hash: undone.hash.clone(),
+            })
+            .unwrap();
+        assert_eq!(read(&setup), changed.text);
+        // The file moved on, so undoing the old revision conflicts.
+        let stale = setup.restore_layout_text(LayoutRestoreTextRequest {
+            id: "main".into(),
+            text: HAND_WRITTEN.into(),
+            expected_hash: undone.hash,
+        });
+        assert!(matches!(stale, Err(Error::StalePlan(_))));
+        // Text the reader rejects is never restored.
+        let invalid = setup.restore_layout_text(LayoutRestoreTextRequest {
+            id: "main".into(),
+            text: "{".into(),
+            expected_hash: redone.hash,
+        });
+        assert!(matches!(invalid, Err(Error::InvalidQuery(_))));
+        assert_eq!(read(&setup), changed.text);
+    }
+
+    #[test]
+    fn copy_delete_and_undelete_never_remove_a_layout_file() {
+        let setup = setup(HAND_WRITTEN);
+        let copy = setup
+            .copy_layout_file(LayoutCopyRequest {
+                source_id: "main".into(),
+                new_id: "second".into(),
+                name: Some("Second".into()),
+            })
+            .unwrap();
+        assert_eq!(copy.spec.id, "second");
+        assert_eq!(copy.raw["future_layout_member"]["keep"], true);
+        assert!(matches!(
+            setup.copy_layout_file(LayoutCopyRequest {
+                source_id: "main".into(),
+                new_id: "second".into(),
+                name: None,
+            }),
+            Err(Error::StalePlan(_))
+        ));
+
+        let stale = setup.delete_layout_file(LayoutDeleteRequest {
+            id: "second".into(),
+            expected_hash: "0".into(),
+        });
+        assert!(matches!(stale, Err(Error::StalePlan(_))));
+        let deleted = setup
+            .delete_layout_file(LayoutDeleteRequest {
+                id: "second".into(),
+                expected_hash: copy.hash.clone(),
+            })
+            .unwrap();
+        let layouts = setup.dir.path().join(".notes-app/layouts");
+        assert!(!layouts.join("second.json").exists());
+        assert!(layouts.join(".deleted").join(&deleted.deleted_as).is_file());
+        assert!(setup.layouts().get("second").is_none());
+
+        // A second deletion of the same ID does not overwrite the first.
+        let again = setup
+            .copy_layout_file(LayoutCopyRequest {
+                source_id: "main".into(),
+                new_id: "second".into(),
+                name: None,
+            })
+            .unwrap();
+        let second = setup
+            .delete_layout_file(LayoutDeleteRequest {
+                id: "second".into(),
+                expected_hash: again.hash,
+            })
+            .unwrap();
+        assert_ne!(second.deleted_as, deleted.deleted_as);
+
+        let restored = setup
+            .undelete_layout_file(LayoutUndeleteRequest {
+                id: "second".into(),
+                deleted_as: deleted.deleted_as.clone(),
+            })
+            .unwrap();
+        assert_eq!(restored.hash, copy.hash);
+        assert!(matches!(
+            setup.undelete_layout_file(LayoutUndeleteRequest {
+                id: "second".into(),
+                deleted_as: second.deleted_as,
+            }),
+            Err(Error::StalePlan(_))
+        ));
+        assert!(matches!(
+            setup.undelete_layout_file(LayoutUndeleteRequest {
+                id: "other".into(),
+                deleted_as: "../main.json".into(),
+            }),
+            Err(Error::InvalidQuery(_))
+        ));
+    }
+}

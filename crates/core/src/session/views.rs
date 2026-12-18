@@ -104,40 +104,7 @@ impl VaultSession {
                 write_new_layout(&path, &directory, &request.id, &bytes)?;
             }
             Some(expected_hash) => {
-                let current = match crate::layouts::read_layout(&self.shared.root, &request.id) {
-                    Ok(current) => current,
-                    Err(message) if message == "layout file is missing" => {
-                        return Err(Error::StalePlan(format!(
-                            "layout '{}' was removed since it was read",
-                            request.id
-                        )));
-                    }
-                    Err(message) => return Err(Error::UnsafePatch(message)),
-                };
-                if current.hash != expected_hash {
-                    return Err(Error::StalePlan(format!(
-                        "layout '{}' changed since it was read",
-                        request.id
-                    )));
-                }
-                if current.read_only {
-                    return Err(Error::UnsafePatch(format!(
-                        "layout '{}' has a newer format and cannot be rewritten",
-                        request.id
-                    )));
-                }
-                if crate::note::write_atomic(&path, &bytes, expected_hash)
-                    .map_err(|source| Error::Io {
-                        path: path.clone(),
-                        source,
-                    })?
-                    .is_some()
-                {
-                    return Err(Error::StalePlan(format!(
-                        "layout '{}' changed while it was being saved",
-                        request.id
-                    )));
-                }
+                self.replace_layout_bytes(&request.id, &path, expected_hash, &bytes)?;
             }
         }
 
@@ -145,6 +112,273 @@ impl VaultSession {
             .map_err(Error::InvalidQuery)?;
         debug_assert_eq!(saved.hash, document.hash);
         Ok(saved)
+    }
+
+    /// Replaces an existing layout file when it still has `expected_hash`. The caller holds the
+    /// save lock and has validated `bytes` with the layout reader.
+    fn replace_layout_bytes(
+        &self,
+        id: &str,
+        path: &Path,
+        expected_hash: &str,
+        bytes: &[u8],
+    ) -> Result<()> {
+        let current = match crate::layouts::read_layout(&self.shared.root, id) {
+            Ok(current) => current,
+            Err(message) if message == "layout file is missing" => {
+                return Err(Error::StalePlan(format!(
+                    "layout '{id}' was removed since it was read"
+                )));
+            }
+            Err(message) => return Err(Error::UnsafePatch(message)),
+        };
+        if current.hash != expected_hash {
+            return Err(Error::StalePlan(format!(
+                "layout '{id}' changed since it was read"
+            )));
+        }
+        if current.read_only {
+            return Err(Error::UnsafePatch(format!(
+                "layout '{id}' has a newer format and cannot be rewritten"
+            )));
+        }
+        if crate::note::write_atomic(path, bytes, expected_hash)
+            .map_err(|source| Error::Io {
+                path: path.to_path_buf(),
+                source,
+            })?
+            .is_some()
+        {
+            return Err(Error::StalePlan(format!(
+                "layout '{id}' changed while it was being saved"
+            )));
+        }
+        Ok(())
+    }
+
+    fn existing_layout_path(&self, id: &str) -> Result<PathBuf> {
+        let directory = crate::layouts::layout_directory(&self.shared.root)
+            .map_err(|diagnostic| Error::UnsafePatch(diagnostic.message))?
+            .ok_or_else(|| {
+                Error::StalePlan(format!("layout '{id}' was removed since it was read"))
+            })?;
+        Ok(directory.join(format!("{id}.json")))
+    }
+
+    /// The layout maker's write: applies one core edit to the file as it is now, keeps unknown
+    /// members and key order, and writes nothing when the edit changes nothing. If the file
+    /// changed after the maker read it, the single change is applied again only when the part it
+    /// edits is unchanged (docs/free-form-css.md section 8).
+    pub fn apply_layout_maker_edit(
+        &self,
+        request: crate::layouts::LayoutMakerEditRequest,
+    ) -> Result<crate::layouts::LayoutMakerEditResult> {
+        self.writable()?;
+        let _save = self.shared.save_lock.lock().unwrap();
+        let current = crate::layouts::read_layout_bytes(&self.shared.root, &request.id).map_err(
+            |message| {
+                if message == "layout file is missing" {
+                    Error::StalePlan(format!(
+                        "layout '{}' was removed since it was read",
+                        request.id
+                    ))
+                } else {
+                    Error::UnsafePatch(message)
+                }
+            },
+        )?;
+        let current_hash = blake3::hash(&current).to_hex().to_string();
+        let base = if current_hash == request.expected_hash {
+            current.clone()
+        } else if blake3::hash(request.base_json.as_bytes()).to_hex().as_str()
+            == request.expected_hash
+        {
+            request.base_json.clone().into_bytes()
+        } else {
+            return Err(Error::StalePlan(format!(
+                "layout '{}' changed since it was read",
+                request.id
+            )));
+        };
+        let previous_text = String::from_utf8(current.clone())
+            .map_err(|_| Error::InvalidQuery("layout file is not valid UTF-8".into()))?;
+        let (edited, reapplied) =
+            crate::layouts::apply_layout_maker_edit(&base, &current, &request.id, request.edit)
+                .map_err(|error| match error {
+                    crate::layouts::LayoutMakerError::Conflict(message) => {
+                        Error::StalePlan(message)
+                    }
+                    crate::layouts::LayoutMakerError::Unreadable(message)
+                    | crate::layouts::LayoutMakerError::Rejected(message) => {
+                        Error::InvalidQuery(message)
+                    }
+                })?;
+        let changed = edited != current;
+        if changed {
+            let path = self.existing_layout_path(&request.id)?;
+            self.replace_layout_bytes(&request.id, &path, &current_hash, &edited)?;
+        }
+        let document = crate::layouts::read_layout(&self.shared.root, &request.id)
+            .map_err(Error::InvalidQuery)?;
+        let text = String::from_utf8(edited)
+            .map_err(|_| Error::InvalidQuery("layout file is not valid UTF-8".into()))?;
+        Ok(crate::layouts::LayoutMakerEditResult {
+            document,
+            text,
+            previous_text,
+            changed,
+            reapplied: reapplied && changed,
+        })
+    }
+
+    /// Writes exact earlier or later text of a layout back (undo and redo), only while the file
+    /// still has the revision the maker last wrote, and only when the reader accepts it.
+    pub fn restore_layout_text(
+        &self,
+        request: crate::layouts::LayoutRestoreTextRequest,
+    ) -> Result<crate::layouts::LayoutDocument> {
+        self.writable()?;
+        let _save = self.shared.save_lock.lock().unwrap();
+        crate::layouts::validate_layout_text(request.text.as_bytes(), &request.id)
+            .map_err(Error::InvalidQuery)?;
+        let path = self.existing_layout_path(&request.id)?;
+        self.replace_layout_bytes(
+            &request.id,
+            &path,
+            &request.expected_hash,
+            request.text.as_bytes(),
+        )?;
+        crate::layouts::read_layout(&self.shared.root, &request.id).map_err(Error::InvalidQuery)
+    }
+
+    /// New and duplicate layout: a copy of an existing layout under a new ID, created only if the
+    /// ID is free.
+    pub fn copy_layout_file(
+        &self,
+        request: crate::layouts::LayoutCopyRequest,
+    ) -> Result<crate::layouts::LayoutDocument> {
+        self.writable()?;
+        let _save = self.shared.save_lock.lock().unwrap();
+        let source = crate::layouts::read_layout_bytes(&self.shared.root, &request.source_id)
+            .map_err(Error::InvalidQuery)?;
+        let bytes = crate::layouts::copy_layout(
+            &source,
+            &request.source_id,
+            &request.new_id,
+            request.name.as_deref(),
+        )
+        .map_err(Error::InvalidQuery)?;
+        let directory = crate::layouts::ensure_layout_directory(&self.shared.root)?;
+        let path = directory.join(format!("{}.json", request.new_id));
+        match fs::symlink_metadata(&path) {
+            Ok(_) => {
+                return Err(Error::StalePlan(format!(
+                    "layout '{}' already exists",
+                    request.new_id
+                )));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(source) => return Err(Error::Io { path, source }),
+        }
+        write_new_layout(&path, &directory, &request.new_id, &bytes)?;
+        crate::layouts::read_layout(&self.shared.root, &request.new_id).map_err(Error::InvalidQuery)
+    }
+
+    /// Deleting a layout moves its file to `.notes-app/layouts/.deleted/`; nothing is removed.
+    pub fn delete_layout_file(
+        &self,
+        request: crate::layouts::LayoutDeleteRequest,
+    ) -> Result<crate::layouts::LayoutDeleteResult> {
+        self.writable()?;
+        let _save = self.shared.save_lock.lock().unwrap();
+        let bytes = crate::layouts::read_layout_bytes(&self.shared.root, &request.id)
+            .map_err(Error::InvalidQuery)?;
+        if blake3::hash(&bytes).to_hex().as_str() != request.expected_hash {
+            return Err(Error::StalePlan(format!(
+                "layout '{}' changed since it was read",
+                request.id
+            )));
+        }
+        let path = self.existing_layout_path(&request.id)?;
+        let deleted = path
+            .parent()
+            .ok_or_else(|| Error::UnsafePatch("layout file has no folder".into()))?
+            .join(".deleted");
+        match fs::symlink_metadata(&deleted) {
+            Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
+                return Err(Error::UnsafePatch(
+                    "the deleted-layouts folder must be a real directory".into(),
+                ));
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                fs::create_dir(&deleted).map_err(|source| Error::Io {
+                    path: deleted.clone(),
+                    source,
+                })?;
+            }
+            Err(source) => {
+                return Err(Error::Io {
+                    path: deleted,
+                    source,
+                });
+            }
+        }
+        let mut name = format!("{}.json", request.id);
+        let mut counter = 1;
+        while fs::symlink_metadata(deleted.join(&name)).is_ok() {
+            counter += 1;
+            name = format!("{}.{counter}.json", request.id);
+        }
+        let target = deleted.join(&name);
+        fs::rename(&path, &target).map_err(|source| Error::Io {
+            path: target.clone(),
+            source,
+        })?;
+        Ok(crate::layouts::LayoutDeleteResult { deleted_as: name })
+    }
+
+    /// Moves a deleted layout back, only if no layout has taken its ID since.
+    pub fn undelete_layout_file(
+        &self,
+        request: crate::layouts::LayoutUndeleteRequest,
+    ) -> Result<crate::layouts::LayoutDocument> {
+        self.writable()?;
+        let _save = self.shared.save_lock.lock().unwrap();
+        let simple = |name: &str| {
+            !name.is_empty()
+                && !name.starts_with('.')
+                && name.ends_with(".json")
+                && !name.contains(['/', '\\'])
+        };
+        if !crate::layouts::safe_layout_id(&request.id) || !simple(&request.deleted_as) {
+            return Err(Error::InvalidQuery(
+                "the deleted layout name must be a simple file name".into(),
+            ));
+        }
+        let directory = crate::layouts::ensure_layout_directory(&self.shared.root)?;
+        let source = directory.join(".deleted").join(&request.deleted_as);
+        let target = directory.join(format!("{}.json", request.id));
+        match fs::symlink_metadata(&source) {
+            Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {}
+            _ => {
+                return Err(Error::StalePlan(format!(
+                    "the deleted copy of layout '{}' is no longer there",
+                    request.id
+                )));
+            }
+        }
+        if fs::symlink_metadata(&target).is_ok() {
+            return Err(Error::StalePlan(format!(
+                "layout '{}' already exists",
+                request.id
+            )));
+        }
+        fs::rename(&source, &target).map_err(|source| Error::Io {
+            path: target.clone(),
+            source,
+        })?;
+        crate::layouts::read_layout(&self.shared.root, &request.id).map_err(Error::InvalidQuery)
     }
 
     /// Parses a layout editor's JSON text without losing duplicate-key errors, then saves
