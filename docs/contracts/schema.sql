@@ -1,5 +1,7 @@
--- Reference index.sqlite schema, extracted verbatim from docs/implementation-roadmap.md section 9
--- (revision 3-standalone). The roadmap is authoritative; keep this file identical to it.
+-- Reference index.sqlite schema: docs/implementation-roadmap.md section 9 (revision 3-standalone),
+-- with one tightening that the roadmap text does not yet carry: the CHECK constraints on
+-- assertion_qualifiers (edge_id by origin, catalog spans, unset and number exclusivity).
+-- Section 9 should be updated to match; until then this file is the stricter contract.
 PRAGMA foreign_keys = ON;
 
 -- 1. Files, Blocks, and Unified Scopes
@@ -520,7 +522,15 @@ CREATE TABLE assertion_qualifiers (
   target_entity_id TEXT REFERENCES entities(entity_id) ON DELETE SET NULL,
   origin           TEXT NOT NULL CHECK (origin IN ('span','child_block','catalog','pack')),
   byte_start       INTEGER,
-  byte_end         INTEGER
+  byte_end         INTEGER,
+  -- Markdown-sourced qualifiers belong to one parsed edge and go with it when the edge is
+  -- re-parsed. Catalog and pack qualifiers join on assertion_key alone, so they never hold an
+  -- edge_id that a rebuild would cascade away.
+  CHECK ((origin IN ('span','child_block') AND edge_id IS NOT NULL)
+      OR (origin IN ('catalog','pack') AND edge_id IS NULL)),
+  CHECK (origin NOT IN ('catalog','pack') OR (byte_start IS NULL AND byte_end IS NULL)),
+  CHECK (value_type <> 'unset' OR (value_text IS NULL AND value_num IS NULL AND value_int IS NULL)),
+  CHECK (value_type <> 'number' OR NOT (value_num IS NOT NULL AND value_int IS NOT NULL))
 );
 
 CREATE INDEX idx_qual_assertion ON assertion_qualifiers(assertion_key, key);
