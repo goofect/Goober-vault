@@ -30,7 +30,7 @@ pub enum Error {
     DuplicateVaultId { vault_id: String, other: PathBuf },
     #[error("this vault is open read-only: no local folder can hold its index and drafts")]
     ReadOnly,
-    #[error("SQLite {0} is too old; this app requires SQLite 3.51.3 or 3.53.0 and later")]
+    #[error("SQLite {0} is too old; this app requires SQLite 3.54.1 or later")]
     UnsupportedSqliteVersion(String),
     #[error("index error: {0}")]
     Index(#[from] rusqlite::Error),
