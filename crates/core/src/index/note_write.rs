@@ -322,8 +322,32 @@ pub(super) fn write_note(
             "INSERT INTO schema_bindings(file_id,children_predicate) VALUES(?1,?2)",
             params![id, resolved.children_predicate],
         )?;
-        let mut stmt=tx.prepare_cached("INSERT INTO properties(file_id,block_id,key,origin,value_type,value_text,value_num,value_int,value_json,byte_start,byte_end,conflict) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)")?;
+        let mut stmt=tx.prepare_cached("INSERT INTO properties(file_id,block_id,key,origin,value_type,value_text,value_num,value_int,value_json,byte_start,byte_end,conflict,conflict_kind) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)")?;
+        // Which stores hold each key in a scope, to say why a property is conflicted.
+        let mut stores = HashMap::<(Option<String>, String), (bool, bool)>::new();
         for p in &metadata.properties {
+            let seen = stores
+                .entry((p.block_id.clone(), p.key.to_lowercase()))
+                .or_default();
+            if p.origin == PropertyOrigin::Catalog {
+                seen.1 = true;
+            } else {
+                seen.0 = true;
+            }
+        }
+        for p in &metadata.properties {
+            let conflict_kind = p.conflicted.then(|| {
+                if stores
+                    .get(&(p.block_id.clone(), p.key.to_lowercase()))
+                    .is_some_and(|(markdown, catalog)| *markdown && *catalog)
+                {
+                    "storage"
+                } else if p.origin == PropertyOrigin::Catalog {
+                    "catalog_heads"
+                } else {
+                    "duplicate"
+                }
+            });
             let origin = match p.origin {
                 crate::metadata::PropertyOrigin::Frontmatter => "frontmatter",
                 crate::metadata::PropertyOrigin::Line => "line",
@@ -418,7 +442,8 @@ pub(super) fn write_note(
                 value_json,
                 p.value_span.as_ref().map(|s| s.start),
                 p.value_span.as_ref().map(|s| s.end),
-                p.conflicted
+                p.conflicted,
+                conflict_kind
             ])?;
         }
         drop(stmt);

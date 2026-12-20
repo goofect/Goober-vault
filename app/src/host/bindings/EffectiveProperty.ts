@@ -20,4 +20,10 @@ source_block_id: string | null, origin: PropertyOrigin,
 /**
  * Reserved for the inheritance source. Stage 2 uses only structural inheritance.
  */
-axis: string | null, inheritance_depth: number, conflicted: boolean, diagnostics: Array<MetadataDiagnostic>, };
+axis: string | null, inheritance_depth: number, conflicted: boolean,
+/**
+ * Why the value is conflicted: `duplicate` (the scope holds the key twice), `storage`
+ * (markdown and catalog both hold it) or `catalog_heads` (the catalog has diverging
+ * heads). `None` when not conflicted or when the source is not an indexed row.
+ */
+conflict_kind?: string, diagnostics: Array<MetadataDiagnostic>, };
