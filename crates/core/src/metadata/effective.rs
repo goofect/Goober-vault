@@ -193,6 +193,7 @@ pub fn resolve_effective_properties(
                     axis: None,
                     inheritance_depth: 0,
                     conflicted: false,
+                    conflict_kind: None,
                     diagnostics: Vec::new(),
                 });
             }
@@ -264,6 +265,7 @@ pub fn resolve_effective_properties(
             axis: (depth > 0).then(|| "structural".to_string()),
             inheritance_depth: depth,
             conflicted,
+            conflict_kind: None,
             diagnostics,
         });
     }
