@@ -346,3 +346,91 @@ fn case_colliding_paths_index_and_aliases_resolve() {
         .unwrap();
     assert_eq!(id, "canon");
 }
+
+fn edge(c: &Connection, key: &str) -> i64 {
+    c.execute(
+        "INSERT INTO relation_edges(assertion_key, predicate, source_file_id, source_scope_id, target_raw, origin) VALUES (?1,'p','fa','fa','t','authored')",
+        params![key],
+    )
+    .unwrap();
+    c.last_insert_rowid()
+}
+
+fn qualifier(
+    c: &Connection,
+    key: &str,
+    edge_id: Option<i64>,
+    origin: &str,
+) -> rusqlite::Result<usize> {
+    c.execute(
+        "INSERT INTO assertion_qualifiers(assertion_key, edge_id, key, value_text, value_type, origin) VALUES (?1, ?2, 'since', '2024', 'text', ?3)",
+        params![key, edge_id, origin],
+    )
+}
+
+#[test]
+fn catalog_qualifiers_survive_an_edge_rebuild_and_markdown_ones_do_not() {
+    let c = db();
+    file(&c, "fa", "a.md");
+    let first = edge(&c, "key1");
+    qualifier(&c, "key1", Some(first), "child_block").unwrap();
+    qualifier(&c, "key1", None, "catalog").unwrap();
+    // Re-indexing deletes and re-inserts the edge, which gets a new integer id.
+    c.execute(
+        "DELETE FROM relation_edges WHERE edge_id = ?1",
+        params![first],
+    )
+    .unwrap();
+    let second = edge(&c, "key1");
+    assert_ne!(first, second);
+    assert_eq!(
+        count(
+            &c,
+            "SELECT COUNT(*) FROM assertion_qualifiers WHERE origin = 'child_block'"
+        ),
+        0
+    );
+    let joined: i64 = c
+        .query_row(
+            "SELECT COUNT(*) FROM assertion_qualifiers q JOIN relation_edges e ON e.assertion_key = q.assertion_key WHERE q.origin = 'catalog' AND e.edge_id = ?1",
+            params![second],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(joined, 1);
+}
+
+#[test]
+fn qualifier_origin_decides_whether_an_edge_id_is_allowed() {
+    let c = db();
+    file(&c, "fa", "a.md");
+    let id = edge(&c, "key1");
+    assert!(qualifier(&c, "key1", Some(id), "catalog").is_err());
+    assert!(qualifier(&c, "key1", Some(id), "pack").is_err());
+    assert!(qualifier(&c, "key1", None, "span").is_err());
+    assert!(qualifier(&c, "key1", None, "child_block").is_err());
+    assert!(qualifier(&c, "key1", Some(id), "span").is_ok());
+    assert!(qualifier(&c, "key1", None, "pack").is_ok());
+}
+
+#[test]
+fn qualifier_value_checks_match_the_property_checks() {
+    let c = db();
+    file(&c, "fa", "a.md");
+    let id = edge(&c, "key1");
+    let both = c.execute(
+        "INSERT INTO assertion_qualifiers(assertion_key, edge_id, key, value_num, value_int, value_type, origin) VALUES ('key1', ?1, 'n', 1.0, 1, 'number', 'span')",
+        params![id],
+    );
+    assert!(both.is_err());
+    let unset_with_value = c.execute(
+        "INSERT INTO assertion_qualifiers(assertion_key, edge_id, key, value_text, value_type, origin) VALUES ('key1', ?1, 'n', 'x', 'unset', 'span')",
+        params![id],
+    );
+    assert!(unset_with_value.is_err());
+    let catalog_span = c.execute(
+        "INSERT INTO assertion_qualifiers(assertion_key, key, value_type, origin, byte_start, byte_end) VALUES ('key1', 'n', 'text', 'catalog', 0, 1)",
+        [],
+    );
+    assert!(catalog_span.is_err());
+}

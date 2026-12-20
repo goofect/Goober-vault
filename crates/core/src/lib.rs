@@ -19,6 +19,7 @@ pub mod formula;
 pub mod graph;
 pub mod identity;
 pub mod index;
+pub mod index_keys;
 pub mod keymap;
 pub mod layouts;
 pub mod live;

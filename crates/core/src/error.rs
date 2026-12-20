@@ -54,6 +54,9 @@ pub enum Error {
     Formula(String),
     #[error("invalid query: {0}")]
     InvalidQuery(String),
+    /// A key or value that the index schema cannot store exactly (see `index_keys`).
+    #[error("cannot index value: {0}")]
+    InvalidIndexValue(String),
     /// A revision or the referrer set changed after a block move was planned. Nothing was written.
     #[error("{0}")]
     StalePlan(String),
@@ -124,6 +127,7 @@ impl Error {
             Error::UnsafePatch(_) => "unsafe_patch",
             Error::Formula(_) => "formula",
             Error::InvalidQuery(_) => "invalid_query",
+            Error::InvalidIndexValue(_) => "invalid_index_value",
             Error::StalePlan(_) => "stale_plan",
             Error::BlockGone(_) => "block_gone",
             Error::BlockAmbiguous(_) => "block_ambiguous",
