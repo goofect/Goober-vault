@@ -12,6 +12,16 @@ use std::cmp::Ordering;
 
 const SCHEMA: &str = include_str!("../../../docs/contracts/schema.sql");
 
+/// `PROPTEST_CASES` raises the case count in CI; otherwise each test uses its own default.
+fn config(default_cases: u32) -> ProptestConfig {
+    let mut config = ProptestConfig::default();
+    if std::env::var_os("PROPTEST_CASES").is_none() {
+        config.cases = default_cases;
+    }
+    config.failure_persistence = None;
+    config
+}
+
 fn db() -> Connection {
     let conn = Connection::open_in_memory().unwrap();
     conn.execute_batch(SCHEMA).unwrap();
@@ -210,7 +220,11 @@ fn model_list_inner(chain: &[Vec<Entry>], ids: &[String], union: bool) -> Option
         return Some(none(s));
     }
     if list_rows.is_empty() {
-        return Some(none(if bad_type > 0 { "invalid_type" } else { "valid" }));
+        return Some(none(if bad_type > 0 {
+            "invalid_type"
+        } else {
+            "valid"
+        }));
     }
     let scopes = list_rows.len();
     let mut counts: std::collections::BTreeMap<(&'static str, String), usize> = Default::default();
@@ -283,14 +297,17 @@ fn model_extreme(chain: &[Vec<Entry>], ids: &[String], max: bool) -> Option<Effe
         return Some(none("type_conflict"));
     }
     if num_cnt + temporal_cnt == 0 {
-        return Some(none(if bad_type > 0 { "invalid_type" } else { "valid" }));
+        return Some(none(if bad_type > 0 {
+            "invalid_type"
+        } else {
+            "valid"
+        }));
     }
     let mut cands: Vec<&Row> = rows
         .iter()
         .filter(|r| {
-            r.entry.is_some_and(|e| {
-                ["number", "date", "datetime"].contains(&e.vtype) && numeric(e)
-            })
+            r.entry
+                .is_some_and(|e| ["number", "date", "datetime"].contains(&e.vtype) && numeric(e))
         })
         .collect();
     cands.sort_by(|a, b| {
@@ -476,7 +493,7 @@ fn insert_chain(c: &Connection, chain: &[Vec<Entry>], ids: &[String]) {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 512, failure_persistence: None, ..ProptestConfig::default() })]
+    #![proptest_config(config(512))]
 
     #[test]
     fn effective_properties_match_the_rust_model(
@@ -536,14 +553,26 @@ proptest! {
 
 #[derive(Clone, Debug)]
 enum Op {
-    Insert { block: usize, file: usize, parent: Option<usize> },
-    Reparent { block: usize, parent: Option<usize> },
+    Insert {
+        block: usize,
+        file: usize,
+        parent: Option<usize>,
+    },
+    Reparent {
+        block: usize,
+        parent: Option<usize>,
+    },
 }
 
 fn arb_ops() -> impl Strategy<Value = Vec<Op>> {
     let op = prop_oneof![
-        (0..6usize, 0..2usize, prop::option::of(0..6usize))
-            .prop_map(|(block, file, parent)| Op::Insert { block, file, parent }),
+        (0..6usize, 0..2usize, prop::option::of(0..6usize)).prop_map(|(block, file, parent)| {
+            Op::Insert {
+                block,
+                file,
+                parent,
+            }
+        }),
         (0..6usize, prop::option::of(0..6usize))
             .prop_map(|(block, parent)| Op::Reparent { block, parent }),
     ];
@@ -551,7 +580,7 @@ fn arb_ops() -> impl Strategy<Value = Vec<Op>> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 256, failure_persistence: None, ..ProptestConfig::default() })]
+    #![proptest_config(config(256))]
 
     /// Whatever sequence of inserts and reparents is attempted, the stored forest stays acyclic and
     /// within one file, and the recursive ancestry view terminates within its depth guard.
