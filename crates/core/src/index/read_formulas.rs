@@ -565,7 +565,48 @@ where
             };
             if counted_edges.insert((edge.predicate.clone(), edge.source.clone(), target)) {
                 *result.in_degree.entry(target.to_string()).or_default() += 1;
+                if edge.source != target {
+                    *result
+                        .in_degree_distinct
+                        .entry(target.to_string())
+                        .or_default() += 1;
+                }
             }
+        }
+        // One stored row per occurrence: every authored row, plus promoted rows no authored row
+        // already covers.
+        let authored_edges = source_edges
+            .iter()
+            .filter(|edge| {
+                edge.origins
+                    .iter()
+                    .any(|origin| origin.kind == RelationOriginKind::Authored)
+            })
+            .filter_map(|edge| {
+                Some((
+                    edge.predicate.as_str(),
+                    edge.source.as_str(),
+                    edge.target.as_deref()?,
+                ))
+            })
+            .collect::<HashSet<_>>();
+        for edge in &source_edges {
+            let Some(target) = edge.target.as_deref() else {
+                continue;
+            };
+            if edge.source == target {
+                continue;
+            }
+            let promoted_only = edge
+                .origins
+                .iter()
+                .all(|origin| origin.kind == RelationOriginKind::Promoted);
+            if promoted_only
+                && authored_edges.contains(&(edge.predicate.as_str(), edge.source.as_str(), target))
+            {
+                continue;
+            }
+            *result.in_edge_count.entry(target.to_string()).or_default() += 1;
         }
         for edge in unique_edges {
             by_predicate
@@ -890,6 +931,18 @@ where
             "backlink_count".into(),
             FormulaValue::Number(context.metrics.backlinks.get(note).copied().unwrap_or(0) as f64),
         );
+        for (name, counts) in [
+            (
+                "in_degree_distinct",
+                &context.metrics.relations.in_degree_distinct,
+            ),
+            ("in_edge_count", &context.metrics.relations.in_edge_count),
+        ] {
+            data.metrics.insert(
+                name.into(),
+                FormulaValue::Number(counts.get(note).copied().unwrap_or(0) as f64),
+            );
+        }
         data.metrics.insert(
             "in_degree".into(),
             FormulaValue::Number(
