@@ -228,14 +228,19 @@ CREATE TABLE properties(
   scope_id TEXT GENERATED ALWAYS AS (COALESCE(block_id, file_id)) STORED,
   key TEXT NOT NULL,
   origin TEXT NOT NULL CHECK(origin IN ('frontmatter','line','span','catalog')),
-  value_type TEXT NOT NULL CHECK(value_type IN ('text','number','boolean','date','datetime','link','enum','list')),
+  value_type TEXT NOT NULL CHECK(value_type IN ('text','number','boolean','date','datetime','link','enum','list','unset')),
   value_text TEXT,
   value_num REAL,
+  value_int INTEGER,               -- exact integers beyond 2^53; not populated yet
+  catalog_heads TEXT,              -- catalog head ids behind a catalog-origin value
   value_json TEXT CHECK(value_json IS NULL OR json_valid(value_json)),
   span_start INTEGER,
   span_end INTEGER,
   conflict INTEGER NOT NULL DEFAULT 0 CHECK(conflict IN (0,1)),
   CHECK((span_start IS NULL)=(span_end IS NULL)),
+  CHECK(origin<>'catalog' OR span_start IS NULL),
+  CHECK(value_type<>'unset' OR (value_text IS NULL AND value_num IS NULL AND value_int IS NULL)),
+  CHECK(value_type<>'number' OR NOT (value_num IS NOT NULL AND value_int IS NOT NULL)),
   FOREIGN KEY(file_id, scope_id) REFERENCES scopes(file_id, scope_id) ON DELETE CASCADE
 );
 CREATE INDEX properties_by_block ON properties(block_id,key);
