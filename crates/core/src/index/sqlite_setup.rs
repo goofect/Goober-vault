@@ -339,7 +339,8 @@ CREATE VIEW scope_property_states AS
   )
   SELECT g.file_id,g.target_id,g.key,g.source_block_id,g.depth,g.merge_mode,g.storage,
          g.declared_type,g.entry_count,g.property_conflict,g.storage_conflict,g.unset_value,
-         p.property_id,p.value_type,p.value_text,p.value_num,p.value_json,p.origin,
+         p.property_id,p.value_type,p.value_text,COALESCE(p.value_num,CAST(p.value_int AS REAL)) AS value_num,
+         p.value_json,p.origin,
          CASE WHEN g.storage_conflict=1 THEN 'storage_conflict'
               WHEN g.property_conflict=1 OR g.entry_count>1 THEN 'duplicate_conflict'
               WHEN g.unset_value=1 THEN 'unset'
@@ -348,7 +349,7 @@ CREATE VIEW scope_property_states AS
                     THEN p.value_type='list' AND json_type(p.value_json)='array'
               WHEN g.merge_mode IN ('min','max')
                     THEN (COALESCE(g.declared_type,p.value_type)='number'
-                          AND p.value_type='number' AND p.value_num IS NOT NULL)
+                          AND p.value_type='number' AND (p.value_num IS NOT NULL OR p.value_int IS NOT NULL))
                       OR (COALESCE(g.declared_type,p.value_type)='date' AND p.value_text IS NOT NULL
                           AND p.value_text=substr(p.value_text,1,10)
                           AND length(CAST(p.value_text AS BLOB))=10
