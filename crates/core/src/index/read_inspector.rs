@@ -90,7 +90,41 @@ where
         if local_only {
             resolved.retain(|property| property.origin != PropertyOrigin::Default);
         }
+        self.attach_conflict_kinds(&file_id, &mut resolved)?;
         Ok(resolved)
+    }
+
+    /// Fills `conflict_kind` on conflicted properties from the stored rows.
+    pub(super) fn attach_conflict_kinds(
+        &self,
+        file_id: &str,
+        properties: &mut [EffectiveProperty],
+    ) -> Result<()> {
+        if !properties.iter().any(|property| property.conflicted) {
+            return Ok(());
+        }
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT block_id,lower(key),conflict_kind FROM properties
+             WHERE file_id=?1 AND conflict=1 ORDER BY property_id",
+        )?;
+        let rows = stmt
+            .query_map([file_id], |row| {
+                Ok((
+                    row.get::<_, Option<String>>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for property in properties.iter_mut().filter(|property| property.conflicted) {
+            let key = property.key.to_lowercase();
+            property.conflict_kind = rows
+                .iter()
+                .find(|(block, row_key, _)| *row_key == key && *block == property.source_block_id)
+                .or_else(|| rows.iter().find(|(_, row_key, _)| *row_key == key))
+                .map(|(_, _, kind)| kind.clone());
+        }
+        Ok(())
     }
 
     pub(super) fn indexed_property_data(&self, file_id: &str) -> Result<IndexedPropertyData> {

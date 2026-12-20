@@ -339,12 +339,10 @@ where
                 },
             );
         }
-        Ok(resolve_index_effective_properties(
-            None,
-            &HashMap::new(),
-            &properties,
-            &schema,
-        ))
+        let mut resolved =
+            resolve_index_effective_properties(None, &HashMap::new(), &properties, &schema);
+        self.attach_conflict_kinds(file_id, &mut resolved)?;
+        Ok(resolved)
     }
 
     pub(super) fn note_metadata(&self, file_id: &str) -> Result<Metadata> {
@@ -809,6 +807,7 @@ where
                     axis: None,
                     inheritance_depth: 0,
                     conflicted: false,
+                    conflict_kind: None,
                     diagnostics: Vec::new(),
                 });
             }
@@ -1495,6 +1494,7 @@ where
                 axis: None,
                 inheritance_depth: 0,
                 conflicted: false,
+                conflict_kind: None,
                 diagnostics: Vec::new(),
             });
         let outcome = (value, problem.cloned());
@@ -1608,6 +1608,7 @@ where
                             axis: None,
                             inheritance_depth: 0,
                             conflicted: false,
+                            conflict_kind: None,
                             diagnostics: vec![diagnostic],
                         });
                     }
@@ -1689,6 +1690,7 @@ where
                                 axis: None,
                                 inheritance_depth: 0,
                                 conflicted: false,
+                                conflict_kind: None,
                                 diagnostics: Vec::new(),
                             });
                         }
@@ -1746,6 +1748,7 @@ where
                                 axis: None,
                                 inheritance_depth: 0,
                                 conflicted: false,
+                                conflict_kind: None,
                                 diagnostics: condition
                                     .diagnostics
                                     .iter()
@@ -1860,6 +1863,7 @@ where
                 axis: None,
                 inheritance_depth: 0,
                 conflicted: false,
+                conflict_kind: None,
                 diagnostics: Vec::new(),
             };
             merge_formula_property(properties, formula);

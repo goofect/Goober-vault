@@ -13,6 +13,7 @@ fn query_filters_compare_whole_numbers_written_as_integers_or_floats() {
         axis: None,
         inheritance_depth: 0,
         conflicted: false,
+        conflict_kind: None,
         diagnostics: Vec::new(),
     };
     let filter = |operator, value: Value| QueryFilter {
@@ -8294,6 +8295,7 @@ fn effective_property_json_sends_big_integers_as_strings() {
         axis: None,
         inheritance_depth: 0,
         conflicted: false,
+        conflict_kind: None,
         diagnostics: Vec::new(),
     };
     let json = |value| serde_json::to_value(property(value)).unwrap()["value"].clone();
@@ -8314,4 +8316,45 @@ fn effective_property_json_sends_big_integers_as_strings() {
         9_007_199_254_740_992_i64
     );
     assert_eq!(json(serde_json::json!(1.5)), 1.5);
+}
+
+#[test]
+fn conflicted_properties_record_why() {
+    let dir = audit_vault(&[(
+        "Alpha.md",
+        "---\nfield_duplicate: One\nfield_duplicate: Two\nfield_ok: fine\n---\nbody\n",
+    )]);
+    let (_d, mut idx) = index_for(&dir);
+    idx.sync(&Vault::open(dir.path()).unwrap()).unwrap();
+    let kinds: Vec<(String, Option<String>, bool)> = idx
+        .conn
+        .prepare("SELECT key,conflict_kind,conflict FROM properties ORDER BY key,property_id")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert!(
+        kinds
+            .iter()
+            .filter(|(key, ..)| key == "field_duplicate")
+            .all(|(_, kind, conflict)| *conflict && kind.as_deref() == Some("duplicate"))
+    );
+    assert!(
+        kinds
+            .iter()
+            .filter(|(key, ..)| key == "field_ok")
+            .all(|(_, kind, conflict)| !*conflict && kind.is_none())
+    );
+    let file_id: String = idx
+        .conn
+        .query_row("SELECT file_id FROM files", [], |r| r.get(0))
+        .unwrap();
+    let properties = idx.reader().unwrap().note_properties(&file_id).unwrap();
+    let duplicate = properties
+        .iter()
+        .find(|p| p.key == "field_duplicate")
+        .unwrap();
+    assert!(duplicate.conflicted);
+    assert_eq!(duplicate.conflict_kind.as_deref(), Some("duplicate"));
 }

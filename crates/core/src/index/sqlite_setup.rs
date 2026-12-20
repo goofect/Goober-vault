@@ -231,6 +231,8 @@ CREATE TABLE properties(
   byte_start INTEGER,
   byte_end INTEGER,
   conflict INTEGER NOT NULL DEFAULT 0 CHECK(conflict IN (0,1)),
+  conflict_kind TEXT CHECK(conflict_kind IS NULL OR conflict_kind IN ('duplicate','storage','catalog_heads')),
+  CHECK((conflict=1)=(conflict_kind IS NOT NULL)),
   CHECK((byte_start IS NULL)=(byte_end IS NULL)),
   CHECK(origin<>'catalog' OR byte_start IS NULL),
   CHECK(value_type<>'unset' OR (value_text IS NULL AND value_num IS NULL AND value_int IS NULL)),
