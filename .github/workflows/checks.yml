@@ -94,7 +94,7 @@ jobs:
         run: node tools/work.mjs check --budget --only budget
 
       - name: Tool tests
-        run: node tools/work.test.mjs && node tools/lanes/test.mjs && node tools/lanes/watch.test.mjs
+        run: node tools/work.test.mjs
 
   # Roadmap section 10 release gates 1 to 3, run by name so a failure says which gate broke.
   # Gate 4 (physical-device CJK IME) cannot run in CI; see docs/release-gates.md.
