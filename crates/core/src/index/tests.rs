@@ -8222,3 +8222,17 @@ fn scopes_follow_files_and_blocks_and_properties_reference_them() {
     assert_eq!(count("SELECT COUNT(*) FROM scopes"), 0);
     assert_eq!(count("SELECT COUNT(*) FROM properties"), 0);
 }
+
+#[test]
+fn search_finds_a_note_by_its_tags() {
+    let dir = audit_vault(&[
+        ("Alpha.md", "---\ntags: [topicone]\n---\nplain body\n"),
+        ("Beta.md", "plain body #topictwo\n"),
+        ("Gamma.md", "plain body\n"),
+    ]);
+    let (_d, mut idx) = index_for(&dir);
+    idx.sync(&Vault::open(dir.path()).unwrap()).unwrap();
+    let reader = idx.reader().unwrap();
+    assert_eq!(reader.search("topicone", 10).unwrap(), vec!["Alpha.md"]);
+    assert_eq!(reader.search("topictwo", 10).unwrap(), vec!["Beta.md"]);
+}
