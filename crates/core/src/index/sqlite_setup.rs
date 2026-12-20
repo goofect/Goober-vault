@@ -185,6 +185,24 @@ BEGIN
 END;
 CREATE INDEX blocks_by_anchor ON blocks(file_id, anchor COLLATE NOCASE) WHERE anchor IS NOT NULL;
 CREATE INDEX blocks_by_parent ON blocks(parent_id);
+CREATE TABLE scopes(
+  scope_id TEXT PRIMARY KEY,       -- a file's scope is its file_id; a block's is its block_id
+  file_id TEXT NOT NULL REFERENCES files(file_id) ON DELETE CASCADE,
+  scope_kind TEXT NOT NULL CHECK(scope_kind IN ('file','block')),
+  UNIQUE(file_id, scope_id)
+);
+CREATE TRIGGER trg_files_scope_ins AFTER INSERT ON files
+BEGIN
+  INSERT INTO scopes(scope_id,file_id,scope_kind) VALUES(NEW.file_id,NEW.file_id,'file');
+END;
+CREATE TRIGGER trg_blocks_scope_ins AFTER INSERT ON blocks
+BEGIN
+  INSERT INTO scopes(scope_id,file_id,scope_kind) VALUES(NEW.block_id,NEW.file_id,'block');
+END;
+CREATE TRIGGER trg_blocks_scope_del AFTER DELETE ON blocks
+BEGIN
+  DELETE FROM scopes WHERE scope_id=OLD.block_id;
+END;
 CREATE TABLE block_aliases(alias_id TEXT PRIMARY KEY, canonical_id TEXT NOT NULL);
 CREATE VIEW block_resolution AS
   SELECT block_id AS ref_id, block_id, file_id FROM blocks
@@ -207,6 +225,7 @@ CREATE TABLE properties(
   property_id INTEGER PRIMARY KEY,
   file_id TEXT NOT NULL REFERENCES files(file_id) ON DELETE CASCADE,
   block_id TEXT REFERENCES blocks(block_id) ON DELETE CASCADE,
+  scope_id TEXT GENERATED ALWAYS AS (COALESCE(block_id, file_id)) STORED,
   key TEXT NOT NULL,
   origin TEXT NOT NULL CHECK(origin IN ('frontmatter','line','span','catalog')),
   value_type TEXT NOT NULL CHECK(value_type IN ('text','number','boolean','date','datetime','link','enum','list')),
@@ -216,7 +235,8 @@ CREATE TABLE properties(
   span_start INTEGER,
   span_end INTEGER,
   conflict INTEGER NOT NULL DEFAULT 0 CHECK(conflict IN (0,1)),
-  CHECK((span_start IS NULL)=(span_end IS NULL))
+  CHECK((span_start IS NULL)=(span_end IS NULL)),
+  FOREIGN KEY(file_id, scope_id) REFERENCES scopes(file_id, scope_id) ON DELETE CASCADE
 );
 CREATE INDEX properties_by_block ON properties(block_id,key);
 CREATE INDEX properties_by_file ON properties(file_id,key) WHERE block_id IS NULL;

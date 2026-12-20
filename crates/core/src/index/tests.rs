@@ -8198,3 +8198,28 @@ fn block_keys_reject_cycles_and_id_collisions() {
         )
         .is_err());
 }
+
+#[test]
+fn scopes_follow_files_and_blocks_and_properties_reference_them() {
+    let dir = audit_vault(&[("Alpha.md", "---\nstatus: open\n---\n# Alpha\n\ntext\n")]);
+    let (_d, mut idx) = index_for(&dir);
+    idx.sync(&Vault::open(dir.path()).unwrap()).unwrap();
+    let count = |sql: &str| -> i64 { idx.conn.query_row(sql, [], |r| r.get(0)).unwrap() };
+    assert_eq!(
+        count("SELECT COUNT(*) FROM scopes WHERE scope_kind='file'"),
+        1
+    );
+    assert_eq!(
+        count("SELECT COUNT(*) FROM scopes WHERE scope_kind='block'"),
+        count("SELECT COUNT(*) FROM blocks")
+    );
+    assert_eq!(
+        count(
+            "SELECT COUNT(*) FROM properties p JOIN files f ON f.file_id=p.scope_id WHERE p.block_id IS NULL"
+        ),
+        count("SELECT COUNT(*) FROM properties WHERE block_id IS NULL")
+    );
+    idx.conn.execute("DELETE FROM files", []).unwrap();
+    assert_eq!(count("SELECT COUNT(*) FROM scopes"), 0);
+    assert_eq!(count("SELECT COUNT(*) FROM properties"), 0);
+}
