@@ -756,6 +756,8 @@ fn validate_metric_names(expression: &Expr) -> Result<()> {
     const METRICS: &[&str] = &[
         "backlink_count",
         "in_degree",
+        "in_degree_distinct",
+        "in_edge_count",
         "diagnostic_count",
         "structural_child_count",
         "relational_child_count",
@@ -1260,6 +1262,8 @@ impl EvalState<'_> {
             Expr::Name(name) => match name.as_str() {
                 "backlink_count"
                 | "in_degree"
+                | "in_degree_distinct"
+                | "in_edge_count"
                 | "structural_child_count"
                 | "relational_child_count"
                 | "task_count"
