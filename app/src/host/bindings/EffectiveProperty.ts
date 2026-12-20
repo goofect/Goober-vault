@@ -3,7 +3,12 @@ import type { MetadataDiagnostic } from "./MetadataDiagnostic";
 import type { PropertyOrigin } from "./PropertyOrigin";
 import type { PropertyType } from "./PropertyType";
 
-export type EffectiveProperty = { key: string, value_type: PropertyType, value: unknown | null,
+export type EffectiveProperty = { key: string, value_type: PropertyType,
+/**
+ * Integers beyond 2^53 serialize as decimal strings so a JavaScript reader cannot round
+ * them (roadmap section 9).
+ */
+value: unknown | null,
 /**
  * Origin label for rule-derived, default, or projected values.
  */
