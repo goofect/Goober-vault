@@ -263,7 +263,7 @@ pub(super) fn refresh_relation_caches(
         let query = format!(
             "SELECT f.path,p.key,p.block_id,p.value_type,p.value_text,p.value_json,
                     p.span_start,p.span_end
-             FROM properties p JOIN files f ON f.id=p.file_id
+             FROM properties p JOIN files f ON f.file_id=p.file_id
              WHERE p.conflict=0 AND p.value_type IN ('link','list') {source_filter}
              ORDER BY f.path,p.key,p.block_id,p.property_id"
         );
@@ -332,13 +332,13 @@ pub(super) fn refresh_relation_caches(
             "AND f.path IN (SELECT path FROM relation_dirty_paths)".to_string()
         };
         let query = format!(
-            "SELECT f.path,f.id,l.target,l.block_id,l.span_start,l.span_end,
+            "SELECT f.path,f.file_id,l.target,l.block_id,l.span_start,l.span_end,
                         (SELECT h.heading_path FROM block_ancestry a
                            JOIN blocks h ON h.block_id=a.ancestor_id
                           WHERE a.block_id=l.block_id AND h.kind='heading'
                             AND h.heading_path IS NOT NULL
                           ORDER BY a.depth LIMIT 1)
-                   FROM links l JOIN files f ON f.id=l.file_id
+                   FROM links l JOIN files f ON f.file_id=l.file_id
                   WHERE l.wiki=1 AND l.kind='wikilink' AND l.block_id IS NOT NULL
                     AND l.span_start IS NOT NULL AND l.span_end IS NOT NULL {source_filter}
                   ORDER BY f.path,l.ordinal"
@@ -348,7 +348,7 @@ pub(super) fn refresh_relation_caches(
             stmt.query_map([], |row| {
                 Ok((
                     row.get::<_, String>(0)?,
-                    row.get::<_, i64>(1)?,
+                    row.get::<_, String>(1)?,
                     row.get::<_, String>(2)?,
                     row.get::<_, String>(3)?,
                     row.get::<_, u32>(4)?,
@@ -366,7 +366,7 @@ pub(super) fn refresh_relation_caches(
                      WHERE file_id=?1 AND default_json IS NOT NULL",
                 )?;
                 let defaults = stmt
-                    .query_map([file_id], |row| {
+                    .query_map([&file_id], |row| {
                         Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
                     })?
                     .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -538,7 +538,7 @@ pub(super) fn refresh_link_diagnostics(tx: &Transaction<'_>, vault: &Vault) -> R
         [],
     )?;
 
-    let mut file_values = HashMap::<(i64, String), Value>::new();
+    let mut file_values = HashMap::<(String, String), Value>::new();
     {
         let mut stmt = tx.prepare_cached(
             "SELECT file_id,key,value_type,value_text,value_num,value_json
@@ -546,7 +546,7 @@ pub(super) fn refresh_link_diagnostics(tx: &Transaction<'_>, vault: &Vault) -> R
         )?;
         let rows = stmt.query_map([], |row| {
             Ok((
-                row.get::<_, i64>(0)?,
+                row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
                 row.get::<_, String>(2)?,
                 row.get::<_, Option<String>>(3)?,
@@ -574,7 +574,7 @@ pub(super) fn refresh_link_diagnostics(tx: &Transaction<'_>, vault: &Vault) -> R
         )?;
         let rows = stmt.query_map([], |row| {
             Ok((
-                row.get::<_, i64>(0)?,
+                row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
                 row.get::<_, String>(2)?,
             ))
@@ -589,7 +589,7 @@ pub(super) fn refresh_link_diagnostics(tx: &Transaction<'_>, vault: &Vault) -> R
         }
     }
 
-    let mut policies = HashMap::<i64, Vec<String>>::new();
+    let mut policies = HashMap::<String, Vec<String>>::new();
     {
         let mut stmt = tx.prepare_cached(
             "SELECT file_id,disambiguate_json FROM field_rules
@@ -597,7 +597,7 @@ pub(super) fn refresh_link_diagnostics(tx: &Transaction<'_>, vault: &Vault) -> R
              ORDER BY file_id,display_order",
         )?;
         let rows = stmt.query_map([], |row| {
-            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })?;
         for row in rows {
             let (file_id, json) = row?;
@@ -615,16 +615,16 @@ pub(super) fn refresh_link_diagnostics(tx: &Transaction<'_>, vault: &Vault) -> R
         }
     }
 
-    let mut aliases = BTreeMap::<String, Vec<(i64, String)>>::new();
+    let mut aliases = BTreeMap::<String, Vec<(String, String)>>::new();
     {
         let mut stmt = tx.prepare_cached(
-            "SELECT a.key,f.id,f.path FROM aliases a JOIN files f ON f.id=a.file_id
+            "SELECT a.key,f.file_id,f.path FROM aliases a JOIN files f ON f.file_id=a.file_id
              ORDER BY a.key,f.path",
         )?;
         let rows = stmt.query_map([], |row| {
             Ok((
                 row.get::<_, String>(0)?,
-                row.get::<_, i64>(1)?,
+                row.get::<_, String>(1)?,
                 row.get::<_, String>(2)?,
             ))
         })?;
@@ -657,8 +657,8 @@ pub(super) fn refresh_link_diagnostics(tx: &Transaction<'_>, vault: &Vault) -> R
                 }
                 let distinguishable = keys.iter().any(|key| {
                     match (
-                        file_values.get(&(*left_id, key.to_lowercase())),
-                        file_values.get(&(*right_id, key.to_lowercase())),
+                        file_values.get(&(left_id.clone(), key.to_lowercase())),
+                        file_values.get(&(right_id.clone(), key.to_lowercase())),
                     ) {
                         (Some(left), Some(right)) => left != right,
                         _ => false,
@@ -666,7 +666,9 @@ pub(super) fn refresh_link_diagnostics(tx: &Transaction<'_>, vault: &Vault) -> R
                 });
                 let collides = !distinguishable;
                 if collides {
-                    for (file_id, other_path) in [(*left_id, right_path), (*right_id, left_path)] {
+                    for (file_id, other_path) in
+                        [(left_id.clone(), right_path), (right_id.clone(), left_path)]
+                    {
                         insert.execute(params![
                             file_id,
                             "alias_collision",
@@ -699,7 +701,7 @@ pub(super) fn refresh_link_diagnostics(tx: &Transaction<'_>, vault: &Vault) -> R
     let mut aliases_by_key = HashMap::<String, Vec<(String, String)>>::new();
     {
         let mut stmt = tx.prepare_cached(
-            "SELECT a.key,a.alias,f.path FROM aliases a JOIN files f ON f.id=a.file_id
+            "SELECT a.key,a.alias,f.path FROM aliases a JOIN files f ON f.file_id=a.file_id
              ORDER BY a.key,f.path",
         )?;
         let rows = stmt.query_map([], |row| {
@@ -720,14 +722,14 @@ pub(super) fn refresh_link_diagnostics(tx: &Transaction<'_>, vault: &Vault) -> R
     }
     let link_rows = {
         let mut stmt = tx.prepare_cached(
-            "SELECT f.id,f.path,l.target,l.span_start,l.span_end
-               FROM links l JOIN files f ON f.id=l.file_id
+            "SELECT f.file_id,f.path,l.target,l.span_start,l.span_end
+               FROM links l JOIN files f ON f.file_id=l.file_id
               WHERE l.wiki=1 AND l.span_start IS NOT NULL AND l.span_end IS NOT NULL
               ORDER BY f.path,l.ordinal",
         )?;
         stmt.query_map([], |row| {
             Ok((
-                row.get::<_, i64>(0)?,
+                row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
                 row.get::<_, String>(2)?,
                 row.get::<_, u32>(3)?,
@@ -810,17 +812,17 @@ pub(super) fn refresh_shape_condition_diagnostics(
     let reader = IndexReader::borrowed(tx);
     let notes = {
         let mut stmt = tx.prepare_cached(
-            "SELECT DISTINCT f.id,f.path,m.schema_id FROM schema_matches m
-             JOIN files f ON f.id=m.file_id ORDER BY f.path,m.schema_id",
+            "SELECT DISTINCT f.file_id,f.path,m.schema_id FROM schema_matches m
+             JOIN files f ON f.file_id=m.file_id ORDER BY f.path,m.schema_id",
         )?;
         let rows = stmt.query_map([], |row| {
             Ok((
-                row.get::<_, i64>(0)?,
+                row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
                 row.get::<_, String>(2)?,
             ))
         })?;
-        let mut matched = BTreeMap::<i64, String>::new();
+        let mut matched = BTreeMap::<String, String>::new();
         for row in rows {
             let (file_id, path, schema_id) = row?;
             if shape_schema_ids.contains(&schema_id) {
@@ -853,21 +855,21 @@ pub(super) fn refresh_shape_condition_diagnostics(
     for (file_id, path) in notes {
         tx.execute(
             "DELETE FROM metadata_diagnostics WHERE file_id=?1 AND code='shape_requires_if'",
-            [file_id],
+            [&file_id],
         )?;
-        let metadata = reader.note_metadata(file_id)?;
+        let metadata = reader.note_metadata(&file_id)?;
         let resolved = schemas.resolve_with_tags(
             &path,
             &metadata.properties,
-            &reader.note_body_tags(file_id)?,
+            &reader.note_body_tags(&file_id)?,
         );
-        let mut properties = reader.note_properties(file_id)?;
+        let mut properties = reader.note_properties(&file_id)?;
         reader.add_virtual_relation_properties(&path, &metrics.relations, &mut properties);
         reader.add_relation_diagnostics(&path, &metrics.relations, &mut properties);
         let mut guard = EvalGuard::default();
         reader.add_derived_properties(
             vault,
-            file_id,
+            &file_id,
             &path,
             None,
             &mut properties,
@@ -901,7 +903,7 @@ pub(super) fn refresh_shape_condition_diagnostics(
             .collect::<Vec<_>>();
         let data = reader.formula_data(
             vault,
-            file_id,
+            &file_id,
             &path,
             None,
             &properties,

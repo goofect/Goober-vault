@@ -19,15 +19,15 @@ where
         match request.scope {
             QueryScope::Notes => {
                 let mut stmt = self.conn.prepare_cached(
-                    "SELECT id,path,modified FROM files
+                    "SELECT file_id,path,modified FROM files
                      WHERE (?1 IS NULL OR path>?1) AND (?2 IS NULL OR path=?2) ORDER BY path",
                 )?;
                 let mut rows = stmt.query([request.cursor.as_deref(), request.note.as_deref()])?;
                 while let Some(row) = rows.next()? {
-                    let file_id: i64 = row.get(0)?;
+                    let file_id: String = row.get(0)?;
                     let path: String = row.get(1)?;
                     let modified: Option<i64> = row.get(2)?;
-                    let mut properties = self.note_properties(file_id)?;
+                    let mut properties = self.note_properties(&file_id)?;
                     self.add_virtual_relation_properties(
                         &path,
                         &metrics.relations,
@@ -37,7 +37,7 @@ where
                     let mut guard = EvalGuard::default();
                     self.add_derived_properties(
                         vault,
-                        file_id,
+                        &file_id,
                         &path,
                         None,
                         &mut properties,
@@ -63,13 +63,13 @@ where
             QueryScope::Blocks => {
                 let mut stmt = self.conn.prepare_cached(
                     "SELECT b.file_id,f.path,b.block_id,b.kind,f.modified
-                     FROM blocks b JOIN files f ON f.id=b.file_id
+                     FROM blocks b JOIN files f ON f.file_id=b.file_id
                      WHERE (?1 IS NULL OR b.block_id>?1) AND (?2 IS NULL OR f.path=?2)
                      ORDER BY b.block_id",
                 )?;
                 let mut rows = stmt.query([request.cursor.as_deref(), request.note.as_deref()])?;
                 while let Some(row) = rows.next()? {
-                    let file_id: i64 = row.get(0)?;
+                    let file_id: String = row.get(0)?;
                     let path: String = row.get(1)?;
                     let block_id: String = row.get(2)?;
                     let kind: String = row.get(3)?;
@@ -79,7 +79,7 @@ where
                     let mut guard = EvalGuard::default();
                     self.add_derived_properties(
                         vault,
-                        file_id,
+                        &file_id,
                         &path,
                         Some(&block_id),
                         &mut properties,
@@ -126,7 +126,7 @@ where
                     exclude_shape_diagnostics: false,
                     known_properties,
                 };
-                let fields = self.schema_formulas(file_id)?;
+                let fields = self.schema_formulas(&file_id)?;
                 let roots = request
                     .formula_ids
                     .iter()
@@ -136,7 +136,7 @@ where
                     .collect::<Vec<_>>();
                 let data = self.formula_data(
                     vault,
-                    file_id,
+                    &file_id,
                     &note,
                     block_id.as_deref(),
                     &properties,
@@ -146,12 +146,12 @@ where
                 let formulas = if request.formula_ids.is_empty() {
                     BTreeMap::new()
                 } else {
-                    self.evaluate_formulas(file_id, &request.formula_ids, &data)?
+                    self.evaluate_formulas(&file_id, &request.formula_ids, &data)?
                 };
                 let rules = if visual_rules.rules.is_empty() {
                     None
                 } else {
-                    let mut engine = self.schema_formula_engine(file_id)?;
+                    let mut engine = self.schema_formula_engine(&file_id)?;
                     Some(visual_rules.evaluate_with_known_properties(
                         &mut engine,
                         &data,
@@ -181,13 +181,13 @@ where
         Ok(QueryPage { rows, next_cursor })
     }
 
-    pub(super) fn note_properties(&self, file_id: i64) -> Result<Vec<EffectiveProperty>> {
+    pub(super) fn note_properties(&self, file_id: &str) -> Result<Vec<EffectiveProperty>> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT p.key,p.origin,p.value_type,p.value_text,p.value_num,p.value_json,p.conflict,
                     p.span_start,p.span_end
              FROM properties p WHERE p.file_id=?1 AND p.block_id IS NULL ORDER BY p.property_id",
         )?;
-        let rows = stmt.query_map([file_id], |row| {
+        let rows = stmt.query_map([&file_id], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
@@ -250,7 +250,7 @@ where
                     disambiguate_json,relation
              FROM field_rules WHERE file_id=?1",
         )?;
-        let rows = stmt.query_map([file_id], |row| {
+        let rows = stmt.query_map([&file_id], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
@@ -347,13 +347,13 @@ where
         ))
     }
 
-    pub(super) fn note_metadata(&self, file_id: i64) -> Result<Metadata> {
+    pub(super) fn note_metadata(&self, file_id: &str) -> Result<Metadata> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT key,origin,value_type,value_text,value_num,value_json,conflict,
                     span_start,span_end
              FROM properties WHERE file_id=?1 AND block_id IS NULL ORDER BY property_id",
         )?;
-        let rows = stmt.query_map([file_id], |row| {
+        let rows = stmt.query_map([&file_id], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
@@ -412,12 +412,12 @@ where
         Ok(metadata)
     }
 
-    pub(super) fn note_body_tags(&self, file_id: i64) -> Result<Vec<String>> {
+    pub(super) fn note_body_tags(&self, file_id: &str) -> Result<Vec<String>> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT tag FROM tags WHERE file_id=?1 AND line IS NOT NULL ORDER BY key,tag",
         )?;
         Ok(stmt
-            .query_map([file_id], |row| row.get::<_, String>(0))?
+            .query_map([&file_id], |row| row.get::<_, String>(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
@@ -580,7 +580,7 @@ where
 
         let mut schema_matches = HashMap::<String, HashSet<String>>::new();
         let mut stmt = self.conn.prepare_cached(
-            "SELECT f.path,m.schema_id FROM schema_matches m JOIN files f ON f.id=m.file_id",
+            "SELECT f.path,m.schema_id FROM schema_matches m JOIN files f ON f.file_id=m.file_id",
         )?;
         let rows = stmt.query_map([], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
@@ -849,7 +849,7 @@ where
     pub(super) fn formula_data(
         &self,
         vault: &Vault,
-        file_id: i64,
+        file_id: &str,
         note: &str,
         block_id: Option<&str>,
         properties: &[EffectiveProperty],
@@ -915,7 +915,7 @@ where
                    AND code NOT LIKE 'formula_%'
                    AND code NOT LIKE 'derive_%'
                    AND code NOT LIKE 'transition_guard%')",
-            [file_id],
+            [&file_id],
             |row| row.get(0),
         )?;
         let excluded_shape_count = if context.exclude_shape_diagnostics {
@@ -923,7 +923,7 @@ where
                 "SELECT COUNT(*) FROM metadata_diagnostics
                  WHERE file_id=?1 AND severity IN ('warning','error')
                    AND code LIKE 'shape_%'",
-                [file_id],
+                [&file_id],
                 |row| row.get::<_, i64>(0),
             )?
         } else {
@@ -951,7 +951,7 @@ where
             let mut stmt = self.conn.prepare_cached(
                 "SELECT block_id FROM blocks WHERE file_id=?1 AND parent_id IS NULL ORDER BY ordinal",
             )?;
-            stmt.query_map([file_id], |row| row.get::<_, String>(0))?
+            stmt.query_map([&file_id], |row| row.get::<_, String>(0))?
                 .collect::<rusqlite::Result<Vec<_>>>()?
         };
         for child in structural_ids {
@@ -996,7 +996,7 @@ where
             .conn
             .query_row(
                 "SELECT children_predicate FROM schema_bindings WHERE file_id=?1",
-                [file_id],
+                [&file_id],
                 |row| row.get(0),
             )
             .optional()?
@@ -1016,7 +1016,7 @@ where
                 "SELECT t.block_id FROM tasks t JOIN blocks b ON b.block_id=t.block_id
                  WHERE b.file_id=?1 AND t.counts=1 ORDER BY b.ordinal",
             )?;
-            stmt.query_map([file_id], |row| row.get::<_, String>(0))?
+            stmt.query_map([&file_id], |row| row.get::<_, String>(0))?
                 .collect::<rusqlite::Result<Vec<_>>>()?
         };
         for task in task_ids {
@@ -1133,7 +1133,7 @@ where
         &self,
         vault: &Vault,
         candidates: &mut [FormulaCandidate],
-        own_note: Option<(i64, &str)>,
+        own_note: Option<(&str, &str)>,
         filters: &[FormulaProgram],
         context: &mut DerivationContext<'_>,
     ) -> Result<()> {
@@ -1163,32 +1163,36 @@ where
         &self,
         vault: &Vault,
         candidate: &mut FormulaCandidate,
-        own_note: Option<(i64, &str)>,
+        own_note: Option<(&str, &str)>,
         keys: &BTreeSet<String>,
         deep: bool,
         filters: &[FormulaProgram],
         context: &mut DerivationContext<'_>,
     ) -> Result<()> {
         let (file_id, note, block_id) = match own_note {
-            Some((file_id, note)) => (file_id, note.to_string(), Some(candidate.entity_id.clone())),
+            Some((file_id, note)) => (
+                file_id.to_string(),
+                note.to_string(),
+                Some(candidate.entity_id.clone()),
+            ),
             None => {
                 let note = candidate.entity_id.clone();
-                let file_id =
-                    self.conn
-                        .query_row("SELECT id FROM files WHERE path=?1", [&note], |row| {
-                            row.get(0)
-                        })?;
+                let file_id = self.conn.query_row(
+                    "SELECT file_id FROM files WHERE path=?1",
+                    [&note],
+                    |row| row.get::<_, String>(0),
+                )?;
                 (file_id, note, None)
             }
         };
         let block_id = block_id.as_deref();
-        let fields = self.schema_formulas(file_id)?;
+        let fields = self.schema_formulas(&file_id)?;
         let mut needed = keys.clone();
         let registry = context.registry.producing(&mut needed, &fields);
         let mut properties = match block_id {
             Some(block_id) => self.effective_properties(block_id)?,
             None => {
-                let mut properties = self.note_properties(file_id)?;
+                let mut properties = self.note_properties(&file_id)?;
                 self.add_virtual_relation_properties(
                     &note,
                     &context.metrics.relations,
@@ -1200,7 +1204,7 @@ where
         let no_formula_keys = BTreeSet::new();
         self.add_derived_properties_for_formula_keys(
             vault,
-            file_id,
+            &file_id,
             &note,
             block_id,
             &mut properties,
@@ -1238,7 +1242,7 @@ where
         for key in keys.iter().filter(|key| fields.contains_key(*key)) {
             let (value, problem) = self.formula_property_value(
                 vault,
-                file_id,
+                &file_id,
                 &note,
                 block_id,
                 key,
@@ -1256,7 +1260,7 @@ where
         if deep {
             let data = self.formula_data(
                 vault,
-                file_id,
+                &file_id,
                 &note,
                 block_id,
                 &properties,
@@ -1321,15 +1325,15 @@ where
                 let mut found = Vec::<(String, FormulaValue)>::new();
                 for path in paths {
                     if !note_properties.contains_key(path) {
-                        let file_id: Option<i64> = self
+                        let file_id: Option<String> = self
                             .conn
                             .query_row(
-                                "SELECT id FROM files WHERE path=?1",
+                                "SELECT file_id FROM files WHERE path=?1",
                                 [path.as_str()],
                                 |row| row.get(0),
                             )
                             .optional()?;
-                        let mut properties = match file_id {
+                        let mut properties = match &file_id {
                             Some(file_id) => self.note_properties(file_id)?,
                             None => Vec::new(),
                         };
@@ -1350,7 +1354,7 @@ where
                             let no_formula_keys = BTreeSet::new();
                             self.add_derived_properties_for_formula_keys(
                                 vault,
-                                file_id,
+                                &file_id,
                                 path,
                                 None,
                                 &mut properties,
@@ -1366,7 +1370,7 @@ where
                             )?;
                             let (formula_value, problem) = self.formula_property_value(
                                 vault,
-                                file_id,
+                                &file_id,
                                 path,
                                 None,
                                 key,
@@ -1423,7 +1427,7 @@ where
     pub(super) fn formula_property_value(
         &self,
         vault: &Vault,
-        file_id: i64,
+        file_id: &str,
         note: &str,
         block_id: Option<&str>,
         key: &str,
@@ -1505,7 +1509,7 @@ where
     pub(super) fn add_derived_properties(
         &self,
         vault: &Vault,
-        file_id: i64,
+        file_id: &str,
         note: &str,
         block_id: Option<&str>,
         properties: &mut Vec<EffectiveProperty>,
@@ -1520,7 +1524,7 @@ where
     pub(super) fn add_derived_properties_for_formula_keys(
         &self,
         vault: &Vault,
-        file_id: i64,
+        file_id: &str,
         note: &str,
         block_id: Option<&str>,
         properties: &mut Vec<EffectiveProperty>,
@@ -1892,9 +1896,9 @@ where
     }
 
     pub(super) fn formula_candidate_for_note(&self, path: &str) -> Result<FormulaCandidate> {
-        let file_id: Option<i64> = self
+        let file_id: Option<String> = self
             .conn
-            .query_row("SELECT id FROM files WHERE path=?1", [path], |row| {
+            .query_row("SELECT file_id FROM files WHERE path=?1", [path], |row| {
                 row.get(0)
             })
             .optional()?;
@@ -1910,7 +1914,7 @@ where
                 ..FormulaCandidate::default()
             });
         };
-        let properties = self.note_properties(file_id)?;
+        let properties = self.note_properties(&file_id)?;
         Ok(FormulaCandidate {
             entity_id: path.to_string(),
             properties: formula_properties(&properties),
@@ -1948,11 +1952,14 @@ where
 
     /// The compiled formula fields of one note. One that does not compile is left out;
     /// its own diagnostic reports it.
-    pub(super) fn schema_formulas(&self, file_id: i64) -> Result<BTreeMap<String, FormulaProgram>> {
+    pub(super) fn schema_formulas(
+        &self,
+        file_id: &str,
+    ) -> Result<BTreeMap<String, FormulaProgram>> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT key,formula FROM field_rules WHERE file_id=?1 AND formula IS NOT NULL",
         )?;
-        let rows = stmt.query_map([file_id], |row| {
+        let rows = stmt.query_map([&file_id], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })?;
         let mut programs = BTreeMap::new();
@@ -1966,7 +1973,7 @@ where
     }
 
     /// The schema formulas of one note, so a rule's `property("x")` reads a formula field.
-    pub(super) fn schema_formula_engine(&self, file_id: i64) -> Result<FormulaEngine> {
+    pub(super) fn schema_formula_engine(&self, file_id: &str) -> Result<FormulaEngine> {
         let mut engine = FormulaEngine::default();
         for (key, program) in self.schema_formulas(file_id)? {
             engine.insert_program(key, program);
@@ -1976,7 +1983,7 @@ where
 
     pub(super) fn evaluate_formulas(
         &self,
-        file_id: i64,
+        file_id: &str,
         formula_ids: &[String],
         data: &FormulaData,
     ) -> Result<BTreeMap<String, crate::formula::FormulaResult>> {
@@ -1990,14 +1997,14 @@ where
                  WHERE file_id=?1 AND code='invalid_formula' AND key IS NOT NULL",
             )?;
             diagnosed_formulas.extend(
-                stmt.query_map([file_id], |row| row.get::<_, String>(0))?
+                stmt.query_map([&file_id], |row| row.get::<_, String>(0))?
                     .collect::<rusqlite::Result<Vec<_>>>()?,
             );
         }
         let mut stmt = self.conn.prepare_cached(
             "SELECT key,formula FROM field_rules WHERE file_id=?1 AND formula IS NOT NULL",
         )?;
-        let rows = stmt.query_map([file_id], |row| {
+        let rows = stmt.query_map([&file_id], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })?;
         for row in rows {
