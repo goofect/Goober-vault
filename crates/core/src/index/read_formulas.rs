@@ -456,7 +456,7 @@ where
         let source_edges = read_relation_edges(
             &self.conn,
             "SELECT predicate,origin_key,source_path,target_path,target_text,origin,
-                    block_id,span_start,span_end
+                    block_id,byte_start,byte_end
                FROM relation_edge_sources
               ORDER BY predicate,source_path,target_text,edge_id",
         )?;
@@ -500,7 +500,7 @@ where
         let edges = read_relation_edges(
             &self.conn,
             "SELECT predicate,origin_key,source_path,target_path,target_text,origin,
-                    block_id,span_start,span_end
+                    block_id,byte_start,byte_end
                FROM cache_relation_edges
               ORDER BY predicate,source_path,target_text,cache_id",
         )?;

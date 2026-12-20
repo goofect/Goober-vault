@@ -2546,24 +2546,24 @@ fn assert_query_caches_match_oracles(index: &Index) {
             (
                 "relation edges",
                 "SELECT EXISTS(SELECT predicate,origin_key,source_path,target_path,target_text,
-                                      origin,block_id,span_start,span_end FROM relation_edges
+                                      origin,block_id,byte_start,byte_end FROM relation_edges
                                 EXCEPT SELECT predicate,origin_key,source_path,target_path,target_text,
-                                      origin,block_id,span_start,span_end FROM cache_relation_edges)
+                                      origin,block_id,byte_start,byte_end FROM cache_relation_edges)
                     OR EXISTS(SELECT predicate,origin_key,source_path,target_path,target_text,
-                                      origin,block_id,span_start,span_end FROM cache_relation_edges
+                                      origin,block_id,byte_start,byte_end FROM cache_relation_edges
                                 EXCEPT SELECT predicate,origin_key,source_path,target_path,target_text,
-                                      origin,block_id,span_start,span_end FROM relation_edges)",
+                                      origin,block_id,byte_start,byte_end FROM relation_edges)",
             ),
             (
                 "promoted edges",
                 "SELECT EXISTS(SELECT predicate,origin_key,source_path,target_path,target_text,
-                                      origin,block_id,span_start,span_end FROM promoted_edges
+                                      origin,block_id,byte_start,byte_end FROM promoted_edges
                                 EXCEPT SELECT predicate,origin_key,source_path,target_path,target_text,
-                                      origin,block_id,span_start,span_end FROM cache_promoted_edges)
+                                      origin,block_id,byte_start,byte_end FROM cache_promoted_edges)
                     OR EXISTS(SELECT predicate,origin_key,source_path,target_path,target_text,
-                                      origin,block_id,span_start,span_end FROM cache_promoted_edges
+                                      origin,block_id,byte_start,byte_end FROM cache_promoted_edges
                                 EXCEPT SELECT predicate,origin_key,source_path,target_path,target_text,
-                                      origin,block_id,span_start,span_end FROM promoted_edges)",
+                                      origin,block_id,byte_start,byte_end FROM promoted_edges)",
             ),
             (
                 "relation closure",
@@ -2718,7 +2718,7 @@ fn oracle_promoted_edges(
         let mut stmt = index
             .conn
             .prepare(
-                "SELECT f.path,f.file_id,l.target,l.block_id,l.span_start,l.span_end,
+                "SELECT f.path,f.file_id,l.target,l.block_id,l.byte_start,l.byte_end,
                             (SELECT h.heading_path FROM block_ancestry a
                                JOIN blocks h ON h.block_id=a.ancestor_id
                               WHERE a.block_id=l.block_id AND h.kind='heading'
@@ -2726,7 +2726,7 @@ fn oracle_promoted_edges(
                               ORDER BY a.depth LIMIT 1)
                        FROM links l JOIN files f ON f.file_id=l.file_id
                       WHERE l.wiki=1 AND l.kind='wikilink' AND l.block_id IS NOT NULL
-                        AND l.span_start IS NOT NULL AND l.span_end IS NOT NULL
+                        AND l.byte_start IS NOT NULL AND l.byte_end IS NOT NULL
                       ORDER BY f.path,l.ordinal",
             )
             .unwrap();
@@ -2858,7 +2858,7 @@ fn assert_promoted_edges_cache_matches_oracle(index: &Index, vault: &Vault) {
             .conn
             .prepare(
                 "SELECT predicate,origin_key,source_path,target_path,target_text,origin,
-                            block_id,span_start,span_end
+                            block_id,byte_start,byte_end
                        FROM cache_promoted_edges",
             )
             .unwrap();
@@ -3016,13 +3016,13 @@ fn cache_parity_rows(index: &Index) -> Vec<String> {
                    LEFT JOIN blocks s ON s.block_id=c.source_block_id
                  UNION ALL
                  SELECT json_array('edge',e.predicate,e.origin_key,e.source_path,e.target_path,
-                                   e.target_text,e.origin,owner.path,b.ordinal,e.span_start,e.span_end)
+                                   e.target_text,e.origin,owner.path,b.ordinal,e.byte_start,e.byte_end)
                    FROM cache_relation_edges e
                    LEFT JOIN blocks b ON b.block_id=e.block_id
                    LEFT JOIN files owner ON owner.file_id=b.file_id
                  UNION ALL
                  SELECT json_array('promoted',e.predicate,e.origin_key,e.source_path,e.target_path,
-                                   e.target_text,e.origin,owner.path,b.ordinal,e.span_start,e.span_end)
+                                   e.target_text,e.origin,owner.path,b.ordinal,e.byte_start,e.byte_end)
                    FROM cache_promoted_edges e
                    LEFT JOIN blocks b ON b.block_id=e.block_id
                    LEFT JOIN files owner ON owner.file_id=b.file_id
@@ -3764,7 +3764,7 @@ fn full_relation_refresh_clears_stale_rows_when_no_predicates_are_declared() {
             .execute(
                 "INSERT INTO cache_relation_edges(
                    predicate,origin_key,source_path,target_path,target_text,origin,
-                   block_id,span_start,span_end
+                   block_id,byte_start,byte_end
                  ) VALUES('predicate','field','item.md','entry.md','[[entry]]','authored',NULL,NULL,NULL)",
                 [],
             )

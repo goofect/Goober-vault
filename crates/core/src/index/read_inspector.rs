@@ -508,7 +508,7 @@ where
             })
             .collect::<Result<Vec<_>>>()?;
         let mut stmt = self.conn.prepare_cached(
-            "SELECT code,message,schema_id,key,span_start,span_end FROM metadata_diagnostics
+            "SELECT code,message,schema_id,key,byte_start,byte_end FROM metadata_diagnostics
              WHERE file_id=?1 AND (schema_id IS NOT NULL OR key IS NOT NULL
                OR code IN ('ambiguous_link','alias_collision','unresolved_alias'))
              ORDER BY diagnostic_id",
