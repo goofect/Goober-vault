@@ -216,6 +216,12 @@ pub struct EffectiveProperty {
     pub axis: Option<String>,
     pub inheritance_depth: u32,
     pub conflicted: bool,
+    /// Why the value is conflicted: `duplicate` (the scope holds the key twice), `storage`
+    /// (markdown and catalog both hold it) or `catalog_heads` (the catalog has diverging
+    /// heads). `None` when not conflicted or when the source is not an indexed row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub conflict_kind: Option<String>,
     pub diagnostics: Vec<MetadataDiagnostic>,
 }
 

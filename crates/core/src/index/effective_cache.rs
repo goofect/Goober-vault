@@ -363,6 +363,7 @@ pub(super) fn resolve_index_effective_properties(
                 axis: (depth > 0).then(|| "structural".into()),
                 inheritance_depth: depth,
                 conflicted: conflict,
+                conflict_kind: None,
                 diagnostics,
             });
         }
