@@ -12,7 +12,7 @@ A desktop notes app for Obsidian-compatible Markdown vaults.
 
 ## Source of truth
 
-`docs/implementation-roadmap.md` is the spec. Read the parts relevant to your task before changing code: the architecture invariants (section 2), the stage you are working in, the test plan (section 10), and the decision log (D1 onward).
+`docs/implementation-roadmap.md` (revision 3-standalone, 2026-12-19) is the spec. Read the parts relevant to your task before changing code: the core invariants (section 3, `INV-*` ids), the stage or workstream you are working in (sections 7 and 8), and the verification matrix and CI gates (section 10 verification matrix). The legacy roadmap with its `D1`-`D157` decision log, Appendices A to C and test plan is frozen at `docs/archive/legacy-roadmap-D1-D157.md`; section 13 of the roadmap maps each `D#` to its new home. Where the two differ, revision 3 wins.
 
 - Do not edit the roadmap unless the task is explicitly to update it. If you think it is wrong, unclear, or contradicts the code, say so in your report and ask.
 - Build the committed roadmap. A roadmap draft with uncommitted changes is not approval: report what differs and wait for it to be committed.
@@ -21,17 +21,17 @@ A desktop notes app for Obsidian-compatible Markdown vaults.
 
 ## Architecture rules you must not break
 
-1. **Declare, don't hardcode (invariant 10, D25).** No code names a note type, property, predicate, view, panel, or layout. These come from files in `.notes-app/`. Code supplies primitives only: value types, the expression grammar, view kinds, the patch path, a minimal fallback layout and keymap, the task-status fallback, and the interop keys `tags` and `aliases`. Deleting every declared file must still leave a working app.
-2. **No modes.** There are no built-in workspace modes (D8).
-3. **App state lives in `.notes-app/`.** There is no `.vault/` directory (D2).
-4. **Markdown stays portable.** The app never writes generated IDs, collaboration state, or app-only markers into a note's Markdown unless the roadmap says so. Generated IDs live in the catalog (D1, D4).
+1. **Declare, don't hardcode (INV-OPEN-01).** No code names a note type, property, predicate, view, panel, or layout. These come from files in `.notes-app/`. Code supplies primitives only: value types, the expression grammar, view kinds, the patch path, a minimal fallback layout and keymap, the task-status fallback, and the interop keys `tags` and `aliases`. Deleting every declared file must still leave a working app.
+2. **No modes.** There are no built-in workspace modes (legacy D8).
+3. **App state lives in `.notes-app/`.** There is no `.vault/` directory (INV-DIR-01).
+4. **Markdown stays portable.** The app never writes generated IDs, collaboration state, or app-only markers into a note's Markdown unless the roadmap says so. Generated IDs live in the catalog (INV-IDX-01).
 5. **Never silently merge or overwrite.** Stale revisions conflict. A limit breach yields a diagnostic, never a partial result. External edits are preserved, reported, and resolved by the user.
 6. **Validation never blocks a save.** Diagnostics are non-blocking.
 7. **Rust owns structure.** Comrak is the only Markdown parser for core and indexing. Lezer is for editor presentation only. Rust owns IDs, structure, byte ranges, validation, formulas, and patching.
 8. **Formulas are never SQL.** The bounded expression language compiles to parameterized queries. Schema-provided SQL is never executed, and the renderer never receives SQL or formula-execution capability.
 9. **Line endings and encoding.** Never normalize line endings automatically. Preserve BOM. Invalid UTF-8 opens read-only. Patches replace only the target bytes.
 10. **Evicted files are not deleted files.** A cloud-evicted or placeholder file is unavailable, not empty and not gone. Never treat a disappearing path as a deletion until confirmed.
-11. **SQLite.** The bundled version must meet the version rule in the roadmap (D45). The index and any other app-owned database never live inside the vault or a sync-managed folder.
+11. **SQLite.** The bundled version must meet the version rule in the roadmap (INV-IDX-02: at least 3.54.1; the code still enforces the older D45 rule until the SQLite bump lands). The index and any other app-owned database never live inside the vault or a sync-managed folder.
 12. **Progressive enhancement.** Native materials, `@scope`, anchor positioning, scoped view transitions, and WebGPU are enhancements with feature detection and fallbacks.
 
 ## How to work
@@ -51,8 +51,8 @@ Discover the exact commands from the repository (workspace manifests, `package.j
 - Rust formatting, lints, and tests pass.
 - Frontend typecheck and tests pass.
 - Generated Host bindings are current.
-- The Appendix A regression harness stays green after any change to indexing or schema logic.
-- New behavior has tests matching the roadmap's test plan (section 10). Add missing ones when you touch an area.
+- The index regression harness (written against legacy Appendix A, now in the archive) stays green after any change to indexing or schema logic.
+- New behavior has tests matching the roadmap's test plan (section 10 verification matrix). Add missing ones when you touch an area.
 
 If a check cannot run in your environment, say so plainly. Do not claim it passed.
 
