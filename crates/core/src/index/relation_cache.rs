@@ -285,10 +285,10 @@ pub(super) fn refresh_relation_caches(
         drop(stmt);
         let mut insert = tx.prepare_cached(
             "INSERT INTO relation_edge_sources(
-               predicate,origin_key,source_path,target_path,target_text,origin,block_id,span_start,span_end)
+               predicate,origin_key,source_path,target_path,target_text,origin,block_id,byte_start,byte_end)
              VALUES(?1,?1,?2,?3,?4,'authored',?5,?6,?7)",
         )?;
-        for (source, predicate, block_id, value_type, text, json, span_start, span_end) in rows {
+        for (source, predicate, block_id, value_type, text, json, byte_start, byte_end) in rows {
             let Some(value) = relation_property_value(&value_type, text, json) else {
                 continue;
             };
@@ -303,8 +303,8 @@ pub(super) fn refresh_relation_caches(
                     target_path,
                     target_text,
                     block_id,
-                    span_start,
-                    span_end,
+                    byte_start,
+                    byte_end,
                 ])?;
             }
         }
@@ -323,7 +323,7 @@ pub(super) fn refresh_relation_caches(
         let today = local_today();
         let mut insert = tx.prepare_cached(
             "INSERT INTO relation_edge_sources(
-               predicate,origin_key,source_path,target_path,target_text,origin,block_id,span_start,span_end)
+               predicate,origin_key,source_path,target_path,target_text,origin,block_id,byte_start,byte_end)
              VALUES(?1,?1,?2,?3,?4,'promoted',?5,?6,?7)",
         )?;
         let source_filter = if full_rebuild {
@@ -332,7 +332,7 @@ pub(super) fn refresh_relation_caches(
             "AND f.path IN (SELECT path FROM relation_dirty_paths)".to_string()
         };
         let query = format!(
-            "SELECT f.path,f.file_id,l.target,l.block_id,l.span_start,l.span_end,
+            "SELECT f.path,f.file_id,l.target,l.block_id,l.byte_start,l.byte_end,
                         (SELECT h.heading_path FROM block_ancestry a
                            JOIN blocks h ON h.block_id=a.ancestor_id
                           WHERE a.block_id=l.block_id AND h.kind='heading'
@@ -340,7 +340,7 @@ pub(super) fn refresh_relation_caches(
                           ORDER BY a.depth LIMIT 1)
                    FROM links l JOIN files f ON f.file_id=l.file_id
                   WHERE l.wiki=1 AND l.kind='wikilink' AND l.block_id IS NOT NULL
-                    AND l.span_start IS NOT NULL AND l.span_end IS NOT NULL {source_filter}
+                    AND l.byte_start IS NOT NULL AND l.byte_end IS NOT NULL {source_filter}
                   ORDER BY f.path,l.ordinal"
         );
         let link_rows = {
@@ -427,12 +427,12 @@ pub(super) fn refresh_relation_caches(
     if full_rebuild {
         tx.execute_batch(
         "INSERT INTO cache_relation_edges(
-           predicate,origin_key,source_path,target_path,target_text,origin,block_id,span_start,span_end)
-           SELECT predicate,origin_key,source_path,target_path,target_text,origin,block_id,span_start,span_end
+           predicate,origin_key,source_path,target_path,target_text,origin,block_id,byte_start,byte_end)
+           SELECT predicate,origin_key,source_path,target_path,target_text,origin,block_id,byte_start,byte_end
              FROM relation_edges;
          INSERT INTO cache_promoted_edges(
-           predicate,origin_key,source_path,target_path,target_text,origin,block_id,span_start,span_end)
-           SELECT predicate,origin_key,source_path,target_path,target_text,origin,block_id,span_start,span_end
+           predicate,origin_key,source_path,target_path,target_text,origin,block_id,byte_start,byte_end)
+           SELECT predicate,origin_key,source_path,target_path,target_text,origin,block_id,byte_start,byte_end
              FROM promoted_edges;
          INSERT INTO cache_relation_closure(predicate,source_path,target_path,depth)
            SELECT predicate,source_path,target_path,depth FROM relation_closure;",
@@ -461,8 +461,8 @@ pub(super) fn refresh_relation_caches(
         )?;
         tx.execute(
             "INSERT INTO cache_relation_edges(
-               predicate,origin_key,source_path,target_path,target_text,origin,block_id,span_start,span_end)
-             SELECT predicate,origin_key,source_path,target_path,target_text,origin,block_id,span_start,span_end
+               predicate,origin_key,source_path,target_path,target_text,origin,block_id,byte_start,byte_end)
+             SELECT predicate,origin_key,source_path,target_path,target_text,origin,block_id,byte_start,byte_end
                FROM relation_edges
               WHERE source_path IN (SELECT path FROM relation_affected_paths)",
             [],
@@ -474,8 +474,8 @@ pub(super) fn refresh_relation_caches(
         )?;
         tx.execute(
             "INSERT INTO cache_promoted_edges(
-               predicate,origin_key,source_path,target_path,target_text,origin,block_id,span_start,span_end)
-             SELECT predicate,origin_key,source_path,target_path,target_text,origin,block_id,span_start,span_end
+               predicate,origin_key,source_path,target_path,target_text,origin,block_id,byte_start,byte_end)
+             SELECT predicate,origin_key,source_path,target_path,target_text,origin,block_id,byte_start,byte_end
                FROM promoted_edges
               WHERE source_path IN (SELECT path FROM relation_dirty_paths)",
             [],
@@ -636,7 +636,7 @@ pub(super) fn refresh_link_diagnostics(tx: &Transaction<'_>, vault: &Vault) -> R
     }
 
     let mut insert = tx.prepare_cached(
-        "INSERT INTO metadata_diagnostics(file_id,code,severity,message,key,span_start,span_end)
+        "INSERT INTO metadata_diagnostics(file_id,code,severity,message,key,byte_start,byte_end)
          VALUES(?1,?2,'warning',?3,?4,?5,?6)",
     )?;
     for (alias, group) in aliases.iter().filter(|(_, group)| group.len() > 1) {
@@ -720,9 +720,9 @@ pub(super) fn refresh_link_diagnostics(tx: &Transaction<'_>, vault: &Vault) -> R
     }
     let link_rows = {
         let mut stmt = tx.prepare_cached(
-            "SELECT f.file_id,f.path,l.target,l.span_start,l.span_end
+            "SELECT f.file_id,f.path,l.target,l.byte_start,l.byte_end
                FROM links l JOIN files f ON f.file_id=l.file_id
-              WHERE l.wiki=1 AND l.span_start IS NOT NULL AND l.span_end IS NOT NULL
+              WHERE l.wiki=1 AND l.byte_start IS NOT NULL AND l.byte_end IS NOT NULL
               ORDER BY f.path,l.ordinal",
         )?;
         stmt.query_map([], |row| {
@@ -736,7 +736,7 @@ pub(super) fn refresh_link_diagnostics(tx: &Transaction<'_>, vault: &Vault) -> R
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?
     };
-    for (file_id, _source_path, target, span_start, span_end) in link_rows {
+    for (file_id, _source_path, target, byte_start, byte_end) in link_rows {
         if target.contains('/') {
             continue;
         }
@@ -767,8 +767,8 @@ pub(super) fn refresh_link_diagnostics(tx: &Transaction<'_>, vault: &Vault) -> R
                     candidates.join(", ")
                 ),
                 None::<String>,
-                span_start,
-                span_end,
+                byte_start,
+                byte_end,
             ])?;
         } else if candidates.is_empty()
             && let Some(matches) = aliases_by_key.get(&name.to_lowercase())
@@ -783,8 +783,8 @@ pub(super) fn refresh_link_diagnostics(tx: &Transaction<'_>, vault: &Vault) -> R
                     "Bare link '{name}' matches an alias, but aliases are not link targets. Use [[{target}|{alias}]]."
                 ),
                 None::<String>,
-                span_start,
-                span_end,
+                byte_start,
+                byte_end,
             ])?;
         }
     }
@@ -847,7 +847,7 @@ pub(super) fn refresh_shape_condition_diagnostics(
         note: None,
     };
     let mut insert = tx.prepare_cached(
-        "INSERT INTO metadata_diagnostics(file_id,code,severity,message,schema_id,key,span_start,span_end)
+        "INSERT INTO metadata_diagnostics(file_id,code,severity,message,schema_id,key,byte_start,byte_end)
          VALUES(?1,'shape_requires_if','warning',?2,?3,?4,?5,?6)",
     )?;
     for (file_id, path) in notes {
