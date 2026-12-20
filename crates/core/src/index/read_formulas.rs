@@ -183,7 +183,7 @@ where
 
     pub(super) fn note_properties(&self, file_id: &str) -> Result<Vec<EffectiveProperty>> {
         let mut stmt = self.conn.prepare_cached(
-            "SELECT p.key,p.origin,p.value_type,p.value_text,p.value_num,p.value_json,p.conflict,
+            "SELECT p.key,p.origin,p.value_type,p.value_text,COALESCE(p.value_num,p.value_int),p.value_json,p.conflict,
                     p.span_start,p.span_end
              FROM properties p WHERE p.file_id=?1 AND p.block_id IS NULL ORDER BY p.property_id",
         )?;
@@ -193,7 +193,7 @@ where
                 row.get::<_, String>(1)?,
                 row.get::<_, String>(2)?,
                 row.get::<_, Option<String>>(3)?,
-                row.get::<_, Option<f64>>(4)?,
+                get_number(row, 4)?,
                 row.get::<_, Option<String>>(5)?,
                 row.get::<_, bool>(6)?,
                 row.get::<_, Option<u32>>(7)?,
@@ -349,7 +349,7 @@ where
 
     pub(super) fn note_metadata(&self, file_id: &str) -> Result<Metadata> {
         let mut stmt = self.conn.prepare_cached(
-            "SELECT key,origin,value_type,value_text,value_num,value_json,conflict,
+            "SELECT key,origin,value_type,value_text,COALESCE(value_num,value_int),value_json,conflict,
                     span_start,span_end
              FROM properties WHERE file_id=?1 AND block_id IS NULL ORDER BY property_id",
         )?;
@@ -359,7 +359,7 @@ where
                 row.get::<_, String>(1)?,
                 row.get::<_, String>(2)?,
                 row.get::<_, Option<String>>(3)?,
-                row.get::<_, Option<f64>>(4)?,
+                get_number(row, 4)?,
                 row.get::<_, Option<String>>(5)?,
                 row.get::<_, bool>(6)?,
                 row.get::<_, Option<u32>>(7)?,
@@ -380,9 +380,7 @@ where
                 _ => continue,
             };
             let value = match value_type {
-                PropertyType::Number => number
-                    .and_then(serde_json::Number::from_f64)
-                    .map(Value::Number),
+                PropertyType::Number => number.map(Value::Number),
                 PropertyType::Boolean => text
                     .as_deref()
                     .and_then(|value| value.parse::<bool>().ok())

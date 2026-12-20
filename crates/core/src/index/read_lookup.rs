@@ -298,7 +298,7 @@ where
             let property = self
                 .conn
                 .query_row(
-                    "SELECT value_type,value_text,value_num,value_json FROM properties
+                    "SELECT value_type,value_text,COALESCE(value_num,value_int),value_json FROM properties
                      WHERE file_id=?1 AND block_id IS NULL AND key=?2 COLLATE NOCASE AND conflict=0
                      ORDER BY property_id DESC LIMIT 1",
                     params![file_id, key],
@@ -306,7 +306,7 @@ where
                         Ok((
                             row.get::<_, String>(0)?,
                             row.get::<_, Option<String>>(1)?,
-                            row.get::<_, Option<f64>>(2)?,
+                            get_number(row, 2)?,
                             row.get::<_, Option<String>>(3)?,
                         ))
                     },
@@ -314,9 +314,7 @@ where
                 .optional()?;
             let value = property.and_then(|(value_type, text, number, json)| {
                 if value_type == "number" {
-                    number
-                        .and_then(serde_json::Number::from_f64)
-                        .map(Value::Number)
+                    number.map(Value::Number)
                 } else {
                     relation_property_value(&value_type, text, json)
                 }
@@ -493,6 +491,7 @@ where
                      AND candidate_value.value_type=current_value.value_type
                      AND candidate_value.value_text IS current_value.value_text
                      AND candidate_value.value_num IS current_value.value_num
+                     AND candidate_value.value_int IS current_value.value_int
                      AND candidate_value.value_json IS current_value.value_json)"
             ));
         }
