@@ -132,9 +132,9 @@ CREATE TABLE files(
   frontmatter_json TEXT            -- the same data as a JSON tree, NULL if the YAML is invalid
 );
 CREATE TABLE blocks(
-  block_id TEXT NOT NULL UNIQUE,  -- durable identity minted in the vault catalog
+  block_id TEXT PRIMARY KEY,      -- durable identity minted in the vault catalog
   file_id TEXT NOT NULL REFERENCES files(file_id) ON DELETE CASCADE,
-  parent_id TEXT REFERENCES blocks(block_id) DEFERRABLE INITIALLY DEFERRED,
+  parent_id TEXT,
   ordinal INTEGER NOT NULL,        -- location
   kind TEXT NOT NULL,
   task_status TEXT,
@@ -145,10 +145,45 @@ CREATE TABLE blocks(
   anchor TEXT,                     -- identity: an authored ^id, or NULL
   anchor_status TEXT,              -- 'primary' | 'duplicate' | NULL
   heading_path TEXT,               -- generated location for headings, e.g. 'Intro#Details'
-  PRIMARY KEY(file_id, ordinal)
+  UNIQUE(file_id, ordinal),
+  UNIQUE(file_id, block_id),
+  FOREIGN KEY(file_id, parent_id) REFERENCES blocks(file_id, block_id)
+    ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED,
+  CHECK(parent_id IS NULL OR parent_id<>block_id)
 );
+CREATE TRIGGER trg_blocks_no_file_id_collision BEFORE INSERT ON blocks
+BEGIN
+  SELECT RAISE(ABORT,'block_id collides with existing file_id')
+  WHERE EXISTS(SELECT 1 FROM files WHERE file_id=NEW.block_id);
+END;
+CREATE TRIGGER trg_files_no_block_id_collision BEFORE INSERT ON files
+BEGIN
+  SELECT RAISE(ABORT,'file_id collides with existing block_id')
+  WHERE EXISTS(SELECT 1 FROM blocks WHERE block_id=NEW.file_id);
+END;
+CREATE TRIGGER trg_blocks_no_cycle_insert BEFORE INSERT ON blocks
+WHEN NEW.parent_id IS NOT NULL
+BEGIN
+  SELECT RAISE(ABORT,'cycle detected in blocks.parent_id')
+  WHERE EXISTS(
+    WITH RECURSIVE anc(id) AS (
+      SELECT NEW.parent_id
+      UNION
+      SELECT b.parent_id FROM blocks b JOIN anc ON b.block_id=anc.id WHERE b.parent_id IS NOT NULL
+    ) SELECT 1 FROM anc WHERE id=NEW.block_id);
+END;
+CREATE TRIGGER trg_blocks_no_cycle_update BEFORE UPDATE OF parent_id ON blocks
+WHEN NEW.parent_id IS NOT NULL
+BEGIN
+  SELECT RAISE(ABORT,'cycle detected in blocks.parent_id')
+  WHERE EXISTS(
+    WITH RECURSIVE anc(id) AS (
+      SELECT NEW.parent_id
+      UNION
+      SELECT b.parent_id FROM blocks b JOIN anc ON b.block_id=anc.id WHERE b.parent_id IS NOT NULL
+    ) SELECT 1 FROM anc WHERE id=NEW.block_id);
+END;
 CREATE INDEX blocks_by_anchor ON blocks(file_id, anchor COLLATE NOCASE) WHERE anchor IS NOT NULL;
-CREATE INDEX blocks_by_id ON blocks(block_id);
 CREATE INDEX blocks_by_parent ON blocks(parent_id);
 CREATE TABLE block_aliases(alias_id TEXT PRIMARY KEY, canonical_id TEXT NOT NULL);
 CREATE VIEW block_resolution AS

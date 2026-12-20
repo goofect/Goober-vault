@@ -8160,3 +8160,41 @@ fn depth_limited_provenance_matches_views_cache_and_resolver_in_every_mode() {
         "view only: {only_view:#?}\nresolver only: {only_rust:#?}"
     );
 }
+
+#[test]
+fn block_keys_reject_cycles_and_id_collisions() {
+    let dir = audit_vault(&[("Alpha.md", "# Alpha\n\ntext\n")]);
+    let (_d, mut idx) = index_for(&dir);
+    idx.sync(&Vault::open(dir.path()).unwrap()).unwrap();
+    let file_id: String = idx
+        .conn
+        .query_row("SELECT file_id FROM files", [], |r| r.get(0))
+        .unwrap();
+    let insert = |id: &str, parent: Option<&str>, ordinal: i64| {
+        idx.conn.execute(
+            "INSERT INTO blocks(block_id,file_id,parent_id,ordinal,kind,line_start,line_end,byte_start,byte_end)
+             VALUES(?1,?2,?3,?4,'paragraph',1,1,0,1)",
+            rusqlite::params![id, file_id, parent, ordinal],
+        )
+    };
+    insert("x:1", None, 100).unwrap();
+    insert("x:2", Some("x:1"), 101).unwrap();
+    // a block id may not equal a file id
+    assert!(insert(&file_id, None, 102).is_err());
+    // a block may not be its own parent
+    assert!(insert("x:3", Some("x:3"), 103).is_err());
+    // re-parenting x:1 under its own child is a cycle
+    assert!(
+        idx.conn
+            .execute("UPDATE blocks SET parent_id='x:2' WHERE block_id='x:1'", [])
+            .is_err()
+    );
+    // a file id may not equal an existing block id
+    assert!(idx
+        .conn
+        .execute(
+            "INSERT INTO files(file_id,path,size,hash,title,title_key) VALUES('x:1','Z.md',0,'h','Z','z')",
+            []
+        )
+        .is_err());
+}
