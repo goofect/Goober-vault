@@ -18,7 +18,10 @@ use proptest::prelude::*;
 
 /// Names that arrive beside real notes. Each is (path relative to the vault, bytes).
 const VAULT_INJECTIONS: &[(&str, &[u8])] = &[
-    ("A.sync-conflict-20261207-101500-ABCDEF7.md", b"# A conflict\n"),
+    (
+        "A.sync-conflict-20261207-101500-ABCDEF7.md",
+        b"# A conflict\n",
+    ),
     ("A (Alex's conflicted copy 2026-12-07).md", b"# A copy\n"),
     ("A (2).md", b"# A numbered\n"),
     (".syncthing.A.md.tmp", b"partial"),
@@ -35,12 +38,21 @@ const CATALOG_INJECTIONS: &[(&str, &[u8])] = &[
     ("ops-2.jsonl", b"{\"not\":\"a catalog line\"}\n"),
     (".syncthing.00000000000000000001.ndjson.tmp", b"{"),
     ("~syncthing~00000000000000000001.ndjson.tmp", b"{"),
-    ("00000000000000000001.sync-conflict-20261207-101500-ABCDEF7.ndjson", b"{\"x\":1}\n"),
+    (
+        "00000000000000000001.sync-conflict-20261207-101500-ABCDEF7.ndjson",
+        b"{\"x\":1}\n",
+    ),
     ("00000000000000000002.ndjson", b""),
     ("checkpoint-deadbeef.json", b"{ not json"),
-    ("foreign-device/00000000000000000001.ndjson", b"{\"device_id\":\"foreign-device\",\"seq"),
+    (
+        "foreign-device/00000000000000000001.ndjson",
+        b"{\"device_id\":\"foreign-device\",\"seq",
+    ),
     ("foreign-device/00000000000000000002.ndjson", b""),
-    ("foreign-device/.syncthing.00000000000000000003.ndjson.tmp", b"{"),
+    (
+        "foreign-device/.syncthing.00000000000000000003.ndjson.tmp",
+        b"{",
+    ),
 ];
 
 fn write(path: &Path, bytes: &[u8]) {
@@ -66,7 +78,8 @@ fn catalog_files(root: &Path) -> Vec<PathBuf> {
 }
 
 fn open_and_settle(vault: &Path, index: &Path) -> Vec<String> {
-    let s = VaultSession::open(vault, index, |_| {}).expect("a sync artifact must never abort open");
+    let s =
+        VaultSession::open(vault, index, |_| {}).expect("a sync artifact must never abort open");
     std::thread::sleep(Duration::from_millis(300));
     let paths = s.entries().iter().map(|e| e.path.clone()).collect();
     // Normal operation keeps working beside the artifacts.
@@ -96,8 +109,20 @@ fn run_case(vault_picks: &[bool], catalog_picks: &[bool]) {
         .collect();
     assert!(!history.is_empty(), "the first open writes catalog history");
 
-    let device_dir = history[0].0.parent().unwrap().parent().unwrap().to_path_buf();
-    let device_name = history[0].0.parent().unwrap().file_name().unwrap().to_owned();
+    let device_dir = history[0]
+        .0
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let device_name = history[0]
+        .0
+        .parent()
+        .unwrap()
+        .file_name()
+        .unwrap()
+        .to_owned();
     for (pick, (name, bytes)) in vault_picks.iter().zip(VAULT_INJECTIONS) {
         if *pick {
             write(&root.join(name), bytes);
@@ -134,7 +159,11 @@ fn run_case(vault_picks: &[bool], catalog_picks: &[bool]) {
     }
     for (pick, (name, bytes)) in vault_picks.iter().zip(VAULT_INJECTIONS) {
         if *pick {
-            assert_eq!(&fs::read(root.join(name)).unwrap(), bytes, "{name} was altered");
+            assert_eq!(
+                &fs::read(root.join(name)).unwrap(),
+                bytes,
+                "{name} was altered"
+            );
         }
     }
 }
@@ -169,8 +198,14 @@ fn conflict_copies_are_flagged_and_left_in_place() {
     let index = tempfile::tempdir().unwrap();
     let root = vault.path();
     write(&root.join("A.md"), b"# A\n");
-    write(&root.join("A.sync-conflict-20261207-101500-ABCDEF7.md"), b"# A other\n");
-    write(&root.join("Orphan.sync-conflict-20261207-101500-ABCDEF7.md"), b"# O\n");
+    write(
+        &root.join("A.sync-conflict-20261207-101500-ABCDEF7.md"),
+        b"# A other\n",
+    );
+    write(
+        &root.join("Orphan.sync-conflict-20261207-101500-ABCDEF7.md"),
+        b"# O\n",
+    );
     let s = VaultSession::open(root, index.path(), |_| {}).unwrap();
     std::thread::sleep(Duration::from_millis(300));
     let flagged: Vec<String> = s
@@ -181,6 +216,12 @@ fn conflict_copies_are_flagged_and_left_in_place() {
         .collect();
     assert_eq!(flagged, ["A.sync-conflict-20261207-101500-ABCDEF7.md"]);
     drop(s);
-    assert!(root.join("A.sync-conflict-20261207-101500-ABCDEF7.md").exists());
-    assert!(root.join("Orphan.sync-conflict-20261207-101500-ABCDEF7.md").exists());
+    assert!(
+        root.join("A.sync-conflict-20261207-101500-ABCDEF7.md")
+            .exists()
+    );
+    assert!(
+        root.join("Orphan.sync-conflict-20261207-101500-ABCDEF7.md")
+            .exists()
+    );
 }

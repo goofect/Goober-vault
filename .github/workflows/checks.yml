@@ -96,13 +96,37 @@ jobs:
       - name: Tool tests
         run: node tools/work.test.mjs && node tools/lanes/test.mjs && node tools/lanes/watch.test.mjs
 
-  # The required status check; it passes only when both halves did.
+  # Roadmap section 10 release gates 1 to 3, run by name so a failure says which gate broke.
+  # Gate 4 (physical-device CJK IME) cannot run in CI; see docs/release-gates.md.
+  release-gates:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Gate 1, SQLite version and Cargo lockfile audit
+        run: cargo test -p notes-core --test gate_sqlite_lockfile
+
+      - name: Gate 2, property-based SQLite oracle fuzzing
+        run: cargo test -p notes-core --test gate_oracle_fuzz
+        env:
+          PROPTEST_CASES: "2000"
+
+      - name: Gate 3, sync and eviction resilience fuzzing
+        run: cargo test -p notes-core --test gate_sync_resilience
+
+  # The required status check; it passes only when every job did.
   checks:
-    needs: [rust, ui]
+    needs: [rust, ui, release-gates]
     if: always()
     runs-on: ubuntu-24.04
     steps:
-      - run: test "${{ needs.rust.result }}" = success && test "${{ needs.ui.result }}" = success
+      - run: test "${{ needs.rust.result }}" = success && test "${{ needs.ui.result }}" = success && test "${{ needs.release-gates.result }}" = success
 
   # Compiles the desktop app with the same script people run locally (tools/build-app.sh), so a
   # Tauri or bundling break shows up on the pull request, not at release time. It builds the

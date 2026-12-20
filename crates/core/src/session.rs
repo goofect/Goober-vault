@@ -2369,10 +2369,17 @@ impl VaultSession {
             // A truncated or evicted segment of this device's own history pauses event creation
             // (roadmap section 10, gate 3). Opening must not abort and history must not change,
             // so the vault opens read-only until the segment is whole again.
-            Err(error @ Error::Catalog(_)) if !catalog.sync_state().incomplete_devices.is_empty() => {
+            Err(error @ Error::Catalog(_))
+                if !catalog.sync_state().incomplete_devices.is_empty() =>
+            {
                 drop(index);
                 let sink = sink.clone();
-                return Self::open_read_only(root, storage, move |events| sink.publish(events), Some(error));
+                return Self::open_read_only(
+                    root,
+                    storage,
+                    move |events| sink.publish(events),
+                    Some(error),
+                );
             }
             Err(error) => return Err(error),
         };
