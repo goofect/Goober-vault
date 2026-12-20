@@ -163,10 +163,15 @@ pub(super) fn write_note(
         [&id],
         |row| row.get(0),
     )?;
+    let search_tags = frontmatter_tags(fm.and_then(|f| f.value.as_ref()))
+        .into_iter()
+        .chain(analysis.tags.iter().map(|tag| tag.name.clone()))
+        .collect::<Vec<_>>()
+        .join(" ");
     let mut fts_stmt = tx.prepare_cached(
-        "INSERT INTO note_fts(rowid, file_id, title, body, tags) VALUES(?1, ?2, ?3, ?4, '')",
+        "INSERT INTO note_fts(rowid, file_id, title, body, tags) VALUES(?1, ?2, ?3, ?4, ?5)",
     )?;
-    fts_stmt.execute(params![fts_rowid, id, title, analysis.text])?;
+    fts_stmt.execute(params![fts_rowid, id, title, analysis.text, search_tags])?;
     drop(fts_stmt);
 
     let mut stmt = tx.prepare_cached(
