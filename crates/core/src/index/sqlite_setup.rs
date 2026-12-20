@@ -1,4 +1,4 @@
-//! SQLite version rule (D45), storage-location checks and the index schema.
+//! SQLite version rule (INV-IDX-02), storage-location checks and the index schema.
 
 use super::*;
 
@@ -17,15 +17,9 @@ pub(super) fn parse_relation_cardinality(
 }
 
 pub(super) fn sqlite_version_is_supported(version: i32) -> bool {
-    // SQLite encodes its version as major * 1_000_000 + minor * 1_000 + patch.
-    // Compare the components so the 3.52 line is rejected as a whole, while later
-    // 3.x releases (including a future three-digit minor) remain accepted.
-    let (major, minor, patch) = (
-        version / 1_000_000,
-        (version / 1_000) % 1_000,
-        version % 1_000,
-    );
-    (major == 3 && minor == 51 && patch >= 3) || (major == 3 && minor >= 53) || major > 3
+    // INV-IDX-02: at least 3.54.1 (target 3.55.0). 3.54.0, every 3.52 release and anything
+    // older are refused. SQLite encodes its version as major * 1_000_000 + minor * 1_000 + patch.
+    version >= 3_054_001
 }
 
 pub(super) fn check_sqlite_version(version: i32, label: &str) -> Result<()> {
