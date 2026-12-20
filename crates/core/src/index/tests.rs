@@ -37,15 +37,14 @@ fn query_filters_compare_whole_numbers_written_as_integers_or_floats() {
 }
 
 #[test]
-fn sqlite_version_policy_uses_major_minor_patch_and_rejects_the_withdrawn_line() {
+fn sqlite_version_policy_requires_3_54_1_or_later() {
     for (version, expected) in [
-        (3_051_002, false), // 3.51.2
-        (3_051_003, true),  // 3.51.3
-        (3_051_004, true),  // 3.51.4
-        (3_052_000, false), // 3.52.0
-        (3_052_001, false), // 3.52.1
-        (3_053_000, true),  // 3.53.0
-        (3_054_001, true),  // later 3.x
+        (3_051_003, false), // 3.51.3 was accepted before INV-IDX-02
+        (3_052_000, false), // 3.52.0, withdrawn
+        (3_053_000, false), // 3.53.0
+        (3_054_000, false), // 3.54.0 is refused
+        (3_054_001, true),  // the floor
+        (3_055_000, true),  // target
         (3_100_000, true),  // future three-digit 3.x minor
         (4_000_000, true),  // future major release
     ] {

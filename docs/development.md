@@ -30,8 +30,8 @@ Run Rust commands from the repo root, and JavaScript commands from `app/`.
 The `notes` CLI (W5) also has `validate`, `query`, `patch`, `migrate`, `index`,
 `transfer`, `catalog`, `doctor`, and `context`; run `cargo run -p notes-cli -- --help`.
 
-SQLite must meet the roadmap's version rule (D45): 3.51.3 and later 3.51 releases, or 3.53.0
-and later. Every 3.52 release is refused. Check the rule before changing the bundled SQLite.
+SQLite must meet the roadmap's version rule (INV-IDX-02): 3.54.1 or later. 3.54.0, every 3.52
+release and anything older are refused. Check the rule before changing the bundled SQLite.
 
 ## Libraries added only when their stage starts
 
