@@ -1319,6 +1319,16 @@ export function PropertyInspector(props: Props) {
     );
   }
 
+  /** Tooltip for a property key: the key, plus why its value is conflicted when it is. */
+  function conflictTitle(key: string, value: EffectiveProperty | undefined) {
+    if (!value?.conflicted) return key;
+    const why = value.conflict_kind === "duplicate" ? "set more than once in this scope"
+      : value.conflict_kind === "storage" ? "set in both the note and the app"
+      : value.conflict_kind === "catalog_heads" ? "app values from different devices disagree"
+      : "in conflict";
+    return `${key} (conflict: ${why})`;
+  }
+
   function control(field: PropertyInspectorData["fields"][number], value: EffectiveProperty | undefined, slot = false) {
     const snapshot = data();
     if (!snapshot) return null;
@@ -1447,8 +1457,8 @@ export function PropertyInspector(props: Props) {
             </Show>
             <div class="property-inspector-list">
               <For each={directRows()}>{({ field, value, slot, readonly }) => (
-                <div class="property-inspector-row" data-origin={value?.origin ?? (slot ? "empty" : undefined)}>
-                  <span class="property-inspector-key" title={field.key}>{field.key}</span>
+                <div class="property-inspector-row" data-origin={value?.origin ?? (slot ? "empty" : undefined)} data-conflict={value?.conflicted ? (value.conflict_kind ?? "unknown") : undefined}>
+                  <span class="property-inspector-key" title={conflictTitle(field.key, value)}>{field.key}</span>
                   {readonly ? <span class="property-inspector-value" title={textValue(value?.value)}>{textValue(value?.value)}</span> : control(field, value, slot)}
                   <span class="property-inspector-source">{value?.origin === "catalog" ? "App" : slot ? "Empty" : "Direct"}</span>
                   <Show when={!slot && field.storage === "app" && value?.origin === "catalog"}>
