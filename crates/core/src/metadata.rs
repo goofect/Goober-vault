@@ -166,11 +166,46 @@ pub struct Metadata {
     pub diagnostics: Vec<MetadataDiagnostic>,
 }
 
+/// Largest magnitude a JavaScript number holds exactly.
+const MAX_SAFE_INTEGER: u64 = 1 << 53;
+
+fn exact_integers_as_strings(value: &Value) -> Value {
+    match value {
+        Value::Number(number) => match (number.as_i64(), number.as_u64()) {
+            (Some(int), _) if int.unsigned_abs() > MAX_SAFE_INTEGER => {
+                Value::String(int.to_string())
+            }
+            (_, Some(int)) if int > MAX_SAFE_INTEGER => Value::String(int.to_string()),
+            _ => value.clone(),
+        },
+        Value::Array(items) => Value::Array(items.iter().map(exact_integers_as_strings).collect()),
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(key, item)| (key.clone(), exact_integers_as_strings(item)))
+                .collect(),
+        ),
+        _ => value.clone(),
+    }
+}
+
+fn serialize_exact_integers<S: serde::Serializer>(
+    value: &Option<Value>,
+    serializer: S,
+) -> std::result::Result<S::Ok, S::Error> {
+    value
+        .as_ref()
+        .map(exact_integers_as_strings)
+        .serialize(serializer)
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct EffectiveProperty {
     pub key: String,
     pub value_type: PropertyType,
+    /// Integers beyond 2^53 serialize as decimal strings so a JavaScript reader cannot round
+    /// them (roadmap section 9).
     #[ts(type = "unknown | null")]
+    #[serde(serialize_with = "serialize_exact_integers")]
     pub value: Option<Value>,
     /// Origin label for rule-derived, default, or projected values.
     pub source: Option<String>,
