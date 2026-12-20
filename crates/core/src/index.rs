@@ -1,10 +1,13 @@
 //! The index: a SQLite database OUTSIDE the vault, derived entirely from the vault's files
 //! and safe to delete at any time. It never holds note bodies:
 //!
-//! - `fts` is a contentless FTS5 table (`content=''`, `contentless_delete=1`). It stores
-//!   the search terms only; snippets are cut from the file itself, read on demand.
-//! - There are no triggers. Every change to a note is written by `write_note` inside the
-//!   sync transaction, which deletes the note's old FTS row and inserts the new one.
+//! - `note_fts` is a contentless FTS5 table (`content=''`, `contentless_delete=1`,
+//!   `contentless_unindexed=1`) keyed by `file_id`. It stores the search terms only;
+//!   snippets are cut from the file itself, read on demand. Its `tags` column is not
+//!   filled yet.
+//! - The only triggers keep `scopes` and the block-key rules (cycles, id collisions).
+//!   Every change to a note is written by `write_note` inside the sync transaction,
+//!   which deletes the note's old FTS row and inserts the new one.
 //!
 //! One writer: `Index` is owned by a single worker thread (see `session.rs`); everything
 //! else reads through `IndexReader`, a separate read-only connection. WAL lets readers
@@ -207,7 +210,7 @@ pub struct PropertyKey {
 }
 
 /// Bump when the schema changes; an index with another version is rebuilt.
-const SCHEMA_VERSION: i64 = 23;
+const SCHEMA_VERSION: i64 = 28;
 /// Notes read and parsed in parallel per step, so only this many bodies are in memory.
 const CHUNK: usize = 16;
 const STATEMENT_CACHE_CAPACITY: usize = 128;
@@ -236,7 +239,7 @@ pub struct SyncReport {
     pub changed: Vec<(String, Revision)>,
     pub removed: Vec<String>,
     /// Detected by content hash: a note that disappeared and one that appeared with the
-    /// same bytes in the same sync. The index keeps its identity (files.id).
+    /// same bytes in the same sync. The index keeps its identity (files.file_id).
     pub renamed: Vec<(String, String)>,
     /// Durable block IDs that disappeared during this pass, with exact candidates only.
     pub identity_reviews: Vec<IdentityReview>,
@@ -300,7 +303,7 @@ impl SyncReport {
 }
 
 struct Row {
-    id: i64,
+    id: String,
     hash: String,
     size: i64,
     mtime_ms: Option<i64>,
@@ -469,6 +472,8 @@ struct NoteWriteOptions<'a> {
     schemas: &'a SchemaRegistry,
     task_statuses: &'a crate::metadata::TaskStatusMap,
     lossy: bool,
+    /// Catalog note ids by vault-relative path; paths missing here get a session-only id.
+    catalog_file_ids: &'a HashMap<String, String>,
 }
 
 /// A sync or rebuild written in an open transaction, not yet visible to readers.

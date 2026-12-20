@@ -16,7 +16,7 @@ where
     ) -> Result<Vec<IndexedBlockReferrer>> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT f.path, f.size, f.modified, f.hash, l.target, l.kind
-             FROM links l JOIN files f ON f.id = l.file_id
+             FROM links l JOIN files f ON f.file_id = l.file_id
              WHERE l.target LIKE ?1 COLLATE NOCASE OR instr(l.target, '%') > 0",
         )?;
         // Authored anchors are restricted to ASCII letters, digits, and hyphens, so they
@@ -83,7 +83,7 @@ where
     /// The IDs of the schemas a note matches, in matching order (D10).
     pub fn note_schema_ids(&self, path: &str) -> Result<Vec<String>> {
         let mut statement = self.conn.prepare_cached(
-            "SELECT m.schema_id FROM schema_matches m JOIN files f ON f.id=m.file_id
+            "SELECT m.schema_id FROM schema_matches m JOIN files f ON f.file_id=m.file_id
              WHERE f.path=?1 ORDER BY m.ordinal",
         )?;
         let ids = statement
@@ -112,7 +112,7 @@ where
             .ok_or_else(|| Error::NotANote(path.to_string()))?;
         let mut stmt = self.conn.prepare_cached(
             "SELECT b.block_id,b.kind,b.line_start,b.anchor,b.heading_path,b.anchor_status
-             FROM blocks b JOIN files f ON f.id=b.file_id
+             FROM blocks b JOIN files f ON f.file_id=b.file_id
              WHERE f.path=?1 ORDER BY b.ordinal",
         )?;
         let rows = stmt.query_map([path], |row| {
@@ -812,7 +812,7 @@ where
         let representative = &rows[0].note;
         let mut statement = self.conn.prepare_cached(
             "SELECT r.key,r.value_type,r.items_json,r.object_value FROM field_rules r
-             JOIN files f ON f.id=r.file_id
+             JOIN files f ON f.file_id=r.file_id
              WHERE f.path=?1
              ORDER BY r.required DESC,r.display_order,r.key COLLATE NOCASE",
         )?;
@@ -851,7 +851,7 @@ where
         let mut fields = Vec::new();
         let mut seen = HashSet::new();
         let mut statement = self.conn.prepare_cached(
-            "SELECT r.key FROM field_rules r JOIN files f ON f.id=r.file_id
+            "SELECT r.key FROM field_rules r JOIN files f ON f.file_id=r.file_id
              WHERE f.path=?1
              ORDER BY r.required DESC,r.display_order,r.key COLLATE NOCASE",
         )?;
@@ -919,7 +919,7 @@ where
                 }
                 if let Some(schema_id) = schema_id {
                     let matched: bool = self.conn.query_row(
-                        "SELECT EXISTS(SELECT 1 FROM schema_matches m JOIN files f ON f.id=m.file_id
+                        "SELECT EXISTS(SELECT 1 FROM schema_matches m JOIN files f ON f.file_id=m.file_id
                          WHERE f.path=?1 AND m.schema_id=?2)",
                         params![row.note, schema_id],
                         |record| record.get(0),
@@ -934,8 +934,8 @@ where
         let Some(source) = source_expression else {
             return Ok(true);
         };
-        let file_id: i64 = self.conn.query_row(
-            "SELECT id FROM files WHERE path=?1",
+        let file_id: String = self.conn.query_row(
+            "SELECT file_id FROM files WHERE path=?1",
             [&row.note],
             |record| record.get(0),
         )?;
@@ -950,7 +950,7 @@ where
         };
         let data = self.formula_data(
             vault,
-            file_id,
+            &file_id,
             &row.note,
             row.block_id.as_deref(),
             &row.properties,
@@ -958,7 +958,7 @@ where
             &mut context,
         )?;
         // The note's formulas, so `where` reads a formula field the view does not show.
-        let mut engine = self.schema_formula_engine(file_id)?;
+        let mut engine = self.schema_formula_engine(&file_id)?;
         engine.insert_program("__view_where", source.clone());
         view_source_verdict(&engine.evaluate("__view_where", &data)?, &row.note)
     }
