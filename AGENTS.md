@@ -31,7 +31,7 @@ A desktop notes app for Obsidian-compatible Markdown vaults.
 8. **Formulas are never SQL.** The bounded expression language compiles to parameterized queries. Schema-provided SQL is never executed, and the renderer never receives SQL or formula-execution capability.
 9. **Line endings and encoding.** Never normalize line endings automatically. Preserve BOM. Invalid UTF-8 opens read-only. Patches replace only the target bytes.
 10. **Evicted files are not deleted files.** A cloud-evicted or placeholder file is unavailable, not empty and not gone. Never treat a disappearing path as a deletion until confirmed.
-11. **SQLite.** The bundled version must meet the version rule in the roadmap (INV-IDX-02: at least 3.54.1; the code still enforces the older D45 rule until the SQLite bump lands). The index and any other app-owned database never live inside the vault or a sync-managed folder.
+11. **SQLite.** The bundled version must meet the version rule in the roadmap (INV-IDX-02: at least 3.54.1). The index and any other app-owned database never live inside the vault or a sync-managed folder.
 12. **Progressive enhancement.** Native materials, `@scope`, anchor positioning, scoped view transitions, and WebGPU are enhancements with feature detection and fallbacks.
 
 ## How to work
