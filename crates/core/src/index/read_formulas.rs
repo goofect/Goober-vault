@@ -184,7 +184,7 @@ where
     pub(super) fn note_properties(&self, file_id: &str) -> Result<Vec<EffectiveProperty>> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT p.key,p.origin,p.value_type,p.value_text,COALESCE(p.value_num,p.value_int),p.value_json,p.conflict,
-                    p.span_start,p.span_end
+                    p.byte_start,p.byte_end
              FROM properties p WHERE p.file_id=?1 AND p.block_id IS NULL ORDER BY p.property_id",
         )?;
         let rows = stmt.query_map([&file_id], |row| {
@@ -350,7 +350,7 @@ where
     pub(super) fn note_metadata(&self, file_id: &str) -> Result<Metadata> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT key,origin,value_type,value_text,COALESCE(value_num,value_int),value_json,conflict,
-                    span_start,span_end
+                    byte_start,byte_end
              FROM properties WHERE file_id=?1 AND block_id IS NULL ORDER BY property_id",
         )?;
         let rows = stmt.query_map([&file_id], |row| {
