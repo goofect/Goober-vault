@@ -8281,3 +8281,37 @@ fn integers_beyond_two_to_the_53_are_stored_and_read_exactly() {
         .value;
     assert_eq!(value, Some(serde_json::json!(big)));
 }
+
+#[test]
+fn effective_property_json_sends_big_integers_as_strings() {
+    let property = |value: serde_json::Value| crate::metadata::EffectiveProperty {
+        key: "count".into(),
+        value_type: PropertyType::Number,
+        value: Some(value),
+        source: None,
+        source_block_id: None,
+        origin: PropertyOrigin::Frontmatter,
+        axis: None,
+        inheritance_depth: 0,
+        conflicted: false,
+        diagnostics: Vec::new(),
+    };
+    let json = |value| serde_json::to_value(property(value)).unwrap()["value"].clone();
+    assert_eq!(
+        json(serde_json::json!(9_007_199_254_740_993_i64)),
+        "9007199254740993"
+    );
+    assert_eq!(
+        json(serde_json::json!(-9_007_199_254_740_993_i64)),
+        "-9007199254740993"
+    );
+    assert_eq!(
+        json(serde_json::json!([9_007_199_254_740_993_i64, 3])),
+        serde_json::json!(["9007199254740993", 3])
+    );
+    assert_eq!(
+        json(serde_json::json!(9_007_199_254_740_992_i64)),
+        9_007_199_254_740_992_i64
+    );
+    assert_eq!(json(serde_json::json!(1.5)), 1.5);
+}
