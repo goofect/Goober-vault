@@ -109,7 +109,7 @@ where
 
         let mut properties = Vec::new();
         let mut stmt = self.conn.prepare_cached(
-            "SELECT block_id,key,origin,value_type,value_text,value_num,value_json,
+            "SELECT block_id,key,origin,value_type,value_text,COALESCE(value_num,value_int),value_json,
                     span_start,span_end,conflict
              FROM properties WHERE file_id=?1 ORDER BY property_id",
         )?;
@@ -121,7 +121,7 @@ where
                 row.get::<_, String>(2)?,
                 row.get::<_, String>(3)?,
                 row.get::<_, Option<String>>(4)?,
-                row.get::<_, Option<f64>>(5)?,
+                get_number(row, 5)?,
                 row.get::<_, Option<String>>(6)?,
                 row.get::<_, Option<u32>>(7)?,
                 row.get::<_, Option<u32>>(8)?,
@@ -816,7 +816,7 @@ where
         storage: Option<crate::metadata::PropertyStorage>,
     ) -> Result<Option<Value>> {
         let mut stmt = self.conn.prepare_cached(
-            "SELECT p.value_type,p.value_text,p.value_num,p.value_json,p.conflict
+            "SELECT p.value_type,p.value_text,COALESCE(p.value_num,p.value_int),p.value_json,p.conflict
              FROM properties p JOIN files f ON f.file_id=p.file_id
              WHERE f.path=?1 AND lower(p.key)=lower(?2)
                AND ((?3 IS NULL AND p.block_id IS NULL) OR p.block_id=?3)
@@ -842,7 +842,7 @@ where
                     Ok((
                         row.get::<_, String>(0)?,
                         row.get::<_, Option<String>>(1)?,
-                        row.get::<_, Option<f64>>(2)?,
+                        get_number(row, 2)?,
                         row.get::<_, Option<String>>(3)?,
                         row.get::<_, bool>(4)?,
                     ))

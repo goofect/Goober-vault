@@ -210,7 +210,7 @@ pub struct PropertyKey {
 }
 
 /// Bump when the schema changes; an index with another version is rebuilt.
-const SCHEMA_VERSION: i64 = 29;
+const SCHEMA_VERSION: i64 = 30;
 /// Notes read and parsed in parallel per step, so only this many bodies are in memory.
 const CHUNK: usize = 16;
 const STATEMENT_CACHE_CAPACITY: usize = 128;
@@ -300,6 +300,20 @@ impl SyncReport {
             && self.removed.is_empty()
             && self.renamed.is_empty()
     }
+}
+
+/// Reads a stored property number exactly: `COALESCE(value_num, value_int)` is REAL for
+/// ordinary numbers and INTEGER for exact integers beyond 2^53.
+fn get_number(
+    row: &rusqlite::Row<'_>,
+    index: usize,
+) -> rusqlite::Result<Option<serde_json::Number>> {
+    use rusqlite::types::ValueRef;
+    Ok(match row.get_ref(index)? {
+        ValueRef::Integer(value) => Some(serde_json::Number::from(value)),
+        ValueRef::Real(value) => serde_json::Number::from_f64(value),
+        _ => None,
+    })
 }
 
 struct Row {

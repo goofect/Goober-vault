@@ -8236,3 +8236,82 @@ fn search_finds_a_note_by_its_tags() {
     assert_eq!(reader.search("topicone", 10).unwrap(), vec!["Alpha.md"]);
     assert_eq!(reader.search("topictwo", 10).unwrap(), vec!["Beta.md"]);
 }
+
+#[test]
+fn integers_beyond_two_to_the_53_are_stored_and_read_exactly() {
+    let big = 9_007_199_254_740_993_i64; // 2^53 + 1, not representable as f64
+    let dir = audit_vault(&[
+        (
+            ".notes-app/schemas/fixture.schema.json",
+            r#"{"$id":"fixture","x-notes":{"match":[{"folder":"**"}]},"properties":{
+                  "count":{"type":"number"}}}"#,
+        ),
+        ("Alpha.md", "---\ncount: 9007199254740993\n---\nbody\n"),
+        ("Beta.md", "---\ncount: 7\n---\nbody\n"),
+    ]);
+    let (_d, mut idx) = index_for(&dir);
+    idx.sync(&Vault::open(dir.path()).unwrap()).unwrap();
+    let row = |path: &str| -> (Option<f64>, Option<i64>) {
+        idx.conn
+            .query_row(
+                "SELECT p.value_num,p.value_int FROM properties p JOIN files f ON f.file_id=p.file_id
+                 WHERE f.path=?1 AND p.key='count'",
+                [path],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap()
+    };
+    assert_eq!(row("Alpha.md"), (None, Some(big)));
+    assert_eq!(row("Beta.md"), (Some(7.0), None));
+    let reader = idx.reader().unwrap();
+    let alpha = reader.note_properties(&{
+        let id: String = idx
+            .conn
+            .query_row("SELECT file_id FROM files WHERE path='Alpha.md'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        id
+    });
+    let value = alpha
+        .unwrap()
+        .into_iter()
+        .find(|p| p.key == "count")
+        .unwrap()
+        .value;
+    assert_eq!(value, Some(serde_json::json!(big)));
+}
+
+#[test]
+fn effective_property_json_sends_big_integers_as_strings() {
+    let property = |value: serde_json::Value| crate::metadata::EffectiveProperty {
+        key: "count".into(),
+        value_type: PropertyType::Number,
+        value: Some(value),
+        source: None,
+        source_block_id: None,
+        origin: PropertyOrigin::Frontmatter,
+        axis: None,
+        inheritance_depth: 0,
+        conflicted: false,
+        diagnostics: Vec::new(),
+    };
+    let json = |value| serde_json::to_value(property(value)).unwrap()["value"].clone();
+    assert_eq!(
+        json(serde_json::json!(9_007_199_254_740_993_i64)),
+        "9007199254740993"
+    );
+    assert_eq!(
+        json(serde_json::json!(-9_007_199_254_740_993_i64)),
+        "-9007199254740993"
+    );
+    assert_eq!(
+        json(serde_json::json!([9_007_199_254_740_993_i64, 3])),
+        serde_json::json!(["9007199254740993", 3])
+    );
+    assert_eq!(
+        json(serde_json::json!(9_007_199_254_740_992_i64)),
+        9_007_199_254_740_992_i64
+    );
+    assert_eq!(json(serde_json::json!(1.5)), 1.5);
+}
