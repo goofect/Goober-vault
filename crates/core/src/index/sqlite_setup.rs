@@ -119,7 +119,7 @@ pub fn inspect_storage_location(
 
 pub(super) const SCHEMA: &str = "
 CREATE TABLE files(
-  fts_rowid INTEGER PRIMARY KEY,   -- internal: the row id of this note in fts, never an identity
+  fts_rowid INTEGER PRIMARY KEY,   -- internal: the row id of this note in note_fts, never an identity
   file_id TEXT NOT NULL UNIQUE,    -- the note's identity: its catalog note id, or a session-only id; kept across renames
   path TEXT NOT NULL UNIQUE,       -- its current location
   size INTEGER NOT NULL,
@@ -653,9 +653,9 @@ CREATE TABLE task_statuses(
   label TEXT NOT NULL,
   counts TEXT NOT NULL CHECK(counts IN ('open','complete','excluded'))
 ) WITHOUT ROWID;
-CREATE VIRTUAL TABLE fts USING fts5(
-  title, body,
-  content='', contentless_delete=1,
+CREATE VIRTUAL TABLE note_fts USING fts5(
+  file_id UNINDEXED, title, body, tags,
+  content='', contentless_delete=1, contentless_unindexed=1,
   tokenize='unicode61 remove_diacritics 2'
 );
 ";
@@ -738,7 +738,9 @@ pub fn ensure_replaceable_index(path: &Path) -> Result<()> {
         statement.query_map([], |row| row.get(0))?.collect()
     };
     let replaceable = match tables() {
-        Ok(tables) => tables.is_empty() || (tables.contains("files") && tables.contains("fts")),
+        Ok(tables) => {
+            tables.is_empty() || (tables.contains("files") && tables.contains("note_fts"))
+        }
         Err(error) if is_corrupt_sqlite_error(&error) => {
             path.file_name() == Some(std::ffi::OsStr::new("index.sqlite"))
         }
