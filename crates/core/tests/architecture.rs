@@ -19,6 +19,7 @@ const DOMAIN: &[&str] = &[
     "fingerprint",
     "formula",
     "graph",
+    "index_keys",
     "keymap",
     "markdown",
     "platform",
