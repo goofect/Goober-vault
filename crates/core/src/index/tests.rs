@@ -8358,3 +8358,49 @@ fn conflicted_properties_record_why() {
     assert!(duplicate.conflicted);
     assert_eq!(duplicate.conflict_kind.as_deref(), Some("duplicate"));
 }
+
+#[test]
+fn in_degree_distinct_and_in_edge_count_exclude_self_edges_and_count_occurrences() {
+    let dir = audit_vault(&[
+        (
+            ".notes-app/schemas/fixture.schema.json",
+            r#"{"$id":"fixture","x-notes":{"match":[{"folder":"**"}]},"properties":{
+                  "relation_a":{"type":"array","items":{"type":"string"},"x-notes":{"kind":"link"}},
+                  "distinct":{"type":"number","x-notes":{"formula":"in_degree_distinct"}},
+                  "edges":{"type":"number","x-notes":{"formula":"in_edge_count"}}
+                }}"#,
+        ),
+        (".notes-app/predicates.json", r#"{"relation_a":{}}"#),
+        (
+            "Alpha.md",
+            "---\nrelation_a: [\"[[Echo]]\", \"[[Echo]]\"]\n---\n",
+        ),
+        ("Bravo.md", "---\nrelation_a: [\"[[Echo]]\"]\n---\n"),
+        ("Echo.md", "---\nrelation_a: [\"[[Echo]]\"]\n---\n"),
+    ]);
+    let vault = Vault::open(dir.path()).unwrap();
+    let (_index_dir, mut index) = index_for(&dir);
+    index.sync(&vault).unwrap();
+    let page = index
+        .reader()
+        .unwrap()
+        .query(
+            &vault,
+            &QueryRequest {
+                scope: QueryScope::Notes,
+                filters: Vec::new(),
+                formula_ids: vec!["distinct".into(), "edges".into()],
+                cursor: None,
+                page_size: 100,
+                today: "2026-12-12".into(),
+                note: None,
+            },
+        )
+        .unwrap();
+    let echo = audit_row(&page, "Echo.md");
+    assert_eq!(echo.formulas["distinct"].value, FormulaValue::Number(2.0));
+    assert_eq!(echo.formulas["edges"].value, FormulaValue::Number(3.0));
+    let alpha = audit_row(&page, "Alpha.md");
+    assert_eq!(alpha.formulas["distinct"].value, FormulaValue::Number(0.0));
+    assert_eq!(alpha.formulas["edges"].value, FormulaValue::Number(0.0));
+}
