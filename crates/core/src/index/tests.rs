@@ -6960,7 +6960,7 @@ fn effective_property_scope_limit_does_not_return_a_partial_merge() {
         .conn
         .execute(
             "INSERT INTO properties(file_id,block_id,key,origin,value_type,value_text,
-                   value_num,value_json,span_start,span_end,conflict)
+                   value_num,value_json,byte_start,byte_end,conflict)
                  VALUES(?1,'scope-256','entry','line','list',NULL,NULL,'[\"far\"]',NULL,NULL,0)",
             [&file_id],
         )
@@ -7340,7 +7340,7 @@ fn effective_merge_views_cache_and_resolver_match_d103() {
             (
                 "properties",
                 "SELECT block_id,key,origin,value_type,value_text,value_num,value_json,
-                        span_start,span_end,conflict
+                        byte_start,byte_end,conflict
                    FROM properties WHERE file_id=?1 ORDER BY property_id",
                 "properties_by_file_id",
             ),
@@ -7920,7 +7920,7 @@ fn effective_merge_views_cache_and_resolver_match_d103() {
             .conn
             .execute(
                 "INSERT INTO properties(file_id,block_id,key,origin,value_type,value_text,
-                   value_num,value_json,span_start,span_end,conflict)
+                   value_num,value_json,byte_start,byte_end,conflict)
                  VALUES(?1,'boundary-256','field_union','line','list',NULL,NULL,'[\"far\"]',NULL,NULL,0)",
                 [&file_id],
             )

@@ -262,7 +262,7 @@ pub(super) fn refresh_relation_caches(
         };
         let query = format!(
             "SELECT f.path,p.key,p.block_id,p.value_type,p.value_text,p.value_json,
-                    p.span_start,p.span_end
+                    p.byte_start,p.byte_end
              FROM properties p JOIN files f ON f.file_id=p.file_id
              WHERE p.conflict=0 AND p.value_type IN ('link','list') {source_filter}
              ORDER BY f.path,p.key,p.block_id,p.property_id"
