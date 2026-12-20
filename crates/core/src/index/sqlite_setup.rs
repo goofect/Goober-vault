@@ -119,7 +119,8 @@ pub fn inspect_storage_location(
 
 pub(super) const SCHEMA: &str = "
 CREATE TABLE files(
-  id INTEGER PRIMARY KEY,          -- the note's identity; kept across renames
+  fts_rowid INTEGER PRIMARY KEY,   -- internal: the row id of this note in fts, never an identity
+  file_id TEXT NOT NULL UNIQUE,    -- the note's identity: its catalog note id, or a session-only id; kept across renames
   path TEXT NOT NULL UNIQUE,       -- its current location
   size INTEGER NOT NULL,
   modified INTEGER,
@@ -132,7 +133,7 @@ CREATE TABLE files(
 );
 CREATE TABLE blocks(
   block_id TEXT NOT NULL UNIQUE,  -- durable identity minted in the vault catalog
-  file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+  file_id TEXT NOT NULL REFERENCES files(file_id) ON DELETE CASCADE,
   parent_id TEXT REFERENCES blocks(block_id) DEFERRABLE INITIALLY DEFERRED,
   ordinal INTEGER NOT NULL,        -- location
   kind TEXT NOT NULL,
@@ -154,7 +155,7 @@ CREATE VIEW block_resolution AS
   SELECT block_id AS ref_id, block_id, file_id FROM blocks
   UNION ALL SELECT a.alias_id, b.block_id, b.file_id FROM block_aliases a JOIN blocks b ON b.block_id=a.canonical_id;
 CREATE TABLE links(
-  file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+  file_id TEXT NOT NULL REFERENCES files(file_id) ON DELETE CASCADE,
   ordinal INTEGER NOT NULL,
   target TEXT NOT NULL,
   kind TEXT NOT NULL,
@@ -169,7 +170,7 @@ CREATE TABLE links(
 CREATE INDEX links_by_target ON links(target);
 CREATE TABLE properties(
   property_id INTEGER PRIMARY KEY,
-  file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+  file_id TEXT NOT NULL REFERENCES files(file_id) ON DELETE CASCADE,
   block_id TEXT REFERENCES blocks(block_id) ON DELETE CASCADE,
   key TEXT NOT NULL,
   origin TEXT NOT NULL CHECK(origin IN ('frontmatter','line','span','catalog')),
@@ -186,7 +187,7 @@ CREATE INDEX properties_by_block ON properties(block_id,key);
 CREATE INDEX properties_by_file ON properties(file_id,key) WHERE block_id IS NULL;
 CREATE INDEX properties_by_file_id ON properties(file_id,property_id);
 CREATE TABLE field_rules(
-  file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+  file_id TEXT NOT NULL REFERENCES files(file_id) ON DELETE CASCADE,
   key TEXT NOT NULL,
   value_type TEXT NOT NULL,
   items_json TEXT CHECK(items_json IS NULL OR json_valid(items_json)),
@@ -213,19 +214,19 @@ CREATE TABLE field_rules(
   PRIMARY KEY(file_id,key)
 ) WITHOUT ROWID;
 CREATE TABLE schema_matches(
-  file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+  file_id TEXT NOT NULL REFERENCES files(file_id) ON DELETE CASCADE,
   schema_id TEXT NOT NULL,
   ordinal INTEGER NOT NULL,
   PRIMARY KEY(file_id,schema_id)
 ) WITHOUT ROWID;
 CREATE INDEX schema_matches_by_id ON schema_matches(schema_id,file_id);
 CREATE TABLE schema_bindings(
-  file_id INTEGER PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE,
+  file_id TEXT PRIMARY KEY REFERENCES files(file_id) ON DELETE CASCADE,
   children_predicate TEXT
 ) WITHOUT ROWID;
 CREATE TABLE metadata_diagnostics(
   diagnostic_id INTEGER PRIMARY KEY,
-  file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+  file_id TEXT NOT NULL REFERENCES files(file_id) ON DELETE CASCADE,
   block_id TEXT,
   property_id INTEGER,
   code TEXT NOT NULL,
@@ -574,20 +575,20 @@ CREATE VIEW file_task_rollup AS
     CASE WHEN SUM(t.counts)=0 THEN NULL ELSE 1.0*SUM(t.done)/SUM(t.counts) END AS task_progress
   FROM tasks t JOIN blocks b ON b.block_id=t.block_id GROUP BY b.file_id;
 CREATE TABLE tags(
-  file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+  file_id TEXT NOT NULL REFERENCES files(file_id) ON DELETE CASCADE,
   tag TEXT NOT NULL,               -- as written, without '#'
   key TEXT NOT NULL,               -- lower case: tags compare case-insensitively
   line INTEGER                     -- body line; NULL for a front matter tag
 );
 CREATE INDEX tags_by_key ON tags(key);
 CREATE TABLE aliases(
-  file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+  file_id TEXT NOT NULL REFERENCES files(file_id) ON DELETE CASCADE,
   alias TEXT NOT NULL,             -- from front matter `aliases`
   key TEXT NOT NULL
 );
 CREATE INDEX aliases_by_key ON aliases(key);
 CREATE TABLE file_diagnostics(
-  file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+  file_id TEXT NOT NULL REFERENCES files(file_id) ON DELETE CASCADE,
   kind TEXT NOT NULL,
   severity TEXT NOT NULL DEFAULT 'warning' CHECK(severity IN ('error','warning','info')),
   message TEXT NOT NULL

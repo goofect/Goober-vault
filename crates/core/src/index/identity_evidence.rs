@@ -16,7 +16,7 @@ pub(super) fn renamed_file_by_identity(
     let mut candidate = None;
     let mut tied = false;
     for (index, (_, row)) in gone.iter().enumerate() {
-        let old_ids = stmt.query_map([row.id], |record| record.get::<_, String>(0))?;
+        let old_ids = stmt.query_map([&row.id], |record| record.get::<_, String>(0))?;
         let mut overlap = 0usize;
         for id in old_ids {
             if current.contains(id?.as_str()) {
@@ -57,9 +57,9 @@ pub(super) fn previous_block_identities(
         return Ok(Vec::new());
     }
     let sql = if all {
-        "SELECT f.path,b.block_id,b.anchor FROM blocks b JOIN files f ON f.id=b.file_id ORDER BY f.path,b.ordinal"
+        "SELECT f.path,b.block_id,b.anchor FROM blocks b JOIN files f ON f.file_id=b.file_id ORDER BY f.path,b.ordinal"
     } else {
-        "SELECT f.path,b.block_id,b.anchor FROM blocks b JOIN files f ON f.id=b.file_id WHERE f.path=?1 ORDER BY b.ordinal"
+        "SELECT f.path,b.block_id,b.anchor FROM blocks b JOIN files f ON f.file_id=b.file_id WHERE f.path=?1 ORDER BY b.ordinal"
     };
     let mut stmt = conn.prepare(sql)?;
     let mut previous_rows = Vec::new();
@@ -126,7 +126,7 @@ pub(super) fn current_identity_evidence(
         .map(|identity| identity.fingerprint.content_hash.clone())
         .collect::<HashSet<_>>();
     let mut stmt = tx.prepare(
-        "SELECT b.block_id,b.anchor FROM blocks b JOIN files f ON f.id=b.file_id
+        "SELECT b.block_id,b.anchor FROM blocks b JOIN files f ON f.file_id=b.file_id
          WHERE f.path=?1 ORDER BY b.ordinal",
     )?;
     let mut evidence = Vec::new();
