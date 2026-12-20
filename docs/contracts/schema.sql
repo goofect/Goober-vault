@@ -1,6 +1,7 @@
 -- Reference index.sqlite schema: docs/implementation-roadmap.md section 9 (revision 3-standalone),
 -- with one tightening that the roadmap text does not yet carry: the CHECK constraints on
--- assertion_qualifiers (edge_id by origin, catalog spans, unset and number exclusivity).
+-- assertion_qualifiers (edge_id by origin, catalog spans, unset and number exclusivity) and the
+-- extra field_rules declaration columns the app needs.
 -- Section 9 should be updated to match; until then this file is the stricter contract.
 PRAGMA foreign_keys = ON;
 
@@ -149,6 +150,29 @@ CREATE TABLE field_rules (
   key             TEXT NOT NULL,
   merge_mode      TEXT NOT NULL DEFAULT 'override'
                   CHECK (merge_mode IN ('override', 'union', 'intersect', 'min', 'max')),
+  -- Declaration columns the app needs beyond section 9 (Aidan's decision, 2026-12-20:
+  -- extend field_rules rather than add a second table). Resolved from schemas per file.
+  value_type           TEXT NOT NULL DEFAULT 'text',
+  items_json           TEXT CHECK (items_json IS NULL OR json_valid(items_json)),
+  object_value         INTEGER NOT NULL DEFAULT 0 CHECK (object_value IN (0, 1)),
+  relation_cardinality TEXT CHECK (relation_cardinality IS NULL OR relation_cardinality IN ('one', 'many')),
+  storage              TEXT NOT NULL DEFAULT 'markdown' CHECK (storage IN ('markdown', 'app')),
+  schema_id            TEXT,
+  default_json         TEXT CHECK (default_json IS NULL OR json_valid(default_json)),
+  placement            TEXT,
+  enum_json            TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(enum_json)),
+  minimum              REAL,
+  maximum              REAL,
+  auto_link            INTEGER NOT NULL DEFAULT 0 CHECK (auto_link IN (0, 1)),
+  canonicalize_aliases INTEGER NOT NULL DEFAULT 0 CHECK (canonicalize_aliases IN (0, 1)),
+  widget               TEXT,
+  formula              TEXT,
+  mirror               TEXT,
+  disambiguate_json    TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(disambiguate_json)),
+  relation             INTEGER NOT NULL DEFAULT 0 CHECK (relation IN (0, 1)),
+  display_order        INTEGER NOT NULL DEFAULT 0,
+  required             INTEGER NOT NULL DEFAULT 0 CHECK (required IN (0, 1)),
+  prompt               INTEGER NOT NULL DEFAULT 0 CHECK (prompt IN (0, 1)),
   PRIMARY KEY (file_id, key)
 ) WITHOUT ROWID;
 
