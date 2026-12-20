@@ -443,5 +443,4 @@ you may change both sides in one commit, but you still add the entry to
 | How extensions are declared and run | Roadmap W4 and Appendix B (`example-ext`) |
 | The tables the index has | Roadmap Appendix A (`schema.sql`) |
 | A decision and why | Roadmap section 11, search for `**D<number>.**`, for example `**D45.**` |
-| The order to build things | `docs/build-playbook.md` |
 | Commands to build and test | `AGENTS.md` |
