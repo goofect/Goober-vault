@@ -251,6 +251,10 @@ impl Index {
         } else {
             HashMap::new()
         };
+        let catalog_file_ids: HashMap<String, String> = note_paths_by_id
+            .iter()
+            .map(|(id, path)| (path.clone(), id.clone()))
+            .collect();
         let app_property_entries = if let Some(catalog) = catalog {
             catalog
                 .all_app_properties()
@@ -360,7 +364,7 @@ impl Index {
         let mut known: HashMap<String, Row> = HashMap::new();
         let mut stmt = self
             .conn
-            .prepare("SELECT id, path, hash, size, modified FROM files")?;
+            .prepare("SELECT file_id, path, hash, size, modified FROM files")?;
         let rows = stmt.query_map([], |r| {
             Ok((
                 r.get::<_, String>(1)?,
@@ -525,17 +529,17 @@ impl Index {
         // UNIQUE violation inside this transaction.
         for (_, row) in &pending {
             if let Some(row) = row {
-                delete_query_caches_for_file(&tx, row.id)?;
-                tx.execute("DELETE FROM blocks WHERE file_id=?1", [row.id])?;
+                delete_query_caches_for_file(&tx, &row.id)?;
+                tx.execute("DELETE FROM blocks WHERE file_id=?1", [&row.id])?;
             }
         }
         for (_, row) in &gone {
-            delete_query_caches_for_file(&tx, row.id)?;
-            tx.execute("DELETE FROM blocks WHERE file_id=?1", [row.id])?;
+            delete_query_caches_for_file(&tx, &row.id)?;
+            tx.execute("DELETE FROM blocks WHERE file_id=?1", [&row.id])?;
         }
         for (row, revision) in unchanged {
             tx.execute(
-                "UPDATE files SET size=?2, modified=?3 WHERE id=?1",
+                "UPDATE files SET size=?2, modified=?3 WHERE file_id=?1",
                 params![
                     row.id,
                     revision.size as i64,
@@ -653,7 +657,7 @@ impl Index {
                 match row {
                     Some(r) if r.hash == file.revision.hash && !derived_metadata_changed => {
                         tx.execute(
-                            "UPDATE files SET size=?2, modified=?3 WHERE id=?1",
+                            "UPDATE files SET size=?2, modified=?3 WHERE file_id=?1",
                             params![
                                 r.id,
                                 file.revision.size as i64,
@@ -666,7 +670,7 @@ impl Index {
                         let block_ids = identities_by_note[index].as_deref().unwrap_or(&[]);
                         write_note(
                             &tx,
-                            Some(r.id),
+                            Some(&r.id),
                             entry,
                             &file,
                             &analysis,
@@ -676,6 +680,7 @@ impl Index {
                                 schemas: &schemas,
                                 task_statuses: &task_statuses,
                                 lossy,
+                                catalog_file_ids: &catalog_file_ids,
                             },
                         )?;
                         report.unchanged += 1;
@@ -684,7 +689,7 @@ impl Index {
                         let block_ids = identities_by_note[index].as_deref().unwrap_or(&[]);
                         write_note(
                             &tx,
-                            Some(r.id),
+                            Some(&r.id),
                             entry,
                             &file,
                             &analysis,
@@ -694,6 +699,7 @@ impl Index {
                                 schemas: &schemas,
                                 task_statuses: &task_statuses,
                                 lossy,
+                                catalog_file_ids: &catalog_file_ids,
                             },
                         )?;
                         report
@@ -702,15 +708,18 @@ impl Index {
                     }
                     None => {
                         let block_ids = identities_by_note[index].as_deref().unwrap_or(&[]);
-                        let renamed_from = gone
-                            .iter()
-                            .position(|(_, g)| g.hash == file.revision.hash)
+                        // The catalog keeps one id per note across renames, so a path whose
+                        // id still names a vanished row is that row moved.
+                        let renamed_from = catalog_file_ids
+                            .get(&entry.path)
+                            .and_then(|id| gone.iter().position(|(_, g)| &g.id == id))
+                            .or_else(|| gone.iter().position(|(_, g)| g.hash == file.revision.hash))
                             .or(renamed_file_by_identity(&tx, &gone, block_ids)?);
                         if let Some(i) = renamed_from {
                             let (from, old) = gone.remove(i);
                             write_note(
                                 &tx,
-                                Some(old.id),
+                                Some(&old.id),
                                 entry,
                                 &file,
                                 &analysis,
@@ -720,6 +729,7 @@ impl Index {
                                     schemas: &schemas,
                                     task_statuses: &task_statuses,
                                     lossy,
+                                    catalog_file_ids: &catalog_file_ids,
                                 },
                             )?;
                             report.renamed.push((from, entry.path.clone()));
@@ -737,6 +747,7 @@ impl Index {
                                     schemas: &schemas,
                                     task_statuses: &task_statuses,
                                     lossy,
+                                    catalog_file_ids: &catalog_file_ids,
                                 },
                             )?;
                             report.added.push(entry.path.clone());
@@ -749,8 +760,13 @@ impl Index {
             catalog.update_note_identity_hashes(&note_identity_hash_updates)?;
         }
         for (path, row) in gone {
-            tx.execute("DELETE FROM fts WHERE rowid=?1", [row.id])?;
-            tx.execute("DELETE FROM files WHERE id=?1", [row.id])?;
+            let fts_rowid: i64 = tx.query_row(
+                "SELECT fts_rowid FROM files WHERE file_id=?1",
+                [&row.id],
+                |r| r.get(0),
+            )?;
+            tx.execute("DELETE FROM note_fts WHERE rowid=?1", [fts_rowid])?;
+            tx.execute("DELETE FROM files WHERE file_id=?1", [&row.id])?;
             report.removed.push(path);
         }
         let mut orphaned_identities = Vec::new();

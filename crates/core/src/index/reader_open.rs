@@ -54,10 +54,10 @@ impl IndexReader<OwnedConnection> {
             )));
         }
         for query in [
-            "SELECT id, path, hash FROM files LIMIT 0",
+            "SELECT file_id, path, hash FROM files LIMIT 0",
             "SELECT block_id, file_id, ordinal, kind FROM blocks LIMIT 0",
             "SELECT property_id, file_id, key, value_type FROM properties LIMIT 0",
-            "SELECT rowid, title, body FROM fts LIMIT 0",
+            "SELECT rowid, file_id, title, body, tags FROM note_fts LIMIT 0",
         ] {
             conn.prepare(query)?;
         }

@@ -683,9 +683,9 @@ fn rename_keeps_the_note_identity() {
     let dir = sample();
     let (_d, mut idx) = index_for(&dir);
     idx.sync(&Vault::open(dir.path()).unwrap()).unwrap();
-    let id_of = |idx: &Index, p: &str| -> i64 {
+    let id_of = |idx: &Index, p: &str| -> String {
         idx.conn
-            .query_row("SELECT id FROM files WHERE path=?1", [p], |r| r.get(0))
+            .query_row("SELECT file_id FROM files WHERE path=?1", [p], |r| r.get(0))
             .unwrap()
     };
     let before = id_of(&idx, "Group/Entry.md");
@@ -967,7 +967,7 @@ fn declared_task_statuses_drive_rollups_diagnostics_and_reload() {
             .conn
             .query_row(
                 "SELECT task_count,completed_task_count,task_progress
-                     FROM file_task_rollup r JOIN files f ON f.id=r.file_id
+                     FROM file_task_rollup r JOIN files f ON f.file_id=r.file_id
                      WHERE f.path='Tasks.md'",
                 [],
                 |row| {
@@ -2248,7 +2248,7 @@ fn requires_if_shapes_read_relation_collections_and_nearest() {
         .conn
         .prepare(
             "SELECT f.path,d.key FROM metadata_diagnostics d
-                 JOIN files f ON f.id=d.file_id
+                 JOIN files f ON f.file_id=d.file_id
                  WHERE d.code='shape_requires_if' ORDER BY f.path,d.key",
         )
         .unwrap()
@@ -2717,13 +2717,13 @@ fn oracle_promoted_edges(
         let mut stmt = index
             .conn
             .prepare(
-                "SELECT f.path,f.id,l.target,l.block_id,l.span_start,l.span_end,
+                "SELECT f.path,f.file_id,l.target,l.block_id,l.span_start,l.span_end,
                             (SELECT h.heading_path FROM block_ancestry a
                                JOIN blocks h ON h.block_id=a.ancestor_id
                               WHERE a.block_id=l.block_id AND h.kind='heading'
                                 AND h.heading_path IS NOT NULL
                               ORDER BY a.depth LIMIT 1)
-                       FROM links l JOIN files f ON f.id=l.file_id
+                       FROM links l JOIN files f ON f.file_id=l.file_id
                       WHERE l.wiki=1 AND l.kind='wikilink' AND l.block_id IS NOT NULL
                         AND l.span_start IS NOT NULL AND l.span_end IS NOT NULL
                       ORDER BY f.path,l.ordinal",
@@ -2732,7 +2732,7 @@ fn oracle_promoted_edges(
         stmt.query_map([], |row| {
             Ok((
                 row.get::<_, String>(0)?,
-                row.get::<_, i64>(1)?,
+                row.get::<_, String>(1)?,
                 row.get::<_, String>(2)?,
                 row.get::<_, String>(3)?,
                 row.get::<_, u32>(4)?,
@@ -2787,7 +2787,7 @@ fn oracle_promoted_edges(
                 )
                 .unwrap();
             let defaults = stmt
-                .query_map([file_id], |row| {
+                .query_map([&file_id], |row| {
                     Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
                 })
                 .unwrap()
@@ -3004,27 +3004,27 @@ fn cache_parity_rows(index: &Index) -> Vec<String> {
                    FROM cache_block_ancestry c
                    JOIN blocks b ON b.block_id=c.block_id
                    JOIN blocks a ON a.block_id=c.ancestor_id
-                   JOIN files f ON f.id=b.file_id
+                   JOIN files f ON f.file_id=b.file_id
                  UNION ALL
                  SELECT json_array('property',f.path,t.ordinal,c.key,c.value_type,c.value_text,
                                    c.value_num,c.value_json,s.ordinal,c.origin,c.inheritance_depth,
                                    c.has_conflict)
                    FROM cache_effective_properties c
                    JOIN blocks t ON t.block_id=c.target_id
-                   JOIN files f ON f.id=t.file_id
+                   JOIN files f ON f.file_id=t.file_id
                    LEFT JOIN blocks s ON s.block_id=c.source_block_id
                  UNION ALL
                  SELECT json_array('edge',e.predicate,e.origin_key,e.source_path,e.target_path,
                                    e.target_text,e.origin,owner.path,b.ordinal,e.span_start,e.span_end)
                    FROM cache_relation_edges e
                    LEFT JOIN blocks b ON b.block_id=e.block_id
-                   LEFT JOIN files owner ON owner.id=b.file_id
+                   LEFT JOIN files owner ON owner.file_id=b.file_id
                  UNION ALL
                  SELECT json_array('promoted',e.predicate,e.origin_key,e.source_path,e.target_path,
                                    e.target_text,e.origin,owner.path,b.ordinal,e.span_start,e.span_end)
                    FROM cache_promoted_edges e
                    LEFT JOIN blocks b ON b.block_id=e.block_id
-                   LEFT JOIN files owner ON owner.id=b.file_id
+                   LEFT JOIN files owner ON owner.file_id=b.file_id
                  UNION ALL
                  SELECT json_array('closure',predicate,source_path,target_path,depth)
                    FROM cache_relation_closure
@@ -3080,10 +3080,10 @@ fn assert_file_effective_properties_match_view(index: &Index) {
     let files = {
         let mut stmt = reader
             .conn
-            .prepare("SELECT id,path FROM files ORDER BY path")
+            .prepare("SELECT file_id,path FROM files ORDER BY path")
             .unwrap();
         stmt.query_map([], |row| {
-            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })
         .unwrap()
         .collect::<rusqlite::Result<Vec<_>>>()
@@ -3091,7 +3091,7 @@ fn assert_file_effective_properties_match_view(index: &Index) {
     };
     let mut actual = Vec::new();
     for (file_id, path) in files {
-        for property in reader.note_metadata(file_id).unwrap().properties {
+        for property in reader.note_metadata(&file_id).unwrap().properties {
             if property.conflicted {
                 continue;
             }
@@ -3113,7 +3113,7 @@ fn assert_file_effective_properties_match_view(index: &Index) {
         .conn
         .prepare(
             "SELECT f.path,p.key,p.value_type,p.value_text,p.value_num,p.value_json,p.origin
-                   FROM file_effective_properties p JOIN files f ON f.id=p.file_id
+                   FROM file_effective_properties p JOIN files f ON f.file_id=p.file_id
                   WHERE p.status='valid'
                   ORDER BY f.path,p.key",
         )
@@ -3250,25 +3250,25 @@ fn assert_note_link_metrics_match_view(index: &Index, vault: &Vault) {
                  ) WITHOUT ROWID;
                  DELETE FROM parity_note_links;
                  CREATE TEMP VIEW IF NOT EXISTS parity_links AS
-                 SELECT source.id AS source_file_id,target.id AS target_file_id
+                 SELECT source.file_id AS source_file_id,target.file_id AS target_file_id
                    FROM parity_note_links l
                    JOIN main.files source ON source.path=l.source_path
                    JOIN main.files target ON target.path=l.target_path;
                  CREATE TEMP VIEW IF NOT EXISTS parity_relation_edges AS
-                 SELECT source.id AS source_file_id,target.id AS target_file_id,
+                 SELECT source.file_id AS source_file_id,target.file_id AS target_file_id,
                         e.predicate,e.origin
                    FROM main.relation_edge_sources e
                    JOIN main.files source ON source.path=e.source_path
                    JOIN main.files target ON target.path=e.target_path;
                  CREATE TEMP VIEW IF NOT EXISTS note_link_metrics AS
-                 SELECT f.id AS file_id,
+                 SELECT f.file_id AS file_id,
                         (SELECT COUNT(DISTINCT l.source_file_id)
                            FROM parity_links l
-                          WHERE l.target_file_id=f.id AND l.source_file_id<>f.id) AS backlink_count,
+                          WHERE l.target_file_id=f.file_id AND l.source_file_id<>f.file_id) AS backlink_count,
                         (SELECT COUNT(*) FROM (
                            SELECT DISTINCT re.predicate,re.source_file_id,re.target_file_id
                              FROM parity_relation_edges re
-                            WHERE re.target_file_id=f.id
+                            WHERE re.target_file_id=f.file_id
                               AND re.origin IN ('authored','promoted','both')
                          )) AS in_degree
                    FROM main.files f;",
@@ -3299,7 +3299,7 @@ fn assert_note_link_metrics_match_view(index: &Index, vault: &Vault) {
             .conn
             .prepare(
                 "SELECT f.path,m.backlink_count,m.in_degree
-                       FROM note_link_metrics m JOIN files f ON f.id=m.file_id",
+                       FROM note_link_metrics m JOIN files f ON f.file_id=m.file_id",
             )
             .unwrap();
         stmt.query_map([], |row| {
@@ -5067,7 +5067,7 @@ fn catalog_properties_and_schema_union_survive_index_sync() {
     let target_id: String = index
         .conn
         .query_row(
-            "SELECT b.block_id FROM blocks b JOIN files f ON f.id=b.file_id
+            "SELECT b.block_id FROM blocks b JOIN files f ON f.file_id=b.file_id
                  WHERE f.path='A.md' AND b.line_start=9",
             [],
             |row| row.get(0),
@@ -5088,7 +5088,7 @@ fn catalog_properties_and_schema_union_survive_index_sync() {
     let current_target_id: String = index
         .conn
         .query_row(
-            "SELECT b.block_id FROM blocks b JOIN files f ON f.id=b.file_id
+            "SELECT b.block_id FROM blocks b JOIN files f ON f.file_id=b.file_id
                  WHERE f.path='A.md' AND b.line_start=9",
             [],
             |row| row.get(0),
@@ -6017,9 +6017,11 @@ fn a_row_over_the_scan_limit_names_the_row_and_formula() {
     let reader = index.reader().unwrap();
     let file_id = reader
         .conn
-        .query_row("SELECT id FROM files WHERE path='Alpha.md'", [], |row| {
-            row.get(0)
-        })
+        .query_row(
+            "SELECT file_id FROM files WHERE path='Alpha.md'",
+            [],
+            |row| row.get::<_, String>(0),
+        )
         .unwrap();
     let mut data = FormulaData {
         entity_id: "Alpha.md".into(),
@@ -6027,7 +6029,7 @@ fn a_row_over_the_scan_limit_names_the_row_and_formula() {
     };
     data.collections.structural_children = vec![FormulaCandidate::default(); 10_001];
     let results = reader
-        .evaluate_formulas(file_id, &["size".into()], &data)
+        .evaluate_formulas(&file_id, &["size".into()], &data)
         .unwrap();
     assert_eq!(results["size"].value, FormulaValue::Null);
     let message = &results["size"].diagnostics[0].message;
@@ -6917,17 +6919,19 @@ fn effective_property_scope_limit_does_not_return_a_partial_merge() {
         .unwrap()
         .block
         .block_id;
-    let file_id: i64 = index
+    let file_id: String = index
         .conn
-        .query_row("SELECT id FROM files WHERE path='Alpha.md'", [], |row| {
-            row.get(0)
-        })
+        .query_row(
+            "SELECT file_id FROM files WHERE path='Alpha.md'",
+            [],
+            |row| row.get(0),
+        )
         .unwrap();
     let max_ordinal: i64 = index
         .conn
         .query_row(
             "SELECT COALESCE(MAX(ordinal),-1) FROM blocks WHERE file_id=?1",
-            [file_id],
+            [&file_id],
             |row| row.get(0),
         )
         .unwrap();
@@ -6958,14 +6962,14 @@ fn effective_property_scope_limit_does_not_return_a_partial_merge() {
             "INSERT INTO properties(file_id,block_id,key,origin,value_type,value_text,
                    value_num,value_json,span_start,span_end,conflict)
                  VALUES(?1,'scope-256','entry','line','list',NULL,NULL,'[\"far\"]',NULL,NULL,0)",
-            [file_id],
+            [&file_id],
         )
         .unwrap();
     let tx = index.conn.transaction().unwrap();
-    delete_query_caches_for_file(&tx, file_id).unwrap();
+    delete_query_caches_for_file(&tx, &file_id).unwrap();
     refresh_note_query_caches(
         &tx,
-        file_id,
+        &file_id,
         &Analysis::default(),
         std::slice::from_ref(&heading_id),
     )
@@ -7314,11 +7318,13 @@ fn effective_merge_views_cache_and_resolver_match_d103() {
         .block_id;
     assert_ne!(heading_id, provisional_heading_id);
 
-    let file_id: i64 = index
+    let file_id: String = index
         .conn
-        .query_row("SELECT id FROM files WHERE path='Alpha.md'", [], |row| {
-            row.get(0)
-        })
+        .query_row(
+            "SELECT file_id FROM files WHERE path='Alpha.md'",
+            [],
+            |row| row.get(0),
+        )
         .unwrap();
     for (name, sql, index_name) in [
             (
@@ -7352,7 +7358,7 @@ fn effective_merge_views_cache_and_resolver_match_d103() {
                 .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
                 .unwrap();
             let plan = stmt
-                .query_map([file_id], |row| row.get::<_, String>(3))
+                .query_map([&file_id], |row| row.get::<_, String>(3))
                 .unwrap()
                 .collect::<rusqlite::Result<Vec<_>>>()
                 .unwrap();
@@ -7874,17 +7880,19 @@ fn effective_merge_views_cache_and_resolver_match_d103() {
         .unwrap();
     assert_eq!(promoted, 0, "promotion must not see the !unset sentinel");
 
-    let file_id: i64 = index
+    let file_id: String = index
         .conn
-        .query_row("SELECT id FROM files WHERE path='Target.md'", [], |row| {
-            row.get(0)
-        })
+        .query_row(
+            "SELECT file_id FROM files WHERE path='Target.md'",
+            [],
+            |row| row.get(0),
+        )
         .unwrap();
     let max_ordinal: i64 = index
         .conn
         .query_row(
             "SELECT COALESCE(MAX(ordinal),-1) FROM blocks WHERE file_id=?1",
-            [file_id],
+            [&file_id],
             |row| row.get(0),
         )
         .unwrap();
@@ -7914,14 +7922,14 @@ fn effective_merge_views_cache_and_resolver_match_d103() {
                 "INSERT INTO properties(file_id,block_id,key,origin,value_type,value_text,
                    value_num,value_json,span_start,span_end,conflict)
                  VALUES(?1,'boundary-256','field_union','line','list',NULL,NULL,'[\"far\"]',NULL,NULL,0)",
-                [file_id],
+                [&file_id],
             )
             .unwrap();
     let tx = index.conn.transaction().unwrap();
-    delete_query_caches_for_file(&tx, file_id).unwrap();
+    delete_query_caches_for_file(&tx, &file_id).unwrap();
     refresh_note_query_caches(
         &tx,
-        file_id,
+        &file_id,
         &Analysis::default(),
         std::slice::from_ref(&offset_heading),
     )
@@ -8035,11 +8043,13 @@ fn depth_limited_provenance_matches_views_cache_and_resolver_in_every_mode() {
         .block
         .block_id
         .clone();
-    let file_id: i64 = index
+    let file_id: String = index
         .conn
-        .query_row("SELECT id FROM files WHERE path='Alpha.md'", [], |row| {
-            row.get(0)
-        })
+        .query_row(
+            "SELECT file_id FROM files WHERE path='Alpha.md'",
+            [],
+            |row| row.get(0),
+        )
         .unwrap();
     for depth in (1..=256).rev() {
         index
@@ -8088,10 +8098,10 @@ fn depth_limited_provenance_matches_views_cache_and_resolver_in_every_mode() {
         }
     }
     let tx = index.conn.transaction().unwrap();
-    delete_query_caches_for_file(&tx, file_id).unwrap();
+    delete_query_caches_for_file(&tx, &file_id).unwrap();
     refresh_note_query_caches(
         &tx,
-        file_id,
+        &file_id,
         &Analysis::default(),
         std::slice::from_ref(&heading_id),
     )
@@ -8148,4 +8158,67 @@ fn depth_limited_provenance_matches_views_cache_and_resolver_in_every_mode() {
         only_view.is_empty() && only_rust.is_empty(),
         "view only: {only_view:#?}\nresolver only: {only_rust:#?}"
     );
+}
+
+#[test]
+fn block_keys_reject_cycles_and_id_collisions() {
+    let dir = audit_vault(&[("Alpha.md", "# Alpha\n\ntext\n")]);
+    let (_d, mut idx) = index_for(&dir);
+    idx.sync(&Vault::open(dir.path()).unwrap()).unwrap();
+    let file_id: String = idx
+        .conn
+        .query_row("SELECT file_id FROM files", [], |r| r.get(0))
+        .unwrap();
+    let insert = |id: &str, parent: Option<&str>, ordinal: i64| {
+        idx.conn.execute(
+            "INSERT INTO blocks(block_id,file_id,parent_id,ordinal,kind,line_start,line_end,byte_start,byte_end)
+             VALUES(?1,?2,?3,?4,'paragraph',1,1,0,1)",
+            rusqlite::params![id, file_id, parent, ordinal],
+        )
+    };
+    insert("x:1", None, 100).unwrap();
+    insert("x:2", Some("x:1"), 101).unwrap();
+    // a block id may not equal a file id
+    assert!(insert(&file_id, None, 102).is_err());
+    // a block may not be its own parent
+    assert!(insert("x:3", Some("x:3"), 103).is_err());
+    // re-parenting x:1 under its own child is a cycle
+    assert!(
+        idx.conn
+            .execute("UPDATE blocks SET parent_id='x:2' WHERE block_id='x:1'", [])
+            .is_err()
+    );
+    // a file id may not equal an existing block id
+    assert!(idx
+        .conn
+        .execute(
+            "INSERT INTO files(file_id,path,size,hash,title,title_key) VALUES('x:1','Z.md',0,'h','Z','z')",
+            []
+        )
+        .is_err());
+}
+
+#[test]
+fn scopes_follow_files_and_blocks_and_properties_reference_them() {
+    let dir = audit_vault(&[("Alpha.md", "---\nstatus: open\n---\n# Alpha\n\ntext\n")]);
+    let (_d, mut idx) = index_for(&dir);
+    idx.sync(&Vault::open(dir.path()).unwrap()).unwrap();
+    let count = |sql: &str| -> i64 { idx.conn.query_row(sql, [], |r| r.get(0)).unwrap() };
+    assert_eq!(
+        count("SELECT COUNT(*) FROM scopes WHERE scope_kind='file'"),
+        1
+    );
+    assert_eq!(
+        count("SELECT COUNT(*) FROM scopes WHERE scope_kind='block'"),
+        count("SELECT COUNT(*) FROM blocks")
+    );
+    assert_eq!(
+        count(
+            "SELECT COUNT(*) FROM properties p JOIN files f ON f.file_id=p.scope_id WHERE p.block_id IS NULL"
+        ),
+        count("SELECT COUNT(*) FROM properties WHERE block_id IS NULL")
+    );
+    idx.conn.execute("DELETE FROM files", []).unwrap();
+    assert_eq!(count("SELECT COUNT(*) FROM scopes"), 0);
+    assert_eq!(count("SELECT COUNT(*) FROM properties"), 0);
 }

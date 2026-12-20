@@ -13,8 +13,8 @@ where
             return Ok(Vec::new());
         };
         let mut stmt = self.conn.prepare_cached(
-            "SELECT f.path FROM fts JOIN files f ON f.id = fts.rowid
-             WHERE fts MATCH ?1 ORDER BY bm25(fts, 10.0, 1.0) LIMIT ?2",
+            "SELECT f.path FROM note_fts JOIN files f ON f.file_id = note_fts.file_id
+             WHERE note_fts MATCH ?1 ORDER BY bm25(note_fts, 0.0, 10.0, 1.0, 1.0) LIMIT ?2",
         )?;
         let rows = stmt.query_map(params![q, limit as i64], |r| r.get(0))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -69,7 +69,7 @@ where
     pub fn links(&self) -> Result<Vec<(String, String, LinkKind, u32)>> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT f.path, l.target, l.kind, l.line
-             FROM links l JOIN files f ON f.id = l.file_id
+             FROM links l JOIN files f ON f.file_id = l.file_id
              ORDER BY f.path, l.line, l.ordinal",
         )?;
         let rows = stmt.query_map([], |r| {
@@ -90,14 +90,14 @@ where
             return Ok(self
                 .conn
                 .query_row(
-                    "SELECT b.line_start FROM blocks b JOIN files f ON f.id = b.file_id
+                    "SELECT b.line_start FROM blocks b JOIN files f ON f.file_id = b.file_id
                      WHERE f.path = ?1 AND b.anchor = ?2 COLLATE NOCASE ORDER BY b.ordinal LIMIT 1",
                     params![path, id],
                     |r| r.get(0),
                 )
                 .optional()?);
         } else {
-            "SELECT b.line_start FROM blocks b JOIN files f ON f.id = b.file_id
+            "SELECT b.line_start FROM blocks b JOIN files f ON f.file_id = b.file_id
              WHERE f.path = ?1 AND b.kind = 'heading'
                AND (b.heading_path = ?2 COLLATE NOCASE OR b.heading_path LIKE '%#' || ?2 ESCAPE '\\' OR b.heading_path = ?2)
              ORDER BY b.ordinal LIMIT 1"
@@ -111,7 +111,7 @@ where
     /// Diagnostics found in note content: invalid front matter, duplicate IDs, non-UTF-8.
     pub fn diagnostics(&self) -> Result<Vec<Diagnostic>> {
         let mut stmt = self.conn.prepare(
-            "SELECT f.path, d.kind, d.message FROM file_diagnostics d JOIN files f ON f.id = d.file_id ORDER BY f.path",
+            "SELECT f.path, d.kind, d.message FROM file_diagnostics d JOIN files f ON f.file_id = d.file_id ORDER BY f.path",
         )?;
         let rows = stmt.query_map([], |r| {
             Ok((
@@ -138,7 +138,7 @@ where
     pub fn workspace_metadata_problems(&self) -> Result<Vec<WorkspaceProblem>> {
         let mut stmt = self.conn.prepare(
             "SELECT f.path,d.code,d.severity,d.message,d.key
-             FROM metadata_diagnostics d JOIN files f ON f.id=d.file_id
+             FROM metadata_diagnostics d JOIN files f ON f.file_id=d.file_id
              ORDER BY f.path,d.diagnostic_id",
         )?;
         let rows = stmt.query_map([], |row| {
@@ -263,7 +263,7 @@ where
     pub fn notes_with_tag(&self, tag: &str) -> Result<Vec<String>> {
         let key = tag.trim_start_matches('#').to_lowercase();
         let mut stmt = self.conn.prepare_cached(
-            "SELECT DISTINCT f.path FROM tags t JOIN files f ON f.id = t.file_id
+            "SELECT DISTINCT f.path FROM tags t JOIN files f ON f.file_id = t.file_id
              WHERE t.key = ?1 OR t.key LIKE ?2 ESCAPE '\\' ORDER BY f.path",
         )?;
         let rows = stmt.query_map(params![key, format!("{}/%", like_escape(&key))], |r| {
@@ -272,13 +272,13 @@ where
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    pub(super) fn alias_completion_label(&self, file_id: i64, title: &str) -> Result<String> {
+    pub(super) fn alias_completion_label(&self, file_id: &str, title: &str) -> Result<String> {
         let fields = {
             let mut stmt = self.conn.prepare_cached(
                 "SELECT disambiguate_json FROM field_rules
                  WHERE file_id=?1 AND value_type='link' ORDER BY display_order",
             )?;
-            stmt.query_map([file_id], |row| row.get::<_, String>(0))?
+            stmt.query_map([&file_id], |row| row.get::<_, String>(0))?
                 .collect::<rusqlite::Result<Vec<_>>>()?
         };
         let mut keys = Vec::new();
@@ -367,12 +367,12 @@ where
                       WHERE other.key=suggestions.alias_key
                     )>1
              FROM (
-               SELECT f.id AS file_id,f.path,f.title,NULL AS alias,f.title_key AS key,
+               SELECT f.file_id AS file_id,f.path,f.title,NULL AS alias,f.title_key AS key,
                       NULL AS alias_key FROM files f
                WHERE f.title_key LIKE ?1 ESCAPE '\\'
                UNION ALL
-               SELECT f.id AS file_id,f.path,f.title,a.alias,a.key,a.key AS alias_key
-               FROM aliases a JOIN files f ON f.id = a.file_id
+               SELECT f.file_id AS file_id,f.path,f.title,a.alias,a.key,a.key AS alias_key
+               FROM aliases a JOIN files f ON f.file_id = a.file_id
                WHERE a.key LIKE ?1 ESCAPE '\\'
              ) suggestions
              ORDER BY key LIKE ?2 ESCAPE '\\' DESC, length(key), key, path
@@ -380,7 +380,7 @@ where
         )?;
         let rows = stmt.query_map(params![pattern, prefix, limit as i64], |r| {
             Ok((
-                r.get::<_, i64>(0)?,
+                r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
                 r.get::<_, String>(2)?,
                 r.get::<_, Option<String>>(3)?,
@@ -396,7 +396,7 @@ where
                     title: title.clone(),
                     alias,
                     label: colliding_alias
-                        .then(|| self.alias_completion_label(file_id, &title))
+                        .then(|| self.alias_completion_label(&file_id, &title))
                         .transpose()?,
                 })
             })
@@ -435,10 +435,10 @@ where
         limit: usize,
         range: &[String],
     ) -> Result<Vec<LinkSuggestion>> {
-        let file_id: i64 = self
+        let file_id: String = self
             .conn
             .query_row(
-                "SELECT id FROM files WHERE path=?1",
+                "SELECT file_id FROM files WHERE path=?1",
                 [current_note],
                 |row| row.get(0),
             )
@@ -483,10 +483,10 @@ where
                 "EXISTS(
                    SELECT 1 FROM properties candidate_value
                    JOIN properties current_value
-                     ON current_value.file_id=current.id
+                     ON current_value.file_id=current.file_id
                     AND current_value.block_id IS NULL
                     AND current_value.key=candidate_value.key COLLATE NOCASE
-                   WHERE candidate_value.file_id=candidate.id
+                   WHERE candidate_value.file_id=candidate.file_id
                      AND candidate_value.block_id IS NULL
                      AND candidate_value.key=?{position} COLLATE NOCASE
                      AND candidate_value.conflict=0 AND current_value.conflict=0
@@ -518,7 +518,7 @@ where
             format!(
                 "WHERE EXISTS (
                    SELECT 1 FROM schema_matches candidate_schema
-                   WHERE candidate_schema.file_id=candidate.id
+                   WHERE candidate_schema.file_id=candidate.file_id
                      AND candidate_schema.schema_id IN ({})
                  )",
                 positions.join(",")
@@ -533,12 +533,12 @@ where
                       WHERE other.key=suggestions.alias_key
                     )>1
              FROM (
-               SELECT f.id AS file_id,f.path,f.title,NULL AS alias,f.title_key AS key,
+               SELECT f.file_id AS file_id,f.path,f.title,NULL AS alias,f.title_key AS key,
                       NULL AS alias_key FROM files f
                WHERE f.title_key LIKE ?1 ESCAPE '\\'
                UNION ALL
-               SELECT f.id AS file_id,f.path,f.title,a.alias,a.key,a.key AS alias_key
-               FROM aliases a JOIN files f ON f.id=a.file_id
+               SELECT f.file_id AS file_id,f.path,f.title,a.alias,a.key,a.key AS alias_key
+               FROM aliases a JOIN files f ON f.file_id=a.file_id
                WHERE a.key LIKE ?1 ESCAPE '\\'
              ) suggestions
              JOIN files candidate ON candidate.path=suggestions.path
@@ -552,7 +552,7 @@ where
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map(rusqlite::params_from_iter(arguments.iter()), |row| {
             Ok((
-                row.get::<_, i64>(0)?,
+                row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
                 row.get::<_, String>(2)?,
                 row.get::<_, Option<String>>(3)?,
@@ -568,7 +568,7 @@ where
                     title: title.clone(),
                     alias,
                     label: colliding_alias
-                        .then(|| self.alias_completion_label(file_id, &title))
+                        .then(|| self.alias_completion_label(&file_id, &title))
                         .transpose()?,
                 })
             })
@@ -580,7 +580,7 @@ where
         let mut out = NoteAnchors::default();
         let mut stmt = self.conn.prepare_cached(
             "SELECT b.kind, b.line_start, b.anchor, b.heading_path
-             FROM blocks b JOIN files f ON f.id = b.file_id
+             FROM blocks b JOIN files f ON f.file_id = b.file_id
              WHERE f.path = ?1 AND (b.kind = 'heading' OR b.anchor_status = 'primary')
              ORDER BY b.ordinal",
         )?;
