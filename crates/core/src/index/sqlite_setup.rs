@@ -113,7 +113,8 @@ pub fn inspect_storage_location(
 
 pub(super) const SCHEMA: &str = "
 CREATE TABLE files(
-  id INTEGER PRIMARY KEY,          -- the note's identity; kept across renames
+  fts_rowid INTEGER PRIMARY KEY,   -- internal: the row id of this note in note_fts, never an identity
+  file_id TEXT NOT NULL UNIQUE,    -- the note's identity: its catalog note id, or a session-only id; kept across renames
   path TEXT NOT NULL UNIQUE,       -- its current location
   size INTEGER NOT NULL,
   modified INTEGER,
@@ -125,9 +126,9 @@ CREATE TABLE files(
   frontmatter_json TEXT            -- the same data as a JSON tree, NULL if the YAML is invalid
 );
 CREATE TABLE blocks(
-  block_id TEXT NOT NULL UNIQUE,  -- durable identity minted in the vault catalog
-  file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
-  parent_id TEXT REFERENCES blocks(block_id) DEFERRABLE INITIALLY DEFERRED,
+  block_id TEXT PRIMARY KEY,      -- durable identity minted in the vault catalog
+  file_id TEXT NOT NULL REFERENCES files(file_id) ON DELETE CASCADE,
+  parent_id TEXT,
   ordinal INTEGER NOT NULL,        -- location
   kind TEXT NOT NULL,
   task_status TEXT,
@@ -138,17 +139,70 @@ CREATE TABLE blocks(
   anchor TEXT,                     -- identity: an authored ^id, or NULL
   anchor_status TEXT,              -- 'primary' | 'duplicate' | NULL
   heading_path TEXT,               -- generated location for headings, e.g. 'Intro#Details'
-  PRIMARY KEY(file_id, ordinal)
+  UNIQUE(file_id, ordinal),
+  UNIQUE(file_id, block_id),
+  FOREIGN KEY(file_id, parent_id) REFERENCES blocks(file_id, block_id)
+    ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED,
+  CHECK(parent_id IS NULL OR parent_id<>block_id)
 );
+CREATE TRIGGER trg_blocks_no_file_id_collision BEFORE INSERT ON blocks
+BEGIN
+  SELECT RAISE(ABORT,'block_id collides with existing file_id')
+  WHERE EXISTS(SELECT 1 FROM files WHERE file_id=NEW.block_id);
+END;
+CREATE TRIGGER trg_files_no_block_id_collision BEFORE INSERT ON files
+BEGIN
+  SELECT RAISE(ABORT,'file_id collides with existing block_id')
+  WHERE EXISTS(SELECT 1 FROM blocks WHERE block_id=NEW.file_id);
+END;
+CREATE TRIGGER trg_blocks_no_cycle_insert BEFORE INSERT ON blocks
+WHEN NEW.parent_id IS NOT NULL
+BEGIN
+  SELECT RAISE(ABORT,'cycle detected in blocks.parent_id')
+  WHERE EXISTS(
+    WITH RECURSIVE anc(id) AS (
+      SELECT NEW.parent_id
+      UNION
+      SELECT b.parent_id FROM blocks b JOIN anc ON b.block_id=anc.id WHERE b.parent_id IS NOT NULL
+    ) SELECT 1 FROM anc WHERE id=NEW.block_id);
+END;
+CREATE TRIGGER trg_blocks_no_cycle_update BEFORE UPDATE OF parent_id ON blocks
+WHEN NEW.parent_id IS NOT NULL
+BEGIN
+  SELECT RAISE(ABORT,'cycle detected in blocks.parent_id')
+  WHERE EXISTS(
+    WITH RECURSIVE anc(id) AS (
+      SELECT NEW.parent_id
+      UNION
+      SELECT b.parent_id FROM blocks b JOIN anc ON b.block_id=anc.id WHERE b.parent_id IS NOT NULL
+    ) SELECT 1 FROM anc WHERE id=NEW.block_id);
+END;
 CREATE INDEX blocks_by_anchor ON blocks(file_id, anchor COLLATE NOCASE) WHERE anchor IS NOT NULL;
-CREATE INDEX blocks_by_id ON blocks(block_id);
 CREATE INDEX blocks_by_parent ON blocks(parent_id);
+CREATE TABLE scopes(
+  scope_id TEXT PRIMARY KEY,       -- a file's scope is its file_id; a block's is its block_id
+  file_id TEXT NOT NULL REFERENCES files(file_id) ON DELETE CASCADE,
+  scope_kind TEXT NOT NULL CHECK(scope_kind IN ('file','block')),
+  UNIQUE(file_id, scope_id)
+);
+CREATE TRIGGER trg_files_scope_ins AFTER INSERT ON files
+BEGIN
+  INSERT INTO scopes(scope_id,file_id,scope_kind) VALUES(NEW.file_id,NEW.file_id,'file');
+END;
+CREATE TRIGGER trg_blocks_scope_ins AFTER INSERT ON blocks
+BEGIN
+  INSERT INTO scopes(scope_id,file_id,scope_kind) VALUES(NEW.block_id,NEW.file_id,'block');
+END;
+CREATE TRIGGER trg_blocks_scope_del AFTER DELETE ON blocks
+BEGIN
+  DELETE FROM scopes WHERE scope_id=OLD.block_id;
+END;
 CREATE TABLE block_aliases(alias_id TEXT PRIMARY KEY, canonical_id TEXT NOT NULL);
 CREATE VIEW block_resolution AS
   SELECT block_id AS ref_id, block_id, file_id FROM blocks
   UNION ALL SELECT a.alias_id, b.block_id, b.file_id FROM block_aliases a JOIN blocks b ON b.block_id=a.canonical_id;
 CREATE TABLE links(
-  file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+  file_id TEXT NOT NULL REFERENCES files(file_id) ON DELETE CASCADE,
   ordinal INTEGER NOT NULL,
   target TEXT NOT NULL,
   kind TEXT NOT NULL,
@@ -163,24 +217,31 @@ CREATE TABLE links(
 CREATE INDEX links_by_target ON links(target);
 CREATE TABLE properties(
   property_id INTEGER PRIMARY KEY,
-  file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+  file_id TEXT NOT NULL REFERENCES files(file_id) ON DELETE CASCADE,
   block_id TEXT REFERENCES blocks(block_id) ON DELETE CASCADE,
+  scope_id TEXT GENERATED ALWAYS AS (COALESCE(block_id, file_id)) STORED,
   key TEXT NOT NULL,
   origin TEXT NOT NULL CHECK(origin IN ('frontmatter','line','span','catalog')),
-  value_type TEXT NOT NULL CHECK(value_type IN ('text','number','boolean','date','datetime','link','enum','list')),
+  value_type TEXT NOT NULL CHECK(value_type IN ('text','number','boolean','date','datetime','link','enum','list','unset')),
   value_text TEXT,
   value_num REAL,
+  value_int INTEGER,               -- exact integers beyond 2^53; not populated yet
+  catalog_heads TEXT,              -- catalog head ids behind a catalog-origin value
   value_json TEXT CHECK(value_json IS NULL OR json_valid(value_json)),
   span_start INTEGER,
   span_end INTEGER,
   conflict INTEGER NOT NULL DEFAULT 0 CHECK(conflict IN (0,1)),
-  CHECK((span_start IS NULL)=(span_end IS NULL))
+  CHECK((span_start IS NULL)=(span_end IS NULL)),
+  CHECK(origin<>'catalog' OR span_start IS NULL),
+  CHECK(value_type<>'unset' OR (value_text IS NULL AND value_num IS NULL AND value_int IS NULL)),
+  CHECK(value_type<>'number' OR NOT (value_num IS NOT NULL AND value_int IS NOT NULL)),
+  FOREIGN KEY(file_id, scope_id) REFERENCES scopes(file_id, scope_id) ON DELETE CASCADE
 );
 CREATE INDEX properties_by_block ON properties(block_id,key);
 CREATE INDEX properties_by_file ON properties(file_id,key) WHERE block_id IS NULL;
 CREATE INDEX properties_by_file_id ON properties(file_id,property_id);
 CREATE TABLE field_rules(
-  file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+  file_id TEXT NOT NULL REFERENCES files(file_id) ON DELETE CASCADE,
   key TEXT NOT NULL,
   value_type TEXT NOT NULL,
   items_json TEXT CHECK(items_json IS NULL OR json_valid(items_json)),
@@ -207,19 +268,19 @@ CREATE TABLE field_rules(
   PRIMARY KEY(file_id,key)
 ) WITHOUT ROWID;
 CREATE TABLE schema_matches(
-  file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+  file_id TEXT NOT NULL REFERENCES files(file_id) ON DELETE CASCADE,
   schema_id TEXT NOT NULL,
   ordinal INTEGER NOT NULL,
   PRIMARY KEY(file_id,schema_id)
 ) WITHOUT ROWID;
 CREATE INDEX schema_matches_by_id ON schema_matches(schema_id,file_id);
 CREATE TABLE schema_bindings(
-  file_id INTEGER PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE,
+  file_id TEXT PRIMARY KEY REFERENCES files(file_id) ON DELETE CASCADE,
   children_predicate TEXT
 ) WITHOUT ROWID;
 CREATE TABLE metadata_diagnostics(
   diagnostic_id INTEGER PRIMARY KEY,
-  file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+  file_id TEXT NOT NULL REFERENCES files(file_id) ON DELETE CASCADE,
   block_id TEXT,
   property_id INTEGER,
   code TEXT NOT NULL,
@@ -568,20 +629,20 @@ CREATE VIEW file_task_rollup AS
     CASE WHEN SUM(t.counts)=0 THEN NULL ELSE 1.0*SUM(t.done)/SUM(t.counts) END AS task_progress
   FROM tasks t JOIN blocks b ON b.block_id=t.block_id GROUP BY b.file_id;
 CREATE TABLE tags(
-  file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+  file_id TEXT NOT NULL REFERENCES files(file_id) ON DELETE CASCADE,
   tag TEXT NOT NULL,               -- as written, without '#'
   key TEXT NOT NULL,               -- lower case: tags compare case-insensitively
   line INTEGER                     -- body line; NULL for a front matter tag
 );
 CREATE INDEX tags_by_key ON tags(key);
 CREATE TABLE aliases(
-  file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+  file_id TEXT NOT NULL REFERENCES files(file_id) ON DELETE CASCADE,
   alias TEXT NOT NULL,             -- from front matter `aliases`
   key TEXT NOT NULL
 );
 CREATE INDEX aliases_by_key ON aliases(key);
 CREATE TABLE file_diagnostics(
-  file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+  file_id TEXT NOT NULL REFERENCES files(file_id) ON DELETE CASCADE,
   kind TEXT NOT NULL,
   severity TEXT NOT NULL DEFAULT 'warning' CHECK(severity IN ('error','warning','info')),
   message TEXT NOT NULL
@@ -591,9 +652,9 @@ CREATE TABLE task_statuses(
   label TEXT NOT NULL,
   counts TEXT NOT NULL CHECK(counts IN ('open','complete','excluded'))
 ) WITHOUT ROWID;
-CREATE VIRTUAL TABLE fts USING fts5(
-  title, body,
-  content='', contentless_delete=1,
+CREATE VIRTUAL TABLE note_fts USING fts5(
+  file_id UNINDEXED, title, body, tags,
+  content='', contentless_delete=1, contentless_unindexed=1,
   tokenize='unicode61 remove_diacritics 2'
 );
 ";
@@ -676,7 +737,9 @@ pub fn ensure_replaceable_index(path: &Path) -> Result<()> {
         statement.query_map([], |row| row.get(0))?.collect()
     };
     let replaceable = match tables() {
-        Ok(tables) => tables.is_empty() || (tables.contains("files") && tables.contains("fts")),
+        Ok(tables) => {
+            tables.is_empty() || (tables.contains("files") && tables.contains("note_fts"))
+        }
         Err(error) if is_corrupt_sqlite_error(&error) => {
             path.file_name() == Some(std::ffi::OsStr::new("index.sqlite"))
         }

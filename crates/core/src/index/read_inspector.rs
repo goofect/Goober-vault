@@ -12,7 +12,7 @@ where
             .conn
             .query_row(
                 "SELECT f.path,b.ordinal,b.anchor,f.hash FROM blocks b
-                 JOIN files f ON f.id=b.file_id WHERE b.block_id=?1",
+                 JOIN files f ON f.file_id=b.file_id WHERE b.block_id=?1",
                 [block_id],
                 |row| {
                     Ok((
@@ -55,7 +55,7 @@ where
         block_id: &str,
         local_only: bool,
     ) -> Result<Vec<EffectiveProperty>> {
-        let target: Option<(i64, String)> = self
+        let target: Option<(String, String)> = self
             .conn
             .query_row(
                 "SELECT b.file_id,b.block_id FROM block_resolution r
@@ -73,7 +73,7 @@ where
             mut properties,
             mut schema,
             ..
-        } = self.indexed_property_data(file_id)?;
+        } = self.indexed_property_data(&file_id)?;
         if local_only {
             parents.clear();
             schema.fields.retain(|_, field| field.merge != "override");
@@ -93,12 +93,12 @@ where
         Ok(resolved)
     }
 
-    pub(super) fn indexed_property_data(&self, file_id: i64) -> Result<IndexedPropertyData> {
+    pub(super) fn indexed_property_data(&self, file_id: &str) -> Result<IndexedPropertyData> {
         let mut parents = HashMap::new();
         let mut stmt = self
             .conn
             .prepare_cached("SELECT block_id,parent_id FROM blocks WHERE file_id=?1")?;
-        let rows = stmt.query_map([file_id], |row| {
+        let rows = stmt.query_map([&file_id], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
         })?;
         for row in rows {
@@ -114,7 +114,7 @@ where
              FROM properties WHERE file_id=?1 ORDER BY property_id",
         )?;
         let mut property_json = HashMap::new();
-        let rows = stmt.query_map([file_id], |row| {
+        let rows = stmt.query_map([&file_id], |row| {
             Ok((
                 row.get::<_, Option<String>>(0)?,
                 row.get::<_, String>(1)?,
@@ -186,7 +186,7 @@ where
                     formula,mirror,disambiguate_json,relation
              FROM field_rules WHERE file_id=?1",
         )?;
-        let rows = stmt.query_map([file_id], |row| {
+        let rows = stmt.query_map([&file_id], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
@@ -301,11 +301,11 @@ where
         let (file_id, revision) = self
             .conn
             .query_row(
-                "SELECT id,size,modified,hash FROM files WHERE path=?1",
+                "SELECT file_id,size,modified,hash FROM files WHERE path=?1",
                 [path],
                 |row| {
                     Ok((
-                        row.get::<_, i64>(0)?,
+                        row.get::<_, String>(0)?,
                         Revision {
                             size: row.get::<_, i64>(1)? as u64,
                             mtime_ms: row.get::<_, Option<i64>>(2)?.map(|value| value as u64),
@@ -333,7 +333,7 @@ where
              FROM blocks WHERE file_id=?1 ORDER BY ordinal",
         )?;
         let scope_rows = stmt
-            .query_map([file_id], |row| {
+            .query_map([&file_id], |row| {
                 Ok(ScopeRow {
                     block_id: row.get(0)?,
                     parent_id: row.get(1)?,
@@ -406,7 +406,7 @@ where
         }));
 
         let properties = match &target {
-            crate::metadata::PropertyTarget::File => self.note_properties(file_id)?,
+            crate::metadata::PropertyTarget::File => self.note_properties(&file_id)?,
             crate::metadata::PropertyTarget::Block(block_id) => {
                 self.effective_properties(block_id)?
             }
@@ -417,7 +417,7 @@ where
              FROM field_rules WHERE file_id=?1 ORDER BY display_order,key COLLATE NOCASE,key",
         )?;
         let fields = stmt
-            .query_map([file_id], |row| {
+            .query_map([&file_id], |row| {
                 Ok((
                     row.get::<_, String>(0)?,
                     row.get::<_, String>(1)?,
@@ -480,7 +480,7 @@ where
              ORDER BY diagnostic_id",
         )?;
         let diagnostics = stmt
-            .query_map([file_id], |row| {
+            .query_map([&file_id], |row| {
                 let start = row.get::<_, Option<u32>>(4)?;
                 let end = row.get::<_, Option<u32>>(5)?;
                 Ok(crate::metadata::SchemaDiagnostic {
@@ -541,9 +541,9 @@ where
         today: &str,
     ) -> Result<crate::metadata::PropertyInspector> {
         let mut inspector = self.property_inspector(path, line, target)?;
-        let file_id: i64 =
+        let file_id: String =
             self.conn
-                .query_row("SELECT id FROM files WHERE path=?1", [path], |row| {
+                .query_row("SELECT file_id FROM files WHERE path=?1", [path], |row| {
                     row.get(0)
                 })?;
         let metrics = QueryMetrics {
@@ -582,7 +582,7 @@ where
         let mut guard = EvalGuard::default();
         self.add_derived_properties(
             vault,
-            file_id,
+            &file_id,
             path,
             match &inspector.target {
                 crate::metadata::PropertyTarget::File => None,
@@ -602,19 +602,19 @@ where
             let mut stmt = self.conn.prepare_cached(
                 "SELECT schema_id FROM schema_matches WHERE file_id=?1 ORDER BY ordinal",
             )?;
-            stmt.query_map([file_id], |row| row.get::<_, String>(0))?
+            stmt.query_map([&file_id], |row| row.get::<_, String>(0))?
                 .collect::<rusqlite::Result<Vec<_>>>()?
         };
         let transition_declarations = crate::metadata::SchemaRegistry::load(vault.root())
             .map(|registry| registry.transitions_for_matches(&matched_schema_ids))?;
         if !transition_declarations.is_empty() {
-            let mut root_properties = self.note_properties(file_id)?;
+            let mut root_properties = self.note_properties(&file_id)?;
             self.add_virtual_relation_properties(path, &metrics.relations, &mut root_properties);
             self.add_relation_diagnostics(path, &metrics.relations, &mut root_properties);
             let mut transition_guard = EvalGuard::default();
             self.add_derived_properties(
                 vault,
-                file_id,
+                &file_id,
                 path,
                 None,
                 &mut root_properties,
@@ -649,7 +649,7 @@ where
                 .collect::<Vec<_>>();
             let transition_data = self.formula_data(
                 vault,
-                file_id,
+                &file_id,
                 path,
                 None,
                 &root_properties,
@@ -731,8 +731,8 @@ where
         let location = self
             .block_location(block_id)?
             .ok_or_else(|| Error::BlockGone(format!("Block '{block_id}' is not indexed.")))?;
-        let file_id: i64 = self.conn.query_row(
-            "SELECT id FROM files WHERE path=?1",
+        let file_id: String = self.conn.query_row(
+            "SELECT file_id FROM files WHERE path=?1",
             [&location.path],
             |row| row.get(0),
         )?;
@@ -756,7 +756,7 @@ where
         let mut guard = EvalGuard::default();
         self.add_derived_properties(
             vault,
-            file_id,
+            &file_id,
             &location.path,
             Some(block_id),
             &mut properties,
@@ -778,7 +778,7 @@ where
         Ok(self
             .conn
             .query_row(
-                "SELECT r.storage FROM field_rules r JOIN files f ON f.id=r.file_id
+                "SELECT r.storage FROM field_rules r JOIN files f ON f.file_id=r.file_id
                  WHERE f.path=?1 AND lower(r.key)=lower(?2)",
                 params![path, key],
                 |row| row.get(0),
@@ -790,7 +790,7 @@ where
         Ok(self
             .conn
             .query_row(
-                "SELECT r.placement FROM field_rules r JOIN files f ON f.id=r.file_id
+                "SELECT r.placement FROM field_rules r JOIN files f ON f.file_id=r.file_id
                  WHERE f.path=?1 AND lower(r.key)=lower(?2)",
                 params![path, key],
                 |row| row.get(0),
@@ -817,7 +817,7 @@ where
     ) -> Result<Option<Value>> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT p.value_type,p.value_text,p.value_num,p.value_json,p.conflict
-             FROM properties p JOIN files f ON f.id=p.file_id
+             FROM properties p JOIN files f ON f.file_id=p.file_id
              WHERE f.path=?1 AND lower(p.key)=lower(?2)
                AND ((?3 IS NULL AND p.block_id IS NULL) OR p.block_id=?3)
                AND (?4 IS NULL OR
