@@ -322,7 +322,7 @@ pub(super) fn write_note(
             "INSERT INTO schema_bindings(file_id,children_predicate) VALUES(?1,?2)",
             params![id, resolved.children_predicate],
         )?;
-        let mut stmt=tx.prepare_cached("INSERT INTO properties(file_id,block_id,key,origin,value_type,value_text,value_num,value_json,span_start,span_end,conflict) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)")?;
+        let mut stmt=tx.prepare_cached("INSERT INTO properties(file_id,block_id,key,origin,value_type,value_text,value_num,value_int,value_json,span_start,span_end,conflict) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)")?;
         for p in &metadata.properties {
             let origin = match p.origin {
                 crate::metadata::PropertyOrigin::Frontmatter => "frontmatter",
@@ -369,11 +369,21 @@ pub(super) fn write_note(
             let merge_type = merge_field
                 .and_then(|field| field.value_type)
                 .unwrap_or(property_type);
-            let value_num = p.value.as_f64().or_else(|| {
-                merge_field
-                    .filter(|field| matches!(field.merge.as_str(), "min" | "max"))
-                    .and_then(|_| indexed_value_number(merge_type, &p.value))
-            });
+            // An integer beyond 2^53 is stored exactly in value_int and not in value_num, whose
+            // f64 would round it (the table forbids both for a number).
+            let value_int = (property_type == PropertyType::Number)
+                .then(|| p.value.as_i64())
+                .flatten()
+                .filter(|value| value.unsigned_abs() > (1u64 << 53));
+            let value_num = p
+                .value
+                .as_f64()
+                .filter(|_| value_int.is_none())
+                .or_else(|| {
+                    merge_field
+                        .filter(|field| matches!(field.merge.as_str(), "min" | "max"))
+                        .and_then(|_| indexed_value_number(merge_type, &p.value))
+                });
             let catalog_unset = p.origin == PropertyOrigin::Catalog
                 && options
                     .app_properties
@@ -404,6 +414,7 @@ pub(super) fn write_note(
                 value_type,
                 value_text,
                 value_num,
+                value_int,
                 value_json,
                 p.value_span.as_ref().map(|s| s.start),
                 p.value_span.as_ref().map(|s| s.end),

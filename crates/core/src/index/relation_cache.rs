@@ -541,7 +541,7 @@ pub(super) fn refresh_link_diagnostics(tx: &Transaction<'_>, vault: &Vault) -> R
     let mut file_values = HashMap::<(String, String), Value>::new();
     {
         let mut stmt = tx.prepare_cached(
-            "SELECT file_id,key,value_type,value_text,value_num,value_json
+            "SELECT file_id,key,value_type,value_text,COALESCE(value_num,value_int),value_json
                FROM properties WHERE block_id IS NULL AND conflict=0",
         )?;
         let rows = stmt.query_map([], |row| {
@@ -550,16 +550,14 @@ pub(super) fn refresh_link_diagnostics(tx: &Transaction<'_>, vault: &Vault) -> R
                 row.get::<_, String>(1)?,
                 row.get::<_, String>(2)?,
                 row.get::<_, Option<String>>(3)?,
-                row.get::<_, Option<f64>>(4)?,
+                get_number(row, 4)?,
                 row.get::<_, Option<String>>(5)?,
             ))
         })?;
         for row in rows {
             let (file_id, key, value_type, text, number, json) = row?;
             let value = if value_type == "number" {
-                number
-                    .and_then(serde_json::Number::from_f64)
-                    .map(Value::Number)
+                number.map(Value::Number)
             } else {
                 relation_property_value(&value_type, text, json)
             };
