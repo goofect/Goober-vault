@@ -434,3 +434,37 @@ fn qualifier_value_checks_match_the_property_checks() {
     );
     assert!(catalog_span.is_err());
 }
+
+#[test]
+fn field_rules_carry_the_declaration_columns_with_safe_defaults() {
+    let c = db();
+    file(&c, "fa", "a.md");
+    c.execute(
+        "INSERT INTO field_rules(file_id, key) VALUES ('fa', 'k')",
+        [],
+    )
+    .unwrap();
+    let (mode, storage, enum_json): (String, String, String) = c
+        .query_row(
+            "SELECT merge_mode, storage, enum_json FROM field_rules WHERE key = 'k'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        (mode.as_str(), storage.as_str(), enum_json.as_str()),
+        ("override", "markdown", "[]")
+    );
+    assert!(
+        c.execute("UPDATE field_rules SET storage = 'bogus'", [])
+            .is_err()
+    );
+    assert!(
+        c.execute("UPDATE field_rules SET items_json = 'not json'", [])
+            .is_err()
+    );
+    assert!(
+        c.execute("UPDATE field_rules SET relation_cardinality = 'few'", [])
+            .is_err()
+    );
+}
