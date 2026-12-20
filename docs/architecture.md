@@ -254,8 +254,7 @@ it knowingly:
 
 ## Planned parts and where they attach
 
-These are specified in `docs/implementation-roadmap.md`;
-`docs/audit/roadmap-conformance.md` records which parts are built.
+These are specified in `docs/implementation-roadmap.md`.
 
 - **Extensions (W4, D123, D128).** Built in `crates/ext` (see the package boundary
   above); the host forwards `extension.invoke` and the enable list. An extension is a
