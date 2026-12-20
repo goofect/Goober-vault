@@ -92,7 +92,7 @@ function failures(step, out) {
 export function halves(files) {
   const rust = /^(crates\/|app\/src-tauri\/|spec\/|Cargo\.(toml|lock)$|app\/src\/host\/(bindings\/|types\.ts$))/;
   const ui = /^app\/(?!src-tauri\/)/;
-  const neither = /^(docs\/|tools\/lanes\/|graphify-out\/)|^[^/]+\.md$|^LICENSE$/;
+  const neither = /^(docs\/|graphify-out\/)|^[^/]+\.md$|^LICENSE$/;
   if (!files.length) return { rust: true, ui: true };
   const known = files.every((f) => rust.test(f) || ui.test(f) || neither.test(f));
   return known ? { rust: files.some((f) => rust.test(f)), ui: files.some((f) => ui.test(f)) } : { rust: true, ui: true };
