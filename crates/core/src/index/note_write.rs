@@ -447,7 +447,7 @@ pub(super) fn write_note(
             ])?;
         }
         drop(stmt);
-        let mut stmt=tx.prepare_cached("INSERT INTO metadata_diagnostics(file_id,block_id,code,severity,message,span_start,span_end) VALUES(?1,?2,?3,'warning',?4,?5,?6)")?;
+        let mut stmt=tx.prepare_cached("INSERT INTO metadata_diagnostics(file_id,block_id,code,severity,message,byte_start,byte_end) VALUES(?1,?2,?3,'warning',?4,?5,?6)")?;
         for d in &metadata.diagnostics {
             stmt.execute(params![
                 id,
@@ -553,7 +553,7 @@ pub(super) fn write_note(
             .chain(validation_diagnostics.iter())
             .collect::<Vec<_>>();
         let mut diag_stmt = tx.prepare_cached(
-            "INSERT INTO metadata_diagnostics(file_id,code,severity,message,schema_id,key,span_start,span_end)
+            "INSERT INTO metadata_diagnostics(file_id,code,severity,message,schema_id,key,byte_start,byte_end)
              VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
         )?;
         for diagnostic in schema_diagnostics {
@@ -630,7 +630,7 @@ pub(super) fn write_note(
         }
     }
     let mut stmt = tx.prepare_cached(
-        "INSERT INTO links(file_id,ordinal,target,kind,line,wiki,block_id,span_start,span_end)
+        "INSERT INTO links(file_id,ordinal,target,kind,line,wiki,block_id,byte_start,byte_end)
          VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
     )?;
     for (i, l) in analysis.links.iter().enumerate() {

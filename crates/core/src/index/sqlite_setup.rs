@@ -209,9 +209,9 @@ CREATE TABLE links(
   line INTEGER NOT NULL,
   wiki INTEGER NOT NULL CHECK(wiki IN (0,1)),
   block_id TEXT REFERENCES blocks(block_id) ON DELETE CASCADE,
-  span_start INTEGER,
-  span_end INTEGER,
-  CHECK((span_start IS NULL)=(span_end IS NULL)),
+  byte_start INTEGER,
+  byte_end INTEGER,
+  CHECK((byte_start IS NULL)=(byte_end IS NULL)),
   PRIMARY KEY(file_id, ordinal)
 );
 CREATE INDEX links_by_target ON links(target);
@@ -290,8 +290,8 @@ CREATE TABLE metadata_diagnostics(
   message TEXT NOT NULL,
   schema_id TEXT,
   key TEXT,
-  span_start INTEGER,
-  span_end INTEGER
+  byte_start INTEGER,
+  byte_end INTEGER
 );
 CREATE TABLE metadata_state(key TEXT PRIMARY KEY,value TEXT NOT NULL) WITHOUT ROWID;
 CREATE VIEW block_ancestry AS
@@ -542,26 +542,26 @@ CREATE TABLE relation_edge_sources(
   target_text TEXT NOT NULL,
   origin TEXT NOT NULL CHECK(origin IN ('authored','promoted')),
   block_id TEXT,
-  span_start INTEGER,
-  span_end INTEGER,
-  CHECK((span_start IS NULL)=(span_end IS NULL))
+  byte_start INTEGER,
+  byte_end INTEGER,
+  CHECK((byte_start IS NULL)=(byte_end IS NULL))
 );
 CREATE INDEX relation_edge_sources_by_predicate
   ON relation_edge_sources(predicate,source_path,target_path);
 CREATE INDEX relation_edge_sources_by_target
   ON relation_edge_sources(predicate,target_path,source_path);
 CREATE VIEW promoted_edges AS
-  SELECT predicate,origin_key,source_path,target_path,target_text,origin,block_id,span_start,span_end
+  SELECT predicate,origin_key,source_path,target_path,target_text,origin,block_id,byte_start,byte_end
     FROM relation_edge_sources WHERE origin='promoted';
 CREATE VIEW relation_edges AS
-  SELECT predicate,origin_key,source_path,target_path,target_text,origin,block_id,span_start,span_end
+  SELECT predicate,origin_key,source_path,target_path,target_text,origin,block_id,byte_start,byte_end
     FROM relation_edge_sources
   UNION ALL
-  SELECT r.inverse,e.origin_key,e.target_path,e.source_path,e.source_path,e.origin,e.block_id,e.span_start,e.span_end
+  SELECT r.inverse,e.origin_key,e.target_path,e.source_path,e.source_path,e.origin,e.block_id,e.byte_start,e.byte_end
     FROM relation_edge_sources e JOIN predicate_rules r ON r.name=e.predicate
    WHERE r.inverse IS NOT NULL AND e.target_path IS NOT NULL
   UNION ALL
-  SELECT e.predicate,e.origin_key,e.target_path,e.source_path,e.source_path,e.origin,e.block_id,e.span_start,e.span_end
+  SELECT e.predicate,e.origin_key,e.target_path,e.source_path,e.source_path,e.origin,e.block_id,e.byte_start,e.byte_end
     FROM relation_edge_sources e JOIN predicate_rules r ON r.name=e.predicate
    WHERE r.symmetric=1 AND e.target_path IS NOT NULL;
 CREATE VIEW relation_closure AS
@@ -588,8 +588,8 @@ CREATE TABLE cache_relation_edges(
   target_text TEXT NOT NULL,
   origin TEXT NOT NULL CHECK(origin IN ('authored','promoted')),
   block_id TEXT,
-  span_start INTEGER,
-  span_end INTEGER
+  byte_start INTEGER,
+  byte_end INTEGER
 );
 CREATE INDEX cache_relation_edges_by_target
   ON cache_relation_edges(predicate,target_path,source_path);
@@ -611,8 +611,8 @@ CREATE TABLE cache_promoted_edges(
   target_text TEXT NOT NULL,
   origin TEXT NOT NULL CHECK(origin='promoted'),
   block_id TEXT,
-  span_start INTEGER,
-  span_end INTEGER
+  byte_start INTEGER,
+  byte_end INTEGER
 );
 CREATE INDEX cache_promoted_edges_by_target
   ON cache_promoted_edges(predicate,target_path,source_path);
