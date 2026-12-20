@@ -83,12 +83,12 @@ pub(super) fn is_catalog_unset_value(value: &Value) -> bool {
 
 pub(super) fn write_note(
     tx: &Transaction<'_>,
-    id: Option<i64>,
+    id: Option<&str>,
     entry: &TreeEntry,
     file: &NoteFile,
     analysis: &Analysis,
     options: NoteWriteOptions<'_>,
-) -> rusqlite::Result<i64> {
+) -> rusqlite::Result<String> {
     let fm = analysis.frontmatter.as_ref();
     let fm_raw = fm.map(|f| f.raw.as_str());
     let fm_json = fm.and_then(|f| f.value.as_ref()).map(|v| v.to_string());
@@ -98,7 +98,7 @@ pub(super) fn write_note(
         Some(id) => {
             tx.execute(
                 "UPDATE files SET path=?2, size=?3, modified=?4, hash=?5, title=?6, lossy=?7,
-                 frontmatter_raw=?8, frontmatter_json=?9, title_key=?10 WHERE id=?1",
+                 frontmatter_raw=?8, frontmatter_json=?9, title_key=?10 WHERE file_id=?1",
                 params![
                     id,
                     entry.path,
@@ -122,15 +122,28 @@ pub(super) fn write_note(
             tx.execute("DELETE FROM aliases WHERE file_id=?1", [id])?;
             tx.execute("DELETE FROM links WHERE file_id=?1", [id])?;
             tx.execute("DELETE FROM file_diagnostics WHERE file_id=?1", [id])?;
-            tx.execute("DELETE FROM fts WHERE rowid=?1", [id])?;
-            id
+            let fts_rowid: i64 = tx.query_row(
+                "SELECT fts_rowid FROM files WHERE file_id=?1",
+                [id],
+                |row| row.get(0),
+            )?;
+            tx.execute("DELETE FROM note_fts WHERE rowid=?1", [fts_rowid])?;
+            id.to_string()
         }
         None => {
             let mut stmt = tx.prepare_cached(
-                "INSERT INTO files(path, size, modified, hash, title, lossy, frontmatter_raw, frontmatter_json, title_key)
-                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                "INSERT INTO files(file_id, path, size, modified, hash, title, lossy, frontmatter_raw, frontmatter_json, title_key)
+                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             )?;
+            // INV-IDX-01: the catalog mints file ids. A vault without a catalog (read-only or
+            // in memory) gets an id that lives only as long as this index.
+            let file_id = options
+                .catalog_file_ids
+                .get(&entry.path)
+                .cloned()
+                .unwrap_or_else(|| format!("session-{}", uuid::Uuid::new_v4()));
             stmt.execute(params![
+                file_id,
                 entry.path,
                 r.size as i64,
                 r.mtime_ms.map(|m| m as i64),
@@ -142,12 +155,18 @@ pub(super) fn write_note(
                 title.to_lowercase()
             ])?;
             drop(stmt);
-            tx.last_insert_rowid()
+            file_id
         }
     };
-    let mut fts_stmt =
-        tx.prepare_cached("INSERT INTO fts(rowid, title, body) VALUES(?1, ?2, ?3)")?;
-    fts_stmt.execute(params![id, title, analysis.text])?;
+    let fts_rowid: i64 = tx.query_row(
+        "SELECT fts_rowid FROM files WHERE file_id=?1",
+        [&id],
+        |row| row.get(0),
+    )?;
+    let mut fts_stmt = tx.prepare_cached(
+        "INSERT INTO note_fts(rowid, file_id, title, body, tags) VALUES(?1, ?2, ?3, ?4, '')",
+    )?;
+    fts_stmt.execute(params![fts_rowid, id, title, analysis.text])?;
     drop(fts_stmt);
 
     let mut stmt = tx.prepare_cached(
@@ -617,7 +636,7 @@ pub(super) fn write_note(
     for (kind, message) in &analysis.diagnostics {
         stmt.execute(params![id, kind.as_str(), message])?;
     }
-    refresh_note_query_caches(tx, id, analysis, options.block_ids)?;
+    refresh_note_query_caches(tx, &id, analysis, options.block_ids)?;
     Ok(id)
 }
 

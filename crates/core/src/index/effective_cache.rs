@@ -10,17 +10,17 @@ pub(super) fn remove_db(path: &Path) {
 
 pub(super) fn delete_query_caches_for_file(
     tx: &Transaction<'_>,
-    file_id: i64,
+    file_id: &str,
 ) -> rusqlite::Result<()> {
     tx.execute(
         "DELETE FROM cache_block_ancestry
           WHERE block_id IN (SELECT block_id FROM blocks WHERE file_id=?1)",
-        [file_id],
+        [&file_id],
     )?;
     tx.execute(
         "DELETE FROM cache_effective_properties
           WHERE target_id IN (SELECT block_id FROM blocks WHERE file_id=?1)",
-        [file_id],
+        [&file_id],
     )?;
     Ok(())
 }
@@ -429,7 +429,7 @@ pub(super) fn indexed_value_number(value_type: PropertyType, value: &Value) -> O
 
 pub(super) fn refresh_note_query_caches(
     tx: &Transaction<'_>,
-    file_id: i64,
+    file_id: &str,
     analysis: &Analysis,
     block_ids: &[String],
 ) -> rusqlite::Result<()> {
@@ -457,7 +457,7 @@ pub(super) fn refresh_note_query_caches(
 
     let has_properties: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM properties WHERE file_id=?1)",
-        [file_id],
+        [&file_id],
         |row| row.get(0),
     )?;
     if !has_properties {
