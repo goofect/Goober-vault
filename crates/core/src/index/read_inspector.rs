@@ -110,7 +110,7 @@ where
         let mut properties = Vec::new();
         let mut stmt = self.conn.prepare_cached(
             "SELECT block_id,key,origin,value_type,value_text,COALESCE(value_num,value_int),value_json,
-                    span_start,span_end,conflict
+                    byte_start,byte_end,conflict
              FROM properties WHERE file_id=?1 ORDER BY property_id",
         )?;
         let mut property_json = HashMap::new();

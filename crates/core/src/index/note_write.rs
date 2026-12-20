@@ -322,7 +322,7 @@ pub(super) fn write_note(
             "INSERT INTO schema_bindings(file_id,children_predicate) VALUES(?1,?2)",
             params![id, resolved.children_predicate],
         )?;
-        let mut stmt=tx.prepare_cached("INSERT INTO properties(file_id,block_id,key,origin,value_type,value_text,value_num,value_int,value_json,span_start,span_end,conflict) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)")?;
+        let mut stmt=tx.prepare_cached("INSERT INTO properties(file_id,block_id,key,origin,value_type,value_text,value_num,value_int,value_json,byte_start,byte_end,conflict) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)")?;
         for p in &metadata.properties {
             let origin = match p.origin {
                 crate::metadata::PropertyOrigin::Frontmatter => "frontmatter",
