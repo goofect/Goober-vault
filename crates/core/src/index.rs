@@ -1,10 +1,13 @@
 //! The index: a SQLite database OUTSIDE the vault, derived entirely from the vault's files
 //! and safe to delete at any time. It never holds note bodies:
 //!
-//! - `fts` is a contentless FTS5 table (`content=''`, `contentless_delete=1`). It stores
-//!   the search terms only; snippets are cut from the file itself, read on demand.
-//! - There are no triggers. Every change to a note is written by `write_note` inside the
-//!   sync transaction, which deletes the note's old FTS row and inserts the new one.
+//! - `note_fts` is a contentless FTS5 table (`content=''`, `contentless_delete=1`,
+//!   `contentless_unindexed=1`) keyed by `file_id`. It stores the search terms only;
+//!   snippets are cut from the file itself, read on demand. Its `tags` column is not
+//!   filled yet.
+//! - The only triggers keep `scopes` and the block-key rules (cycles, id collisions).
+//!   Every change to a note is written by `write_note` inside the sync transaction,
+//!   which deletes the note's old FTS row and inserts the new one.
 //!
 //! One writer: `Index` is owned by a single worker thread (see `session.rs`); everything
 //! else reads through `IndexReader`, a separate read-only connection. WAL lets readers
@@ -207,7 +210,7 @@ pub struct PropertyKey {
 }
 
 /// Bump when the schema changes; an index with another version is rebuilt.
-const SCHEMA_VERSION: i64 = 26;
+const SCHEMA_VERSION: i64 = 27;
 /// Notes read and parsed in parallel per step, so only this many bodies are in memory.
 const CHUNK: usize = 16;
 const STATEMENT_CACHE_CAPACITY: usize = 128;

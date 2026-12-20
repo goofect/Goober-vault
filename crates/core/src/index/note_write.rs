@@ -127,7 +127,7 @@ pub(super) fn write_note(
                 [id],
                 |row| row.get(0),
             )?;
-            tx.execute("DELETE FROM fts WHERE rowid=?1", [fts_rowid])?;
+            tx.execute("DELETE FROM note_fts WHERE rowid=?1", [fts_rowid])?;
             id.to_string()
         }
         None => {
@@ -163,9 +163,10 @@ pub(super) fn write_note(
         [&id],
         |row| row.get(0),
     )?;
-    let mut fts_stmt =
-        tx.prepare_cached("INSERT INTO fts(rowid, title, body) VALUES(?1, ?2, ?3)")?;
-    fts_stmt.execute(params![fts_rowid, title, analysis.text])?;
+    let mut fts_stmt = tx.prepare_cached(
+        "INSERT INTO note_fts(rowid, file_id, title, body, tags) VALUES(?1, ?2, ?3, ?4, '')",
+    )?;
+    fts_stmt.execute(params![fts_rowid, id, title, analysis.text])?;
     drop(fts_stmt);
 
     let mut stmt = tx.prepare_cached(

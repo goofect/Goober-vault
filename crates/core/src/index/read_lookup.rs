@@ -13,8 +13,8 @@ where
             return Ok(Vec::new());
         };
         let mut stmt = self.conn.prepare_cached(
-            "SELECT f.path FROM fts JOIN files f ON f.fts_rowid = fts.rowid
-             WHERE fts MATCH ?1 ORDER BY bm25(fts, 10.0, 1.0) LIMIT ?2",
+            "SELECT f.path FROM note_fts JOIN files f ON f.file_id = note_fts.file_id
+             WHERE note_fts MATCH ?1 ORDER BY bm25(note_fts, 0.0, 10.0, 1.0, 1.0) LIMIT ?2",
         )?;
         let rows = stmt.query_map(params![q, limit as i64], |r| r.get(0))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)

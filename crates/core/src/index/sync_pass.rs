@@ -765,7 +765,7 @@ impl Index {
                 [&row.id],
                 |r| r.get(0),
             )?;
-            tx.execute("DELETE FROM fts WHERE rowid=?1", [fts_rowid])?;
+            tx.execute("DELETE FROM note_fts WHERE rowid=?1", [fts_rowid])?;
             tx.execute("DELETE FROM files WHERE file_id=?1", [&row.id])?;
             report.removed.push(path);
         }
