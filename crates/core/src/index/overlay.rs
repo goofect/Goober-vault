@@ -1,4 +1,4 @@
-//! Ontology overlay rows derived from notes (roadmap section 9 part 4, Rekey PR 4).
+//! Ontology overlay rows derived from notes (REQ-ONT-17).
 //!
 //! A note is its own `note` entity, an anchored block is a `block` entity, and a note's
 //! title and `aliases` are its labels. Nothing here names a note type, a property or a

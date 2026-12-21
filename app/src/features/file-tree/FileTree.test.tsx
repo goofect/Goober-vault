@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Stage 0 baseline (docs/implementation-roadmap.md §3): the file tree is virtualized, so
+// REQ-WRK-02: the file tree is virtualized, so
 // the page holds only the rows in view plus a small overscan, however large the vault.
 import { render } from "solid-js/web";
 import { describe, expect, it, vi } from "vitest";

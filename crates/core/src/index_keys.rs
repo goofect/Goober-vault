@@ -1,4 +1,4 @@
-//! Pure helpers for the keys and values the hardened index schema stores (roadmap section 9).
+//! Pure helpers for the keys and values the hardened index schema stores (REQ-ONT-22).
 //!
 //! Nothing here touches SQLite, files or threads, so the live index, the catalog and the tests
 //! can share them. The index does not call them yet; they land first so the schema rekey can

@@ -4,7 +4,7 @@ Status: accepted (agent-chosen where the roadmap is silent, flagged for review)
 
 ## Context
 
-Roadmap section 0 and the Stage 1 gate say a `user_version` bump or a damaged index rebuilds "atomically through a temp file, clears stale `-wal`/`-shm`". The code deleted the old file and created a new one at the same path, so readers saw no index during the rebuild and a failed rebuild left nothing. Section 9 gives `files.path_fold` (`lower(path)`, non-`UNIQUE` on POSIX, `UNIQUE` only in case-insensitive mode) and `idx_files_path_fold`; the live table had neither.
+The roadmap (revision 3) and its Stage 1 gate said a `user_version` bump or a damaged index rebuilds "atomically through a temp file, clears stale `-wal`/`-shm`". The code deleted the old file and created a new one at the same path, so readers saw no index during the rebuild and a failed rebuild left nothing. Its reference schema gave `files.path_fold` (`lower(path)`, non-`UNIQUE` on POSIX, `UNIQUE` only in case-insensitive mode) and `idx_files_path_fold`; the live table had neither.
 
 ## Decision
 

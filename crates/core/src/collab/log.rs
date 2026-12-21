@@ -4,7 +4,7 @@
 //! `.notes-app/yrs/<note-entity-id>/<device-id>/`. Only the owning device writes its
 //! folder, so a sync provider never has two writers for one file. Segment files (D40) are
 //! still proposed, so each update is one immutable file, `<sequence>.json`, as the catalog
-//! does (4.2):
+//! does:
 //!
 //! ```json
 //! {"format_version":1,"device_id":"…","sequence":3,"kind":"update",

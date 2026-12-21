@@ -73,7 +73,7 @@ const hostCollab: CollabBackend = {
 };
 
 /** One live parse per opened note session. The key names the vault and the note; until
- *  notes have catalog entity IDs (D52), the path is the note's part of it (7.2). */
+ *  notes have catalog entity IDs (D52), the path is the note's part of it (REQ-EDT-10). */
 let liveSessions = 0;
 
 /** The note's title is its file name, without the folder and ".md". */

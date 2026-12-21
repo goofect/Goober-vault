@@ -1,4 +1,4 @@
-// Loaders for fenced `view` blocks (6.3, D99). Both paths name fences by the core parse
+// Loaders for fenced `view` blocks (REQ-VUE-11). Both paths name fences by the core parse
 // revision and ordinal; static blocks first resolve the rendered source line in that parse.
 
 import { host } from "../../host";

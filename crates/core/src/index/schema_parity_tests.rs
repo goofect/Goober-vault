@@ -1,5 +1,5 @@
-//! How far the live index schema is from `docs/contracts/schema.sql` (roadmap sections 0 and
-//! 9; docs/adr/A014). The two are allowed to differ only where this file says so. A new
+//! How far the live index schema is from `docs/contracts/schema.sql` (REQ-STO-25;
+//! docs/adr/A014). The two are allowed to differ only where this file says so. A new
 //! difference, or a closed one, fails the test, so the list below is always the real gap.
 
 use super::*;
