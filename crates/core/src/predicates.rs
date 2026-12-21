@@ -86,6 +86,17 @@ pub enum PredicateCardinality {
     Many,
 }
 
+/// What a cycle among one predicate's stored edges costs (roadmap sections 6 and 11).
+/// Open-world: no policy ever blocks a save or indexing, `error` only raises the severity.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CyclePolicy {
+    Ignore,
+    #[default]
+    Warn,
+    Error,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum PromotionSelector {
@@ -104,7 +115,16 @@ pub struct PredicateDefinition {
     pub symmetric: bool,
     pub transitive: bool,
     pub max_depth: Option<u8>,
+    /// Legacy spelling of `cycle_policy: "error"`; kept so older declarations still load.
     pub acyclic: bool,
+    /// `cycle_policy` when declared, else `error` for `acyclic`, else the shipped default `warn`.
+    pub cycle_policy: CyclePolicy,
+    /// An edge `a -> b` and an edge `b -> a` of this predicate may not both exist.
+    pub asymmetric: bool,
+    /// An edge `a -> a` of this predicate may not exist.
+    pub irreflexive: bool,
+    /// Predicates that may not hold between the same pair of notes in the same direction.
+    pub disjoint_with: Vec<String>,
     pub cardinality: Option<PredicateCardinality>,
     pub inherits: bool,
     pub domain: Vec<String>,
@@ -211,6 +231,9 @@ impl PredicateRegistry {
                 symmetric: boolean(object, "symmetric", false, name, &mut registry),
                 transitive: boolean(object, "transitive", false, name, &mut registry),
                 acyclic: boolean(object, "acyclic", false, name, &mut registry),
+                asymmetric: boolean(object, "asymmetric", false, name, &mut registry),
+                irreflexive: boolean(object, "irreflexive", false, name, &mut registry),
+                disjoint_with: disjoint_predicates(object, name, &mut registry),
                 inherits: boolean(object, "inherits", false, name, &mut registry),
                 cardinality,
                 domain: string_list(object, "domain", name, &mut registry),
@@ -221,6 +244,16 @@ impl PredicateRegistry {
                 propagate_qualifiers: propagated_qualifiers(object, name, &mut registry),
                 ..PredicateDefinition::default()
             };
+            definition.cycle_policy = cycle_policy(object, definition.acyclic, name, &mut registry);
+            if definition.symmetric && definition.asymmetric {
+                registry.diagnostics.push(PredicateDiagnostic {
+                    code: "predicate_contradictory_declaration".into(),
+                    message: format!(
+                        "Predicate '{name}' is both symmetric and asymmetric; asymmetric wins and every pair is reported."
+                    ),
+                    predicate: Some(name.clone()),
+                });
+            }
             if definition.inherits {
                 registry.diagnostics.push(PredicateDiagnostic {
                     code: "inheritance_axis_deferred_info".into(),
@@ -282,6 +315,9 @@ impl PredicateRegistry {
                             transitive: definition.transitive,
                             max_depth: definition.max_depth,
                             acyclic: definition.acyclic,
+                            cycle_policy: definition.cycle_policy,
+                            asymmetric: definition.asymmetric,
+                            irreflexive: definition.irreflexive,
                             domain: definition.range.clone(),
                             range: definition.domain.clone(),
                             ..PredicateDefinition::default()
@@ -405,6 +441,83 @@ fn string_list(
             Vec::new()
         }
     }
+}
+
+/// `cycle_policy`: `ignore`, `warn` (the default) or `error`. A bad value falls back to what
+/// `acyclic` implies and is reported.
+fn cycle_policy(
+    object: &serde_json::Map<String, Value>,
+    acyclic: bool,
+    predicate: &str,
+    registry: &mut PredicateRegistry,
+) -> CyclePolicy {
+    let fallback = if acyclic {
+        CyclePolicy::Error
+    } else {
+        CyclePolicy::Warn
+    };
+    match object.get("cycle_policy") {
+        None => fallback,
+        Some(Value::String(value)) => match value.as_str() {
+            "ignore" => CyclePolicy::Ignore,
+            "warn" => CyclePolicy::Warn,
+            "error" => CyclePolicy::Error,
+            _ => {
+                registry.diagnostics.push(PredicateDiagnostic {
+                    code: "predicate_invalid_cycle_policy".into(),
+                    message: format!(
+                        "Predicate '{predicate}' cycle_policy must be 'ignore', 'warn' or 'error'."
+                    ),
+                    predicate: Some(predicate.to_string()),
+                });
+                fallback
+            }
+        },
+        Some(_) => {
+            registry.diagnostics.push(PredicateDiagnostic {
+                code: "predicate_invalid_cycle_policy".into(),
+                message: format!(
+                    "Predicate '{predicate}' cycle_policy must be 'ignore', 'warn' or 'error'."
+                ),
+                predicate: Some(predicate.to_string()),
+            });
+            fallback
+        }
+    }
+}
+
+/// `disjoint_with`: a predicate name or an array of them. The predicate itself is dropped.
+fn disjoint_predicates(
+    object: &serde_json::Map<String, Value>,
+    predicate: &str,
+    registry: &mut PredicateRegistry,
+) -> Vec<String> {
+    let names: Vec<&Value> = match object.get("disjoint_with") {
+        None => return Vec::new(),
+        Some(Value::Array(items)) => items.iter().collect(),
+        Some(single) => vec![single],
+    };
+    let mut out = Vec::new();
+    for name in names {
+        match name.as_str().filter(|n| valid_predicate_name(n)) {
+            Some(name) if name != predicate => {
+                if !out.iter().any(|seen| seen == name) {
+                    out.push(name.to_string());
+                }
+            }
+            Some(_) => invalid_rule(
+                registry,
+                predicate,
+                "disjoint_with names the predicate itself".into(),
+            ),
+            None => invalid_rule(
+                registry,
+                predicate,
+                "disjoint_with must be a predicate name or an array of names".into(),
+            ),
+        }
+    }
+    out
 }
 
 /// A rule problem in one field: the field is dropped as a whole, the predicate still loads.

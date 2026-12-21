@@ -334,6 +334,7 @@ struct Row {
 
 #[derive(Debug, Clone)]
 struct RelationDiagnostic {
+    severity: Option<crate::metadata::DiagnosticSeverity>,
     key: String,
     block_id: Option<String>,
     code: String,
@@ -577,6 +578,8 @@ pub struct BlockLocation {
 
 impl<C> IndexReader<C> where C: Deref<Target = Connection> {}
 
+#[cfg(test)]
+mod relation_shape_tests;
 #[cfg(test)]
 mod tests;
 
