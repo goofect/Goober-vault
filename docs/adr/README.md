@@ -58,3 +58,4 @@ Architecture decision records. Each file preserves one frozen legacy decision (`
 New decisions (not frozen legacy `D#`):
 
 - [A001](A001-ontology-sources.md): Scheme and concept declaration formats
+- [A002](A002-inference-and-qualifiers.md): Inferred edges and Markdown qualifiers in the live index
