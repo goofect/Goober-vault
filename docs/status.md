@@ -184,24 +184,93 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | ID | State | Evidence |
 | --- | --- | --- |
 | REQ-EDT-03 | verified | `sanitizer_removes_active_content`, `sanitizer_drops_only_the_classes_that_cover_the_window` (CI) |
+| REQ-EDT-04 | verified | `PropertyInspector.test.tsx` (CI) |
+| REQ-EDT-05 | verified | `PropertyInspector.slots.test.tsx` (CI) |
+| REQ-EDT-06 | verified | `PropertyInspector.list-items.test.tsx` (CI) |
+| REQ-EDT-07 | verified | `PropertyInspector.slots.test.tsx` (CI) |
+| REQ-EDT-08 | verified | `PropertyInspector.slots.test.tsx` (CI) |
+| REQ-EDT-09 | verified | `mirror.integration.test.ts` (CI) |
+| REQ-EDT-10 | verified | `liveSync.test.ts` (CI) |
+| REQ-EDT-11 | verified | `splitCheck.test.ts` (CI) |
+| REQ-EDT-12 | verified | `mirror.integration.test.ts` (CI) |
+| REQ-EDT-13 | built | Viewport mounting is exercised in `mirror.integration.test.ts`; no test states the rule |
+| REQ-EDT-14 | verified | `livePreview.test.ts` (CI) |
+| REQ-EDT-15 | verified | `livePreview.views.test.ts` (CI) |
+| REQ-EDT-16 | verified | `threeWay.test.ts` (CI) |
+| REQ-EDT-17 | verified | `session.undo.test.ts` (CI) |
+| REQ-EDT-18 | waiting | No recorded pass on physical devices |
 
 ## WRK: Workbench and styling
 
 | ID | State | Evidence |
 | --- | --- | --- |
 | REQ-WRK-02 | verified | `FileTree.test.tsx` (CI) |
+| REQ-WRK-03 | verified | `parses_nested_layouts_and_retains_unknown_members`, `appendix_b_layout_tree_loads_with_required_panel_members` (CI) |
+| REQ-WRK-04 | verified | `Workspace.test.tsx` (CI) |
+| REQ-WRK-05 | verified | `layout_panel_view_reads_expression_from_layout_file_and_rejects_unknown_ids`, `accepts_the_long_ids_the_layout_loader_generates` (CI) |
+| REQ-WRK-06 | built | No test names the behavior |
+| REQ-WRK-07 | verified | `diagnostics_panel_is_a_supported_builtin_panel_kind` (CI) |
+| REQ-WRK-08 | verified | `layout_saves_preserve_unknown_members_and_reject_stale_revisions`, `layout_edits_reject_new_reader_diagnostics_but_keep_existing_ones`, `layout_edit_noop_keeps_the_original_bytes` (CI) |
+| REQ-WRK-09 | verified | `Workspace.test.tsx` (CI) |
+| REQ-WRK-10 | verified | `commands.test.ts` (CI) |
+| REQ-WRK-11 | verified | `keymapWhen.test.ts` (CI) |
+| REQ-WRK-12 | verified | `schema_files_contribute_only_declared_constructor_recipes`, `constructor_creation_keeps_two_racing_actions_from_overwriting_each_other` (CI) |
+| REQ-WRK-13 | verified | `invalid_theme_files_never_apply_partial_tokens`, `shipped_base_palette_passes_every_contrast_pair`, `unrepairable_text_foreground_falls_back_without_partial_tokens` (CI) |
+| REQ-WRK-14 | verified | `lineBoxes.test.ts` (CI) |
+| REQ-WRK-15 | verified | `style_shapes_targets_keys_and_values_are_closed_and_typed`, `values_must_be_valid_css_for_their_property` (CI) |
+| REQ-WRK-16 | verified | `matching_style_tags_accumulate_in_order_deduplicate_and_stop_at_eight`, `style_tag_names_are_validated_without_dropping_the_other_tokens` (CI) |
+| REQ-WRK-17 | verified | `scopeIsolation.test.ts` (CI) |
+| REQ-WRK-18 | verified | `unavailable_materials_and_reduced_transparency_resolve_to_none`, `unknown_window_material_reports_info_and_falls_back_to_none` (CI) |
+| REQ-WRK-19 | built | The core filter and its tests exist; nothing loads the file yet |
+| REQ-WRK-20 | not built | No switch or loading is built |
+| REQ-WRK-21 | not built | No protected rules or recovery paths are built |
+| REQ-WRK-22 | not built | No `data-part` hooks exist |
+| REQ-WRK-23 | built | The core functions and their tests exist; the app has no style maker |
+| REQ-WRK-24 | verified | `commands.test.ts` (CI) |
 
 ## EXT: Extensions and CLI
 
 | ID | State | Evidence |
 | --- | --- | --- |
+| REQ-EXT-01 | verified | `runtime_invocation_uses_abi_v1_and_a_fresh_store_for_each_call`, `runtime_drops_stores_after_fuel_memory_and_timeout_traps`, `runtime_limits_payload_and_result_sizes_and_stubs_host_requests`, `runtime_catalog_cases_report_their_expected_diagnostics` (CI) |
+| REQ-EXT-02 | verified | `extensions.test.ts` (CI) |
+| REQ-EXT-03 | verified | `command_results_register_under_the_extension_id_and_apply_only_after_confirmation`, `importers_and_exporters_run_through_the_same_gate`, `exporter_results_write_only_to_the_user_picked_folder_outside_the_vault` (CI) |
+| REQ-EXT-04 | verified | `ontology_operations_need_read_index_and_answer_from_the_session` (CI) |
+| REQ-EXT-05 | built | No pooling is configured; no measurement is recorded |
+| REQ-EXT-06 | verified | `runtime_invalid_input_exits_1_not_conflict_code_2`, `patch_requires_replace_confirmation_and_stale_revisions_exit_two` (CI) |
+| REQ-EXT-07 | verified | `patch_refuses_a_saved_draft_without_changing_the_note_or_draft_store`, `patch_fails_closed_on_an_unreadable_draft_database` (CI) |
+| REQ-EXT-08 | verified | `racing_patch_commands_with_one_revision_produce_one_save_and_one_conflict` (CI) |
+| REQ-EXT-09 | verified | `migrations_from_the_app_apply_only_the_reviewed_plan`, `concurrent_apply_processes_record_one_migration_result` (CI) |
+| REQ-EXT-10 | verified | `concurrent_context_compiles_return_identical_bytes`, `context_max_chars_cuts_between_blocks_and_reports_left_out_counts`, `a_context_lens_adds_inferred_edges_only_when_asked_and_respects_its_hop_limit` (CI) |
+| REQ-EXT-11 | verified | `turtle_round_trips_every_edge_including_awkward_paths`, `a_context_url_is_refused_and_never_fetched`, `csv_edges_lists_stored_edges_and_adds_inferred_ones_on_request` (CI) |
+| REQ-EXT-12 | verified | `the_skos_lint_is_opt_in_and_never_changes_the_exit_code` (CI) |
+| REQ-EXT-13 | waiting | Deferred |
 
 ## COL: Canvas and collaboration
 
 | ID | State | Evidence |
 | --- | --- | --- |
+| REQ-COL-01 | verified | `CanvasPanel.test.tsx` (CI) |
+| REQ-COL-02 | verified | `CanvasPanel.test.tsx` (CI) |
+| REQ-COL-03 | verified | `canvas_moves_save_coordinates_and_keep_the_rest_of_the_view` (CI) |
+| REQ-COL-04 | verified | `obsidian_canvas_imports_as_a_new_view_and_exports_without_replacing_a_file` (CI) |
+| REQ-COL-05 | verified | `yrs_binding_refuses_malformed_updates_and_does_not_activate_by_default`, `collaboration_paths_name_the_shared_note_or_the_opt_in` (CI) |
+| REQ-COL-06 | verified | `lease_is_held_until_it_expires`, `another_devices_live_lease_means_it_writes_and_release_hands_over` (CI) |
+| REQ-COL-07 | verified | `empty_sessions_converge_after_the_first_local_edit`, `devices_that_seed_the_same_text_at_once_do_not_duplicate_it`, `undo_reverts_only_this_devices_edits` (CI) |
+| REQ-COL-08 | verified | `different_starting_texts_are_never_merged` (CI) |
+| REQ-COL-09 | verified | `backoff_follows_d118`, `the_collaboration_backoff_matches_the_contract` (CI) |
 
 ## LIB: Encyclopedia Library
 
 | ID | State | Evidence |
 | --- | --- | --- |
+| REQ-LIB-01 | verified | `citations_round_trip_and_show_unresolved_once_the_work_is_removed` (CI) |
+| REQ-LIB-02 | verified | `citations_round_trip_and_show_unresolved_once_the_work_is_removed`, `changed_sources_are_indexed_again_and_versions_rebuild` (CI) |
+| REQ-LIB-03 | verified | `titles_are_searchable_before_the_later_passes_finish`, `an_interrupted_index_resumes_where_it_stopped` (CI) |
+| REQ-LIB-04 | verified | `hostile_archives_are_refused_or_neutralized`, `hostile_markup_is_neutralized` (CI) |
+| REQ-LIB-05 | verified | `citations_are_ordinary_markdown_links`, `citations_round_trip_through_their_link` (CI) |
+| REQ-LIB-06 | built | A `ref:` link is external to the index; no test names the counts |
+| REQ-LIB-07 | verified | `excerpts_quote_and_credit` (CI) |
+| REQ-LIB-08 | verified | `library.test.tsx` (CI) |
+| REQ-LIB-09 | not built | No `reference_links` table exists |
+| REQ-LIB-10 | waiting | Deferred |
