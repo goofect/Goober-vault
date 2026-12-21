@@ -60,10 +60,11 @@ pub(super) fn write_note_overlay(
 
 /// Replaces the scheme and concept rows from the declarations, when they changed since the
 /// last sync (`metadata_state.concept_hash`).
+/// Returns whether the rows were replaced.
 pub(super) fn refresh_concepts(
     tx: &Transaction<'_>,
     registry: &crate::concepts::ConceptRegistry,
-) -> rusqlite::Result<()> {
+) -> rusqlite::Result<bool> {
     let stored: Option<String> = tx
         .query_row(
             "SELECT value FROM metadata_state WHERE key = 'concept_hash'",
@@ -72,7 +73,7 @@ pub(super) fn refresh_concepts(
         )
         .optional()?;
     if stored.as_deref() == Some(registry.content_hash.as_str()) {
-        return Ok(());
+        return Ok(false);
     }
     // Concept entities cascade to their labels and redirects.
     tx.execute("DELETE FROM entities WHERE entity_kind = 'concept'", [])?;
@@ -125,7 +126,7 @@ pub(super) fn refresh_concepts(
          ON CONFLICT(key) DO UPDATE SET value = excluded.value",
         [&registry.content_hash],
     )?;
-    Ok(())
+    Ok(true)
 }
 
 #[cfg(test)]

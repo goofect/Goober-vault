@@ -328,11 +328,21 @@ where
             })
         };
         if let Some(via) = value.get("via") {
-            let text = |key: &str| via.get(key).and_then(Value::as_str);
-            return match (text("predicate"), text("source"), text("target")) {
-                (Some(p), Some(s), Some(t)) => Ok(vec![step(p, s, t)?]),
-                _ => Ok(Vec::new()),
+            // One stored edge for symmetric, inverse and sub-property rows; a list of them,
+            // in walk order, for chains and derived-edge rules (A003).
+            let edges: Vec<&Value> = match via {
+                Value::Array(items) => items.iter().collect(),
+                single => vec![single],
             };
+            let mut steps = Vec::new();
+            for edge in edges {
+                let text = |key: &str| edge.get(key).and_then(Value::as_str);
+                match (text("predicate"), text("source"), text("target")) {
+                    (Some(p), Some(s), Some(t)) => steps.push(step(p, s, t)?),
+                    _ => return Ok(Vec::new()),
+                }
+            }
+            return Ok(steps);
         }
         let predicate = value.get("predicate").and_then(Value::as_str);
         let path: Option<Vec<&str>> = value
@@ -558,6 +568,43 @@ mod tests {
             .unwrap();
         assert_eq!(symmetric.trace.len(), 1);
         assert_eq!(symmetric.trace[0].source.path.as_deref(), Some("A.md"));
+    }
+
+    #[test]
+    fn a_chain_or_derived_edge_trace_lists_every_stored_edge_it_walked() {
+        let (vault_dir, _i, mut index) = setup(
+            &[
+                ("A.md", "---\npart: \"[[B]]\"\n---\nx\n"),
+                ("B.md", "---\npart: \"[[C]]\"\n---\nx\n"),
+                ("C.md", "x\n"),
+            ],
+            &[],
+        );
+        fs::create_dir_all(vault_dir.path().join(".notes-app/rules")).unwrap();
+        fs::write(
+            vault_dir.path().join(".notes-app/rules/10-edges.toml"),
+            "[[derive_edge]]\nid='hop'\npredicate='two_hop'\nchain=['part','part']\n",
+        )
+        .unwrap();
+        index.sync(&Vault::open(vault_dir.path()).unwrap()).unwrap();
+        let a = overlay(&index, "A.md");
+        let hop = a
+            .inferred
+            .iter()
+            .find(|e| e.rule_kind == "derived_rule")
+            .unwrap();
+        let path: Vec<_> = hop
+            .trace
+            .iter()
+            .map(|s| {
+                (
+                    s.predicate.as_str(),
+                    s.source.title.as_str(),
+                    s.target.title.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(path, [("part", "A", "B"), ("part", "B", "C")]);
     }
 
     #[test]
