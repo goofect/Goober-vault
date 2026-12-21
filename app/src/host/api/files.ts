@@ -6,6 +6,11 @@ import type { BackupOptions, BackupReport, DraftRestoreOutcome, ImportReport, Re
 export const filesApi = {
   /** Creates a note (".md" is added if missing); never replaces a file. Returns its path. */
   noteCreate: (path: string, text = "") => invoke<string>("note_create", { path, text }),
+  /** Saves a pasted or dropped file next to a note; never replaces a file. Returns its path. */
+  attachmentSave: (notePath: string, name: string, bytes: Uint8Array) =>
+    invoke<string>("attachment_save", bytes, {
+      headers: { "x-note-path": encodeURIComponent(notePath), "x-file-name": encodeURIComponent(name) },
+    }),
   vaultImport: (source: string, destination: string) =>
     invoke<ImportReport>("vault_import", { source, destination }),
   vaultExportObsidian: (destination: string) =>

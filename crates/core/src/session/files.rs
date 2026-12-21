@@ -13,6 +13,50 @@ impl VaultSession {
         Ok(created)
     }
 
+    /// The most bytes a pasted or dropped attachment may have (25 MiB).
+    pub const ATTACHMENT_LIMIT_BYTES: usize = 25 * 1024 * 1024;
+
+    /// Saves a pasted or dropped file next to `note_path`, under `name` or a free variant of
+    /// it (" 2", " 3"…). Never replaces a file. `name` is a bare file name: a path separator is
+    /// refused. Returns the path created, relative to the vault.
+    pub fn save_attachment(&self, note_path: &str, name: &str, bytes: &[u8]) -> Result<String> {
+        self.writable()?;
+        if name.contains(['/', '\\']) || name == ".." {
+            return Err(Error::InvalidPath(name.to_string()));
+        }
+        if bytes.len() > Self::ATTACHMENT_LIMIT_BYTES {
+            return Err(Error::AttachmentTooLarge {
+                size: bytes.len(),
+                limit: Self::ATTACHMENT_LIMIT_BYTES,
+            });
+        }
+        let note = {
+            let vault = self.vault();
+            let entry = vault.lookup(note_path)?;
+            if entry.kind != EntryKind::Note {
+                return Err(Error::NotANote(note_path.to_string()));
+            }
+            entry.path.clone()
+        };
+        let target = match note.rsplit_once('/') {
+            Some((folder, _)) => format!("{folder}/{name}"),
+            None => name.to_string(),
+        };
+        let created = {
+            let _save = self.shared.save_lock.lock().unwrap();
+            // A wikilink names one file in the whole vault, so the name must be new to all of it.
+            let vault = self.vault();
+            let claimed = |name: &str| vault.resolve_link(name).is_some();
+            let created = ops::create_unclaimed_file(&self.shared.root, &target, claimed, bytes)?;
+            self.enqueue(Job::Saved);
+            created
+        };
+        // The editor draws the image as soon as its link is inserted, so wait for the index
+        // to list it. The file is saved either way, so a failed wait is not a failed save.
+        let _ = self.wait_for_index_barrier();
+        Ok(created)
+    }
+
     pub fn create_folder(&self, path: &str) -> Result<()> {
         self.writable()?;
         let _save = self.shared.save_lock.lock().unwrap();

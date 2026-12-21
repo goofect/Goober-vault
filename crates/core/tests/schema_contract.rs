@@ -250,6 +250,61 @@ fn min_max_mixing_numbers_and_dates_is_a_type_conflict() {
     assert_eq!(status(&c, "ch", "d").as_deref(), Some("type_conflict"));
 }
 
+/// A scope with the wrong type next to a good one must not be reported as `valid`, whichever
+/// scope (block or file) holds the wrong value. The value, source and origin are withheld.
+#[test]
+fn one_wrong_typed_scope_is_an_invalid_type_in_every_combining_mode() {
+    // (mode, good value type, good text, good int, wrong value type, wrong text)
+    let rows: [(&str, &str, Option<&str>, Option<i64>, &str, &str); 4] = [
+        ("union", "list", Some(r#"["x"]"#), None, "text", "oops"),
+        ("intersect", "list", Some(r#"["x"]"#), None, "text", "oops"),
+        ("min", "number", None, Some(5), "text", "oops"),
+        ("max", "number", None, Some(5), "text", "oops"),
+    ];
+    for (mode, good_type, good_text, good_int, bad_type, bad_text) in rows {
+        // `wrong_on_file` false: the wrong type sits on the block; true: on the file.
+        for wrong_on_file in [false, true] {
+            let c = db();
+            file(&c, "fa", "a.md");
+            c.execute(
+                "INSERT INTO field_rules(file_id, key, merge_mode) VALUES ('fa','k',?1)",
+                params![mode],
+            )
+            .unwrap();
+            block(&c, "b", "fa", None).unwrap();
+            // The file scope is `fa`; the block scope `b` reads through to it.
+            let (wrong_scope, good_scope) = if wrong_on_file {
+                ("fa", "b")
+            } else {
+                ("b", "fa")
+            };
+            c.execute(
+                "INSERT INTO properties(file_id, scope_id, key, value_text, value_int, value_type, origin) VALUES ('fa', ?1, 'k', ?2, ?3, ?4, 'line')",
+                params![good_scope, good_text, good_int, good_type],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO properties(file_id, scope_id, key, value_text, value_type, origin) VALUES ('fa', ?1, 'k', ?2, ?3, 'line')",
+                params![wrong_scope, bad_text, bad_type],
+            )
+            .unwrap();
+            let row: (Option<String>, Option<i64>, Option<String>, Option<String>, String) = c
+                .query_row(
+                    "SELECT value_text, value_int, source_scope_id, origin, status FROM effective_properties WHERE scope_id = 'b' AND key = 'k'",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+                )
+                .unwrap();
+            let ctx = format!("{mode} wrong_on_file={wrong_on_file}");
+            assert_eq!(row.4, "invalid_type", "{ctx}");
+            assert_eq!(row.0, None, "{ctx}: value_text");
+            assert_eq!(row.1, None, "{ctx}: value_int");
+            assert_eq!(row.2, None, "{ctx}: source_scope_id");
+            assert_eq!(row.3, None, "{ctx}: origin");
+        }
+    }
+}
+
 #[test]
 fn extreme_ties_break_the_same_way_whatever_the_insertion_order() {
     let mut winners = Vec::new();
