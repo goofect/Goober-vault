@@ -153,6 +153,8 @@ export function NoteView(props: { path?: string } = {}) {
                 embed={embed}
                 badge={badge}
                 image={image}
+                saveAttachment={host.attachmentSave}
+                onAttachmentError={(message) => setState("notice", message)}
                 suggest={suggest}
                 sanitize={host.htmlSanitize}
                 onRename={renameFromTitle}

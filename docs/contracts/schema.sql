@@ -344,15 +344,15 @@ WITH c AS (
 SELECT
   d.file_id, d.scope_id, d.key, d.merge_mode,
   CASE
-    WHEN d.has_storage_conflict = 1 OR d.has_duplicate_conflict = 1 OR d.has_malformed_value = 1 OR d.list_valid_cnt = 0 THEN NULL
+    WHEN d.has_storage_conflict = 1 OR d.has_duplicate_conflict = 1 OR d.has_malformed_value = 1 OR d.list_valid_cnt = 0 OR d.list_badtype_cnt > 0 THEN NULL
     ELSE a.value_text
   END AS value_text,
   CASE
-    WHEN d.has_storage_conflict = 1 OR d.has_duplicate_conflict = 1 OR d.has_malformed_value = 1 OR d.list_valid_cnt = 0 THEN NULL
+    WHEN d.has_storage_conflict = 1 OR d.has_duplicate_conflict = 1 OR d.has_malformed_value = 1 OR d.list_valid_cnt = 0 OR d.list_badtype_cnt > 0 THEN NULL
     ELSE a.source_scope_id
   END AS source_scope_id,
   CASE
-    WHEN d.has_storage_conflict = 1 OR d.has_duplicate_conflict = 1 OR d.has_malformed_value = 1 OR d.list_valid_cnt = 0 THEN NULL
+    WHEN d.has_storage_conflict = 1 OR d.has_duplicate_conflict = 1 OR d.has_malformed_value = 1 OR d.list_valid_cnt = 0 OR d.list_badtype_cnt > 0 THEN NULL
     ELSE a.origin
   END AS origin,
   COALESCE(a.depth, d.nearest_depth) AS depth,
@@ -360,7 +360,7 @@ SELECT
     WHEN d.has_storage_conflict = 1 THEN 'storage_conflict'
     WHEN d.has_duplicate_conflict = 1 THEN 'duplicate_conflict'
     WHEN d.has_malformed_value = 1 THEN 'malformed_value'
-    WHEN d.list_valid_cnt = 0 AND d.list_badtype_cnt > 0 THEN 'invalid_type'
+    WHEN d.list_badtype_cnt > 0 THEN 'invalid_type'
     ELSE 'valid'
   END AS status
 FROM combining_scope_diagnostics d
@@ -389,19 +389,19 @@ WITH ranked AS (
 )
 SELECT
   d.file_id, d.scope_id, d.key, d.merge_mode,
-  CASE WHEN d.has_storage_conflict = 0 AND d.has_duplicate_conflict = 0 AND d.has_malformed_value = 0 AND NOT (d.num_cnt > 0 AND d.temporal_cnt > 0) AND (d.num_cnt + d.temporal_cnt) > 0 THEN r.value_text ELSE NULL END AS value_text,
-  CASE WHEN d.has_storage_conflict = 0 AND d.has_duplicate_conflict = 0 AND d.has_malformed_value = 0 AND NOT (d.num_cnt > 0 AND d.temporal_cnt > 0) AND (d.num_cnt + d.temporal_cnt) > 0 THEN r.value_num ELSE NULL END AS value_num,
-  CASE WHEN d.has_storage_conflict = 0 AND d.has_duplicate_conflict = 0 AND d.has_malformed_value = 0 AND NOT (d.num_cnt > 0 AND d.temporal_cnt > 0) AND (d.num_cnt + d.temporal_cnt) > 0 THEN r.value_int ELSE NULL END AS value_int,
-  CASE WHEN d.has_storage_conflict = 0 AND d.has_duplicate_conflict = 0 AND d.has_malformed_value = 0 AND NOT (d.num_cnt > 0 AND d.temporal_cnt > 0) AND (d.num_cnt + d.temporal_cnt) > 0 THEN r.value_type ELSE NULL END AS value_type,
-  CASE WHEN d.has_storage_conflict = 0 AND d.has_duplicate_conflict = 0 AND d.has_malformed_value = 0 AND NOT (d.num_cnt > 0 AND d.temporal_cnt > 0) AND (d.num_cnt + d.temporal_cnt) > 0 THEN r.origin ELSE NULL END AS origin,
-  CASE WHEN d.has_storage_conflict = 0 AND d.has_duplicate_conflict = 0 AND d.has_malformed_value = 0 AND NOT (d.num_cnt > 0 AND d.temporal_cnt > 0) AND (d.num_cnt + d.temporal_cnt) > 0 THEN r.source_scope_id ELSE NULL END AS source_scope_id,
+  CASE WHEN d.has_storage_conflict = 0 AND d.has_duplicate_conflict = 0 AND d.has_malformed_value = 0 AND NOT (d.num_cnt > 0 AND d.temporal_cnt > 0) AND (d.num_cnt + d.temporal_cnt) > 0 AND d.extreme_badtype_cnt = 0 THEN r.value_text ELSE NULL END AS value_text,
+  CASE WHEN d.has_storage_conflict = 0 AND d.has_duplicate_conflict = 0 AND d.has_malformed_value = 0 AND NOT (d.num_cnt > 0 AND d.temporal_cnt > 0) AND (d.num_cnt + d.temporal_cnt) > 0 AND d.extreme_badtype_cnt = 0 THEN r.value_num ELSE NULL END AS value_num,
+  CASE WHEN d.has_storage_conflict = 0 AND d.has_duplicate_conflict = 0 AND d.has_malformed_value = 0 AND NOT (d.num_cnt > 0 AND d.temporal_cnt > 0) AND (d.num_cnt + d.temporal_cnt) > 0 AND d.extreme_badtype_cnt = 0 THEN r.value_int ELSE NULL END AS value_int,
+  CASE WHEN d.has_storage_conflict = 0 AND d.has_duplicate_conflict = 0 AND d.has_malformed_value = 0 AND NOT (d.num_cnt > 0 AND d.temporal_cnt > 0) AND (d.num_cnt + d.temporal_cnt) > 0 AND d.extreme_badtype_cnt = 0 THEN r.value_type ELSE NULL END AS value_type,
+  CASE WHEN d.has_storage_conflict = 0 AND d.has_duplicate_conflict = 0 AND d.has_malformed_value = 0 AND NOT (d.num_cnt > 0 AND d.temporal_cnt > 0) AND (d.num_cnt + d.temporal_cnt) > 0 AND d.extreme_badtype_cnt = 0 THEN r.origin ELSE NULL END AS origin,
+  CASE WHEN d.has_storage_conflict = 0 AND d.has_duplicate_conflict = 0 AND d.has_malformed_value = 0 AND NOT (d.num_cnt > 0 AND d.temporal_cnt > 0) AND (d.num_cnt + d.temporal_cnt) > 0 AND d.extreme_badtype_cnt = 0 THEN r.source_scope_id ELSE NULL END AS source_scope_id,
   COALESCE(r.win_depth, d.nearest_depth) AS depth,
   CASE
     WHEN d.has_storage_conflict = 1 THEN 'storage_conflict'
     WHEN d.has_duplicate_conflict = 1 THEN 'duplicate_conflict'
     WHEN d.has_malformed_value = 1 THEN 'malformed_value'
     WHEN d.num_cnt > 0 AND d.temporal_cnt > 0 THEN 'type_conflict'
-    WHEN (d.num_cnt + d.temporal_cnt) = 0 AND d.extreme_badtype_cnt > 0 THEN 'invalid_type'
+    WHEN d.extreme_badtype_cnt > 0 THEN 'invalid_type'
     ELSE 'valid'
   END AS status
 FROM combining_scope_diagnostics d
