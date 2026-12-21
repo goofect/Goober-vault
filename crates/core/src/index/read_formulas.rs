@@ -957,10 +957,10 @@ where
         );
         let diagnostic_count: i64 = self.conn.query_row(
             "SELECT
-               (SELECT COUNT(*) FROM file_diagnostics
-                 WHERE file_id=?1 AND severity IN ('warning','error')) +
-               (SELECT COUNT(*) FROM metadata_diagnostics
-                 WHERE file_id=?1 AND severity IN ('warning','error')
+               (SELECT COUNT(*) FROM diagnostics
+                 WHERE file_id=?1 AND source_tag='file' AND severity IN ('warning','error')) +
+               (SELECT COUNT(*) FROM diagnostics
+                 WHERE file_id=?1 AND source_tag='metadata' AND severity IN ('warning','error')
                    AND code NOT IN ('invalid_formula')
                    AND code NOT LIKE 'formula_%'
                    AND code NOT LIKE 'derive_%'
@@ -970,8 +970,8 @@ where
         )?;
         let excluded_shape_count = if context.exclude_shape_diagnostics {
             self.conn.query_row(
-                "SELECT COUNT(*) FROM metadata_diagnostics
-                 WHERE file_id=?1 AND severity IN ('warning','error')
+                "SELECT COUNT(*) FROM diagnostics
+                 WHERE file_id=?1 AND source_tag='metadata' AND severity IN ('warning','error')
                    AND code LIKE 'shape_%'",
                 [&file_id],
                 |row| row.get::<_, i64>(0),
@@ -2048,8 +2048,8 @@ where
         let mut unavailable_formula_names = HashSet::new();
         {
             let mut stmt = self.conn.prepare_cached(
-                "SELECT key FROM metadata_diagnostics
-                 WHERE file_id=?1 AND code='invalid_formula' AND key IS NOT NULL",
+                "SELECT key FROM diagnostics
+                 WHERE file_id=?1 AND source_tag='metadata' AND code='invalid_formula' AND key IS NOT NULL",
             )?;
             diagnosed_formulas.extend(
                 stmt.query_map([&file_id], |row| row.get::<_, String>(0))?

@@ -114,14 +114,13 @@ pub(super) fn write_note(
             )?;
             tx.execute("DELETE FROM blocks WHERE file_id=?1", [id])?;
             tx.execute("DELETE FROM properties WHERE file_id=?1", [id])?;
-            tx.execute("DELETE FROM metadata_diagnostics WHERE file_id=?1", [id])?;
+            tx.execute("DELETE FROM diagnostics WHERE file_id=?1", [id])?;
             tx.execute("DELETE FROM field_rules WHERE file_id=?1", [id])?;
             tx.execute("DELETE FROM schema_matches WHERE file_id=?1", [id])?;
             tx.execute("DELETE FROM schema_bindings WHERE file_id=?1", [id])?;
             tx.execute("DELETE FROM tags WHERE file_id=?1", [id])?;
             tx.execute("DELETE FROM aliases WHERE file_id=?1", [id])?;
             tx.execute("DELETE FROM links WHERE source_file_id=?1", [id])?;
-            tx.execute("DELETE FROM file_diagnostics WHERE file_id=?1", [id])?;
             let fts_rowid: i64 = tx.query_row(
                 "SELECT fts_rowid FROM files WHERE file_id=?1",
                 [id],
@@ -447,7 +446,7 @@ pub(super) fn write_note(
             ])?;
         }
         drop(stmt);
-        let mut stmt=tx.prepare_cached("INSERT INTO metadata_diagnostics(file_id,block_id,code,severity,message,byte_start,byte_end) VALUES(?1,?2,?3,'warning',?4,?5,?6)")?;
+        let mut stmt=tx.prepare_cached("INSERT INTO diagnostics(file_id,scope_id,code,severity,message,source_tag,byte_start,byte_end) VALUES(?1,?2,?3,'warning',?4,'metadata',?5,?6)")?;
         for d in &metadata.diagnostics {
             stmt.execute(params![
                 id,
@@ -553,8 +552,8 @@ pub(super) fn write_note(
             .chain(validation_diagnostics.iter())
             .collect::<Vec<_>>();
         let mut diag_stmt = tx.prepare_cached(
-            "INSERT INTO metadata_diagnostics(file_id,code,severity,message,schema_id,key,byte_start,byte_end)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+            "INSERT INTO diagnostics(file_id,code,severity,message,source_tag,schema_id,key,byte_start,byte_end)
+             VALUES(?1,?2,?3,?4,'metadata',?5,?6,?7,?8)",
         )?;
         for diagnostic in schema_diagnostics {
             let severity = if diagnostic.code.ends_with("_info") {
@@ -598,7 +597,7 @@ pub(super) fn write_note(
         "INSERT INTO tasks(block_id,status_char,done,counts) VALUES(?1,?2,?3,?4)",
     )?;
     let mut status_diagnostic = tx.prepare_cached(
-        "INSERT INTO file_diagnostics(file_id,kind,severity,message) VALUES(?1,'undeclared_task_status','info',?2)",
+        "INSERT INTO diagnostics(file_id,code,severity,message,source_tag) VALUES(?1,'undeclared_task_status','info',?2,'file')",
     )?;
     for block in &analysis.blocks {
         if let Some(status) = block.task_status {
@@ -667,7 +666,7 @@ pub(super) fn write_note(
     }
     super::overlay::write_note_overlay(tx, &id, &title, &aliases)?;
     let mut stmt = tx.prepare_cached(
-        "INSERT INTO file_diagnostics(file_id, kind, message) VALUES(?1, ?2, ?3)",
+        "INSERT INTO diagnostics(file_id, code, severity, message, source_tag) VALUES(?1, ?2, 'warning', ?3, 'file')",
     )?;
     if options.lossy {
         stmt.execute(params![

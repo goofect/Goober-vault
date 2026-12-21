@@ -534,7 +534,7 @@ pub(super) fn refresh_relation_caches(
 
 pub(super) fn refresh_link_diagnostics(tx: &Transaction<'_>, vault: &Vault) -> Result<()> {
     tx.execute(
-        "DELETE FROM metadata_diagnostics WHERE code IN ('ambiguous_link','alias_collision','unresolved_alias')",
+        "DELETE FROM diagnostics WHERE source_tag='metadata' AND code IN ('ambiguous_link','alias_collision','unresolved_alias')",
         [],
     )?;
 
@@ -636,8 +636,8 @@ pub(super) fn refresh_link_diagnostics(tx: &Transaction<'_>, vault: &Vault) -> R
     }
 
     let mut insert = tx.prepare_cached(
-        "INSERT INTO metadata_diagnostics(file_id,code,severity,message,key,byte_start,byte_end)
-         VALUES(?1,?2,'warning',?3,?4,?5,?6)",
+        "INSERT INTO diagnostics(file_id,code,severity,message,source_tag,key,byte_start,byte_end)
+         VALUES(?1,?2,'warning',?3,'metadata',?4,?5,?6)",
     )?;
     for (alias, group) in aliases.iter().filter(|(_, group)| group.len() > 1) {
         for left in 0..group.len() {
@@ -802,7 +802,7 @@ pub(super) fn refresh_shape_condition_diagnostics(
         .collect::<HashSet<_>>();
     if shape_schema_ids.is_empty() {
         tx.execute(
-            "DELETE FROM metadata_diagnostics WHERE code='shape_requires_if'",
+            "DELETE FROM diagnostics WHERE source_tag='metadata' AND code='shape_requires_if'",
             [],
         )?;
         return Ok(());
@@ -847,12 +847,12 @@ pub(super) fn refresh_shape_condition_diagnostics(
         note: None,
     };
     let mut insert = tx.prepare_cached(
-        "INSERT INTO metadata_diagnostics(file_id,code,severity,message,schema_id,key,byte_start,byte_end)
-         VALUES(?1,'shape_requires_if','warning',?2,?3,?4,?5,?6)",
+        "INSERT INTO diagnostics(file_id,code,severity,message,source_tag,schema_id,key,byte_start,byte_end)
+         VALUES(?1,'shape_requires_if','warning',?2,'metadata',?3,?4,?5,?6)",
     )?;
     for (file_id, path) in notes {
         tx.execute(
-            "DELETE FROM metadata_diagnostics WHERE file_id=?1 AND code='shape_requires_if'",
+            "DELETE FROM diagnostics WHERE file_id=?1 AND source_tag='metadata' AND code='shape_requires_if'",
             [&file_id],
         )?;
         let metadata = reader.note_metadata(&file_id)?;
