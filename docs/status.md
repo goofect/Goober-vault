@@ -47,6 +47,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 
 | ID | State | Evidence |
 | --- | --- | --- |
+| REQ-EDT-01 | built | `attachment` tests and `imageInsert.test.ts` pass; not yet checked by hand on any system |
 
 ## WRK: Workbench and styling
 
