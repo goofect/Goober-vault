@@ -917,10 +917,11 @@ chain = ["part"]
             .collect()
     }
 
+    /// One qualifier row: key, value type, text, integer and float values.
+    type Qualifier = (String, String, Option<String>, Option<i64>, Option<f64>);
+
     /// Markdown qualifiers by stored edge, read straight from `assertion_qualifiers`.
-    fn qualifiers(
-        index: &Index,
-    ) -> BTreeMap<Triple, Vec<(String, String, Option<String>, Option<i64>, Option<f64>)>> {
+    fn qualifiers(index: &Index) -> BTreeMap<Triple, Vec<Qualifier>> {
         let mut out: BTreeMap<Triple, Vec<_>> = BTreeMap::new();
         let mut stmt = index
             .conn
@@ -1360,7 +1361,7 @@ chain = ["part"]
         };
         let quals = Quals::new();
         assert_eq!(
-            derive(&[rule.clone()], &[], &stored, &quals, 10)
+            derive(std::slice::from_ref(&rule), &[], &stored, &quals, 10)
                 .unwrap()
                 .len(),
             2
