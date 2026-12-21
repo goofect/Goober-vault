@@ -633,6 +633,13 @@ This gate must pass before Phase O2 introduces catalog qualifiers.
 
 ### EDT: Editor and inspector
 
+#### REQ-EDT-02: A note outline
+
+The sidebar MUST offer an outline of the open note's headings, in order and indented by nesting, and choosing one MUST open the note at that line. It MUST follow the open note and index updates.
+
+- **Done when:** `Outline.test.tsx` and the sidebar tab tests pass.
+- **Approval:** approved
+
 **Text still to move**
 
 ##### Stage 4: CodeMirror sessions, live mirrors, Live Preview, and undo

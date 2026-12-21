@@ -47,6 +47,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 
 | ID | State | Evidence |
 | --- | --- | --- |
+| REQ-EDT-02 | verified | `Outline.test.tsx` and the sidebar tab tests |
 
 ## WRK: Workbench and styling
 
