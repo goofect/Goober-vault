@@ -1031,6 +1031,10 @@ fn insert_edges(tx: &Transaction<'_>, pending: Vec<PendingEdge>) -> Result<()> {
            assertion_key,byte_start,byte_end)
          VALUES(?1,?2,?3,?4,?5,(SELECT file_id FROM files WHERE path=?6),'',?7,?8)",
     )?;
+    let mut unavailable = tx.prepare_cached(
+        "INSERT INTO relation_edge_unavailable_targets(edge_id,target_path)
+         SELECT edge_id,?2 FROM relation_edges WHERE edge_id=?1 AND target_file_id IS NULL",
+    )?;
     let mut promotion = tx.prepare_cached(
         "INSERT INTO relation_edge_promotions(edge_id,byte_start,byte_end) VALUES(?1,?2,?3)",
     )?;
@@ -1045,8 +1049,12 @@ fn insert_edges(tx: &Transaction<'_>, pending: Vec<PendingEdge>) -> Result<()> {
             edge.byte_start,
             edge.byte_end,
         ])?;
+        let edge_id = tx.last_insert_rowid();
+        if let Some(path) = &edge.target_path {
+            unavailable.execute(params![edge_id, path])?;
+        }
         if let Some((start, end)) = edge.promoted_span {
-            promotion.execute(params![tx.last_insert_rowid(), start, end])?;
+            promotion.execute(params![edge_id, start, end])?;
         }
     }
     Ok(())
