@@ -6,7 +6,7 @@
 //!
 //! Inferred rows are keyed by entity id, never counted in link metrics, and never include a
 //! stored edge or a self edge. Stored edges are the authored and promoted rows of
-//! `relation_edge_sources` whose target resolves to a note. Inference reads stored edges only,
+//! `relation_edges` whose target resolves to a note. Inference reads stored edges only,
 //! so a derived row never feeds another rule.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -509,9 +509,9 @@ fn load_quals(tx: &Transaction<'_>) -> rusqlite::Result<Quals> {
     let mut stmt = tx.prepare_cached(
         "SELECT e.predicate, s.file_id, t.file_id, q.key, q.value_type, q.value_text, q.value_num, q.value_int, q.target_entity_id
            FROM assertion_qualifiers q
-           JOIN relation_edge_sources e ON e.edge_id = q.edge_id
-           JOIN files s ON s.path = e.source_path
-           JOIN files t ON t.path = e.target_path
+           JOIN relation_edges e ON e.edge_id = q.edge_id
+           JOIN files s ON s.file_id = e.source_file_id
+           JOIN files t ON t.file_id = e.target_file_id
           WHERE q.origin IN ('span', 'child_block') AND s.file_id <> t.file_id",
     )?;
     let mut quals = Quals::new();
@@ -644,11 +644,9 @@ pub(super) fn refresh_inferred_edges(
     }
     let stored: Stored = {
         let mut stmt = tx.prepare_cached(
-            "SELECT DISTINCT e.predicate, s.file_id, t.file_id
-               FROM relation_edge_sources e
-               JOIN files s ON s.path = e.source_path
-               JOIN files t ON t.path = e.target_path
-              WHERE s.file_id <> t.file_id",
+            "SELECT DISTINCT predicate, source_file_id, target_file_id
+               FROM relation_edges
+              WHERE target_file_id IS NOT NULL AND source_file_id <> target_file_id",
         )?;
         stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
             .collect::<rusqlite::Result<_>>()?
@@ -759,8 +757,10 @@ chain = ["part"]
         index
             .conn
             .prepare(
-                "SELECT DISTINCT e.predicate, e.source_path, e.target_path FROM relation_edge_sources e
-                  WHERE e.target_path IS NOT NULL AND e.source_path <> e.target_path",
+                "SELECT DISTINCT e.predicate, s.path, t.path FROM relation_edges e
+                   JOIN files s ON s.file_id = e.source_file_id
+                   JOIN files t ON t.file_id = e.target_file_id
+                  WHERE s.file_id <> t.file_id",
             )
             .unwrap()
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
@@ -925,9 +925,11 @@ chain = ["part"]
         let mut stmt = index
             .conn
             .prepare(
-                "SELECT e.predicate, e.source_path, e.target_path, q.key, q.value_type, q.value_text, q.value_int, q.value_num
-                   FROM assertion_qualifiers q JOIN relation_edge_sources e ON e.edge_id = q.edge_id
-                  WHERE q.origin IN ('span','child_block') AND e.target_path IS NOT NULL",
+                "SELECT e.predicate, s.path, t.path, q.key, q.value_type, q.value_text, q.value_int, q.value_num
+                   FROM assertion_qualifiers q JOIN relation_edges e ON e.edge_id = q.edge_id
+                   JOIN files s ON s.file_id = e.source_file_id
+                   JOIN files t ON t.file_id = e.target_file_id
+                  WHERE q.origin IN ('span','child_block')",
             )
             .unwrap();
         for row in stmt
@@ -1197,7 +1199,7 @@ chain = ["part"]
         let transitive = rows.iter().find(|r| r.kind == "transitive").unwrap();
         assert_eq!(transitive.trace["path"].as_array().unwrap().len(), 3);
         assert_eq!(transitive.trace["rule"], "transitive");
-        // A stable second sync, and link metrics read only `relation_edge_sources`.
+        // A stable second sync, and link metrics read only `relation_edges`.
         let before: BTreeSet<_> = rows
             .iter()
             .map(|r| {
@@ -1224,9 +1226,7 @@ chain = ["part"]
         assert_eq!(before, after);
         let stored: i64 = index
             .conn
-            .query_row("SELECT COUNT(*) FROM relation_edge_sources", [], |r| {
-                r.get(0)
-            })
+            .query_row("SELECT COUNT(*) FROM relation_edges", [], |r| r.get(0))
             .unwrap();
         assert_eq!(stored, 3);
         // transitive n0->n2, its copy, the symmetric peer row.

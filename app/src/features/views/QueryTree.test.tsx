@@ -4,6 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { QueryRow, SavedViewEdge, SavedViewSpec } from "../../host";
 import { notifyAppearanceChanged } from "../../state/appearance";
 import { setState, state } from "../../state/vault";
+const hostMock = vi.hoisted(() => ({ inferredEdges: vi.fn() }));
+vi.mock("../../host", () => ({ host: hostMock }));
+
 import { QueryTree } from "./QueryTree";
 
 const view: Pick<SavedViewSpec, "name" | "fields" | "tree"> & {
@@ -39,6 +42,8 @@ const clientWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clie
 const originalTreeRowHeight = document.documentElement.style.getPropertyValue("--tree-row-height");
 
 beforeEach(() => {
+  hostMock.inferredEdges.mockReset();
+  hostMock.inferredEdges.mockResolvedValue({ edges: [], truncated: false });
   const rect = {
     x: 0, y: 0, top: 0, left: 0, right: 720, bottom: 240, width: 720, height: 240,
     toJSON() {},
@@ -81,6 +86,45 @@ describe("QueryTree", () => {
     expect(nodes[0].getAttribute("aria-setsize")).toBe("1");
     expect(nodes[1].getAttribute("aria-setsize")).toBe("1");
     expect(nodes[0].getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("offers inferred relations only when some exist, and marks them", async () => {
+    const rows = [row("entry.md"), row("item.md"), row("group.md")];
+    dispose = render(() => <QueryTree view={view} rows={rows} edges={[edge("entry.md", "item.md")]} focusedNote="entry.md" />, root);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(hostMock.inferredEdges).toHaveBeenCalledWith("owner");
+    expect(root.querySelector(".query-tree-inferred-toggle")).toBeNull();
+    dispose();
+
+    hostMock.inferredEdges.mockResolvedValue({
+      truncated: false,
+      edges: [
+        { predicate: "owner", source_path: "entry.md", target_path: "group.md", depth: 2, rule_kind: "transitive", via: ["entry.md", "item.md", "group.md"] },
+        // A stored edge is never shown as inferred.
+        { predicate: "owner", source_path: "entry.md", target_path: "item.md", depth: 1, rule_kind: "symmetric", via: [] },
+      ],
+    });
+    root.replaceChildren();
+    dispose = render(() => <QueryTree view={view} rows={rows} edges={[edge("entry.md", "item.md")]} focusedNote="entry.md" />, root);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const toggle = root.querySelector<HTMLInputElement>(".query-tree-inferred-toggle input")!;
+    expect(toggle.checked).toBe(false);
+    expect(root.querySelectorAll("[role='treeitem']")).toHaveLength(2);
+    expect(root.querySelector(".query-tree-inferred")).toBeNull();
+
+    toggle.click();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const marked = [...root.querySelectorAll<HTMLElement>("[role='treeitem']")]
+      .filter((node) => node.querySelector(".query-tree-inferred"));
+    expect(root.querySelectorAll("[role='treeitem']")).toHaveLength(3);
+    expect(marked).toHaveLength(1);
+    expect(marked[0].textContent).toContain("group.md");
+    expect(marked[0].getAttribute("aria-label")).toContain("inferred by transitive");
+    expect(marked[0].querySelector(".query-tree-inferred")!.getAttribute("title")).toContain("entry.md \u2192 item.md \u2192 group.md");
+
+    toggle.click();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(root.querySelectorAll("[role='treeitem']")).toHaveLength(2);
   });
 
   it("emits note style tags on the tree item root", async () => {

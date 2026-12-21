@@ -111,6 +111,44 @@ pub struct NoteOverlay {
     pub assertions: Vec<OverlayAssertion>,
 }
 
+/// One inferred edge between two notes, for a view that draws relations. Edges whose end
+/// is not a note are left out: a view row is a note.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct InferredEdgeRow {
+    pub predicate: String,
+    pub source_path: String,
+    pub target_path: String,
+    #[ts(type = "number")]
+    pub depth: i64,
+    /// `inverse`, `symmetric`, `sub_property`, `chain`, `transitive` or `derived_rule`.
+    pub rule_kind: String,
+    /// Note paths along the stored edges the inference followed, in order. Empty when the
+    /// trace is not understood.
+    pub via: Vec<String>,
+}
+
+/// What a link or a preview adds for a note beyond its name: why it was found, or that it
+/// has been replaced. Only notes with something to say are returned.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct NoteBadge {
+    pub path: String,
+    /// `active`, `deprecated`, `split` or `merged`.
+    pub status: String,
+    /// What the note was merged into, split into or replaced by.
+    pub redirect: Option<OverlayEntityRef>,
+    pub redirect_kind: Option<String>,
+    /// Labels from schemes, packs or the catalog (not the note's own title and aliases).
+    pub labels: Vec<String>,
+}
+
+/// The inferred edges of one predicate, capped.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct InferredEdges {
+    pub edges: Vec<InferredEdgeRow>,
+    /// True when more rows exist than were asked for.
+    pub truncated: bool,
+}
+
 /// A declared reference concept, for lookup. Concepts are not files.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 pub struct OverlayConcept {
@@ -215,6 +253,141 @@ where
                 })
             })
             .collect()
+    }
+
+    /// Inferred edges of one predicate between notes, for drawing in a relation view.
+    /// `truncated` is true when more rows exist than `limit`.
+    pub fn inferred_edges(&self, predicate: &str, limit: usize) -> Result<InferredEdges> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT s.path, t.path, i.depth, i.rule_kind, i.derivation_json
+               FROM cache_inferred_edges i
+               JOIN files s ON s.file_id = i.source_entity_id
+               JOIN files t ON t.file_id = i.target_entity_id
+              WHERE i.predicate = ?1
+              ORDER BY s.path, t.path, i.rule_kind, i.rule_id
+              LIMIT ?2",
+        )?;
+        let rows = stmt
+            .query_map(params![predicate, limit as i64 + 1], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        drop(stmt);
+        let truncated = rows.len() > limit;
+        let mut paths: HashMap<String, Option<String>> = HashMap::new();
+        let mut path_of = |id: &str| -> Result<Option<String>> {
+            if let Some(known) = paths.get(id) {
+                return Ok(known.clone());
+            }
+            let path = self
+                .conn
+                .query_row("SELECT path FROM files WHERE file_id = ?1", [id], |r| {
+                    r.get::<_, String>(0)
+                })
+                .optional()?;
+            paths.insert(id.to_string(), path.clone());
+            Ok(path)
+        };
+        let mut edges = Vec::new();
+        for (source_path, target_path, depth, rule_kind, derivation) in rows.into_iter().take(limit)
+        {
+            let mut via = Vec::new();
+            if let Ok(value) = serde_json::from_str::<Value>(&derivation) {
+                let ids: Vec<String> = if let Some(via) = value.get("via") {
+                    // One stored edge, or a list in walk order for chains and derived rules.
+                    let edges: Vec<&Value> = match via {
+                        Value::Array(items) => items.iter().collect(),
+                        single => vec![single],
+                    };
+                    let mut ids: Vec<String> = Vec::new();
+                    for edge in edges {
+                        for key in ["source", "target"] {
+                            if let Some(id) = edge.get(key).and_then(Value::as_str)
+                                && ids.last().map(String::as_str) != Some(id)
+                            {
+                                ids.push(id.to_string());
+                            }
+                        }
+                    }
+                    ids
+                } else {
+                    value
+                        .get("path")
+                        .and_then(Value::as_array)
+                        .map(|path| {
+                            path.iter()
+                                .filter_map(Value::as_str)
+                                .map(str::to_string)
+                                .collect()
+                        })
+                        .unwrap_or_default()
+                };
+                for id in ids {
+                    if let Some(path) = path_of(&id)? {
+                        via.push(path);
+                    }
+                }
+            }
+            edges.push(InferredEdgeRow {
+                predicate: predicate.to_string(),
+                source_path,
+                target_path,
+                depth,
+                rule_kind,
+                via,
+            });
+        }
+        Ok(InferredEdges { edges, truncated })
+    }
+
+    /// Badges for up to 200 note paths, in the order asked. A note with nothing to add, or
+    /// not indexed, is left out.
+    pub fn note_badges(&self, paths: &[String]) -> Result<Vec<NoteBadge>> {
+        let mut out = Vec::new();
+        for path in paths.iter().take(MAX_OVERLAY_ROWS) {
+            let Some((file_id, status)) = self
+                .conn
+                .query_row(
+                    "SELECT f.file_id, COALESCE(e.status, 'active') FROM files f
+                       LEFT JOIN entities e ON e.entity_id = f.file_id WHERE f.path = ?1",
+                    [path],
+                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+                )
+                .optional()?
+            else {
+                continue;
+            };
+            let labels: Vec<String> = {
+                let mut stmt = self.conn.prepare_cached(
+                    "SELECT label FROM concept_labels
+                      WHERE entity_id = ?1 AND origin <> 'frontmatter' AND kind <> 'hidden'
+                      ORDER BY kind = 'pref' DESC, label_id LIMIT 5",
+                )?;
+                stmt.query_map([&file_id], |r| r.get(0))?
+                    .collect::<rusqlite::Result<_>>()?
+            };
+            let redirect = self
+                .redirects(&file_id, true)?
+                .into_iter()
+                .find(|redirect| redirect.other.path.is_some());
+            if status == "active" && labels.is_empty() && redirect.is_none() {
+                continue;
+            }
+            out.push(NoteBadge {
+                path: path.clone(),
+                status,
+                redirect_kind: redirect.as_ref().map(|r| r.kind.clone()),
+                redirect: redirect.map(|r| r.other),
+                labels,
+            });
+        }
+        Ok(out)
     }
 
     fn labels_of(&self, entity_id: &str) -> Result<Vec<OverlayLabel>> {
@@ -362,14 +535,17 @@ where
     /// edge; catalog and pack qualifiers join on the assertion key.
     fn assertions_of(&self, path: &str) -> Result<Vec<OverlayAssertion>> {
         let mut stmt = self.conn.prepare_cached(
-            "SELECT e.edge_id, e.predicate, COALESCE(e.target_path, e.target_text),
+            "SELECT e.edge_id, e.predicate, COALESCE(t.path, u.target_path, e.target_raw),
                     q.key, q.value_type, q.value_text, q.value_num, q.value_int, q.origin
-               FROM relation_edge_sources e
+               FROM relation_edges e
+               JOIN files s ON s.file_id = e.source_file_id
+               LEFT JOIN files t ON t.file_id = e.target_file_id
+               LEFT JOIN relation_edge_unavailable_targets u ON u.edge_id = e.edge_id
                JOIN assertion_qualifiers q
                  ON q.edge_id = e.edge_id
                  OR (q.edge_id IS NULL AND e.assertion_key IS NOT NULL
                      AND q.assertion_key = e.assertion_key)
-              WHERE e.source_path = ?1 AND e.origin = 'authored'
+              WHERE s.path = ?1 AND e.origin IN ('authored', 'both')
               ORDER BY e.byte_start, e.edge_id, q.qual_id
               LIMIT ?2",
         )?;
@@ -642,7 +818,7 @@ mod tests {
         let key: String = index
             .conn
             .query_row(
-                "SELECT assertion_key FROM relation_edge_sources WHERE predicate = 'part'",
+                "SELECT assertion_key FROM relation_edges WHERE predicate = 'part'",
                 [],
                 |r| r.get(0),
             )
@@ -694,5 +870,145 @@ mod tests {
         assert_eq!(old[0].redirects_out[0].effective_year, Some(2020));
         assert_eq!(reader.concept_search("", 10).unwrap().len(), 2);
         assert!(reader.concept_search("zzz", 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn inferred_edges_list_one_predicate_between_notes() {
+        let (_v, _i, index) = setup(
+            &[
+                ("A.md", "---\npart: \"[[B]]\"\npeer: \"[[D]]\"\n---\nx\n"),
+                ("B.md", "---\npart: \"[[C]]\"\n---\nx\n"),
+                ("C.md", "x\n"),
+                ("D.md", "x\n"),
+            ],
+            &[],
+        );
+        let reader = IndexReader::borrowed(&index.conn);
+        let InferredEdges {
+            edges: rows,
+            truncated,
+        } = reader.inferred_edges("part", 10).unwrap();
+        assert!(!truncated);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            (rows[0].source_path.as_str(), rows[0].target_path.as_str()),
+            ("A.md", "C.md")
+        );
+        assert_eq!(rows[0].depth, 2);
+        assert_eq!(rows[0].via, ["A.md", "B.md", "C.md"]);
+        let peer = reader.inferred_edges("peer", 10).unwrap().edges;
+        assert_eq!(peer[0].via, ["A.md", "D.md"]);
+        assert_eq!(peer[0].source_path, "D.md");
+        assert!(
+            reader
+                .inferred_edges("nothing", 10)
+                .unwrap()
+                .edges
+                .is_empty()
+        );
+        // A limit smaller than the rows says so instead of dropping silently.
+        assert!(reader.inferred_edges("part", 0).unwrap().truncated);
+    }
+
+    #[test]
+    fn badges_cover_status_redirects_and_extra_labels_only() {
+        let (_v, _i, index) = setup(&[("A.md", "x\n"), ("B.md", "x\n"), ("C.md", "x\n")], &[]);
+        let id = |path: &str| -> String {
+            index
+                .conn
+                .query_row("SELECT file_id FROM files WHERE path = ?1", [path], |r| {
+                    r.get(0)
+                })
+                .unwrap()
+        };
+        let reader = IndexReader::borrowed(&index.conn);
+        let all = ["A.md", "B.md", "C.md", "Missing.md"].map(String::from);
+        assert!(reader.note_badges(&all).unwrap().is_empty());
+        let (a, b) = (id("A.md"), id("B.md"));
+        index
+            .conn
+            .execute(
+                "UPDATE entities SET status = 'merged' WHERE entity_id = ?1",
+                [&a],
+            )
+            .unwrap();
+        index
+            .conn
+            .execute(
+                "INSERT INTO entity_redirects(old_entity_id, new_entity_id, kind) VALUES(?1, ?2, 'merged_into')",
+                [&a, &b],
+            )
+            .unwrap();
+        index
+            .conn
+            .execute(
+                "INSERT INTO concept_labels(entity_id, label, lang, kind, origin) VALUES(?1, 'Nick', '', 'alt', 'catalog'), (?1, 'Typo', '', 'hidden', 'catalog')",
+                [&id("C.md")],
+            )
+            .unwrap();
+        let badges = reader.note_badges(&all).unwrap();
+        assert_eq!(badges.len(), 2, "{badges:?}");
+        assert_eq!(badges[0].path, "A.md");
+        assert_eq!(badges[0].status, "merged");
+        assert_eq!(
+            badges[0].redirect.as_ref().unwrap().path.as_deref(),
+            Some("B.md")
+        );
+        assert_eq!(badges[0].redirect_kind.as_deref(), Some("merged_into"));
+        assert_eq!(badges[1].path, "C.md");
+        assert_eq!(badges[1].labels, ["Nick"], "hidden labels are not shown");
+    }
+
+    #[test]
+    fn link_suggestions_also_match_scheme_and_catalog_labels_of_a_note() {
+        let (_v, _i, index) = setup(&[("Alpha.md", "x\n"), ("Beta.md", "x\n")], &[]);
+        let id: String = index
+            .conn
+            .query_row(
+                "SELECT file_id FROM files WHERE path = 'Beta.md'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let reader = IndexReader::borrowed(&index.conn);
+        assert!(reader.suggest_links("nick", 10).unwrap().is_empty());
+        index
+            .conn
+            .execute(
+                "INSERT INTO concept_labels(entity_id, label, lang, kind, origin) VALUES(?1, 'Nickname', '', 'alt', 'catalog')",
+                [&id],
+            )
+            .unwrap();
+        let found = reader.suggest_links("nick", 10).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].path, "Beta.md");
+        assert_eq!(found[0].alias.as_deref(), Some("Nickname"));
+        // The note's own title still finds it the usual way.
+        assert_eq!(reader.suggest_links("bet", 10).unwrap()[0].alias, None);
+    }
+
+    #[test]
+    fn inferred_edges_list_the_notes_a_chain_walked() {
+        let (vault_dir, _i, mut index) = setup(
+            &[
+                ("A.md", "---\npart: \"[[B]]\"\n---\nx\n"),
+                ("B.md", "---\npart: \"[[C]]\"\n---\nx\n"),
+                ("C.md", "x\n"),
+            ],
+            &[],
+        );
+        fs::create_dir_all(vault_dir.path().join(".notes-app/rules")).unwrap();
+        fs::write(
+            vault_dir.path().join(".notes-app/rules/10-edges.toml"),
+            "[[derive_edge]]\nid='hop'\npredicate='two_hop'\nchain=['part','part']\n",
+        )
+        .unwrap();
+        index.sync(&Vault::open(vault_dir.path()).unwrap()).unwrap();
+        let rows = IndexReader::borrowed(&index.conn)
+            .inferred_edges("two_hop", 10)
+            .unwrap()
+            .edges;
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0].via, ["A.md", "B.md", "C.md"]);
     }
 }

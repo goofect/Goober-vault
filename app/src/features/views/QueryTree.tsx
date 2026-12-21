@@ -1,6 +1,6 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack } from "solid-js";
 import { createVirtualizer, defaultRangeExtractor } from "@tanstack/solid-virtual";
-import type { QueryRow, SavedViewEdge, SavedViewSpec } from "../../host";
+import { host, type InferredEdgeRow, type QueryRow, type SavedViewEdge, type SavedViewSpec } from "../../host";
 import { onAppearanceChange } from "../../state/appearance";
 import { ruleStyleTags, ruleStyleVariables } from "../rules";
 import { setState, state } from "../../state/vault";
@@ -17,10 +17,14 @@ type TreeBranch = {
   siblingIndex: number;
   siblingCount: number;
   alternateParents: string[];
+  /** Set when the edge from the parent exists only by inference. */
+  inferred: InferredEdgeRow | null;
   children: TreeBranch[];
 };
 
 type VisibleBranch = Omit<TreeBranch, "children"> & { hasChildren: boolean };
+
+const edgeKey = (source: string, target: string) => `${source}\u0000${target}`;
 
 let nextTreeId = 0;
 
@@ -29,6 +33,7 @@ function treeBranches(
   edges: readonly SavedViewEdge[],
   view: TreeView,
   focusedNote: string | null,
+  inferred: ReadonlyMap<string, InferredEdgeRow> = new Map(),
 ): TreeBranch[] {
   if (!focusedNote) return [];
   const rowsByPath = new Map<string, QueryRow>();
@@ -71,6 +76,7 @@ function treeBranches(
     siblingIndex: 0,
     siblingCount: 1,
     alternateParents: [],
+    inferred: null,
     children: [],
   };
   const branchesByPath = new Map([[focusedNote, root]]);
@@ -90,6 +96,9 @@ function treeBranches(
         siblingIndex,
         siblingCount: candidates.length,
         alternateParents: [],
+        inferred: (direction === "outgoing"
+          ? inferred.get(edgeKey(parent.row.note, path))
+          : inferred.get(edgeKey(path, parent.row.note))) ?? null,
         children: [],
       };
       parent.children.push(child);
@@ -125,6 +134,7 @@ function flattenVisible(branches: readonly TreeBranch[], collapsed: ReadonlySet<
       siblingIndex: branch.siblingIndex,
       siblingCount: branch.siblingCount,
       alternateParents: branch.alternateParents,
+      inferred: branch.inferred,
       hasChildren: branch.children.length > 0,
     });
     if (!collapsed.has(branch.row.entity_id)) branch.children.forEach(visit);
@@ -147,7 +157,39 @@ export function QueryTree(props: {
   const [collapsed, setCollapsed] = createSignal<ReadonlySet<string>>(new Set());
   let lastFocusedIndex = 0;
 
-  const branches = createMemo(() => treeBranches(props.rows, props.edges, props.view, props.focusedNote));
+  // Inferred relations are an opt-in layer: the switch shows only when the vault has some
+  // for this view's predicate, and a stored edge always wins over an inferred one.
+  const [available, setAvailable] = createSignal<InferredEdgeRow[]>([]);
+  const [showInferred, setShowInferred] = createSignal(false);
+  let inferredRequest = 0;
+  createEffect(on(() => [props.view.tree.predicate, state.vaultKey, state.indexVersion] as const, ([predicate]) => {
+    const mine = ++inferredRequest;
+    void (async () => {
+      try {
+        const answer = await host.inferredEdges(predicate);
+        if (mine === inferredRequest) setAvailable(answer.edges);
+      } catch {
+        if (mine === inferredRequest) setAvailable([]);
+      }
+    })();
+  }));
+  const inferredRows = createMemo(() => {
+    if (!showInferred()) return new Map<string, InferredEdgeRow>();
+    const stored = new Set(props.edges.map((edge) => edgeKey(edge.source, edge.target)));
+    return new Map(available()
+      .map((edge) => [edgeKey(edge.source_path, edge.target_path), edge] as const)
+      .filter(([key]) => !stored.has(key)));
+  });
+  const edges = createMemo<readonly SavedViewEdge[]>(() => [
+    ...props.edges,
+    ...[...inferredRows().values()].map((edge) => ({
+      predicate: edge.predicate,
+      source: edge.source_path,
+      target: edge.target_path,
+      origins: ["inferred"],
+    })),
+  ]);
+  const branches = createMemo(() => treeBranches(props.rows, edges(), props.view, props.focusedNote, inferredRows()));
   const visibleNodes = createMemo(() => flattenVisible(branches(), collapsed()));
   const focusedIndex = createMemo(() =>
     activeEntityId() === null ? -1 : visibleNodes().findIndex((node) => node.row.entity_id === activeEntityId()),
@@ -272,7 +314,8 @@ export function QueryTree(props: {
     const otherParents = node.alternateParents.length
       ? `also under ${node.alternateParents.length}: ${node.alternateParents.join(", ")}`
       : "";
-    return [node.row.note, stateText, otherParents, ...fields].filter(Boolean).join(", ");
+    const inferred = node.inferred ? `inferred by ${node.inferred.rule_kind}` : "";
+    return [node.row.note, stateText, inferred, otherParents, ...fields].filter(Boolean).join(", ");
   }
 
   const status = createMemo(() => {
@@ -283,6 +326,12 @@ export function QueryTree(props: {
 
   return (
     <section class="query-tree-shell" aria-label={props.view.name}>
+      <Show when={available().length > 0}>
+        <label class="query-tree-inferred-toggle">
+          <input type="checkbox" checked={showInferred()} onChange={(event) => setShowInferred(event.currentTarget.checked)} />
+          Show inferred relations
+        </label>
+      </Show>
       <Show when={status()} fallback={
         <div
           ref={scroller}
@@ -326,6 +375,16 @@ export function QueryTree(props: {
                     </span>
                     <span class="query-tree-entry-group">
                       <span class="query-tree-entry">{row().note}</span>
+                      <Show when={node().inferred}>
+                        {(inferred) => (
+                          <span
+                            class="query-tree-inferred"
+                            title={`Inferred by ${inferred().rule_kind}${inferred().via.length ? `: ${inferred().via.join(" \u2192 ")}` : ""}`}
+                          >
+                            inferred
+                          </span>
+                        )}
+                      </Show>
                       <Show when={node().alternateParents.length > 0}>
                         <span
                           class="query-tree-also-under"
