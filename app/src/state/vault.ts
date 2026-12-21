@@ -54,7 +54,7 @@ interface State {
   /** Vault key after device-local workspace state has loaded for the status controls. */
   workspaceStateLoadedFor: string | null;
   /** What the sidebar lists when no search is typed. */
-  sidebarView: "files" | "tags";
+  sidebarView: "files" | "tags" | "outline";
   /** The vault is open read-only: no local folder can hold its stores (D66). */
   readOnly: boolean;
 }
