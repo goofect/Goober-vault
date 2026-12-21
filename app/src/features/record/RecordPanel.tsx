@@ -3,6 +3,7 @@ import { host, type PropertyInspector as PropertyInspectorData, type PropertyPat
 import { cursorPosition } from "../editor/cursor";
 import { editorSessionFor, focusEditorForNote } from "../editor/registry";
 import { PropertyInspector } from "../editor/PropertyInspector";
+import { OverlaySections } from "./OverlaySections";
 import { paneDiagnosticCounts, type PaneDiagnostic } from "../editor/paneDiagnostics";
 import { openNote, state } from "../../state/vault";
 import "./record.css";
@@ -107,6 +108,7 @@ export function RecordPanel(props: { path?: string; target?: PropertyTarget } = 
               />
         )}
       </Show>
+      <Show when={path()}>{(notePath) => <OverlaySections path={notePath()} />}</Show>
     </section>
   );
 }
