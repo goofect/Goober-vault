@@ -169,14 +169,40 @@ where
         starts: &[String],
         direction: &str,
         depth: u8,
+        lens: Option<&crate::views::ViewLens>,
     ) -> Result<Vec<(u8, String)>> {
         if !matches!(direction, "incoming" | "outgoing") {
             return Err(Error::InvalidQuery("invalid context direction".into()));
         }
+        // A context packet keeps stored edges only unless its lens asks for inferred ones, so
+        // a context written before lenses existed compiles byte for byte as it did.
+        let qualifier_filters = lens
+            .and_then(|lens| lens.qualifier_filter.as_deref())
+            .unwrap_or_default();
+        let qualified = if qualifier_filters.is_empty() {
+            None
+        } else {
+            Some(self.stored_edges_with_qualifiers(qualifier_filters)?)
+        };
+        let inferred = if lens.and_then(|lens| lens.include_inferred) == Some(true) {
+            self.inferred_view_edges(lens)?
+        } else {
+            Vec::new()
+        };
         let edges = self
             .relation_metrics(vault)?
             .edges
             .into_iter()
+            .filter(|edge| {
+                qualified.as_ref().is_none_or(|allowed| {
+                    allowed.contains(&(
+                        edge.predicate.clone(),
+                        edge.source.clone(),
+                        edge.target.clone(),
+                    ))
+                })
+            })
+            .chain(inferred)
             .filter(|edge| edge.predicate == predicate);
         let mut adjacency = HashMap::<String, Vec<String>>::new();
         for edge in edges {
@@ -739,15 +765,34 @@ where
             && view.kind == crate::views::SavedViewKind::Graph
             && view.tree.is_none()
         {
-            self.inferred_view_edges()?
+            self.inferred_view_edges(view.lens.as_ref())?
         } else {
             Vec::new()
+        };
+        let qualifier_filters = view
+            .lens
+            .as_ref()
+            .and_then(|lens| lens.qualifier_filter.as_deref())
+            .unwrap_or_default();
+        let qualified = if qualifier_filters.is_empty() {
+            None
+        } else {
+            Some(self.stored_edges_with_qualifiers(qualifier_filters)?)
         };
         let edges = if view.tree.is_some() || view.kind == crate::views::SavedViewKind::Graph {
             metrics
                 .relations
                 .edges
                 .into_iter()
+                .filter(|edge| {
+                    qualified.as_ref().is_none_or(|allowed| {
+                        allowed.contains(&(
+                            edge.predicate.clone(),
+                            edge.source.clone(),
+                            edge.target.clone(),
+                        ))
+                    })
+                })
                 .chain(inferred)
                 .filter(|edge| {
                     !cancelled()

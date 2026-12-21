@@ -109,8 +109,8 @@ pub enum SavedViewConnectFailureSide {
     Range,
 }
 
-// The lens fields a view can set. The roadmap also names `schemes`, `qualifier_filter`,
-// `max_inference_hops` and `as_of`; they are refused as unknown until they are built, so a
+// The lens fields a view can set (roadmap section 6, docs/adr/A008 and A015). The roadmap also
+// names `schemes` and `as_of` but gives them no meaning; they are refused as unknown, so a
 // view never silently ignores a filter it asked for.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
@@ -119,6 +119,47 @@ pub struct ViewLens {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub include_inferred: Option<bool>,
+    // The deepest inference a graph view draws, from 1 to 32. Stored edges are not affected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub max_inference_hops: Option<u8>,
+    // Keep only edges whose qualifiers satisfy every entry. Applies to stored and inferred
+    // edges; an inferred edge has the qualifiers its rules propagate (docs/adr/A003).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub qualifier_filter: Option<Vec<ViewQualifierFilter>>,
+}
+
+// One qualifier condition: an edge has a qualifier `key`, and, when `equals` is set, one of
+// its values reads as that text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct ViewQualifierFilter {
+    pub key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub equals: Option<String>,
+}
+
+impl ViewLens {
+    pub const MAX_QUALIFIER_FILTERS: usize = 8;
+
+    pub fn validate(&self) -> Result<(), String> {
+        if let Some(hops) = self.max_inference_hops
+            && !(1..=32).contains(&hops)
+        {
+            return Err("lens max_inference_hops must be from 1 to 32".into());
+        }
+        if let Some(filters) = &self.qualifier_filter {
+            if filters.len() > Self::MAX_QUALIFIER_FILTERS {
+                return Err("lens qualifier_filter has too many entries".into());
+            }
+            if filters.iter().any(|filter| filter.key.trim().is_empty()) {
+                return Err("lens qualifier_filter keys must not be empty".into());
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -145,7 +186,7 @@ pub struct SavedViewSpec {
     pub on_drop: Option<SavedViewDrop>,
     #[serde(default)]
     pub on_connect: Option<SavedViewConnect>,
-    // The epistemic lens (roadmap section 6). Only `include_inferred` is built; docs/adr/A008.
+    // The epistemic lens (roadmap section 6); docs/adr/A008 and A015.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub lens: Option<ViewLens>,
@@ -392,6 +433,9 @@ impl SavedViewSpec {
         }
         if self.name.trim().is_empty() {
             return Err("view name must not be empty".into());
+        }
+        if let Some(lens) = &self.lens {
+            lens.validate()?;
         }
         if self.fields.len() > 64
             || self.sort.len() > 16
