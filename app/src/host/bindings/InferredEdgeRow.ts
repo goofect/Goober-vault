@@ -4,7 +4,7 @@
  * One inferred edge between two notes, for a view that draws relations. Edges whose end
  * is not a note are left out: a view row is a note.
  */
-export type InferredEdgeRow = { predicate: string, source_path: string, target_path: string, depth: bigint,
+export type InferredEdgeRow = { predicate: string, source_path: string, target_path: string, depth: number,
 /**
  * `inverse`, `symmetric`, `sub_property`, `chain`, `transitive` or `derived_rule`.
  */
