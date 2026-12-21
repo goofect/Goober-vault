@@ -1,10 +1,11 @@
-import { createResource, createSignal, For, Show } from "solid-js";
+import { createResource, createSignal, For, Match, Show, Switch } from "solid-js";
 import { host, type TagCount } from "../../host";
 import { pickAndOpenFolder, runSearch, setState, state } from "../../state/vault";
 import { FileTree } from "../file-tree/FileTree";
 import { SearchField, SearchResults } from "../search/Search";
-import { FilesIcon, TagIcon, VaultIcon } from "../icons";
+import { FilesIcon, OutlineIcon, TagIcon, VaultIcon } from "../icons";
 import { runWorkspaceTransition } from "../workspace/workspaceTransition";
+import { Outline } from "./Outline";
 
 export const SIDEBAR_MIN_WIDTH = 180;
 export const SIDEBAR_MAX_WIDTH = 640;
@@ -56,17 +57,25 @@ function TagList() {
   );
 }
 
-/** Arrow keys move between the two views, as in any tab list; only the chosen tab is a Tab stop. */
+const VIEWS = [
+  { id: "files", label: "Notes", Icon: FilesIcon },
+  { id: "tags", label: "Tags", Icon: TagIcon },
+  { id: "outline", label: "Outline", Icon: OutlineIcon },
+] as const;
+
+/** Arrow keys move between the views, as in any tab list; only the chosen tab is a Tab stop. */
 function onTabsKeyDown(event: KeyboardEvent & { currentTarget: HTMLElement }) {
-  const next = event.key === "ArrowRight" || event.key === "ArrowLeft" ? (state.sidebarView === "files" ? "tags" : "files")
-    : event.key === "Home" ? "files" : event.key === "End" ? "tags" : null;
-  if (!next) return;
+  const at = VIEWS.findIndex((view) => view.id === state.sidebarView);
+  const next = event.key === "ArrowRight" ? (at + 1) % VIEWS.length
+    : event.key === "ArrowLeft" ? (at + VIEWS.length - 1) % VIEWS.length
+    : event.key === "Home" ? 0 : event.key === "End" ? VIEWS.length - 1 : null;
+  if (next === null) return;
   event.preventDefault();
-  setState("sidebarView", next);
-  event.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]')[next === "files" ? 0 : 1]?.focus();
+  setState("sidebarView", VIEWS[next]!.id);
+  event.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]')[next]?.focus();
 }
 
-/** The folder's name (click to open another), the search field, and files or tags. */
+/** The folder's name (click to open another), the search field, and files, tags or outline. */
 export function Sidebar() {
   return (
     <nav class="sidebar" aria-label={state.info?.name ?? "Folder"} hidden={hidden() || !state.info}>
@@ -83,18 +92,19 @@ export function Sidebar() {
           fallback={
             <>
               <div class="sidebar-views" role="tablist" aria-label="List" onKeyDown={onTabsKeyDown}>
-                <button role="tab" class="sidebar-view" tabIndex={state.sidebarView === "files" ? 0 : -1} aria-selected={state.sidebarView === "files"} onClick={() => setState("sidebarView", "files")}>
-                  <FilesIcon aria-hidden="true" />
-                  Notes
-                </button>
-                <button role="tab" class="sidebar-view" tabIndex={state.sidebarView === "tags" ? 0 : -1} aria-selected={state.sidebarView === "tags"} onClick={() => setState("sidebarView", "tags")}>
-                  <TagIcon aria-hidden="true" />
-                  Tags
-                </button>
+                <For each={VIEWS}>
+                  {(view) => (
+                    <button role="tab" class="sidebar-view" tabIndex={state.sidebarView === view.id ? 0 : -1} aria-selected={state.sidebarView === view.id} onClick={() => setState("sidebarView", view.id)}>
+                      <view.Icon aria-hidden="true" />
+                      {view.label}
+                    </button>
+                  )}
+                </For>
               </div>
-              <Show when={state.sidebarView === "tags"} fallback={<FileTree />}>
-                <TagList />
-              </Show>
+              <Switch fallback={<FileTree />}>
+                <Match when={state.sidebarView === "tags"}><TagList /></Match>
+                <Match when={state.sidebarView === "outline"}><Outline /></Match>
+              </Switch>
             </>
           }
         >

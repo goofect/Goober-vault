@@ -52,12 +52,20 @@ describe("sidebar view tabs", () => {
     setState({ info: { name: "Vault", root: "/v", note_count: 0, scan_ms: 0 } as never, sidebarView: "files", entries: [] });
     mount(() => <Sidebar />);
     const tabs = [...root.querySelectorAll<HTMLButtonElement>("[role='tab']")];
-    expect(tabs.map((tab) => tab.tabIndex)).toEqual([0, -1]);
+    expect(tabs.map((tab) => tab.textContent)).toEqual(["Notes", "Tags", "Outline"]);
+    expect(tabs.map((tab) => tab.tabIndex)).toEqual([0, -1, -1]);
     tabs[0].focus();
     tabs[0].dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
-    const after = [...root.querySelectorAll<HTMLButtonElement>("[role='tab']")];
-    expect(after.map((tab) => tab.getAttribute("aria-selected"))).toEqual(["false", "true"]);
-    expect(after.map((tab) => tab.tabIndex)).toEqual([-1, 0]);
-    expect(document.activeElement).toBe(after[1]);
+    const selected = () => tabs.findIndex((tab) => tab.getAttribute("aria-selected") === "true");
+    expect(selected()).toBe(1);
+    expect(tabs.map((tab) => tab.tabIndex)).toEqual([-1, 0, -1]);
+    expect(document.activeElement).toBe(tabs[1]);
+    const press = (key: string) => (document.activeElement as HTMLElement)
+      .dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+    for (const [key, index] of [["ArrowRight", 2], ["ArrowRight", 0], ["ArrowLeft", 2], ["Home", 0], ["End", 2], ["ArrowLeft", 1]] as const) {
+      press(key);
+      expect([key, selected()]).toEqual([key, index]);
+      expect(document.activeElement).toBe(tabs[index]);
+    }
   });
 });
