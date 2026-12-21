@@ -592,6 +592,9 @@ CREATE TABLE diagnostics (
   code            TEXT NOT NULL,
   message         TEXT NOT NULL,
   source_tag      TEXT NOT NULL,
+  property_id     INTEGER,
+  schema_id       TEXT,
+  key             TEXT,
   byte_start      INTEGER,
   byte_end        INTEGER
 );

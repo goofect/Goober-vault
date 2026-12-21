@@ -2044,7 +2044,9 @@ fn unavailable_formula_names_are_reported_once_and_evaluate_silently() {
     }
     let diagnostics: Vec<(String, String, Option<String>)> = reader
         .conn
-        .prepare("SELECT code,message,key FROM metadata_diagnostics ORDER BY code")
+        .prepare(
+            "SELECT code,message,key FROM diagnostics WHERE source_tag='metadata' ORDER BY code",
+        )
         .unwrap()
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
         .unwrap()
@@ -2109,7 +2111,7 @@ fn diagnostic_count_excludes_formula_diagnostics() {
     let formula_diagnostics: i64 = reader
         .conn
         .query_row(
-            "SELECT COUNT(*) FROM metadata_diagnostics WHERE code='invalid_formula'",
+            "SELECT COUNT(*) FROM diagnostics WHERE code='invalid_formula'",
             [],
             |row| row.get(0),
         )
@@ -2174,7 +2176,7 @@ fn shape_conditions_exclude_shape_diagnostics_but_formula_counts_include_them() 
     let shape_keys = reader
         .conn
         .prepare(
-            "SELECT code,key FROM metadata_diagnostics
+            "SELECT code,key FROM diagnostics
                  WHERE code LIKE 'shape_%' ORDER BY code,key",
         )
         .unwrap()
@@ -2248,7 +2250,7 @@ fn requires_if_shapes_read_relation_collections_and_nearest() {
     let diagnostics = reader
         .conn
         .prepare(
-            "SELECT f.path,d.key FROM metadata_diagnostics d
+            "SELECT f.path,d.key FROM diagnostics d
                  JOIN files f ON f.file_id=d.file_id
                  WHERE d.code='shape_requires_if' ORDER BY f.path,d.key",
         )

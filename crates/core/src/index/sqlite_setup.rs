@@ -280,19 +280,23 @@ CREATE TABLE schema_bindings(
   file_id TEXT PRIMARY KEY REFERENCES files(file_id) ON DELETE CASCADE,
   children_predicate TEXT
 ) WITHOUT ROWID;
-CREATE TABLE metadata_diagnostics(
-  diagnostic_id INTEGER PRIMARY KEY,
-  file_id TEXT NOT NULL REFERENCES files(file_id) ON DELETE CASCADE,
-  block_id TEXT,
-  property_id INTEGER,
-  code TEXT NOT NULL,
+CREATE TABLE diagnostics(
+  diag_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  file_id TEXT REFERENCES files(file_id) ON DELETE CASCADE,
+  scope_id TEXT,
   severity TEXT NOT NULL CHECK(severity IN ('error','warning','info')),
+  code TEXT NOT NULL,
   message TEXT NOT NULL,
-  schema_id TEXT,
-  key TEXT,
+  source_tag TEXT NOT NULL CHECK(source_tag IN ('file','metadata')),
+  property_id INTEGER,             -- live-only: property row behind a diagnostic
+  schema_id TEXT,                  -- live-only: schema behind a metadata diagnostic
+  key TEXT,                        -- live-only: property key behind a diagnostic
   byte_start INTEGER,
-  byte_end INTEGER
+  byte_end INTEGER,
+  CHECK((byte_start IS NULL)=(byte_end IS NULL))
 );
+CREATE INDEX diagnostics_by_file ON diagnostics(file_id,source_tag);
+CREATE INDEX diagnostics_by_code ON diagnostics(code);
 CREATE TABLE metadata_state(key TEXT PRIMARY KEY,value TEXT NOT NULL) WITHOUT ROWID;
 CREATE VIEW block_ancestry AS
   WITH RECURSIVE walk(block_id,ancestor_id,depth) AS (
@@ -644,12 +648,6 @@ CREATE TABLE aliases(
   key TEXT NOT NULL
 );
 CREATE INDEX aliases_by_key ON aliases(key);
-CREATE TABLE file_diagnostics(
-  file_id TEXT NOT NULL REFERENCES files(file_id) ON DELETE CASCADE,
-  kind TEXT NOT NULL,
-  severity TEXT NOT NULL DEFAULT 'warning' CHECK(severity IN ('error','warning','info')),
-  message TEXT NOT NULL
-);
 CREATE TABLE task_statuses(
   character TEXT PRIMARY KEY NOT NULL,
   label TEXT NOT NULL,
