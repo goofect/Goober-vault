@@ -1,0 +1,5 @@
+[[derive_edge]]
+id = "siblings"
+predicate = "sibling_of"
+chain = ["^parent", "parent"]
+propagate_qualifiers = ["source"]
