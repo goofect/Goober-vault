@@ -213,44 +213,14 @@ A failure in any of these four gates blocks the merge.
 3. **Sync and eviction resilience fuzzing.** Inject `.sync-conflict-*`, `conflicted copy`, `ops-2.jsonl`, `.syncthing.*`, `~syncthing~`, 0-byte stubs, and APFS/Windows dataless placeholders into test vaults. Verify that startup never aborts and history never vanishes.
 4. **Physical-device CJK IME gate.** Before expanding block-replacement widgets, verify Pinyin/Hangul composition, blur during composition, Hangul toggle, and block-widget drag-selection flicker on physical WKWebView, WebKitGTK, and WebView2 builds.
 
+### Dual-Authority Gate
+
+This gate must pass before Phase O2 introduces catalog qualifiers.
+
+- **Before the gate:** Ship Stages 0–2 with Markdown strictly authoritative for content, properties, and child-bullet qualifiers. Use `catalog` only for minted IDs and opt-in, schema-declared `storage: app` properties.
+- **To pass the gate:** Rekey PR 1's `CHECK` constraints, edge-rebuild survival test, and anchor/content `assertion_key` reorder tests must pass and prove zero drift in live use. Only then widen `catalog`-backed qualifiers on `relation_edges`.
+
 ### Verification by subsystem
-
-#### Properties, schemas, and ontology
-
-*Properties and conflicts*
-
-- Frontmatter, line, span, and child qualifiers have exact byte spans.
-- A property attaches to its heading with 0 or 1 blank line between them.
-- Duplicate, storage, malformed, and type conflicts are surfaced honestly.
-- `!unset` stops the walk.
-- `merge` modes match the Section 9 oracles.
-- Schema `formula` precedence and short-circuiting hold.
-
-*Qualifiers and keys*
-
-- The `assertion_qualifiers` `CHECK` rejects a non-null `edge_id` on `catalog`/`pack`.
-- `catalog` qualifiers survive edge delete and re-insert.
-- The Rust `assertion_key` stays stable when a reorder shifts ordinals.
-
-*Ontology*
-
-- `note`/`block` facets compose at scope level.
-- Homonym labels appear in `[[` completion.
-- Redirects are cycle-guarded on insert and update.
-- `sub_property_of`, `property_chain`, `disjoint_with`, and `cycle_policy` are covered.
-- `cache_inferred_edges` is deduplicated and matches `oracle_inferred_edges`.
-
-#### Queries, lenses, and views
-
-- SQL is rejected, and byte, AST, depth, and 10k-row limits are enforced.
-- The UI sends no formula text, and view blocks use the core ordinal.
-- JS IPC preserves `value_int` above `2^53`.
-- An app-value write emits `query.delta` in the same tick.
-- Caches match their oracles.
-- `in_degree_distinct`/`in_edge_count` exclude self-edges and virtual or inferred rows.
-- `nearest()` skips seed defaults.
-- `lens` filters schemes, qualifiers, inferred edges, and `as_of`.
-- `[[` completion is field-scoped, and alias labels use the candidate's own key.
 
 #### Editor, workbench, and styling
 
@@ -828,6 +798,7 @@ A person MUST be able to add a property of any name from the inspector and MUST 
 - **Done when:** `AddPropertyForm.test.tsx` and the "adding any property" tests in `PropertyInspector.test.tsx` pass.
 - **Approval:** approved
 - **Basis:** INV-OPEN-01
+- **Detail:** [Properties and schemas](spec/properties-and-schemas.md#adding-a-property)
 
 #### REQ-PRP-02: Make a type from a note
 
@@ -836,31 +807,182 @@ A person MUST be able to make a type from a note without editing JSON. Making on
 - **Done when:** `a_defined_type_matches_the_note_it_came_from`, `defining_a_type_never_replaces_a_file`, `type_ids_are_safe_file_names` and `DefineTypeDialog.test.tsx` pass.
 - **Approval:** approved
 - **Basis:** INV-OPEN-01
+- **Detail:** [Properties and schemas](spec/properties-and-schemas.md#making-a-type)
 
-**Text still to move**
+#### REQ-PRP-03: Properties come from the note and the catalog
 
-##### Stage 2: Offsets, patching, metadata, and enrichment (O1)
+The indexer MUST read properties from frontmatter, `key:: value` lines, inline `[key:: value]` spans, and app values in the catalog, record the exact byte span of each one written in a note, and MUST NOT create properties from code.
 
-**Comrak authority and hardening.**
+- **Done when:** `extracts_typed_values_and_flags_duplicate_scope_keys`, `inline_span_brackets_are_balanced`, `code_creates_no_properties` pass.
+- **Approval:** approved
+- **Basis:** INV-PORT-01
+- **Detail:** [Properties and schemas](spec/properties-and-schemas.md#where-properties-come-from)
 
-- Align on Comrak `1.2+`/`1.3+` with `ofm_comments`, `ofm_callouts`, `ofm_block_ids`, `math_dollars_block`, and `grid_table`.
-- Account for Comrak's non-incremental `typed_arena` + `RefCell` architecture, and for `try_parse_document` cancelling every 256 steps.
-- Sanitize with `ammonia` and a CSP anywhere raw HTML is enabled (`tagfilter` was removed in `0.56.0`).
+#### REQ-PRP-04: A property belongs to one block
 
-**Properties and tasks.**
+A `key:: value` paragraph after a heading, with at most one blank line between them, MUST attach to that heading, and an inline span MUST belong to the block that holds it.
 
-- Extract properties from `frontmatter`, `line`, `span`, and `catalog`.
-- Distinguish the `!unset` sentinel from `remove`.
-- Support `merge` modes `override`, `union`, `intersect`, `min`, and `max`.
-- Map task statuses in `tasks.json`.
+- **Done when:** `heading_property_paragraph_attachment_obeys_blank_and_block_boundaries` passes.
+- **Approval:** approved
+- **Detail:** [Properties and schemas](spec/properties-and-schemas.md#which-block-owns-a-property)
 
-**Integrated Ontology O1.** Plug these directly into indexing, `[[` completion, and schema matching:
+#### REQ-PRP-05: Duplicate keys conflict
 
-- Hardened `entities`, `schemes`, and `concept_labels`.
-- `entity_redirects`, cycle-guarded on insert and update.
-- `scope_schema_matches` (`applies_to: note | block | both`, `x-notes.{ontology,storage,ui}`).
+Two values for one key in one scope MUST be a conflict with no effective value, and MUST block inherited values.
 
-**Inspector.** Ship the `record` panel in Stage 2's minimal, fixed 3-panel host. It supports direct and collapsed tiers, empty `required`/`prompt` slots, and array item controls.
+- **Done when:** `extracts_typed_values_and_flags_duplicate_scope_keys`, `a_store_conflict_belongs_to_the_scope_that_holds_it` pass.
+- **Approval:** approved
+- **Basis:** INV-CONFLICT-01
+- **Detail:** [Properties and schemas](spec/properties-and-schemas.md#conflicts)
+
+#### REQ-PRP-06: Only unset clears an inherited value
+
+`!unset` in YAML, or `unset: true` in the catalog, MUST stop inheritance for a key. An empty or null value MUST NOT, and removing an app value MUST let inheritance resume.
+
+- **Done when:** `seed_defaults_are_lowest_precedence_and_empty_or_null_are_not_unset`, `catalog_unset_stops_inheritance_and_remove_resumes_it_in_views_and_cache` pass.
+- **Approval:** approved
+- **Detail:** [Properties and schemas](spec/properties-and-schemas.md#inheritance)
+
+#### REQ-PRP-07: A wrong-typed value is reported, not skipped
+
+When a property uses `union`, `intersect`, `min`, or `max`, and any contributing scope holds a value of the wrong type, the result MUST have status `invalid_type` and no value.
+
+- **Done when:** `gate_oracle_fuzz` and `one_wrong_typed_scope_is_an_invalid_type_in_every_combining_mode` pass.
+- **Approval:** approved
+- **Basis:** INV-CONFLICT-01
+- **Detail:** [Properties and schemas](spec/properties-and-schemas.md#conflicts)
+
+#### REQ-PRP-08: Values merge as the schema declares
+
+A property MUST merge across scopes by its `x-notes.merge` mode: `override` (the default), `union`, `intersect`, `min`, or `max`. `!unset` MUST end the walk.
+
+- **Done when:** `merge_strategies_and_unset_resolve_structural_scopes_without_mutation`, `effective_merge_views_cache_and_resolver_match_d103` pass.
+- **Approval:** approved
+- **Detail:** [Properties and schemas](spec/properties-and-schemas.md#inheritance)
+
+#### REQ-PRP-09: A conflicted scope adds nothing to a merge
+
+In a combining mode, a conflicted scope MUST contribute nothing to the result.
+
+- **Done when:** `combining_modes_skip_a_conflicted_scope`, `conflicted_or_misstored_unset_does_not_stop_a_combining_merge` pass.
+- **Approval:** approved
+- **Detail:** [Properties and schemas](spec/properties-and-schemas.md#conflicts)
+
+#### REQ-PRP-10: Merging never blurs types
+
+Merging MUST keep `1`, `1.0`, `true`, `"1"`, `null`, and objects distinct, compare dates in UTC, and treat `min` or `max` over mixed numbers and dates as a type conflict.
+
+- **Done when:** `union_and_intersect_keep_json_types_distinct`, `min_max_mixing_numbers_and_dates_is_a_type_conflict`, `datetime_min_merge_uses_epoch_millisecond_tie_order_across_oracles` pass.
+- **Approval:** approved
+- **Basis:** INV-CONFLICT-01
+- **Detail:** [Properties and schemas](spec/properties-and-schemas.md#conflicts)
+
+#### REQ-PRP-11: Large integers stay exact
+
+Integers beyond 2^53 MUST be stored, merged, and sent to the UI exactly.
+
+- **Done when:** `integers_beyond_two_to_the_53_are_stored_and_read_exactly`, `effective_property_json_sends_big_integers_as_strings`, `integers_above_two_to_the_53_stay_exact_in_max` pass.
+- **Approval:** approved
+- **Detail:** [Properties and schemas](spec/properties-and-schemas.md#value-types)
+
+#### REQ-PRP-12: Matching schemas have a fixed order
+
+When several schemas match, they MUST be ordered property selectors first, then tag selectors, then folder globs (most literal segments, then fewest wildcards), with ties broken by schema ID.
+
+- **Done when:** `schema_match_precedence_and_validation_are_stable`, `schema_selector_ties_are_broken_by_id_within_each_class` pass.
+- **Approval:** approved
+- **Detail:** [Properties and schemas](spec/properties-and-schemas.md#which-schemas-match)
+
+#### REQ-PRP-13: Selectors compose and are never SQL
+
+`x-notes.match` MUST support composable property, tag, folder, and `all` selectors, compiled to typed filters and never to SQL.
+
+- **Done when:** `property_match_selectors_support_operators_composition_and_no_default_match`, `match_selectors_support_all_normalized_text_nested_tags_and_specificity` pass.
+- **Approval:** approved
+- **Basis:** INV-CORE-01
+- **Detail:** [Properties and schemas](spec/properties-and-schemas.md#which-schemas-match)
+
+#### REQ-PRP-14: Schemas use a closed subset
+
+Schemas MUST use the closed JSON Schema 2020-12 subset. An unsupported keyword MUST be accepted, ignored, and reported once as information.
+
+- **Done when:** `unsupported_schema_keywords_are_reported_once_as_info_on_the_schema_file`, `pattern_and_format_report_values_that_do_not_match` pass.
+- **Approval:** approved
+- **Detail:** [Properties and schemas](spec/properties-and-schemas.md#schema-keywords)
+
+#### REQ-PRP-15: Validation never blocks a save
+
+A validation diagnostic MUST NOT block a save.
+
+- **Done when:** `schema_validation_diagnostics_do_not_block_revision_checked_saves` passes.
+- **Approval:** approved
+- **Detail:** [Properties and schemas](spec/properties-and-schemas.md#schema-keywords)
+
+#### REQ-PRP-16: Schemas can target notes or blocks
+
+A schema MUST be able to declare `applies_to` as `note`, `block`, or `both`, and the matching note and block schemas MUST compose at each scope.
+
+- **Done when:** A test to write matches one schema on a note only and one on a block only.
+- **Approval:** approved
+- **Detail:** [Properties and schemas](spec/properties-and-schemas.md#which-schemas-match)
+
+#### REQ-PRP-17: Task statuses are declared
+
+Task statuses MUST come from `.notes-app/tasks.json`. Without the file, `x` and `X` MUST count as complete and every other character as open.
+
+- **Done when:** `declared_task_statuses_drive_rollups_diagnostics_and_reload`, `open_tasks_are_not_undeclared_with_or_without_a_status_file` pass.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01
+- **Detail:** [Properties and schemas](spec/properties-and-schemas.md#task-statuses)
+
+#### REQ-PRP-18: Unknown task statuses are reported
+
+With `tasks.json` present, an undeclared status character MUST count as open and be reported as information.
+
+- **Done when:** `declared_task_statuses_drive_rollups_diagnostics_and_reload` passes.
+- **Approval:** approved
+- **Detail:** [Properties and schemas](spec/properties-and-schemas.md#task-statuses)
+
+#### REQ-PRP-19: An effective value names its axis
+
+An effective-property response MUST say which inheritance axis produced it.
+
+- **Done when:** `effective_properties_report_the_structural_axis_and_defer_declared_axes` passes.
+- **Approval:** approved
+- **Detail:** [Properties and schemas](spec/properties-and-schemas.md#inheritance)
+
+#### REQ-PRP-20: Written values beat computed ones
+
+A value written by the person or the app, direct or inherited, MUST beat a computed value, which MUST beat a seed default. The overridden computed value MUST be marked.
+
+- **Done when:** `derived_values_follow_authored_inherited_default_clear_and_conflict_precedence`, `authored_and_app_values_override_formulas_on_current_and_linked_notes` pass.
+- **Approval:** approved
+- **Detail:** [Properties and schemas](spec/properties-and-schemas.md#computed-properties)
+
+#### REQ-PRP-21: Computed values are never written
+
+A computed value MUST be a read-only virtual property that names its source, and MUST NOT be written to Markdown.
+
+- **Done when:** `derivation_rules_are_read_only_ordered_and_conflicting_rules_are_disabled_per_key` passes.
+- **Approval:** approved
+- **Basis:** INV-PORT-01
+- **Detail:** [Properties and schemas](spec/properties-and-schemas.md#computed-properties)
+
+#### REQ-PRP-22: Disagreeing computed values conflict
+
+A computed null MUST yield nothing, and a schema formula and a rule that give different values MUST conflict.
+
+- **Done when:** `null_schema_formulas_leave_seed_defaults_on_current_and_linked_notes`, `disagreeing_schema_formulas_and_rules_conflict_on_current_and_linked_notes` pass.
+- **Approval:** approved
+- **Detail:** [Properties and schemas](spec/properties-and-schemas.md#computed-properties)
+
+#### REQ-PRP-23: A broken rule fails alone
+
+A rule that does not compile MUST be reported once on its file, rules in a dependency cycle MUST be disabled without disabling others, and a rule that fails on one note MUST give null and a warning there.
+
+- **Done when:** `rule_compile_errors_are_reported_once_on_the_rule_file_with_a_line`, `disables_only_rules_in_a_dependency_cycle`, `derivation_failures_are_note_warnings_and_summarized_once_per_note` pass.
+- **Approval:** approved
+- **Detail:** [Properties and schemas](spec/properties-and-schemas.md#computed-properties)
 
 ### ONT: Ontology and relations
 
@@ -871,6 +993,7 @@ Saving a relation definition MUST change only that relation's answers in `.notes
 - **Done when:** `defining_a_relation_keeps_other_entries_and_unknown_keys`, `a_hand_edit_made_meanwhile_is_kept` and `an_unreadable_definition_file_is_left_alone` pass.
 - **Approval:** approved
 - **Basis:** INV-OPEN-01
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#defining-a-relation)
 
 #### REQ-ONT-03: Define a relation on screen
 
@@ -879,106 +1002,439 @@ A person MUST be able to define a relation without editing JSON, from an inspect
 - **Done when:** `DefineRelationDialog.test.tsx` and the "defining a relation" tests in `PropertyInspector.test.tsx` pass.
 - **Approval:** approved
 - **Basis:** INV-OPEN-01
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#defining-a-relation)
 
-**Text still to move**
+#### REQ-ONT-04: Declared predicates add virtual edges
 
-##### Ontological capabilities
+A predicate's `inverse`, `symmetric`, and `transitive` options MUST add virtual edges, to at most `max_depth` (default 12), without changing Markdown.
 
-There is no separate ontology app and no forced form. Each tier builds on normal Markdown notes:
+- **Done when:** `declared_predicates_build_inverse_closure_and_non_blocking_diagnostics`, `reads_predicate_options_and_caps_transitive_depth` pass.
+- **Approval:** approved
+- **Basis:** INV-PORT-01
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#predicates)
 
-| Tier | What you write in a note | What the app shows automatically |
-| --- | --- | --- |
-| **1. Plain prose** | `[[Entropy]]` | Backlinks, hover preview, and a graph edge |
-| **2. Typed or promoted edge** | `generalizes:: [[Clausius Entropy]]`, or a link under a `promote` heading | A typed `relation_edges` row, a `Tree`/`Graph` view edge, and a domain/range check |
-| **3. Qualified edge** | `- isomorphic_to:: [[info:Shannon Entropy]]` with indented `  - conditions:: ...` and `  - source:: [..](ref:...)` | `assertion_qualifiers`, attached by a stable anchor/content `assertion_key` (never a bare ordinal) and shown inline in `record` and hover cards |
-| **4. Facet-typed note or block** | Frontmatter or block properties matching one or more schemas (`applies_to: "note" \| "block" \| "both"`) | Compatible constraints composed in the `record` inspector; `x-notes.{ontology,storage,ui}` keeps the concerns separate |
-| **5. Cross-discipline algebra and interop** | `sub_property_of`, `property_chain`, `disjoint_with`, `cycle_policy`, `schemes/*.json`, and `vocab/` packs | See below |
+#### REQ-ONT-05: A bad declaration is skipped, not fatal
 
-Tier 5 produces three results:
+An invalid predicate or inference rule declaration MUST be reported and skipped without stopping indexing.
 
-- Implied edges appear in normal views, with hover provenance traces (`derivation_json`).
-- Homonym labels and external terms appear in `[[` completion.
-- The CLI exports lossy `rdf-1.1`/`turtle-1.1`, locally cached `json-ld-1.1`, and `csv-edges`.
+- **Done when:** `invalid_predicate_documents_are_diagnostics_not_load_failures`, `bad_declarations_are_reported_and_never_stop_indexing`, `a_malformed_rule_is_reported_and_the_other_rules_still_apply` pass.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#predicates)
 
-###### Dual-Authority Gate
+#### REQ-ONT-06: Domain and range are checked, not enforced
 
-This gate must pass before Phase O2 introduces catalog qualifiers.
+A predicate's `domain` and `range` list schema IDs, an end MUST match at least one of them, and a miss MUST be a non-blocking diagnostic.
 
-- **Before the gate:** Ship Stages 0–2 with Markdown strictly authoritative for content, properties, and child-bullet qualifiers. Use `catalog` only for minted IDs and opt-in, schema-declared `storage: app` properties.
-- **To pass the gate:** Rekey PR 1's `CHECK` constraints, edge-rebuild survival test, and anchor/content `assertion_key` reorder tests must pass and prove zero drift in live use. Only then widen `catalog`-backed qualifiers on `relation_edges`.
+- **Done when:** `declared_predicates_build_inverse_closure_and_non_blocking_diagnostics`, `property_link_suggestions_use_the_range_and_field_ranking` pass.
+- **Approval:** approved
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#predicates)
 
-###### Integration rules
+#### REQ-ONT-07: Promoted links become typed edges
 
-- **Notes remain first-class.** `entities` is a lightweight index lookup table. It bridges notes, blocks, optional non-file terms, external IRIs, and W8 `ref:` links so `[[` completion and graphs treat them alike. It does not turn every note into an abstract database record.
-- **Metrics never drift.** Each metric has one definition:
+A predicate MAY declare `promote` scope selectors, and matching links MUST then become virtual typed edges without altering Markdown.
 
-  | Metric | Counts |
-  | --- | --- |
-  | `backlink_count` | Distinct other notes that link to or embed the target; no self-edges |
-  | `in_degree_distinct` | Distinct `(predicate, source_file_id)` pairs from other notes on stored `relation_edges` |
-  | `in_edge_count` | Stored non-self incoming edges, including multiplicity |
+- **Done when:** `promoted_links_respect_heading_scopes_and_skip_embeds_and_code` passes.
+- **Approval:** approved
+- **Basis:** INV-PORT-01
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#promoted-links)
 
-  Neither `in_degree_distinct` nor `in_edge_count` counts virtual inverse/symmetric or inferred rows.
-- **Validation is open-world.** Some academic domains contain legitimate cycles, such as dualities and mutual definitions. `cycle_policy` defaults to `warn` and never blocks saves or indexing.
-- **Filter bars are the lenses.** Saved views, fenced `view` blocks, and `context.compile` accept an optional `lens` in the normal view filter bar. Its fields are `schemes`, `qualifier_filter`, `include_inferred`, `max_inference_hops`, and `as_of`.
+#### REQ-ONT-08: A schema declares its children
 
-###### Semantic Web interop boundary
+A schema's `x-notes.children` predicate MUST define its relational children, and an unresolved name MUST be a diagnostic.
 
-| Status | Scope |
-| --- | --- |
-| **Supported** (optional, explicitly lossy adapters) | **RDF 1.1 / Turtle 1.1**, and **JSON-LD 1.1** using **locally cached `@context`s only** |
-| **Export lint only** | **SKOS** integrity rules (`S13`, `S14`, `S27`) and non-transitive `skos:broader`, as optional export diagnostics (`info`/`warning`) |
-| **Deferred** until finalized and supported by mainstream libraries | **RDF 1.2** triple terms (`<<(...)>>` / `rdf:reifies`), **JSON-LD 1.2 / 1.3**, and **SHACL 1.2 Rules** |
+- **Done when:** `relational_collections_and_nearest_use_declared_predicates_and_schema_binding`, `unavailable_formula_names_are_reported_once_and_evaluate_silently` pass.
+- **Approval:** approved
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#predicates)
 
-- **No remote contexts:** Never fetch a JSON-LD `@context` over HTTP at runtime. Doing so can run orders of magnitude slower than plain JSON parsing, pull contexts of `1.5 MB+` such as `schema.org`, and add SSRF exposure.
-- **No SKOS vault constraints:** SKOS rules clash with casual personal tagging, so they never constrain the vault.
+#### REQ-ONT-09: Aliases do not resolve silently
+
+A bare `[[Alias]]` MUST NOT resolve through a frontmatter alias. Completion MUST insert `[[Target|Alias]]`, and colliding aliases MUST be diagnosed.
+
+- **Done when:** `ambiguous_bare_links_and_duplicate_aliases_are_diagnostics` passes, as does "uses a collision label while keeping alias insertion intact" in `completion.test.ts`.
+- **Approval:** approved
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#aliases-and-homonyms)
+
+#### REQ-ONT-10: Disambiguation only ranks
+
+`disambiguate_by`, declared on link-type fields, MUST change only completion ranking, labels, and suggestions, never what a link resolves to.
+
+- **Done when:** `schema_disambiguation_ranks_only_completion_candidates`, `alias_suggestion_labels_use_each_candidates_ordered_link_keys` pass.
+- **Approval:** approved
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#aliases-and-homonyms)
+
+#### REQ-ONT-11: Link metrics have one definition each
+
+`backlink_count`, `in_degree_distinct`, and `in_edge_count` MUST exclude self-edges, and the last two MUST count only stored edges, never virtual or inferred ones.
+
+- **Done when:** `link_metrics_exclude_self_edges_and_inferred_rows`, `in_degree_distinct_and_in_edge_count_exclude_self_edges_and_count_occurrences`, `inferred_edges_never_count_in_link_metrics` pass.
+- **Approval:** approved
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#link-metrics)
+
+#### REQ-ONT-12: Declared inheritance axes are reserved
+
+`inherit_from` MUST be ignored and reported once as information until it is built.
+
+- **Done when:** `effective_properties_report_the_structural_axis_and_defer_declared_axes` passes.
+- **Approval:** approved
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#reserved-keys)
+
+#### REQ-ONT-13: Nearest reads asserted file values
+
+`nearest()` MUST walk a predicate's closure nearest first over asserted file-level values, ignoring block values and seed defaults, and MUST report a conflict when equally near values disagree.
+
+- **Done when:** `relational_collections_and_nearest_use_declared_predicates_and_schema_binding`, `nearest_skips_conflicted_file_roots_and_ignores_block_values` pass.
+- **Approval:** approved
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#nearest)
+
+#### REQ-ONT-14: Nearest never skips silently
+
+When `nearest()` cannot read a note, it MUST report one diagnostic with the count and the first five paths.
+
+- **Done when:** `nearest_reports_the_unreadable_notes_it_skipped` passes.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#nearest)
+
+#### REQ-ONT-15: New notes from typed links fit the range
+
+Opening an unresolved typed link MUST pass the predicate's range schemas to the constructor picker.
+
+- **Done when:** `constructor_hints_use_unresolved_edge_spans_and_join_ranges_in_registry_order` passes.
+- **Approval:** approved
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#predicates)
+
+#### REQ-ONT-16: Links resolve when read
+
+The index MUST store a link as the note wrote it and resolve its target when read.
+
+- **Done when:** A test to write links to a missing note, creates the note, and reads the backlink without re-reading the source.
+- **Approval:** approved
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#differences-from-the-schema-contract)
+
+#### REQ-ONT-17: Concept files load whole or not at all
+
+Concept schemes MUST be declared in `.notes-app/schemes/` and `.notes-app/concepts/`, and a file that is invalid or over its limits MUST be skipped whole with a diagnostic.
+
+- **Done when:** `declared_schemes_and_concepts_become_entities_labels_and_redirects`, `an_invalid_concepts_file_is_reported_and_leaves_no_rows`, `limits_skip_the_file_with_a_diagnostic` pass.
+- **Approval:** provisional
+- **Basis:** INV-SAFE-01
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#concept-schemes)
+
+#### REQ-ONT-18: Vocabulary packs are read-only and yield to the vault
+
+A vocabulary pack MUST be read-only, and the vault's own scheme MUST win a clash, with a diagnostic.
+
+- **Done when:** `a_vocabulary_pack_fills_the_same_tables_with_origin_pack_and_follows_its_files`, `the_vaults_own_scheme_wins_over_a_pack_and_the_clash_is_reported` pass.
+- **Approval:** provisional
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#concept-schemes)
+
+#### REQ-ONT-19: Redirects cannot loop
+
+A concept redirect that would close a cycle MUST be refused.
+
+- **Done when:** `redirect_updates_are_cycle_guarded_and_kind_is_checked`, `redirects_to_unknown_concepts_or_that_close_a_cycle_are_dropped_with_a_diagnostic` pass.
+- **Approval:** approved
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#concept-schemes)
+
+#### REQ-ONT-20: Concepts complete by any label
+
+`[[` completion MUST offer active concepts by any label with their scheme, and a field with a declared range MUST offer notes only.
+
+- **Done when:** `homonym_concepts_from_two_schemes_are_both_offered_with_their_own_scheme_and_scope`, `an_alt_label_matches_and_shows_as_the_alias_of_the_preferred_label`, `deprecated_concepts_are_not_offered_and_a_concept_appears_once`, `a_link_field_with_a_declared_range_offers_notes_only` pass.
+- **Approval:** provisional
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#concept-schemes)
+
+#### REQ-ONT-21: Lines under a relation qualify it
+
+A child bullet or inline span under a relation MUST become a qualifier of that relation, with its exact byte span.
+
+- **Done when:** `child_bullets_under_a_relation_become_qualifiers_with_byte_spans`, `an_inline_span_in_the_relations_block_qualifies_it` pass.
+- **Approval:** provisional
+- **Basis:** INV-PORT-01
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#qualifiers)
+
+#### REQ-ONT-22: Qualifiers never hang on a position
+
+A qualifier MUST attach through an `assertion_key` built from an anchor or from content, never from an ordinal.
+
+- **Done when:** `the_assertion_key_survives_text_inserted_above_and_a_reorder`, `duplicate_relations_get_distinct_keys_that_do_not_depend_on_position` pass.
+- **Approval:** approved
+- **Basis:** INV-ANCHOR-01
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#qualifiers)
+
+#### REQ-ONT-23: Ambiguous relations suggest an anchor
+
+Duplicate relations without an anchor SHOULD raise an informational suggestion to make the block portable.
+
+- **Done when:** `duplicate_relations_without_an_anchor_suggest_make_portable_and_anchored_or_unique_ones_do_not` passes.
+- **Approval:** provisional
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#qualifiers)
+
+#### REQ-ONT-24: Link qualifiers name their entity
+
+A link-valued qualifier MUST record the entity it names, or nothing when it names none.
+
+- **Done when:** `a_link_valued_qualifier_resolves_to_the_note_it_names_and_is_null_when_it_does_not` passes.
+- **Approval:** provisional
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#qualifiers)
+
+#### REQ-ONT-25: Catalog qualifiers wait for the gate
+
+Qualifiers stored in the catalog MUST NOT be offered until the [Dual-Authority Gate](#dual-authority-gate) passes, and the indexer MUST NOT write or remove them.
+
+- **Done when:** The Dual-Authority Gate passes, and `catalog_qualifiers_are_never_written_or_removed_by_the_indexer` passes.
+- **Approval:** gated by Dual-Authority Gate
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#qualifiers)
+
+#### REQ-ONT-26: Inferred edges are derived and traceable
+
+Inferred edges MUST come from stored edges only, carry a trace, never repeat a stored edge or point at their own source, and never be saved as authored.
+
+- **Done when:** `inferred_rows_carry_a_trace_and_are_not_stored_edges`, `the_oracle_derives_symmetric_inverse_and_transitive_edges_without_duplicating_stored_ones` pass.
+- **Approval:** provisional
+- **Basis:** INV-CORE-01
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#inferred-edges)
+
+#### REQ-ONT-27: Chains and sub-properties infer edges
+
+`sub_property_of` and `property_chain` MUST add inferred edges within their declared limits, and a cycle among them MUST terminate.
+
+- **Done when:** `a_sub_property_hierarchy_cycle_terminates_and_never_infers_the_predicate_itself`, `chain_steps_read_a_caret_as_backward` pass.
+- **Approval:** provisional
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#inferred-edges)
+
+#### REQ-ONT-28: Derive-edge rules follow their chain
+
+A `[[derive_edge]]` rule MUST add inferred edges along its chain, only for sources that pass its `when` guard.
+
+- **Done when:** `derive_edge_rules_load_in_file_order_and_a_bad_rule_skips_only_itself`, `a_when_guard_lets_a_derive_edge_fire_only_for_sources_it_accepts`, `a_when_guard_must_compile_and_read_only_the_source_notes_properties` pass.
+- **Approval:** provisional
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#inferred-edges)
+
+#### REQ-ONT-29: An oversized inference yields nothing
+
+An inference pass over 500,000 rows MUST produce no inferred edges and one diagnostic.
+
+- **Done when:** `a_breach_of_the_row_limit_yields_nothing_not_a_partial_result` passes.
+- **Approval:** provisional
+- **Basis:** INV-SAFE-01
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#inferred-edges)
+
+#### REQ-ONT-30: Relation shape violations only warn
+
+`asymmetric`, `irreflexive`, `disjoint_with`, and `cycle_policy` violations MUST be non-blocking diagnostics, and `cycle_policy` MUST default to `warn`.
+
+- **Done when:** `an_irreflexive_predicate_flags_a_note_that_relates_to_itself`, `an_asymmetric_predicate_flags_both_directions_of_a_pair`, `a_cycle_warns_by_default_errors_on_request_and_is_silent_when_ignored`, `disjoint_predicates_flag_the_same_pair_in_the_same_direction_once_per_edge` pass.
+- **Approval:** provisional
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#relation-shapes)
+
+#### REQ-ONT-31: Catalog qualifiers stand apart from edges
+
+A `catalog` or `pack` qualifier MUST NOT point at an edge row, so that it survives when edges are rebuilt.
+
+- **Done when:** `qualifier_origin_decides_whether_an_edge_id_is_allowed`, `catalog_qualifiers_survive_an_edge_rebuild_and_markdown_ones_do_not` pass.
+- **Approval:** approved
+- **Basis:** INV-ANCHOR-01
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#qualifiers)
 
 ### VUE: Queries and views
 
-**Text still to move**
+#### REQ-VUE-01: Expressions are bounded
 
-##### Stage 3: Queries, qualifiers, inference (O2), and views
+Formulas and filters MUST stay within 4,096 bytes, 128 syntax nodes, depth 16, 4 nested filters, and 10,000 scan rows per cell, and a breach MUST give a diagnostic, never a partial result.
 
-**Expression evaluator.** Build a bounded Rust evaluator, with optional identical SQL pushdown. Limits are `4,096 B`, `128` AST nodes, depth `16`, `4` nested filters, and `10,000` scan rows per cell.
+- **Done when:** `the_expression_limits_match_the_contract`, `a_row_over_the_scan_limit_names_the_row_and_formula`, `reports_cycles_null_errors_and_collection_limits_without_partial_counts` pass.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Queries and views](spec/queries-and-views.md#expressions)
 
-**Functions and derivation.**
+#### REQ-VUE-02: Queries are typed, never SQL
 
-- Provide `nearest()`, `diagnostic_count`, `task_progress`, `backlink_count`, and `in_degree_distinct` / `in_edge_count`.
-- Support derivation rules (`[[derive]]`) and **derived edges (`[[derive_edge]]`)**.
-- Apply schema `formula` precedence: `authored/app` > `derived` > `seed default`.
+The UI and CLI MUST send typed specs and IDs, never SQL or formula text to execute.
 
-**Hardened Ontology O2** (after the [Dual-Authority Gate](#dual-authority-gate)).
+- **Done when:** `query_run_rejects_sql_and_runs_a_typed_view_spec`, `saved_views_filter_sort_group_and_page_without_sending_query_text_from_host`, `expressions_compile_with_stage_3_grammar_and_never_sql` pass.
+- **Approval:** approved
+- **Basis:** INV-CORE-01
+- **Detail:** [Queries and views](spec/queries-and-views.md#expressions)
 
-- Attach `assertion_qualifiers` by an **anchor- or content-stable `assertion_key`**, never a bare sibling ordinal.
-- Add predicate algebra: `sub_property_of`, `property_chain`, `asymmetric`, `irreflexive`, `disjoint_with`, and `cycle_policy`.
-- Add deduplicated `cache_inferred_edges` with `derivation_json` traces, and `oracle_inferred_edges`.
+#### REQ-VUE-03: The expression language has built-ins
 
-**Strict oracle semantics.** Combining views must:
+Expressions MUST provide `today()`, `days_between()`, `nearest()`, `diagnostic_count`, `task_progress`, `backlink_count`, `in_degree_distinct`, and `in_edge_count`.
 
-- Validate `json_valid()`/`json_type()='array'`.
-- Distinguish values by `(jtype, canonical_json)`: `1`, `1.0`, `true`, `"1"`, `null`, and objects are all different.
-- Rely on object key order canonicalized in Rust before indexing.
-- Emit explicit conflict, malformed, and type statuses instead of hiding them behind `'valid'`.
-- Reject mixed `number` and `date`/`datetime` values in `min`/`max` (`type_conflict`).
-- Store exact integers above `2^53` in `value_int`, mutually exclusive with `value_num` on numbers and serialized safely across JS IPC.
-- Normalize calendar dates in UTC.
-- Break ties deterministically without `prop_id`.
-- Preserve single-scope `origin`/`source_scope_id`.
+- **Done when:** `date_functions_use_iso_dates`, `today_rules_change_with_the_date_and_report_their_use`, `declared_task_statuses_drive_rollups_diagnostics_and_reload`, `typed_queries_filter_pages_and_evaluate_schema_formulas_and_relations`, `in_degree_distinct_and_in_edge_count_exclude_self_edges_and_count_occurrences` pass.
+- **Approval:** approved
+- **Detail:** [Queries and views](spec/queries-and-views.md#expressions)
 
-**Materialized caches.** Verify `cache_block_ancestry`, `cache_effective_properties`, `cache_relation_closure`, `cache_promoted_edges`, and `note_fts` against the hardened Section 9 views or Rust oracles.
+#### REQ-VUE-04: Diagnostic counts cannot feed themselves
 
-**Views.**
+`diagnostic_count` MUST leave out formula and guard diagnostics, and MUST leave out shape diagnostics inside a `requires_if` condition.
 
-- Saved views: `table`, `list`, `board`, `tree`, and `graph`.
-- In-memory views with intrinsic file fields (`name`, `path`, `modified`).
-- Fenced `view` blocks, limited to 20 static rows in hover preview.
-- Integrated `lens` filter options.
-- `on_drop`/`on_connect` write-backs, with stateless `replace_of` for `cardinality: one`.
-- Field-scoped `disambiguate_by` alias handling.
+- **Done when:** `diagnostic_count_excludes_formula_diagnostics`, `shape_conditions_exclude_shape_diagnostics_but_formula_counts_include_them` pass.
+- **Approval:** approved
+- **Detail:** [Queries and views](spec/queries-and-views.md#expressions)
+
+#### REQ-VUE-05: Five saved view kinds
+
+Saved views MUST support `table`, `list`, `board`, `tree`, and `graph`, and a malformed view file MUST be a diagnostic that leaves the others working.
+
+- **Done when:** `loads_valid_views_and_keeps_malformed_specs_as_diagnostics` passes.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01
+- **Detail:** [Queries and views](spec/queries-and-views.md#saved-views)
+
+#### REQ-VUE-06: Lists and tables work without a file
+
+List and table views MUST work in memory over a folder, tag, schema, expression, or focus, without saving a view.
+
+- **Done when:** `an_inline_spec_needs_only_kind_and_source_and_takes_in_memory_defaults`, `in_memory_panel_defaults_keep_intrinsic_fields_typed_and_refresh_modified_stat` pass.
+- **Approval:** approved
+- **Detail:** [Queries and views](spec/queries-and-views.md#views-without-a-file)
+
+#### REQ-VUE-07: File fields are intrinsic
+
+`name`, `path`, and `modified` MUST be read-only file fields that cannot collide with properties, with `modified` in UTC milliseconds.
+
+- **Done when:** `in_memory_panel_defaults_keep_intrinsic_fields_typed_and_refresh_modified_stat` passes.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01
+- **Detail:** [Queries and views](spec/queries-and-views.md#views-without-a-file)
+
+#### REQ-VUE-08: Trees have stated defaults
+
+A tree view MUST take its predicate from the view or its source, follow incoming edges by default, and stop at the predicate's `max_depth`, or 12.
+
+- **Done when:** `saved_tree_defaults_use_predicate_depth_and_fall_back_to_twelve`, `tree_panel_depth_defaults_to_the_predicate_limit` pass.
+- **Approval:** approved
+- **Detail:** [Queries and views](spec/queries-and-views.md#trees)
+
+#### REQ-VUE-09: A tree shows each note once
+
+A tree panel MUST root at its reference note, and a note with several parents MUST appear once, at its shallowest depth, noting the others.
+
+- **Done when:** `saved_tree_view_expands_a_focused_note_through_declared_inverse_edges` passes, as do the multiple-parent cases in `QueryTree.test.tsx`.
+- **Approval:** approved
+- **Detail:** [Queries and views](spec/queries-and-views.md#trees)
+
+#### REQ-VUE-10: Panel adjustments stay local until saved
+
+Column and sort changes MUST persist per panel in `workspace-state.json` and change the view only through "Save as view".
+
+- **Done when:** `column_overrides_apply_to_a_saved_view_and_keep_its_own_fields_as_defaults` passes, as do the column and sort cases in `app/src/features/views`.
+- **Approval:** approved
+- **Detail:** [Queries and views](spec/queries-and-views.md#saved-views)
+
+#### REQ-VUE-11: View blocks run without editing the note
+
+A fenced `view` block MUST hold a saved view ID or inline JSON, treat the containing note as its focus, and never change the Markdown to run.
+
+- **Done when:** `fenced_view_blocks_run_from_live_and_static_editor_sessions`, `a_saved_view_id_stands_alone_on_one_line`, `live_view_block_requests_carry_the_core_note_revision_and_ordinal` pass.
+- **Approval:** approved
+- **Detail:** [Queries and views](spec/queries-and-views.md#view-blocks)
+
+#### REQ-VUE-12: Static view blocks are capped
+
+A static or hover rendering of a view block MUST be read-only and show at most 20 rows.
+
+- **Done when:** The test "draws a static block read-only, capped at its row limit, and counts the rest" passes.
+- **Approval:** approved
+- **Detail:** [Queries and views](spec/queries-and-views.md#view-blocks)
+
+#### REQ-VUE-13: View writes use the patch path
+
+A board drop or graph connection MUST write through the same revision-checked patch path as the inspector.
+
+- **Done when:** `saved_view_drop_and_connect_use_revision_checked_property_patches`, `racing_saved_view_connections_do_not_overwrite_each_other` pass.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Queries and views](spec/queries-and-views.md#write-backs)
+
+#### REQ-VUE-14: Connecting outside domain or range asks first
+
+When a connection fails a declared domain or range, the app MUST name the failing side and write only after a yes.
+
+- **Done when:** `saved_view_connect_writes_only_after_confirming_failed_domain_and_range`, `saved_view_connect_does_not_check_undeclared_domain_or_range` pass.
+- **Approval:** approved
+- **Detail:** [Queries and views](spec/queries-and-views.md#write-backs)
+
+#### REQ-VUE-15: Replacing a single value asks first
+
+Overwriting a `cardinality: one` value by connect or CLI MUST take a second confirmation that names the value expected there.
+
+- **Done when:** `cardinality_one_connect_requires_confirmation_and_rechecks_the_seen_value`, `patch_requires_replace_confirmation_and_stale_revisions_exit_two` pass.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Queries and views](spec/queries-and-views.md#write-backs)
+
+#### REQ-VUE-16: App writes refresh views at once
+
+An app-value write MUST emit the query update for open views without waiting for a file change.
+
+- **Done when:** `app_property_write_emits_index_update_for_saved_view_refresh` passes.
+- **Approval:** approved
+- **Detail:** [Queries and views](spec/queries-and-views.md#saved-views)
+
+#### REQ-VUE-17: A lens narrows any view
+
+Views, view blocks, and `context.compile` MAY take a `lens` with `include_inferred`, `max_inference_hops`, and `qualifier_filter`, and an unbuilt key MUST be rejected.
+
+- **Done when:** `a_lens_can_turn_inferred_edges_off`, `max_inference_hops_cuts_inferred_edges_deeper_than_it_but_not_stored_ones`, `a_qualifier_filter_keeps_stored_and_inferred_edges_that_carry_the_qualifier`, `a_lens_key_that_is_not_built_is_rejected_instead_of_ignored` pass.
+- **Approval:** provisional
+- **Detail:** [Queries and views](spec/queries-and-views.md#lenses)
+
+#### REQ-VUE-18: Lenses may filter by scheme and date
+
+A `lens` MAY later filter by `schemes` and `as_of`.
+
+- **Done when:** Not defined yet.
+- **Approval:** deferred
+- **Detail:** [Queries and views](spec/queries-and-views.md#lenses)
+
+#### REQ-VUE-19: Graphs mark inferred edges
+
+Graph views MUST show inferred edges marked as such, without repeating a stored edge.
+
+- **Done when:** `a_graph_view_adds_inferred_edges_and_never_repeats_a_stored_one`, `only_a_graph_view_gets_inferred_edges` pass.
+- **Approval:** provisional
+- **Detail:** [Queries and views](spec/queries-and-views.md#saved-views)
+
+#### REQ-VUE-20: Query caches match their oracles
+
+After any edit, the query caches and search index MUST match what their reference views or Rust oracles compute.
+
+- **Done when:** `ancestry_and_effective_property_caches_match_views_after_full_and_incremental_sync`, `randomized_edits_match_full_reparse_for_index_caches`, `the_cache_matches_the_oracle_across_random_edits_deletes_and_dangling_links` pass.
+- **Approval:** approved
+- **Basis:** INV-IDX-01
+- **Detail:** [Queries and views](spec/queries-and-views.md#caches)
+
+#### REQ-VUE-21: A connection is written where the drag began
+
+`on_connect` MUST write the link property at the scope the drag started from.
+
+- **Done when:** A test to write drags from a heading block and reads the property under that heading.
+- **Approval:** approved
+- **Detail:** [Queries and views](spec/queries-and-views.md#write-backs)
+
+#### REQ-VUE-22: Missing file times sort last
+
+A row without a `modified` value MUST sort last, without a diagnostic.
+
+- **Done when:** A test to write sorts a view holding a note with no modification time.
+- **Approval:** approved
+- **Detail:** [Queries and views](spec/queries-and-views.md#views-without-a-file)
 
 ### EDT: Editor and inspector
 
+#### REQ-EDT-03: Raw HTML is sanitized
+
+Raw HTML shown in the app MUST pass the sanitizer, which removes active content.
+
+- **Done when:** `sanitizer_removes_active_content`, `sanitizer_drops_only_the_classes_that_cover_the_window` pass.
+- **Approval:** approved
+
 **Text still to move**
+
+**Inspector.** Ship the `record` panel in Stage 2's minimal, fixed 3-panel host. It supports direct and collapsed tiers, empty `required`/`prompt` slots, and array item controls.
 
 ##### Stage 4: CodeMirror sessions, live mirrors, Live Preview, and undo
 
@@ -1030,6 +1486,17 @@ The file tree MUST render only the rows near the viewport.
 ### EXT: Extensions and CLI
 
 **Text still to move**
+
+##### Semantic Web interop boundary
+
+| Status | Scope |
+| --- | --- |
+| **Supported** (optional, explicitly lossy adapters) | **RDF 1.1 / Turtle 1.1**, and **JSON-LD 1.1** using **locally cached `@context`s only** |
+| **Export lint only** | **SKOS** integrity rules (`S13`, `S14`, `S27`) and non-transitive `skos:broader`, as optional export diagnostics (`info`/`warning`) |
+| **Deferred** until finalized and supported by mainstream libraries | **RDF 1.2** triple terms (`<<(...)>>` / `rdf:reifies`), **JSON-LD 1.2 / 1.3**, and **SHACL 1.2 Rules** |
+
+- **No remote contexts:** Never fetch a JSON-LD `@context` over HTTP at runtime. Doing so can run orders of magnitude slower than plain JSON parsing, pull contexts of `1.5 MB+` such as `schema.org`, and add SSRF exposure.
+- **No SKOS vault constraints:** SKOS rules clash with casual personal tagging, so they never constrain the vault.
 
 ##### W4: Extension sandbox
 
