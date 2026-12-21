@@ -55,9 +55,8 @@ Architecture decision records. Each file preserves one frozen legacy decision (`
 - [D156](D156.md): docs/free-form-css.md is a binding companion specification
 - [D157](D157.md): docs/encyclopedia-library.md is a binding companion specification for workstream W8, the E…
 
-## New decisions
+New decisions (not frozen legacy `D#`):
 
-New decisions use `A###` ids.
-
-- [A001](A001-links-resolve-at-read-time.md): Link targets resolve at read time; the contract's stored `target_file_id` is not built
-- [A002](A002-in-degree-is-a-deprecated-alias.md): `in_degree` stays as a deprecated alias of the split metrics
+- [A001](A001-ontology-sources.md): Scheme and concept declaration formats
+- [A002](A002-links-resolve-at-read-time.md): Link targets resolve at read time; the contract's stored `target_file_id` is not built
+- [A003](A003-in-degree-is-a-deprecated-alias.md): `in_degree` stays as a deprecated alias of the split metrics

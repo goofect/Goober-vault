@@ -1,4 +1,4 @@
-# A002: `in_degree` is a deprecated alias
+# A003: `in_degree` is a deprecated alias
 
 Status: accepted (2026-12-21, Aidan).
 
