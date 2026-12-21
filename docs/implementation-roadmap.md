@@ -543,6 +543,14 @@ The test corpus covers:
 
 ### ONT: Ontology and relations
 
+#### REQ-ONT-02: Saving a relation definition loses nothing
+
+Saving a relation definition MUST change only that relation's answers in `.notes-app/predicates.json`, keeping other entries and unknown keys. A file that changed since it was read, or cannot be read, MUST be left as it is.
+
+- **Done when:** `defining_a_relation_keeps_other_entries_and_unknown_keys`, `a_hand_edit_made_meanwhile_is_kept` and `an_unreadable_definition_file_is_left_alone` pass.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01
+
 **Text still to move**
 
 ##### Ontological capabilities
