@@ -660,9 +660,11 @@ pub(super) fn write_note(
     }
     let mut stmt =
         tx.prepare_cached("INSERT INTO aliases(file_id, alias, key) VALUES(?1, ?2, ?3)")?;
-    for a in frontmatter_aliases(fm_value) {
+    let aliases = frontmatter_aliases(fm_value);
+    for a in &aliases {
         stmt.execute(params![id, a, a.to_lowercase()])?;
     }
+    super::overlay::write_note_overlay(tx, &id, &title, &aliases)?;
     let mut stmt = tx.prepare_cached(
         "INSERT INTO diagnostics(file_id, code, severity, message, source_tag) VALUES(?1, ?2, 'warning', ?3, 'file')",
     )?;
