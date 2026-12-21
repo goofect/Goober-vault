@@ -937,57 +937,28 @@ struct PendingEdge {
     byte_end: Option<u32>,
 }
 
-/// Inserts edges with their ordinal-free `assertion_key`. Keys are assigned per source note,
-/// in the order the edges were read, so a key never depends on a sibling ordinal.
+/// Inserts edges. Their `assertion_key` is filled in by `qualifiers::refresh_qualifiers`, which
+/// owns the key conventions so edges and qualifiers always agree.
 fn insert_edges(tx: &Transaction<'_>, pending: Vec<PendingEdge>) -> Result<()> {
-    use crate::index_keys::{AssertedRelation, assign_keys};
     let mut insert = tx.prepare_cached(
         "INSERT INTO relation_edge_sources(
            predicate,origin_key,source_path,target_path,target_text,origin,block_id,
            source_file_id,source_scope_id,assertion_key,byte_start,byte_end)
-         VALUES(?1,?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+         VALUES(?1,?1,?2,?3,?4,?5,?6,?7,?8,'',?9,?10)",
     )?;
-    let mut start = 0;
-    while start < pending.len() {
-        let end = start
-            + pending[start..]
-                .iter()
-                .take_while(|edge| edge.source_file_id == pending[start].source_file_id)
-                .count();
-        let group = &pending[start..end];
-        let relations = group
-            .iter()
-            .map(|edge| AssertedRelation {
-                source_scope_id: edge
-                    .block_id
-                    .clone()
-                    .unwrap_or_else(|| edge.source_file_id.clone()),
-                source_entity_id: edge.source_file_id.clone(),
-                predicate: edge.predicate.clone(),
-                target_canonical_id: edge
-                    .target_path
-                    .clone()
-                    .unwrap_or_else(|| edge.target_text.clone()),
-                anchor: edge.block_id.clone(),
-                content: format!("{} {}", edge.predicate, edge.target_text),
-            })
-            .collect::<Vec<_>>();
-        for (edge, key) in group.iter().zip(assign_keys(&relations)) {
-            insert.execute(params![
-                edge.predicate,
-                edge.source_path,
-                edge.target_path,
-                edge.target_text,
-                edge.origin,
-                edge.block_id,
-                edge.source_file_id,
-                edge.block_id.as_deref().unwrap_or(&edge.source_file_id),
-                key.key,
-                edge.byte_start,
-                edge.byte_end,
-            ])?;
-        }
-        start = end;
+    for edge in pending {
+        insert.execute(params![
+            edge.predicate,
+            edge.source_path,
+            edge.target_path,
+            edge.target_text,
+            edge.origin,
+            edge.block_id,
+            edge.source_file_id,
+            edge.block_id.as_deref().unwrap_or(&edge.source_file_id),
+            edge.byte_start,
+            edge.byte_end,
+        ])?;
     }
     Ok(())
 }

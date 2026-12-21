@@ -3830,6 +3830,15 @@ fn relation_assertion_keys_survive_text_inserted_above_the_relation() {
     fs::write(dir.path().join("A.md"), after).unwrap();
     index.sync(&Vault::open(dir.path()).unwrap()).unwrap();
     assert_eq!(keys(&index), first);
+    let unkeyed: i64 = index
+        .conn
+        .query_row(
+            "SELECT COUNT(*) FROM relation_edge_sources WHERE assertion_key=''",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(unkeyed, 0);
 }
 
 #[test]
