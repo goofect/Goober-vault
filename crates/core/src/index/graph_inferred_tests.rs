@@ -12,13 +12,23 @@ fn edges_focused(
     notes: &[(&str, &str)],
     focused_note: Option<&str>,
 ) -> Vec<(String, String, String, Vec<String>)> {
-    let dir = tempfile::tempdir().unwrap();
-    fs::create_dir_all(dir.path().join(".notes-app/views")).unwrap();
-    fs::write(
-        dir.path().join(".notes-app/predicates.json"),
+    edges_declared(
+        view,
+        notes,
+        focused_note,
         r#"{"part":{"transitive":true,"max_depth":3},"peer":{"symmetric":true}}"#,
     )
-    .unwrap();
+}
+
+fn edges_declared(
+    view: &str,
+    notes: &[(&str, &str)],
+    focused_note: Option<&str>,
+    predicates: &str,
+) -> Vec<(String, String, String, Vec<String>)> {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join(".notes-app/views")).unwrap();
+    fs::write(dir.path().join(".notes-app/predicates.json"), predicates).unwrap();
     fs::write(dir.path().join(".notes-app/views/v.json"), view).unwrap();
     for (path, text) in notes {
         let full = dir.path().join(path);
@@ -139,4 +149,80 @@ fn a_lens_key_that_is_not_built_is_rejected_instead_of_ignored() {
         r#"{"id":"v","name":"V","kind":"graph","source":"notes","lens":{"as_of":"2026-01-01"}}"#,
     );
     assert!(parsed.is_err());
+}
+
+const QUALIFIED: [(&str, &str); 3] = [
+    ("A.md", "- part:: [[B]]\n  - conditions:: wet\n"),
+    ("B.md", "- part:: [[C]]\n  - conditions:: dry\n"),
+    ("C.md", "C\n"),
+];
+const QUALIFIED_PREDICATES: &str =
+    r#"{"part":{"transitive":true,"max_depth":3,"propagate_qualifiers":["conditions"]}}"#;
+
+fn lensed(lens: &str) -> Vec<(String, String, String, Vec<String>)> {
+    edges_declared(
+        &format!(
+            r#"{{"id":"v","name":"V","kind":"graph","source":"notes","edge_predicates":["part"],"lens":{lens}}}"#
+        ),
+        &QUALIFIED,
+        None,
+        QUALIFIED_PREDICATES,
+    )
+}
+
+#[test]
+fn max_inference_hops_cuts_inferred_edges_deeper_than_it_but_not_stored_ones() {
+    let one = lensed(r#"{"max_inference_hops":1}"#);
+    assert_eq!(
+        one,
+        [
+            edge("part", "A.md", "B.md", "authored"),
+            edge("part", "B.md", "C.md", "authored"),
+        ]
+    );
+    let two = lensed(r#"{"max_inference_hops":2}"#);
+    assert_eq!(two.len(), 3);
+}
+
+#[test]
+fn a_qualifier_filter_keeps_stored_and_inferred_edges_that_carry_the_qualifier() {
+    let wet = lensed(r#"{"qualifier_filter":[{"key":"conditions","equals":"wet"}]}"#);
+    assert_eq!(
+        wet,
+        [
+            edge("part", "A.md", "B.md", "authored"),
+            edge("part", "A.md", "C.md", "inferred"),
+        ]
+    );
+    let dry = lensed(r#"{"qualifier_filter":[{"key":"conditions","equals":"dry"}]}"#);
+    assert_eq!(
+        dry,
+        [
+            edge("part", "A.md", "C.md", "inferred"),
+            edge("part", "B.md", "C.md", "authored"),
+        ]
+    );
+    let present = lensed(r#"{"qualifier_filter":[{"key":"conditions"}]}"#);
+    assert_eq!(present.len(), 3);
+    let none = lensed(r#"{"qualifier_filter":[{"key":"conditions","equals":"damp"}]}"#);
+    assert!(none.is_empty(), "{none:?}");
+    let both = lensed(
+        r#"{"qualifier_filter":[{"key":"conditions","equals":"wet"},{"key":"conditions","equals":"dry"}]}"#,
+    );
+    assert_eq!(both, [edge("part", "A.md", "C.md", "inferred")]);
+}
+
+#[test]
+fn a_lens_with_out_of_range_values_is_invalid() {
+    for lens in [
+        r#"{"max_inference_hops":0}"#,
+        r#"{"max_inference_hops":33}"#,
+        r#"{"qualifier_filter":[{"key":" "}]}"#,
+    ] {
+        let spec: crate::views::SavedViewSpec = serde_json::from_str(&format!(
+            r#"{{"id":"v","name":"V","kind":"graph","source":"notes","lens":{lens}}}"#
+        ))
+        .unwrap();
+        assert!(spec.validate().is_err(), "{lens}");
+    }
 }

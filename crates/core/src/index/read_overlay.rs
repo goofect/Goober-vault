@@ -206,23 +206,81 @@ where
     /// as saved-view edges with the single origin `inferred` (roadmap section 6, tier 5). A
     /// graph view draws them beside the stored edges; a stored edge is never repeated here.
     /// Rows whose ends are blocks or concepts are not note edges and are left out.
-    pub(super) fn inferred_view_edges(&self) -> Result<Vec<crate::views::SavedViewEdge>> {
+    pub(super) fn inferred_view_edges(
+        &self,
+        lens: Option<&crate::views::ViewLens>,
+    ) -> Result<Vec<crate::views::SavedViewEdge>> {
+        let max_hops = lens.and_then(|lens| lens.max_inference_hops);
+        let filters = lens
+            .and_then(|lens| lens.qualifier_filter.as_deref())
+            .unwrap_or_default();
         let mut stmt = self.conn.prepare_cached(
-            "SELECT DISTINCT i.predicate, s.path, t.path
+            "SELECT i.predicate, s.path, t.path, i.depth, i.propagated_qual_json
                FROM cache_inferred_edges i
                JOIN files s ON s.file_id = i.source_entity_id
                JOIN files t ON t.file_id = i.target_entity_id
               ORDER BY i.predicate, s.path, t.path",
         )?;
         let rows = stmt.query_map([], |row| {
-            Ok(crate::views::SavedViewEdge {
-                predicate: row.get(0)?,
-                source: row.get(1)?,
-                target: row.get(2)?,
-                origins: vec!["inferred".to_string()],
-            })
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, i64>(3)?,
+                row.get::<_, Option<String>>(4)?,
+            ))
         })?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        let mut seen = std::collections::BTreeSet::new();
+        let mut edges = Vec::new();
+        for row in rows {
+            let (predicate, source, target, depth, propagated) = row?;
+            if max_hops.is_some_and(|max| depth > i64::from(max)) {
+                continue;
+            }
+            if !filters.is_empty() && !propagated_qualifiers_match(propagated.as_deref(), filters) {
+                continue;
+            }
+            if seen.insert((predicate.clone(), source.clone(), target.clone())) {
+                edges.push(crate::views::SavedViewEdge {
+                    predicate,
+                    source,
+                    target,
+                    origins: vec!["inferred".to_string()],
+                });
+            }
+        }
+        Ok(edges)
+    }
+
+    /// The stored note-to-note edges, as (predicate, source path, target path), whose
+    /// qualifiers satisfy every filter in `filters`.
+    pub(super) fn stored_edges_with_qualifiers(
+        &self,
+        filters: &[crate::views::ViewQualifierFilter],
+    ) -> Result<std::collections::BTreeSet<(String, String, String)>> {
+        let mut allowed: Option<std::collections::BTreeSet<(String, String, String)>> = None;
+        for filter in filters {
+            let mut stmt = self.conn.prepare_cached(
+                "SELECT DISTINCT e.predicate, s.path, t.path
+                   FROM relation_edges e
+                   JOIN files s ON s.file_id = e.source_file_id
+                   JOIN files t ON t.file_id = e.target_file_id
+                   JOIN assertion_qualifiers q ON q.assertion_key = e.assertion_key
+                  WHERE q.key = ?1
+                    AND (?2 IS NULL
+                         OR COALESCE(q.value_text, CAST(q.value_int AS TEXT), CAST(q.value_num AS TEXT)) = ?2)",
+            )?;
+            let found = stmt
+                .query_map(params![filter.key, filter.equals], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                })?
+                .collect::<rusqlite::Result<std::collections::BTreeSet<_>>>()?;
+            allowed = Some(match allowed {
+                None => found,
+                Some(previous) => previous.intersection(&found).cloned().collect(),
+            });
+        }
+        Ok(allowed.unwrap_or_default())
     }
 
     /// Concepts whose label contains `query`, preferred matches first. An empty query lists
@@ -1034,4 +1092,28 @@ mod tests {
         assert_eq!(rows.len(), 1, "{rows:?}");
         assert_eq!(rows[0].via, ["A.md", "B.md", "C.md"]);
     }
+}
+
+/// Whether the qualifiers a rule propagated (`{key: [{"type","value"}]}`, docs/adr/A003)
+/// satisfy every filter.
+fn propagated_qualifiers_match(
+    propagated: Option<&str>,
+    filters: &[crate::views::ViewQualifierFilter],
+) -> bool {
+    let Some(Ok(Value::Object(map))) = propagated.map(serde_json::from_str::<Value>) else {
+        return false;
+    };
+    filters.iter().all(|filter| {
+        let Some(Value::Array(values)) = map.get(&filter.key) else {
+            return false;
+        };
+        match &filter.equals {
+            None => !values.is_empty(),
+            Some(wanted) => values.iter().any(|entry| match entry.get("value") {
+                Some(Value::String(text)) => text == wanted,
+                Some(other) => other.to_string() == *wanted,
+                None => false,
+            }),
+        }
+    })
 }
