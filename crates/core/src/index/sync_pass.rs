@@ -40,6 +40,7 @@ impl Index {
                     conn,
                     path: path.to_path_buf(),
                     memory: false,
+                    vocab_dir: None,
                 },
                 None,
             )),
@@ -53,6 +54,7 @@ impl Index {
                         conn,
                         path: path.to_path_buf(),
                         memory: false,
+                        vocab_dir: None,
                     },
                     why,
                 ))
@@ -62,6 +64,11 @@ impl Index {
 
     /// An index held only in memory, for a vault opened read-only because no local folder
     /// can hold one (D66). It is built on each open and never touches the disk.
+    /// Names the folder of device-local vocabulary packs. A missing folder is no packs.
+    pub fn set_vocab_dir(&mut self, dir: Option<PathBuf>) {
+        self.vocab_dir = dir;
+    }
+
     pub fn open_in_memory() -> Result<Index> {
         ensure_supported_sqlite_version()?;
         let uri = format!(
@@ -78,6 +85,7 @@ impl Index {
             conn,
             path: PathBuf::from(uri),
             memory: true,
+            vocab_dir: None,
         })
     }
 
@@ -230,7 +238,26 @@ impl Index {
                 diagnostic.message.clone(),
             );
         }
-        let concepts = crate::concepts::ConceptRegistry::load(vault.root());
+        let inference = crate::inference_rules::InferenceRules::load(vault.root());
+        for message in predicates
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.code == "predicate_invalid_inference_rule")
+            .map(|diagnostic| diagnostic.message.clone())
+            .map(|message| (".notes-app/predicates.json", message))
+            .chain(
+                inference
+                    .diagnostics
+                    .iter()
+                    .map(|d| (d.path.as_str(), d.message.clone())),
+            )
+        {
+            vault.record_diagnostic(message.0, DiagnosticKind::InvalidInferenceRule, message.1);
+        }
+        let mut concepts = crate::concepts::ConceptRegistry::load(vault.root());
+        if let Some(dir) = &self.vocab_dir {
+            concepts.add_packs(dir);
+        }
         for diagnostic in &concepts.diagnostics {
             vault.record_diagnostic(
                 &diagnostic.path,
@@ -321,6 +348,19 @@ impl Index {
         };
         let predicates_changed =
             clear || previous_predicate_hash.as_deref() != Some(predicates.content_hash.as_str());
+        let previous_inference_hash: Option<String> = if clear {
+            None
+        } else {
+            self.conn
+                .query_row(
+                    "SELECT value FROM metadata_state WHERE key='inference_hash'",
+                    [],
+                    |r| r.get(0),
+                )
+                .optional()?
+        };
+        let inference_changed =
+            clear || previous_inference_hash.as_deref() != Some(inference.content_hash.as_str());
         let previous_app_property_hash: Option<String> = if clear {
             None
         } else {
@@ -835,6 +875,8 @@ impl Index {
         if bulk_rebuild_note_caches {
             rebuild_note_query_cache_indexes(&tx)?;
         }
+        // Before the relation caches: a link-valued qualifier may name a concept.
+        let concepts_changed = super::overlay::refresh_concepts(&tx, &concepts)?;
         refresh_relation_caches(
             &tx,
             vault,
@@ -845,15 +887,29 @@ impl Index {
                 Some(&relation_dirty_paths)
             },
         )?;
-        if relation_full_rebuild || !relation_dirty_paths.is_empty() {
-            super::inferred::refresh_inferred_edges(&tx)?;
-            super::qualifiers::refresh_qualifiers(&tx)?;
+        if relation_full_rebuild
+            || !relation_dirty_paths.is_empty()
+            || inference_changed
+            || concepts_changed
+        {
+            // Qualifiers first: inference copies the declared keys onto the rows it derives.
+            super::qualifiers::refresh_qualifiers(&tx, vault)?;
+            if !super::inferred::refresh_inferred_edges(&tx, &predicates, &inference)? {
+                vault.record_diagnostic(
+                    ".notes-app/predicates.json",
+                    DiagnosticKind::InvalidInferenceRule,
+                    format!(
+                        "The declared rules would infer more than {} edges, so none were stored.",
+                        super::inferred::MAX_INFERRED_ROWS
+                    ),
+                );
+            }
         }
-        super::overlay::refresh_concepts(&tx, &concepts)?;
         refresh_link_diagnostics(&tx, vault)?;
         refresh_shape_condition_diagnostics(&tx, vault, &schemas)?;
         tx.execute("INSERT INTO metadata_state(key,value) VALUES('schema_hash',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[schemas.content_hash])?;
         tx.execute("INSERT INTO metadata_state(key,value) VALUES('predicate_hash',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[predicates.content_hash])?;
+        tx.execute("INSERT INTO metadata_state(key,value) VALUES('inference_hash',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[inference.content_hash])?;
         tx.execute("INSERT INTO metadata_state(key,value) VALUES('app_property_hash',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[app_property_hash])?;
         tx.execute("INSERT INTO metadata_state(key,value) VALUES('identity_hash',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[identity_hash])?;
         tx.execute("INSERT INTO metadata_state(key,value) VALUES('task_status_hash',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[task_statuses.content_hash()])?;
