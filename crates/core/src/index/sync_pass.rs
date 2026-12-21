@@ -864,6 +864,8 @@ impl Index {
         if bulk_rebuild_note_caches {
             rebuild_note_query_cache_indexes(&tx)?;
         }
+        // Before the relation caches: a link-valued qualifier may name a concept.
+        let concepts_changed = super::overlay::refresh_concepts(&tx, &concepts)?;
         refresh_relation_caches(
             &tx,
             vault,
@@ -874,9 +876,13 @@ impl Index {
                 Some(&relation_dirty_paths)
             },
         )?;
-        if relation_full_rebuild || !relation_dirty_paths.is_empty() || inference_changed {
+        if relation_full_rebuild
+            || !relation_dirty_paths.is_empty()
+            || inference_changed
+            || concepts_changed
+        {
             // Qualifiers first: inference copies the declared keys onto the rows it derives.
-            super::qualifiers::refresh_qualifiers(&tx)?;
+            super::qualifiers::refresh_qualifiers(&tx, vault)?;
             if !super::inferred::refresh_inferred_edges(&tx, &predicates, &inference)? {
                 vault.record_diagnostic(
                     ".notes-app/predicates.json",
@@ -888,7 +894,6 @@ impl Index {
                 );
             }
         }
-        super::overlay::refresh_concepts(&tx, &concepts)?;
         refresh_link_diagnostics(&tx, vault)?;
         refresh_shape_condition_diagnostics(&tx, vault, &schemas)?;
         tx.execute("INSERT INTO metadata_state(key,value) VALUES('schema_hash',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[schemas.content_hash])?;
