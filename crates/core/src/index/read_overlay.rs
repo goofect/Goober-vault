@@ -135,7 +135,7 @@ pub struct InferredEdges {
     pub truncated: bool,
 }
 
-/// A declared concept, for lookup. Concepts are not files.
+/// A declared reference concept, for lookup. Concepts are not files.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 pub struct OverlayConcept {
     pub entity_id: String,
