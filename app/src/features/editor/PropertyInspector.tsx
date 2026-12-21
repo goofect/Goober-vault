@@ -12,6 +12,8 @@ interface Props {
   disabled: () => boolean;
   onDiagnostics?: (diagnostics: PaneDiagnostic[]) => void;
   onEditInSource?: () => void;
+  /** Opens "Define a relation"; absent where definitions cannot be written. */
+  onDefineRelation?: (name: string) => void;
   applyMarkdownPatch: (
     target: PropertyTarget,
     key: string,
@@ -85,6 +87,14 @@ function sourceLabel(property: EffectiveProperty, data: PropertyInspectorData): 
   if (property.origin === "catalog") return "App";
   if (property.source_block_id === null) return "File";
   return data.breadcrumb.find((crumb) => targetId(crumb.target) === property.source_block_id)?.label ?? "Parent scope";
+}
+
+/** Whether the value links to notes, which makes its key a relation. */
+function holdsLink(value: EffectiveProperty | undefined): boolean {
+  if (!value || value.value === null) return false;
+  if (value.value_type === "link") return true;
+  const items = Array.isArray(value.value) ? value.value : [value.value];
+  return items.some((item) => typeof item === "string" && /^\[\[[^\]]+\]\]$/.test(item.trim()));
 }
 
 type ListItemControlSpec = {
@@ -1435,6 +1445,17 @@ export function PropertyInspector(props: Props) {
     );
   }
 
+  const DefineButton = (rowProps: { name: string; value: EffectiveProperty | undefined }) => (
+    <Show when={props.onDefineRelation && holdsLink(rowProps.value)}>
+      <button
+        type="button"
+        class="property-inspector-transfer property-inspector-define"
+        aria-label={`Define ${rowProps.name}`}
+        onClick={() => props.onDefineRelation?.(rowProps.name)}
+      >Define</button>
+    </Show>
+  );
+
   return (
     <section class="property-inspector" aria-label="Property inspector">
       <header class="property-inspector-head">
@@ -1473,6 +1494,7 @@ export function PropertyInspector(props: Props) {
                   <span class="property-inspector-key" title={conflictTitle(field.key, value)}>{field.key}</span>
                   {readonly ? <span class="property-inspector-value" title={textValue(value?.value)}>{textValue(value?.value)}</span> : control(field, value, slot)}
                   <span class="property-inspector-source">{value?.origin === "catalog" ? "App" : slot ? "Empty" : "Direct"}</span>
+                  <DefineButton name={field.key} value={value} />
                   <Show when={!slot && field.storage === "app" && value?.origin === "catalog"}>
                     <button class="property-inspector-transfer" disabled={props.disabled() || busy()} onClick={() => void transferField(field, "app")}>Promote to note</button>
                   </Show>
@@ -1541,6 +1563,7 @@ export function PropertyInspector(props: Props) {
                       {combined(snapshot(), property) ? "Combined" : sourceLabel(property, snapshot())}
                       {property.inheritance_depth > 0 && ` · depth ${property.inheritance_depth}`}
                     </span>
+                    <DefineButton name={property.key} value={property} />
                     <Show when={!localValue(snapshot(), property.key) && overrideField(property)}>
                       {(field) => (
                         <button
