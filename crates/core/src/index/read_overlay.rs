@@ -118,6 +118,7 @@ pub struct InferredEdgeRow {
     pub predicate: String,
     pub source_path: String,
     pub target_path: String,
+    #[ts(type = "number")]
     pub depth: i64,
     /// `inverse`, `symmetric`, `sub_property`, `chain`, `transitive` or `derived_rule`.
     pub rule_kind: String,
