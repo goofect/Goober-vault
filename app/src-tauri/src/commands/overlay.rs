@@ -1,7 +1,7 @@
 //! Ontology overlay reads: labels, redirects, inferred edges and qualifiers of a note, and
 //! declared concepts. Read-only; the declarations stay in files under `.notes-app/`.
 
-use notes_core::{InferredEdges, NoteOverlay, OverlayConcept};
+use notes_core::{InferredEdges, NoteBadge, NoteOverlay, OverlayConcept};
 
 use crate::*;
 
@@ -32,4 +32,13 @@ pub(crate) async fn inferred_edges(
 ) -> HostResult<InferredEdges> {
     let session = state.session()?;
     Ok(spawn_blocking(move || session.inferred_edges(&predicate, limit.min(5000))).await??)
+}
+
+#[tauri::command]
+pub(crate) async fn note_badges(
+    paths: Vec<String>,
+    state: State<'_, AppState>,
+) -> HostResult<Vec<NoteBadge>> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.note_badges(&paths)).await??)
 }

@@ -127,6 +127,7 @@ export type * from "./MigrationReport";
 export type * from "./MigrationSkip";
 export type * from "./MigrationSummary";
 export type * from "./NoteAnchors";
+export type * from "./NoteBadge";
 export type * from "./NoteBlocks";
 export type * from "./NoteIdentityReview";
 export type * from "./NoteOverlay";
