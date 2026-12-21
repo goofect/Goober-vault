@@ -131,7 +131,6 @@ fn every_cli_subcommand_has_deterministic_json_output() {
             path_arg(&request_path),
         ]),
         args([word("render"), path_arg(&vault_path), word("Alpha.md")]),
-        args([word("census"), path_arg(&vault_path)]),
         args([
             word("index"),
             word("status"),
@@ -175,13 +174,11 @@ fn every_cli_subcommand_has_deterministic_json_output() {
     let (_, rendered) = successful_json(&stable_commands[4]);
     assert!(rendered["html"].as_str().unwrap().contains("neutral entry"));
     assert!(rendered.get("render_ms").is_none());
-    let (_, census) = successful_json(&stable_commands[5]);
-    assert_eq!(census["notes"], 1);
-    let (_, status) = successful_json(&stable_commands[6]);
+    let (_, status) = successful_json(&stable_commands[5]);
     assert_eq!(status["status"], "ready");
-    let (_, conflicts) = successful_json(&stable_commands[7]);
+    let (_, conflicts) = successful_json(&stable_commands[6]);
     assert_eq!(conflicts["conflicts"], 0);
-    let (_, doctor) = successful_json(&stable_commands[9]);
+    let (_, doctor) = successful_json(&stable_commands[8]);
     assert!(doctor["ok"].as_bool().unwrap());
 
     let rebuild = args([
@@ -196,7 +193,7 @@ fn every_cli_subcommand_has_deterministic_json_output() {
     let (_, rebuilt) = successful_json(&rebuild);
     assert_eq!(rebuilt["status"], "rebuilt");
     assert!(rebuilt["ok"].as_bool().unwrap());
-    let (_, devices) = successful_json(&stable_commands[8]);
+    let (_, devices) = successful_json(&stable_commands[7]);
     assert_eq!(devices["devices"].as_array().unwrap().len(), 1);
 
     let missing_index = temp.path().join("missing/index.sqlite");
@@ -409,7 +406,6 @@ fn json_mode_returns_empty_results_and_stable_bytes_for_an_empty_vault() {
             word("--request-file"),
             path_arg(&request_path),
         ]),
-        args([word("census"), path_arg(&vault_path)]),
     ];
     let values = commands
         .iter()
@@ -424,7 +420,6 @@ fn json_mode_returns_empty_results_and_stable_bytes_for_an_empty_vault() {
     assert_eq!(values[1], serde_json::json!([]));
     assert_eq!(values[2], serde_json::json!([]));
     assert_eq!(values[3]["rows"], serde_json::json!([]));
-    assert_eq!(values[4]["notes"], 0);
 }
 
 #[test]

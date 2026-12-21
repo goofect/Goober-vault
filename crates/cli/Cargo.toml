@@ -1,6 +1,6 @@
 [package]
 name = "notes-cli"
-description = "Command-line front end over notes-core, for benchmarks and the syntax census."
+description = "Command-line front end over notes-core, for benchmarks and scripted use."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
