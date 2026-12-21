@@ -9,6 +9,7 @@ export { default as FolderOpenIcon } from "lucide-solid/icons/folder-open";
 export { default as ImageIcon } from "lucide-solid/icons/image";
 export { default as NewFolderIcon } from "lucide-solid/icons/folder-plus";
 export { default as NewNoteIcon } from "lucide-solid/icons/file-plus";
+export { default as OutlineIcon } from "lucide-solid/icons/list-tree";
 export { default as NoteIcon } from "lucide-solid/icons/file-text";
 export { default as RenameIcon } from "lucide-solid/icons/pencil";
 export { default as SearchIcon } from "lucide-solid/icons/search";
