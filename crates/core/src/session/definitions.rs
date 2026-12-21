@@ -1,7 +1,11 @@
-//! Declarations the app can write for the person: relation definitions. Each write is checked
-//! against the file the person last saw, and never drops what the app does not understand.
+//! Declarations the app can write for the person: relation definitions and new types. A write
+//! is checked against the file the person last saw, never replaces a file it has not read, and
+//! never drops what the app does not understand.
+
+use serde::ser::{SerializeMap, Serializer};
 
 use super::*;
+use crate::metadata::PropertyType;
 use crate::predicates::{PredicateCardinality, PredicateRegistry, valid_predicate_name};
 
 /// The answers the person gives about one relation.
@@ -26,6 +30,100 @@ pub struct RelationDefinition {
     pub draft: RelationDraft,
     /// The file's revision, or null when there is no file yet.
     pub file_hash: Option<String>,
+}
+
+/// Which notes a new type applies to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
+pub enum TypeMatch {
+    /// Notes where the property is this text.
+    Property { key: String, value: String },
+    /// Notes in this folder and the folders below it.
+    Folder(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct TypeField {
+    pub key: String,
+    pub value_type: PropertyType,
+    pub required: bool,
+}
+
+/// A new type, as the person described it from a note.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct TypeDraft {
+    pub id: String,
+    pub matches: TypeMatch,
+    pub fields: Vec<TypeField>,
+}
+
+/// A type's ID is also its file name: lowercase letters, digits and inner hyphens.
+fn safe_type_id(id: &str) -> bool {
+    let word = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit();
+    id.len() <= 64
+        && id.bytes().next().is_some_and(word)
+        && id.bytes().all(|byte| word(byte) || byte == b'-')
+}
+
+fn selector(matches: &TypeMatch) -> Result<Value> {
+    let refuse = |message: &str| Err(Error::InvalidQuery(message.into()));
+    match matches {
+        TypeMatch::Property { key, value } => {
+            if key.trim().is_empty() || value.trim().is_empty() {
+                return refuse("Choose a property and the value that marks this type.");
+            }
+            Ok(serde_json::json!({"property": key, "equals": value}))
+        }
+        TypeMatch::Folder(folder) => {
+            let folder = folder.trim().trim_end_matches('/');
+            if folder.is_empty()
+                || folder
+                    .split('/')
+                    .any(|part| part.is_empty() || part == "." || part == "..")
+            {
+                return refuse("Name a folder inside the vault.");
+            }
+            Ok(serde_json::json!({"folder": folder}))
+        }
+    }
+}
+
+fn field_schema(value_type: PropertyType) -> Value {
+    match value_type {
+        PropertyType::Text | PropertyType::Enum => serde_json::json!({"type": "string"}),
+        PropertyType::Number => serde_json::json!({"type": "number"}),
+        PropertyType::Boolean => serde_json::json!({"type": "boolean"}),
+        PropertyType::Date => serde_json::json!({"type": "string", "format": "date"}),
+        PropertyType::Datetime => serde_json::json!({"type": "string", "format": "date-time"}),
+        PropertyType::Link => serde_json::json!({"type": "string", "x-notes": {"kind": "link"}}),
+        PropertyType::List => serde_json::json!({"type": "array"}),
+    }
+}
+
+/// Fields in the order given, which is the order the inspector shows them in.
+struct InOrder<'a>(&'a [TypeField]);
+
+impl Serialize for InOrder<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(Some(self.0.len()))?;
+        for field in self.0 {
+            map.serialize_entry(&field.key, &field_schema(field.value_type))?;
+        }
+        map.end()
+    }
+}
+
+#[derive(Serialize)]
+struct NewSchema<'a> {
+    #[serde(rename = "$id")]
+    id: &'a str,
+    #[serde(rename = "type")]
+    kind: &'static str,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    required: Vec<&'a str>,
+    properties: InOrder<'a>,
+    #[serde(rename = "x-notes")]
+    notes: Value,
 }
 
 /// The definition file as read once: its bytes and their parsed object.
@@ -122,6 +220,64 @@ fn with_sorted_keys(value: Value) -> Value {
 }
 
 impl VaultSession {
+    /// Writes a new type to `.notes-app/schemas/<id>.schema.json` and returns that path.
+    /// An existing type is never replaced; editing one means editing its file.
+    pub fn define_type(&self, draft: &TypeDraft) -> Result<String> {
+        self.writable()?;
+        if !safe_type_id(&draft.id) {
+            return Err(Error::InvalidQuery(
+                "A type name uses lowercase letters, digits and hyphens, starts with a letter or digit, and has at most 64 characters.".into(),
+            ));
+        }
+        let selector = selector(&draft.matches)?;
+        let mut keys = HashSet::new();
+        if draft
+            .fields
+            .iter()
+            .any(|field| field.key.trim().is_empty() || !keys.insert(field.key.to_lowercase()))
+        {
+            return Err(Error::InvalidQuery(
+                "Every property of a type needs its own name.".into(),
+            ));
+        }
+        let schema = NewSchema {
+            id: &draft.id,
+            kind: "object",
+            required: draft
+                .fields
+                .iter()
+                .filter(|field| field.required)
+                .map(|field| field.key.as_str())
+                .collect(),
+            properties: InOrder(&draft.fields),
+            notes: serde_json::json!({"match": [selector]}),
+        };
+        let mut bytes = serde_json::to_vec_pretty(&schema)
+            .map_err(|error| Error::InvalidQuery(error.to_string()))?;
+        bytes.push(b'\n');
+
+        let _save = self.shared.save_lock.lock().unwrap();
+        let taken = || Error::StalePlan(format!("a type named '{}' already exists", draft.id));
+        if crate::metadata::SchemaRegistry::load(&self.shared.root)?.declares(&draft.id) {
+            return Err(taken());
+        }
+        let directory = crate::layouts::ensure_app_directory(&self.shared.root, Some("schemas"))?;
+        let name = format!("{}.schema.json", draft.id);
+        let path = directory.join(&name);
+        if fs::symlink_metadata(&path).is_ok() {
+            return Err(taken());
+        }
+        write_new_file(
+            &path,
+            &directory,
+            &format!("the type '{}'", draft.id),
+            &bytes,
+        )?;
+        // The watcher ignores the app's own writes, so ask for the new type to be read.
+        self.enqueue(Job::Reconcile);
+        Ok(format!(".notes-app/schemas/{name}"))
+    }
+
     /// One relation's answers as the definition file has them now. Read-only.
     pub fn relation_definition(&self, name: &str) -> Result<RelationDefinition> {
         let file = read_definition_file(&self.shared.root.join(".notes-app/predicates.json"))?;
@@ -212,7 +368,7 @@ impl VaultSession {
 
         match file.hash.as_deref() {
             None => {
-                let directory = crate::layouts::ensure_app_directory(&self.shared.root)?;
+                let directory = crate::layouts::ensure_app_directory(&self.shared.root, None)?;
                 write_new_file(&path, &directory, "the relation definitions", &bytes)?;
             }
             Some(hash) => {

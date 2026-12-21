@@ -769,6 +769,15 @@ A person MUST be able to add a property of any name from the inspector and MUST 
 - **Basis:** INV-OPEN-01
 - **Detail:** [Properties and schemas](spec/properties-and-schemas.md#adding-a-property)
 
+#### REQ-PRP-02: Make a type from a note
+
+A person MUST be able to make a type from a note without editing JSON. Making one MUST NOT replace a file or reuse an existing type's ID, and the ID MUST match `^[a-z0-9][a-z0-9-]{0,63}$`. A read-only vault MUST NOT offer it.
+
+- **Done when:** `a_defined_type_matches_the_note_it_came_from`, `defining_a_type_never_replaces_a_file`, `type_ids_are_safe_file_names` and `DefineTypeDialog.test.tsx` pass.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01
+- **Detail:** [Properties and schemas](spec/properties-and-schemas.md#making-a-type)
+
 #### REQ-PRP-03: Properties come from the note and the catalog
 
 The indexer MUST read properties from frontmatter, `key:: value` lines, inline `[key:: value]` spans, and app values in the catalog, record the exact byte span of each one written in a note, and MUST NOT create properties from code.
