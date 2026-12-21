@@ -12,6 +12,8 @@ export interface Suggestions {
     title: string;
     alias: string | null;
     label?: string | null;
+    /** A declared concept, not a note: the `scheme:id` to write inside the brackets. */
+    concept?: string | null;
   }[]>;
   /** Headings and blocks of the note a link names, or null if it names none. */
   anchors(note: string): Promise<{
@@ -219,8 +221,21 @@ export function linkSource(s: Suggestions) {
       const found = await s.notes(inner, linkField(context, from));
       if (context.aborted) return null;
       const counts = new Map<string, number>();
-      for (const n of found) counts.set(n.title.toLowerCase(), (counts.get(n.title.toLowerCase()) ?? 0) + 1);
+      for (const n of found) if (!n.concept) counts.set(n.title.toLowerCase(), (counts.get(n.title.toLowerCase()) ?? 0) + 1);
       const options: Completion[] = found.map((n) => {
+        if (n.concept) {
+          // A concept links by its `scheme:id`, shown as the label that matched.
+          const shown = n.alias ?? n.title;
+          const conceptText = `${n.concept}|${shown}`;
+          return {
+            label: shown,
+            detail: n.label ?? undefined,
+            apply: (view, _c, f, t) => {
+              const insert = conceptText + closing(context, t);
+              view.dispatch({ changes: { from: f, to: t, insert }, selection: { anchor: f + insert.length } });
+            },
+          };
+        }
         const name = linkName(n.path, n.title, counts.get(n.title.toLowerCase()) ?? 1);
         const text = n.alias ? `${name}|${n.alias}` : name;
         return {

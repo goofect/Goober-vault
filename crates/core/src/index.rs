@@ -135,8 +135,13 @@ pub struct LinkSuggestion {
     pub title: String,
     /// The alias that matched, when it was not the name.
     pub alias: Option<String>,
-    /// The target name plus its own link-field keys, for a colliding alias.
+    /// The target name plus its own link-field keys, for a colliding alias. For a concept:
+    /// its scheme's title, and its scope note when it has one.
     pub label: Option<String>,
+    /// Set when this is a declared concept, not a note: the target to write inside `[[ ]]`,
+    /// `scheme:id` (docs/adr/A001, A007). `path` is empty then, and `title` is the concept's
+    /// preferred label.
+    pub concept: Option<String>,
 }
 
 /// A heading a link can point at (`[[Note#Heading]]`).
@@ -577,6 +582,8 @@ pub struct BlockLocation {
 
 impl<C> IndexReader<C> where C: Deref<Target = Connection> {}
 
+#[cfg(test)]
+mod concept_completion_tests;
 #[cfg(test)]
 mod relation_shape_tests;
 #[cfg(test)]

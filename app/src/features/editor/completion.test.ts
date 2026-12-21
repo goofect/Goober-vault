@@ -33,6 +33,27 @@ describe("suggestions", () => {
     ]);
   });
 
+  it("offers declared concepts by their scheme:id, labelled with the scheme, and leaves note names alone", async () => {
+    const source: Suggestions = {
+      ...index,
+      notes: async () => [
+        { path: "Fixture.md", title: "Fixture", alias: null },
+        { path: "", title: "Fixture", alias: null, label: "Alpha: algebra", concept: "alpha:k1" },
+        { path: "", title: "Field", alias: "Corps", label: "Alpha", concept: "alpha:k2" },
+      ],
+    };
+    const r = (await linkSource(source)(at("See [[fix")))!;
+    expect(r.options.map((o) => [o.label, o.detail])).toEqual([
+      ["Fixture", undefined],
+      ["Fixture", "Alpha: algebra"],
+      ["Corps", "Alpha"],
+    ]);
+    const applied: string[] = [];
+    const view = { dispatch: (spec: { changes: { insert: string } }) => applied.push(spec.changes.insert) } as unknown as EditorView;
+    for (const option of r.options) (option.apply as (v: EditorView, c: unknown, f: number, t: number) => void)(view, option, 6, 9);
+    expect(applied).toEqual(["Fixture]]", "alpha:k1|Fixture]]", "alpha:k2|Corps]]"]);
+  });
+
   it("uses the active link field for ranking and leaves prose unranked", async () => {
     const calls: [string, string | undefined][] = [];
     const source: Suggestions = {
