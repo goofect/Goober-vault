@@ -1,12 +1,15 @@
-let paletteOpener: (() => void) | null = null;
+/** The palette lists commands, or, for "Go to note", the folder's notes. */
+export type PaletteMode = "commands" | "notes";
 
-export function registerPaletteOpener(opener: () => void): () => void {
+let paletteOpener: ((mode: PaletteMode) => void) | null = null;
+
+export function registerPaletteOpener(opener: (mode: PaletteMode) => void): () => void {
   paletteOpener = opener;
   return () => {
     if (paletteOpener === opener) paletteOpener = null;
   };
 }
 
-export function openCommandPalette(): void {
-  paletteOpener?.();
+export function openCommandPalette(mode: PaletteMode = "commands"): void {
+  paletteOpener?.(mode);
 }

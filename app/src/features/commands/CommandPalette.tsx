@@ -1,6 +1,8 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { commandsForCurrentWorkspace, keyLabelsForCommand, type Command } from "../../commands";
-import { registerPaletteOpener } from "./paletteState";
+import { host, type LinkSuggestion } from "../../host";
+import { openNote } from "../../state/vault";
+import { registerPaletteOpener, type PaletteMode } from "./paletteState";
 
 interface CommandPaletteProps {
   commands?: readonly Command[];
@@ -12,6 +14,16 @@ export function CommandPalette(props: CommandPaletteProps = {}) {
   let opener: HTMLElement | null = null;
   const [query, setQuery] = createSignal("");
   const [activeIndex, setActiveIndex] = createSignal(0);
+  const [mode, setMode] = createSignal<PaletteMode>("commands");
+  /** The notes found, and the text they were found for. */
+  const [found, setFound] = createSignal<{ term: string; notes: LinkSuggestion[] } | null>(null);
+  let asked = 0;
+  const lookUp = async (term: string) => {
+    const ask = ++asked;
+    const notes = await host.linkSuggest(term, 20).catch(() => [] as LinkSuggestion[]);
+    // An answer for text that has since changed is dropped.
+    if (ask === asked) setFound({ term, notes: notes.filter((note) => !note.concept) });
+  };
   const availableCommands = createMemo<readonly Command[]>(() => {
     if (props.commands) return props.commands;
     const registry = commandsForCurrentWorkspace();
@@ -26,30 +38,55 @@ export function CommandPalette(props: CommandPaletteProps = {}) {
       .filter((command) => `${command.title} ${command.id}`.toLocaleLowerCase().includes(term));
   });
 
+  /** The rows shown: commands, or notes to open. */
+  const items = createMemo<readonly { title: string; detail?: string; keys?: string; run(): void }[]>(() => {
+    if (mode() === "commands") return visibleCommands();
+    return (found()?.notes ?? []).map((note) => {
+      const folder = note.path.includes("/") ? note.path : undefined;
+      return {
+        title: note.alias ?? note.title,
+        detail: note.alias ? note.path : folder,
+        run: () => void openNote(note.path),
+      };
+    });
+  });
+  /** While newer text is being looked up, the rows are for the older text. */
+  const stale = () => mode() === "notes" && found()?.term !== query();
+  const emptyText = () => (mode() === "commands" ? "No matching commands." : "No matching notes.");
+  const title = () => (mode() === "commands" ? "Command palette" : "Go to note");
+
   // Arrow keys can move past the visible part of a long list: keep the active option in view.
   createEffect(() => {
-    const id = visibleCommands().length > 0 ? `command-palette-option-${activeIndex()}` : null;
+    const id = items().length > 0 ? `command-palette-option-${activeIndex()}` : null;
     if (id) document.getElementById(id)?.scrollIntoView?.({ block: "nearest" });
   });
 
-  const open = () => {
-    if (dialog.open) return;
-    opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const reset = () => {
+    asked += 1;
+    setFound(null);
     setQuery("");
     setActiveIndex(0);
-    dialog.showModal();
+  };
+
+  const open = (next: PaletteMode) => {
+    if (dialog.open && next === mode()) return;
+    if (!dialog.open) opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    reset();
+    setMode(next);
+    if (next === "notes") void lookUp("");
+    if (!dialog.open) dialog.showModal();
     input.focus();
   };
 
   const runActive = () => {
-    const command = visibleCommands()[activeIndex()];
-    if (!command) return;
+    const item = items()[activeIndex()];
+    if (!item || stale()) return;
     dialog.close();
-    command.run();
+    item.run();
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
-    const count = visibleCommands().length;
+    const count = items().length;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       if (count === 0) return;
       event.preventDefault();
@@ -71,9 +108,9 @@ export function CommandPalette(props: CommandPaletteProps = {}) {
       class="command-palette"
       aria-labelledby="command-palette-title"
       onClose={() => {
-        setQuery("");
-        setActiveIndex(0);
+        // "close" arrives late: the palette may already be open again, as "Go to note".
         if (dialog.open) return;
+        reset();
         const activeElement = document.activeElement;
         const previous = opener;
         opener = null;
@@ -83,8 +120,8 @@ export function CommandPalette(props: CommandPaletteProps = {}) {
       }}
       ref={dialog}
     >
-      <h2 id="command-palette-title">Command palette</h2>
-      <label for="command-palette-query">Filter commands</label>
+      <h2 id="command-palette-title">{title()}</h2>
+      <label for="command-palette-query">{mode() === "commands" ? "Filter commands" : "Note name"}</label>
       <input
         id="command-palette-query"
         type="search"
@@ -92,19 +129,20 @@ export function CommandPalette(props: CommandPaletteProps = {}) {
         aria-autocomplete="list"
         aria-controls="command-palette-options"
         aria-expanded="true"
-        aria-activedescendant={visibleCommands().length > 0 ? `command-palette-option-${activeIndex()}` : undefined}
+        aria-activedescendant={items().length > 0 ? `command-palette-option-${activeIndex()}` : undefined}
         value={query()}
         onInput={(event) => {
           setQuery(event.currentTarget.value);
           setActiveIndex(0);
+          if (mode() === "notes") void lookUp(event.currentTarget.value);
         }}
         onKeyDown={onKeyDown}
         ref={input}
       />
-      <div id="command-palette-options" class="command-palette-options" role="listbox" aria-label="Commands">
-        <Show when={visibleCommands().length > 0} fallback={<p class="command-palette-empty" role="status">No matching commands.</p>}>
-          <For each={visibleCommands()}>
-            {(command, index) => (
+      <div id="command-palette-options" class="command-palette-options" role="listbox" aria-label={mode() === "commands" ? "Commands" : "Notes"}>
+        <Show when={items().length > 0} fallback={<Show when={!stale()}><p class="command-palette-empty" role="status">{emptyText()}</p></Show>}>
+          <For each={items()}>
+            {(item, index) => (
               <button
                 id={`command-palette-option-${index()}`}
                 class="command-palette-option"
@@ -118,8 +156,9 @@ export function CommandPalette(props: CommandPaletteProps = {}) {
                   runActive();
                 }}
               >
-                <span class="command-palette-title">{command.title}</span>
-                <Show when={command.keys}><kbd>{command.keys}</kbd></Show>
+                <span class="command-palette-title">{item.title}</span>
+                <Show when={item.detail}><span class="command-palette-detail">{item.detail}</span></Show>
+                <Show when={item.keys}><kbd>{item.keys}</kbd></Show>
               </button>
             )}
           </For>

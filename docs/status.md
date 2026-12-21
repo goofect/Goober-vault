@@ -212,6 +212,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 
 | ID | State | Evidence |
 | --- | --- | --- |
+| REQ-WRK-01 | verified | "go to note" tests in `CommandPalette.test.tsx` |
 | REQ-WRK-02 | verified | `FileTree.test.tsx` (CI) |
 | REQ-WRK-03 | verified | `parses_nested_layouts_and_retains_unknown_members`, `appendix_b_layout_tree_loads_with_required_panel_members` (CI) |
 | REQ-WRK-04 | verified | `Workspace.test.tsx` (CI) |

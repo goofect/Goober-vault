@@ -1555,6 +1555,14 @@ Block-replacement widgets MUST NOT be expanded until Pinyin and Hangul compositi
 
 ### WRK: Workbench and styling
 
+#### REQ-WRK-01: Jump to a note from the keyboard
+
+The command `note.open` ("Go to note", `Mod+K`) MUST open the palette on the folder's notes, matched by name or alias as the person types, and Enter MUST open the selected one. `Mod+P` MUST still list only commands.
+
+- **Done when:** the "go to note" tests in `CommandPalette.test.tsx` pass.
+- **Approval:** approved
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#commands-and-keys)
+
 #### REQ-WRK-02: The file tree stays virtualized
 
 The file tree MUST render only the rows near the viewport.

@@ -129,19 +129,20 @@ async function extractBlockToNote() {
 /** What had focus when the palette opened; extension `when` clauses are about it. */
 let paletteFocus: Element | null = null;
 
-function openPalette() {
+function openPalette(mode: "commands" | "notes" = "commands") {
   paletteFocus = document.activeElement;
   // Extensions added or removed since the last look show up here.
   void refreshExtensions();
-  openCommandPalette();
+  openCommandPalette(mode);
 }
 
 export const commands: Command[] = [
-  { id: "palette.open", title: "Open command palette", keys: "Mod+P", run: openPalette },
+  { id: "palette.open", title: "Open command palette", keys: "Mod+P", run: () => openPalette() },
+  { id: "note.open", title: "Go to note", keys: "Mod+K", run: () => { if (state.info) openPalette("notes"); } },
   { id: "open-folder", title: "Open folder", keys: "Mod+O", run: () => void pickAndOpenFolder() },
   { id: "search", title: "Search the folder", keys: "Mod+Shift+F", run: () => focus(".search-field") },
   { id: "focus-files", title: "Go to files", keys: "Mod+Shift+E", run: () => focus(".tree") },
-  { id: "focus-note", title: "Go to note", keys: "Mod+Shift+N", run: () => focus(".cm-content") },
+  { id: "focus-note", title: "Focus the open note", keys: "Mod+Shift+N", run: () => focus(".cm-content") },
   { id: "toggle-sidebar", title: "Show or hide the sidebar", keys: "Mod+\\", run: toggleSidebar },
   { id: "show-tags", title: "Show tags", run: () => setState({ sidebarView: "tags", query: "", hits: [] }) },
   { id: "show-outline", title: "Show outline", run: () => setState({ sidebarView: "outline", query: "", hits: [] }) },
