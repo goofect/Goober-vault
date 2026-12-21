@@ -1,0 +1,698 @@
+//! IndexReader: the ontology overlay of one note, and concept lookup (Rekey PR 4 read side).
+//!
+//! Everything here reads rows the indexer derived from files: entity labels, redirects,
+//! inferred edges with their traces, and the qualifiers beside a note's relations. Nothing
+//! names a note type, a property or a predicate. A vault with no `.notes-app/` declarations
+//! yields only a note's own title and alias labels, no redirects, no inferred edges and no
+//! qualifiers, so callers can hide every section that is empty.
+
+use super::*;
+
+/// How many rows one overlay list returns. A breach drops nothing silently: the matching
+/// `*_truncated` flag says the list was cut.
+const MAX_OVERLAY_ROWS: usize = 200;
+
+/// A note, block or concept an overlay row points at.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct OverlayEntityRef {
+    pub entity_id: String,
+    /// `note`, `block`, `concept`, `external` or `reference`.
+    pub kind: String,
+    /// The vault-relative note path, for a note or a block. `None` for a concept.
+    pub path: Option<String>,
+    /// The note title, or a concept's preferred label.
+    pub title: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct OverlayLabel {
+    pub label: String,
+    pub lang: String,
+    /// `pref`, `alt`, `notation`, `symbol` or `hidden`.
+    pub kind: String,
+    pub scope_note: Option<String>,
+    /// `frontmatter`, `scheme`, `pack` or `catalog`.
+    pub origin: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct OverlayRedirect {
+    pub other: OverlayEntityRef,
+    /// `merged_into`, `split_into` or `replaced_by`.
+    pub kind: String,
+    #[ts(type = "number | null")]
+    pub effective_year: Option<i64>,
+}
+
+/// One edge in an inference trace.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct OverlayTraceStep {
+    pub predicate: String,
+    pub source: OverlayEntityRef,
+    pub target: OverlayEntityRef,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum OverlayDirection {
+    /// The note is the inferred edge's source.
+    Out,
+    /// The note is the inferred edge's target.
+    In,
+}
+
+/// An edge implied by a declared predicate rule. Never a stored edge.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct OverlayInferredEdge {
+    pub predicate: String,
+    pub direction: OverlayDirection,
+    /// The note at the other end.
+    pub other: OverlayEntityRef,
+    #[ts(type = "number")]
+    pub depth: i64,
+    /// `inverse`, `symmetric`, `sub_property`, `chain`, `transitive` or `derived_rule`.
+    pub rule_kind: String,
+    pub rule_id: String,
+    /// The stored edges the inference followed. Empty when the trace is not understood.
+    pub trace: Vec<OverlayTraceStep>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct OverlayQualifier {
+    pub key: String,
+    pub value_type: String,
+    /// The value as text; `None` for an unset value.
+    pub value: Option<String>,
+    /// `span`, `child_block`, `catalog` or `pack`.
+    pub origin: String,
+}
+
+/// A stored relation of the note that has qualifiers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct OverlayAssertion {
+    pub predicate: String,
+    /// The target as the index knows it: a note path, or the text written.
+    pub target: String,
+    pub qualifiers: Vec<OverlayQualifier>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct NoteOverlay {
+    pub entity_id: String,
+    /// `active`, `deprecated`, `split` or `merged`.
+    pub status: String,
+    pub labels: Vec<OverlayLabel>,
+    /// Entities this note was merged into, split into or replaced by.
+    pub redirects_out: Vec<OverlayRedirect>,
+    /// Entities that were merged into, split into or replaced by this note.
+    pub redirects_in: Vec<OverlayRedirect>,
+    pub inferred: Vec<OverlayInferredEdge>,
+    pub inferred_truncated: bool,
+    pub assertions: Vec<OverlayAssertion>,
+}
+
+/// A declared reference concept, for lookup. Concepts are not files.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct OverlayConcept {
+    pub entity_id: String,
+    pub scheme_id: Option<String>,
+    pub scheme_title: Option<String>,
+    pub uri: Option<String>,
+    pub status: String,
+    /// The label that matched the query, when it was not the preferred one.
+    pub matched_label: Option<String>,
+    pub labels: Vec<OverlayLabel>,
+    pub redirects_out: Vec<OverlayRedirect>,
+}
+
+impl<C> IndexReader<C>
+where
+    C: Deref<Target = Connection>,
+{
+    /// The overlay of the note at `path`, or `None` when it is not an indexed note.
+    pub fn note_overlay(&self, path: &str) -> Result<Option<NoteOverlay>> {
+        let Some(file_id) = self
+            .conn
+            .query_row("SELECT file_id FROM files WHERE path = ?1", [path], |r| {
+                r.get::<_, String>(0)
+            })
+            .optional()?
+        else {
+            return Ok(None);
+        };
+        // The overlay rows are written with the note; a note the indexer has not reached
+        // yet simply has none.
+        let status: String = self
+            .conn
+            .query_row(
+                "SELECT status FROM entities WHERE entity_id = ?1",
+                [&file_id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or_else(|| "active".to_string());
+        let (inferred, inferred_truncated) = self.inferred_for(&file_id)?;
+        Ok(Some(NoteOverlay {
+            labels: self.labels_of(&file_id)?,
+            redirects_out: self.redirects(&file_id, true)?,
+            redirects_in: self.redirects(&file_id, false)?,
+            inferred,
+            inferred_truncated,
+            assertions: self.assertions_of(path)?,
+            entity_id: file_id,
+            status,
+        }))
+    }
+
+    /// Concepts whose label contains `query`, preferred matches first. An empty query lists
+    /// concepts in id order.
+    pub fn concept_search(&self, query: &str, limit: usize) -> Result<Vec<OverlayConcept>> {
+        let q = query.trim().to_lowercase();
+        let pattern = format!("%{}%", like_escape(&q));
+        let prefix = format!("{}%", like_escape(&q));
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT e.entity_id, e.scheme_id, s.title, e.canonical_uri, e.status,
+                    (SELECT l.label FROM concept_labels l
+                      WHERE l.entity_id = e.entity_id AND lower(l.label) LIKE ?1 ESCAPE '\\'
+                      ORDER BY l.kind = 'pref' DESC, lower(l.label) LIKE ?2 ESCAPE '\\' DESC, l.label_id
+                      LIMIT 1) AS hit
+               FROM entities e LEFT JOIN schemes s ON s.scheme_id = e.scheme_id
+              WHERE e.entity_kind = 'concept' AND (?3 = '' OR hit IS NOT NULL)
+              ORDER BY hit IS NOT NULL AND lower(hit) LIKE ?2 ESCAPE '\\' DESC, e.entity_id
+              LIMIT ?4",
+        )?;
+        let rows = stmt
+            .query_map(params![pattern, prefix, q, limit as i64], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, Option<String>>(5)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        drop(stmt);
+        rows.into_iter()
+            .map(|(entity_id, scheme_id, scheme_title, uri, status, hit)| {
+                let labels = self.labels_of(&entity_id)?;
+                let matched_label = hit.filter(|hit| {
+                    labels
+                        .iter()
+                        .find(|l| l.kind == "pref")
+                        .is_none_or(|pref| &pref.label != hit)
+                });
+                Ok(OverlayConcept {
+                    redirects_out: self.redirects(&entity_id, true)?,
+                    labels,
+                    entity_id,
+                    scheme_id,
+                    scheme_title,
+                    uri,
+                    status,
+                    matched_label,
+                })
+            })
+            .collect()
+    }
+
+    fn labels_of(&self, entity_id: &str) -> Result<Vec<OverlayLabel>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT label, lang, kind, scope_note, origin FROM concept_labels
+              WHERE entity_id = ?1
+              ORDER BY kind = 'pref' DESC, kind, lang, label, label_id",
+        )?;
+        let rows = stmt.query_map([entity_id], |r| {
+            Ok(OverlayLabel {
+                label: r.get(0)?,
+                lang: r.get(1)?,
+                kind: r.get(2)?,
+                scope_note: r.get(3)?,
+                origin: r.get(4)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    fn redirects(&self, entity_id: &str, outgoing: bool) -> Result<Vec<OverlayRedirect>> {
+        let sql = if outgoing {
+            "SELECT new_entity_id, kind, effective_year FROM entity_redirects
+              WHERE old_entity_id = ?1 ORDER BY kind, new_entity_id"
+        } else {
+            "SELECT old_entity_id, kind, effective_year FROM entity_redirects
+              WHERE new_entity_id = ?1 ORDER BY kind, old_entity_id"
+        };
+        let mut stmt = self.conn.prepare_cached(sql)?;
+        let rows = stmt
+            .query_map([entity_id], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<i64>>(2)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        drop(stmt);
+        rows.into_iter()
+            .map(|(other, kind, effective_year)| {
+                Ok(OverlayRedirect {
+                    other: self.entity_ref(&other)?,
+                    kind,
+                    effective_year,
+                })
+            })
+            .collect()
+    }
+
+    fn inferred_for(&self, file_id: &str) -> Result<(Vec<OverlayInferredEdge>, bool)> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT predicate, source_entity_id, target_entity_id, depth, rule_kind, rule_id,
+                    derivation_json
+               FROM cache_inferred_edges
+              WHERE source_entity_id = ?1 OR target_entity_id = ?1
+              ORDER BY predicate, depth, source_entity_id, target_entity_id, rule_kind, rule_id
+              LIMIT ?2",
+        )?;
+        let rows = stmt
+            .query_map(params![file_id, MAX_OVERLAY_ROWS as i64 + 1], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, i64>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, String>(5)?,
+                    r.get::<_, String>(6)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        drop(stmt);
+        let truncated = rows.len() > MAX_OVERLAY_ROWS;
+        let edges = rows
+            .into_iter()
+            .take(MAX_OVERLAY_ROWS)
+            .map(
+                |(predicate, source, target, depth, rule_kind, rule_id, derivation)| {
+                    let (direction, other) = if source == file_id {
+                        (OverlayDirection::Out, target)
+                    } else {
+                        (OverlayDirection::In, source)
+                    };
+                    Ok(OverlayInferredEdge {
+                        trace: self.trace_steps(&derivation)?,
+                        other: self.entity_ref(&other)?,
+                        predicate,
+                        direction,
+                        depth,
+                        rule_kind,
+                        rule_id,
+                    })
+                },
+            )
+            .collect::<Result<Vec<_>>>()?;
+        Ok((edges, truncated))
+    }
+
+    /// The stored edges an inference followed. A derivation this reader does not understand
+    /// gives an empty trace, never an error: the row itself is still true.
+    fn trace_steps(&self, derivation: &str) -> Result<Vec<OverlayTraceStep>> {
+        let Ok(value) = serde_json::from_str::<Value>(derivation) else {
+            return Ok(Vec::new());
+        };
+        let step = |predicate: &str, source: &str, target: &str| -> Result<OverlayTraceStep> {
+            Ok(OverlayTraceStep {
+                predicate: predicate.to_string(),
+                source: self.entity_ref(source)?,
+                target: self.entity_ref(target)?,
+            })
+        };
+        if let Some(via) = value.get("via") {
+            // One stored edge for symmetric, inverse and sub-property rows; a list of them,
+            // in walk order, for chains and derived-edge rules (A003).
+            let edges: Vec<&Value> = match via {
+                Value::Array(items) => items.iter().collect(),
+                single => vec![single],
+            };
+            let mut steps = Vec::new();
+            for edge in edges {
+                let text = |key: &str| edge.get(key).and_then(Value::as_str);
+                match (text("predicate"), text("source"), text("target")) {
+                    (Some(p), Some(s), Some(t)) => steps.push(step(p, s, t)?),
+                    _ => return Ok(Vec::new()),
+                }
+            }
+            return Ok(steps);
+        }
+        let predicate = value.get("predicate").and_then(Value::as_str);
+        let path: Option<Vec<&str>> = value
+            .get("path")
+            .and_then(Value::as_array)
+            .map(|path| path.iter().filter_map(Value::as_str).collect());
+        match (predicate, path) {
+            (Some(predicate), Some(path)) => path
+                .windows(2)
+                .map(|pair| step(predicate, pair[0], pair[1]))
+                .collect(),
+            _ => Ok(Vec::new()),
+        }
+    }
+
+    /// The relations of one note that carry qualifiers. Markdown qualifiers join on the
+    /// edge; catalog and pack qualifiers join on the assertion key.
+    fn assertions_of(&self, path: &str) -> Result<Vec<OverlayAssertion>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT e.edge_id, e.predicate, COALESCE(e.target_path, e.target_text),
+                    q.key, q.value_type, q.value_text, q.value_num, q.value_int, q.origin
+               FROM relation_edge_sources e
+               JOIN assertion_qualifiers q
+                 ON q.edge_id = e.edge_id
+                 OR (q.edge_id IS NULL AND e.assertion_key IS NOT NULL
+                     AND q.assertion_key = e.assertion_key)
+              WHERE e.source_path = ?1 AND e.origin = 'authored'
+              ORDER BY e.byte_start, e.edge_id, q.qual_id
+              LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![path, 20 * MAX_OVERLAY_ROWS as i64], |r| {
+            let value_type: String = r.get(4)?;
+            let value = match value_type.as_str() {
+                "unset" => None,
+                _ => r
+                    .get::<_, Option<String>>(5)?
+                    .or(r.get::<_, Option<i64>>(7)?.map(|n| n.to_string()))
+                    .or(r.get::<_, Option<f64>>(6)?.map(|n| n.to_string())),
+            };
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                OverlayQualifier {
+                    key: r.get(3)?,
+                    value_type,
+                    value,
+                    origin: r.get(8)?,
+                },
+            ))
+        })?;
+        let mut out: Vec<(i64, OverlayAssertion)> = Vec::new();
+        for row in rows {
+            let (edge_id, predicate, target, qualifier) = row?;
+            match out.last_mut() {
+                Some((id, assertion)) if *id == edge_id => assertion.qualifiers.push(qualifier),
+                _ => out.push((
+                    edge_id,
+                    OverlayAssertion {
+                        predicate,
+                        target,
+                        qualifiers: vec![qualifier],
+                    },
+                )),
+            }
+        }
+        Ok(out.into_iter().map(|(_, assertion)| assertion).collect())
+    }
+
+    /// A display reference for an entity id. An id with no entity row (a trace can outlive
+    /// a note for one sync) shows as itself.
+    fn entity_ref(&self, entity_id: &str) -> Result<OverlayEntityRef> {
+        let row = self
+            .conn
+            .query_row(
+                "SELECT e.entity_kind, f.path, f.title FROM entities e
+                   LEFT JOIN files f ON f.file_id = e.file_id WHERE e.entity_id = ?1",
+                [entity_id],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, Option<String>>(1)?,
+                        r.get::<_, Option<String>>(2)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let Some((kind, path, file_title)) = row else {
+            return Ok(OverlayEntityRef {
+                entity_id: entity_id.to_string(),
+                kind: "reference".to_string(),
+                path: None,
+                title: entity_id.to_string(),
+            });
+        };
+        let title = match file_title {
+            Some(title) => title,
+            None => self
+                .conn
+                .query_row(
+                    "SELECT label FROM concept_labels WHERE entity_id = ?1
+                      ORDER BY kind = 'pref' DESC, lang = '' DESC, label_id LIMIT 1",
+                    [entity_id],
+                    |r| r.get(0),
+                )
+                .optional()?
+                .unwrap_or_else(|| entity_id.to_string()),
+        };
+        Ok(OverlayEntityRef {
+            entity_id: entity_id.to_string(),
+            kind,
+            path,
+            title,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    const PREDICATES: &str = r#"{"peer":{"symmetric":true},"part":{"transitive":true,"max_depth":3},"up":{"inverse":"down"}}"#;
+
+    fn setup(
+        notes: &[(&str, &str)],
+        declared: &[(&str, &str)],
+    ) -> (tempfile::TempDir, tempfile::TempDir, Index) {
+        let vault_dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(vault_dir.path().join(".notes-app/schemes")).unwrap();
+        fs::create_dir_all(vault_dir.path().join(".notes-app/concepts")).unwrap();
+        fs::write(
+            vault_dir.path().join(".notes-app/predicates.json"),
+            PREDICATES,
+        )
+        .unwrap();
+        for (path, text) in declared {
+            fs::write(vault_dir.path().join(".notes-app").join(path), text).unwrap();
+        }
+        for (path, text) in notes {
+            fs::write(vault_dir.path().join(path), text).unwrap();
+        }
+        let index_dir = tempfile::tempdir().unwrap();
+        let (mut index, _) = Index::open(&index_dir.path().join("index.sqlite")).unwrap();
+        index.sync(&Vault::open(vault_dir.path()).unwrap()).unwrap();
+        (vault_dir, index_dir, index)
+    }
+
+    fn overlay(index: &Index, path: &str) -> NoteOverlay {
+        IndexReader::borrowed(&index.conn)
+            .note_overlay(path)
+            .unwrap()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_plain_note_has_only_its_own_labels() {
+        let vault_dir = tempfile::tempdir().unwrap();
+        fs::write(
+            vault_dir.path().join("Alpha.md"),
+            "---\naliases: [A1]\n---\nBody [[Beta]]\n",
+        )
+        .unwrap();
+        fs::write(vault_dir.path().join("Beta.md"), "Body\n").unwrap();
+        let index_dir = tempfile::tempdir().unwrap();
+        let (mut index, _) = Index::open(&index_dir.path().join("index.sqlite")).unwrap();
+        index.sync(&Vault::open(vault_dir.path()).unwrap()).unwrap();
+        let overlay = overlay(&index, "Alpha.md");
+        assert_eq!(overlay.status, "active");
+        assert!(overlay.labels.iter().all(|l| l.origin == "frontmatter"));
+        assert_eq!(overlay.labels.len(), 2);
+        assert!(overlay.redirects_out.is_empty() && overlay.redirects_in.is_empty());
+        assert!(overlay.inferred.is_empty() && overlay.assertions.is_empty());
+        let reader = IndexReader::borrowed(&index.conn);
+        assert!(reader.note_overlay("Missing.md").unwrap().is_none());
+        assert!(reader.concept_search("", 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn inferred_edges_come_with_a_trace_from_both_ends() {
+        let (_v, _i, index) = setup(
+            &[
+                ("A.md", "---\npart: \"[[B]]\"\npeer: \"[[D]]\"\n---\nx\n"),
+                ("B.md", "---\npart: \"[[C]]\"\n---\nx\n"),
+                ("C.md", "x\n"),
+                ("D.md", "x\n"),
+            ],
+            &[],
+        );
+        let a = overlay(&index, "A.md");
+        let transitive = a
+            .inferred
+            .iter()
+            .find(|e| e.rule_kind == "transitive")
+            .unwrap();
+        assert_eq!(transitive.direction, OverlayDirection::Out);
+        assert_eq!(transitive.other.path.as_deref(), Some("C.md"));
+        assert_eq!(transitive.depth, 2);
+        let path: Vec<_> = transitive
+            .trace
+            .iter()
+            .map(|s| (s.source.title.as_str(), s.target.title.as_str()))
+            .collect();
+        assert_eq!(path, [("A", "B"), ("B", "C")]);
+        // The other end of the same row sees it as incoming.
+        let c = overlay(&index, "C.md");
+        let incoming = c
+            .inferred
+            .iter()
+            .find(|e| e.rule_kind == "transitive")
+            .unwrap();
+        assert_eq!(incoming.direction, OverlayDirection::In);
+        assert_eq!(incoming.other.path.as_deref(), Some("A.md"));
+        // A symmetric row has a one-step trace through the stored edge.
+        let d = overlay(&index, "D.md");
+        let symmetric = d
+            .inferred
+            .iter()
+            .find(|e| e.rule_kind == "symmetric")
+            .unwrap();
+        assert_eq!(symmetric.trace.len(), 1);
+        assert_eq!(symmetric.trace[0].source.path.as_deref(), Some("A.md"));
+    }
+
+    #[test]
+    fn a_chain_or_derived_edge_trace_lists_every_stored_edge_it_walked() {
+        let (vault_dir, _i, mut index) = setup(
+            &[
+                ("A.md", "---\npart: \"[[B]]\"\n---\nx\n"),
+                ("B.md", "---\npart: \"[[C]]\"\n---\nx\n"),
+                ("C.md", "x\n"),
+            ],
+            &[],
+        );
+        fs::create_dir_all(vault_dir.path().join(".notes-app/rules")).unwrap();
+        fs::write(
+            vault_dir.path().join(".notes-app/rules/10-edges.toml"),
+            "[[derive_edge]]\nid='hop'\npredicate='two_hop'\nchain=['part','part']\n",
+        )
+        .unwrap();
+        index.sync(&Vault::open(vault_dir.path()).unwrap()).unwrap();
+        let a = overlay(&index, "A.md");
+        let hop = a
+            .inferred
+            .iter()
+            .find(|e| e.rule_kind == "derived_rule")
+            .unwrap();
+        let path: Vec<_> = hop
+            .trace
+            .iter()
+            .map(|s| {
+                (
+                    s.predicate.as_str(),
+                    s.source.title.as_str(),
+                    s.target.title.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(path, [("part", "A", "B"), ("part", "B", "C")]);
+    }
+
+    #[test]
+    fn a_trace_that_is_not_understood_is_empty_not_an_error() {
+        let (_v, _i, index) = setup(
+            &[("A.md", "---\npeer: \"[[B]]\"\n---\nx\n"), ("B.md", "x\n")],
+            &[],
+        );
+        index
+            .conn
+            .execute(
+                "UPDATE cache_inferred_edges SET derivation_json = '{\"rule\":\"future\"}'",
+                [],
+            )
+            .unwrap();
+        let a = overlay(&index, "B.md");
+        assert_eq!(a.inferred.len(), 1);
+        assert!(a.inferred[0].trace.is_empty());
+    }
+
+    #[test]
+    fn qualifiers_attach_to_the_relation_they_sit_beside() {
+        let (_v, _i, index) = setup(
+            &[
+                ("A.md", "- part:: [[B]]\n  - since:: 2020\n- up:: [[B]]\n"),
+                ("B.md", "x\n"),
+            ],
+            &[],
+        );
+        let a = overlay(&index, "A.md");
+        assert_eq!(a.assertions.len(), 1, "{:?}", a.assertions);
+        assert_eq!(a.assertions[0].predicate, "part");
+        assert_eq!(a.assertions[0].target, "B.md");
+        assert_eq!(a.assertions[0].qualifiers[0].key, "since");
+        assert_eq!(a.assertions[0].qualifiers[0].value.as_deref(), Some("2020"));
+        assert_eq!(a.assertions[0].qualifiers[0].origin, "child_block");
+        // A catalog qualifier on the same assertion key is listed beside it.
+        let key: String = index
+            .conn
+            .query_row(
+                "SELECT assertion_key FROM relation_edge_sources WHERE predicate = 'part'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        index
+            .conn
+            .execute(
+                "INSERT INTO assertion_qualifiers(assertion_key, edge_id, key, value_text, value_type, origin)
+                 VALUES(?1, NULL, 'source', 'ledger', 'text', 'catalog')",
+                [&key],
+            )
+            .unwrap();
+        let a = overlay(&index, "A.md");
+        let origins: Vec<_> = a.assertions[0]
+            .qualifiers
+            .iter()
+            .map(|q| q.origin.as_str())
+            .collect();
+        assert_eq!(origins, ["child_block", "catalog"]);
+    }
+
+    #[test]
+    fn declared_concepts_are_found_by_any_label_and_show_their_redirect() {
+        let (_v, _i, index) = setup(
+            &[("A.md", "x\n")],
+            &[
+                ("schemes/topics.json", r#"{"title":"Topics"}"#),
+                (
+                    "concepts/topics.ndjson",
+                    concat!(
+                        r#"{"id":"old","status":"merged","labels":[{"label":"Old name"}],"redirects":[{"to":"new","kind":"merged_into","effective_year":2020}]}"#,
+                        "\n",
+                        r#"{"id":"new","labels":[{"label":"Current name"},{"label":"Nickname","kind":"alt"}]}"#,
+                        "\n"
+                    ),
+                ),
+            ],
+        );
+        let reader = IndexReader::borrowed(&index.conn);
+        let hits = reader.concept_search("nick", 10).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].entity_id, "concept:topics:new");
+        assert_eq!(hits[0].matched_label.as_deref(), Some("Nickname"));
+        assert_eq!(hits[0].scheme_title.as_deref(), Some("Topics"));
+        let old = reader.concept_search("old", 10).unwrap();
+        assert_eq!(old[0].status, "merged");
+        assert_eq!(old[0].matched_label, None);
+        assert_eq!(old[0].redirects_out[0].other.title, "Current name");
+        assert_eq!(old[0].redirects_out[0].effective_year, Some(2020));
+        assert_eq!(reader.concept_search("", 10).unwrap().len(), 2);
+        assert!(reader.concept_search("zzz", 10).unwrap().is_empty());
+    }
+}
