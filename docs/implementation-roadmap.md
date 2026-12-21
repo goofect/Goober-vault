@@ -943,6 +943,14 @@ A rule that does not compile MUST be reported once on its file, rules in a depen
 
 ### ONT: Ontology and relations
 
+#### REQ-ONT-01: Typed links work without setup
+
+A property whose value is a `[[link]]` MUST be stored as a relation under its own name, declared or not.
+
+- **Done when:** `undeclared_typed_links_are_relations_in_a_plain_vault` passes.
+- **Approval:** approved
+- **Detail:** [Undeclared relations](spec/ontology-and-relations.md#undeclared-relations)
+
 #### REQ-ONT-02: Saving a relation definition loses nothing
 
 Saving a relation definition MUST change only that relation's answers in `.notes-app/predicates.json`, keeping other entries and unknown keys. A file that changed since it was read, or cannot be read, MUST be left as it is.
