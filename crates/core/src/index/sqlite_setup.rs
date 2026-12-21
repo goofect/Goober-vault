@@ -743,6 +743,30 @@ CREATE TABLE cache_inferred_edges (
 CREATE INDEX idx_inf_pred_src ON cache_inferred_edges(predicate, source_entity_id);
 CREATE INDEX idx_inf_pred_tgt ON cache_inferred_edges(predicate, target_entity_id);
 
+CREATE TABLE assertion_qualifiers (
+  qual_id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  assertion_key    TEXT NOT NULL,
+  edge_id          INTEGER REFERENCES relation_edge_sources(edge_id) ON DELETE CASCADE,
+  key              TEXT NOT NULL,
+  value_text       TEXT,
+  value_num        REAL,
+  value_int        INTEGER,
+  value_type       TEXT NOT NULL CHECK (value_type IN ('text','number','boolean','date','datetime','link','enum','list','unset')),
+  target_entity_id TEXT REFERENCES entities(entity_id) ON DELETE SET NULL,
+  origin           TEXT NOT NULL CHECK (origin IN ('span','child_block','catalog','pack')),
+  byte_start       INTEGER,
+  byte_end         INTEGER,
+  -- Markdown-sourced qualifiers belong to one parsed edge and go with it when the edge is
+  -- re-parsed. Catalog and pack qualifiers join on assertion_key alone, so they never hold an
+  -- edge_id that a rebuild would cascade away.
+  CHECK ((origin IN ('span','child_block') AND edge_id IS NOT NULL)
+      OR (origin IN ('catalog','pack') AND edge_id IS NULL)),
+  CHECK (origin NOT IN ('catalog','pack') OR (byte_start IS NULL AND byte_end IS NULL)),
+  CHECK (value_type <> 'unset' OR (value_text IS NULL AND value_num IS NULL AND value_int IS NULL)),
+  CHECK (value_type <> 'number' OR NOT (value_num IS NOT NULL AND value_int IS NOT NULL))
+);
+
+CREATE INDEX idx_qual_assertion ON assertion_qualifiers(assertion_key, key);
 CREATE TABLE scope_schema_matches (
   scope_id        TEXT NOT NULL,
   file_id         TEXT NOT NULL,
