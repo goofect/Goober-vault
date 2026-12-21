@@ -203,7 +203,7 @@ where
     }
 
     /// The note-to-note edges the declared rules imply, one per predicate, source and target,
-    /// as saved-view edges with the single origin `inferred` (roadmap section 6, tier 5). A
+    /// as saved-view edges with the single origin `inferred` (REQ-VUE-19). A
     /// graph view draws them beside the stored edges; a stored edge is never repeated here.
     /// Rows whose ends are blocks or concepts are not note edges and are left out.
     pub(super) fn inferred_view_edges(

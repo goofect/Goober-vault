@@ -101,7 +101,7 @@ pub(super) fn parse_schema_value(value: &Value, fallback_id: &str) -> Result<Sch
                 .collect()
         })
         .unwrap_or_default();
-    // `extends` is an `x-notes` member (5.2); the older top-level spelling still loads.
+    // `extends` is an `x-notes` member (REQ-PRP-14); the older top-level spelling still loads.
     let extends = notes
         .and_then(|notes| notes.get("extends"))
         .or_else(|| value.get("extends"))

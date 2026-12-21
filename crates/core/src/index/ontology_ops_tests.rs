@@ -1,4 +1,4 @@
-//! The read-only ontology queries extensions get (roadmap section 8, W4; docs/adr/A012): declared schemes and a bounded walk along one predicate.
+//! The read-only ontology queries extensions get (REQ-EXT-04; docs/adr/A012): declared schemes and a bounded walk along one predicate.
 
 use super::*;
 

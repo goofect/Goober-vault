@@ -166,7 +166,7 @@ export class EditorSession {
   private noteIdentityRegistrar: ((id: string) => boolean) | null = null;
   /** The note's real-time collaboration, when the session can take part in it (W7). */
   readonly shared: SharedNote | null;
-  /** The conflict on screen is a paused shared note (7.6), not a local save conflict. */
+  /** The conflict on screen is a paused shared note (REQ-EDT-16), not a local save conflict. */
   private sharedPause = false;
 
   constructor(
@@ -174,7 +174,7 @@ export class EditorSession {
     path: string,
     private readonly backend: EditorBackend,
     private readonly autosaveMs = AUTOSAVE_MS,
-    /** The core's live parse of this note (7.2), kept in step with every edit. */
+    /** The core's live parse of this note (REQ-EDT-10), kept in step with every edit. */
     readonly live: LiveSync | null = null,
     /** Real-time collaboration (W7); the note is shared only if the vault declares it. */
     collab: CollabBackend | null = null,
@@ -449,7 +449,7 @@ export class EditorSession {
     if (this.shared?.active && "path" in e && e.path === this.path()
       && (e.type === "file_changed" || e.type === "note_saved" || e.type === "file_created")) {
       // A shared note's file is written by one lease holder; the core tells a peer's
-      // write from an external edit (7.6). Nothing here reloads it.
+      // write from an external edit (REQ-EDT-16). Nothing here reloads it.
       if (this.inFlight) this.deferred.push(e);
       else await this.shared.materialize();
       return;
@@ -642,7 +642,7 @@ export class EditorSession {
   }
 
   /** A paused shared note: the confirmed text becomes a shared edit, and the core
-   *  writes it over the external version it was compared with (7.6). */
+   *  writes it over the external version it was compared with (REQ-EDT-16). */
   private async resolveSharedCompare(snapshot: ConflictSnapshot, mergedText: string): Promise<CompareApplyResult> {
     if (snapshot.generation !== this.editGen || snapshot.draft !== this.text) return "stale_draft";
     try {

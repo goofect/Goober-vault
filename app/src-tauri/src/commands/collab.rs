@@ -36,7 +36,7 @@ pub(crate) async fn collab_materialize(
     Ok(spawn_blocking(move || session.collab_materialize(&key)).await??)
 }
 
-/// Finishes a three-way compare on a paused shared note (7.6).
+/// Finishes a three-way compare on a paused shared note (REQ-EDT-16).
 #[tauri::command]
 pub(crate) async fn collab_resolve(
     key: String,

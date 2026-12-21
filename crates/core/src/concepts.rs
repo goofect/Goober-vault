@@ -1,4 +1,4 @@
-//! Declared schemes and reference concepts (roadmap sections 5 and 6, O1).
+//! Declared schemes and reference concepts (REQ-ONT-17).
 //!
 //! `.notes-app/schemes/<scheme-id>.json` declares a scheme. `.notes-app/concepts/<scheme-id>.ndjson`
 //! declares reference concepts that are not files: one JSON object per line. Both are optional.
@@ -315,7 +315,7 @@ impl ConceptRegistry {
     }
 }
 
-/// The packs under `<app-data>/vocab/`, read-only and device-local (roadmap section 12). Each
+/// The packs under `<app-data>/vocab/`, read-only and device-local (REQ-ONT-18). Each
 /// `vocab/<pack_id>/` holds the same `schemes/` and `concepts/` files a vault does (A001), and
 /// its rows get `origin = 'pack'`. Packs are read in folder-name order.
 pub fn pack_id_is_valid(id: &str) -> bool {

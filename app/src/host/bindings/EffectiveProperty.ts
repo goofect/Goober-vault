@@ -6,7 +6,7 @@ import type { PropertyType } from "./PropertyType";
 export type EffectiveProperty = { key: string, value_type: PropertyType,
 /**
  * Integers beyond 2^53 serialize as decimal strings so a JavaScript reader cannot round
- * them (roadmap section 9).
+ * them (REQ-PRP-11).
  */
 value: unknown | null,
 /**

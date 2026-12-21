@@ -10,7 +10,7 @@ export const collabApi = {
   collabPull: (key: string, revision: number) => invoke<CollabSync>("collab_pull", { key, revision }),
   /** Writes the converged text to the note when this device holds the lease. */
   collabMaterialize: (key: string) => invoke<CollabSync>("collab_materialize", { key }),
-  /** Finishes a three-way compare on a paused shared note (7.6). */
+  /** Finishes a three-way compare on a paused shared note (REQ-EDT-16). */
   collabResolve: (key: string, revision: number, text: string, diskHash: string) =>
     invoke<CollabSync>("collab_resolve", { key, revision, text, diskHash }),
   /** Undoes or redoes this device's last text step (D108). */

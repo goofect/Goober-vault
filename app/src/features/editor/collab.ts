@@ -168,7 +168,7 @@ export class SharedNote {
     return !!sync && sync.batches.length > 0;
   }
 
-  /** Finishes the three-way compare of a paused note (7.6). */
+  /** Finishes the three-way compare of a paused note (REQ-EDT-16). */
   async resolve(text: string, diskHash: string): Promise<CollabSync | null> {
     return this.run((revision) => this.backend.resolve(this.live.key, revision, text, diskHash));
   }

@@ -1,5 +1,5 @@
 //! Canvas views (W6): moving, adding and removing cards, and Obsidian `.canvas` import and
-//! export (4.6). The renderer never sends a view spec; it names cards and coordinates, and
+//! export (REQ-COL-04). The renderer never sends a view spec; it names cards and coordinates, and
 //! the core edits the view file, keeping everything else in it.
 
 use super::*;

@@ -203,7 +203,7 @@ pub struct EffectiveProperty {
     pub key: String,
     pub value_type: PropertyType,
     /// Integers beyond 2^53 serialize as decimal strings so a JavaScript reader cannot round
-    /// them (roadmap section 9).
+    /// them (REQ-PRP-11).
     #[ts(type = "unknown | null")]
     #[serde(serialize_with = "serialize_exact_integers")]
     pub value: Option<Value>,

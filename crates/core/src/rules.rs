@@ -3,7 +3,7 @@
 //! A `[[style]]` entry names a condition in the Stage 3 expression grammar and typed visual
 //! tokens to set on notes, blocks, rows, cards, or nodes. Files load in filename order and
 //! later matching entries override individual tokens (W3). The same files may also hold
-//! `[[derive]]` entries (6.2, `derivations.rs`), `[[derive_edge]]` entries (`inference_rules.rs`) and
+//! `[[derive]]` entries (REQ-PRP-20, `derivations.rs`), `[[derive_edge]]` entries (`inference_rules.rs`) and
 //! `[[morph]]` entries (D114); this loader
 //! reads neither, and [`read_rule_files`] is the shared way to walk the files in order.
 //!

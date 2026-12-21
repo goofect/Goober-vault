@@ -44,13 +44,13 @@ nothing unused ships. Add each when the feature lands: frontend packages to
 | --- | --- | --- |
 | `dockview-core` | 8.11 | Panes and tabs (Stage 2) |
 | `pixi.js` | 8.23 | Graph view (Stage 2) |
-| `wasmtime` (Rust crate) | pinned when added | Extension runtime (roadmap W4) |
-| `wat` (Rust dev-dependency) | pinned when added | Compile `module.wat` test fixtures (roadmap W4) |
+| `wasmtime` (Rust crate) | pinned when added | Extension runtime (the W4 workstream) |
+| `wat` (Rust dev-dependency) | pinned when added | Compile `module.wat` test fixtures (the W4 workstream) |
 
 The W2c.2 stylesheet reader uses the Rust `cssparser` crate at 0.38.0, now a direct
 `notes-core` dependency. Its source includes the MPL-2.0 license.
 
-## Extension fixtures (roadmap W4, D128)
+## Extension fixtures (the W4 workstream, D128)
 
 Manifest and module cases live in `crates/core/tests/fixtures/extensions/`: one folder per
 case with a `manifest.json`, and one `catalog.json` that lists every case and the

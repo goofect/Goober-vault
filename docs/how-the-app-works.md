@@ -83,7 +83,7 @@ Two consequences you will use constantly:
 - **The index never goes inside the vault or any sync folder.** The app
   refuses an index path that is inside the vault.
 
-The folder layout is in roadmap section 4.1. Look at it once now.
+The folder layout is described in [storage and sync](spec/storage-and-sync.md). Look at it once now.
 
 ---
 
@@ -312,7 +312,7 @@ not in the Markdown at all:
 ### 8.3 Moving a block to another note
 
 Dragging a block that has an authored `^id` into another note is a
-six-step, crash-safe operation. Steps (roadmap 5.7):
+six-step, crash-safe operation. Steps (REQ-PAT-08):
 
 1. Plan: list every note that links to `[[Source#^id]]` or
    `![[Source#^id]]`.
@@ -431,16 +431,14 @@ you may change both sides in one commit, but you still add the entry to
 
 | I need to know... | Look here |
 |---|---|
-| What a word means | Roadmap Appendix D, or section 7 above |
-| The folder layout of a vault | Roadmap 4.1 |
-| How properties, scopes and inheritance work | Roadmap 5.1 |
-| What a schema can say | Roadmap 5.2 and Appendix B |
-| How an edit is written safely | Roadmap 5.4, 5.5, and `docs/save-contract.md` |
-| How block IDs and moves work | Roadmap 4.5, 5.6, 5.7 |
-| What a formula can do | Roadmap 6 |
-| How the window is laid out | Roadmap W1 and Appendix B (`workbench.json`) |
-| How styling and tokens work | Roadmap W2 |
-| How extensions are declared and run | Roadmap W4 and Appendix B (`example-ext`) |
-| The tables the index has | Roadmap Appendix A (`schema.sql`) |
-| A decision and why | Roadmap section 11, search for `**D<number>.**`, for example `**D45.**` |
+| What a word means | The list of words above, or the [rulebook glossary](implementation-roadmap.md#glossary) |
+| The folder layout of a vault | [Storage and sync](spec/storage-and-sync.md) |
+| How properties, scopes and inheritance work | [Properties and schemas](spec/properties-and-schemas.md) |
+| How an edit is written safely | [Patching and moves](spec/patching-and-moves.md) and `docs/save-contract.md` |
+| How block IDs and moves work | [Identity and catalog](spec/identity-and-catalog.md) |
+| What a formula can do | [Queries and views](spec/queries-and-views.md) |
+| How the window is laid out and styled | [Workbench and styling](spec/workbench-and-styling.md) |
+| How extensions are declared and run | [Extensions and CLI](spec/extensions-and-cli.md) |
+| The tables the index has | [schema.sql](contracts/schema.sql) |
+| A legacy decision (`D#`) | [The legacy ID map](archive/legacy-id-map.md) |
 | Commands to build and test | `AGENTS.md` |

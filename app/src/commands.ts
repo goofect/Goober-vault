@@ -6,6 +6,7 @@ import { toggleSidebar } from "./features/sidebar/Sidebar";
 import { openCommandPalette } from "./features/commands/paletteState";
 import { openLibrary, toggleLibrary } from "./features/library/state";
 import { openConstructorCreation } from "./features/constructors/actions";
+import { openDefineRelation } from "./features/definitions/dialogState";
 import { extensionCommandIds, extensionCommands, refreshExtensions } from "./features/extensions/registry";
 import { editorSessionFor } from "./features/editor/registry";
 import { liveBlockEnd } from "./features/rules/noteRuleStyles";
@@ -90,7 +91,7 @@ async function blockAtCursor() {
   return { view, path, session, revision, block };
 }
 
-/** Writes a portable anchor for the block under the cursor of the focused editor (5.6). */
+/** Writes a portable anchor for the block under the cursor of the focused editor. */
 async function makeBlockPortable() {
   const found = await blockAtCursor();
   if (!found) return;
@@ -194,6 +195,7 @@ export const commands: Command[] = [
   { id: "restore-drafts", title: "Restore unsaved drafts from a backup", run: () => void restoreDrafts() },
   { id: "inspector.fill_properties", title: "Fill in properties", run: fillProperties },
   { id: "constructor.choose", title: "Create note with constructor", run: () => openConstructorCreation() },
+  { id: "relation.define", title: "Define a relation", run: () => { if (!state.readOnly) openDefineRelation(); } },
   // The workspace chunk opens the sheet on this event, so the entry bundle stays at budget.
   { id: "migration.run", title: "Run a migration", run: () => { if (state.info) window.dispatchEvent(new Event("migrations:open")); } },
   {
@@ -213,10 +215,13 @@ export const commands: Command[] = [
   { id: "undo-rename", title: "Undo rename or move", run: () => { if (lastRename()) void undoRename(); } },
 ];
 
+/** Commands that only write a declaration; a read-only vault does not offer them. */
+const DECLARING_COMMANDS = new Set(["relation.define"]);
+
 export function commandsForCurrentWorkspace(target?: Element | null): Command[] {
   const layoutId = state.activeLayoutId;
   const document = state.layoutRegistry?.layouts.find((layout) => layout.spec.id === layoutId);
-  const baseCommands = commands;
+  const baseCommands = state.readOnly ? commands.filter((command) => !DECLARING_COMMANDS.has(command.id)) : commands;
   const dockCommands: Command[] = (layoutId ? document?.spec.docks ?? [] : []).map((dock) => ({
     id: `dock.toggle.${dock.id}`,
     title: `Toggle dock: ${dock.id}`,
@@ -368,7 +373,7 @@ function compareBindings(
     || left.order - right.order;
 }
 
-/** The menu on a note block: one entry, the same command as the palette's (5.9, D80). */
+/** The menu on a note block: one entry, the same command as the palette's (REQ-WRK-12). */
 function openBlockMenu(request: BlockMenuRequest) {
   if (state.readOnly) return;
   const extract = commands.find((command) => command.id === "block.extract_to_note");

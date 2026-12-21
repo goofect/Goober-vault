@@ -26,7 +26,7 @@ sanitizer.
 
 Write the reader in the library crate (last row), using `zstd` and a pure-Rust xz
 decoder, and read the file through bounded reads rather than a memory map so a
-cloud-evicted file fails as unavailable instead of faulting (invariant 10). Use the
+cloud-evicted file fails as unavailable instead of faulting (INV-SYNC-02). Use the
 `zim` crate's source and the openZIM format description as references and as a
 differential test oracle on small public ZIM files. Do not take a GPL dependency
 without the owner's decision.

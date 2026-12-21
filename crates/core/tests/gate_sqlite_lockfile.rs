@@ -1,4 +1,4 @@
-//! Release gate 1 (roadmap section 10): the SQLite version and Cargo lockfile audit.
+//! Release gate 1 (INV-IDX-02): the SQLite version and Cargo lockfile audit.
 //!
 //! The runtime rule is INV-IDX-02: `sqlite_version() >= 3.54.1`, with `3.54.0` and every `3.52.x`
 //! refused. The lockfile audit stops a second SQLite binding from silently replacing the bundled

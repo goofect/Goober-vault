@@ -94,7 +94,7 @@ pub enum Error {
     /// A collaboration request on a shared note could not be carried out (W7).
     #[error("{0}")]
     Collab(String),
-    /// The `.md` file is not the version a compare was resolved against (7.6, W7).
+    /// The `.md` file is not the version a compare was resolved against (REQ-EDT-16).
     #[error("{0}")]
     CollabStaleDisk(String),
 }

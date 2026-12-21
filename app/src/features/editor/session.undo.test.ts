@@ -1,5 +1,5 @@
 // @vitest-environment node
-// Undo across stores (D98, roadmap 7.6 and the §10 "Undo across stores" cases).
+// Undo across stores (D98, REQ-EDT-17).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   AppPropertyRestore, AppPropertyState, NoteSource, NoteState, PropertyMoveOutcome, PropertyMoveRequest, Revision,

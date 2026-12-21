@@ -1,4 +1,4 @@
-// Keeps the core's LiveDoc for one editor session in step with the editor (7.2, D44).
+// Keeps the core's LiveDoc for one editor session in step with the editor (REQ-EDT-10).
 // Edits are coalesced and sent after ~150 ms of idle; one request is in flight at a time;
 // an answer is kept only while it still describes the editor's current revision, so a
 // stale parse is never used for ranges. Block ranges stay Rust-authoritative.

@@ -33,6 +33,6 @@ Toolchain: rustc 1.100.1, Cargo 1.100.1, Node 24.14.1. Run date: 2026-12-13.
 
 ## Open point
 
-Roadmap §8 W7 and the build playbook name a recorded-edit-trace spike, but do not
+The W7 workstream and the build playbook name a recorded-edit-trace spike, but do not
 specify a trace corpus, measured criteria, or thresholds. This run used synthetic
 fixtures; replay of real traces remains unmeasured.

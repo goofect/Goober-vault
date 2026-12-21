@@ -38,6 +38,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-STO-22 | verified | `default_workspace_backup_covers_every_declared_app_data_area`, `draft_snapshot_is_off_by_default_listed_with_the_vault_and_verified`, `a_backup_that_fails_verification_is_an_error` (CI) |
 | REQ-STO-23 | not built | No such warning was found |
 | REQ-STO-24 | not built | The policy is not set; `SF_DATALESS` is checked before reading |
+| REQ-STO-25 | verified | `the_live_schema_differs_from_the_contract_only_where_a014_says` (CI) |
 
 ## IDN: Identity and catalog
 
@@ -126,6 +127,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | --- | --- | --- |
 | REQ-ONT-01 | verified | `undeclared_typed_links_are_relations_in_a_plain_vault` |
 | REQ-ONT-02 | verified | the three named tests in `crates/core/src/session/tests.rs` |
+| REQ-ONT-03 | verified | `DefineRelationDialog.test.tsx`, `PropertyInspector.test.tsx` |
 | REQ-ONT-04 | verified | `declared_predicates_build_inverse_closure_and_non_blocking_diagnostics`, `reads_predicate_options_and_caps_transitive_depth` (CI) |
 | REQ-ONT-05 | verified | `invalid_predicate_documents_are_diagnostics_not_load_failures`, `bad_declarations_are_reported_and_never_stop_indexing`, `a_malformed_rule_is_reported_and_the_other_rules_still_apply` (CI) |
 | REQ-ONT-06 | verified | `declared_predicates_build_inverse_closure_and_non_blocking_diagnostics`, `property_link_suggestions_use_the_range_and_field_ranking` (CI) |

@@ -492,7 +492,7 @@ fn copy_fixtures(kind: &str, root: &Path, folder: &str) {
 }
 
 /// The vault-wide fixtures load together, and the entry schema brings the item schema with it
-/// through `extends` inside `x-notes` (5.2).
+/// through `extends` inside `x-notes` (REQ-PRP-14).
 #[test]
 fn the_vault_fixtures_load_together_with_the_real_parsers() {
     let vault = tempfile::tempdir().expect("temp vault");
