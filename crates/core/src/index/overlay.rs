@@ -77,12 +77,19 @@ pub(super) fn refresh_concepts(
     }
     // Concept entities cascade to their labels and redirects.
     tx.execute("DELETE FROM entities WHERE entity_kind = 'concept'", [])?;
-    tx.execute("DELETE FROM schemes WHERE origin = 'vault'", [])?;
+    tx.execute("DELETE FROM schemes", [])?;
     let mut scheme = tx.prepare_cached(
-        "INSERT INTO schemes(scheme_id, title, base_uri, pack_id, origin) VALUES(?1, ?2, ?3, ?4, 'vault')",
+        "INSERT INTO schemes(scheme_id, title, base_uri, pack_id, origin) VALUES(?1, ?2, ?3, ?4, ?5)",
     )?;
     for decl in registry.schemes.values() {
-        scheme.execute(params![decl.id, decl.title, decl.base_uri, decl.pack_id])?;
+        let origin = if decl.from_pack { "pack" } else { "vault" };
+        scheme.execute(params![
+            decl.id,
+            decl.title,
+            decl.base_uri,
+            decl.pack_id,
+            origin
+        ])?;
     }
     let mut entity = tx.prepare_cached(
         "INSERT INTO entities(entity_id, entity_kind, scheme_id, canonical_uri, status)
@@ -90,7 +97,7 @@ pub(super) fn refresh_concepts(
     )?;
     let mut label = tx.prepare_cached(
         "INSERT INTO concept_labels(entity_id, label, lang, kind, scope_note, origin)
-         VALUES(?1, ?2, ?3, ?4, ?5, 'scheme')",
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
     )?;
     for concept in &registry.concepts {
         let id = concept.entity_id();
@@ -101,7 +108,8 @@ pub(super) fn refresh_concepts(
                 decl.label,
                 decl.lang,
                 decl.kind,
-                decl.scope_note
+                decl.scope_note,
+                if concept.from_pack { "pack" } else { "scheme" }
             ])?;
         }
     }
@@ -507,5 +515,154 @@ mod tests {
         );
         assert_eq!(count(&index, "SELECT COUNT(*) FROM entities"), 2);
         assert_eq!(count(&index, "SELECT COUNT(*) FROM concept_labels"), 3);
+    }
+
+    fn write_pack(packs: &tempfile::TempDir, pack: &str, path: &str, text: &str) {
+        let full = packs.path().join(pack).join(path);
+        fs::create_dir_all(full.parent().unwrap()).unwrap();
+        fs::write(full, text).unwrap();
+    }
+
+    #[test]
+    fn a_vocabulary_pack_fills_the_same_tables_with_origin_pack_and_follows_its_files() {
+        let packs = tempfile::tempdir().unwrap();
+        write_pack(&packs, "pk", "schemes/alpha.json", r#"{"title":"Alpha"}"#);
+        write_pack(&packs, "pk", "concepts/alpha.ndjson", CONCEPTS);
+        let (vault_dir, _i, _vault, mut index) = setup(&[("Alpha.md", "Body\n")]);
+        index.set_vocab_dir(Some(packs.path().to_path_buf()));
+        index.sync(&Vault::open(vault_dir.path()).unwrap()).unwrap();
+        assert_eq!(
+            count(
+                &index,
+                "SELECT COUNT(*) FROM schemes WHERE scheme_id='alpha' AND origin='pack' AND pack_id='pk'"
+            ),
+            1
+        );
+        assert_eq!(
+            count(
+                &index,
+                "SELECT COUNT(DISTINCT entity_id) FROM concept_labels WHERE label='Field' AND origin='pack'"
+            ),
+            2
+        );
+        assert_eq!(
+            count(
+                &index,
+                "SELECT COUNT(*) FROM entity_redirects WHERE old_entity_id='concept:alpha:c3'"
+            ),
+            1
+        );
+        // A change inside the pack replaces its rows; removing the pack removes them.
+        write_pack(&packs, "pk", "concepts/alpha.ndjson", "{\"id\":\"c9\"}\n");
+        index.sync(&Vault::open(vault_dir.path()).unwrap()).unwrap();
+        assert_eq!(
+            count(
+                &index,
+                "SELECT COUNT(*) FROM entities WHERE entity_kind='concept'"
+            ),
+            1
+        );
+        fs::remove_dir_all(packs.path().join("pk")).unwrap();
+        index.sync(&Vault::open(vault_dir.path()).unwrap()).unwrap();
+        assert_eq!(count(&index, "SELECT COUNT(*) FROM schemes"), 0);
+        assert_eq!(
+            count(
+                &index,
+                "SELECT COUNT(*) FROM entities WHERE entity_kind='concept'"
+            ),
+            0
+        );
+    }
+
+    #[test]
+    fn the_vaults_own_scheme_wins_over_a_pack_and_the_clash_is_reported() {
+        let packs = tempfile::tempdir().unwrap();
+        write_pack(
+            &packs,
+            "pk",
+            "schemes/alpha.json",
+            r#"{"title":"Pack Alpha"}"#,
+        );
+        write_pack(&packs, "pk", "concepts/alpha.ndjson", CONCEPTS);
+        write_pack(&packs, "pk", "schemes/beta.json", r#"{"title":"Beta"}"#);
+        let (vault_dir, _i, _vault, mut index) = setup(&[("Alpha.md", "Body\n")]);
+        write_decl(
+            &vault_dir,
+            "schemes/alpha.json",
+            r#"{"title":"Vault Alpha"}"#,
+        );
+        write_decl(&vault_dir, "concepts/alpha.ndjson", "{\"id\":\"v1\"}\n");
+        index.set_vocab_dir(Some(packs.path().to_path_buf()));
+        let vault = Vault::open(vault_dir.path()).unwrap();
+        index.sync(&vault).unwrap();
+        assert_eq!(
+            count(
+                &index,
+                "SELECT COUNT(*) FROM schemes WHERE scheme_id='alpha' AND origin='vault' AND title='Vault Alpha'"
+            ),
+            1
+        );
+        assert_eq!(
+            count(
+                &index,
+                "SELECT COUNT(*) FROM schemes WHERE scheme_id='beta' AND origin='pack'"
+            ),
+            1
+        );
+        assert_eq!(
+            count(
+                &index,
+                "SELECT COUNT(*) FROM entities WHERE entity_kind='concept'"
+            ),
+            1,
+            "only the vault's own concept"
+        );
+        assert!(vault.diagnostics().iter().any(|d| matches!(
+            d.kind,
+            DiagnosticKind::InvalidConceptDeclaration
+        ) && d.message.contains("already declared")));
+    }
+
+    #[test]
+    fn a_link_valued_qualifier_can_name_a_pack_concept_and_deleting_the_pack_never_touches_notes() {
+        let packs = tempfile::tempdir().unwrap();
+        write_pack(&packs, "pk", "concepts/alpha.ndjson", "{\"id\":\"k1\"}\n");
+        let notes = "- part:: [[B]]\n  - source:: [[alpha:k1]]\n";
+        let (vault_dir, _i, _vault, mut index) = setup(&[("A.md", notes), ("B.md", "Body\n")]);
+        let linked = |index: &Index| {
+            count(
+                index,
+                "SELECT COUNT(*) FROM assertion_qualifiers WHERE target_entity_id = 'concept:alpha:k1'",
+            )
+        };
+        fs::write(
+            vault_dir.path().join(".notes-app/predicates.json"),
+            r#"{"part":{}}"#,
+        )
+        .unwrap();
+        index.sync(&Vault::open(vault_dir.path()).unwrap()).unwrap();
+        assert_eq!(
+            count(&index, "SELECT COUNT(*) FROM assertion_qualifiers"),
+            1
+        );
+        assert_eq!(linked(&index), 0);
+        index.set_vocab_dir(Some(packs.path().to_path_buf()));
+        index.sync(&Vault::open(vault_dir.path()).unwrap()).unwrap();
+        assert_eq!(linked(&index), 1);
+        fs::remove_dir_all(packs.path().join("pk")).unwrap();
+        index.sync(&Vault::open(vault_dir.path()).unwrap()).unwrap();
+        assert_eq!(linked(&index), 0);
+        assert_eq!(
+            fs::read_to_string(vault_dir.path().join("A.md")).unwrap(),
+            notes
+        );
+        // The packs never write assertion qualifiers.
+        assert_eq!(
+            count(
+                &index,
+                "SELECT COUNT(*) FROM assertion_qualifiers WHERE origin IN ('pack','catalog')"
+            ),
+            0
+        );
     }
 }
