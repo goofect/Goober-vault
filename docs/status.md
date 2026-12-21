@@ -102,6 +102,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 
 | ID | State | Evidence |
 | --- | --- | --- |
+| REQ-ONT-01 | verified | `undeclared_typed_links_are_relations_in_a_plain_vault` |
 
 ## VUE: Queries and views
 

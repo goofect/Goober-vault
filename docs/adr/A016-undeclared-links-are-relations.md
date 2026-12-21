@@ -1,6 +1,6 @@
 # A016: An undeclared typed link is a relation
 
-Status: accepted (stated by the legacy roadmap, section 6.1, and the rulebook's build order)
+Status: accepted (REQ-ONT-01)
 
 ## Context
 

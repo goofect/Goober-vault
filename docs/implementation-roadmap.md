@@ -848,6 +848,13 @@ Before the app adopts a third-party YAML writer, that writer MUST keep every byt
 
 ### ONT: Ontology and relations
 
+#### REQ-ONT-01: Typed links work without setup
+
+A property whose value is a `[[link]]` MUST be stored as a relation under its own name, declared or not.
+
+- **Done when:** `undeclared_typed_links_are_relations_in_a_plain_vault` passes.
+- **Approval:** approved
+
 **Text still to move**
 
 ##### Ontological capabilities
