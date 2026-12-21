@@ -52,6 +52,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 
 | ID | State | Evidence |
 | --- | --- | --- |
+| REQ-WRK-01 | verified | "go to note" tests in `CommandPalette.test.tsx` |
 
 ## EXT: Extensions and CLI
 
