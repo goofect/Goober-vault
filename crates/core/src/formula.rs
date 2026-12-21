@@ -8,10 +8,10 @@ use ts_rs::TS;
 
 use crate::{Error, Result};
 
-const MAX_BYTES: usize = 4096;
-const MAX_NODES: usize = 128;
+pub(crate) const MAX_BYTES: usize = 4096;
+pub(crate) const MAX_NODES: usize = 128;
 pub(crate) const MAX_DEPTH: usize = 16;
-const MAX_FILTERS: usize = 4;
+pub(crate) const MAX_FILTERS: usize = 4;
 pub(crate) const MAX_CELL_SCAN: usize = 10_000;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

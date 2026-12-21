@@ -13,8 +13,8 @@ use wasmtime::{
 
 use crate::{
     Capability, Entrypoint, EntrypointResult, ExtensionDiagnostic, ExtensionManifest,
-    HostQuerySpec, HostRequestContext, HostRequestHandler, validate_entrypoint_payload,
-    validate_entrypoint_result,
+    HostQuerySpec, HostRequestContext, HostRequestHandler, HostTraverseSpec,
+    validate_entrypoint_payload, validate_entrypoint_result,
 };
 
 const MAX_ABI_BYTES: usize = 1_048_576;
@@ -506,6 +506,9 @@ fn host_request(mut caller: Caller<'_, StoreData>, ptr: i32, len: i32) -> wasmti
 enum HostRequest {
     NoteRead(String),
     QueryRun { spec: HostQuerySpec, limit: u32 },
+    OntologySchemes,
+    OntologyPredicates,
+    GraphTraverse(HostTraverseSpec),
 }
 
 fn respond_to_request(data: &mut StoreData, request: &[u8]) -> Vec<u8> {
@@ -515,7 +518,10 @@ fn respond_to_request(data: &mut StoreData, request: &[u8]) -> Vec<u8> {
     };
     let required = match request {
         HostRequest::NoteRead(_) => Capability::ReadNotes,
-        HostRequest::QueryRun { .. } => Capability::ReadIndex,
+        HostRequest::QueryRun { .. }
+        | HostRequest::OntologySchemes
+        | HostRequest::OntologyPredicates
+        | HostRequest::GraphTraverse(_) => Capability::ReadIndex,
     };
     if !data.capabilities.contains(&required) {
         return error_response(
@@ -643,6 +649,9 @@ fn run_host_request(
         HostRequest::QueryRun { spec, limit } => {
             host.query_run(spec, limit, context, &mut response)?
         }
+        HostRequest::OntologySchemes => host.ontology_get_schemes(context, &mut response)?,
+        HostRequest::OntologyPredicates => host.ontology_get_predicates(context, &mut response)?,
+        HostRequest::GraphTraverse(spec) => host.graph_traverse(spec, context, &mut response)?,
     }
     Ok(response.bytes)
 }
@@ -719,9 +728,77 @@ fn parse_host_request(bytes: &[u8]) -> Result<HostRequest, String> {
             };
             Ok(HostRequest::QueryRun { spec, limit })
         }
+        Some("ontology.get_schemes") if object.len() == 1 => Ok(HostRequest::OntologySchemes),
+        Some("ontology.get_predicates") if object.len() == 1 => Ok(HostRequest::OntologyPredicates),
+        Some("graph.traverse")
+            if object.keys().all(|key| {
+                [
+                    "op",
+                    "start",
+                    "predicate",
+                    "direction",
+                    "max_depth",
+                    "limit",
+                    "include_inferred",
+                ]
+                .contains(&key.as_str())
+            }) =>
+        {
+            parse_traverse(object).map(HostRequest::GraphTraverse)
+        }
         Some(_) => Err("The host request operation or its fields are invalid.".into()),
         None => Err("The host request requires a string op.".into()),
     }
+}
+
+fn parse_traverse(
+    object: &serde_json::Map<String, serde_json::Value>,
+) -> Result<HostTraverseSpec, String> {
+    let text = |key: &str| {
+        object
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .filter(|value| !value.trim().is_empty())
+            .map(str::to_owned)
+            .ok_or_else(|| format!("graph.traverse requires a non-empty {key}."))
+    };
+    let incoming = match object.get("direction").map(serde_json::Value::as_str) {
+        None | Some(Some("outgoing")) => false,
+        Some(Some("incoming")) => true,
+        Some(_) => return Err("graph.traverse direction must be outgoing or incoming.".into()),
+    };
+    let max_depth = match object.get("max_depth") {
+        None => None,
+        Some(depth) => Some(
+            depth
+                .as_u64()
+                .filter(|depth| (1..=32).contains(depth))
+                .ok_or_else(|| "graph.traverse max_depth must be from 1 to 32.".to_owned())?
+                as u8,
+        ),
+    };
+    let limit = match object.get("limit") {
+        None => 1000,
+        Some(limit) => limit
+            .as_u64()
+            .filter(|limit| (1..=1000).contains(limit))
+            .ok_or_else(|| "graph.traverse limit must be from 1 to 1,000.".to_owned())?
+            as u32,
+    };
+    let include_inferred = match object.get("include_inferred") {
+        None => true,
+        Some(value) => value
+            .as_bool()
+            .ok_or_else(|| "graph.traverse include_inferred must be a boolean.".to_owned())?,
+    };
+    Ok(HostTraverseSpec {
+        start: text("start")?,
+        predicate: text("predicate")?,
+        incoming,
+        max_depth,
+        limit,
+        include_inferred,
+    })
 }
 
 fn parse_query_spec(value: serde_json::Value) -> Result<HostQuerySpec, String> {

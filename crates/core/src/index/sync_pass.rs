@@ -46,8 +46,7 @@ impl Index {
             )),
             Err(OpenFailure::Fatal(error)) => Err(error.into()),
             Err(OpenFailure::Rebuild(reason)) => {
-                remove_db(path);
-                let conn = try_open(path).map_err(OpenFailure::into_sql)?;
+                let conn = rebuild_db(path).map_err(OpenFailure::into_sql)?;
                 let why = if existed { Some(reason) } else { None };
                 Ok((
                     Index {

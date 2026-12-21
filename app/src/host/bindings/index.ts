@@ -237,6 +237,7 @@ export type * from "./ViewBlockResult";
 export type * from "./ViewBlockSaveRequest";
 export type * from "./ViewBlockSeverity";
 export type * from "./ViewBlockTarget";
+export type * from "./ViewLens";
 export type * from "./WindowGeometry";
 export type * from "./WorkInfo";
 export type * from "./WorkStatus";

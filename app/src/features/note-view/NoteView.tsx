@@ -64,7 +64,7 @@ const suggest: Suggestions = {
       : host.linkSuggest(q, 30).catch(() => []));
     if (!found.length) return found;
     // Enrichment is optional: a failed read leaves the plain suggestions.
-    const badges = new Map((await host.noteBadges(found.map((note) => note.path)).catch(() => []))
+    const badges = new Map((await host.noteBadges(found.filter((note) => !note.concept).map((note) => note.path)).catch(() => []))
       .map((badge) => [badge.path, statusBadge(badge)] as const));
     return found.map((note) => ({ ...note, badge: badges.get(note.path) ?? null }));
   },
