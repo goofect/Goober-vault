@@ -215,41 +215,6 @@ A failure in any of these four gates blocks the merge.
 
 ### Verification by subsystem
 
-#### Storage, SQLite, and sync
-
-- Writes are serialized, and parallel parsing is deterministic.
-- A `user_version` bump rebuilds atomically through a temp file, clears stale `-wal`/`-shm`, and leaves `drafts.sqlite` untouched.
-- `PRAGMA foreign_keys = ON` is set on every connection.
-- SQLite is `>= 3.54.1` (`3.55.0` target).
-- Vault and remote paths are refused, and the read-only fallback stays live.
-- A save made during a 10k-note index finishes before indexing ends.
-- Eviction never deletes.
-- Conflict copies are skipped or flagged without aborting open, and temp namespaces are ignored.
-
-#### Identity, catalog, and retirement
-
-- Block IDs survive edits, renames, and rebuilds.
-- `|` is rejected from `file_id`/`block_id`.
-- `block_aliases` flatten to 1 hop on `alias.add`.
-- A truncated segment halts cleanly (`sync incomplete`).
-- A deleted and recreated note keeps its old app values orphaned.
-- A block app value mints an ID.
-- Orphan reviews survive a restart.
-- An interrupted rename converges identically at open and in session.
-- Undoing a first write emits `remove`.
-- The full retirement, pruning, and returning-device suite passes per `docs/spec/device-retirement.md`.
-
-#### Offsets, patching, and moves
-
-- `SourceOffsetMap` round-trips LF, CRLF, lone CR, mixed endings, emoji, and BOM.
-- Comrak dialect fixtures pass: table `sourcepos`, same-line `$$...$$`, and frontmatter wikilink lists.
-- A no-op patch is byte-identical.
-- The messy YAML corpus runs against `yamlpath`+`yamlpatch` and `oneyaml`.
-- A stale revision is rejected with 0 writes.
-- A property added before `^id` keeps the anchor last.
-- `Make portable` is deterministic.
-- Block move and `extract_to_note` recover from a crash, with Finish/Dismiss.
-
 #### Properties, schemas, and ontology
 
 *Properties and conflicts*
@@ -331,10 +296,10 @@ Add a requirement directly under its topic heading, above that topic's **Text st
 
 | Code | Topic | Topic spec |
 | --- | --- | --- |
-| `STO` | Storage and sync | `docs/spec/storage-and-sync.md` |
-| `IDN` | Identity and catalog | `docs/spec/identity-and-catalog.md` |
+| `STO` | Storage and sync | [`docs/spec/storage-and-sync.md`](spec/storage-and-sync.md) |
+| `IDN` | Identity and catalog | [`docs/spec/identity-and-catalog.md`](spec/identity-and-catalog.md) |
 | `RET` | Device retirement | [`docs/spec/device-retirement.md`](spec/device-retirement.md) |
-| `PAT` | Patching and moves | `docs/spec/patching-and-moves.md` |
+| `PAT` | Patching and moves | [`docs/spec/patching-and-moves.md`](spec/patching-and-moves.md) |
 | `PRP` | Properties and schemas | `docs/spec/properties-and-schemas.md` |
 | `ONT` | Ontology and relations | `docs/spec/ontology-and-relations.md` |
 | `VUE` | Queries and views | `docs/spec/queries-and-views.md` |
@@ -348,133 +313,511 @@ A topic spec that does not exist yet is written when its topic moves. Until then
 
 ### STO: Storage and sync
 
-**Text still to move**
+#### REQ-STO-01: Databases stay outside the vault and off network drives
 
-##### Stage 0: Baseline and storage safety
+The app's SQLite databases (`index.sqlite`, `drafts.sqlite`) MUST be kept in a local, non-roaming app-data folder or a local folder the person chose, never inside the vault and never on a network, UNC, or remote drive.
 
-**Preserve the baseline.** Keep the single SQLite writer thread, parallel Comrak parsing, separate read-only index connection, and virtualized file tree.
+- **Done when:** `the_index_must_not_live_inside_the_vault`, `writable_index_and_draft_paths_are_derived_outside_the_vault` and `classifies_network_and_fuse_filesystems` pass, and `storage_detection_platform_probe` passes against a network mount.
+- **Approval:** approved
+- **Basis:** INV-IDX-01
+- **Detail:** [Storage and sync](spec/storage-and-sync.md#where-the-databases-live)
 
-**Harden the SQLite version and Cargo gate.**
+#### REQ-STO-02: Databases stay out of synced folders
 
-- Target `rusqlite 0.44.0` / `libsqlite3-sys 0.41.0`, which bundles SQLite `3.55.0` (MSRV Rust `1.88`/`1.89`).
-- Assert runtime `SELECT sqlite_version() >= 3.54.1` at startup and in CI. This floor closes:
-  - The WAL-reset bug present since `3.7.0`.
-  - The withdrawn `3.52.0` release.
-  - `CVE-2026-11822` (`< 3.53.2`).
-  - The Oct 30, 2026 CVE wave (`< 3.54.0`), including `CVE-2026-119375`/`RUSTSEC-2026-0459`.
-  - The `3.54.0` 32-bit heap overflow.
-- Note that `3.55.0` adds `SQLITE_LIMIT_CTES`.
-- Audit lockfiles for `links = "sqlite3"` version blockers (`sqlx-sqlite 0.9.0`, `matrix-sdk-sqlite 0.19.1`, `sqlcipher-src`), and prevent silent transitive downgrades.
-- Plan for manual table rebuilds. `ALTER TABLE` in `3.53.0+` adds and removes `NOT NULL` and `CHECK`, but column type changes, `UNIQUE`, and foreign keys still require a rebuild.
+The app's SQLite databases MUST NOT be kept inside a sync-managed folder.
 
-**Keep databases local.**
+- **Done when:** A test to write shows that an index folder inside a declared sync root is refused.
+- **Approval:** approved
+- **Detail:** [Storage and sync](spec/storage-and-sync.md#where-the-databases-live)
 
-- Store `index.sqlite` (`synchronous = NORMAL`) and `drafts.sqlite` (`synchronous = FULL`) in the local, non-roaming app-data directory.
-- Refuse paths inside vaults or on remote, UNC, or network drives. Never place `-wal` files on synced or remote mounts.
-- Fall back to a live, in-memory, read-only vault when no local folder is writable.
+#### REQ-STO-03: The SQLite version floor
 
-**Treat advisory locks as best effort.** Revision checks remain the true write guard. OS `flock()`/`fcntl()`/`lockf()` locks are cooperative guards on local files only. They give no guarantee against:
+Every app-owned SQLite database MUST check at startup, and CI MUST check, that `SELECT sqlite_version()` is at least `3.54.1`, refusing `3.52.x` and `3.54.0`. The lockfile MUST hold one SQLite binding at the required versions.
 
-- Non-cooperative external editors.
-- BSD NFS no-ops.
-- Byte-range emulation quirks on Linux NFS (`>= 2.6.12`) and SMB (`>= 5.5`).
-- `fork()` ownership bugs and lock-upgrade races.
-- NFSv3 NLM stale locks and NFSv4.x lease drops.
-- `mmap` incompatibility.
+- **Done when:** `sqlite_version_policy_requires_3_54_1_or_later`, `linked_bundled_sqlite_meets_the_wal_reset_floor`, `the_bundled_sqlite_meets_the_version_rule`, `the_lockfile_has_one_sqlite_binding_at_the_required_versions` pass.
+- **Approval:** approved
+- **Basis:** INV-IDX-02
+- **Detail:** [Storage and sync](spec/storage-and-sync.md#sqlite-versions)
 
-##### Filesystem layout
+#### REQ-STO-04: Safe connection settings
 
-```text
-<vault>/
-  *.md                                      portable notes & authored ^block-id anchors
-  .notes-app/
-    vault.json                              { "vault_id": "<id>" } — synced vault identity
-    schemes/<scheme-id>.json                optional namespace, pack bindings & RDF 1.1/SKOS maps
-    concepts/<scheme-id>.ndjson             optional non-file reference entries for [[ completion
-    schemas/<schema-id>.schema.json         typed schemas (x-notes.{ontology, storage, ui})
-    schemas/.versions/<hash>.json           immutable schema version blobs
-    predicates.json                         relation algebra, qualifiers, promotion, cycle policies
-    tasks.json                              declared task statuses (open | complete | excluded)
-    catalog/<device-id>/<evt-or-seg>.ndjson 1 file/event in sync folders; segments only post-spike
-    catalog/<device-id>/checkpoint-<clock-hash>.json
-    materializations/                       W7 single-writer lease markers
-    yrs/                                    W7 append-only Yrs CRDT update logs
-    rules/*.toml                            [[derive]], [[derive_edge]], and [[style]] rules
-    views/*.json                            saved views & canvas layouts (with optional lens)
-    layouts/*.json                          declared panel trees & docks
-    keymap.json                             key chords & `when` clauses
-    migrations/*.json                       declared bulk refactors (W5)
-    contexts/*.json                         deterministic context slice specs (W5)
-    extensions/<id>/manifest.json           WASM extensions (ABI v1, W4)
-    themes/*.tokens.json                    theme token definitions (W2a)
-    themes/bindings.json                    active theme bindings (W2a)
-    themes/free-form.css                    optional user stylesheet, off per device (W2c)
+`index.sqlite` MUST use WAL with `synchronous = NORMAL`, `drafts.sqlite` MUST use WAL with `synchronous = FULL`, and every connection MUST set `foreign_keys = ON`.
 
-<per-user app data>/                        (local, non-roaming, never synced, never in vault)
-  sync.json                                 sync roots, conflict-copy patterns, chosen data folder
-  vaults.json                               vault_id -> last known path hints only
-  contexts-cache/                           locally cached JSON-LD 1.1 @context files (no remote fetch)
-  library/                                  W8 Encyclopedia Library & its indexes
-  vocab/<pack_id>/                          read-only external vocabulary packs (MSC, MeSH, GO, WD, LCSH)
-  vaults/<vault_id>/
-    index.sqlite                            derived rebuildable index (WAL, synchronous=NORMAL)
-    drafts.sqlite                           durable unsaved drafts (WAL, synchronous=FULL)
-    device.json                             device_id, last_sequence, local_counter (+ counter lock)
-    journal/                                block move, extraction, and rename journals
-    extensions-enabled.json                 device-local enabled extension IDs
-    dismissed-reviews.json                  dismissed orphan/relink reviews
-    workspace-state.json                    active layout, tabs, geometry, zoom, col/sort overrides
-```
+- **Done when:** `index_and_reader_connections_use_the_safe_sqlite_profile`, `draft_store_uses_the_supported_sqlite_floor_and_safe_profile` pass.
+- **Approval:** approved
+
+#### REQ-STO-05: One writer, separate readers
+
+Index writes MUST go through one writer thread, reads MUST use a separate read-only connection, and parallel parsing MUST give the same result as parsing one note at a time.
+
+- **Done when:** `one_writer_takes_saves_from_many_threads_while_readers_search`, `reader_connection_cannot_write`, `parallel_indexing_matches_parsing_one_note_at_a_time` pass.
+- **Approval:** approved
+
+#### REQ-STO-06: Saves do not wait for indexing
+
+A save made while a 10,000-note index pass is running MUST finish before indexing ends.
+
+- **Done when:** `save_completes_while_a_large_vault_index_pass_is_active` passes.
+- **Approval:** approved
+
+#### REQ-STO-07: The index rebuilds atomically
+
+A change of index schema version, or a damaged index, MUST rebuild into a temporary file and swap it in, clearing stale `-wal` and `-shm` files. Readers keep the old index until then, and `drafts.sqlite` is not touched.
+
+- **Done when:** `a_rebuild_swaps_a_finished_file_in_and_clears_stale_sidecars`, `a_schema_version_mismatch_drops_the_derived_index_and_rebuilds`, `a_damaged_index_is_rebuilt`, `readers_see_the_old_index_until_a_rebuild_commits` pass.
+- **Approval:** provisional
+- **Detail:** [Storage and sync](spec/storage-and-sync.md#rebuilding-the-index)
+
+#### REQ-STO-08: Paths that differ only by case still index
+
+The index MUST keep a lower-cased form of each path, indexed and not unique, so paths that differ only by case index without failing.
+
+- **Done when:** `paths_that_differ_only_by_case_index_cleanly_and_share_a_fold` passes.
+- **Approval:** provisional
+- **Detail:** [Storage and sync](spec/storage-and-sync.md#rebuilding-the-index)
+
+#### REQ-STO-09: No usable folder means read-only
+
+When the default app-data folder is remote or unwritable, the app MUST ask once per session for a local folder and, without one, open the vault read-only with an in-memory database.
+
+- **Done when:** `a_read_only_vault_has_an_in_memory_index_and_writes_nothing` passes, and the folder-prompt tests in `app/src/state/vault.test.ts` pass.
+- **Approval:** approved
+- **Detail:** [Storage and sync](spec/storage-and-sync.md#read-only-sessions)
+
+#### REQ-STO-10: Read-only sessions stay current
+
+A read-only session MUST keep running the watcher and incremental parser against an in-memory database, and MUST NOT write to disk or to the vault.
+
+- **Done when:** `a_read_only_vault_stays_current_and_refresh_rescans`, `a_read_only_vault_has_an_in_memory_index_and_writes_nothing` pass.
+- **Approval:** approved
+- **Detail:** [Storage and sync](spec/storage-and-sync.md#read-only-sessions)
+
+#### REQ-STO-11: Revision checks guard writes
+
+Every write to a note MUST check the revision it was read at. Advisory locks are best effort and MUST NOT be the only guard.
+
+- **Done when:** `save_is_compare_and_swap`, `d151_save_conflicts_when_another_writer_holds_the_note_file_lock` pass.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Storage and sync](spec/storage-and-sync.md#locks)
+
+#### REQ-STO-12: The app recognizes its own writes
+
+Writes the app makes MUST carry a write token, so the watcher tells them apart from external edits.
+
+- **Done when:** `token_matches_only_the_issued_bytes`, `deletion_token_matches_only_an_absent_path`, `app_saves_are_reported_as_saves_not_external_changes` pass.
+- **Approval:** approved
+
+#### REQ-STO-13: Eviction is not deletion
+
+A cloud-evicted or placeholder file MUST be detected from platform attributes before it is read and treated as unavailable. It MUST NOT be treated as deleted until the platform confirms the path is gone.
+
+- **Done when:** `reading_an_unavailable_note_keeps_its_indexed_blocks`, `rebuilding_with_an_unavailable_note_keeps_its_effective_cache_and_block_identity`, `unavailable_source_note_does_not_become_a_relink_review` pass, as does release gate 3.
+- **Approval:** approved
+- **Basis:** INV-SYNC-02
+- **Detail:** [Storage and sync](spec/storage-and-sync.md#cloud-placeholders)
+
+#### REQ-STO-14: Placeholders hydrate without hanging
+
+Placeholder files MUST hydrate on demand with bounded concurrency and visible progress.
+
+- **Done when:** `active_download_is_visible_as_a_diagnostic` passes, and a test to write shows the concurrency bound.
+- **Approval:** approved
+- **Basis:** INV-SYNC-02
+- **Detail:** [Storage and sync](spec/storage-and-sync.md#cloud-placeholders)
+
+#### REQ-STO-15: A note that empties itself is flagged
+
+A suspicious 0-byte overwrite MUST be flagged, without silently wiping the note's index history.
+
+- **Done when:** A test to write empties an indexed note from outside and sees a flag.
+- **Approval:** approved
+- **Detail:** [Storage and sync](spec/storage-and-sync.md#cloud-placeholders)
+
+#### REQ-STO-16: Two sync tools on one vault are reported
+
+A vault under a cloud-sync root that also carries another sync tool's marker, such as `.stfolder`, MUST get a first-run warning.
+
+- **Done when:** `layered_cloud_and_syncthing_roots_produce_a_vault_warning`, `finds_markers_known_roots_and_dropbox_configuration` pass.
+- **Approval:** approved
+
+#### REQ-STO-17: Conflict copies never block an open
+
+Conflict copies and unrecognized files MUST NOT stop a vault from opening: they are skipped or flagged and left in place. Syncthing temporary names (`.syncthing.*`, `~syncthing~`) MUST be ignored.
+
+- **Done when:** `any_subset_of_artifacts_is_survivable`, `conflict_copies_are_flagged_and_left_in_place`, `conflict_copies_need_an_original_beside_them_and_case_collisions_are_flagged` pass, as does release gate 3.
+- **Approval:** approved
+- **Basis:** INV-SYNC-02
+- **Detail:** [Storage and sync](spec/storage-and-sync.md#conflict-copies)
+
+#### REQ-STO-18: Sync settings are the person's own
+
+The device-local `sync.json` MUST hold the declared sync roots, custom conflict-copy patterns, and any custom app-data folder, and conflict-copy detection MUST be extensible through it.
+
+- **Done when:** `sync_settings_declare_roots_and_add_or_remove_conflict_patterns`, `sync_settings_reload_when_the_file_changes`, `remembering_the_index_folder_keeps_other_keys_and_never_replaces_a_broken_file` pass.
+- **Approval:** approved
+- **Detail:** [Storage and sync](spec/storage-and-sync.md#syncjson)
+
+#### REQ-STO-19: Network vaults open with care
+
+A vault on a network, UNC, or remote drive MUST be allowed, with a warning, and read through the cautious placeholder and timeout path.
+
+- **Done when:** `classifies_network_and_fuse_filesystems` and `recognizes_unc_paths_and_drive_letters` pass, and `storage_detection_platform_probe` passes against a network mount.
+- **Approval:** approved
+
+#### REQ-STO-20: Import never changes or overwrites
+
+Import MUST leave its source unchanged, verify copies with BLAKE3, skip symlinks, and never overwrite.
+
+- **Done when:** `import_and_export_leave_the_source_untouched`, `import_preserves_hidden_files_and_never_follows_symlinks_or_overwrites`, `a_copy_that_fails_verification_is_reported_and_not_left_behind` pass.
+- **Approval:** approved
+- **Detail:** [Storage and sync](spec/storage-and-sync.md#import-export-and-backup)
+
+#### REQ-STO-21: Export is plain Markdown
+
+Export MUST write plain Markdown and leave out `.notes-app/`.
+
+- **Done when:** `obsidian_export_excludes_app_data_and_backup_verifies_manifest` passes.
+- **Approval:** approved
+- **Basis:** INV-PORT-01
+- **Detail:** [Storage and sync](spec/storage-and-sync.md#import-export-and-backup)
+
+#### REQ-STO-22: Backups are verified and leave device state behind
+
+A workspace backup MUST be verified with BLAKE3 and MUST leave out device-local files, except a `drafts.sqlite` snapshot the person opts into.
+
+- **Done when:** `default_workspace_backup_covers_every_declared_app_data_area`, `draft_snapshot_is_off_by_default_listed_with_the_vault_and_verified`, `a_backup_that_fails_verification_is_an_error` pass.
+- **Approval:** approved
+- **Detail:** [Storage and sync](spec/storage-and-sync.md#import-export-and-backup)
+
+#### REQ-STO-23: Offline Syncthing damage is warned about
+
+The app MUST warn when edits made on offline Syncthing devices may have corrupted metadata spread across several files.
+
+- **Done when:** A test to write builds such a vault and sees the warning.
+- **Approval:** approved
+- **Detail:** [Storage and sync](spec/storage-and-sync.md#conflict-copies)
+
+#### REQ-STO-24: macOS does not materialize files by accident
+
+On macOS the app MUST set `IOPOL_MATERIALIZE_DATALESS_FILES_OFF` and handle `EDEADLK` cleanly.
+
+- **Done when:** A manual check on macOS reads a dataless file and nothing downloads until asked.
+- **Approval:** approved
+- **Detail:** [Storage and sync](spec/storage-and-sync.md#cloud-placeholders)
 
 ### IDN: Identity and catalog
 
-**Text still to move**
+#### REQ-IDN-01: A vault keeps its identity when moved
 
-##### Stage 1: Identity, catalog, transfer, and cloud-sync resilience
+The vault's identity MUST be `{ "vault_id": "<id>" }` in `.notes-app/vault.json`, and device-local state MUST be keyed by it, not by the folder path.
 
-**Vault identity.** Store it in `.notes-app/vault.json`. Show a `Back up and recreate` banner if the file is invalid or unwritable.
+- **Done when:** `first_open_mints_an_id_and_later_opens_read_it`, `a_moved_vault_keeps_its_id_without_asking`, `a_moved_vault_reuses_its_index_and_stores` pass.
+- **Approval:** approved
+- **Detail:** [Identity and catalog](spec/identity-and-catalog.md#vault-identity)
 
-**Sync-safe catalog layout.**
+#### REQ-IDN-02: A broken identity opens read-only
 
-- Emit **1 immutable file per event** inside any detected or declared sync folder.
-- Keep segment rollover (`500` events / `1 MiB`) strictly off synced folders until a provider passes every scenario in `docs/spikes/catalog-sync.md`.
-- Create checkpoints at `1,000` events / `16 MiB`, ordered by vector-clock dominance.
+An invalid or unwritable `vault.json` MUST force a read-only open with a banner offering "Back up and recreate".
 
-**Conflict copies and temp files.** On startup and watch:
+- **Done when:** `a_broken_identity_file_is_preserved_and_writable_identity_is_refused`, `backup_and_recreate_preserves_the_invalid_file_before_writing_a_new_id`, `a_writable_open_with_an_invalid_identity_falls_back_to_read_only_and_offers_recovery` pass.
+- **Approval:** approved
+- **Detail:** [Identity and catalog](spec/identity-and-catalog.md#vault-identity)
 
-- Never abort workspace open because of an unparseable or conflicted filename. Skip or quarantine unrecognized files with a warning.
-- Ignore Syncthing temp namespaces (`.syncthing.*`, `~syncthing~`).
-- Deduplicate re-ingested event IDs.
-- Flag probable sibling conflict copies (`conflicted copy`, `.sync-conflict-*`, `ops-2.jsonl`) for manual review.
-- Warn about multi-file metadata corruption across offline Syncthing devices.
+#### REQ-IDN-03: Headings carry no anchors
 
-**Dataless files and cloud eviction.**
+The app MUST NOT write a `^block-id` anchor onto a heading. A heading is addressed by its heading path in Markdown and by catalog ID inside the app.
 
-- **APFS:** Check `SF_DATALESS` before reading. Set `IOPOL_MATERIALIZE_DATALESS_FILES_OFF` and handle `EDEADLK` cleanly. `stat`/`getattrlist` still materialize dataless parent directories.
-- **Windows:** Check `FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS`.
-- **OneDrive on macOS `12.3+`:** Expect APFS and Files On-Demand to be enforced under `~/Library/CloudStorage/...`.
-- **All platforms:** Hydrate with bounded concurrency and visible progress instead of hanging. Flag suspicious 0-byte overwrites without silently wiping index history.
+- **Done when:** `portable_anchor_placement_matches_block_kinds`, `anchors_list_headings_and_block_ids` pass.
+- **Approval:** approved
 
-**Block and note identity.**
+#### REQ-IDN-04: Moves made outside the app are confirmed
 
-- Use position-independent block fingerprinting and internal `(device_id, local_counter)` IDs.
-- Derive orphan and relink reviews in `diagnostics` (`dismissed-reviews.json`).
+An external move or rename MUST NOT be healed silently. The app proposes single-match candidates for the person to confirm.
 
-**Device retirement.** Retirement, cut-offs, checkpoint pruning, and returning-device reconciliation are specified only in `docs/spec/device-retirement.md`.
+- **Done when:** `external_note_move_keeps_values_orphaned_until_unique_relink_confirmation`, `external_anchor_move_is_suggested_then_keeps_id_after_confirmation`, `pinned_note_identity_follows_in_app_rename_and_does_not_guess_external_moves` pass.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
 
-**Transfer.**
+#### REQ-IDN-05: Block IDs survive edits and rebuilds
 
-- **Import:** Read-only and BLAKE3-verified. It skips symlinks and never overwrites.
-- **Export:** Plain Markdown, omitting `.notes-app/`.
-- **Workspace backup:** BLAKE3-verified. It excludes all device-local files except an opt-in `drafts.sqlite` snapshot.
+Blocks MUST be identified by position-independent fingerprints with internal `(device_id, local_counter)` IDs that survive edits, in-app renames, and index rebuilds.
+
+- **Done when:** `block_ids_survive_reopen_and_aliases_resolve_transitively`, `fingerprint_normalizes_line_endings_and_unicode`, `app_edits_keep_generated_ids_for_the_changed_block`, `block_identity_path_tracks_an_in_app_note_rename` pass.
+- **Approval:** approved
+- **Basis:** INV-ANCHOR-01
+- **Detail:** [Identity and catalog](spec/identity-and-catalog.md#block-identity)
+
+#### REQ-IDN-06: IDs never contain a pipe
+
+A `|` MUST NOT be accepted in a `file_id` or `block_id`.
+
+- **Done when:** A test to write offers an ID containing `|` and sees it refused.
+- **Approval:** approved
+
+#### REQ-IDN-07: Aliases resolve in one step
+
+On `alias.add`, block aliases MUST resolve to the canonical ID in one hop.
+
+- **Done when:** A test to write builds a chain of aliases and reads one-hop rows from `block_aliases`.
+- **Approval:** approved
+- **Detail:** [Identity and catalog](spec/identity-and-catalog.md#block-identity)
+
+#### REQ-IDN-08: One event file per event in synced folders
+
+Inside a detected or declared sync folder the catalog MUST write one immutable file per event. Segments MUST stay off synced folders until a provider passes every scenario in `docs/spikes/catalog-sync.md`.
+
+- **Done when:** `a_vault_inside_a_declared_sync_root_keeps_one_file_per_event`, `segment_writer_appends_hashed_lines_and_rolls_over_every_500_events`, `segment_writer_rolls_over_before_a_line_would_pass_one_mebibyte` pass.
+- **Approval:** approved
+- **Detail:** [Identity and catalog](spec/identity-and-catalog.md#catalog-layout)
+
+#### REQ-IDN-09: Checkpoints are ordered by causality
+
+A device MUST write a checkpoint after 1,000 events or 16 MiB, and checkpoints MUST be ordered by vector-clock dominance, never by wall time.
+
+- **Done when:** `a_device_checkpoints_after_a_thousand_events_or_sixteen_mebibytes`, `incomparable_checkpoints_merge_their_resolved_state` pass.
+- **Approval:** approved
+- **Detail:** [Identity and catalog](spec/identity-and-catalog.md#catalog-layout)
+
+#### REQ-IDN-10: A cut-off catalog halts cleanly
+
+A truncated segment or a gap in a device's sequence MUST stop at that point and report it, holding later events, without failing the open.
+
+- **Done when:** `catalog_reader_stops_at_a_bad_or_unterminated_segment_line`, `sequence_gaps_hold_later_events_and_pause_local_writes_until_repaired` pass.
+- **Approval:** approved
+- **Detail:** [Identity and catalog](spec/identity-and-catalog.md#catalog-layout)
+
+#### REQ-IDN-11: Repeated events apply once
+
+A catalog event that is ingested again MUST be applied once.
+
+- **Done when:** A test to write duplicates an event file and sees one effect.
+- **Approval:** approved
+- **Detail:** [Identity and catalog](spec/identity-and-catalog.md#catalog-layout)
+
+#### REQ-IDN-12: A recreated note is a new note
+
+A note deleted and later recreated at the same path MUST get a new identity, and the old app-only values MUST be kept, orphaned, for review.
+
+- **Done when:** `recreated_note_at_same_path_gets_new_identity_and_keeps_old_values_for_review`, `recreated_note_is_a_review_candidate_even_when_its_content_changed` pass.
+- **Approval:** approved
+- **Detail:** [Identity and catalog](spec/identity-and-catalog.md#reviews)
+
+#### REQ-IDN-13: An app value on a block mints its ID
+
+Writing an app-only value on a block MUST mint a catalog ID for it first.
+
+- **Done when:** `block_app_property_mints_identity_and_stays_with_it_after_reinsert`, `racing_block_app_property_writes_mint_once_and_conflict_on_the_second_write` pass.
+- **Approval:** approved
+
+#### REQ-IDN-14: Orphans are reviews that persist
+
+Orphaned blocks and unmatched notes MUST show as reviews in `diagnostics`, and dismissals MUST persist across restarts.
+
+- **Done when:** `block_identity_reviews_survive_restart_and_dismissal_tracks_candidates`, `note_identity_reviews_survive_restart_and_match_dismissed_candidate_sets` pass.
+- **Approval:** approved
+- **Detail:** [Identity and catalog](spec/identity-and-catalog.md#reviews)
+
+#### REQ-IDN-15: An interrupted rename finishes the same way
+
+A rename finished when the vault opens MUST move identities exactly as one finished during the session.
+
+- **Done when:** `a_rename_finished_at_open_moves_identities_like_one_finished_in_session` passes.
+- **Approval:** approved
+
+#### REQ-IDN-16: Undoing a first write removes the value
+
+Undoing the first write of an app value MUST record `remove`, not an empty value.
+
+- **Done when:** A test to write undoes a first write and reads the `remove` event.
+- **Approval:** approved
+
+#### REQ-IDN-17: Competing identities are not merged
+
+Two events that compete for one block fingerprint MUST NOT be merged silently.
+
+- **Done when:** `competing_fingerprint_ids_are_not_silently_merged` passes.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
 
 ### RET: Device retirement
 
-The rules are in [device-retirement.md](spec/device-retirement.md).
+#### REQ-RET-01: Retiring a device needs a yes
+
+Any device MAY retire another device, and only after the person confirms. An unconfirmed call does nothing.
+
+- **Done when:** A test to write calls retirement without confirmation and sees no record.
+- **Approval:** approved
+- **Detail:** [Device retirement](spec/device-retirement.md#retiring-a-device)
+
+#### REQ-RET-02: Retirement cuts a device off
+
+Events a retired device wrote after its recorded last sequence number MUST NOT be applied, and no checkpoint may cover them.
+
+- **Done when:** `retired_devices_cannot_resume_with_their_old_identity`, `a_checkpoint_never_covers_what_a_retired_device_wrote_after_retirement`, `another_devices_checkpoint_does_not_make_post_retirement_events_prunable` pass.
+- **Approval:** approved
+- **Detail:** [Device retirement](spec/device-retirement.md#retiring-a-device)
+
+#### REQ-RET-03: A retired device blocks no pruning
+
+A retired device MUST NOT hold back pruning.
+
+- **Done when:** `retiring_a_silent_device_lets_covered_events_be_pruned` passes.
+- **Approval:** approved
+- **Detail:** [Device retirement](spec/device-retirement.md#retiring-a-device)
+
+#### REQ-RET-04: Checkpoints record retirements
+
+A checkpoint MUST list each retirement it applied, with the last sequence seen, and a device MUST apply every retirement record in the vault before it compacts a checkpoint.
+
+- **Done when:** `retirement_record_covered_by_checkpoint_clock_rejects_stale_checkpoint`, `checkpoint_does_not_apply_a_retirement_written_after_its_author_was_retired` pass.
+- **Approval:** approved
+- **Detail:** [Device retirement](spec/device-retirement.md#checkpoints-and-retirement)
+
+#### REQ-RET-05: A checkpoint that misses a retirement is rejected
+
+A loader that knows a retirement a checkpoint does not list MUST reject it with a diagnostic, and use the newest checkpoint that does list it or replay the event files. The one exception: when the rejected checkpoint covers no unlisted retired device beyond its cut-off, and covers events that the accepted checkpoints and event files do not supply, it MUST be loaded, and it authorizes no pruning. Event files MUST be pruned only under a checkpoint listing every retirement the vault records.
+
+- **Done when:** `stale_checkpoint_without_known_retirement_is_rejected_and_replayed`, `loader_keeps_newest_checkpoint_that_lists_every_known_retirement`, `concurrent_retirements_keep_values_already_pruned_into_a_checkpoint` pass.
+- **Approval:** approved
+- **Detail:** [Device retirement](spec/device-retirement.md#why-the-exception-is-safe)
+
+#### REQ-RET-06: Incomparable checkpoints are both kept
+
+When neither of two checkpoints dominates the other, both MUST be kept, block locations MUST be recomputed by replaying every `identity.transition` in causal order (vector clock, then device ID, then sequence), and covered event files MUST stay until a checkpoint that dominates both exists.
+
+- **Done when:** `incomparable_checkpoints_replay_block_moves_in_both_load_orders`, `incomparable_checkpoints_keep_covered_events_until_a_common_checkpoint_exists` pass.
+- **Approval:** approved
+- **Detail:** [Device retirement](spec/device-retirement.md#incomparable-checkpoints)
+
+#### REQ-RET-07: Pruning waits for every device
+
+Covered event files MUST be pruned only when every registered, non-retired device has published `device.ack` for the checkpoint, it dominates every other known checkpoint, it lists every retirement, and it was not loaded under the exception in REQ-RET-05.
+
+- **Done when:** `checkpoints_compact_state_and_wait_for_each_active_device_before_pruning`, `pruning_keeps_events_covered_by_an_incomparable_rejected_checkpoint` pass.
+- **Approval:** approved
+- **Detail:** [Device retirement](spec/device-retirement.md#incomparable-checkpoints)
+
+#### REQ-RET-08: A returning device starts over
+
+A retired device that returns MUST register a new device ID, load the newest checkpoint before publishing, and write its unpublished events to a local conflict report instead of publishing them.
+
+- **Done when:** `a_retired_device_that_returns_reports_what_it_never_published` passes.
+- **Approval:** approved
+- **Detail:** [Device retirement](spec/device-retirement.md#a-returning-retired-device)
+
+#### REQ-RET-09: Anchored history comes back
+
+A returning device MUST re-emit, as one reconciliation batch under its new ID, the unpublished `identity.mint` and `alias.add` events that an authored `^anchor` in its synced Markdown refers to, aliasing to the existing ID when the block was indexed elsewhere.
+
+- **Done when:** `retired_device_reemits_anchored_identity_and_alias_history_to_local_report`, `retired_device_aliases_reemitted_identity_to_an_existing_identity`, `retired_device_reconciles_anchored_history_after_a_note_rename` pass.
+- **Approval:** approved
+- **Detail:** [Device retirement](spec/device-retirement.md#a-returning-retired-device)
+
+#### REQ-RET-10: A restored backup is a new device
+
+Restoring a device from a backup MUST start a new device and retire the old one.
+
+- **Done when:** `restoring_device_state_from_a_backup_starts_a_new_device_and_retires_the_old_one` passes.
+- **Approval:** approved
+- **Detail:** [Device retirement](spec/device-retirement.md#a-returning-retired-device)
 
 ### PAT: Patching and moves
 
-Offset and patching text is in Stage 2, under [PRP](#prp-properties-and-schemas).
+#### REQ-PAT-01: Offsets round-trip exactly
+
+`SourceOffsetMap` MUST round-trip LF, CRLF, lone CR, mixed endings, emoji, and BOM, changing no byte it was not asked to change.
+
+- **Done when:** `maps_mixed_line_endings_and_preserves_untouched_bytes`, `bom_round_trips_and_normalization_is_explicit`, `rejects_offsets_inside_utf8_characters_surrogates_and_crlf` pass.
+- **Approval:** approved
+- **Basis:** INV-OFFSET-01
+- **Detail:** [Patching and moves](spec/patching-and-moves.md#offsets)
+
+#### REQ-PAT-02: Invalid UTF-8 is read-only
+
+A file that is not valid UTF-8 MUST open read-only, and a patch to it MUST leave its bytes unchanged.
+
+- **Done when:** `invalid_utf8_note_is_read_only_to_the_patch_command`, `link_slot_patch_refuses_a_non_utf8_note_without_changing_its_bytes` pass.
+- **Approval:** approved
+- **Detail:** [Patching and moves](spec/patching-and-moves.md#offsets)
+
+#### REQ-PAT-03: Patches change only their target
+
+`property.value`, `property.add`, `property.remove`, and `task.toggle` MUST change only the bytes they target, keeping BOM, line endings, and formatting.
+
+- **Done when:** `patch_preserves_bom_crlf_and_unicode_bytes`, `frontmatter_span_patching_preserves_the_d46_lossless_yaml_corpus`, `task_toggle_uses_the_declared_complete_character` pass.
+- **Approval:** approved
+- **Detail:** [Patching and moves](spec/patching-and-moves.md#the-patcher)
+
+#### REQ-PAT-04: An unchanged value writes nothing
+
+A patch or save that changes nothing MUST leave the file byte-identical and untouched.
+
+- **Done when:** `saving_unchanged_text_does_not_touch_the_file` passes.
+- **Approval:** approved
+
+#### REQ-PAT-05: A stale revision writes nothing
+
+A patch made against a revision that is no longer current MUST be refused with no write.
+
+- **Done when:** `stale_revision_conflicts_exit_two_for_remove_and_task_toggle`, `racing_patch_commands_with_one_revision_produce_one_save_and_one_conflict` pass.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+
+#### REQ-PAT-06: An anchor stays last
+
+A property added to a block that ends in `^id` MUST go before the anchor, which stays the block's last token.
+
+- **Done when:** `an_added_property_goes_before_the_blocks_anchor` passes.
+- **Approval:** approved
+- **Detail:** [Patching and moves](spec/patching-and-moves.md#the-patcher)
+
+#### REQ-PAT-07: Portable anchors are deterministic
+
+`Make portable` MUST generate a deterministic 8-character base32 anchor.
+
+- **Done when:** `portable_anchor_format_and_collision_derivation_are_stable`, `move_makes_generated_block_portable_with_deterministic_anchor` pass.
+- **Approval:** approved
+
+#### REQ-PAT-08: An interrupted block move never loses text
+
+A block move MUST be journaled, and after an interruption MUST offer Finish and Dismiss, neither of which deletes text.
+
+- **Done when:** `dismiss_before_the_commit_point_drops_only_the_journal`, `extract_recovery_rolls_forward_after_the_create_only_commit_point`, `dismiss_after_the_commit_point_keeps_both_copies_and_moves_the_identity`, `recovery_never_removes_a_block_edited_after_the_commit` pass.
+- **Approval:** approved
+- **Detail:** [Patching and moves](spec/patching-and-moves.md#block-moves)
+
+#### REQ-PAT-09: Extracting keeps identity and links
+
+`block.extract_to_note` MUST create the note through a constructor, keep the `block_id`s of the whole extracted subtree, repair anchor and heading links, and replace the source with `![[New Title]]`.
+
+- **Done when:** `extract_heading_to_new_note_shifts_headings_heals_links_and_keeps_block_ids`, `extracting_a_heading_makes_a_note_beside_the_source_and_leaves_an_embed` pass.
+- **Approval:** approved
+- **Detail:** [Patching and moves](spec/patching-and-moves.md#block-moves)
+
+#### REQ-PAT-10: Templates run no code
+
+Constructor templates (`{{slug}}`, `{{title}}`, `{{property}}`) MUST substitute text literally and execute no code.
+
+- **Done when:** `parses_declared_templates_without_expanding_them`, `keeps_unicode_constructor_templates_literal` pass.
+- **Approval:** approved
+- **Detail:** [Patching and moves](spec/patching-and-moves.md#constructors)
+
+#### REQ-PAT-11: Comrak dialect edge cases are covered
+
+Tests MUST cover table `sourcepos`, same-line `$$...$$` followed by wikilinks, and frontmatter wikilink lists.
+
+- **Done when:** A test to write holds one fixture for each of the three cases.
+- **Approval:** approved
+- **Detail:** [Patching and moves](spec/patching-and-moves.md#the-patcher)
+
+#### REQ-PAT-12: A third-party YAML writer must earn its place
+
+Before the app adopts a third-party YAML writer, that writer MUST keep every byte outside the edited key across the messy YAML corpus.
+
+- **Done when:** The spike in `docs/spikes/yaml-corpus.md` is run and records a result for each candidate.
+- **Approval:** gated by the YAML writer spike
+- **Detail:** [Patching and moves](spec/patching-and-moves.md#the-patcher)
 
 ### PRP: Properties and schemas
 
@@ -487,36 +830,6 @@ Offset and patching text is in Stage 2, under [PRP](#prp-properties-and-schemas)
 - Align on Comrak `1.2+`/`1.3+` with `ofm_comments`, `ofm_callouts`, `ofm_block_ids`, `math_dollars_block`, and `grid_table`.
 - Account for Comrak's non-incremental `typed_arena` + `RefCell` architecture, and for `try_parse_document` cancelling every 256 steps.
 - Sanitize with `ammonia` and a CSP anywhere raw HTML is enabled (`tagfilter` was removed in `0.56.0`).
-- Add regression fixtures for:
-  - Autocompleted table cell `sourcepos`.
-  - Same-line `$$...$$` math breaking downstream wikilinks.
-  - Multiple frontmatter wikilinks requiring a YAML list type.
-
-**Offsets.** `SourceOffsetMap` handles LF, CRLF, lone CR, mixed endings, and BOM. Files with invalid UTF-8 are read-only.
-
-**Lossless YAML writer selection** (`docs/spikes/yaml-corpus.md`).
-
-| Role | Candidates |
-| --- | --- |
-| Benchmark | **`yamlpath` + `yamlpatch` (`1.32.0`)** against **`oneyaml` (`1.2.0`)** |
-| Baselines | `yaml-edit`, `noyalib`, and `yaml-rt-core` (`0.3.2`) |
-| Excluded | Archived `serde_yaml` (`0.9.34+deprecated`), unmaintained `yaml-rust` (`RUSTSEC-2024-0320`), and deprecated `serde_yml` (`0.0.13` shim) |
-
-The test corpus covers:
-
-- Colons, leading zeros, and tabs.
-- YAML 1.1 booleans (`yes`/`no`/`on`/`off`).
-- Multi-document `---`/`...`.
-- Custom tags (`!expr`).
-- Anchors and aliases (`&`/`*`), with alias-expansion resource budgets.
-- Non-string keys (`true: true`).
-- Flow and block lists, and frontmatter wikilink lists.
-
-**Patching and block moves.**
-
-- Build a lossless, span-preserving Markdown/YAML patcher for `property.value`, `property.add`, `property.remove`, and `task.toggle`. It keeps `^id` last.
-- Generate deterministic 8-character base32 `Make portable` anchors.
-- Journal block moves in 6 steps, with Finish / Dismiss recovery that never deletes text.
 
 **Properties and tasks.**
 
@@ -666,6 +979,13 @@ This gate must pass before Phase O2 introduces catalog qualifiers.
 - Unify `Cmd+Z` across Markdown transactions and append-only catalog events. Undoing a first write emits `remove`, never `unset`.
 
 ### WRK: Workbench and styling
+
+#### REQ-WRK-01: The file tree stays virtualized
+
+The file tree MUST render only the rows near the viewport.
+
+- **Done when:** `app/src/features/file-tree/FileTree.test.tsx` passes.
+- **Approval:** approved
 
 **Text still to move**
 
