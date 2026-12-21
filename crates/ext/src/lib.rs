@@ -15,7 +15,9 @@ pub use entrypoints::{
     apply_command_patches, apply_importer_plan, command_registration, plan_importer,
     read_importer_payload, validate_entrypoint_payload, validate_entrypoint_result, write_exports,
 };
-pub use host::{HostQuerySpec, HostRequestContext, HostRequestHandler, SessionHost};
+pub use host::{
+    HostQuerySpec, HostRequestContext, HostRequestHandler, HostTraverseSpec, SessionHost,
+};
 pub use runtime::ExtensionRuntime;
 
 const MANIFEST_KEYS: &[&str] = &[
@@ -658,7 +660,7 @@ mod tests {
     }
 
     fn fixtures_dir() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/extensions")
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/extensions")
     }
 
     fn catalog() -> Vec<Fixture> {
@@ -1363,6 +1365,106 @@ mod tests {
             assert_eq!(response["error"]["code"], "extension.bad_request", "{view}");
             assert!(response.get("rows").is_none(), "{view}");
             assert_eq!(runtime.take_diagnostics()[0].code, "extension.bad_request");
+        }
+    }
+
+    fn ontology_session() -> (tempfile::TempDir, Arc<notes_core::VaultSession>) {
+        let temp = tempdir().expect("create sample vault");
+        let vault_dir = temp.path().join("vault");
+        let index_dir = temp.path().join("index");
+        let declared = vault_dir.join(".notes-app");
+        fs::create_dir_all(declared.join("schemes")).expect("create declarations");
+        fs::write(
+            declared.join("predicates.json"),
+            br#"{"part":{"inverse":"has_part","transitive":true,"max_depth":3}}"#,
+        )
+        .expect("write predicates");
+        fs::write(
+            declared.join("schemes/alpha.json"),
+            br#"{"title":"Alpha scheme"}"#,
+        )
+        .expect("write scheme");
+        for (name, text) in [
+            ("a.md", "---\npart: \"[[b]]\"\n---\n"),
+            ("b.md", "---\npart: \"[[c]]\"\n---\n"),
+            ("c.md", "c\n"),
+        ] {
+            fs::write(vault_dir.join(name), text).expect("write note");
+        }
+        let session = Arc::new(
+            notes_core::VaultSession::open(&vault_dir, &index_dir, |_| {})
+                .expect("open sample vault"),
+        );
+        (temp, session)
+    }
+
+    #[test]
+    fn ontology_operations_need_read_index_and_answer_from_the_session() {
+        let (_temp, session) = ontology_session();
+
+        let denied = runtime_for_host_request(
+            &json!({"op":"ontology.get_schemes"}),
+            &[Capability::ReadNotes],
+        );
+        let response = extension_host_response(&denied, session_host(Arc::clone(&session)));
+        assert_eq!(response["error"]["code"], "extension.capability_denied");
+
+        let runtime = runtime_for_host_request(
+            &json!({"op":"ontology.get_schemes"}),
+            &[Capability::ReadIndex],
+        );
+        let response = extension_host_response(&runtime, session_host(Arc::clone(&session)));
+        assert_eq!(response["schemes"][0]["scheme_id"], "alpha");
+        assert_eq!(response["schemes"][0]["concepts"], 0);
+
+        let runtime = runtime_for_host_request(
+            &json!({"op":"ontology.get_predicates"}),
+            &[Capability::ReadIndex],
+        );
+        let response = extension_host_response(&runtime, session_host(Arc::clone(&session)));
+        assert_eq!(response["predicates"]["part"]["inverse"], "has_part");
+        assert_eq!(response["predicates"]["part"]["max_depth"], 3);
+    }
+
+    #[test]
+    fn graph_traverse_walks_a_predicate_and_validates_its_fields() {
+        let (_temp, session) = ontology_session();
+        let runtime = runtime_for_host_request(
+            &json!({"op":"graph.traverse","start":"a.md","predicate":"part","max_depth":1,"include_inferred":false}),
+            &[Capability::ReadIndex],
+        );
+        let response = extension_host_response(&runtime, session_host(Arc::clone(&session)));
+        let walked: Vec<_> = response["nodes"]
+            .as_array()
+            .expect("nodes")
+            .iter()
+            .map(|node| node["path"].as_str().expect("path").to_owned())
+            .collect();
+        assert_eq!(walked, ["a.md", "b.md"]);
+        assert_eq!(response["edges"][0]["origins"], json!(["stored"]));
+
+        let runtime = runtime_for_host_request(
+            &json!({"op":"graph.traverse","start":"c.md","predicate":"part","direction":"incoming","max_depth":2}),
+            &[Capability::ReadIndex],
+        );
+        let response = extension_host_response(&runtime, session_host(Arc::clone(&session)));
+        assert_eq!(response["nodes"].as_array().expect("nodes").len(), 3);
+
+        for request in [
+            json!({"op":"graph.traverse","predicate":"part"}),
+            json!({"op":"graph.traverse","start":"a.md"}),
+            json!({"op":"graph.traverse","start":"a.md","predicate":"part","direction":"sideways"}),
+            json!({"op":"graph.traverse","start":"a.md","predicate":"part","max_depth":33}),
+            json!({"op":"graph.traverse","start":"a.md","predicate":"part","limit":0}),
+            json!({"op":"graph.traverse","start":"a.md","predicate":"part","sql":"select 1"}),
+            json!({"op":"ontology.get_schemes","extra":true}),
+        ] {
+            let runtime = runtime_for_host_request(&request, &[Capability::ReadIndex]);
+            let response = extension_host_response(&runtime, session_host(Arc::clone(&session)));
+            assert_eq!(
+                response["error"]["code"], "extension.bad_request",
+                "{request}"
+            );
         }
     }
 

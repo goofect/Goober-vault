@@ -11,6 +11,8 @@ pub mod concepts;
 pub mod constructors;
 pub mod context;
 pub mod css;
+#[cfg(test)]
+mod defaults_contract;
 pub mod derivations;
 pub mod diagnostic;
 pub mod drafts;
@@ -36,6 +38,7 @@ pub mod predicates;
 pub mod query;
 pub mod rules;
 pub mod search;
+pub mod semantic_export;
 pub mod session;
 pub mod source_offset;
 #[cfg(test)]
@@ -64,6 +67,10 @@ pub use index::{
     NoteBadge, NoteBlocks, NoteOverlay, OverlayAssertion, OverlayConcept, OverlayDirection,
     OverlayEntityRef, OverlayInferredEdge, OverlayLabel, OverlayQualifier, OverlayRedirect,
     OverlayTraceStep, PropertyKey, TagCount,
+};
+pub use index::{
+    DEFAULT_TRAVERSE_DEPTH, ExportEdge, MAX_TRAVERSE_DEPTH, MAX_TRAVERSE_NODES, OntologyScheme,
+    SkosFinding, Traversal, TraverseDirection, TraverseEdge, TraverseNode,
 };
 pub use markdown::{
     Analysis, AnchorStatus, Block, Frontmatter, Link, LinkKind, Rendered, SyntaxFacts, Tag,

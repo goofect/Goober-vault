@@ -1300,6 +1300,7 @@ fn in_memory_panel_defaults_keep_intrinsic_fields_typed_and_refresh_modified_sta
         rules: Vec::new(),
         on_drop: None,
         on_connect: None,
+        lens: None,
         canvas: crate::graph::GraphCanvas::default(),
     };
     let request = |view| crate::views::SavedViewRequest {
@@ -2458,6 +2459,70 @@ fn a_damaged_index_is_rebuilt() {
     fs::write(&path, b"this is not a database").unwrap();
     let (_idx, rebuilt) = Index::open(&path).unwrap();
     assert!(rebuilt.is_some());
+}
+
+#[test]
+fn a_rebuild_swaps_a_finished_file_in_and_clears_stale_sidecars() {
+    let idx_dir = tempfile::tempdir().unwrap();
+    let path = idx_dir.path().join("v.sqlite");
+    {
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(&format!(
+            "CREATE TABLE old_shape(x); PRAGMA user_version={};",
+            SCHEMA_VERSION - 1
+        ))
+        .unwrap();
+    }
+    let wal = idx_dir.path().join("v.sqlite-wal");
+    let shm = idx_dir.path().join("v.sqlite-shm");
+    fs::write(&wal, b"stale write-ahead log").unwrap();
+    fs::write(&shm, b"stale shared memory").unwrap();
+
+    let (index, rebuilt) = Index::open(&path).unwrap();
+    assert!(rebuilt.is_some());
+    let tables: i64 = index
+        .conn
+        .query_row(
+            "SELECT count(*) FROM sqlite_master WHERE name='old_shape'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(tables, 0);
+    assert!(
+        !idx_dir.path().join("v.sqlite.rebuild").exists(),
+        "the temporary file must not outlive the swap"
+    );
+    assert_ne!(fs::read(&wal).unwrap_or_default(), b"stale write-ahead log");
+}
+
+#[cfg(unix)]
+#[test]
+fn paths_that_differ_only_by_case_index_cleanly_and_share_a_fold() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("Notes.md"), "A\n").unwrap();
+    fs::write(dir.path().join("notes.md"), "B\n").unwrap();
+    // A case-insensitive volume cannot hold both files.
+    if fs::read_dir(dir.path()).unwrap().count() < 2 {
+        return;
+    }
+    let (_idx_dir, mut idx) = index_for(&dir);
+    idx.sync(&Vault::open(dir.path()).unwrap()).unwrap();
+    let folds: Vec<(String, String)> = idx
+        .conn
+        .prepare("SELECT path, path_fold FROM files ORDER BY path")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(
+        folds,
+        [
+            ("Notes.md".to_string(), "notes.md".to_string()),
+            ("notes.md".to_string(), "notes.md".to_string()),
+        ]
+    );
 }
 
 fn indexed(files: &[(&str, &str)]) -> (tempfile::TempDir, tempfile::TempDir, Index) {

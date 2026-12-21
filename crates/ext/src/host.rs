@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
 use notes_core::views::{SavedViewRequest, SavedViewSpec};
-use notes_core::{VaultSession, analyze};
+use notes_core::{TraverseDirection, VaultSession, analyze};
 use serde_json::json;
 
 const MAX_NOTE_BYTES: u64 = 1_048_576;
@@ -12,6 +12,17 @@ const MAX_NOTE_BYTES: u64 = 1_048_576;
 pub enum HostQuerySpec {
     SavedView(String),
     Inline(Box<SavedViewSpec>),
+}
+
+/// A bounded walk along one predicate (`graph.traverse`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostTraverseSpec {
+    pub start: String,
+    pub predicate: String,
+    pub incoming: bool,
+    pub max_depth: Option<u8>,
+    pub limit: u32,
+    pub include_inferred: bool,
 }
 
 #[derive(Clone)]
@@ -76,6 +87,31 @@ pub trait HostRequestHandler: Send + Sync + 'static {
         context: &HostRequestContext,
         response: &mut dyn Write,
     ) -> Result<(), String>;
+    /// `ontology.get_schemes`: the declared concept schemes.
+    fn ontology_get_schemes(
+        &self,
+        _context: &HostRequestContext,
+        _response: &mut dyn Write,
+    ) -> Result<(), String> {
+        Err("ontology.get_schemes is not available.".into())
+    }
+    /// `ontology.get_predicates`: the predicates declared in `predicates.json`.
+    fn ontology_get_predicates(
+        &self,
+        _context: &HostRequestContext,
+        _response: &mut dyn Write,
+    ) -> Result<(), String> {
+        Err("ontology.get_predicates is not available.".into())
+    }
+    /// `graph.traverse`: a bounded walk along one predicate.
+    fn graph_traverse(
+        &self,
+        _spec: HostTraverseSpec,
+        _context: &HostRequestContext,
+        _response: &mut dyn Write,
+    ) -> Result<(), String> {
+        Err("graph.traverse is not available.".into())
+    }
 }
 
 pub struct SessionHost {
@@ -203,5 +239,70 @@ impl HostRequestHandler for SessionHost {
             serde_json::to_writer(&mut *response, &row).map_err(|error| error.to_string())?;
         }
         response.write_all(b"]}").map_err(|error| error.to_string())
+    }
+
+    fn ontology_get_schemes(
+        &self,
+        context: &HostRequestContext,
+        response: &mut dyn Write,
+    ) -> Result<(), String> {
+        if context.is_cancelled() {
+            return Err("The host request was cancelled.".into());
+        }
+        let schemes = self
+            .session
+            .ontology_schemes()
+            .map_err(|error| error.to_string())?;
+        serde_json::to_writer(response, &json!({ "schemes": schemes }))
+            .map_err(|error| error.to_string())
+    }
+
+    fn ontology_get_predicates(
+        &self,
+        context: &HostRequestContext,
+        response: &mut dyn Write,
+    ) -> Result<(), String> {
+        if context.is_cancelled() {
+            return Err("The host request was cancelled.".into());
+        }
+        let predicates = self
+            .session
+            .ontology_predicates()
+            .map_err(|error| error.to_string())?;
+        serde_json::to_writer(response, &json!({ "predicates": predicates }))
+            .map_err(|error| error.to_string())
+    }
+
+    fn graph_traverse(
+        &self,
+        spec: HostTraverseSpec,
+        context: &HostRequestContext,
+        response: &mut dyn Write,
+    ) -> Result<(), String> {
+        if context.is_cancelled() {
+            return Err("The host request was cancelled.".into());
+        }
+        let start = self
+            .session
+            .note_identity_path(&spec.start)
+            .map_err(|error| error.to_string())?
+            .unwrap_or(spec.start);
+        let direction = if spec.incoming {
+            TraverseDirection::Incoming
+        } else {
+            TraverseDirection::Outgoing
+        };
+        let walk = self
+            .session
+            .traverse(
+                &start,
+                &spec.predicate,
+                direction,
+                spec.max_depth,
+                spec.limit as usize,
+                spec.include_inferred,
+            )
+            .map_err(|error| error.to_string())?;
+        serde_json::to_writer(response, &walk).map_err(|error| error.to_string())
     }
 }
