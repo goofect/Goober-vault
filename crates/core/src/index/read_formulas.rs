@@ -457,7 +457,7 @@ where
             &self.conn,
             "SELECT predicate,origin_key,source_path,target_path,target_text,origin,
                     block_id,byte_start,byte_end
-               FROM relation_edge_sources
+               FROM relation_edge_facets
               ORDER BY predicate,source_path,target_text,edge_id",
         )?;
         for edge in &source_edges {

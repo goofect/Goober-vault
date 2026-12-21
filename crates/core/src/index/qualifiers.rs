@@ -47,7 +47,7 @@ pub(super) fn refresh_qualifiers(tx: &Transaction<'_>) -> rusqlite::Result<()> {
                     COALESCE(e.target_file_id, e.target_text), b.anchor
                FROM relation_edge_sources e
                JOIN blocks b ON b.block_id = e.block_id
-              WHERE e.origin = 'authored'
+              WHERE e.origin IN ('authored', 'both')
               ORDER BY e.source_path, e.byte_start, e.edge_id",
         )?;
         stmt.query_map([], |row| {
@@ -70,13 +70,13 @@ pub(super) fn refresh_qualifiers(tx: &Transaction<'_>) -> rusqlite::Result<()> {
                FROM relation_edge_sources e
                JOIN blocks c ON c.parent_id = e.block_id
                JOIN properties p ON p.block_id = c.block_id
-              WHERE e.origin = 'authored' AND e.block_id IS NOT NULL
+              WHERE e.origin IN ('authored', 'both') AND e.block_id IS NOT NULL
                 AND p.origin IN ('line', 'span') AND p.conflict = 0
              UNION ALL
              SELECT e.edge_id, 'span', p.key, p.value_type, p.value_text, p.value_num, p.value_int, p.byte_start, p.byte_end, p.property_id
                FROM relation_edge_sources e
                JOIN properties p ON p.block_id = e.block_id
-              WHERE e.origin = 'authored' AND e.block_id IS NOT NULL
+              WHERE e.origin IN ('authored', 'both') AND e.block_id IS NOT NULL
                 AND p.origin = 'span' AND p.conflict = 0
                 AND p.key NOT IN (SELECT r.predicate FROM relation_edge_sources r WHERE r.block_id = e.block_id)
              ORDER BY 1, 10",

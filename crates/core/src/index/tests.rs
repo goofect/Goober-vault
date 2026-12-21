@@ -4102,6 +4102,88 @@ fn dropping_a_scoped_edge_still_refreshes_the_notes_it_reached() {
     assert_query_caches_match_oracles(&index);
 }
 
+/// An assertion written as a property and also promoted from a link is one `both` row; the
+/// facet view still shows each origin with its own span.
+#[test]
+fn an_edge_that_is_authored_and_promoted_is_one_both_row() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join(".notes-app")).unwrap();
+    fs::write(
+        dir.path().join(".notes-app/predicates.json"),
+        r#"{"link_a":{"promote":[{"heading":"Items"}]}}"#,
+    )
+    .unwrap();
+    let text = "## Items\n\nlink_a:: [[B]]\n\nlink_a:: [[B]]\n\nOnly promoted [[C]] and [[B]].\n\n## Other\n\nlink_a:: [[C]]\n";
+    fs::write(dir.path().join("A.md"), text).unwrap();
+    fs::write(dir.path().join("B.md"), "Body.\n").unwrap();
+    fs::write(dir.path().join("C.md"), "Body.\n").unwrap();
+    let (_index_dir, mut index) = index_for(&dir);
+    index.sync(&Vault::open(dir.path()).unwrap()).unwrap();
+
+    let stored: Vec<(String, String)> = {
+        let mut stmt = index
+            .conn
+            .prepare("SELECT target_text, origin FROM relation_edge_sources ORDER BY edge_id")
+            .unwrap();
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    };
+    let count = |target: &str, origin: &str| {
+        stored
+            .iter()
+            .filter(|row| row.0.contains(target) && row.1 == origin)
+            .count()
+    };
+    // Each `link_a:: [[B]]` line is both written and promoted; the prose link is promoted only.
+    assert_eq!(count("B", "both"), 2, "{stored:?}");
+    assert_eq!(count("B", "authored"), 0, "{stored:?}");
+    assert_eq!(count("B", "promoted"), 1, "{stored:?}");
+    // [[C]] under Items is promoted only; the authored [[C]] sits in another block.
+    assert_eq!(count("C", "promoted"), 1, "{stored:?}");
+    assert_eq!(count("C", "authored"), 1, "{stored:?}");
+
+    let promotions: i64 = index
+        .conn
+        .query_row(
+            "SELECT COUNT(*) FROM relation_edge_promotions p
+               JOIN relation_edge_sources e ON e.edge_id=p.edge_id AND e.origin='both'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(promotions, 2, "every both row keeps its promoted span");
+    let facets = |origin: &str| -> i64 {
+        index
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM relation_edge_facets WHERE origin=?1 AND target_text LIKE '%B%'",
+                [origin],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(facets("authored"), 2);
+    assert_eq!(facets("promoted"), 3);
+
+    // Dropping the heading leaves only the authored facet, and no promotion row behind.
+    fs::write(
+        dir.path().join("A.md"),
+        text.replace("## Items", "## Things"),
+    )
+    .unwrap();
+    index.sync(&Vault::open(dir.path()).unwrap()).unwrap();
+    let left: i64 = index
+        .conn
+        .query_row("SELECT COUNT(*) FROM relation_edge_promotions", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(left, 0);
+    assert_query_caches_match_oracles(&index);
+}
+
 #[test]
 fn readers_see_the_old_index_until_a_rebuild_commits() {
     let (v, _i, mut idx) = indexed(&[("A.md", "gardens"), ("B.md", "rivers")]);
