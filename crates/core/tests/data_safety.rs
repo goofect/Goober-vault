@@ -6,7 +6,7 @@ use std::fs;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
-use notes_core::{VaultSession, census::census};
+use notes_core::VaultSession;
 
 type Snapshot = BTreeMap<String, (Vec<u8>, Option<SystemTime>, bool)>;
 
@@ -97,7 +97,6 @@ fn opening_a_vault_only_initializes_app_data_and_never_rewrites_notes() {
         let _ = s.property_keys().unwrap();
         let _ = s.property_values("tags", 10).unwrap();
         let _ = s.diagnostics();
-        let _ = census(&s.vault());
         s.reconcile();
         s.rebuild_index();
         // Let the writer run its passes.
