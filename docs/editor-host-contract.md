@@ -165,6 +165,11 @@ File operations are implemented (same request): `noteCreate`, `folderCreate`,
 `pathRename` (with link rewriting, a recovery journal and `renameUndo`) and `pathTrash`,
 all used by the file tree, commands and the editable title.
 
+`attachmentSave(notePath, name, bytes)` saves a pasted or dropped image in the note's folder
+and returns its path. It never replaces a file, picks a name no other file in the vault has,
+refuses more than 25 MiB and refuses a read-only vault. The bytes are the raw request body;
+the note path and name are URL-encoded headers.
+
 `relationDefinition(name)` returns one relation's answers from `.notes-app/predicates.json`
 with the file's hash (null when there is no file). `relationDefine(name, draft, expectedHash)`
 writes them, and refuses a file that changed since it was read, a file it cannot read, answers
