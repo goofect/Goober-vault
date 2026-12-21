@@ -230,6 +230,22 @@ impl Index {
                 diagnostic.message.clone(),
             );
         }
+        let inference = crate::inference_rules::InferenceRules::load(vault.root());
+        for message in predicates
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.code == "predicate_invalid_inference_rule")
+            .map(|diagnostic| diagnostic.message.clone())
+            .map(|message| (".notes-app/predicates.json", message))
+            .chain(
+                inference
+                    .diagnostics
+                    .iter()
+                    .map(|d| (d.path.as_str(), d.message.clone())),
+            )
+        {
+            vault.record_diagnostic(message.0, DiagnosticKind::InvalidInferenceRule, message.1);
+        }
         let concepts = crate::concepts::ConceptRegistry::load(vault.root());
         for diagnostic in &concepts.diagnostics {
             vault.record_diagnostic(
@@ -321,6 +337,19 @@ impl Index {
         };
         let predicates_changed =
             clear || previous_predicate_hash.as_deref() != Some(predicates.content_hash.as_str());
+        let previous_inference_hash: Option<String> = if clear {
+            None
+        } else {
+            self.conn
+                .query_row(
+                    "SELECT value FROM metadata_state WHERE key='inference_hash'",
+                    [],
+                    |r| r.get(0),
+                )
+                .optional()?
+        };
+        let inference_changed =
+            clear || previous_inference_hash.as_deref() != Some(inference.content_hash.as_str());
         let previous_app_property_hash: Option<String> = if clear {
             None
         } else {
@@ -845,15 +874,26 @@ impl Index {
                 Some(&relation_dirty_paths)
             },
         )?;
-        if relation_full_rebuild || !relation_dirty_paths.is_empty() {
-            super::inferred::refresh_inferred_edges(&tx)?;
+        if relation_full_rebuild || !relation_dirty_paths.is_empty() || inference_changed {
+            // Qualifiers first: inference copies the declared keys onto the rows it derives.
             super::qualifiers::refresh_qualifiers(&tx)?;
+            if !super::inferred::refresh_inferred_edges(&tx, &predicates, &inference)? {
+                vault.record_diagnostic(
+                    ".notes-app/predicates.json",
+                    DiagnosticKind::InvalidInferenceRule,
+                    format!(
+                        "The declared rules would infer more than {} edges, so none were stored.",
+                        super::inferred::MAX_INFERRED_ROWS
+                    ),
+                );
+            }
         }
         super::overlay::refresh_concepts(&tx, &concepts)?;
         refresh_link_diagnostics(&tx, vault)?;
         refresh_shape_condition_diagnostics(&tx, vault, &schemas)?;
         tx.execute("INSERT INTO metadata_state(key,value) VALUES('schema_hash',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[schemas.content_hash])?;
         tx.execute("INSERT INTO metadata_state(key,value) VALUES('predicate_hash',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[predicates.content_hash])?;
+        tx.execute("INSERT INTO metadata_state(key,value) VALUES('inference_hash',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[inference.content_hash])?;
         tx.execute("INSERT INTO metadata_state(key,value) VALUES('app_property_hash',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[app_property_hash])?;
         tx.execute("INSERT INTO metadata_state(key,value) VALUES('identity_hash',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[identity_hash])?;
         tx.execute("INSERT INTO metadata_state(key,value) VALUES('task_status_hash',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[task_statuses.content_hash()])?;
