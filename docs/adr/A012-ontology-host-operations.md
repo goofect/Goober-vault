@@ -4,7 +4,7 @@ Status: accepted (agent-chosen where the roadmap is silent, flagged for review)
 
 ## Context
 
-Roadmap section 8 (W4) lists three read-only host operations for extensions: `ontology.get_schemes`, `ontology.get_predicates` and `graph.traverse`. It gives no request or response shapes, no capability, and no limits for the walk.
+The roadmap (revision 3) listed three read-only host operations for extensions: `ontology.get_schemes`, `ontology.get_predicates` and `graph.traverse`. It gives no request or response shapes, no capability, and no limits for the walk.
 
 ## Decision
 

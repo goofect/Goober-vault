@@ -1,5 +1,5 @@
 //! `notes graph-export` writes the note graph as csv-edges, Turtle or JSON-LD, reads only an
-//! existing index, and never fetches a context (roadmap section 8, W5 O3; docs/adr/A013).
+//! existing index, and never fetches a context (REQ-EXT-11; docs/adr/A013).
 
 use std::fs;
 use std::process::{Command, Output};

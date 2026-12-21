@@ -1,6 +1,6 @@
 # ADRs
 
-Architecture decision records. Each file preserves one frozen legacy decision (`D#`) verbatim, as mapped in [the legacy ID map](../archive/legacy-id-map.md). `D#` IDs are frozen at D157; new decisions get new ADR numbers, not new `D#`. Source text: `docs/archive/legacy-roadmap-D1-D157.md`, section 11.2.
+Architecture decision records. Each file preserves one frozen legacy decision (`D#`) verbatim, as mapped in [the legacy ID map](../archive/legacy-id-map.md). `D#` IDs are frozen at D157; new decisions get new ADR numbers, not new `D#`. Source text: the decision log in `docs/archive/legacy-roadmap-D1-D157.md`.
 
 - [D1](D001.md): SQLite is a derived, per-user index kept outside the vault
 - [D2](D002.md): .notes-app/ is the single app-owned directory inside the vault

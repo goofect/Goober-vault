@@ -99,9 +99,9 @@ jobs:
           node tools/check-spec.test.mjs
 
       - name: Rulebook, status and legacy map
-        run: node tools/check-spec.mjs
+        run: node tools/check-spec.mjs --strict-sections
 
-  # Roadmap section 10 release gates 1 to 3, run by name so a failure says which gate broke.
+  # The rulebook's release gates 1 to 3, run by name so a failure says which gate broke.
   # Gate 4 (physical-device CJK IME) cannot run in CI; see docs/release-gates.md.
   release-gates:
     runs-on: ubuntu-24.04

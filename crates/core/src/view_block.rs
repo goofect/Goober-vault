@@ -1,9 +1,9 @@
-//! Fenced `view` blocks (6.3, D99). A note may hold a fenced code block whose info string
+//! Fenced `view` blocks (REQ-VUE-11). A note may hold a fenced code block whose info string
 //! is `view` and whose body is a saved view's ID or an inline view spec. The app draws it
 //! wherever it draws the note's content, and the Markdown is never changed. The core reads
-//! the body itself, from an open session's live document (7.2) or from the saved file, so
+//! the body itself, from an open session's live document (REQ-EDT-10) or from the saved file, so
 //! the renderer names a block only by its position and never sends a spec or formula text
-//! for execution (invariant 5).
+//! for execution (INV-CORE-01).
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

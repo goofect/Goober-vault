@@ -1,5 +1,5 @@
 //! Predicate shape rules over stored edges: `asymmetric`, `irreflexive`, `disjoint_with` and
-//! `cycle_policy` (roadmap sections 6, 7 and 11; docs/adr/A005). Every finding is a
+//! `cycle_policy` (REQ-ONT-30; docs/adr/A005). Every finding is a
 //! non-blocking diagnostic on the edge's own property.
 
 use super::*;

@@ -4,7 +4,7 @@ Status: accepted (agent-chosen; roadmap revision 3 names these and gives no form
 
 ## Context
 
-Roadmap section 7 stage 3 lists `sub_property_of`, `property_chain` and `[[derive_edge]]`, and `cache_inferred_edges` has `sub_property`, `chain` and `derived_rule` rule kinds and a `propagated_qual_json` column. None of the formats or semantics are fixed. ADR A002 built `symmetric`, `inverse` and `transitive` only.
+The roadmap (revision 3) listed `sub_property_of`, `property_chain` and `[[derive_edge]]`, and `cache_inferred_edges` has `sub_property`, `chain` and `derived_rule` rule kinds and a `propagated_qual_json` column. None of the formats or semantics are fixed. ADR A002 built `symmetric`, `inverse` and `transitive` only.
 
 ## Decision: declarations
 
