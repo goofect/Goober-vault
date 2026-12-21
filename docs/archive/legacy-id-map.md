@@ -27,7 +27,7 @@ A new home is a `REQ-*` ID, an ADR, or a file path. When a topic moves, its rows
 | D19 | REQ-IDN-04 | |
 | D20 | REQ-ONT-11 | |
 | D21 | REQ-VUE-03 | |
-| D22 | docs/spec/D022.md | |
+| D22 | docs/implementation-roadmap.md | old build order |
 | D23 | docs/adr/D023.md | |
 | D24 | docs/adr/D024.md | |
 | D25 | docs/adr/D025.md | |
@@ -36,11 +36,11 @@ A new home is a `REQ-*` ID, an ADR, or a file path. When a topic moves, its rows
 | D28 | REQ-PRP-06 | |
 | D29 | REQ-PRP-21 | |
 | D30 | REQ-VUE-13 | |
-| D31 | docs/spec/D031.md | |
+| D31 | REQ-WRK-03 | |
 | D32 | docs/adr/D032.md | |
 | D33 | docs/adr/D033.md | |
 | D34 | docs/adr/D034.md | |
-| D35 | docs/spec/D035.md | |
+| D35 | REQ-EXT-09 | |
 | D36 | REQ-ONT-10 | |
 | D37 | REQ-PAT-10 | |
 | D38 | REQ-STO-12 | |
@@ -48,8 +48,8 @@ A new home is a `REQ-*` ID, an ADR, or a file path. When a topic moves, its rows
 | D40 | docs/adr/D040.md | |
 | D41 | docs/adr/D041.md | |
 | D42 | docs/adr/D042.md | |
-| D43 | docs/spec/D043.md | |
-| D44 | docs/spec/D044.md | |
+| D43 | REQ-EDT-04 | |
+| D44 | REQ-EDT-10 | |
 | D45 | REQ-STO-03 | the version floor was later raised, see INV-IDX-02 |
 | D46 | docs/adr/D046.md | spike: docs/spikes/yaml-corpus.md |
 | D47 | REQ-STO-13, REQ-STO-16 | |
@@ -80,21 +80,21 @@ A new home is a `REQ-*` ID, an ADR, or a file path. When a topic moves, its rows
 | D72 | docs/adr/D052.md | merged into D52 |
 | D73 | docs/adr/D033.md | merged into D33 |
 | D74 | REQ-VUE-04 | |
-| D75 | docs/spec/D075.md | |
+| D75 | docs/implementation-roadmap.md | old build order |
 | D76 | docs/adr/D076.md | |
 | D77 | REQ-IDN-02 | |
-| D78 | docs/spec/D078.md | |
+| D78 | REQ-EDT-05 | |
 | D79 | REQ-ONT-15 | |
 | D80 | REQ-PAT-09 | |
 | D81 | REQ-PAT-09 | merged into D80 |
-| D82 | docs/spec/D082.md | |
-| D83 | docs/spec/D083.md | |
+| D82 | REQ-EDT-06 | |
+| D83 | REQ-EDT-04 | the fixed host was replaced by declared layouts |
 | D84 | REQ-VUE-06 | |
 | D85 | REQ-PRP-20 | |
-| D86 | docs/spec/D078.md | merged into D78 |
+| D86 | REQ-EDT-05 | merged into D78 |
 | D87 | REQ-VUE-15 | merged into D63 |
-| D88 | docs/spec/D088.md | |
-| D89 | docs/spec/D089.md | |
+| D88 | REQ-WRK-06 | |
+| D89 | REQ-WRK-07 | |
 | D90 | REQ-VUE-09 | |
 | D91 | REQ-VUE-09 | |
 | D92 | REQ-VUE-07 | merged into D96 |
@@ -106,7 +106,7 @@ A new home is a `REQ-*` ID, an ADR, or a file path. When a topic moves, its rows
 | D98 | docs/adr/D098.md | |
 | D99 | REQ-VUE-11, REQ-VUE-12 | |
 | D100 | REQ-VUE-10 | |
-| D101 | docs/spec/D101.md | |
+| D101 | docs/implementation-roadmap.md | companion guides |
 | D102 | docs/adr/D102.md | spike: docs/spikes/w2a-theme-loader.md |
 | D103 | REQ-PRP-08, REQ-PRP-09, REQ-PRP-07 | |
 | D104 | docs/adr/D104.md | |
@@ -119,17 +119,17 @@ A new home is a `REQ-*` ID, an ADR, or a file path. When a topic moves, its rows
 | D111 | docs/adr/D113.md | merged into D113 |
 | D112 | docs/adr/D113.md | merged into D113 |
 | D113 | docs/adr/D113.md | |
-| D114 | docs/spec/D116.md | merged into D116 |
-| D115 | docs/spec/D116.md | merged into D116 |
-| D116 | docs/spec/D116.md | |
+| D114 | docs/implementation-roadmap.md | merged into D116 |
+| D115 | docs/implementation-roadmap.md | merged into D116 |
+| D116 | docs/implementation-roadmap.md | old build order |
 | D117 | docs/adr/D117.md | |
-| D118 | docs/spec/D118.md | |
+| D118 | REQ-COL-09 | |
 | D119 | REQ-RET-08, REQ-RET-09 | |
-| D120 | docs/spec/D120.md | |
+| D120 | REQ-WRK-10, REQ-WRK-11 | |
 | D121 | REQ-PRP-04 | |
 | D122 | REQ-PRP-14 | |
 | D123 | docs/adr/D123.md | |
-| D124 | docs/spec/D124.md | |
+| D124 | REQ-WRK-05 | |
 | D125 | REQ-VUE-08 | |
 | D126 | docs/adr/D126.md | |
 | D127 | docs/adr/D127.md | |
@@ -140,7 +140,7 @@ A new home is a `REQ-*` ID, an ADR, or a file path. When a topic moves, its rows
 | D132 | docs/adr/D132.md | |
 | D133 | fixtures/D133.md | |
 | D134 | docs/adr/D134.md | |
-| D135 | docs/spec/D135.md | |
+| D135 | REQ-WRK-11 | |
 | D136 | REQ-ONT-11 | |
 | D137 | docs/adr/D137.md | |
 | D138 | REQ-RET-04, REQ-RET-05 | |
@@ -148,7 +148,7 @@ A new home is a `REQ-*` ID, an ADR, or a file path. When a topic moves, its rows
 | D140 | fixtures/D140.md | |
 | D141 | fixtures/D141.md | |
 | D142 | fixtures/D142.md | |
-| D143 | docs/spec/D143.md | |
+| D143 | REQ-EDT-07, REQ-EDT-08 | |
 | D144 | REQ-VUE-14 | |
 | D145 | REQ-ONT-14 | |
 | D146 | fixtures/D146.md | |
