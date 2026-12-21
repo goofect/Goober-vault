@@ -174,3 +174,137 @@ where
         })
     }
 }
+
+/// One note-to-note edge for export.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ExportEdge {
+    pub predicate: String,
+    pub source: String,
+    pub target: String,
+    /// `stored` and/or `inferred`.
+    pub origins: Vec<String>,
+}
+
+/// A finding of the opt-in SKOS label lint (roadmap section 6, interop boundary).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SkosFinding {
+    /// SKOS integrity condition: `S13` or `S14`.
+    pub code: &'static str,
+    pub severity: &'static str,
+    pub entity_id: String,
+    pub message: String,
+}
+
+impl<C> IndexReader<C>
+where
+    C: Deref<Target = Connection>,
+{
+    /// Every stored note-to-note edge, and with `include_inferred` the inferred ones too,
+    /// sorted by predicate, source and target. Virtual `inverse` and `symmetric` mirrors are
+    /// not exported: they follow from the declarations, which the export does not carry.
+    pub fn export_edges(&self, include_inferred: bool) -> Result<Vec<ExportEdge>> {
+        let mut edges: BTreeMap<(String, String, String), BTreeSet<&'static str>> = BTreeMap::new();
+        let mut stored = self.conn.prepare_cached(
+            "SELECT DISTINCT predicate, source_path, target_path FROM relation_edge_facets
+              WHERE target_path IS NOT NULL",
+        )?;
+        for row in stored.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })? {
+            edges.entry(row?).or_default().insert("stored");
+        }
+        if include_inferred {
+            let mut inferred = self.conn.prepare_cached(
+                "SELECT DISTINCT i.predicate, s.path, t.path FROM cache_inferred_edges i
+                   JOIN files s ON s.file_id = i.source_entity_id
+                   JOIN files t ON t.file_id = i.target_entity_id",
+            )?;
+            for row in inferred.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })? {
+                edges.entry(row?).or_default().insert("inferred");
+            }
+        }
+        Ok(edges
+            .into_iter()
+            .map(|((predicate, source, target), origins)| ExportEdge {
+                predicate,
+                source,
+                target,
+                origins: origins.into_iter().map(str::to_string).collect(),
+            })
+            .collect())
+    }
+
+    /// SKOS S13 (preferred, alternative and hidden labels are pairwise disjoint) and S14 (at
+    /// most one preferred label per language) over the declared concepts. Optional export
+    /// diagnostics only: nothing here constrains the vault.
+    pub fn skos_label_findings(&self) -> Result<Vec<SkosFinding>> {
+        let mut findings = Vec::new();
+        let mut shared = self.conn.prepare_cached(
+            "SELECT a.entity_id, a.label, a.lang, a.kind, b.kind
+               FROM concept_labels a JOIN concept_labels b
+                 ON a.entity_id = b.entity_id AND a.label = b.label AND a.lang = b.lang
+                AND a.label_id < b.label_id AND a.kind <> b.kind
+              WHERE a.kind IN ('pref','alt','hidden') AND b.kind IN ('pref','alt','hidden')
+              ORDER BY a.entity_id, a.label, a.lang, a.kind, b.kind",
+        )?;
+        for row in shared.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+            ))
+        })? {
+            let (entity_id, label, lang, first, second) = row?;
+            let lang = if lang.is_empty() {
+                "no language".to_string()
+            } else {
+                lang
+            };
+            findings.push(SkosFinding {
+                code: "S13",
+                severity: "warning",
+                message: format!(
+                    "'{label}' ({lang}) is both a {first} and a {second} label of {entity_id}."
+                ),
+                entity_id,
+            });
+        }
+        let mut many = self.conn.prepare_cached(
+            "SELECT entity_id, lang, COUNT(*) FROM concept_labels WHERE kind = 'pref'
+              GROUP BY entity_id, lang HAVING COUNT(*) > 1 ORDER BY entity_id, lang",
+        )?;
+        for row in many.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+            ))
+        })? {
+            let (entity_id, lang, count) = row?;
+            let lang = if lang.is_empty() {
+                "no language".to_string()
+            } else {
+                lang
+            };
+            findings.push(SkosFinding {
+                code: "S14",
+                severity: "warning",
+                message: format!("{entity_id} has {count} preferred labels in {lang}."),
+                entity_id,
+            });
+        }
+        Ok(findings)
+    }
+}
