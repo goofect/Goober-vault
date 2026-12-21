@@ -662,6 +662,97 @@ CREATE VIRTUAL TABLE note_fts USING fts5(
   content='', contentless_delete=1, contentless_unindexed=1,
   tokenize='unicode61 remove_diacritics 2'
 );
+CREATE TABLE entities (
+  entity_id       TEXT PRIMARY KEY,
+  entity_kind     TEXT NOT NULL CHECK (entity_kind IN ('note','block','concept','external','reference')),
+  scheme_id       TEXT,
+  file_id         TEXT REFERENCES files(file_id) ON DELETE CASCADE,
+  canonical_uri   TEXT,
+  status          TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','deprecated','split','merged'))
+);
+
+CREATE TABLE entity_redirects (
+  old_entity_id   TEXT NOT NULL REFERENCES entities(entity_id) ON DELETE CASCADE,
+  new_entity_id   TEXT NOT NULL REFERENCES entities(entity_id) ON DELETE CASCADE,
+  kind            TEXT NOT NULL CHECK (kind IN ('merged_into','split_into','replaced_by')),
+  effective_year  INTEGER,
+  PRIMARY KEY (old_entity_id, new_entity_id, kind),
+  CHECK (old_entity_id <> new_entity_id)
+) WITHOUT ROWID;
+
+CREATE TRIGGER trg_redirects_no_cycle_ins
+BEFORE INSERT ON entity_redirects
+BEGIN
+  SELECT RAISE(ABORT, 'cycle detected in entity_redirects')
+  WHERE EXISTS (
+    WITH RECURSIVE reach(id) AS (
+      SELECT NEW.new_entity_id
+      UNION
+      SELECT er.new_entity_id FROM entity_redirects er JOIN reach ON er.old_entity_id = reach.id
+    )
+    SELECT 1 FROM reach WHERE id = NEW.old_entity_id
+  );
+END;
+
+CREATE TRIGGER trg_redirects_no_cycle_upd
+BEFORE UPDATE OF old_entity_id, new_entity_id ON entity_redirects
+BEGIN
+  SELECT RAISE(ABORT, 'cycle detected in entity_redirects')
+  WHERE EXISTS (
+    WITH RECURSIVE reach(id) AS (
+      SELECT NEW.new_entity_id
+      UNION
+      SELECT er.new_entity_id FROM entity_redirects er JOIN reach ON er.old_entity_id = reach.id
+    )
+    SELECT 1 FROM reach WHERE id = NEW.old_entity_id
+  );
+END;
+
+CREATE TABLE schemes (
+  scheme_id       TEXT PRIMARY KEY,
+  title           TEXT NOT NULL,
+  base_uri        TEXT,
+  pack_id         TEXT,
+  origin          TEXT NOT NULL CHECK (origin IN ('vault','pack'))
+);
+
+CREATE TABLE concept_labels (
+  label_id        INTEGER PRIMARY KEY AUTOINCREMENT,
+  entity_id       TEXT NOT NULL REFERENCES entities(entity_id) ON DELETE CASCADE,
+  label           TEXT NOT NULL,
+  lang            TEXT NOT NULL DEFAULT '',
+  kind            TEXT NOT NULL CHECK (kind IN ('pref','alt','notation','symbol','hidden')),
+  scope_note      TEXT,
+  origin          TEXT NOT NULL CHECK (origin IN ('frontmatter','scheme','pack','catalog'))
+);
+
+CREATE INDEX idx_concept_labels_lookup ON concept_labels(label, lang, kind);
+CREATE INDEX idx_concept_labels_entity ON concept_labels(entity_id);
+
+CREATE TABLE cache_inferred_edges (
+  inf_id               INTEGER PRIMARY KEY AUTOINCREMENT,
+  predicate            TEXT NOT NULL,
+  source_entity_id     TEXT NOT NULL REFERENCES entities(entity_id) ON DELETE CASCADE,
+  target_entity_id     TEXT NOT NULL REFERENCES entities(entity_id) ON DELETE CASCADE,
+  depth                INTEGER NOT NULL CHECK (depth >= 1),
+  rule_kind            TEXT NOT NULL CHECK (rule_kind IN ('inverse','symmetric','sub_property','chain','transitive','derived_rule')),
+  rule_id              TEXT NOT NULL DEFAULT '',
+  propagated_qual_json TEXT CHECK (propagated_qual_json IS NULL OR json_valid(propagated_qual_json) = 1),
+  derivation_json      TEXT NOT NULL CHECK (json_valid(derivation_json) = 1),
+  UNIQUE (predicate, source_entity_id, target_entity_id, rule_kind, rule_id)
+);
+
+CREATE INDEX idx_inf_pred_src ON cache_inferred_edges(predicate, source_entity_id);
+CREATE INDEX idx_inf_pred_tgt ON cache_inferred_edges(predicate, target_entity_id);
+
+CREATE TABLE scope_schema_matches (
+  scope_id        TEXT NOT NULL,
+  file_id         TEXT NOT NULL,
+  schema_id       TEXT NOT NULL,
+  priority        INTEGER NOT NULL,
+  PRIMARY KEY (scope_id, schema_id),
+  FOREIGN KEY (file_id, scope_id) REFERENCES scopes(file_id, scope_id) ON DELETE CASCADE
+);
 ";
 
 pub(super) fn schema_objects(conn: &Connection) -> rusqlite::Result<BTreeSet<(String, String)>> {

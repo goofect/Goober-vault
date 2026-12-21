@@ -1,0 +1,36 @@
+# A001: Scheme and concept declaration formats
+
+Status: accepted (agent-chosen; roadmap revision 3 is silent, flagged for review)
+
+## Context
+
+Roadmap section 5 lists `.notes-app/schemes/<scheme-id>.json` and `.notes-app/concepts/<scheme-id>.ndjson`, and Rekey PR 4 asks for live `schemes`, `concept_labels`, `entities` and `entity_redirects`. It gives no file format. INV-OPEN-01 requires that the declarations, not the code, carry every name.
+
+## Decision
+
+The simplest shape that fills the section 9 tables.
+
+**`schemes/<scheme-id>.json`**: one JSON object. `title` is required (`schemes.title` is `NOT NULL`). `base_uri` and `pack_id` are optional strings. The scheme id is the file stem and must be non-empty and contain no `:`. Indexed with `origin = 'vault'`; `origin = 'pack'` stays reserved for vocabulary packs (W5, not built).
+
+**`concepts/<scheme-id>.ndjson`**: one JSON object per line, blank lines ignored.
+
+| Key | Meaning |
+| --- | --- |
+| `id` | Required, unique in the file. |
+| `uri` | Optional, stored as `canonical_uri`. |
+| `status` | `active` (default), `deprecated`, `split`, `merged`. |
+| `labels` | Array of `{label, lang?, kind?, scope_note?}`. `kind` is `pref` (default), `alt`, `notation`, `symbol`, `hidden`. Indexed with `origin = 'scheme'`. |
+| `redirects` | Array of `{to, kind, effective_year?}`. `to` is another concept id in the same scheme; `kind` is `merged_into`, `split_into` or `replaced_by`. |
+
+A concept's entity id is `concept:<scheme-id>:<id>`, which cannot collide with note or block ids. Notes and anchored blocks are entities too (ids are their `file_id` and `block_id`); a note's title is a `pref` label and its `aliases` are `alt` labels, both with `origin = 'frontmatter'`.
+
+**Limits.** 16 MiB and 200,000 concepts per concepts file, 64 labels per concept, 1 MiB per scheme file. A breach, an unreadable file or any invalid line skips the whole file with an `invalid_concept_declaration` diagnostic, never a partial result. A redirect to an undeclared concept, or one that would close a cycle, is dropped with a diagnostic; the table triggers stay as the backstop.
+
+**Refresh.** The registry hash (`metadata_state.concept_hash`) is compared at each sync; rows are replaced only when it changes. Note edits never touch concept rows, and concept changes never touch note rows.
+
+## Consequences
+
+Packs, `skos` maps and `derive_edge` rules can later add other `origin`s without changing these tables. If the roadmap later fixes a different format, only `crates/core/src/concepts.rs` changes. 
+## Vocabulary packs
+
+A pack under `vocab/<pack_id>/` (device-local, read-only, section 12) reuses these same two formats: `schemes/<scheme-id>.json` and `concepts/<scheme-id>.ndjson` inside the pack folder, with `origin = 'pack'` on its rows and the pack id on its schemes. The vault's own `.notes-app/` declarations stay the only source this PR reads; the pack reader is the O3 work (W5) and needs no new format, so there is no separate manifest to design. Pack size limits would be the same limits as above.
