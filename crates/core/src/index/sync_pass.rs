@@ -847,6 +847,7 @@ impl Index {
         )?;
         if relation_full_rebuild || !relation_dirty_paths.is_empty() {
             super::inferred::refresh_inferred_edges(&tx)?;
+            super::qualifiers::refresh_qualifiers(&tx)?;
         }
         super::overlay::refresh_concepts(&tx, &concepts)?;
         refresh_link_diagnostics(&tx, vault)?;
