@@ -275,7 +275,7 @@ fn extracting_refuses_a_taken_destination_and_a_stale_source() {
     assert_eq!(text(&vault, "Source.md"), "# Alpha\n\nChanged.\n");
 }
 
-fn heading_at<'a>(blocks: &'a notes_core::NoteBlocks, line: u32) -> &'a notes_core::IndexedBlock {
+fn heading_at(blocks: &notes_core::NoteBlocks, line: u32) -> &notes_core::IndexedBlock {
     blocks
         .blocks
         .iter()
