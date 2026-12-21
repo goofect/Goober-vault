@@ -258,6 +258,45 @@ describe("PropertyInspector", () => {
     );
   });
 
+  describe("defining a relation", () => {
+    const linked = (key: string, value_type: string, value: unknown) => (
+      { key, value_type, value, source_block_id: "b2", origin: "line", inheritance_depth: 0, conflicted: false, diagnostics: [] }
+    );
+
+    async function mountDefining(onDefineRelation?: (name: string) => void) {
+      host.propertyInspector.mockResolvedValue({
+        ...snapshot,
+        fields: [],
+        properties: [
+          linked("linked", "link", "[[Bravo]]"),
+          linked("many", "list", ["[[Alpha]]", "[[Bravo]]"]),
+          linked("words", "list", ["one", "two"]),
+          linked("owner", "text", "Alpha"),
+        ],
+      });
+      root = document.createElement("div");
+      document.body.append(root);
+      dispose = render(() => <PropertyInspector path="A.md" line={8} indexVersion={1} disabled={() => true} applyMarkdownPatch={applyMarkdownPatch} onDefineRelation={onDefineRelation} />, root);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    const defineButtons = () => [...root.querySelectorAll<HTMLButtonElement>(".property-inspector-define")];
+
+    it("offers Define on rows whose value is a link, with the row's name", async () => {
+      const define = vi.fn();
+      await mountDefining(define);
+      expect(defineButtons().map((button) => button.getAttribute("aria-label"))).toEqual(["Define linked", "Define many"]);
+      // Unsaved text in the editor does not stop a definition.
+      expect(defineButtons()[0].disabled).toBe(false);
+      defineButtons()[0].click();
+      expect(define).toHaveBeenCalledWith("linked");
+    });
+
+    it("offers nothing where relations cannot be defined", async () => {
+      await mountDefining();
+      expect(defineButtons()).toEqual([]);
+    });
+  });
+
   describe("adding any property", () => {
     const typeInto = (label: string, value: string) => {
       const element = root.querySelector<HTMLInputElement & HTMLSelectElement>(`[aria-label="${label}"]`)!;
