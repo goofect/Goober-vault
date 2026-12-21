@@ -1,0 +1,123 @@
+# Storage and sync
+
+How the `STO` rules of [the rulebook](../implementation-roadmap.md#sto-storage-and-sync) behave. This file adds formats and edge cases, not rules. The code is mainly `crates/core/src/storage.rs`, `index/`, `vault.rs` and `note.rs`.
+
+## Filesystem layout
+
+```text
+<vault>/
+  *.md                                      portable notes & authored ^block-id anchors
+  .notes-app/
+    vault.json                              { "vault_id": "<id>" } — synced vault identity
+    schemes/<scheme-id>.json                optional namespace, pack bindings & RDF 1.1/SKOS maps
+    concepts/<scheme-id>.ndjson             optional non-file reference entries for [[ completion
+    schemas/<schema-id>.schema.json         typed schemas (x-notes.{ontology, storage, ui})
+    schemas/.versions/<hash>.json           immutable schema version blobs
+    predicates.json                         relation algebra, qualifiers, promotion, cycle policies
+    tasks.json                              declared task statuses (open | complete | excluded)
+    catalog/<device-id>/<evt-or-seg>.ndjson 1 file/event in sync folders; segments only post-spike
+    catalog/<device-id>/checkpoint-<clock-hash>.json
+    materializations/                       W7 single-writer lease markers
+    yrs/                                    W7 append-only Yrs CRDT update logs
+    rules/*.toml                            [[derive]], [[derive_edge]], and [[style]] rules
+    views/*.json                            saved views & canvas layouts (with optional lens)
+    layouts/*.json                          declared panel trees & docks
+    keymap.json                             key chords & `when` clauses
+    migrations/*.json                       declared bulk refactors (W5)
+    contexts/*.json                         deterministic context slice specs (W5)
+    extensions/<id>/manifest.json           WASM extensions (ABI v1, W4)
+    themes/*.tokens.json                    theme token definitions (W2a)
+    themes/bindings.json                    active theme bindings (W2a)
+    themes/free-form.css                    optional user stylesheet, off per device (W2c)
+
+<per-user app data>/                        (local, non-roaming, never synced, never in vault)
+  sync.json                                 sync roots, conflict-copy patterns, chosen data folder
+  vaults.json                               vault_id -> last known path hints only
+  contexts-cache/                           locally cached JSON-LD 1.1 @context files (no remote fetch)
+  library/                                  W8 Encyclopedia Library & its indexes
+  vocab/<pack_id>/                          read-only external vocabulary packs (MSC, MeSH, GO, WD, LCSH)
+  vaults/<vault_id>/
+    index.sqlite                            derived rebuildable index (WAL, synchronous=NORMAL)
+    drafts.sqlite                           durable unsaved drafts (WAL, synchronous=FULL)
+    device.json                             device_id, last_sequence, local_counter (+ counter lock)
+    journal/                                block move, extraction, and rename journals
+    extensions-enabled.json                 device-local enabled extension IDs
+    dismissed-reviews.json                  dismissed orphan/relink reviews
+    workspace-state.json                    active layout, tabs, geometry, zoom, col/sort overrides
+```
+
+## Where the databases live
+
+Rules: REQ-STO-01, REQ-STO-02 and REQ-STO-09.
+
+SQLite's WAL mode needs shared memory on one host, so a `-wal` file must never sit on a synced or remote mount. The index folder is checked before anything is created, so a refused choice leaves no folder behind inside the vault. Today a folder inside a declared or detected sync root raises a warning and is still used, which is the gap recorded against REQ-STO-02.
+
+## SQLite versions
+
+Rule: REQ-STO-03.
+
+The target is `rusqlite 0.44.0` with `libsqlite3-sys 0.41.0`, which bundles SQLite `3.55.0` (MSRV Rust `1.88`/`1.89`). The floor closes:
+
+- the WAL-reset bug present since `3.7.0`;
+- the withdrawn `3.52.0` release;
+- `CVE-2026-11822` (below `3.53.2`);
+- the Oct 30, 2026 CVE wave (below `3.54.0`), including `CVE-2026-119375` / `RUSTSEC-2026-0459`;
+- the `3.54.0` 32-bit heap overflow.
+
+`3.55.0` adds `SQLITE_LIMIT_CTES`. Watch lockfiles for `links = "sqlite3"` version blockers (`sqlx-sqlite 0.9.0`, `matrix-sdk-sqlite 0.19.1`, `sqlcipher-src`), and for silent transitive downgrades. `ALTER TABLE` in `3.53.0` and later adds and removes `NOT NULL` and `CHECK`, but column type changes, `UNIQUE` and foreign keys still need a table rebuild.
+
+The legacy decision D45 accepted `3.51.3` and later `3.51` releases as well as `3.53.0` and later. The higher floor of INV-IDX-02 replaced it.
+
+## Rebuilding the index
+
+Rules: REQ-STO-07 and REQ-STO-08. Reasons: [A009](../adr/A009-index-rebuild-swap-and-path-fold.md).
+
+The new database is built as `<index>.rebuild`, left as one self-contained file (WAL checkpointed, journal mode `DELETE`), and renamed over the index after the old `-wal` and `-shm` are removed. Where the platform refuses to rename over an open file, the old file is deleted first. A failed rebuild removes the temporary file and reports the error.
+
+`files.path_fold` uses SQLite's `lower()`, which folds ASCII only, so non-ASCII names that differ only by case are not folded together. A `UNIQUE` form for case-insensitive volumes is not built, because nothing says how to detect such a volume and the vault walk already reports every collision.
+
+The live index differs from [schema.sql](../contracts/schema.sql) in ways recorded in [A014](../adr/A014-live-index-vs-contract.md).
+
+## Read-only sessions
+
+Rules: REQ-STO-09 and REQ-STO-10.
+
+A vault opens read-only when no local folder can hold the databases, or when its identity is broken (see [identity](identity-and-catalog.md#vault-identity)). The banner offers to choose a folder, and a rescan reads the files into the in-memory index.
+
+## Locks
+
+Rule: REQ-STO-11.
+
+OS `flock()`, `fcntl()` and `lockf()` locks are cooperative guards on local files only. They give no guarantee against non-cooperative external editors, BSD NFS no-ops, byte-range emulation quirks on Linux NFS (`2.6.12` and later) and SMB (`5.5` and later), `fork()` ownership bugs and lock-upgrade races, NFSv3 NLM stale locks, NFSv4.x lease drops, or `mmap` incompatibility.
+
+## Cloud placeholders
+
+Rules: REQ-STO-13, REQ-STO-14, REQ-STO-15 and REQ-STO-24.
+
+- **APFS:** check `SF_DATALESS` before reading. `stat` and `getattrlist` still materialize dataless parent directories.
+- **Windows:** check `FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS`.
+- **OneDrive on macOS 12.3 and later:** expect APFS and Files On-Demand to be enforced under `~/Library/CloudStorage/`.
+
+Claims about one platform hold only for that platform (INV-PLAT-01).
+
+## Conflict copies
+
+Rules: REQ-STO-16, REQ-STO-17 and REQ-STO-23.
+
+Names that mark a probable conflict copy include `conflicted copy`, `.sync-conflict-*` and a second event log such as `ops-2.jsonl`. A copy counts only when the original sits beside it. A copy of the same size is reported only when the indexed content differs.
+
+## `sync.json`
+
+Rule: REQ-STO-18.
+
+```json
+{ "sync_roots": ["/absolute/path/to/a/synced/folder"] }
+```
+
+The file also holds custom conflict-copy patterns and the chosen index folder. A file that does not parse is left as it is and reported, never replaced.
+
+## Import, export and backup
+
+Rules: REQ-STO-20, REQ-STO-21 and REQ-STO-22.
+
+Import skips symlinks, symlink loops and special files, and reports them as skipped. A name that differs only by case from an existing one counts as a collision. A backup lists each file in a manifest and checks it against what was written.
