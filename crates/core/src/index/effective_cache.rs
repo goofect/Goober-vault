@@ -8,6 +8,45 @@ pub(super) fn remove_db(path: &Path) {
     }
 }
 
+/// Replaces an index that must be rebuilt (roadmap section 0, rebuild mechanism). The new
+/// database is created beside the old one under a temporary name and closed cleanly, then
+/// the old file's `-wal` and `-shm` sidecars are removed and the new file is renamed over
+/// it in one step. The index is never absent from its path for longer than that rename, and
+/// a stale sidecar can never be read against the new file.
+pub(super) fn rebuild_db(path: &Path) -> std::result::Result<Connection, OpenFailure> {
+    let temp = PathBuf::from(format!("{}.rebuild", path.display()));
+    remove_db(&temp);
+    let built = try_open(&temp).and_then(|conn| {
+        // Leave one self-contained file: no WAL to carry over, nothing to checkpoint later.
+        conn.pragma_update(None, "wal_checkpoint", "TRUNCATE")
+            .and_then(|()| conn.pragma_update(None, "journal_mode", "DELETE"))
+            .map_err(OpenFailure::from_sql)?;
+        conn.close()
+            .map_err(|(_, error)| OpenFailure::from_sql(error))
+    });
+    if let Err(error) = built {
+        remove_db(&temp);
+        return Err(error);
+    }
+    for suffix in ["-wal", "-shm"] {
+        let _ = fs::remove_file(format!("{}{suffix}", path.display()));
+    }
+    if fs::rename(&temp, path).is_err() {
+        // Some platforms refuse to rename over an open file. Fall back to delete then rename.
+        let _ = fs::remove_file(path);
+        if let Err(error) = fs::rename(&temp, path) {
+            remove_db(&temp);
+            return Err(OpenFailure::Fatal(rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CANTOPEN),
+                Some(format!(
+                    "could not move the rebuilt index into place: {error}"
+                )),
+            )));
+        }
+    }
+    try_open(path)
+}
+
 pub(super) fn delete_query_caches_for_file(
     tx: &Transaction<'_>,
     file_id: &str,

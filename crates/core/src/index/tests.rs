@@ -2461,6 +2461,41 @@ fn a_damaged_index_is_rebuilt() {
     assert!(rebuilt.is_some());
 }
 
+#[test]
+fn a_rebuild_swaps_a_finished_file_in_and_clears_stale_sidecars() {
+    let idx_dir = tempfile::tempdir().unwrap();
+    let path = idx_dir.path().join("v.sqlite");
+    {
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(&format!(
+            "CREATE TABLE old_shape(x); PRAGMA user_version={};",
+            SCHEMA_VERSION - 1
+        ))
+        .unwrap();
+    }
+    let wal = idx_dir.path().join("v.sqlite-wal");
+    let shm = idx_dir.path().join("v.sqlite-shm");
+    fs::write(&wal, b"stale write-ahead log").unwrap();
+    fs::write(&shm, b"stale shared memory").unwrap();
+
+    let (index, rebuilt) = Index::open(&path).unwrap();
+    assert!(rebuilt.is_some());
+    let tables: i64 = index
+        .conn
+        .query_row(
+            "SELECT count(*) FROM sqlite_master WHERE name='old_shape'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(tables, 0);
+    assert!(
+        !idx_dir.path().join("v.sqlite.rebuild").exists(),
+        "the temporary file must not outlive the swap"
+    );
+    assert_ne!(fs::read(&wal).unwrap_or_default(), b"stale write-ahead log");
+}
+
 fn indexed(files: &[(&str, &str)]) -> (tempfile::TempDir, tempfile::TempDir, Index) {
     let dir = tempfile::tempdir().unwrap();
     for (path, text) in files {
