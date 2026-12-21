@@ -622,6 +622,7 @@ pub fn run(started: Instant) {
             commands::lookup::link_suggest_for_note,
             property_links::link_suggest_for_property,
             commands::files::note_create,
+            commands::files::attachment_save,
             commands::files::vault_import,
             commands::files::vault_export_obsidian,
             commands::files::vault_backup_workspace,
@@ -772,6 +773,7 @@ mod command_registry_tests {
             "canvas_cards_edit",
             "canvas_import",
             "canvas_export",
+            "attachment_save",
         ] {
             assert!(names.contains(&name), "{name} is not registered");
         }
