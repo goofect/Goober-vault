@@ -2548,13 +2548,13 @@ fn assert_query_caches_match_oracles(index: &Index) {
             (
                 "relation edges",
                 "SELECT EXISTS(SELECT predicate,origin_key,source_path,target_path,target_text,
-                                      origin,block_id,byte_start,byte_end FROM relation_edges
+                                      origin,block_id,byte_start,byte_end FROM relation_edges_expanded
                                 EXCEPT SELECT predicate,origin_key,source_path,target_path,target_text,
                                       origin,block_id,byte_start,byte_end FROM cache_relation_edges)
                     OR EXISTS(SELECT predicate,origin_key,source_path,target_path,target_text,
                                       origin,block_id,byte_start,byte_end FROM cache_relation_edges
                                 EXCEPT SELECT predicate,origin_key,source_path,target_path,target_text,
-                                      origin,block_id,byte_start,byte_end FROM relation_edges)",
+                                      origin,block_id,byte_start,byte_end FROM relation_edges_expanded)",
             ),
             (
                 "promoted edges",
@@ -2610,7 +2610,7 @@ fn oracle_relation_closure(index: &Index) -> BTreeSet<(String, String, String, i
         let mut stmt = index
             .conn
             .prepare(
-                "SELECT predicate,source_path,target_path FROM relation_edges
+                "SELECT predicate,source_path,target_path FROM relation_edges_expanded
                       WHERE target_path IS NOT NULL",
             )
             .unwrap();
@@ -3260,9 +3260,9 @@ fn assert_note_link_metrics_match_view(index: &Index, vault: &Vault) {
                  CREATE TEMP VIEW IF NOT EXISTS parity_relation_edges AS
                  SELECT source.file_id AS source_file_id,target.file_id AS target_file_id,
                         e.predicate,e.origin
-                   FROM main.relation_edge_sources e
-                   JOIN main.files source ON source.path=e.source_path
-                   JOIN main.files target ON target.path=e.target_path;
+                   FROM main.relation_edges e
+                   JOIN main.files source ON source.file_id=e.source_file_id
+                   JOIN main.files target ON target.file_id=e.target_file_id;
                  CREATE TEMP VIEW IF NOT EXISTS note_link_metrics AS
                  SELECT f.file_id AS file_id,
                         (SELECT COUNT(DISTINCT l.source_file_id)
@@ -3357,13 +3357,13 @@ fn assert_promoted_only_target_degree(index: &Index, vault: &Vault) {
         .conn
         .query_row(
             "SELECT EXISTS(
-                   SELECT 1 FROM relation_edge_sources
+                   SELECT 1 FROM relation_edge_facets
                     WHERE predicate='represents'
                       AND source_path='Alpha.md'
                       AND target_path='Echo.md'
                       AND origin='promoted'
                  ) AND NOT EXISTS(
-                   SELECT 1 FROM relation_edge_sources
+                   SELECT 1 FROM relation_edge_facets
                     WHERE predicate='represents'
                       AND source_path='Alpha.md'
                       AND target_path='Echo.md'
@@ -3492,9 +3492,9 @@ fn relation_oracles_cover_cycles_depth_limits_and_unresolved_targets() {
     let cycle_edges: bool = index
             .conn
             .query_row(
-                "SELECT EXISTS(SELECT 1 FROM relation_edges
+                "SELECT EXISTS(SELECT 1 FROM relation_edges_expanded
                                WHERE predicate='edge' AND source_path='A.md' AND target_path='B.md')
-                    AND EXISTS(SELECT 1 FROM relation_edges
+                    AND EXISTS(SELECT 1 FROM relation_edges_expanded
                                WHERE predicate='edge' AND source_path='B.md' AND target_path='A.md')",
                 [],
                 |row| row.get(0),
@@ -3515,7 +3515,7 @@ fn relation_oracles_cover_cycles_depth_limits_and_unresolved_targets() {
     let unresolved_relation: bool = index
         .conn
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM relation_edges
+            "SELECT EXISTS(SELECT 1 FROM relation_edges_expanded
                   WHERE predicate='edge' AND source_path='D.md'
                     AND target_text='Missing' AND target_path IS NULL)",
             [],
@@ -3805,8 +3805,9 @@ fn relation_assertion_keys_survive_text_inserted_above_the_relation() {
         let mut stmt = index
             .conn
             .prepare(
-                "SELECT predicate,target_text,origin,assertion_key FROM relation_edge_sources
-                  WHERE source_path='A.md' ORDER BY predicate,origin",
+                "SELECT predicate,target_raw,origin,assertion_key FROM relation_edges
+                  WHERE source_file_id=(SELECT file_id FROM files WHERE path='A.md')
+                  ORDER BY predicate,origin",
             )
             .unwrap();
         stmt.query_map([], |row| {
@@ -3833,7 +3834,7 @@ fn relation_assertion_keys_survive_text_inserted_above_the_relation() {
     let unkeyed: i64 = index
         .conn
         .query_row(
-            "SELECT COUNT(*) FROM relation_edge_sources WHERE assertion_key=''",
+            "SELECT COUNT(*) FROM relation_edges WHERE assertion_key=''",
             [],
             |row| row.get(0),
         )
@@ -3878,8 +3879,9 @@ fn ancestry_and_effective_property_caches_match_views_after_full_and_incremental
     let untouched_source_edge: i64 = index
         .conn
         .query_row(
-            "SELECT edge_id FROM relation_edge_sources
-                  WHERE predicate='edge' AND source_path='D.md'",
+            "SELECT edge_id FROM relation_edges
+                  WHERE predicate='edge'
+                    AND source_file_id=(SELECT file_id FROM files WHERE path='D.md')",
             [],
             |row| row.get(0),
         )
@@ -3920,8 +3922,9 @@ fn ancestry_and_effective_property_caches_match_views_after_full_and_incremental
         index
             .conn
             .query_row(
-                "SELECT edge_id FROM relation_edge_sources
-                      WHERE predicate='edge' AND source_path='D.md'",
+                "SELECT edge_id FROM relation_edges
+                      WHERE predicate='edge'
+                        AND source_file_id=(SELECT file_id FROM files WHERE path='D.md')",
                 [],
                 |row| row.get::<_, i64>(0),
             )
@@ -3996,8 +3999,8 @@ fn relation_edges_carry_file_ids_and_follow_their_scope() {
         let mut stmt = index
             .conn
             .prepare(
-                "SELECT target_text, target_file_id, source_file_id, source_scope_id
-                   FROM relation_edge_sources ORDER BY target_text",
+                "SELECT target_raw, target_file_id, source_file_id, source_scope_id
+                   FROM relation_edges ORDER BY target_raw",
             )
             .unwrap();
         stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
@@ -4032,9 +4035,8 @@ fn relation_edges_carry_file_ids_and_follow_their_scope() {
 
     // The edge's scope must exist.
     let orphan = index.conn.execute(
-        "INSERT INTO relation_edge_sources(predicate,origin_key,source_path,target_text,origin,
-           source_file_id,source_scope_id,assertion_key)
-         VALUES('link_a','link_a','A.md','x','authored',?1,'no-such-scope','k')",
+        "INSERT INTO relation_edges(predicate,target_raw,origin,source_file_id,source_scope_id,assertion_key)
+         VALUES('link_a','x','authored',?1,'no-such-scope','k')",
         [&a],
     );
     assert!(orphan.is_err(), "an edge must name a scope of its own file");
@@ -4056,7 +4058,7 @@ fn relation_edges_carry_file_ids_and_follow_their_scope() {
     let dangling: i64 = index
         .conn
         .query_row(
-            "SELECT COUNT(*) FROM relation_edge_sources e
+            "SELECT COUNT(*) FROM relation_edges e
               WHERE e.target_file_id IS NOT NULL
                 AND NOT EXISTS(SELECT 1 FROM files f WHERE f.file_id=e.target_file_id)",
             [],
@@ -4123,7 +4125,7 @@ fn an_edge_that_is_authored_and_promoted_is_one_both_row() {
     let stored: Vec<(String, String)> = {
         let mut stmt = index
             .conn
-            .prepare("SELECT target_text, origin FROM relation_edge_sources ORDER BY edge_id")
+            .prepare("SELECT target_raw, origin FROM relation_edges ORDER BY edge_id")
             .unwrap();
         stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
             .unwrap()
@@ -4148,7 +4150,7 @@ fn an_edge_that_is_authored_and_promoted_is_one_both_row() {
         .conn
         .query_row(
             "SELECT COUNT(*) FROM relation_edge_promotions p
-               JOIN relation_edge_sources e ON e.edge_id=p.edge_id AND e.origin='both'",
+               JOIN relation_edges e ON e.edge_id=p.edge_id AND e.origin='both'",
             [],
             |r| r.get(0),
         )
@@ -6599,7 +6601,7 @@ fn in_degree_counts_written_edges_and_not_their_inverse_projection() {
             .prepare(
                 "SELECT target_path,COUNT(*) FROM (
                        SELECT DISTINCT predicate,source_path,target_path
-                         FROM relation_edge_sources
+                         FROM relation_edge_facets
                         WHERE target_path IS NOT NULL
                           AND origin IN ('authored','promoted')
                      ) GROUP BY target_path",
@@ -8151,7 +8153,7 @@ fn effective_merge_views_cache_and_resolver_match_d103() {
     let promoted: i64 = index
         .conn
         .query_row(
-            "SELECT COUNT(*) FROM relation_edge_sources WHERE origin='promoted'",
+            "SELECT COUNT(*) FROM relation_edge_facets WHERE origin='promoted'",
             [],
             |row| row.get(0),
         )
@@ -8680,4 +8682,35 @@ fn in_degree_distinct_and_in_edge_count_exclude_self_edges_and_count_occurrences
     let alpha = audit_row(&page, "Alpha.md");
     assert_eq!(alpha.formulas["distinct"].value, FormulaValue::Number(0.0));
     assert_eq!(alpha.formulas["edges"].value, FormulaValue::Number(0.0));
+
+    // The formulas agree with the contract's `note_link_metrics` definitions run on the live
+    // stored edges.
+    let mut stmt = index
+        .conn
+        .prepare(
+            "SELECT f.path,
+               (SELECT COUNT(DISTINCT (re.predicate || char(0) || re.source_file_id)) FROM relation_edges re WHERE re.target_file_id = f.file_id AND re.source_file_id <> f.file_id AND re.origin IN ('authored', 'promoted', 'both')),
+               (SELECT COUNT(*) FROM relation_edges re WHERE re.target_file_id = f.file_id AND re.source_file_id <> f.file_id AND re.origin IN ('authored', 'promoted', 'both'))
+             FROM files f",
+        )
+        .unwrap();
+    let contract: Vec<(String, i64, i64)> = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(contract.len(), 3);
+    for (path, distinct, edges) in contract {
+        let row = audit_row(&page, &path);
+        assert_eq!(
+            row.formulas["distinct"].value,
+            FormulaValue::Number(distinct as f64),
+            "{path}"
+        );
+        assert_eq!(
+            row.formulas["edges"].value,
+            FormulaValue::Number(edges as f64),
+            "{path}"
+        );
+    }
 }

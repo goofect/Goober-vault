@@ -4,7 +4,7 @@
 //!
 //! Inferred rows are keyed by entity id, never counted in link metrics, and never include a
 //! stored edge or a self edge. Stored edges are the authored and promoted rows of
-//! `relation_edge_sources` whose target resolves to a note.
+//! `relation_edges` whose target resolves to a note.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -143,7 +143,7 @@ pub(super) fn refresh_inferred_edges(tx: &Transaction<'_>) -> rusqlite::Result<(
     let stored: Stored = {
         let mut stmt = tx.prepare_cached(
             "SELECT DISTINCT predicate, source_file_id, target_file_id
-               FROM relation_edge_sources
+               FROM relation_edges
               WHERE target_file_id IS NOT NULL AND source_file_id <> target_file_id",
         )?;
         stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
@@ -221,8 +221,10 @@ mod tests {
         let mut stmt = index
             .conn
             .prepare(
-                "SELECT DISTINCT e.predicate, e.source_path, e.target_path FROM relation_edge_sources e
-                  WHERE e.target_path IS NOT NULL AND e.source_path <> e.target_path",
+                "SELECT DISTINCT e.predicate, s.path, t.path FROM relation_edges e
+                   JOIN files s ON s.file_id = e.source_file_id
+                   JOIN files t ON t.file_id = e.target_file_id
+                  WHERE s.file_id <> t.file_id",
             )
             .unwrap();
         let stored = stmt
@@ -436,12 +438,10 @@ mod tests {
         let before = cache(&index);
         index.sync(&Vault::open(vault_dir.path()).unwrap()).unwrap();
         assert_eq!(before, cache(&index));
-        // Link metrics read only `relation_edge_sources`, which inference never writes.
+        // Link metrics read only `relation_edges`, which inference never writes.
         let stored: i64 = index
             .conn
-            .query_row("SELECT COUNT(*) FROM relation_edge_sources", [], |r| {
-                r.get(0)
-            })
+            .query_row("SELECT COUNT(*) FROM relation_edges", [], |r| r.get(0))
             .unwrap();
         assert_eq!(stored, 3);
         assert_eq!(

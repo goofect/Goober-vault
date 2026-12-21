@@ -537,52 +537,59 @@ CREATE TABLE predicate_rules(
   transitive INTEGER NOT NULL CHECK(transitive IN (0,1)),
   max_depth INTEGER NOT NULL CHECK(max_depth BETWEEN 1 AND 32)
 ) WITHOUT ROWID;
-CREATE TABLE relation_edge_sources(
-  edge_id INTEGER PRIMARY KEY,
-  predicate TEXT NOT NULL,
-  origin_key TEXT NOT NULL,
-  source_path TEXT NOT NULL,
-  target_path TEXT,
-  target_text TEXT NOT NULL,
-  origin TEXT NOT NULL CHECK(origin IN ('authored','promoted','both')),
-  block_id TEXT,
-  source_file_id TEXT NOT NULL,
+CREATE TABLE relation_edges(
+  edge_id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  assertion_key   TEXT NOT NULL, -- stable anchor/content/occurrence key (NEVER bare sibling ordinal!)
+  predicate       TEXT NOT NULL,
+  source_file_id  TEXT NOT NULL,
   source_scope_id TEXT NOT NULL,
-  target_file_id TEXT REFERENCES files(file_id) ON DELETE SET NULL,
-  assertion_key TEXT NOT NULL,     -- ordinal-free key (index_keys::assertion_key)
-  byte_start INTEGER,
-  byte_end INTEGER,
-  CHECK((byte_start IS NULL)=(byte_end IS NULL)),
-  FOREIGN KEY(source_file_id,source_scope_id) REFERENCES scopes(file_id,scope_id) ON DELETE CASCADE
+  target_raw      TEXT NOT NULL,
+  target_file_id  TEXT REFERENCES files(file_id) ON DELETE SET NULL,
+  origin          TEXT NOT NULL CHECK (origin IN ('authored', 'promoted', 'both')),
+  byte_start      INTEGER,
+  byte_end        INTEGER,
+  FOREIGN KEY (source_file_id, source_scope_id) REFERENCES scopes(file_id, scope_id) ON DELETE CASCADE
 );
-CREATE INDEX relation_edge_sources_by_source_file ON relation_edge_sources(source_file_id);
-CREATE INDEX relation_edge_sources_by_target_file ON relation_edge_sources(target_file_id);
-CREATE INDEX relation_edge_sources_by_assertion ON relation_edge_sources(assertion_key);
-CREATE INDEX relation_edge_sources_by_predicate
-  ON relation_edge_sources(predicate,source_path,target_path);
-CREATE INDEX relation_edge_sources_by_target
-  ON relation_edge_sources(predicate,target_path,source_path);
+CREATE INDEX idx_rel_edges_pred_src ON relation_edges(predicate, source_file_id);
+CREATE INDEX idx_rel_edges_pred_tgt ON relation_edges(predicate, target_file_id);
+CREATE INDEX idx_rel_edges_assertion ON relation_edges(assertion_key);
 -- An edge that is both authored and promoted is one row with origin 'both'. Its row span is the
--- authored one; the promoted link's span lives here.
+-- authored one; the promoted link's span lives here (not part of the contract table).
 CREATE TABLE relation_edge_promotions(
-  edge_id INTEGER PRIMARY KEY REFERENCES relation_edge_sources(edge_id) ON DELETE CASCADE,
+  edge_id INTEGER PRIMARY KEY REFERENCES relation_edges(edge_id) ON DELETE CASCADE,
   byte_start INTEGER NOT NULL,
   byte_end INTEGER NOT NULL
 );
--- One row per origin an edge has: a 'both' edge shows once as authored and once as promoted.
+-- One row per origin an edge has, with note paths: a 'both' edge shows once as authored and
+-- once as promoted. `block_id` is the block scope the edge sits in, NULL for a note-level edge.
 CREATE VIEW relation_edge_facets AS
-  SELECT edge_id,predicate,origin_key,source_path,target_path,target_text,origin,block_id,byte_start,byte_end
-    FROM relation_edge_sources WHERE origin IN ('authored','promoted')
+  SELECT e.edge_id,e.predicate,e.predicate AS origin_key,s.path AS source_path,t.path AS target_path,
+         e.target_raw AS target_text,e.origin,
+         CASE WHEN e.source_scope_id=e.source_file_id THEN NULL ELSE e.source_scope_id END AS block_id,
+         e.byte_start,e.byte_end
+    FROM relation_edges e JOIN files s ON s.file_id=e.source_file_id
+    LEFT JOIN files t ON t.file_id=e.target_file_id
+   WHERE e.origin IN ('authored','promoted')
   UNION ALL
-  SELECT edge_id,predicate,origin_key,source_path,target_path,target_text,'authored',block_id,byte_start,byte_end
-    FROM relation_edge_sources WHERE origin='both'
+  SELECT e.edge_id,e.predicate,e.predicate,s.path,t.path,e.target_raw,'authored',
+         CASE WHEN e.source_scope_id=e.source_file_id THEN NULL ELSE e.source_scope_id END,
+         e.byte_start,e.byte_end
+    FROM relation_edges e JOIN files s ON s.file_id=e.source_file_id
+    LEFT JOIN files t ON t.file_id=e.target_file_id
+   WHERE e.origin='both'
   UNION ALL
-  SELECT e.edge_id,e.predicate,e.origin_key,e.source_path,e.target_path,e.target_text,'promoted',e.block_id,p.byte_start,p.byte_end
-    FROM relation_edge_sources e JOIN relation_edge_promotions p ON p.edge_id=e.edge_id;
+  SELECT e.edge_id,e.predicate,e.predicate,s.path,t.path,e.target_raw,'promoted',
+         CASE WHEN e.source_scope_id=e.source_file_id THEN NULL ELSE e.source_scope_id END,
+         p.byte_start,p.byte_end
+    FROM relation_edges e JOIN relation_edge_promotions p ON p.edge_id=e.edge_id
+    JOIN files s ON s.file_id=e.source_file_id
+    LEFT JOIN files t ON t.file_id=e.target_file_id;
 CREATE VIEW promoted_edges AS
   SELECT predicate,origin_key,source_path,target_path,target_text,origin,block_id,byte_start,byte_end
     FROM relation_edge_facets WHERE origin='promoted';
-CREATE VIEW relation_edges AS
+-- The stored edges plus their virtual inverse and symmetric rows, which the closure walks. The
+-- contract's `relation_edges` holds stored rows only.
+CREATE VIEW relation_edges_expanded AS
   SELECT predicate,origin_key,source_path,target_path,target_text,origin,block_id,byte_start,byte_end
     FROM relation_edge_facets
   UNION ALL
@@ -597,11 +604,11 @@ CREATE VIEW relation_closure AS
   WITH RECURSIVE walk(predicate,source_path,target_path,depth,max_depth) AS (
     SELECT e.predicate,e.source_path,e.target_path,1,
            CASE WHEN r.transitive=1 THEN COALESCE(r.max_depth,12) ELSE 1 END
-      FROM relation_edges e LEFT JOIN predicate_rules r ON r.name=e.predicate
+      FROM relation_edges_expanded e LEFT JOIN predicate_rules r ON r.name=e.predicate
      WHERE e.target_path IS NOT NULL
     UNION
     SELECT w.predicate,w.source_path,e.target_path,w.depth+1,w.max_depth
-      FROM walk w JOIN relation_edges e
+      FROM walk w JOIN relation_edges_expanded e
         ON e.predicate=w.predicate AND e.source_path=w.target_path
      WHERE w.depth<w.max_depth AND e.target_path IS NOT NULL
   )
@@ -771,7 +778,7 @@ CREATE INDEX idx_inf_pred_tgt ON cache_inferred_edges(predicate, target_entity_i
 CREATE TABLE assertion_qualifiers (
   qual_id          INTEGER PRIMARY KEY AUTOINCREMENT,
   assertion_key    TEXT NOT NULL,
-  edge_id          INTEGER REFERENCES relation_edge_sources(edge_id) ON DELETE CASCADE,
+  edge_id          INTEGER REFERENCES relation_edges(edge_id) ON DELETE CASCADE,
   key              TEXT NOT NULL,
   value_text       TEXT,
   value_num        REAL,

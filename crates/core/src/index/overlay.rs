@@ -348,6 +348,8 @@ mod tests {
             "concept_labels",
             "cache_inferred_edges",
             "scope_schema_matches",
+            "relation_edges",
+            "assertion_qualifiers",
         ] {
             assert_eq!(shape(&live, table), shape(&contract, table), "{table}");
         }
@@ -490,6 +492,8 @@ mod tests {
             "entity_redirects",
             "cache_inferred_edges",
             "scope_schema_matches",
+            "relation_edges",
+            "assertion_qualifiers",
         ] {
             assert_eq!(
                 count(&index, &format!("SELECT COUNT(*) FROM {table}")),
