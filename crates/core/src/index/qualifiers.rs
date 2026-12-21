@@ -64,9 +64,7 @@ pub(super) fn refresh_qualifiers(tx: &Transaction<'_>) -> rusqlite::Result<()> {
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?
     };
-    if edges.is_empty() {
-        return Ok(());
-    }
+    let mut keys: std::collections::HashMap<i64, String> = std::collections::HashMap::new();
     let mut by_edge: BTreeMap<i64, Vec<Qualifier>> = BTreeMap::new();
     {
         let mut stmt = tx.prepare_cached(
@@ -134,6 +132,7 @@ pub(super) fn refresh_qualifiers(tx: &Transaction<'_>) -> rusqlite::Result<()> {
             })
             .collect();
         for (edge, key) in note.iter().zip(assign_keys(&relations)) {
+            keys.insert(edge.edge_id, key.key.clone());
             for q in by_edge.get(&edge.edge_id).into_iter().flatten() {
                 insert.execute(params![
                     key.key,
@@ -148,6 +147,117 @@ pub(super) fn refresh_qualifiers(tx: &Transaction<'_>) -> rusqlite::Result<()> {
                     q.byte_end
                 ])?;
             }
+        }
+        start = end;
+    }
+    assign_remaining_keys(tx, &keys)?;
+    let mut set_key =
+        tx.prepare_cached("UPDATE relation_edge_sources SET assertion_key=?1 WHERE edge_id=?2")?;
+    for (edge_id, key) in &keys {
+        set_key.execute(params![key, edge_id])?;
+    }
+    Ok(())
+}
+
+/// Keys for the edges the qualifier pass does not cover (front matter edges, promoted edges).
+/// A promoted edge written in the same block as an authored edge with the same predicate and
+/// target is the same assertion and reuses its key. Every other edge is keyed per note with
+/// the same conventions as the qualifier pass, so no key contains a sibling ordinal.
+fn assign_remaining_keys(
+    tx: &Transaction<'_>,
+    keys: &std::collections::HashMap<i64, String>,
+) -> rusqlite::Result<()> {
+    struct Row {
+        edge_id: i64,
+        source_file_id: String,
+        predicate: String,
+        target: String,
+        block_id: Option<String>,
+        anchor: Option<String>,
+        origin: String,
+    }
+    let rows = {
+        let mut stmt = tx.prepare_cached(
+            "SELECT e.edge_id, e.source_file_id, e.predicate, COALESCE(tf.file_id, e.target_text),
+                    e.block_id, b.anchor, e.origin
+               FROM relation_edge_sources e
+               LEFT JOIN files tf ON tf.path = e.target_path
+               LEFT JOIN blocks b ON b.block_id = e.block_id
+              ORDER BY e.source_path, e.byte_start, e.edge_id",
+        )?;
+        stmt.query_map([], |row| {
+            Ok(Row {
+                edge_id: row.get(0)?,
+                source_file_id: row.get(1)?,
+                predicate: row.get(2)?,
+                target: row.get(3)?,
+                block_id: row.get(4)?,
+                anchor: row.get(5)?,
+                origin: row.get(6)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    let mut authored_in_block: std::collections::HashMap<(String, String, String, String), &str> =
+        std::collections::HashMap::new();
+    for row in &rows {
+        if let (Some(block), Some(key)) = (&row.block_id, keys.get(&row.edge_id)) {
+            authored_in_block.insert(
+                (
+                    row.source_file_id.clone(),
+                    row.predicate.clone(),
+                    row.target.clone(),
+                    block.clone(),
+                ),
+                key,
+            );
+        }
+    }
+    let mut update =
+        tx.prepare_cached("UPDATE relation_edge_sources SET assertion_key=?1 WHERE edge_id=?2")?;
+    let rest = rows
+        .iter()
+        .filter(|row| !keys.contains_key(&row.edge_id))
+        .collect::<Vec<_>>();
+    let mut start = 0;
+    while start < rest.len() {
+        let end = start
+            + rest[start..]
+                .iter()
+                .take_while(|row| row.source_file_id == rest[start].source_file_id)
+                .count();
+        let note = &rest[start..end];
+        let mut pending = Vec::new();
+        for row in note {
+            let twin = row.block_id.as_ref().and_then(|block| {
+                authored_in_block.get(&(
+                    row.source_file_id.clone(),
+                    row.predicate.clone(),
+                    row.target.clone(),
+                    block.clone(),
+                ))
+            });
+            if row.origin == "promoted"
+                && let Some(key) = twin
+            {
+                update.execute(params![key, row.edge_id])?;
+            } else {
+                pending.push(*row);
+            }
+        }
+        let relations = pending
+            .iter()
+            .map(|row| AssertedRelation {
+                source_scope_id: row.source_file_id.clone(),
+                source_entity_id: row.source_file_id.clone(),
+                predicate: row.predicate.clone(),
+                target_canonical_id: row.target.clone(),
+                anchor: row.anchor.clone(),
+                content: format!("{}:: {}", row.predicate, row.target),
+            })
+            .collect::<Vec<_>>();
+        for (row, key) in pending.iter().zip(assign_keys(&relations)) {
+            update.execute(params![key.key, row.edge_id])?;
         }
         start = end;
     }

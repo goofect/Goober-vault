@@ -262,7 +262,7 @@ pub(super) fn refresh_relation_caches(
         };
         let query = format!(
             "SELECT f.path,p.key,p.block_id,p.value_type,p.value_text,p.value_json,
-                    p.byte_start,p.byte_end
+                    p.byte_start,p.byte_end,f.file_id
              FROM properties p JOIN files f ON f.file_id=p.file_id
              WHERE p.conflict=0 AND p.value_type IN ('link','list') {source_filter}
              ORDER BY f.path,p.key,p.block_id,p.property_id"
@@ -279,16 +279,15 @@ pub(super) fn refresh_relation_caches(
                     row.get::<_, Option<String>>(5)?,
                     row.get::<_, Option<u32>>(6)?,
                     row.get::<_, Option<u32>>(7)?,
+                    row.get::<_, String>(8)?,
                 ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         drop(stmt);
-        let mut insert = tx.prepare_cached(
-            "INSERT INTO relation_edge_sources(
-               predicate,origin_key,source_path,target_path,target_text,origin,block_id,byte_start,byte_end)
-             VALUES(?1,?1,?2,?3,?4,'authored',?5,?6,?7)",
-        )?;
-        for (source, predicate, block_id, value_type, text, json, byte_start, byte_end) in rows {
+        let mut pending = Vec::new();
+        for (source, predicate, block_id, value_type, text, json, byte_start, byte_end, file_id) in
+            rows
+        {
             let Some(value) = relation_property_value(&value_type, text, json) else {
                 continue;
             };
@@ -297,17 +296,20 @@ pub(super) fn refresh_relation_caches(
                     .resolve_link(&link_name(&target_text, LinkKind::Wikilink))
                     .filter(|entry| entry.kind == EntryKind::Note)
                     .map(|entry| entry.path.clone());
-                insert.execute(params![
-                    predicate,
-                    source,
+                pending.push(PendingEdge {
+                    predicate: predicate.clone(),
+                    source_path: source.clone(),
+                    source_file_id: file_id.clone(),
                     target_path,
                     target_text,
-                    block_id,
+                    origin: "authored",
+                    block_id: block_id.clone(),
                     byte_start,
                     byte_end,
-                ])?;
+                });
             }
         }
+        insert_edges(tx, pending)?;
     }
 
     if predicates
@@ -321,11 +323,7 @@ pub(super) fn refresh_relation_caches(
             .filter(|(_, definition)| !definition.promote.is_empty())
             .collect::<Vec<_>>();
         let today = local_today();
-        let mut insert = tx.prepare_cached(
-            "INSERT INTO relation_edge_sources(
-               predicate,origin_key,source_path,target_path,target_text,origin,block_id,byte_start,byte_end)
-             VALUES(?1,?1,?2,?3,?4,'promoted',?5,?6,?7)",
-        )?;
+        let mut pending = Vec::new();
         let source_filter = if full_rebuild {
             String::new()
         } else {
@@ -411,17 +409,20 @@ pub(super) fn refresh_relation_caches(
                     .resolve_link(&link_name(&target_text, LinkKind::Wikilink))
                     .filter(|target| target.kind == EntryKind::Note)
                     .map(|target| target.path.clone());
-                insert.execute(params![
-                    predicate,
-                    source_path,
+                pending.push(PendingEdge {
+                    predicate: (*predicate).clone(),
+                    source_path: source_path.clone(),
+                    source_file_id: file_id.clone(),
                     target_path,
-                    target_text,
-                    block_id,
-                    start,
-                    end,
-                ])?;
+                    target_text: target_text.clone(),
+                    origin: "promoted",
+                    block_id: Some(block_id.clone()),
+                    byte_start: Some(start),
+                    byte_end: Some(end),
+                });
             }
         }
+        insert_edges(tx, pending)?;
     }
 
     if full_rebuild {
@@ -919,6 +920,45 @@ pub(super) fn refresh_shape_condition_diagnostics(
                 diagnostic.span.as_ref().map(|span| span.end),
             ])?;
         }
+    }
+    Ok(())
+}
+
+/// One stored relation edge waiting for its assertion key.
+struct PendingEdge {
+    predicate: String,
+    source_path: String,
+    source_file_id: String,
+    target_path: Option<String>,
+    target_text: String,
+    origin: &'static str,
+    block_id: Option<String>,
+    byte_start: Option<u32>,
+    byte_end: Option<u32>,
+}
+
+/// Inserts edges. Their `assertion_key` is filled in by `qualifiers::refresh_qualifiers`, which
+/// owns the key conventions so edges and qualifiers always agree.
+fn insert_edges(tx: &Transaction<'_>, pending: Vec<PendingEdge>) -> Result<()> {
+    let mut insert = tx.prepare_cached(
+        "INSERT INTO relation_edge_sources(
+           predicate,origin_key,source_path,target_path,target_text,origin,block_id,
+           source_file_id,source_scope_id,assertion_key,byte_start,byte_end)
+         VALUES(?1,?1,?2,?3,?4,?5,?6,?7,?8,'',?9,?10)",
+    )?;
+    for edge in pending {
+        insert.execute(params![
+            edge.predicate,
+            edge.source_path,
+            edge.target_path,
+            edge.target_text,
+            edge.origin,
+            edge.block_id,
+            edge.source_file_id,
+            edge.block_id.as_deref().unwrap_or(&edge.source_file_id),
+            edge.byte_start,
+            edge.byte_end,
+        ])?;
     }
     Ok(())
 }
