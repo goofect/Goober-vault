@@ -299,11 +299,23 @@ where
         {
             let mut via = Vec::new();
             if let Ok(value) = serde_json::from_str::<Value>(&derivation) {
-                let ids: Vec<String> = if let Some(step) = value.get("via") {
-                    ["source", "target"]
-                        .iter()
-                        .filter_map(|k| step.get(k).and_then(Value::as_str).map(str::to_string))
-                        .collect()
+                let ids: Vec<String> = if let Some(via) = value.get("via") {
+                    // One stored edge, or a list in walk order for chains and derived rules.
+                    let edges: Vec<&Value> = match via {
+                        Value::Array(items) => items.iter().collect(),
+                        single => vec![single],
+                    };
+                    let mut ids: Vec<String> = Vec::new();
+                    for edge in edges {
+                        for key in ["source", "target"] {
+                            if let Some(id) = edge.get(key).and_then(Value::as_str)
+                                && ids.last().map(String::as_str) != Some(id)
+                            {
+                                ids.push(id.to_string());
+                            }
+                        }
+                    }
+                    ids
                 } else {
                     value
                         .get("path")
@@ -489,11 +501,21 @@ where
             })
         };
         if let Some(via) = value.get("via") {
-            let text = |key: &str| via.get(key).and_then(Value::as_str);
-            return match (text("predicate"), text("source"), text("target")) {
-                (Some(p), Some(s), Some(t)) => Ok(vec![step(p, s, t)?]),
-                _ => Ok(Vec::new()),
+            // One stored edge for symmetric, inverse and sub-property rows; a list of them,
+            // in walk order, for chains and derived-edge rules (A003).
+            let edges: Vec<&Value> = match via {
+                Value::Array(items) => items.iter().collect(),
+                single => vec![single],
             };
+            let mut steps = Vec::new();
+            for edge in edges {
+                let text = |key: &str| edge.get(key).and_then(Value::as_str);
+                match (text("predicate"), text("source"), text("target")) {
+                    (Some(p), Some(s), Some(t)) => steps.push(step(p, s, t)?),
+                    _ => return Ok(Vec::new()),
+                }
+            }
+            return Ok(steps);
         }
         let predicate = value.get("predicate").and_then(Value::as_str);
         let path: Option<Vec<&str>> = value
@@ -719,6 +741,43 @@ mod tests {
     }
 
     #[test]
+    fn a_chain_or_derived_edge_trace_lists_every_stored_edge_it_walked() {
+        let (vault_dir, _i, mut index) = setup(
+            &[
+                ("A.md", "---\npart: \"[[B]]\"\n---\nx\n"),
+                ("B.md", "---\npart: \"[[C]]\"\n---\nx\n"),
+                ("C.md", "x\n"),
+            ],
+            &[],
+        );
+        fs::create_dir_all(vault_dir.path().join(".notes-app/rules")).unwrap();
+        fs::write(
+            vault_dir.path().join(".notes-app/rules/10-edges.toml"),
+            "[[derive_edge]]\nid='hop'\npredicate='two_hop'\nchain=['part','part']\n",
+        )
+        .unwrap();
+        index.sync(&Vault::open(vault_dir.path()).unwrap()).unwrap();
+        let a = overlay(&index, "A.md");
+        let hop = a
+            .inferred
+            .iter()
+            .find(|e| e.rule_kind == "derived_rule")
+            .unwrap();
+        let path: Vec<_> = hop
+            .trace
+            .iter()
+            .map(|s| {
+                (
+                    s.predicate.as_str(),
+                    s.source.title.as_str(),
+                    s.target.title.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(path, [("part", "A", "B"), ("part", "B", "C")]);
+    }
+
+    #[test]
     fn a_trace_that_is_not_understood_is_empty_not_an_error() {
         let (_v, _i, index) = setup(
             &[("A.md", "---\npeer: \"[[B]]\"\n---\nx\n"), ("B.md", "x\n")],
@@ -923,5 +982,30 @@ mod tests {
         assert_eq!(found[0].alias.as_deref(), Some("Nickname"));
         // The note's own title still finds it the usual way.
         assert_eq!(reader.suggest_links("bet", 10).unwrap()[0].alias, None);
+    }
+
+    #[test]
+    fn inferred_edges_list_the_notes_a_chain_walked() {
+        let (vault_dir, _i, mut index) = setup(
+            &[
+                ("A.md", "---\npart: \"[[B]]\"\n---\nx\n"),
+                ("B.md", "---\npart: \"[[C]]\"\n---\nx\n"),
+                ("C.md", "x\n"),
+            ],
+            &[],
+        );
+        fs::create_dir_all(vault_dir.path().join(".notes-app/rules")).unwrap();
+        fs::write(
+            vault_dir.path().join(".notes-app/rules/10-edges.toml"),
+            "[[derive_edge]]\nid='hop'\npredicate='two_hop'\nchain=['part','part']\n",
+        )
+        .unwrap();
+        index.sync(&Vault::open(vault_dir.path()).unwrap()).unwrap();
+        let rows = IndexReader::borrowed(&index.conn)
+            .inferred_edges("two_hop", 10)
+            .unwrap()
+            .edges;
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0].via, ["A.md", "B.md", "C.md"]);
     }
 }

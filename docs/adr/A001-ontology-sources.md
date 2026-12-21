@@ -33,4 +33,12 @@ A concept's entity id is `concept:<scheme-id>:<id>`, which cannot collide with n
 Packs, `skos` maps and `derive_edge` rules can later add other `origin`s without changing these tables. If the roadmap later fixes a different format, only `crates/core/src/concepts.rs` changes. 
 ## Vocabulary packs
 
-A pack under `vocab/<pack_id>/` (device-local, read-only, section 12) reuses these same two formats: `schemes/<scheme-id>.json` and `concepts/<scheme-id>.ndjson` inside the pack folder, with `origin = 'pack'` on its rows and the pack id on its schemes. The vault's own `.notes-app/` declarations stay the only source this PR reads; the pack reader is the O3 work (W5) and needs no new format, so there is no separate manifest to design. Pack size limits would be the same limits as above.
+A pack is a folder `<app-data>/vocab/<pack_id>/` (device-local and read-only, roadmap section 12) holding the same two formats inside it: `schemes/<scheme-id>.json` and `concepts/<scheme-id>.ndjson`. There is no manifest. The folder name is the pack id; it must not start with `.` or contain `:` or a slash, or the pack is skipped with a diagnostic. Packs are read in folder-name order, with the same size limits and the same skip-the-whole-file rule as the vault's own declarations.
+
+- A pack scheme has `origin = 'pack'` and `pack_id` set to the folder name (whatever the file declared). Its concepts' labels have `origin = 'pack'`. Entity ids stay `concept:<scheme-id>:<id>`.
+- **The vault wins a clash.** If a scheme id (from a scheme or a concepts file) is already declared by the vault or by an earlier pack, that scheme in the pack is skipped with a `pack_scheme_shadowed` diagnostic, so no entity id can collide and a user can always override a pack by declaring the scheme themselves.
+- The index reads packs when `Index::set_vocab_dir` names the folder (the session sets `<data_dir>/vocab`). The refresh is gated by the combined hash of the vault declarations and the packs. The `notes index` CLI does not know the app-data folder and rebuilds without packs; the next app sync adds them back.
+- Pack diagnostics reuse `invalid_concept_declaration` and name the file as `vocab/<pack_id>/...`.
+- The indexer never writes `pack`-origin qualifiers (Dual-Authority Gate).
+
+Pack rows land in the same tables, so a link-valued qualifier can name a pack concept (A004). Surfacing labels in `[[` completion is not built.
