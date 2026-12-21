@@ -125,6 +125,7 @@ impl DiagnosticKind {
             DiagnosticKind::RuleCompileError => "rule_compile_error",
             DiagnosticKind::OrphanedNoteProperties => "orphaned_note_properties",
             DiagnosticKind::PropertyMoveInterrupted => "property_move_interrupted",
+            DiagnosticKind::InvalidConceptDeclaration => "invalid_concept_declaration",
         }
     }
 
@@ -155,6 +156,7 @@ impl DiagnosticKind {
             DiagnosticKind::RuleCompileError,
             DiagnosticKind::OrphanedNoteProperties,
             DiagnosticKind::PropertyMoveInterrupted,
+            DiagnosticKind::InvalidConceptDeclaration,
         ]
         .into_iter()
         .find(|k| k.as_str() == s)
