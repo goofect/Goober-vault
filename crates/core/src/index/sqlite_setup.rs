@@ -560,30 +560,40 @@ CREATE TABLE relation_edge_promotions(
   byte_start INTEGER NOT NULL,
   byte_end INTEGER NOT NULL
 );
+-- A target that resolves to a note the index cannot read (cloud-evicted, unreadable) has no
+-- files row, so the edge's target_file_id is NULL. The path is kept here so the edge reads as an
+-- unavailable target, not an unresolved one (INV: evicted is not deleted). Not a contract table.
+CREATE TABLE relation_edge_unavailable_targets(
+  edge_id INTEGER PRIMARY KEY REFERENCES relation_edges(edge_id) ON DELETE CASCADE,
+  target_path TEXT NOT NULL
+);
 -- One row per origin an edge has, with note paths: a 'both' edge shows once as authored and
 -- once as promoted. `block_id` is the block scope the edge sits in, NULL for a note-level edge.
 CREATE VIEW relation_edge_facets AS
-  SELECT e.edge_id,e.predicate,e.predicate AS origin_key,s.path AS source_path,t.path AS target_path,
+  SELECT e.edge_id,e.predicate,e.predicate AS origin_key,s.path AS source_path,COALESCE(t.path,u.target_path) AS target_path,
          e.target_raw AS target_text,e.origin,
          CASE WHEN e.source_scope_id=e.source_file_id THEN NULL ELSE e.source_scope_id END AS block_id,
          e.byte_start,e.byte_end
     FROM relation_edges e JOIN files s ON s.file_id=e.source_file_id
     LEFT JOIN files t ON t.file_id=e.target_file_id
+    LEFT JOIN relation_edge_unavailable_targets u ON u.edge_id=e.edge_id
    WHERE e.origin IN ('authored','promoted')
   UNION ALL
-  SELECT e.edge_id,e.predicate,e.predicate,s.path,t.path,e.target_raw,'authored',
+  SELECT e.edge_id,e.predicate,e.predicate,s.path,COALESCE(t.path,u.target_path),e.target_raw,'authored',
          CASE WHEN e.source_scope_id=e.source_file_id THEN NULL ELSE e.source_scope_id END,
          e.byte_start,e.byte_end
     FROM relation_edges e JOIN files s ON s.file_id=e.source_file_id
     LEFT JOIN files t ON t.file_id=e.target_file_id
+    LEFT JOIN relation_edge_unavailable_targets u ON u.edge_id=e.edge_id
    WHERE e.origin='both'
   UNION ALL
-  SELECT e.edge_id,e.predicate,e.predicate,s.path,t.path,e.target_raw,'promoted',
+  SELECT e.edge_id,e.predicate,e.predicate,s.path,COALESCE(t.path,u.target_path),e.target_raw,'promoted',
          CASE WHEN e.source_scope_id=e.source_file_id THEN NULL ELSE e.source_scope_id END,
          p.byte_start,p.byte_end
     FROM relation_edges e JOIN relation_edge_promotions p ON p.edge_id=e.edge_id
     JOIN files s ON s.file_id=e.source_file_id
-    LEFT JOIN files t ON t.file_id=e.target_file_id;
+    LEFT JOIN files t ON t.file_id=e.target_file_id
+    LEFT JOIN relation_edge_unavailable_targets u ON u.edge_id=e.edge_id;
 CREATE VIEW promoted_edges AS
   SELECT predicate,origin_key,source_path,target_path,target_text,origin,block_id,byte_start,byte_end
     FROM relation_edge_facets WHERE origin='promoted';
