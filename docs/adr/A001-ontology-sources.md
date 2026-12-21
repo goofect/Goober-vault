@@ -37,7 +37,7 @@ A pack is a folder `<app-data>/vocab/<pack_id>/` (device-local and read-only, ro
 
 - A pack scheme has `origin = 'pack'` and `pack_id` set to the folder name (whatever the file declared). Its concepts' labels have `origin = 'pack'`. Entity ids stay `concept:<scheme-id>:<id>`.
 - **The vault wins a clash.** If a scheme id (from a scheme or a concepts file) is already declared by the vault or by an earlier pack, that scheme in the pack is skipped with a `pack_scheme_shadowed` diagnostic, so no entity id can collide and a user can always override a pack by declaring the scheme themselves.
-- The index reads packs when `Index::set_vocab_dir` names the folder (the session sets `<data_dir>/vocab`). The refresh is gated by the combined hash of the vault declarations and the packs. The `notes index` CLI does not know the app-data folder and rebuilds without packs; the next app sync adds them back.
+- The index reads packs when `Index::set_vocab_dir` names the folder (the session sets `<data_dir>/vocab`). The refresh is gated by the combined hash of the vault declarations and the packs. `notes index rebuild` reads packs too: it takes `<data_dir>/vocab` from the index path when that path is `<data_dir>/vaults/<key>/index.sqlite`, and otherwise from `--settings-dir`.
 - Pack diagnostics reuse `invalid_concept_declaration` and name the file as `vocab/<pack_id>/...`.
 - The indexer never writes `pack`-origin qualifiers (Dual-Authority Gate).
 
