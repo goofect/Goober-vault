@@ -170,6 +170,12 @@ and returns its path. It never replaces a file, picks a name no other file in th
 refuses more than 25 MiB and refuses a read-only vault. The bytes are the raw request body;
 the note path and name are URL-encoded headers.
 
+`relationDefinition(name)` returns one relation's answers from `.notes-app/predicates.json`
+with the file's hash (null when there is no file). `relationDefine(name, draft, expectedHash)`
+writes them, and refuses a file that changed since it was read, a file it cannot read, answers
+that would add a diagnostic, and a read-only vault. The saved file has its keys in alphabetical
+order and keeps its line endings.
+
 ## Stage 2 Host API — implemented (Codex, 2026-12-07)
 
 Implemented from the consumer proposal. Rust commands, typed events, host client methods,
