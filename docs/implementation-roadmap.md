@@ -431,6 +431,29 @@ CREATE TABLE field_rules (
   key             TEXT NOT NULL,
   merge_mode      TEXT NOT NULL DEFAULT 'override'
                   CHECK (merge_mode IN ('override', 'union', 'intersect', 'min', 'max')),
+  -- Declaration columns the app needs beyond section 9 (Aidan's decision, 2026-12-20:
+  -- extend field_rules rather than add a second table). Resolved from schemas per file.
+  value_type           TEXT NOT NULL DEFAULT 'text',
+  items_json           TEXT CHECK (items_json IS NULL OR json_valid(items_json)),
+  object_value         INTEGER NOT NULL DEFAULT 0 CHECK (object_value IN (0, 1)),
+  relation_cardinality TEXT CHECK (relation_cardinality IS NULL OR relation_cardinality IN ('one', 'many')),
+  storage              TEXT NOT NULL DEFAULT 'markdown' CHECK (storage IN ('markdown', 'app')),
+  schema_id            TEXT,
+  default_json         TEXT CHECK (default_json IS NULL OR json_valid(default_json)),
+  placement            TEXT,
+  enum_json            TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(enum_json)),
+  minimum              REAL,
+  maximum              REAL,
+  auto_link            INTEGER NOT NULL DEFAULT 0 CHECK (auto_link IN (0, 1)),
+  canonicalize_aliases INTEGER NOT NULL DEFAULT 0 CHECK (canonicalize_aliases IN (0, 1)),
+  widget               TEXT,
+  formula              TEXT,
+  mirror               TEXT,
+  disambiguate_json    TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(disambiguate_json)),
+  relation             INTEGER NOT NULL DEFAULT 0 CHECK (relation IN (0, 1)),
+  display_order        INTEGER NOT NULL DEFAULT 0,
+  required             INTEGER NOT NULL DEFAULT 0 CHECK (required IN (0, 1)),
+  prompt               INTEGER NOT NULL DEFAULT 0 CHECK (prompt IN (0, 1)),
   PRIMARY KEY (file_id, key)
 ) WITHOUT ROWID;
 
@@ -804,7 +827,15 @@ CREATE TABLE assertion_qualifiers (
   target_entity_id TEXT REFERENCES entities(entity_id) ON DELETE SET NULL,
   origin           TEXT NOT NULL CHECK (origin IN ('span','child_block','catalog','pack')),
   byte_start       INTEGER,
-  byte_end         INTEGER
+  byte_end         INTEGER,
+  -- Markdown-sourced qualifiers belong to one parsed edge and go with it when the edge is
+  -- re-parsed. Catalog and pack qualifiers join on assertion_key alone, so they never hold an
+  -- edge_id that a rebuild would cascade away.
+  CHECK ((origin IN ('span','child_block') AND edge_id IS NOT NULL)
+      OR (origin IN ('catalog','pack') AND edge_id IS NULL)),
+  CHECK (origin NOT IN ('catalog','pack') OR (byte_start IS NULL AND byte_end IS NULL)),
+  CHECK (value_type <> 'unset' OR (value_text IS NULL AND value_num IS NULL AND value_int IS NULL)),
+  CHECK (value_type <> 'number' OR NOT (value_num IS NOT NULL AND value_int IS NOT NULL))
 );
 
 CREATE INDEX idx_qual_assertion ON assertion_qualifiers(assertion_key, key);
@@ -857,6 +888,9 @@ CREATE VIRTUAL TABLE note_fts USING fts5(
 *Implementation notes:*
 * Canonicalize JSON object keys in Rust before writing list items into `properties.value_text`.
 * On POSIX filesystems, `idx_files_path_fold` stays non-`UNIQUE` so case collisions index cleanly and emit a diagnostic; enforce `UNIQUE` in case-insensitive mode to match APFS/Windows defaults.
+* `assertion_qualifiers` carries CHECKs: markdown-sourced origins (`span`, `child_block`) require an `edge_id`; `catalog`/`pack` origins require `edge_id IS NULL` and no byte span (they join on `assertion_key` alone, so a rebuild never cascades them away); `unset` qualifiers hold no value; a `number` qualifier never sets both `value_num` and `value_int`.
+* `field_rules` also carries the declaration columns the app resolves per file (`value_type`, `items_json`, `object_value`, `relation_cardinality`, `storage`, `schema_id`, `default_json`, `placement`, `enum_json`, `minimum`, `maximum`, `auto_link`, `canonicalize_aliases`, `widget`, `formula`, `mirror`, `disambiguate_json`, `relation`, `display_order`, `required`, `prompt`).
+* **Open item (undecided):** whether `links` are resolved to a target at read time or stored resolved at index time. The schema above stores `target_file_id`; the choice is not settled here.
 
 ---
 
