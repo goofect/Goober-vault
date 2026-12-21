@@ -1373,6 +1373,21 @@ A row without a `modified` value MUST sort last, without a diagnostic.
 
 ### EDT: Editor and inspector
 
+#### REQ-EDT-01: Paste and drop images
+
+A pasted or dropped PNG, JPEG, GIF, or WebP MUST be saved in the note's folder and linked as `![[name]]`. Saving MUST NOT replace a file, and the name MUST be one no other file in the vault has. A paste that also carries text MUST paste the text. A file over 25 MiB, and any save in a read-only vault, MUST be refused with nothing written.
+
+- **Done when:** the `attachment` tests in `notes-core` and `imageInsert.test.ts` pass, and dropping an image, dragging a block, and dragging a layout panel work by hand on each system (INV-PLAT-01).
+- **Approval:** approved
+
+#### REQ-EDT-02: A note outline
+
+The sidebar MUST offer an outline of the open note's headings, in order and indented by nesting, and choosing one MUST open the note at that line. It MUST follow the open note and index updates.
+
+- **Done when:** `Outline.test.tsx` and the sidebar tab tests pass.
+- **Approval:** approved
+- **Detail:** [Editor and inspector](spec/editor-and-inspector.md#outline)
+
 #### REQ-EDT-03: Raw HTML is sanitized
 
 Raw HTML shown in the app MUST pass the sanitizer, which removes active content.
