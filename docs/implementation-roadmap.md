@@ -1514,6 +1514,7 @@ The command `note.open` ("Go to note", `Mod+K`) MUST open the palette on the fol
 
 - **Done when:** the "go to note" tests in `CommandPalette.test.tsx` pass.
 - **Approval:** approved
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#commands-and-keys)
 
 #### REQ-WRK-02: The file tree stays virtualized
 
