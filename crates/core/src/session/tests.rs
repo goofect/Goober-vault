@@ -8109,6 +8109,133 @@ fn obsidian_canvas_imports_as_a_new_view_and_exports_without_replacing_a_file() 
     ));
 }
 
+#[test]
+fn an_attachment_is_saved_in_the_notes_folder_and_a_repeated_name_gets_a_new_one() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("Group")).unwrap();
+    fs::write(dir.path().join("Group/Alpha.md"), "# Alpha\n").unwrap();
+    fs::write(dir.path().join("Root.md"), "# Root\n").unwrap();
+    let (_idx, session, _events) = open(&dir);
+
+    let first = session
+        .save_attachment("Group/Alpha.md", "Bravo.png", b"first")
+        .unwrap();
+    assert_eq!(first, "Group/Bravo.png");
+    // The link to it works at once: the editor draws the image as soon as it is inserted.
+    let resolved = session.resolve_link("Bravo.png").unwrap();
+    assert_eq!(
+        resolved.map(|target| target.path).as_deref(),
+        Some(first.as_str())
+    );
+    let second = session
+        .save_attachment("Group/Alpha.md", "Bravo.png", b"second")
+        .unwrap();
+    assert_eq!(second, "Group/Bravo 2.png");
+    assert_eq!(fs::read(dir.path().join(&first)).unwrap(), b"first");
+    assert_eq!(fs::read(dir.path().join(&second)).unwrap(), b"second");
+
+    // A note at the vault root keeps its attachments at the root.
+    let root = session
+        .save_attachment("Root.md", "Charlie.webp", b"root")
+        .unwrap();
+    assert_eq!(root, "Charlie.webp");
+}
+
+#[test]
+fn an_attachment_takes_a_name_no_other_file_in_the_vault_has() {
+    // `![[photo.png]]` goes to one file in the whole vault, so the new one must not share it.
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("Group")).unwrap();
+    fs::write(dir.path().join("Group/Alpha.md"), "# Alpha\n").unwrap();
+    fs::write(dir.path().join("Photo.png"), b"older").unwrap();
+    let (_idx, session, _events) = open(&dir);
+    let created = session
+        .save_attachment("Group/Alpha.md", "photo.png", b"newer")
+        .unwrap();
+    assert_eq!(created, "Group/photo 2.png");
+    let resolved = session.resolve_link("photo 2.png").unwrap();
+    assert_eq!(resolved.map(|target| target.path), Some(created));
+}
+
+#[test]
+fn an_attachment_name_with_a_separator_or_hidden_start_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("Alpha.md"), "# Alpha\n").unwrap();
+    let (_idx, session, _events) = open(&dir);
+    let before = tree_snapshot(dir.path());
+    for name in [
+        "a/b.png",
+        "..\\b.png",
+        "../b.png",
+        ".hidden.png",
+        "",
+        "a:b.png",
+    ] {
+        let error = session
+            .save_attachment("Alpha.md", name, b"bytes")
+            .expect_err(name);
+        assert_eq!(error.code(), "invalid_path", "{name}");
+    }
+    assert_eq!(tree_snapshot(dir.path()), before, "nothing was written");
+}
+
+#[test]
+fn an_attachment_must_belong_to_a_note_in_the_vault() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("Alpha.md"), "# Alpha\n").unwrap();
+    let (_idx, session, _events) = open(&dir);
+    for note in ["../Alpha.md", "Missing.md"] {
+        assert!(
+            session
+                .save_attachment(note, "Bravo.png", b"bytes")
+                .is_err(),
+            "{note}"
+        );
+    }
+    assert!(!dir.path().join("Bravo.png").exists());
+}
+
+#[test]
+fn an_attachment_over_the_size_limit_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("Alpha.md"), "# Alpha\n").unwrap();
+    let (_idx, session, _events) = open(&dir);
+    let limit = VaultSession::ATTACHMENT_LIMIT_BYTES;
+    assert_eq!(limit, 25 * 1024 * 1024);
+    let at_limit = vec![0u8; limit];
+    assert!(
+        session
+            .save_attachment("Alpha.md", "Fits.png", &at_limit)
+            .is_ok()
+    );
+    let over = vec![0u8; limit + 1];
+    let error = session
+        .save_attachment("Alpha.md", "Big.png", &over)
+        .expect_err("over the limit");
+    assert_eq!(error.code(), "attachment_too_large");
+    assert!(!dir.path().join("Big.png").exists());
+}
+
+#[test]
+fn a_read_only_vault_refuses_attachments_and_writes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("Alpha.md"), "# Alpha\n").unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let before = tree_snapshot(dir.path());
+    let storage = SessionStorage {
+        data_dir: data.path().to_path_buf(),
+        read_only: true,
+        ..SessionStorage::default()
+    };
+    let session = VaultSession::open_with(dir.path(), &storage, |_| {}).unwrap();
+    let error = session
+        .save_attachment("Alpha.md", "Bravo.png", b"bytes")
+        .expect_err("refused");
+    assert_eq!(error.code(), "read_only");
+    drop(session);
+    assert_eq!(tree_snapshot(dir.path()), before);
+}
+
 mod layout_maker {
     use super::*;
     use crate::layouts::{

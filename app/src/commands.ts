@@ -144,6 +144,7 @@ export const commands: Command[] = [
   { id: "focus-note", title: "Go to note", keys: "Mod+Shift+N", run: () => focus(".cm-content") },
   { id: "toggle-sidebar", title: "Show or hide the sidebar", keys: "Mod+\\", run: toggleSidebar },
   { id: "show-tags", title: "Show tags", run: () => setState({ sidebarView: "tags", query: "", hits: [] }) },
+  { id: "show-outline", title: "Show outline", run: () => setState({ sidebarView: "outline", query: "", hits: [] }) },
   { id: "toggle-theme", title: "Switch light and dark", keys: "Mod+Shift+L", run: toggleTheme },
   { id: "toggle-density", title: "Toggle compact density", run: toggleDensity },
   { id: "zoom-in", title: "Zoom in", keys: "Mod+=", run: () => zoom("in") },
