@@ -498,8 +498,14 @@ fn saved_view_directory(root: &Path, create: bool) -> Result<PathBuf> {
 }
 
 fn write_new_layout(path: &Path, directory: &Path, id: &str, bytes: &[u8]) -> Result<()> {
+    write_new_file(path, directory, &format!("layout '{id}'"), bytes)
+}
+
+/// Creates a settings file that must not exist yet: written beside its place, then linked
+/// into it, so another writer's file is never replaced. `what` names it in errors.
+fn write_new_file(path: &Path, directory: &Path, what: &str, bytes: &[u8]) -> Result<()> {
     let temporary = directory.join(format!(
-        ".{id}.{}.{}.tmp",
+        ".new.{}.{}.tmp",
         std::process::id(),
         uuid::Uuid::new_v4()
     ));
@@ -522,7 +528,7 @@ fn write_new_layout(path: &Path, directory: &Path, id: &str, bytes: &[u8]) -> Re
         })?;
         fs::hard_link(&temporary, path).map_err(|source| {
             if source.kind() == std::io::ErrorKind::AlreadyExists {
-                Error::StalePlan(format!("layout '{id}' was created by another writer"))
+                Error::StalePlan(format!("{what} was created by another writer"))
             } else {
                 Error::Io {
                     path: path.to_path_buf(),
@@ -940,6 +946,7 @@ pub struct SessionStorage {
 }
 
 pub use crate::drafts::note_has_unsaved_draft;
+pub use definitions::{RelationDefinition, RelationDraft};
 
 /// In a vault's store folder.
 const INDEX_FILE: &str = "index.sqlite";
@@ -2246,6 +2253,7 @@ fn publish_move_report(shared: &Shared, report: BlockMoveReport) {
 mod canvas;
 mod catalog;
 mod collab;
+mod definitions;
 mod edits;
 mod files;
 mod live;

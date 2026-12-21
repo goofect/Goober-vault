@@ -39,6 +39,10 @@ linked: ["[[B]]"]
 - A schema's `x-notes.children` names the predicate that holds its children (`REQ-ONT-08`).
 - A declaration that cannot be read is skipped with a diagnostic (`REQ-ONT-05`).
 
+## Defining a relation
+
+The app writes one entry of `.notes-app/predicates.json` from four answers: the name from the other note (`inverse`), the same in both directions (`symmetric`), carries on through a chain (`transitive`), and only one per note (`cardinality: "one"`). Answering no removes the key, and with `transitive` also `max_depth`. Other entries and unknown keys stay. The file is rewritten with keys in alphabetical order and keeps its line endings. A file with invalid JSON, a repeated member, or an entry that is not an object is refused, as are answers that would add a diagnostic. See `REQ-ONT-02`.
+
 ## Promoted links
 
 A predicate with `promote` scope selectors turns ordinary wiki links inside matching scopes into virtual edges. Embeds and code are skipped (`REQ-ONT-07`).
