@@ -54,3 +54,10 @@ Architecture decision records. Each file preserves one frozen legacy decision (`
 - [D155](D155.md): A visual rule can set one more token, style_tag, so the free-form CSS file (and nothing el…
 - [D156](D156.md): docs/free-form-css.md is a binding companion specification
 - [D157](D157.md): docs/encyclopedia-library.md is a binding companion specification for workstream W8, the E…
+
+## New decisions
+
+New decisions use `A###` ids.
+
+- [A001](A001-links-resolve-at-read-time.md): Link targets resolve at read time; the contract's stored `target_file_id` is not built
+- [A002](A002-in-degree-is-a-deprecated-alias.md): `in_degree` stays as a deprecated alias of the split metrics
