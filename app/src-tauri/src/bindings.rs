@@ -67,7 +67,8 @@ use notes_core::{
     NoteIdentityReview, NoteOverlay, NoteSource, NoteState, OverlayConcept, PortableEdit,
     PropertyKey, RelationDefinition, RelationDraft, RenameReport, RenderedNote, Revision,
     SaveOutcome, SchemaOutcome, SchemaResolution, SchemaSeverity, SchemaState, SchemaStatus,
-    SchemaStatusDiagnostic, SkippedBlockReferrer, TagCount, TreeEntry, VaultEvent, VaultInfo,
+    SchemaStatusDiagnostic, SkippedBlockReferrer, TagCount, TreeEntry, TypeDraft, TypeField,
+    TypeMatch, VaultEvent, VaultInfo,
 };
 use notes_library::citation::RefTarget;
 use notes_library::context::{ContextMode, SuggestContext};
@@ -131,6 +132,9 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         OverlayConcept,
         RelationDefinition,
         RelationDraft,
+        TypeDraft,
+        TypeField,
+        TypeMatch,
         CanvasEdge,
         CanvasNode,
         CanvasNodeKind,

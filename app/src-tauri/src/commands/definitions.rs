@@ -1,6 +1,6 @@
 //! Declarations written from the app. The core checks the file the person last saw.
 
-use notes_core::{RelationDefinition, RelationDraft};
+use notes_core::{RelationDefinition, RelationDraft, TypeDraft};
 
 use crate::*;
 
@@ -28,4 +28,16 @@ pub(crate) async fn relation_define(
         spawn_blocking(move || session.define_relation(&name, &draft, expected_hash.as_deref()))
             .await??,
     )
+}
+
+#[tauri::command]
+pub(crate) async fn type_define(
+    draft: TypeDraft,
+    generation: u64,
+    state: State<'_, AppState>,
+) -> HostResult<String> {
+    let active = state.active_vault()?;
+    require_current_generation(active.generation, generation)?;
+    let session = active.session;
+    Ok(spawn_blocking(move || session.define_type(&draft)).await??)
 }

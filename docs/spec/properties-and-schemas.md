@@ -14,6 +14,10 @@ The inspector's form adds any key, also on a note with no type. The person picks
 
 A paragraph made only of `key:: value` lines right after a heading, with no blank line or one blank line and nothing in between, belongs to the heading's scope. Two or more blank lines leave it with the parent scope. An inline span belongs to its containing block and creates no child scope. See `REQ-PRP-04`.
 
+## Making a type
+
+"Make a type from this note" writes `.notes-app/schemas/<id>.schema.json` with the note's own properties in order, each optional unless ticked as required. The type matches notes where a text property has a value, or notes in a folder. Editing a type afterwards means editing its file. See `REQ-PRP-02`.
+
 ## Inheritance
 
 Scopes are the file, its headings, and their blocks. The only axis is `structural`, and responses name it in `axis` so that other axes can be added without changing the API (`REQ-PRP-19`).

@@ -1,4 +1,5 @@
 use super::*;
+use crate::metadata::PropertyType;
 use crate::vault::tests::sample;
 use std::fs;
 use std::sync::mpsc::Receiver;
@@ -8827,4 +8828,219 @@ fn a_read_only_vault_refuses_definitions() {
     assert!(matches!(error, Error::ReadOnly), "{error}");
     assert!(!file.exists());
     drop(session);
+}
+
+fn item_type(id: &str, matches: TypeMatch) -> TypeDraft {
+    let field = |key: &str, value_type, required| TypeField {
+        key: key.into(),
+        value_type,
+        required,
+    };
+    TypeDraft {
+        id: id.into(),
+        matches,
+        fields: vec![
+            field("group", PropertyType::Text, true),
+            field("count", PropertyType::Number, false),
+            field("done", PropertyType::Boolean, false),
+            field("on", PropertyType::Date, false),
+            field("at", PropertyType::Datetime, false),
+            field("owner", PropertyType::Link, false),
+            field("many", PropertyType::List, false),
+            field("pick", PropertyType::Enum, false),
+        ],
+    }
+}
+
+fn typed_vault() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join("Items")).unwrap();
+    fs::write(
+        dir.path().join("Items/Alpha.md"),
+        "---\ngroup: Bravo\ncount: 3\n---\nEntry.\n",
+    )
+    .unwrap();
+    dir
+}
+
+fn by_group() -> TypeMatch {
+    TypeMatch::Property {
+        key: "group".into(),
+        value: "Bravo".into(),
+    }
+}
+
+#[test]
+fn a_defined_type_matches_the_note_it_came_from() {
+    for (id, matches) in [
+        ("item", by_group()),
+        ("filed", TypeMatch::Folder("Items".into())),
+    ] {
+        let dir = typed_vault();
+        let (_idx, session, _events) = open(&dir);
+        session.wait_for_index_barrier().unwrap();
+        assert!(
+            session
+                .note_schema_ids("Items/Alpha.md")
+                .unwrap()
+                .is_empty()
+        );
+
+        let path = session.define_type(&item_type(id, matches)).unwrap();
+        session.wait_for_index_barrier().unwrap();
+
+        assert_eq!(path, format!(".notes-app/schemas/{id}.schema.json"));
+        assert_eq!(session.note_schema_ids("Items/Alpha.md").unwrap(), [id]);
+        let registry = crate::metadata::SchemaRegistry::load(dir.path()).unwrap();
+        assert!(
+            registry.diagnostics.is_empty(),
+            "{:?}",
+            registry.diagnostics
+        );
+    }
+}
+
+#[test]
+fn a_defined_type_writes_each_field_in_order() {
+    let dir = typed_vault();
+    let (_idx, session, _events) = open(&dir);
+    let path = session.define_type(&item_type("item", by_group())).unwrap();
+
+    let text = fs::read_to_string(dir.path().join(path)).unwrap();
+    let value: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(
+        value,
+        serde_json::json!({
+            "$id": "item",
+            "type": "object",
+            "required": ["group"],
+            "properties": {
+                "group": {"type": "string"},
+                "count": {"type": "number"},
+                "done": {"type": "boolean"},
+                "on": {"type": "string", "format": "date"},
+                "at": {"type": "string", "format": "date-time"},
+                "owner": {"type": "string", "x-notes": {"kind": "link"}},
+                "many": {"type": "array"},
+                "pick": {"type": "string"}
+            },
+            "x-notes": {"match": [{"property": "group", "equals": "Bravo"}]}
+        })
+    );
+    let places = [
+        "group", "count", "done", "on", "at", "owner", "many", "pick",
+    ]
+    .map(|key| text.find(&format!("\n    \"{key}\": {{")).unwrap());
+    assert!(places.is_sorted(), "{text}");
+}
+
+#[test]
+fn defining_a_type_never_replaces_a_file() {
+    let dir = typed_vault();
+    let schemas = dir.path().join(".notes-app/schemas");
+    fs::create_dir_all(&schemas).unwrap();
+    let hand = r#"{"$id":"taken"}"#;
+    fs::write(schemas.join("item.schema.json"), hand).unwrap();
+    fs::write(schemas.join("other.schema.json"), r#"{"$id":"used"}"#).unwrap();
+    let (_idx, session, _events) = open(&dir);
+
+    // A file with that name, or another file already claiming that ID.
+    for id in ["item", "used", "taken"] {
+        let error = session.define_type(&item_type(id, by_group())).unwrap_err();
+        assert!(matches!(error, Error::StalePlan(_)), "{id}: {error}");
+    }
+    assert_eq!(
+        fs::read_to_string(schemas.join("item.schema.json")).unwrap(),
+        hand
+    );
+    let mut files = fs::read_dir(&schemas)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        // The schema version history is the app's own.
+        .filter(|name| name != ".versions")
+        .collect::<Vec<_>>();
+    files.sort();
+    assert_eq!(files, ["item.schema.json", "other.schema.json"]);
+}
+
+#[test]
+fn type_ids_are_safe_file_names() {
+    let dir = typed_vault();
+    let (_idx, session, _events) = open(&dir);
+    let long = "a".repeat(64);
+    for id in ["a", "0", "item-2", long.as_str()] {
+        session
+            .define_type(&item_type(id, by_group()))
+            .unwrap_or_else(|error| panic!("{id}: {error}"));
+    }
+    let longer = "a".repeat(65);
+    for id in [
+        "",
+        "-item",
+        "Item",
+        "it em",
+        "it.em",
+        "../item",
+        "a/b",
+        "é",
+        longer.as_str(),
+    ] {
+        let error = session.define_type(&item_type(id, by_group())).unwrap_err();
+        assert!(matches!(error, Error::InvalidQuery(_)), "{id:?}: {error}");
+    }
+}
+
+#[test]
+fn a_type_needs_something_to_match_and_distinct_fields() {
+    let dir = typed_vault();
+    let (_idx, session, _events) = open(&dir);
+    let property = |key: &str, value: &str| TypeMatch::Property {
+        key: key.into(),
+        value: value.into(),
+    };
+    for matches in [
+        property("", "Bravo"),
+        property("group", "  "),
+        TypeMatch::Folder("  ".into()),
+        TypeMatch::Folder("/".into()),
+        TypeMatch::Folder("../Items".into()),
+    ] {
+        let error = session
+            .define_type(&item_type("item", matches.clone()))
+            .unwrap_err();
+        assert!(
+            matches!(error, Error::InvalidQuery(_)),
+            "{matches:?}: {error}"
+        );
+    }
+    let mut twice = item_type("item", by_group());
+    twice.fields.push(TypeField {
+        key: "Group".into(),
+        value_type: PropertyType::Text,
+        required: false,
+    });
+    let error = session.define_type(&twice).unwrap_err();
+    assert!(matches!(error, Error::InvalidQuery(_)), "{error}");
+    assert!(
+        !dir.path()
+            .join(".notes-app/schemas/item.schema.json")
+            .exists()
+    );
+}
+
+#[test]
+fn a_read_only_vault_refuses_types() {
+    let dir = typed_vault();
+    let data = tempfile::tempdir().unwrap();
+    let storage = SessionStorage {
+        data_dir: data.path().to_path_buf(),
+        read_only: true,
+        ..SessionStorage::default()
+    };
+    let session = VaultSession::open_with(dir.path(), &storage, |_| {}).unwrap();
+    let error = session
+        .define_type(&item_type("item", by_group()))
+        .unwrap_err();
+    assert!(matches!(error, Error::ReadOnly), "{error}");
+    assert!(!dir.path().join(".notes-app").exists());
 }

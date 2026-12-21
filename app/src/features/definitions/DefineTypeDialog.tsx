@@ -1,0 +1,214 @@
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
+import { host, type EffectiveProperty, type PropertyType, type TypeDraft } from "../../host";
+import { setState } from "../../state/vault";
+import { defineTypeRequest, setDefineTypeRequest } from "./dialogState";
+import { dialogError } from "./dialogText";
+import "./definitions.css";
+
+const TYPE_LABELS: Record<PropertyType, string> = {
+  text: "Text",
+  number: "Number",
+  boolean: "Yes or no",
+  date: "Date",
+  datetime: "Date and time",
+  link: "Link",
+  enum: "Choice",
+  list: "List",
+};
+
+/** The same rule the core checks: the name is also the type's file name. */
+const TYPE_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
+
+const authored = (property: EffectiveProperty) =>
+  property.source_block_id === null && !["default", "virtual", "catalog"].includes(property.origin);
+
+/** Only a property with a text value can mark which notes are of a type. */
+const canMark = (property: EffectiveProperty) => typeof property.value === "string" && property.value.trim() !== "";
+
+/** Makes a type out of one note's properties, so nobody has to write the schema file by hand. */
+export function DefineTypeDialog() {
+  let dialog!: HTMLDialogElement;
+  let opener: HTMLElement | null = null;
+  let loadVersion = 0;
+  const [properties, setProperties] = createSignal<EffectiveProperty[] | null>(null);
+  const [typeName, setTypeName] = createSignal("");
+  const [required, setRequired] = createSignal<ReadonlySet<string>>(new Set<string>());
+  const [mode, setMode] = createSignal<"property" | "folder">("folder");
+  const [markKey, setMarkKey] = createSignal("");
+  const [markValue, setMarkValue] = createSignal("");
+  const [folder, setFolder] = createSignal("");
+  const [error, setError] = createSignal("");
+  const [saving, setSaving] = createSignal(false);
+  const markers = createMemo(() => (properties() ?? []).filter(canMark));
+
+  const choose = (key: string) => {
+    setMarkKey(key);
+    setMarkValue(String(markers().find((property) => property.key === key)?.value ?? ""));
+  };
+
+  async function load(path: string) {
+    const version = ++loadVersion;
+    try {
+      const inspector = await host.propertyInspector(path, undefined, { scope: "file" });
+      if (version !== loadVersion) return;
+      setProperties(inspector.properties.filter(authored));
+      const first = markers()[0];
+      if (first) {
+        setMode("property");
+        choose(first.key);
+      }
+      queueMicrotask(() => dialog.querySelector<HTMLInputElement>("input")?.focus());
+    } catch (cause) {
+      if (version === loadVersion) setError(dialogError(cause));
+    }
+  }
+
+  createEffect(on(defineTypeRequest, (request) => {
+    if (!request) return;
+    loadVersion += 1;
+    setProperties(null);
+    setTypeName("");
+    setRequired(new Set<string>());
+    setMode("folder");
+    setMarkKey("");
+    setMarkValue("");
+    setFolder(request.path.includes("/") ? request.path.slice(0, request.path.lastIndexOf("/")) : "");
+    setError("");
+    if (!dialog.open) {
+      opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      dialog.showModal();
+    }
+    void load(request.path);
+  }));
+
+  onCleanup(() => {
+    loadVersion += 1;
+  });
+
+  const close = () => {
+    if (!saving() && dialog.open) dialog.close();
+  };
+
+  async function submit(event: Event) {
+    event.preventDefault();
+    const own = properties();
+    if (!own || saving()) return;
+    const id = typeName().trim();
+    if (!TYPE_NAME.test(id)) {
+      setError("Name the type with lowercase letters, digits and hyphens, starting with a letter or digit.");
+      return;
+    }
+    const matches: TypeDraft["matches"] = mode() === "property"
+      ? { kind: "property", value: { key: markKey(), value: markValue() } }
+      : { kind: "folder", value: folder().trim() };
+    if (matches.kind === "property" ? !matches.value.value.trim() : !matches.value) {
+      setError(matches.kind === "property" ? "Enter the value that marks this type." : "Name a folder inside the vault.");
+      return;
+    }
+    setSaving(true);
+    setError("");
+    try {
+      await host.typeDefine({
+        id,
+        matches,
+        fields: own.map((property) => ({
+          key: property.key,
+          value_type: property.value_type,
+          required: required().has(property.key),
+        })),
+      });
+      setState("notice", `Saved the type “${id}”.`);
+      setSaving(false);
+      close();
+    } catch (cause) {
+      setError(dialogError(cause));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const toggleRequired = (key: string, value: boolean) => {
+    const next = new Set(required());
+    if (value) next.add(key);
+    else next.delete(key);
+    setRequired(next);
+  };
+
+  return (
+    <dialog
+      class="command-palette definition-dialog"
+      aria-labelledby="define-type-title"
+      onCancel={(event) => { if (saving()) event.preventDefault(); }}
+      onClose={() => {
+        const previous = opener;
+        const active = document.activeElement;
+        const inside = active === document.body || active === dialog || dialog.contains(active);
+        opener = null;
+        loadVersion += 1;
+        setDefineTypeRequest(null);
+        if (previous?.isConnected && inside) previous.focus();
+      }}
+      ref={dialog}
+    >
+      <h2 id="define-type-title">Make a type from this note</h2>
+      <form onSubmit={(event) => void submit(event)}>
+        <Show when={properties()}>
+          {(own) => (
+            <>
+              <label class="definition-field">
+                <span>Type name</span>
+                <input aria-label="Type name" autocomplete="off" value={typeName()} disabled={saving()} onInput={(event) => setTypeName(event.currentTarget.value)} />
+              </label>
+
+              <fieldset class="definition-match" disabled={saving()}>
+                <legend>Which notes are of this type?</legend>
+                <label class="definition-check">
+                  <input type="radio" name="type-match" aria-label="Notes where a property has a value" checked={mode() === "property"} disabled={!markers().length} onChange={() => setMode("property")} />
+                  <span>Notes where a property has a value</span>
+                </label>
+                <Show when={mode() === "property"}>
+                  <div class="definition-pair">
+                    <select aria-label="Property" value={markKey()} onChange={(event) => choose(event.currentTarget.value)}>
+                      <For each={markers()}>{(property) => <option value={property.key}>{property.key}</option>}</For>
+                    </select>
+                    <span>is</span>
+                    <input aria-label="Value" autocomplete="off" value={markValue()} onInput={(event) => setMarkValue(event.currentTarget.value)} />
+                  </div>
+                </Show>
+                <label class="definition-check">
+                  <input type="radio" name="type-match" aria-label="Notes in a folder" checked={mode() === "folder"} onChange={() => setMode("folder")} />
+                  <span>Notes in a folder</span>
+                </label>
+                <Show when={mode() === "folder"}>
+                  <div class="definition-pair">
+                    <input aria-label="Folder" autocomplete="off" value={folder()} onInput={(event) => setFolder(event.currentTarget.value)} />
+                  </div>
+                </Show>
+              </fieldset>
+
+              <Show when={own().length} fallback={<p>This note has no properties, so the type starts with none.</p>}>
+                <ul class="definition-fields" aria-label="Properties of the type">
+                  <For each={own()}>{(property) => (
+                    <li>
+                      <span class="definition-key">{property.key}</span>
+                      <span class="definition-help">{TYPE_LABELS[property.value_type]}</span>
+                      <label>
+                        <input type="checkbox" aria-label={`Require ${property.key}`} checked={required().has(property.key)} disabled={saving()} onChange={(event) => toggleRequired(property.key, event.currentTarget.checked)} />
+                        <span>Required</span>
+                      </label>
+                    </li>
+                  )}</For>
+                </ul>
+              </Show>
+            </>
+          )}
+        </Show>
+        <Show when={error()}><p class="definition-error" role="alert">{error()}</p></Show>
+        <div class="definition-actions">
+          <button type="button" disabled={saving()} onClick={close}>Cancel</button>
+          <Show when={properties()}><button type="submit" disabled={saving()}>Save type</button></Show>
+        </div>
+      </form>
+    </dialog>
+  );
+}

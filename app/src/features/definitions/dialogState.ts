@@ -7,3 +7,10 @@ export const [defineRelationRequest, setDefineRelationRequest] = createSignal<{ 
 export function openDefineRelation(name?: string): void {
   setDefineRelationRequest({ name: name ?? null });
 }
+
+export const [defineTypeRequest, setDefineTypeRequest] = createSignal<{ path: string } | null>(null);
+
+/** Opens "Make a type from this note" for the note at `path`. */
+export function openDefineType(path: string): void {
+  setDefineTypeRequest({ path });
+}
