@@ -103,6 +103,27 @@ impl VaultSession {
         reader.suggest_links_in_range(current_note, field, query, limit, &range)
     }
 
+    /// The ontology overlay of one note: labels, redirects, inferred edges with traces and
+    /// qualifiers. `None` for a path that is not an indexed note.
+    pub fn note_overlay(&self, path: &str) -> Result<Option<crate::index::NoteOverlay>> {
+        let _published = self.shared.published.read().unwrap();
+        self.shared.reader.lock().unwrap().note_overlay(path)
+    }
+
+    /// Declared reference concepts whose label matches `query`.
+    pub fn concept_search(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<crate::index::OverlayConcept>> {
+        let _published = self.shared.published.read().unwrap();
+        self.shared
+            .reader
+            .lock()
+            .unwrap()
+            .concept_search(query, limit)
+    }
+
     pub fn anchors(&self, path: &str) -> Result<NoteAnchors> {
         self.shared.reader.lock().unwrap().anchors(path)
     }
