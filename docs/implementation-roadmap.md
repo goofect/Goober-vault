@@ -963,6 +963,15 @@ Saving a relation definition MUST change only that relation's answers in `.notes
 - **Basis:** INV-OPEN-01
 - **Detail:** [Ontology and relations](spec/ontology-and-relations.md#defining-a-relation)
 
+#### REQ-ONT-03: Define a relation on screen
+
+A person MUST be able to define a relation without editing JSON, from an inspector row whose value is a link or from the command "Define a relation". A read-only vault MUST NOT offer either.
+
+- **Done when:** `DefineRelationDialog.test.tsx` and the "defining a relation" tests in `PropertyInspector.test.tsx` pass.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#defining-a-relation)
+
 #### REQ-ONT-04: Declared predicates add virtual edges
 
 A predicate's `inverse`, `symmetric`, and `transitive` options MUST add virtual edges, to at most `max_depth` (default 12), without changing Markdown.
