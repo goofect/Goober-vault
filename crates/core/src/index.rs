@@ -597,6 +597,8 @@ mod ontology_ops_tests;
 #[cfg(test)]
 mod relation_shape_tests;
 #[cfg(test)]
+mod schema_parity_tests;
+#[cfg(test)]
 mod tests;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]

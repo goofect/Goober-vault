@@ -13,6 +13,42 @@
     "format"
   ],
   "properties": {
+    "lens": {
+      "type": "object",
+      "description": "The epistemic lens (roadmap section 6; docs/adr/A008, A015). `schemes` and `as_of` are named by the roadmap but unbuilt, so they are refused.",
+      "properties": {
+        "include_inferred": {
+          "type": "boolean",
+          "description": "Draw inferred edges. Default true in a view, false in a context."
+        },
+        "max_inference_hops": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 32
+        },
+        "qualifier_filter": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "required": [
+              "key"
+            ],
+            "properties": {
+              "key": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "equals": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "id": {
       "type": "string",
       "minLength": 1
