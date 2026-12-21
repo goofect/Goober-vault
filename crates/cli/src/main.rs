@@ -1224,6 +1224,11 @@ fn rebuild_index(
     let state_path = Catalog::device_state_path_for(&index_path);
     let state_path = app_store_path(&vault, &state_path, &settings)?;
     let (mut index, recovered) = Index::open(&index_path).map_err(|error| error.to_string())?;
+    // Vocabulary packs are device-local app data, so a rebuild reads them like a session does:
+    // from the data folder that holds the index, else the folder holding sync.json.
+    let data_dir = notes_core::identity::data_dir_for_store_file(&index_path)
+        .unwrap_or_else(|| settings_dir.to_path_buf());
+    index.set_vocab_dir(Some(data_dir.join("vocab")));
     let catalog = Catalog::open(vault.root(), &state_path).map_err(|error| error.to_string())?;
     catalog.set_event_layout(EventLayout::for_vault(vault.root(), &settings.sync_roots));
     let report = index

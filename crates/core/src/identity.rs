@@ -233,6 +233,18 @@ pub(crate) fn store_dir(data_dir: &Path, key: &str) -> PathBuf {
     data_dir.join(VAULTS_DIR).join(key)
 }
 
+/// The per-user app-data folder that holds `index_path`, when it sits where a session puts
+/// it: `<data_dir>/vaults/<vault key>/<file>`. One-shot commands that are given only an
+/// index path use it to find device-local folders such as `vocab/`.
+pub fn data_dir_for_store_file(index_path: &Path) -> Option<PathBuf> {
+    let store = index_path.parent()?;
+    let vaults = store.parent()?;
+    if vaults.file_name()? != VAULTS_DIR {
+        return None;
+    }
+    vaults.parent().map(Path::to_path_buf)
+}
+
 /// Vault ID to the paths this device last opened it from, most recent first.
 type Registry = BTreeMap<String, Vec<PathBuf>>;
 
