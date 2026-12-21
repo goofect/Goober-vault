@@ -6,6 +6,7 @@ import { openConstructorCreation } from "../constructors/actions";
 import { renameFromTitle, titleFocus } from "../file-tree/actions";
 import { Backlinks } from "../backlinks/Backlinks";
 import { FolderOpenIcon } from "../icons";
+import { previewBadge, statusBadge } from "./badges";
 
 /** Markdown link destinations may be percent-encoded; wikilinks are not. */
 function linkTarget(raw: string): string {
@@ -37,6 +38,12 @@ async function embed(target: string, currentPath: string): Promise<EmbedContent 
   };
 }
 
+/** The enrichment line under a link's hover preview; empty when the note has none. */
+async function badge(path: string): Promise<string | null> {
+  const [found] = await host.noteBadges([path]).catch(() => []);
+  return found ? previewBadge(found) : null;
+}
+
 /** An image link in the vault, as a URL the host serves, or why it cannot be shown. */
 async function image(target: string): Promise<ImageSource> {
   const name = linkTarget(target).split("#")[0];
@@ -51,9 +58,16 @@ async function image(target: string): Promise<ImageSource> {
 
 /** Suggestions from the index. A refused read (another folder opened) offers nothing. */
 const suggest: Suggestions = {
-  notes: (q, field, currentNote) => field && currentNote
-    ? host.linkSuggestForNote(currentNote, field, q, 30).catch(() => [])
-    : host.linkSuggest(q, 30).catch(() => []),
+  notes: async (q, field, currentNote) => {
+    const found = await (field && currentNote
+      ? host.linkSuggestForNote(currentNote, field, q, 30).catch(() => [])
+      : host.linkSuggest(q, 30).catch(() => []));
+    if (!found.length) return found;
+    // Enrichment is optional: a failed read leaves the plain suggestions.
+    const badges = new Map((await host.noteBadges(found.map((note) => note.path)).catch(() => []))
+      .map((badge) => [badge.path, statusBadge(badge)] as const));
+    return found.map((note) => ({ ...note, badge: badges.get(note.path) ?? null }));
+  },
   async anchors(note) {
     try {
       const target = note.trim() ? await host.linkResolve(note) : state.current ? { path: state.current } : null;
@@ -137,6 +151,7 @@ export function NoteView(props: { path?: string } = {}) {
                 })}
                 onTag={(tag) => void runSearch(tag)}
                 embed={embed}
+                badge={badge}
                 image={image}
                 suggest={suggest}
                 sanitize={host.htmlSanitize}

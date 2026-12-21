@@ -37,6 +37,8 @@ export interface EditorProps {
   onTag?: (tag: string) => void;
   /** Content for `![[note]]` embeds. */
   embed?: (target: string, currentPath: string) => Promise<EmbedContent | null>;
+  /** Enrichment line for a link's hover preview. */
+  badge?: (path: string) => Promise<string | null>;
   /** A URL for an image link, or why there is none. */
   image?: (target: string) => Promise<ImageSource>;
   /** Index data for link and tag suggestions while typing. */
@@ -124,6 +126,7 @@ export function Editor(props: EditorProps) {
     onInstantiate: (schemaId, created) => props.onInstantiate?.(schemaId, created),
     onTag: (tag) => props.onTag?.(tag),
     embed: (target) => props.embed?.(target, session()?.path() ?? props.path) ?? Promise.resolve(null),
+    badge: props.badge,
     ancestorPaths: () => new Set([session()?.path() ?? props.path]),
     mountMirror: (content, container, ancestors) => mountLiveMirror({
       content,

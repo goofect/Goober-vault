@@ -179,6 +179,16 @@ class LinkHoverPreview {
     const excerpt = this.view.dom.ownerDocument.createElement("p");
     excerpt.textContent = linkPreviewExcerpt(content);
     this.popup.replaceChildren(title, excerpt);
+    const badge = this.view.state.facet(previewHooks).badge;
+    if (badge) {
+      void badge(content.path).then((text) => {
+        if (!text || generation !== this.generation || this.destroyed) return;
+        const line = this.view.dom.ownerDocument.createElement("small");
+        line.className = "cm-link-hover-badge";
+        line.textContent = text;
+        title.after(line);
+      }, () => {});
+    }
     const draw = this.view.state.facet(previewHooks).staticViewBlock;
     if (draw) {
       for (const block of previewViewBlocks(content)) {

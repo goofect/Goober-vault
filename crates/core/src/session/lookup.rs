@@ -124,6 +124,27 @@ impl VaultSession {
             .concept_search(query, limit)
     }
 
+    /// Inferred edges of one predicate between notes, for relation views, and whether more
+    /// exist than `limit`.
+    pub fn inferred_edges(
+        &self,
+        predicate: &str,
+        limit: usize,
+    ) -> Result<crate::index::InferredEdges> {
+        let _published = self.shared.published.read().unwrap();
+        self.shared
+            .reader
+            .lock()
+            .unwrap()
+            .inferred_edges(predicate, limit)
+    }
+
+    /// Badges for the notes among `paths` that have a status, a redirect or extra labels.
+    pub fn note_badges(&self, paths: &[String]) -> Result<Vec<crate::index::NoteBadge>> {
+        let _published = self.shared.published.read().unwrap();
+        self.shared.reader.lock().unwrap().note_badges(paths)
+    }
+
     pub fn anchors(&self, path: &str) -> Result<NoteAnchors> {
         self.shared.reader.lock().unwrap().anchors(path)
     }
