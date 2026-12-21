@@ -1,7 +1,7 @@
 // The routines of a change, each one call that prints a line or a few.
 //
 //   node tools/work.mjs check [--budget] [--quick] [--only <step>] [--changed <ref>]
-//       the Rust tests (host-bindings check included), clippy with warnings denied, the UI
+//       the spec check (tools/check-spec.mjs), the Rust tests (host-bindings check included), clippy with warnings denied, the UI
 //       type-check and the UI tests; --budget adds the bundle budget, --quick leaves out the
 //       UI tests (they build the comrak wasm first). Prints `pass: …` or
 //       `failed: <step>: <test> — <its first error line>`; the whole output in target/check.txt.
@@ -42,6 +42,8 @@ const first = (lines, from, skip = /^\s*(at |$)/) => (lines.slice(from, from + 6
 
 /** The failures in each step's output, one line each: what failed, then its first error line. */
 const PARSE = {
+  // `error: file:line: message`, one per problem.
+  spec: (lines) => lines.flatMap((l) => (l.startsWith('error: ') ? [l.slice(7)] : [])),
   // `---- name stdout ----` then `thread 'name' panicked at file:line:col:` and the message.
   'rust tests': (lines) => lines.flatMap((l, i) => {
     const m = /^---- (\S+) stdout ----$/.exec(l);
@@ -105,6 +107,7 @@ function affected(ref) {
 function check(flags) {
   const app = path.join(root, 'app');
   const steps = [
+    ['spec', 'node', ['tools/check-spec.mjs'], root],
     ['format', 'cargo', ['fmt', '--all', '--', '--check'], root],
     ['rust tests', 'cargo', ['test', '--workspace'], root],
     ['clippy', 'cargo', ['clippy', '--workspace', '--', '-D', 'warnings'], root],
@@ -112,7 +115,7 @@ function check(flags) {
   ];
   if (!flags.includes('--quick')) steps.push(['ui tests', 'npm', ['test'], app]);
   if (flags.includes('--budget')) steps.push(['budget', 'npm', ['run', '--silent', 'budget'], app]);
-  // --only <step>: just that one (format, rust tests, clippy, typecheck, ui tests, budget).
+  // --only <step>: just that one (spec, format, rust tests, clippy, typecheck, ui tests, budget).
   const only = flags.includes('--only') ? flags[flags.indexOf('--only') + 1] : null;
   if (only) {
     if (!steps.some((s) => s[0] === only) && only === 'ui tests') steps.push(['ui tests', 'npm', ['test'], app]);
@@ -147,7 +150,7 @@ function check(flags) {
       return false;
     }
     if (COUNT[name]) said.push(COUNT[name](r.out));
-    else if (name !== 'budget') said.push({ clippy: 'clippy clean', typecheck: 'types ok' }[name] || `${name} ok`);
+    else if (name !== 'budget') said.push({ spec: 'spec ok', clippy: 'clippy clean', typecheck: 'types ok' }[name] || `${name} ok`);
     if (name === 'budget') said.push(cut(r.out.trim().split('\n').filter(Boolean).at(-1) || 'budget ok', 80));
   }
   save();
