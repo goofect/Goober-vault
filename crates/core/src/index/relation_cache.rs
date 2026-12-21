@@ -194,13 +194,20 @@ pub(super) fn refresh_relation_caches(
         return Ok(());
     }
     if declared.definitions.is_empty() {
-        let has_schema_relations: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM field_rules
-                            WHERE mirror IS NOT NULL OR relation=1)",
+        // Typed links are relations without any declaration. A leftover edge or cached edge
+        // also needs the refresh, or removing the last link would leave a stale copy.
+        let has_relations: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM relation_edges)
+                 OR EXISTS(SELECT 1 FROM cache_relation_edges)
+                 OR EXISTS(SELECT 1 FROM field_rules
+                            WHERE mirror IS NOT NULL OR relation=1)
+                 OR EXISTS(SELECT 1 FROM properties
+                            WHERE value_type='link'
+                               OR (value_type='list' AND instr(value_json,'[[')>0))",
             [],
             |row| row.get(0),
         )?;
-        if !has_schema_relations {
+        if !has_relations {
             if full_rebuild {
                 tx.execute_batch(
                     "DELETE FROM cache_relation_edges;
@@ -312,13 +319,31 @@ pub(super) fn refresh_relation_caches(
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         drop(stmt);
+        let relation_fields = {
+            let mut stmt =
+                tx.prepare_cached("SELECT file_id,key FROM field_rules WHERE relation=1")?;
+            stmt.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<rusqlite::Result<HashSet<_>>>()?
+        };
         let mut pending = Vec::new();
         for (_, predicate, block_id, value_type, text, json, byte_start, byte_end, file_id) in rows
         {
             let Some(value) = relation_property_value(&value_type, text, json) else {
                 continue;
             };
-            for target_text in relation_link_targets(&value) {
+            // A declared relation may name its targets without brackets. An undeclared list
+            // counts only its `[[...]]` items.
+            let targets = if value_type != "list"
+                || predicates.definitions.contains_key(&predicate)
+                || relation_fields.contains(&(file_id.clone(), predicate.clone()))
+            {
+                relation_link_targets(&value)
+            } else {
+                bracketed_link_targets(&value)
+            };
+            for target_text in targets {
                 let target_path = vault
                     .resolve_link(&link_name(&target_text, LinkKind::Wikilink))
                     .filter(|entry| entry.kind == EntryKind::Note)
