@@ -8475,3 +8475,229 @@ mod layout_maker {
         ));
     }
 }
+
+fn relation_vault(predicates: Option<&str>) -> (tempfile::TempDir, std::path::PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("Alpha.md"), "- linked:: [[Bravo]]\n").unwrap();
+    fs::write(dir.path().join("Bravo.md"), "Entry.\n").unwrap();
+    let file = dir.path().join(".notes-app/predicates.json");
+    if let Some(text) = predicates {
+        fs::create_dir_all(dir.path().join(".notes-app")).unwrap();
+        fs::write(&file, text).unwrap();
+    }
+    (dir, file)
+}
+
+fn inverse_draft(inverse: &str) -> RelationDraft {
+    RelationDraft {
+        inverse: Some(inverse.into()),
+        ..RelationDraft::default()
+    }
+}
+
+#[test]
+fn defining_a_relation_creates_the_file_and_its_inverse_works() {
+    let (dir, file) = relation_vault(None);
+    let (_idx, session, _events) = open(&dir);
+    session.wait_for_index_barrier().unwrap();
+
+    let before = session.relation_definition("linked").unwrap();
+    assert!(!before.declared);
+    assert_eq!(before.file_hash, None);
+
+    let saved = session
+        .define_relation("linked", &inverse_draft("linked_from"), None)
+        .unwrap();
+    session.wait_for_index_barrier().unwrap();
+
+    assert!(saved.declared);
+    assert_eq!(saved, session.relation_definition("linked").unwrap());
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        "{\n  \"linked\": {\n    \"inverse\": \"linked_from\"\n  }\n}\n"
+    );
+    let inferred = session.inferred_edges("linked_from", 10).unwrap();
+    assert_eq!(inferred.edges.len(), 1);
+    assert_eq!(inferred.edges[0].source_path, "Bravo.md");
+    assert_eq!(inferred.edges[0].target_path, "Alpha.md");
+    assert_eq!(
+        session.relation_definition("linked_from").unwrap().draft,
+        inverse_draft("linked")
+    );
+}
+
+#[test]
+fn defining_a_relation_keeps_other_entries_and_unknown_keys() {
+    let (dir, file) = relation_vault(Some(
+        "{\r\n  \"other\": {\"symmetric\": true},\r\n  \"linked\": {\"range\": [\"item\"], \"promote\": [{\"heading\": \"Entry\"}], \"cardinality\": \"many\", \"note\": 1}\r\n}\r\n",
+    ));
+    let (_idx, session, _events) = open(&dir);
+    let read = session.relation_definition("linked").unwrap();
+    assert!(read.declared);
+
+    let draft = RelationDraft {
+        transitive: true,
+        ..RelationDraft::default()
+    };
+    session
+        .define_relation("linked", &draft, read.file_hash.as_deref())
+        .unwrap();
+
+    let text = fs::read_to_string(&file).unwrap();
+    assert_eq!(
+        text.matches('\n').count(),
+        text.matches("\r\n").count(),
+        "{text}"
+    );
+    let value: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(
+        value,
+        serde_json::json!({
+            "linked": {
+                "cardinality": "many",
+                "note": 1,
+                "promote": [{"heading": "Entry"}],
+                "range": ["item"],
+                "transitive": true
+            },
+            "other": {"symmetric": true}
+        })
+    );
+    assert!(text.find("\"linked\"").unwrap() < text.find("\"other\"").unwrap());
+}
+
+#[test]
+fn answering_no_removes_what_an_earlier_yes_wrote() {
+    let (dir, file) = relation_vault(Some(
+        r#"{"linked":{"inverse":"linked_from","transitive":true,"max_depth":3,"cardinality":"one"}}"#,
+    ));
+    let (_idx, session, _events) = open(&dir);
+    let read = session.relation_definition("linked").unwrap();
+    assert_eq!(
+        read.draft,
+        RelationDraft {
+            inverse: Some("linked_from".into()),
+            transitive: true,
+            single: true,
+            symmetric: false,
+        }
+    );
+
+    session
+        .define_relation(
+            "linked",
+            &RelationDraft::default(),
+            read.file_hash.as_deref(),
+        )
+        .unwrap();
+
+    let value: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(value, serde_json::json!({"linked": {}}));
+}
+
+#[test]
+fn a_hand_edit_made_meanwhile_is_kept() {
+    let (dir, file) = relation_vault(Some(r#"{"linked":{}}"#));
+    let (_idx, session, _events) = open(&dir);
+    let read = session.relation_definition("linked").unwrap();
+    let edited = r#"{"linked":{"symmetric":true}}"#;
+    fs::write(&file, edited).unwrap();
+
+    for expected in [read.file_hash.as_deref(), None] {
+        let error = session
+            .define_relation("linked", &inverse_draft("linked_from"), expected)
+            .unwrap_err();
+        assert!(matches!(error, Error::StalePlan(_)), "{error}");
+        assert_eq!(fs::read_to_string(&file).unwrap(), edited);
+    }
+
+    fs::remove_file(&file).unwrap();
+    let error = session
+        .define_relation(
+            "linked",
+            &RelationDraft::default(),
+            read.file_hash.as_deref(),
+        )
+        .unwrap_err();
+    assert!(matches!(error, Error::StalePlan(_)), "{error}");
+    assert!(!file.exists());
+}
+
+#[test]
+fn an_unreadable_definition_file_is_left_alone() {
+    for text in [
+        "{\"linked\": {,}",
+        "[1]",
+        r#"{"linked": 1}"#,
+        r#"{"other":{"symmetric":true},"other":{}}"#,
+    ] {
+        let (dir, file) = relation_vault(Some(text));
+        let (_idx, session, _events) = open(&dir);
+        let read = session.relation_definition("linked");
+        assert!(
+            matches!(read, Err(Error::UnsafePatch(_))),
+            "{text}: {read:?}"
+        );
+        let hash = blake3::hash(text.as_bytes()).to_hex().to_string();
+        let error = session
+            .define_relation("linked", &RelationDraft::default(), Some(&hash))
+            .unwrap_err();
+        assert!(matches!(error, Error::UnsafePatch(_)), "{text}: {error}");
+        assert_eq!(fs::read_to_string(&file).unwrap(), text);
+    }
+}
+
+#[test]
+fn contradictory_relation_answers_are_refused() {
+    let (dir, file) = relation_vault(Some(r#"{"linked":{"asymmetric":true}}"#));
+    let (_idx, session, _events) = open(&dir);
+    let hash = session.relation_definition("linked").unwrap().file_hash;
+    let symmetric = RelationDraft {
+        symmetric: true,
+        ..RelationDraft::default()
+    };
+    let both_ways = RelationDraft {
+        symmetric: true,
+        ..inverse_draft("linked_from")
+    };
+
+    for (name, draft) in [
+        ("other", both_ways),
+        ("linked", inverse_draft("linked")),
+        ("linked", symmetric),
+        ("linked", inverse_draft("a::b")),
+        ("^linked", RelationDraft::default()),
+        ("  ", RelationDraft::default()),
+    ] {
+        let error = session
+            .define_relation(name, &draft, hash.as_deref())
+            .unwrap_err();
+        assert!(matches!(error, Error::InvalidQuery(_)), "{name}: {error}");
+    }
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        r#"{"linked":{"asymmetric":true}}"#
+    );
+}
+
+#[test]
+fn a_read_only_vault_refuses_definitions() {
+    let (dir, file) = relation_vault(None);
+    let (_idx, session, _events) = open(&dir);
+    session.wait_for_index_barrier().unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let storage = SessionStorage {
+        data_dir: data.path().to_path_buf(),
+        read_only: true,
+        ..SessionStorage::default()
+    };
+    let read_only = VaultSession::open_with(dir.path(), &storage, |_| {}).unwrap();
+
+    assert!(!read_only.relation_definition("linked").unwrap().declared);
+    let error = read_only
+        .define_relation("linked", &RelationDraft::default(), None)
+        .unwrap_err();
+    assert!(matches!(error, Error::ReadOnly), "{error}");
+    assert!(!file.exists());
+    drop(session);
+}
