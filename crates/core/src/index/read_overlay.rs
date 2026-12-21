@@ -352,14 +352,17 @@ where
     /// edge; catalog and pack qualifiers join on the assertion key.
     fn assertions_of(&self, path: &str) -> Result<Vec<OverlayAssertion>> {
         let mut stmt = self.conn.prepare_cached(
-            "SELECT e.edge_id, e.predicate, COALESCE(e.target_path, e.target_text),
+            "SELECT e.edge_id, e.predicate, COALESCE(t.path, u.target_path, e.target_raw),
                     q.key, q.value_type, q.value_text, q.value_num, q.value_int, q.origin
-               FROM relation_edge_sources e
+               FROM relation_edges e
+               JOIN files s ON s.file_id = e.source_file_id
+               LEFT JOIN files t ON t.file_id = e.target_file_id
+               LEFT JOIN relation_edge_unavailable_targets u ON u.edge_id = e.edge_id
                JOIN assertion_qualifiers q
                  ON q.edge_id = e.edge_id
                  OR (q.edge_id IS NULL AND e.assertion_key IS NOT NULL
                      AND q.assertion_key = e.assertion_key)
-              WHERE e.source_path = ?1 AND e.origin = 'authored'
+              WHERE s.path = ?1 AND e.origin IN ('authored', 'both')
               ORDER BY e.byte_start, e.edge_id, q.qual_id
               LIMIT ?2",
         )?;
@@ -595,7 +598,7 @@ mod tests {
         let key: String = index
             .conn
             .query_row(
-                "SELECT assertion_key FROM relation_edge_sources WHERE predicate = 'part'",
+                "SELECT assertion_key FROM relation_edges WHERE predicate = 'part'",
                 [],
                 |r| r.get(0),
             )
