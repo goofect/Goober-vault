@@ -1,0 +1,167 @@
+// @vitest-environment jsdom
+import { render } from "solid-js/web";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const { hostMock } = vi.hoisted(() => ({
+  hostMock: { propertyInspector: vi.fn(), typeDefine: vi.fn() },
+}));
+vi.mock("../../host", () => ({
+  host: hostMock,
+  errorText: (error: unknown) => (error && typeof error === "object" && "message" in error ? String(error.message) : String(error)),
+}));
+
+import { commands, commandsForCurrentWorkspace } from "../../commands";
+import { setState, state } from "../../state/vault";
+import { DefineTypeDialog } from "./DefineTypeDialog";
+import { defineTypeRequest, openDefineType, setDefineTypeRequest } from "./dialogState";
+import { flush, restoreDialog, stubDialog } from "./testDialog";
+
+const property = (key: string, value_type: string, value: unknown, origin = "frontmatter") => ({
+  key, value_type, value, source_block_id: null, origin, inheritance_depth: 0, conflicted: false, diagnostics: [],
+});
+const inspector = (properties: unknown[]) => ({ properties, fields: [], breadcrumb: [], diagnostics: [] });
+const own = [
+  property("group", "text", "Bravo"),
+  property("count", "number", 3),
+  property("owner", "link", "[[Alpha]]"),
+  property("filled", "text", "x", "default"),
+  property("computed", "number", 1, "virtual"),
+];
+
+let root: HTMLDivElement;
+let dispose: (() => void) | undefined;
+
+beforeEach(() => {
+  stubDialog();
+  hostMock.propertyInspector.mockReset().mockResolvedValue(inspector(own));
+  hostMock.typeDefine.mockReset().mockResolvedValue(".notes-app/schemas/item.schema.json");
+  root = document.createElement("div");
+  document.body.append(root);
+  dispose = render(() => <DefineTypeDialog />, root);
+});
+afterEach(() => {
+  dispose?.();
+  root.remove();
+  setDefineTypeRequest(null);
+  setState({ readOnly: false, current: null, notice: null });
+  restoreDialog();
+});
+
+const get = <T extends HTMLElement = HTMLInputElement>(label: string) => root.querySelector<T>(`[aria-label="${label}"]`)!;
+const dialog = () => root.querySelector<HTMLDialogElement>("dialog")!;
+function type(element: HTMLInputElement | HTMLSelectElement, value: string) {
+  element.value = value;
+  element.dispatchEvent(new Event("input", { bubbles: true }));
+  element.dispatchEvent(new Event("change", { bubbles: true }));
+}
+const save = async () => {
+  root.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  await flush();
+};
+async function open(path = "Items/Alpha.md") {
+  openDefineType(path);
+  await flush();
+}
+const alert = () => root.querySelector('[role="alert"]')?.textContent ?? "";
+
+describe("Make a type from a note", () => {
+  it("lists the note's own properties and their types, all optional", async () => {
+    await open();
+    expect(hostMock.propertyInspector).toHaveBeenCalledWith("Items/Alpha.md", undefined, { scope: "file" });
+    const rows = [...root.querySelectorAll(".definition-fields li")].map((row) => row.textContent);
+    expect(rows).toEqual([
+      expect.stringContaining("group"),
+      expect.stringContaining("count"),
+      expect.stringContaining("owner"),
+    ]);
+    expect(rows[1]).toContain("Number");
+    expect(rows[2]).toContain("Link");
+    for (const box of root.querySelectorAll<HTMLInputElement>('.definition-fields input[type="checkbox"]')) {
+      expect(box.checked).toBe(false);
+    }
+  });
+
+  it("defines a type that matches notes by a property", async () => {
+    await open();
+    expect(get("Notes where a property has a value").checked).toBe(true);
+    // Only text can mark a type.
+    expect([...get<HTMLSelectElement>("Property").options].map((option) => option.value)).toEqual(["group", "owner"]);
+    expect(get("Value").value).toBe("Bravo");
+    type(get("Type name"), "item");
+    get("Require count").click();
+    await save();
+    expect(hostMock.typeDefine).toHaveBeenCalledWith({
+      id: "item",
+      matches: { kind: "property", value: { key: "group", value: "Bravo" } },
+      fields: [
+        { key: "group", value_type: "text", required: false },
+        { key: "count", value_type: "number", required: true },
+        { key: "owner", value_type: "link", required: false },
+      ],
+    });
+    expect(dialog().hasAttribute("open")).toBe(false);
+    expect(defineTypeRequest()).toBeNull();
+    expect(state.notice).toContain("item");
+  });
+
+  it("fills in the value when another property is chosen", async () => {
+    await open();
+    type(get<HTMLSelectElement>("Property"), "owner");
+    expect(get("Value").value).toBe("[[Alpha]]");
+  });
+
+  it("defines a type that matches a folder", async () => {
+    await open();
+    get("Notes in a folder").click();
+    expect(get("Folder").value).toBe("Items");
+    type(get("Type name"), "item");
+    await save();
+    expect(hostMock.typeDefine.mock.calls[0][0].matches).toEqual({ kind: "folder", value: "Items" });
+  });
+
+  it("falls back to the folder when no property can mark a type", async () => {
+    hostMock.propertyInspector.mockResolvedValue(inspector([property("count", "number", 3)]));
+    await open();
+    expect(get("Notes in a folder").checked).toBe(true);
+    expect(get("Notes where a property has a value").disabled).toBe(true);
+  });
+
+  it("asks for a usable name and keeps what was entered when refused", async () => {
+    await open();
+    type(get("Type name"), "My Item");
+    await save();
+    expect(alert()).toContain("lowercase letters");
+    expect(hostMock.typeDefine).not.toHaveBeenCalled();
+
+    hostMock.typeDefine.mockRejectedValue({ code: "stale_plan", message: "a type named 'item' already exists" });
+    type(get("Type name"), "item");
+    await save();
+    expect(alert()).toContain("already exists");
+    expect(dialog().hasAttribute("open")).toBe(true);
+    expect(get("Type name").value).toBe("item");
+  });
+});
+
+describe("type.define command", () => {
+  const command = () => commands.find((item) => item.id === "type.define")!;
+
+  it("opens the dialog for the open note", () => {
+    expect(command().title).toBe("Make a type from this note");
+    setState("current", "Items/Alpha.md");
+    command().run();
+    expect(defineTypeRequest()).toEqual({ path: "Items/Alpha.md" });
+  });
+
+  it("says so when no note is open", () => {
+    command().run();
+    expect(defineTypeRequest()).toBeNull();
+    expect(state.notice).toContain("Open a note");
+  });
+
+  it("is not offered in a read-only vault", () => {
+    setState({ readOnly: true, current: "Items/Alpha.md" });
+    expect(commandsForCurrentWorkspace().some((item) => item.id === "type.define")).toBe(false);
+    command().run();
+    expect(defineTypeRequest()).toBeNull();
+  });
+});
