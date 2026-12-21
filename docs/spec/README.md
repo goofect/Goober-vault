@@ -1,6 +1,6 @@
 # Living spec
 
-Living specification. Each file holds the current statement of one behavior carried over from a frozen legacy decision (`D#`), as mapped in section 12 of `docs/implementation-roadmap.md`. Unlike ADRs, these are edited as behavior evolves.
+Living specification. Each file holds the current statement of one behavior carried over from a frozen legacy decision (`D#`), as mapped in [the legacy ID map](../archive/legacy-id-map.md). Unlike ADRs, these are edited as behavior evolves.
 
 - [D10](D010.md): Schema matching precedence is deterministic
 - [D11](D011.md): Heading scopes own immediately following key:

@@ -22,9 +22,7 @@ use notes_core::views::{
     SavedViewKind, SavedViewRequest, SavedViewResult, SavedViewSelector, SavedViewSource,
     SavedViewSpec,
 };
-use notes_core::{
-    EntryKind, Revision, SaveOutcome, Vault, VaultSession, census::census, search::search,
-};
+use notes_core::{EntryKind, Revision, SaveOutcome, Vault, VaultSession, search::search};
 
 #[derive(Parser)]
 #[command(name = "notes", version, about = "Tools over a vault folder")]
@@ -177,8 +175,6 @@ enum Command {
         /// Path relative to the vault, e.g. "Group/Entry.md".
         note: String,
     },
-    /// Count which Markdown syntax the vault uses.
-    Census { vault: PathBuf },
     /// Rebuild or inspect the derived SQLite index.
     Index {
         #[command(subcommand)]
@@ -1649,40 +1645,6 @@ fn run(cli: Cli) -> Result<(), CliError> {
             } else {
                 eprintln!("rendered {} bytes in {:.2} ms", r.bytes, r.render_ms);
                 println!("{}", r.html);
-            }
-        }
-        Command::Census { vault } => {
-            let v = open(&vault)?;
-            let c = census(&v);
-            if json {
-                emit_json(serde_json::to_value(c).map_err(|e| e.to_string())?)?;
-            } else {
-                println!("{:<22} {:>12} {:>8}", "FEATURE", "OCCURRENCES", "NOTES");
-                for (name, f) in &c.features {
-                    println!("{:<22} {:>12} {:>8}", name, f.occurrences, f.notes);
-                }
-                let list = |title: &str, m: &std::collections::BTreeMap<String, u64>| {
-                    if !m.is_empty() {
-                        let mut v: Vec<_> = m.iter().collect();
-                        v.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
-                        let s: Vec<_> =
-                            v.iter().take(15).map(|(k, n)| format!("{k} {n}")).collect();
-                        println!("\n{title}: {}", s.join(", "));
-                    }
-                };
-                list("Code languages", &c.code_languages);
-                list("Callout types", &c.callout_types);
-                list("Frontmatter keys", &c.frontmatter_keys);
-                list("Attachment types", &c.attachment_types);
-                if let Some((p, b)) = &c.largest_note {
-                    println!("\nLargest note: {p} ({:.1} KB)", *b as f64 / 1e3);
-                }
-                if !c.notes_over_50k_words.is_empty() {
-                    println!(
-                        "Notes over 50,000 words: {}",
-                        c.notes_over_50k_words.join(", ")
-                    );
-                }
             }
         }
         Command::Index { command } => match command {
