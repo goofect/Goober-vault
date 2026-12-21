@@ -285,11 +285,23 @@ where
         {
             let mut via = Vec::new();
             if let Ok(value) = serde_json::from_str::<Value>(&derivation) {
-                let ids: Vec<String> = if let Some(step) = value.get("via") {
-                    ["source", "target"]
-                        .iter()
-                        .filter_map(|k| step.get(k).and_then(Value::as_str).map(str::to_string))
-                        .collect()
+                let ids: Vec<String> = if let Some(via) = value.get("via") {
+                    // One stored edge, or a list in walk order for chains and derived rules.
+                    let edges: Vec<&Value> = match via {
+                        Value::Array(items) => items.iter().collect(),
+                        single => vec![single],
+                    };
+                    let mut ids: Vec<String> = Vec::new();
+                    for edge in edges {
+                        for key in ["source", "target"] {
+                            if let Some(id) = edge.get(key).and_then(Value::as_str)
+                                && ids.last().map(String::as_str) != Some(id)
+                            {
+                                ids.push(id.to_string());
+                            }
+                        }
+                    }
+                    ids
                 } else {
                     value
                         .get("path")
@@ -835,5 +847,30 @@ mod tests {
         );
         // A limit smaller than the rows says so instead of dropping silently.
         assert!(reader.inferred_edges("part", 0).unwrap().truncated);
+    }
+
+    #[test]
+    fn inferred_edges_list_the_notes_a_chain_walked() {
+        let (vault_dir, _i, mut index) = setup(
+            &[
+                ("A.md", "---\npart: \"[[B]]\"\n---\nx\n"),
+                ("B.md", "---\npart: \"[[C]]\"\n---\nx\n"),
+                ("C.md", "x\n"),
+            ],
+            &[],
+        );
+        fs::create_dir_all(vault_dir.path().join(".notes-app/rules")).unwrap();
+        fs::write(
+            vault_dir.path().join(".notes-app/rules/10-edges.toml"),
+            "[[derive_edge]]\nid='hop'\npredicate='two_hop'\nchain=['part','part']\n",
+        )
+        .unwrap();
+        index.sync(&Vault::open(vault_dir.path()).unwrap()).unwrap();
+        let rows = IndexReader::borrowed(&index.conn)
+            .inferred_edges("two_hop", 10)
+            .unwrap()
+            .edges;
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0].via, ["A.md", "B.md", "C.md"]);
     }
 }
