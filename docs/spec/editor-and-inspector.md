@@ -1,0 +1,29 @@
+# Editor and inspector
+
+How the `EDT` rules of [the rulebook](../implementation-roadmap.md#edt-editor-and-inspector) behave. The editor is CodeMirror 6. Lezer draws it, and Comrak owns structure.
+
+## The inspector
+
+The `record` panel follows the active note or block.
+
+- Its own properties come first. More than five inherited or computed properties collapse into a muted group. Optional fields that nothing asserts stay behind "Add property" (`REQ-EDT-04`).
+- A `required` or `x-notes.prompt: true` field with no value is an empty slot. It is reachable by Tab, writes nothing, and does not take focus when the note opens (`REQ-EDT-05`).
+- Array controls follow the schema's `items`: `type`, `enum`, `format`, `minimum`, `maximum`, `x-notes.widget`, and `x-notes.kind` (`REQ-EDT-06`).
+- A link slot's picker ranks and labels like `[[` completion and stays inside the predicate's `range` (`REQ-EDT-07`).
+- A muted default has "Set value". A field with no default has no such action (`REQ-EDT-08`).
+
+## Sessions and mirrors
+
+One canonical session exists per vault and note. Transclusions and canvas cards are live mirrors of a slice of it (`REQ-EDT-09`, `REQ-EDT-13`). Edits are sent after about 150 ms idle, and an incremental block-level parse is allowed only if differential tests match it to a full parse (`REQ-EDT-10`).
+
+A mirror checks each edit with Comrak compiled to WebAssembly (the content security policy allows `'wasm-unsafe-eval'` for this) and refuses one that would split its block (`REQ-EDT-11`). Embeds carry their path, so a block that recurs stops there (`REQ-EDT-12`).
+
+## Live Preview
+
+Live Preview combines `Decoration.replace`, a `StateField`, and `EditorView.atomicRanges` (not the deprecated `PluginField.atomicRanges`), rebuilt for changed ranges and a margin around the viewport (`REQ-EDT-14`, `REQ-EDT-15`).
+
+Before block widgets grow, the spike in [stage-4-editor.md](../spikes/stage-4-editor.md) checks, on each engine: boundaries between block replacements and point widgets, drag-selection flicker, viewport clipping in find and print, view-tree corruption signs (`ChildCursor.findPos`, `measureVisibleLineHeights`, `drawForLine`, `posAtCoords`), and Chinese and Korean input, including WebView2 issues `#5475` and `#5637` (`REQ-EDT-18`).
+
+## Reload and undo
+
+A clean note reloads an outside change. A dirty one gets a three-way compare (`REQ-EDT-16`). `Cmd+Z` covers Markdown transactions and catalog events together (`REQ-EDT-17`).
