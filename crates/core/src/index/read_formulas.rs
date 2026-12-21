@@ -702,30 +702,11 @@ where
                 }
             }
 
-            if definition.is_some_and(|definition| definition.acyclic) {
-                let mut adjacency = HashMap::<String, HashSet<String>>::new();
-                for edge in edges {
-                    if let Some(target) = &edge.target {
-                        adjacency
-                            .entry(edge.source.clone())
-                            .or_default()
-                            .insert(target.clone());
-                    }
-                }
-                for edge in edges {
-                    if let Some(target) = edge.target.as_deref()
-                        && relation_reaches(&adjacency, target, &edge.source)
-                    {
-                        push_relation_diagnostic(
-                            &mut result,
-                            edge,
-                            "relation_cycle",
-                            format!("Predicate '{predicate}' contains a cycle."),
-                        );
-                    }
-                }
+            if let Some(definition) = definition {
+                check_relation_shape(&mut result, predicate, definition, edges);
             }
         }
+        check_disjoint_predicates(&mut result, &predicates, &by_predicate);
 
         for diagnostic in &predicates.diagnostics {
             if diagnostic.code.ends_with("_info") {
@@ -875,7 +856,7 @@ where
                             block_id: diagnostic.block_id.clone(),
                             span: diagnostic.span.clone(),
                             source: None,
-                            severity: None,
+                            severity: diagnostic.severity,
                         });
                 }
             }
@@ -2119,5 +2100,125 @@ where
             results.insert(formula_id.clone(), result);
         }
         Ok(results)
+    }
+}
+
+/// The shape rules one predicate declares over its stored edges: irreflexive, asymmetric and
+/// the cycle policy. Every finding is a non-blocking diagnostic on the edge's own span.
+fn check_relation_shape(
+    result: &mut RelationMetrics,
+    predicate: &str,
+    definition: &crate::predicates::PredicateDefinition,
+    edges: &[RelationEdge],
+) {
+    use crate::metadata::DiagnosticSeverity;
+    use crate::predicates::CyclePolicy;
+
+    if definition.irreflexive {
+        for edge in edges {
+            if edge.target.as_deref() == Some(edge.source.as_str()) {
+                push_relation_diagnostic(
+                    result,
+                    edge,
+                    "relation_irreflexive",
+                    format!("Predicate '{predicate}' may not relate a note to itself."),
+                );
+            }
+        }
+    }
+    if definition.asymmetric {
+        let pairs = edges
+            .iter()
+            .filter_map(|edge| Some((edge.source.as_str(), edge.target.as_deref()?)))
+            .collect::<HashSet<_>>();
+        for edge in edges {
+            if let Some(target) = edge.target.as_deref()
+                && pairs.contains(&(target, edge.source.as_str()))
+            {
+                push_relation_diagnostic(
+                    result,
+                    edge,
+                    "relation_asymmetric",
+                    format!("Predicate '{predicate}' is asymmetric, but the reverse edge exists."),
+                );
+            }
+        }
+    }
+    // A symmetric predicate is a cycle by definition.
+    if definition.cycle_policy == CyclePolicy::Ignore || definition.symmetric {
+        return;
+    }
+    let severity = match definition.cycle_policy {
+        CyclePolicy::Error => DiagnosticSeverity::Error,
+        _ => DiagnosticSeverity::Warning,
+    };
+    let mut adjacency = HashMap::<String, HashSet<String>>::new();
+    for edge in edges {
+        if let Some(target) = &edge.target {
+            adjacency
+                .entry(edge.source.clone())
+                .or_default()
+                .insert(target.clone());
+        }
+    }
+    for edge in edges {
+        if let Some(target) = edge.target.as_deref()
+            && relation_reaches(&adjacency, target, &edge.source)
+        {
+            push_relation_diagnostic_with_severity(
+                result,
+                edge,
+                "relation_cycle",
+                format!("Predicate '{predicate}' contains a cycle."),
+                Some(severity),
+            );
+        }
+    }
+}
+
+/// `disjoint_with`: two predicates that may not hold between the same pair in the same
+/// direction. The relation is symmetric, so a pair declared from both sides is checked once.
+fn check_disjoint_predicates(
+    result: &mut RelationMetrics,
+    predicates: &crate::predicates::PredicateRegistry,
+    by_predicate: &HashMap<String, Vec<RelationEdge>>,
+) {
+    let mut checked = HashSet::<(&str, &str)>::new();
+    for (predicate, definition) in &predicates.definitions {
+        for other in &definition.disjoint_with {
+            let pair = if predicate <= other {
+                (predicate.as_str(), other.as_str())
+            } else {
+                (other.as_str(), predicate.as_str())
+            };
+            if !checked.insert(pair) {
+                continue;
+            }
+            let (Some(first), Some(second)) = (by_predicate.get(pair.0), by_predicate.get(pair.1))
+            else {
+                continue;
+            };
+            for (edges, own, against) in [(first, pair.0, second), (second, pair.1, first)] {
+                let against_name = if own == pair.0 { pair.1 } else { pair.0 };
+                let held = against
+                    .iter()
+                    .filter_map(|edge| Some((edge.source.as_str(), edge.target.as_deref()?)))
+                    .collect::<HashSet<_>>();
+                for edge in edges {
+                    if let Some(target) = edge.target.as_deref()
+                        && held.contains(&(edge.source.as_str(), target))
+                    {
+                        push_relation_diagnostic(
+                            result,
+                            edge,
+                            "relation_disjoint",
+                            format!(
+                                "Predicate '{own}' is disjoint with '{against_name}', which also relates these notes."
+                            ),
+                        );
+                    }
+                }
+            }
+        }
     }
 }
