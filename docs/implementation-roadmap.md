@@ -760,6 +760,15 @@ Before the app adopts a third-party YAML writer, that writer MUST keep every byt
 
 ### PRP: Properties and schemas
 
+#### REQ-PRP-01: Add any property from the inspector
+
+A person MUST be able to add a property of any name from the inspector and MUST choose its type; the app MUST NOT guess it. A name the note already uses in any letter case, or one holding `:`, `[`, `]`, or a line break, MUST be refused.
+
+- **Done when:** `AddPropertyForm.test.tsx` and the "adding any property" tests in `PropertyInspector.test.tsx` pass.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01
+- **Detail:** [Properties and schemas](spec/properties-and-schemas.md#adding-a-property)
+
 #### REQ-PRP-03: Properties come from the note and the catalog
 
 The indexer MUST read properties from frontmatter, `key:: value` lines, inline `[key:: value]` spans, and app values in the catalog, record the exact byte span of each one written in a note, and MUST NOT create properties from code.
