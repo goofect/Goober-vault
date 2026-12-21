@@ -2496,6 +2496,35 @@ fn a_rebuild_swaps_a_finished_file_in_and_clears_stale_sidecars() {
     assert_ne!(fs::read(&wal).unwrap_or_default(), b"stale write-ahead log");
 }
 
+#[cfg(unix)]
+#[test]
+fn paths_that_differ_only_by_case_index_cleanly_and_share_a_fold() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("Notes.md"), "A\n").unwrap();
+    fs::write(dir.path().join("notes.md"), "B\n").unwrap();
+    // A case-insensitive volume cannot hold both files.
+    if fs::read_dir(dir.path()).unwrap().count() < 2 {
+        return;
+    }
+    let (_idx_dir, mut idx) = index_for(&dir);
+    idx.sync(&Vault::open(dir.path()).unwrap()).unwrap();
+    let folds: Vec<(String, String)> = idx
+        .conn
+        .prepare("SELECT path, path_fold FROM files ORDER BY path")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(
+        folds,
+        [
+            ("Notes.md".to_string(), "notes.md".to_string()),
+            ("notes.md".to_string(), "notes.md".to_string()),
+        ]
+    );
+}
+
 fn indexed(files: &[(&str, &str)]) -> (tempfile::TempDir, tempfile::TempDir, Index) {
     let dir = tempfile::tempdir().unwrap();
     for (path, text) in files {

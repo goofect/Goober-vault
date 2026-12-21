@@ -116,6 +116,7 @@ CREATE TABLE files(
   fts_rowid INTEGER PRIMARY KEY,   -- internal: the row id of this note in note_fts, never an identity
   file_id TEXT NOT NULL UNIQUE,    -- the note's identity: its catalog note id, or a session-only id; kept across renames
   path TEXT NOT NULL UNIQUE,       -- its current location
+  path_fold TEXT GENERATED ALWAYS AS (lower(path)) STORED, -- non-UNIQUE: POSIX case collisions index and get a diagnostic from the walk
   size INTEGER NOT NULL,
   modified INTEGER,
   hash TEXT NOT NULL,              -- BLAKE3 of the bytes indexed
@@ -125,6 +126,7 @@ CREATE TABLE files(
   frontmatter_raw TEXT,            -- exact YAML text: the authority
   frontmatter_json TEXT            -- the same data as a JSON tree, NULL if the YAML is invalid
 );
+CREATE INDEX idx_files_path_fold ON files(path_fold);
 CREATE TABLE blocks(
   block_id TEXT PRIMARY KEY,      -- durable identity minted in the vault catalog
   file_id TEXT NOT NULL REFERENCES files(file_id) ON DELETE CASCADE,
