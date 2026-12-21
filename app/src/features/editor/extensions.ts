@@ -16,6 +16,7 @@ import type { SourceEdit } from "../../host/types";
 import { fromSession } from "./session";
 import { linkSpanAt } from "./linkTarget";
 import { linkHoverPreview } from "./linkHoverPreview";
+import { imageInsert, type ImageInsertHooks } from "./imageInsert";
 export { linkAt } from "./linkTarget";
 
 /** Marks transactions that load text from disk, so they are not counted as edits. */
@@ -74,6 +75,8 @@ export interface EditorHooks {
   suggest?: Suggestions;
   /** The Rust HTML sanitiser; without it, note HTML shows as text. */
   sanitize?: Sanitize;
+  /** Saves pasted and dropped images; without it they are refused. */
+  images?: ImageInsertHooks;
   taskStatuses?: PreviewHooks["taskStatuses"];
   /** Draws a fenced `view` block (REQ-VUE-11); see `PreviewHooks.viewBlock`. */
   viewBlock?(from: () => number, body: string, container: HTMLElement, changed: () => void): () => void;
@@ -302,6 +305,7 @@ export function noteEditorExtensions(hooks: EditorHooks): Extension[] {
     }),
     livePreview(),
     linkHoverPreview,
+    imageInsert(hooks.images),
     blockPreview(),
     hooks.suggest ? suggestions(hooks.suggest) : [],
     search({ top: true }),
