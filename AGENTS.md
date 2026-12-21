@@ -12,12 +12,27 @@ A desktop notes app for Obsidian-compatible Markdown vaults.
 
 ## Source of truth
 
-`docs/implementation-roadmap.md` (revision 3-standalone, 2026-12-19) is the spec. Read the parts relevant to your task before changing code: the core invariants (section 3, `INV-*` ids), the stage or workstream you are working in (sections 7 and 8), and the verification matrix and CI gates (section 10 verification matrix). The legacy roadmap with its `D1`-`D157` decision log, Appendices A to C and test plan is frozen at `docs/archive/legacy-roadmap-D1-D157.md`; section 13 of the roadmap maps each `D#` to its new home. Where the two differ, revision 3 wins.
+`docs/implementation-roadmap.md` (the rulebook, revision 4-rulebook) is the spec. Every fact has one home:
 
-- Do not edit the roadmap unless the task is explicitly to update it. If you think it is wrong, unclear, or contradicts the code, say so in your report and ask.
-- Build the committed roadmap. A roadmap draft with uncommitted changes is not approval: report what differs and wait for it to be committed.
-- When the roadmap is silent or ambiguous, do not guess. Record the question and continue with the parts that are clear.
-- Anything marked "proposed", "spike-gated", or "deferred" is not approved to build. Build only the spike harness or reader support the roadmap names, and report results. Do not invent results.
+| File | Holds |
+| --- | --- |
+| `docs/implementation-roadmap.md` | Purpose, invariants (`INV-*`), requirements (`REQ-*`), build order, release gates, glossary |
+| `docs/spec/<topic>.md` | How it behaves: formats, edge cases, examples. No new rules |
+| `docs/contracts/` | Exact values: schema, defaults, expression grammar |
+| `docs/adr/` | Why a choice was made |
+| `docs/status.md` | What is built, for each requirement |
+| `docs/archive/legacy-id-map.md` | Where each legacy `D#` went |
+
+If two files disagree, contracts win on exact values and the rulebook wins on everything else. Report the disagreement. The legacy roadmap with its `D1`-`D157` decision log is frozen at `docs/archive/legacy-roadmap-D1-D157.md`.
+
+Before changing code, read the invariants and the rules of the topic you are working in, including any older **Text still to move** under that topic.
+
+- Build only `approved` and `provisional` rules. A `deferred` or `gated by <gate>` rule is not approved to build. Build only the spike harness or reader support the rulebook names, and report results. Do not invent results.
+- Cite `REQ-*` and `INV-*` IDs, never section numbers.
+- When your task changes behavior, update the requirement, its topic spec (if it exists), and its row in `docs/status.md` in the same pull request. Use `verified` only after running the check the rule names. `node tools/check-spec.mjs` checks that these stay consistent.
+- Do not otherwise edit the rulebook unless the task is to update it. If you think it is wrong, unclear, or contradicts the code, say so in your report and ask.
+- Build the committed rulebook. A draft with uncommitted changes is not approval: report what differs and wait for it to be committed.
+- When the rulebook is silent or ambiguous, do not guess. Record the question and continue with the parts that are clear.
 
 ## Architecture rules you must not break
 
@@ -52,7 +67,8 @@ Discover the exact commands from the repository (workspace manifests, `package.j
 - Frontend typecheck and tests pass.
 - Generated Host bindings are current.
 - The index regression harness (written against legacy Appendix A, now in the archive) stays green after any change to indexing or schema logic.
-- New behavior has tests matching the roadmap's test plan (section 10 verification matrix). Add missing ones when you touch an area.
+- New behavior has tests matching its requirement's "Done when" line and the rulebook's release gates. Add missing ones when you touch an area.
+- The spec check passes (`node tools/check-spec.mjs`; `node tools/work.mjs check` runs it).
 
 If a check cannot run in your environment, say so plainly. Do not claim it passed.
 
