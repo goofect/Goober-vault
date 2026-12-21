@@ -65,8 +65,13 @@ pub(super) fn effective_property_values_for_block(
     Ok(values)
 }
 
+/// Notes within `max_depth` hops of `seeds` over one predicate, following edges both ways.
+/// `edge_table` is `relation_edges` for the edges as they are now, or `cache_relation_edges` for
+/// the edges as the last refresh left them. A rewritten note's block scopes are deleted, and
+/// their edges with them, before the refresh runs, so the old neighbours are read from the cache.
 pub(super) fn relation_neighborhood(
     tx: &Transaction<'_>,
+    edge_table: EdgeTable,
     predicate: &str,
     seeds: &HashSet<String>,
     max_depth: usize,
@@ -77,13 +82,22 @@ pub(super) fn relation_neighborhood(
         depths.insert(seed.clone(), 0);
         queue.push_back(seed.clone());
     }
-    let mut stmt = tx.prepare_cached(
-        "SELECT target_path FROM relation_edges
-           WHERE predicate=?1 AND source_path=?2 AND target_path IS NOT NULL
-         UNION
-         SELECT source_path FROM relation_edges
-           WHERE predicate=?1 AND target_path=?2",
-    )?;
+    let mut stmt = tx.prepare_cached(match edge_table {
+        EdgeTable::Live => {
+            "SELECT target_path FROM relation_edges
+               WHERE predicate=?1 AND source_path=?2 AND target_path IS NOT NULL
+             UNION
+             SELECT source_path FROM relation_edges
+               WHERE predicate=?1 AND target_path=?2"
+        }
+        EdgeTable::Cached => {
+            "SELECT target_path FROM cache_relation_edges
+               WHERE predicate=?1 AND source_path=?2 AND target_path IS NOT NULL
+             UNION
+             SELECT source_path FROM cache_relation_edges
+               WHERE predicate=?1 AND target_path=?2"
+        }
+    })?;
     while let Some(path) = queue.pop_front() {
         let depth = depths[&path];
         if depth >= max_depth {
@@ -103,8 +117,18 @@ pub(super) fn relation_neighborhood(
     Ok(depths.into_keys().collect())
 }
 
+/// Which relation edges a neighbourhood walk reads.
+#[derive(Clone, Copy)]
+pub(super) enum EdgeTable {
+    /// The edges as they are now.
+    Live,
+    /// The edges the last refresh cached.
+    Cached,
+}
+
 pub(super) fn relation_affected_nodes(
     tx: &Transaction<'_>,
+    edge_table: EdgeTable,
     seeds: &HashSet<String>,
 ) -> Result<HashSet<String>> {
     let predicates = {
@@ -116,7 +140,9 @@ pub(super) fn relation_affected_nodes(
     };
     let mut affected = seeds.clone();
     for (predicate, max_depth) in predicates {
-        affected.extend(relation_neighborhood(tx, &predicate, seeds, max_depth)?);
+        affected.extend(relation_neighborhood(
+            tx, edge_table, &predicate, seeds, max_depth,
+        )?);
     }
     Ok(affected)
 }
@@ -194,7 +220,7 @@ pub(super) fn refresh_relation_caches(
         if all_notes_dirty {
             paths.clone()
         } else {
-            relation_affected_nodes(tx, paths)?
+            relation_affected_nodes(tx, EdgeTable::Cached, paths)?
         }
     } else {
         HashSet::new()
@@ -442,7 +468,7 @@ pub(super) fn refresh_relation_caches(
         let mut affected = old_affected;
         let paths = dirty_paths.expect("incremental refresh has dirty paths");
         if !all_notes_dirty {
-            affected.extend(relation_affected_nodes(tx, paths)?);
+            affected.extend(relation_affected_nodes(tx, EdgeTable::Live, paths)?);
         }
         tx.execute_batch(
             "CREATE TEMP TABLE IF NOT EXISTS relation_affected_paths(
@@ -943,8 +969,9 @@ fn insert_edges(tx: &Transaction<'_>, pending: Vec<PendingEdge>) -> Result<()> {
     let mut insert = tx.prepare_cached(
         "INSERT INTO relation_edge_sources(
            predicate,origin_key,source_path,target_path,target_text,origin,block_id,
-           source_file_id,source_scope_id,assertion_key,byte_start,byte_end)
-         VALUES(?1,?1,?2,?3,?4,?5,?6,?7,?8,'',?9,?10)",
+           source_file_id,source_scope_id,target_file_id,assertion_key,byte_start,byte_end)
+         VALUES(?1,?1,?2,?3,?4,?5,?6,?7,?8,
+                (SELECT file_id FROM files WHERE path=?3),'',?9,?10)",
     )?;
     for edge in pending {
         insert.execute(params![

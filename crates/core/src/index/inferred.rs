@@ -142,11 +142,9 @@ pub(super) fn refresh_inferred_edges(tx: &Transaction<'_>) -> rusqlite::Result<(
     }
     let stored: Stored = {
         let mut stmt = tx.prepare_cached(
-            "SELECT DISTINCT e.predicate, s.file_id, t.file_id
-               FROM relation_edge_sources e
-               JOIN files s ON s.path = e.source_path
-               JOIN files t ON t.path = e.target_path
-              WHERE s.file_id <> t.file_id",
+            "SELECT DISTINCT predicate, source_file_id, target_file_id
+               FROM relation_edge_sources
+              WHERE target_file_id IS NOT NULL AND source_file_id <> target_file_id",
         )?;
         stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
             .collect::<rusqlite::Result<_>>()?

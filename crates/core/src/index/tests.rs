@@ -3964,6 +3964,144 @@ fn ancestry_and_effective_property_caches_match_views_after_full_and_incremental
     assert_query_caches_match_oracles(&index);
 }
 
+/// Edges carry the file ids of both ends, and a scope that goes away takes its edges with it.
+#[test]
+fn relation_edges_carry_file_ids_and_follow_their_scope() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join(".notes-app")).unwrap();
+    fs::write(
+        dir.path().join(".notes-app/predicates.json"),
+        r#"{"link_a":{"inverse":"link_b","promote":[{"heading":"Items"}]}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("A.md"),
+        "---\nlink_a: \"[[B]]\"\n---\n## Items\n\nSee [[C]] and [[Missing]].\n",
+    )
+    .unwrap();
+    fs::write(dir.path().join("B.md"), "Body.\n").unwrap();
+    fs::write(dir.path().join("C.md"), "Body.\n").unwrap();
+    let (_index_dir, mut index) = index_for(&dir);
+    index.sync(&Vault::open(dir.path()).unwrap()).unwrap();
+
+    let id_of = |path: &str| -> String {
+        index
+            .conn
+            .query_row("SELECT file_id FROM files WHERE path=?1", [path], |r| {
+                r.get(0)
+            })
+            .unwrap()
+    };
+    let rows = |index: &Index| -> Vec<(String, Option<String>, String, String)> {
+        let mut stmt = index
+            .conn
+            .prepare(
+                "SELECT target_text, target_file_id, source_file_id, source_scope_id
+                   FROM relation_edge_sources ORDER BY target_text",
+            )
+            .unwrap();
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    };
+    let (a, b, c) = (id_of("A.md"), id_of("B.md"), id_of("C.md"));
+    let stored = rows(&index);
+    assert_eq!(stored.len(), 3, "{stored:?}");
+    let target_of = |text: &str| {
+        stored
+            .iter()
+            .find(|row| row.0.contains(text))
+            .unwrap_or_else(|| panic!("no edge to {text}: {stored:?}"))
+            .clone()
+    };
+    assert_eq!(target_of("B").1.as_deref(), Some(b.as_str()));
+    assert_eq!(target_of("C").1.as_deref(), Some(c.as_str()));
+    assert_eq!(target_of("Missing").1, None, "unresolved targets stay NULL");
+    assert!(stored.iter().all(|row| row.2 == a));
+    assert_eq!(
+        target_of("B").3,
+        a,
+        "front matter edges sit in the file scope"
+    );
+    assert_ne!(
+        target_of("C").3,
+        a,
+        "promoted edges sit in their block scope"
+    );
+
+    // The edge's scope must exist.
+    let orphan = index.conn.execute(
+        "INSERT INTO relation_edge_sources(predicate,origin_key,source_path,target_text,origin,
+           source_file_id,source_scope_id,assertion_key)
+         VALUES('link_a','link_a','A.md','x','authored',?1,'no-such-scope','k')",
+        [&a],
+    );
+    assert!(orphan.is_err(), "an edge must name a scope of its own file");
+
+    // Removing the block removes its edges, and the survivors keep their ids.
+    fs::write(
+        dir.path().join("A.md"),
+        "---\nlink_a: \"[[B]]\"\n---\n## Items\n\nNothing here.\n",
+    )
+    .unwrap();
+    index.sync(&Vault::open(dir.path()).unwrap()).unwrap();
+    let stored = rows(&index);
+    assert_eq!(stored.len(), 1, "{stored:?}");
+    assert_eq!(stored[0].1.as_deref(), Some(b.as_str()));
+
+    // Deleting a target note nulls the edge's target id instead of leaving a dangling one.
+    fs::remove_file(dir.path().join("B.md")).unwrap();
+    index.sync(&Vault::open(dir.path()).unwrap()).unwrap();
+    let dangling: i64 = index
+        .conn
+        .query_row(
+            "SELECT COUNT(*) FROM relation_edge_sources e
+              WHERE e.target_file_id IS NOT NULL
+                AND NOT EXISTS(SELECT 1 FROM files f WHERE f.file_id=e.target_file_id)",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(dangling, 0);
+}
+
+/// Dropping a promoted link deletes its edge with the block scope before the refresh runs. The
+/// note it pointed at must still have its inverse closure refreshed.
+#[test]
+fn dropping_a_scoped_edge_still_refreshes_the_notes_it_reached() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join(".notes-app")).unwrap();
+    fs::write(
+        dir.path().join(".notes-app/predicates.json"),
+        r#"{"up":{"inverse":"down","transitive":true,"max_depth":4,"promote":[{"heading":"Items"}]}}"#,
+    )
+    .unwrap();
+    fs::write(dir.path().join("A.md"), "## Items\n\nSee [[B]].\n").unwrap();
+    fs::write(dir.path().join("B.md"), "Body.\n").unwrap();
+    let (_index_dir, mut index) = index_for(&dir);
+    index.sync(&Vault::open(dir.path()).unwrap()).unwrap();
+    let closure = |index: &Index| -> Vec<(String, String, String)> {
+        let mut stmt = index
+            .conn
+            .prepare(
+                "SELECT predicate,source_path,target_path FROM cache_relation_closure
+                  ORDER BY predicate,source_path,target_path",
+            )
+            .unwrap();
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    };
+    assert_eq!(closure(&index).len(), 2, "up A->B and down B->A");
+
+    fs::write(dir.path().join("A.md"), "## Items\n\nNothing here.\n").unwrap();
+    index.sync(&Vault::open(dir.path()).unwrap()).unwrap();
+    assert!(closure(&index).is_empty(), "{:?}", closure(&index));
+    assert_query_caches_match_oracles(&index);
+}
+
 #[test]
 fn readers_see_the_old_index_until_a_rebuild_commits() {
     let (v, _i, mut idx) = indexed(&[("A.md", "gardens"), ("B.md", "rivers")]);
