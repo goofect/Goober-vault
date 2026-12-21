@@ -40,6 +40,7 @@ impl Index {
                     conn,
                     path: path.to_path_buf(),
                     memory: false,
+                    vocab_dir: None,
                 },
                 None,
             )),
@@ -53,6 +54,7 @@ impl Index {
                         conn,
                         path: path.to_path_buf(),
                         memory: false,
+                        vocab_dir: None,
                     },
                     why,
                 ))
@@ -62,6 +64,11 @@ impl Index {
 
     /// An index held only in memory, for a vault opened read-only because no local folder
     /// can hold one (D66). It is built on each open and never touches the disk.
+    /// Names the folder of device-local vocabulary packs. A missing folder is no packs.
+    pub fn set_vocab_dir(&mut self, dir: Option<PathBuf>) {
+        self.vocab_dir = dir;
+    }
+
     pub fn open_in_memory() -> Result<Index> {
         ensure_supported_sqlite_version()?;
         let uri = format!(
@@ -78,6 +85,7 @@ impl Index {
             conn,
             path: PathBuf::from(uri),
             memory: true,
+            vocab_dir: None,
         })
     }
 
@@ -246,7 +254,10 @@ impl Index {
         {
             vault.record_diagnostic(message.0, DiagnosticKind::InvalidInferenceRule, message.1);
         }
-        let concepts = crate::concepts::ConceptRegistry::load(vault.root());
+        let mut concepts = crate::concepts::ConceptRegistry::load(vault.root());
+        if let Some(dir) = &self.vocab_dir {
+            concepts.add_packs(dir);
+        }
         for diagnostic in &concepts.diagnostics {
             vault.record_diagnostic(
                 &diagnostic.path,
