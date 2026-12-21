@@ -11,6 +11,8 @@ pub mod concepts;
 pub mod constructors;
 pub mod context;
 pub mod css;
+#[cfg(test)]
+mod defaults_contract;
 pub mod derivations;
 pub mod diagnostic;
 pub mod drafts;
