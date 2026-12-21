@@ -84,7 +84,8 @@ fn storage_location_resolves_missing_paths_through_symlinked_parents() {
     let sync_root = outside.path().join("synced");
     std::fs::create_dir(&sync_root).unwrap();
     let synced_path = sync_root.join("資料/index.sqlite");
-    let location = inspect_storage_location(&synced_path, vault.path(), &[sync_root.clone()]);
+    let location =
+        inspect_storage_location(&synced_path, vault.path(), std::slice::from_ref(&sync_root));
     assert_eq!(
         location.sync_root,
         Some((
@@ -2766,10 +2767,8 @@ fn assert_relation_closure_cache_matches_oracle(index: &Index) {
     );
 }
 
-fn oracle_promoted_edges(
-    index: &Index,
-    vault: &Vault,
-) -> BTreeSet<(
+/// One promoted edge as the oracle reports it.
+type PromotedEdge = (
     String,
     String,
     String,
@@ -2779,7 +2778,9 @@ fn oracle_promoted_edges(
     Option<String>,
     u32,
     u32,
-)> {
+);
+
+fn oracle_promoted_edges(index: &Index, vault: &Vault) -> BTreeSet<PromotedEdge> {
     let predicates = crate::predicates::PredicateRegistry::load(vault.root()).unwrap();
     let links = {
         let mut stmt = index
@@ -5565,7 +5566,7 @@ fn catalog_unset_stops_inheritance_and_remove_resumes_it_in_views_and_cache() {
             .optional()
             .unwrap()
             .flatten();
-        value.map(|value| serde_json::from_str(&value).unwrap_or_else(|_| Value::String(value)))
+        value.map(|value| serde_json::from_str(&value).unwrap_or(Value::String(value)))
     };
 
     for table in ["effective_properties", "cache_effective_properties"] {
