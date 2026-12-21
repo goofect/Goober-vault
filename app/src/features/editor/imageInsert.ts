@@ -77,7 +77,7 @@ async function saveAndLink(
     }
   }
   const at = view.state.field(places, false)?.get(id);
-  if (!at || view.state.readOnly) {
+  if (!at || view.state.readOnly || !view.dom.isConnected) {
     if (saved.length) hooks.failed(`Saved ${saved.join(", ")}, but the note was closed before it could be linked.`);
     return;
   }
