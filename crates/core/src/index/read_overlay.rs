@@ -717,6 +717,33 @@ where
     }
 }
 
+/// Whether the qualifiers a rule propagated (`{key: [{"type","value"}]}`, docs/adr/A003)
+/// satisfy every filter.
+fn propagated_qualifiers_match(
+    propagated: Option<&str>,
+    filters: &[crate::views::ViewQualifierFilter],
+) -> bool {
+    let Some(Ok(Value::Object(map))) = propagated.map(serde_json::from_str::<Value>) else {
+        return false;
+    };
+    filters.iter().all(|filter| {
+        let Some(Value::Array(values)) = map.get(&filter.key) else {
+            return false;
+        };
+        match &filter.equals {
+            None => !values.is_empty(),
+            Some(wanted) => values.iter().any(|entry| match entry.get("value") {
+                Some(Value::String(text)) => text == wanted,
+                Some(other) => {
+                    let rendered = other.to_string();
+                    rendered == *wanted
+                }
+                None => false,
+            }),
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1092,31 +1119,4 @@ mod tests {
         assert_eq!(rows.len(), 1, "{rows:?}");
         assert_eq!(rows[0].via, ["A.md", "B.md", "C.md"]);
     }
-}
-
-/// Whether the qualifiers a rule propagated (`{key: [{"type","value"}]}`, docs/adr/A003)
-/// satisfy every filter.
-fn propagated_qualifiers_match(
-    propagated: Option<&str>,
-    filters: &[crate::views::ViewQualifierFilter],
-) -> bool {
-    let Some(Ok(Value::Object(map))) = propagated.map(serde_json::from_str::<Value>) else {
-        return false;
-    };
-    filters.iter().all(|filter| {
-        let Some(Value::Array(values)) = map.get(&filter.key) else {
-            return false;
-        };
-        match &filter.equals {
-            None => !values.is_empty(),
-            Some(wanted) => values.iter().any(|entry| match entry.get("value") {
-                Some(Value::String(text)) => text == wanted,
-                Some(other) => {
-                    let rendered = other.to_string();
-                    rendered == *wanted
-                }
-                None => false,
-            }),
-        }
-    })
 }

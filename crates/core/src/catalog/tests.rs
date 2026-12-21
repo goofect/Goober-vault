@@ -1413,7 +1413,7 @@ fn an_unreadable_note_is_not_treated_as_missing_for_identity() {
     fs::write(&path, "Entry.\n").unwrap();
     let catalog = open(&dir);
     let id = catalog.ensure_note_identity("item.md").unwrap();
-    fs::set_permissions(&path, fs::Permissions::from_mode(0)).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o0)).unwrap();
 
     assert!(catalog.ensure_note_identities(&[]).unwrap().is_empty());
     let identity = catalog.note_identity_for_path("item.md").unwrap();
@@ -2353,7 +2353,7 @@ fn checkpoint_does_not_apply_a_retirement_written_after_its_author_was_retired()
     assert_eq!(checkpoint_value["retirements"][c_id.as_str()], 2);
     assert!(
         checkpoint_value["vector_clock"]
-            .get(&a.device_id())
+            .get(a.device_id())
             .is_none()
     );
     c_stale
