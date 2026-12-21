@@ -2,6 +2,8 @@
   "based_on": { "inverse": "basis_for", "transitive": true, "max_depth": 12, "acyclic": true, "inherits": true, "range": ["item"] },
   "member_of": { "inverse": "members", "transitive": true, "acyclic": true },
   "related": { "symmetric": true },
+  "precedes": { "asymmetric": true, "irreflexive": true, "disjoint_with": ["follows"], "cycle_policy": "error" },
+  "follows": { "cycle_policy": "ignore" },
   "linked": { "sub_property_of": "related", "propagate_qualifiers": ["source"] },
   "reachable": { "property_chain": [["parent", "contains"]] },
   "contains": {

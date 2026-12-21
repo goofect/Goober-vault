@@ -24,7 +24,27 @@
         "maximum": 32
       },
       "acyclic": {
+        "description": "Legacy spelling of cycle_policy \"error\" (docs/adr/A005).",
         "type": "boolean"
+      },
+      "cycle_policy": {
+        "description": "What a cycle among this predicate's stored edges costs. Default warn; never blocks a save (docs/adr/A005).",
+        "enum": ["ignore", "warn", "error"]
+      },
+      "asymmetric": {
+        "description": "An edge a to b and an edge b to a may not both exist (docs/adr/A005).",
+        "type": "boolean"
+      },
+      "irreflexive": {
+        "description": "A note may not relate to itself by this predicate (docs/adr/A005).",
+        "type": "boolean"
+      },
+      "disjoint_with": {
+        "description": "Predicates that may not hold between the same pair in the same direction (docs/adr/A005). One name or an array.",
+        "oneOf": [
+          { "type": "string", "minLength": 1 },
+          { "type": "array", "items": { "type": "string", "minLength": 1 } }
+        ]
       },
       "sub_property_of": {
         "description": "Predicates this one implies (docs/adr/A003). One name or an array.",

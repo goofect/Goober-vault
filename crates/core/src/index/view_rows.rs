@@ -54,12 +54,23 @@ pub(super) fn push_relation_diagnostic(
     code: &str,
     message: String,
 ) {
+    push_relation_diagnostic_with_severity(relations, edge, code, message, None);
+}
+
+pub(super) fn push_relation_diagnostic_with_severity(
+    relations: &mut RelationMetrics,
+    edge: &RelationEdge,
+    code: &str,
+    message: String,
+    severity: Option<crate::metadata::DiagnosticSeverity>,
+) {
     for origin in &edge.origins {
         relations
             .diagnostics
             .entry(origin.note.clone())
             .or_default()
             .push(RelationDiagnostic {
+                severity,
                 key: origin.key.clone(),
                 block_id: origin.block_id.clone(),
                 code: code.to_string(),
