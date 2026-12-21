@@ -1,0 +1,29 @@
+# Extensions and CLI
+
+How the `EXT` rules of [the rulebook](../implementation-roadmap.md#ext-extensions-and-cli) behave.
+
+## Extensions
+
+Extensions are WebAssembly modules run by Wasmtime with ABI v1 and manifest v1. Kinds are `command`, `importer`, and `exporter`. Which are on is recorded in the device-local `extensions-enabled.json` (`REQ-EXT-02`). Each call gets a fresh `Store`, bounded by a `ResourceLimiter`, a supervised epoch ticker (50 ms), and a stack limit (`REQ-EXT-01`). A manifest may lower a limit, not raise it. Writes go through `REQ-EXT-03`.
+
+The default 1,000-slot pooling allocator trades resident memory against a large CPU cost, so pooling waits for a profile (`REQ-EXT-05`). `wasmi` is only for rare cold hooks.
+
+## Host operations
+
+`ontology.get_schemes`, `ontology.get_predicates`, and `graph.traverse` need the `read_index` capability and share `query.run`'s worker and 1 MiB response cap. `graph.traverse` takes `start`, `predicate`, `direction`, `max_depth` (1 to 32), `limit` (1 to 1,000), and `include_inferred`, and reports `truncated`. Shapes are in [A012](../adr/A012-ontology-host-operations.md) (`REQ-EXT-04`).
+
+## The notes CLI
+
+Subcommands are `index`, `validate`, `query`, `patch`, `migrate`, `transfer`, `catalog`, `doctor`, `context`, and `graph-export`. Exit codes are `REQ-EXT-06`. A draft in the app blocks `patch` with `note_has_unsaved_draft` (`REQ-EXT-07`), and two patches from one revision give one winner (`REQ-EXT-08`).
+
+## Migrations
+
+A migration is planned, shown, and applied. Applying records a `migration.apply` catalog event with the spec hash and outcome, so another device does not run it again (`REQ-EXT-09`).
+
+## Context slices
+
+`notes context` cuts only between blocks and reports what it left out. A `lens` narrows it, with inferred edges off unless asked for (`REQ-EXT-10`).
+
+## Graph export
+
+`notes graph-export --format csv-edges|turtle-1.1|json-ld-1.1` exports note-to-note edges. Properties, blocks, concepts, and qualifiers stay behind, which is why it is called lossy. An optional `rdf_map` in a scheme file maps predicates to terms. A `@context` is embedded by value and a remote one is refused: fetching contexts is slow, can pull very large files, and opens server-side request forgery (`REQ-EXT-11`). `--lint skos` prints `S13`, `S14`, `S27`, and non-transitive `skos:broader` findings (`REQ-EXT-12`). See [A013](../adr/A013-graph-export.md). Newer drafts are `REQ-EXT-13`.
