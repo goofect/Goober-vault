@@ -551,6 +551,14 @@ Saving a relation definition MUST change only that relation's answers in `.notes
 - **Approval:** approved
 - **Basis:** INV-OPEN-01
 
+#### REQ-ONT-03: Define a relation on screen
+
+A person MUST be able to define a relation without editing JSON, from an inspector row whose value is a link or from the command "Define a relation". A read-only vault MUST NOT offer either.
+
+- **Done when:** `DefineRelationDialog.test.tsx` and the "defining a relation" tests in `PropertyInspector.test.tsx` pass.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01
+
 **Text still to move**
 
 ##### Ontological capabilities
