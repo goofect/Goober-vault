@@ -39,6 +39,10 @@ pub(super) struct EdgeRule {
     pub predicate: String,
     pub steps: Vec<Step>,
     pub propagate: Vec<String>,
+    /// The guard formula, if the rule has one (docs/adr/A006).
+    pub when: Option<String>,
+    /// The source notes the guard lets through; `None` when the rule is unguarded.
+    pub allowed_sources: Option<BTreeSet<String>>,
 }
 
 impl From<&DeriveEdge> for EdgeRule {
@@ -48,6 +52,8 @@ impl From<&DeriveEdge> for EdgeRule {
             predicate: rule.predicate.clone(),
             steps: rule.steps.clone(),
             propagate: rule.propagate_qualifiers.clone(),
+            when: rule.when.clone(),
+            allowed_sources: None,
         }
     }
 }
@@ -359,6 +365,13 @@ pub(super) fn derive(
             break;
         }
         for (s, o, premises) in walk_chain(&rule.steps, &adjacency) {
+            if rule
+                .allowed_sources
+                .as_ref()
+                .is_some_and(|allowed| !allowed.contains(&s))
+            {
+                continue;
+            }
             let trace = chain_trace(
                 "derived_rule",
                 &rule.predicate,
@@ -538,6 +551,84 @@ fn load_quals(tx: &Transaction<'_>) -> rusqlite::Result<Quals> {
     Ok(quals)
 }
 
+/// Evaluates each `when` guard once per source note that has a stored edge. A guard reads
+/// that note's own file-level properties only; anything it cannot read is null, and only a
+/// `true` result lets the rule fire.
+fn apply_guards(
+    tx: &Transaction<'_>,
+    rules: &mut [EdgeRule],
+    stored: &Stored,
+) -> rusqlite::Result<()> {
+    use crate::formula::{FormulaData, FormulaEngine, FormulaValue};
+
+    if rules.iter().all(|rule| rule.when.is_none()) {
+        return Ok(());
+    }
+    let mut properties: BTreeMap<String, BTreeMap<String, FormulaValue>> = BTreeMap::new();
+    {
+        let mut stmt = tx.prepare_cached(
+            "SELECT file_id, key, value_type, value_text, value_json FROM properties
+              WHERE block_id IS NULL AND conflict = 0 AND value_type <> 'unset'
+              ORDER BY property_id",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, Option<String>>(3)?,
+                row.get::<_, Option<String>>(4)?,
+            ))
+        })?;
+        for row in rows {
+            let (file_id, key, value_type, text, json) = row?;
+            if let Some(value) =
+                super::relation_cache::relation_property_value(&value_type, text, json)
+            {
+                properties
+                    .entry(file_id)
+                    .or_default()
+                    .insert(key, FormulaValue::from_json(&value));
+            }
+        }
+    }
+    let sources: BTreeSet<&str> = stored
+        .iter()
+        .map(|(_, source, _)| source.as_str())
+        .collect();
+    let mut engine = FormulaEngine::default();
+    for rule in rules.iter() {
+        if let Some(when) = &rule.when {
+            // Compiled once already at load; should it fail here, the rule stays closed.
+            let _ = engine.insert(rule.id.clone(), when);
+        }
+    }
+    let empty = BTreeMap::new();
+    for rule in rules.iter_mut() {
+        if rule.when.is_none() {
+            continue;
+        }
+        let mut allowed = BTreeSet::new();
+        if engine.contains(&rule.id) {
+            for source in &sources {
+                let data = FormulaData {
+                    entity_id: (*source).to_string(),
+                    properties: properties.get(*source).unwrap_or(&empty).clone(),
+                    ..FormulaData::default()
+                };
+                if matches!(
+                    engine.evaluate(&rule.id, &data).map(|result| result.value),
+                    Ok(FormulaValue::Bool(true))
+                ) {
+                    allowed.insert((*source).to_string());
+                }
+            }
+        }
+        rule.allowed_sources = Some(allowed);
+    }
+    Ok(())
+}
+
 /// Rebuilds `cache_inferred_edges` from the stored relation edges. Returns `false` when the
 /// row limit was breached: the cache is then empty and the caller reports it.
 pub(super) fn refresh_inferred_edges(
@@ -546,7 +637,7 @@ pub(super) fn refresh_inferred_edges(
     inference: &InferenceRules,
 ) -> rusqlite::Result<bool> {
     let rules = load_rules(tx, predicates)?;
-    let edge_rules: Vec<EdgeRule> = inference.derive_edges.iter().map(EdgeRule::from).collect();
+    let mut edge_rules: Vec<EdgeRule> = inference.derive_edges.iter().map(EdgeRule::from).collect();
     tx.execute("DELETE FROM cache_inferred_edges", [])?;
     if rules.is_empty() && edge_rules.is_empty() {
         return Ok(true);
@@ -562,6 +653,7 @@ pub(super) fn refresh_inferred_edges(
         stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
             .collect::<rusqlite::Result<_>>()?
     };
+    apply_guards(tx, &mut edge_rules, &stored)?;
     let quals = load_quals(tx)?;
     let Ok(derived) = derive(&rules, &edge_rules, &stored, &quals, MAX_INFERRED_ROWS) else {
         return Ok(false);
@@ -1215,6 +1307,42 @@ chain = ["part"]
                 .diagnostics()
                 .iter()
                 .any(|d| matches!(d.kind, DiagnosticKind::InvalidInferenceRule))
+        );
+    }
+
+    #[test]
+    fn a_when_guard_lets_a_derive_edge_fire_only_for_sources_it_accepts() {
+        let (vault_dir, _i, mut index) = sync_files(&[
+            ("n0.md", "---\nstatus: open\n---\n- part:: [[n2]]\n"),
+            ("n1.md", "---\nstatus: closed\n---\n- part:: [[n2]]\n"),
+            ("n2.md", "Body\n"),
+            ("n3.md", "- part:: [[n2]]\n"),
+        ]);
+        let gated = |index: &Index| -> BTreeSet<String> {
+            cache(index)
+                .into_iter()
+                .filter(|row| row.kind == "derived_rule" && row.rule == "gated")
+                .map(|row| row.source)
+                .collect()
+        };
+        assert!(gated(&index).is_empty(), "no such rule yet");
+        fs::write(
+            vault_dir.path().join(".notes-app/rules/10-edges.toml"),
+            "[[derive_edge]]\nid='gated'\npredicate='gated'\nchain=['part']\nwhen='property(\"status\") == \"open\"'\n",
+        )
+        .unwrap();
+        index.sync(&Vault::open(vault_dir.path()).unwrap()).unwrap();
+        assert_eq!(gated(&index), BTreeSet::from(["n0.md".to_string()]));
+        // A note edit that changes only a property, not an edge, re-evaluates the guard.
+        fs::write(
+            vault_dir.path().join("n1.md"),
+            "---\nstatus: open\n---\n- part:: [[n2]]\n",
+        )
+        .unwrap();
+        index.sync(&Vault::open(vault_dir.path()).unwrap()).unwrap();
+        assert_eq!(
+            gated(&index),
+            BTreeSet::from(["n0.md".to_string(), "n1.md".to_string()])
         );
     }
 
