@@ -10,7 +10,7 @@ export type OverlayInferredEdge = { predicate: string, direction: OverlayDirecti
 /**
  * The note at the other end.
  */
-other: OverlayEntityRef, depth: bigint,
+other: OverlayEntityRef, depth: number,
 /**
  * `inverse`, `symmetric`, `sub_property`, `chain`, `transitive` or `derived_rule`.
  */
