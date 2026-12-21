@@ -67,11 +67,6 @@ impl Catalog {
         Ok(catalog)
     }
 
-    /// True for a catalog opened for a read-only vault.
-    pub fn is_read_only(&self) -> bool {
-        self.read_only
-    }
-
     /// Chooses how this device writes its own events from now on (D40). Events already
     /// written stay where they are; the reader takes both layouts in one sequence.
     pub fn set_event_layout(&self, layout: EventLayout) {
