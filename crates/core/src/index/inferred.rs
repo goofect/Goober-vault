@@ -132,7 +132,8 @@ fn via(edge: &Edge) -> serde_json::Value {
 }
 
 /// `{key: [value, ...]}` over the premises, for the listed keys only; NULL when none match.
-/// Values are `{"type", "value"}` objects, deduplicated and sorted by their JSON text.
+/// Values are `{"type", "value"}` objects (plus `"target"`, the entity id, for a resolved
+/// link), deduplicated and sorted by their JSON text.
 fn propagated_json(quals: &Quals, premises: &[Edge], keys: &[String]) -> Option<String> {
     if keys.is_empty() {
         return None;
@@ -493,7 +494,7 @@ fn load_rules(
 
 fn load_quals(tx: &Transaction<'_>) -> rusqlite::Result<Quals> {
     let mut stmt = tx.prepare_cached(
-        "SELECT e.predicate, s.file_id, t.file_id, q.key, q.value_type, q.value_text, q.value_num, q.value_int
+        "SELECT e.predicate, s.file_id, t.file_id, q.key, q.value_type, q.value_text, q.value_num, q.value_int, q.target_entity_id
            FROM assertion_qualifiers q
            JOIN relation_edge_sources e ON e.edge_id = q.edge_id
            JOIN files s ON s.path = e.source_path
@@ -506,6 +507,7 @@ fn load_quals(tx: &Transaction<'_>) -> rusqlite::Result<Quals> {
         let text: Option<String> = row.get(5)?;
         let num: Option<f64> = row.get(6)?;
         let int: Option<i64> = row.get(7)?;
+        let target: Option<String> = row.get(8)?;
         let value = match (int, num) {
             (Some(int), _) => serde_json::json!(int),
             (None, Some(num)) => serde_json::Number::from_f64(num)
@@ -515,7 +517,13 @@ fn load_quals(tx: &Transaction<'_>) -> rusqlite::Result<Quals> {
         Ok((
             (row.get::<_, String>(0)?, row.get(1)?, row.get(2)?),
             row.get::<_, String>(3)?,
-            serde_json::json!({"type": value_type, "value": value}).to_string(),
+            match target {
+                Some(target) => {
+                    serde_json::json!({"type": value_type, "value": value, "target": target})
+                }
+                None => serde_json::json!({"type": value_type, "value": value}),
+            }
+            .to_string(),
         ))
     })?;
     for row in rows {
@@ -1138,6 +1146,28 @@ chain = ["part"]
                 .map(|r| (&r.predicate, &r.kind))
                 .collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn a_propagated_link_qualifier_carries_the_entity_it_resolved_to() {
+        let (_v, _i, index) = sync_files(&[
+            ("n0.md", "- part:: [[n1]]\n  - note:: [[n2]]\n"),
+            ("n1.md", "- part:: [[n2]]\n"),
+            ("n2.md", "Body\n"),
+        ]);
+        let target: String = index
+            .conn
+            .query_row("SELECT file_id FROM files WHERE path = 'n2.md'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        let row = cache(&index)
+            .into_iter()
+            .find(|r| r.kind == "transitive")
+            .unwrap();
+        let propagated: serde_json::Value = serde_json::from_str(&row.propagated.unwrap()).unwrap();
+        assert_eq!(propagated["note"][0]["type"], "link");
+        assert_eq!(propagated["note"][0]["target"], target);
     }
 
     #[test]
