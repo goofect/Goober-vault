@@ -164,6 +164,29 @@ where
         }))
     }
 
+    /// The note-to-note edges the declared rules imply, one per predicate, source and target,
+    /// as saved-view edges with the single origin `inferred` (roadmap section 6, tier 5). A
+    /// graph view draws them beside the stored edges; a stored edge is never repeated here.
+    /// Rows whose ends are blocks or concepts are not note edges and are left out.
+    pub(super) fn inferred_view_edges(&self) -> Result<Vec<crate::views::SavedViewEdge>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT DISTINCT i.predicate, s.path, t.path
+               FROM cache_inferred_edges i
+               JOIN files s ON s.file_id = i.source_entity_id
+               JOIN files t ON t.file_id = i.target_entity_id
+              ORDER BY i.predicate, s.path, t.path",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(crate::views::SavedViewEdge {
+                predicate: row.get(0)?,
+                source: row.get(1)?,
+                target: row.get(2)?,
+                origins: vec!["inferred".to_string()],
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
     /// Concepts whose label contains `query`, preferred matches first. An empty query lists
     /// concepts in id order.
     pub fn concept_search(&self, query: &str, limit: usize) -> Result<Vec<OverlayConcept>> {
