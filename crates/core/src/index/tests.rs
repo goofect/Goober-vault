@@ -2718,16 +2718,16 @@ fn oracle_promoted_edges(
         let mut stmt = index
             .conn
             .prepare(
-                "SELECT f.path,f.file_id,l.target,l.block_id,l.byte_start,l.byte_end,
+                "SELECT f.path,f.file_id,l.target_raw,l.source_block_id,l.byte_start,l.byte_end,
                             (SELECT h.heading_path FROM block_ancestry a
                                JOIN blocks h ON h.block_id=a.ancestor_id
-                              WHERE a.block_id=l.block_id AND h.kind='heading'
+                              WHERE a.block_id=l.source_block_id AND h.kind='heading'
                                 AND h.heading_path IS NOT NULL
                               ORDER BY a.depth LIMIT 1)
-                       FROM links l JOIN files f ON f.file_id=l.file_id
-                      WHERE l.wiki=1 AND l.kind='wikilink' AND l.block_id IS NOT NULL
+                       FROM links l JOIN files f ON f.file_id=l.source_file_id
+                      WHERE l.wiki=1 AND l.kind='wikilink' AND l.source_block_id IS NOT NULL
                         AND l.byte_start IS NOT NULL AND l.byte_end IS NOT NULL
-                      ORDER BY f.path,l.ordinal",
+                      ORDER BY f.path,l.link_id",
             )
             .unwrap();
         stmt.query_map([], |row| {

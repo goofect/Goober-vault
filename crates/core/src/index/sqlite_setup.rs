@@ -202,19 +202,19 @@ CREATE VIEW block_resolution AS
   SELECT block_id AS ref_id, block_id, file_id FROM blocks
   UNION ALL SELECT a.alias_id, b.block_id, b.file_id FROM block_aliases a JOIN blocks b ON b.block_id=a.canonical_id;
 CREATE TABLE links(
-  file_id TEXT NOT NULL REFERENCES files(file_id) ON DELETE CASCADE,
-  ordinal INTEGER NOT NULL,
-  target TEXT NOT NULL,
+  link_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  source_file_id TEXT NOT NULL REFERENCES files(file_id) ON DELETE CASCADE,
+  source_block_id TEXT REFERENCES blocks(block_id) ON DELETE CASCADE,
+  target_raw TEXT NOT NULL,
   kind TEXT NOT NULL,
   line INTEGER NOT NULL,
   wiki INTEGER NOT NULL CHECK(wiki IN (0,1)),
-  block_id TEXT REFERENCES blocks(block_id) ON DELETE CASCADE,
   byte_start INTEGER,
   byte_end INTEGER,
-  CHECK((byte_start IS NULL)=(byte_end IS NULL)),
-  PRIMARY KEY(file_id, ordinal)
+  CHECK((byte_start IS NULL)=(byte_end IS NULL))
 );
-CREATE INDEX links_by_target ON links(target);
+CREATE INDEX links_by_source ON links(source_file_id);
+CREATE INDEX links_by_target ON links(target_raw);
 CREATE TABLE properties(
   property_id INTEGER PRIMARY KEY,
   file_id TEXT NOT NULL REFERENCES files(file_id) ON DELETE CASCADE,
