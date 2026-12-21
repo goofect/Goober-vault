@@ -169,6 +169,7 @@ function NoteLinkPicker(props: NoteLinkPickerProps) {
   const listId = `property-link-options-${props.inputId}`;
 
   function wikilink(suggestion: LinkSuggestion, matches: LinkSuggestion[]): string {
+    if (suggestion.concept) return `[[${suggestion.concept}|${suggestion.alias ?? suggestion.title}]]`;
     const sameTitle = matches.filter((match) => match.title.toLocaleLowerCase() === suggestion.title.toLocaleLowerCase()).length;
     const name = props.openOnEmpty || sameTitle > 1 ? suggestion.path.replace(/\.md$/i, "") : suggestion.title;
     return `[[${name}${suggestion.alias ? `|${suggestion.alias}` : ""}]]`;
@@ -245,8 +246,10 @@ function NoteLinkPicker(props: NoteLinkPickerProps) {
                 }}
                 onClick={() => choose(suggestion)}
               >
-                <span>{suggestion.label ?? suggestion.alias ?? suggestion.title}</span>
-                {props.openOnEmpty
+                <span>{suggestion.concept ? suggestion.alias ?? suggestion.title : suggestion.label ?? suggestion.alias ?? suggestion.title}</span>
+                {suggestion.concept
+                  ? <span class="property-inspector-muted">{suggestion.label}</span>
+                  : props.openOnEmpty
                   ? suggestion.alias
                     ? <span class="property-inspector-muted">{suggestion.label ? suggestion.path : suggestion.title}</span>
                     : suggestion.path.includes("/")

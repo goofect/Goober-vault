@@ -139,6 +139,54 @@ impl VaultSession {
             .inferred_edges(predicate, limit)
     }
 
+    /// The declared concept schemes with their concept counts.
+    pub fn ontology_schemes(&self) -> Result<Vec<crate::index::OntologyScheme>> {
+        let _published = self.shared.published.read().unwrap();
+        self.shared.reader.lock().unwrap().ontology_schemes()
+    }
+
+    /// The predicates declared in `.notes-app/predicates.json`, by name.
+    pub fn ontology_predicates(
+        &self,
+    ) -> Result<std::collections::BTreeMap<String, crate::predicates::PredicateDefinition>> {
+        let _published = self.shared.published.read().unwrap();
+        let registry = crate::predicates::PredicateRegistry::load(&self.shared.root)
+            .map_err(|error| crate::Error::Catalog(error.to_string()))?;
+        Ok(registry.definitions)
+    }
+
+    /// A bounded walk along one predicate from the note at `start`. `max_depth` defaults to
+    /// the predicate's declared `max_depth` (12 when it declares none) and never exceeds 32.
+    pub fn traverse(
+        &self,
+        start: &str,
+        predicate: &str,
+        direction: crate::index::TraverseDirection,
+        max_depth: Option<u8>,
+        limit: usize,
+        include_inferred: bool,
+    ) -> Result<crate::index::Traversal> {
+        let _published = self.shared.published.read().unwrap();
+        let registry = crate::predicates::PredicateRegistry::load(&self.shared.root)
+            .map_err(|error| crate::Error::Catalog(error.to_string()))?;
+        let declared = registry
+            .definitions
+            .get(predicate)
+            .and_then(|definition| definition.max_depth)
+            .unwrap_or(crate::index::DEFAULT_TRAVERSE_DEPTH);
+        let depth = max_depth
+            .unwrap_or(declared)
+            .clamp(1, crate::index::MAX_TRAVERSE_DEPTH);
+        self.shared.reader.lock().unwrap().traverse(
+            start,
+            predicate,
+            direction,
+            depth,
+            limit,
+            include_inferred,
+        )
+    }
+
     /// Badges for the notes among `paths` that have a status, a redirect or extra labels.
     pub fn note_badges(&self, paths: &[String]) -> Result<Vec<crate::index::NoteBadge>> {
         let _published = self.shared.published.read().unwrap();

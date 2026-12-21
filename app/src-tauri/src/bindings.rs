@@ -55,7 +55,7 @@ use notes_core::views::{
     SavedViewDocument, SavedViewDrop, SavedViewEdge, SavedViewField, SavedViewGroup, SavedViewKind,
     SavedViewOverrides, SavedViewRegistry, SavedViewRequest, SavedViewResult, SavedViewSaveRequest,
     SavedViewSelector, SavedViewSort, SavedViewSortDirection, SavedViewSource, SavedViewSpec,
-    SavedViewTree, SavedViewValidation, SavedViewWriteBack, SavedViewWriteBackOutcome,
+    SavedViewTree, SavedViewValidation, SavedViewWriteBack, SavedViewWriteBackOutcome, ViewLens,
 };
 use notes_core::{
     Backlink, BlockAnchor, BlockExtractPlanSummary, BlockMoveChangedNote, BlockMoveDestination,
@@ -273,6 +273,7 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         ViewBlockSaveRequest,
         ViewBlockSeverity,
         ViewBlockTarget,
+        ViewLens,
         SchemaOutcome,
         SchemaResolution,
         SchemaSeverity,

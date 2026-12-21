@@ -1,0 +1,157 @@
+//! `notes graph-export` writes the note graph as csv-edges, Turtle or JSON-LD, reads only an
+//! existing index, and never fetches a context (roadmap section 8, W5 O3; docs/adr/A013).
+
+use std::fs;
+use std::process::{Command, Output};
+
+struct Fixture {
+    _temp: tempfile::TempDir,
+    vault: std::path::PathBuf,
+    index: std::path::PathBuf,
+    data: std::path::PathBuf,
+}
+
+fn fixture() -> Fixture {
+    let temp = tempfile::tempdir().unwrap();
+    let vault = temp.path().join("vault");
+    let data = temp.path().join("data");
+    let index = data.join("vaults/key/index.sqlite");
+    fs::create_dir_all(vault.join(".notes-app/schemes")).unwrap();
+    fs::create_dir_all(vault.join(".notes-app/concepts")).unwrap();
+    fs::create_dir_all(index.parent().unwrap()).unwrap();
+    fs::write(
+        vault.join(".notes-app/predicates.json"),
+        r#"{"part":{"transitive":true,"max_depth":3}}"#,
+    )
+    .unwrap();
+    fs::write(
+        vault.join(".notes-app/schemes/alpha.json"),
+        r#"{"title":"Alpha"}"#,
+    )
+    .unwrap();
+    fs::write(
+        vault.join(".notes-app/concepts/alpha.ndjson"),
+        "{\"id\":\"k1\",\"labels\":[{\"label\":\"Same\"},{\"label\":\"Same\",\"kind\":\"alt\"}]}\n",
+    )
+    .unwrap();
+    for (name, text) in [
+        ("A.md", "---\npart: \"[[B]]\"\n---\n"),
+        ("B.md", "---\npart: \"[[C]]\"\n---\n"),
+        ("C.md", "C\n"),
+    ] {
+        fs::write(vault.join(name), text).unwrap();
+    }
+    let rebuild = Command::new(env!("CARGO_BIN_EXE_notes"))
+        .args(["index", "rebuild"])
+        .arg(&vault)
+        .arg("--index")
+        .arg(&index)
+        .arg("--settings-dir")
+        .arg(&data)
+        .output()
+        .unwrap();
+    assert!(
+        rebuild.status.success(),
+        "{}",
+        String::from_utf8_lossy(&rebuild.stderr)
+    );
+    Fixture {
+        _temp: temp,
+        vault,
+        index,
+        data,
+    }
+}
+
+fn export(f: &Fixture, extra: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_notes"))
+        .arg("graph-export")
+        .arg(&f.vault)
+        .arg("--index")
+        .arg(&f.index)
+        .args(extra)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn csv_edges_lists_stored_edges_and_adds_inferred_ones_on_request() {
+    let f = fixture();
+    let stored = export(&f, &["--format", "csv-edges"]);
+    assert!(stored.status.success());
+    assert_eq!(
+        String::from_utf8(stored.stdout).unwrap(),
+        "predicate,source,target,origin\npart,A.md,B.md,stored\npart,B.md,C.md,stored\n"
+    );
+    let all = export(&f, &["--format", "csv-edges", "--include-inferred"]);
+    assert!(
+        String::from_utf8(all.stdout)
+            .unwrap()
+            .contains("part,A.md,C.md,inferred\n")
+    );
+}
+
+#[test]
+fn turtle_and_json_ld_carry_the_same_edges() {
+    let f = fixture();
+    let turtle = String::from_utf8(export(&f, &["--format", "turtle-1.1"]).stdout).unwrap();
+    assert_eq!(
+        turtle,
+        "<urn:notes:note/A.md> <urn:notes:predicate/part> <urn:notes:note/B.md> .\n<urn:notes:note/B.md> <urn:notes:predicate/part> <urn:notes:note/C.md> .\n"
+    );
+    let ld: serde_json::Value = serde_json::from_slice(
+        &export(&f, &["--format", "json-ld-1.1", "--base", "urn:x:"]).stdout,
+    )
+    .unwrap();
+    assert_eq!(ld["@graph"][0]["@id"], "urn:x:note/A.md");
+    assert_eq!(ld["@context"]["part"]["@id"], "urn:x:predicate/part");
+}
+
+#[test]
+fn a_local_context_is_embedded_and_a_url_is_refused() {
+    let f = fixture();
+    let context = f.data.join("ctx.json");
+    fs::write(&context, r#"{"@context":{"part":"urn:cached:part"}}"#).unwrap();
+    let out = export(
+        &f,
+        &[
+            "--format",
+            "json-ld-1.1",
+            "--context-file",
+            context.to_str().unwrap(),
+        ],
+    );
+    let ld: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(ld["@context"]["part"], "urn:cached:part");
+
+    let refused = export(
+        &f,
+        &[
+            "--format",
+            "json-ld-1.1",
+            "--context-file",
+            "https://schema.org/x.json",
+        ],
+    );
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("never fetched"));
+}
+
+#[test]
+fn the_skos_lint_is_opt_in_and_never_changes_the_exit_code() {
+    let f = fixture();
+    let quiet = export(&f, &["--format", "csv-edges"]);
+    assert!(!String::from_utf8_lossy(&quiet.stderr).contains("S13"));
+    let linted = export(&f, &["--format", "csv-edges", "--lint", "skos"]);
+    assert!(linted.status.success());
+    assert!(String::from_utf8_lossy(&linted.stderr).contains("lint\tS13\twarning"));
+    let unknown = export(&f, &["--format", "csv-edges", "--lint", "shacl"]);
+    assert!(!unknown.status.success());
+}
+
+#[test]
+fn an_unknown_format_is_a_usage_error() {
+    let f = fixture();
+    let out = export(&f, &["--format", "rdf-1.2"]);
+    assert!(!out.status.success());
+}

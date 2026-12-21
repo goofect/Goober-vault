@@ -1,0 +1,50 @@
+(* The bounded expression language (roadmap revision 3, sections 3 and 6).
+   Derived from the parser in crates/core/src/formula.rs; crates/core/src/defaults_contract.rs
+   keeps the limits below in step with docs/contracts/defaults.toml.
+   Formulas are never SQL. A name or function that is not listed here is a compile-time error.
+
+   Limits (hard, in the core): 4096 bytes of source, 128 AST nodes, depth 16, 4 nested
+   collection filters, 10000 candidate rows scanned per filter per result cell.
+   Exceeding one gives a diagnostic and null, never a partial value. *)
+
+expression      = or_expr ;
+or_expr         = and_expr , { "or" , and_expr } ;
+and_expr        = comparison , { "and" , comparison } ;
+comparison      = sum , { ( "==" | "!=" | "<" | "<=" | ">" | ">=" ) , sum } ;
+sum             = product , { ( "+" | "-" ) , product } ;
+product         = unary , { ( "*" | "/" ) , unary } ;
+unary           = ( "-" | "not" ) , unary | primary ;
+
+primary         = number | string | "true" | "false" | "null"
+                | name
+                | property
+                | call
+                | quantifier
+                | "(" , expression , ")" ;
+
+property        = "property" , "(" , string , ")" ;
+
+(* Names are metrics and collection counts that the core supplies; which ones exist is a
+   closed list in the core, not something a file declares. *)
+name            = identifier ;
+call            = function , "(" , [ expression , { "," , expression } ] , ")" ;
+function        = "min" | "max" | "coalesce" | "if" | "today" | "days_between"
+                | "is_empty" | "incoming_count" | "outgoing_count" | "nearest" ;
+
+quantifier      = ( "count" | "any" | "all" ) , "(" , collection , "where" , expression , ")" ;
+collection      = "structural_children" | "relational_children" | "tasks"
+                | ( "incoming" | "outgoing" | "ancestors" | "descendants" | "related" ) ,
+                  "(" , predicate_name , ")" ;
+predicate_name  = string | identifier ;
+
+number          = digit , { digit | "." } , [ ( "e" | "E" ) , [ "+" | "-" ] , digit , { digit } ]
+                | "." , digit , { digit } ;
+string          = '"' , { character | escape } , '"' | "'" , { character | escape } , "'" ;
+escape          = "\" , character ;
+identifier      = ( letter | "_" ) , { letter | digit | "_" } ;
+letter          = ? ASCII letter ? ;
+digit           = ? ASCII digit ? ;
+character       = ? any Unicode scalar except the closing quote and "\" ? ;
+
+(* A string literal in the form YYYY-MM-DD is a date. Whitespace separates tokens and is
+   otherwise ignored. Precedence, loosest to tightest: or, and, comparison, + -, * /, unary. *)
