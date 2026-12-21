@@ -3,6 +3,7 @@
 pub(crate) mod blocks;
 pub(crate) mod catalog;
 pub(crate) mod collab;
+pub(crate) mod definitions;
 pub(crate) mod drafts;
 pub(crate) mod editor;
 pub(crate) mod files;
