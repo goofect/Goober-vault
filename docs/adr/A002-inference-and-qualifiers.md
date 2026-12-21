@@ -23,7 +23,7 @@ Section 9 defines `cache_inferred_edges` and `assertion_qualifiers` but not the 
 - **Key scope.** `assertion_key` is computed per note with the note as scope (not the block), so the same relation written in two blocks gets two keys by content and rank, and a key never depends on a block id that has no durable meaning without a catalog. Only an authored `^anchor` counts as the anchor.
 - `catalog` and `pack` qualifiers are neither written nor deleted by the indexer (Dual-Authority Gate).
 - The `edge_id` foreign key points at `relation_edge_sources`, because the live `relation_edges` is a view over it.
-- No `Make portable` diagnostic is emitted yet, since nothing attaches catalog qualifiers.
+- A relation written more than once in a note without a `^anchor` gets an `info` diagnostic `make_portable_suggested` (metadata source, `key` = the predicate, at the relation's byte range), computed by the same key pass (`suggest_portable_anchor`). It is non-blocking and rebuilt with the qualifiers.
 
 ## Consequences
 
