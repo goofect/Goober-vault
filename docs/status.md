@@ -184,6 +184,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | ID | State | Evidence |
 | --- | --- | --- |
 | REQ-EDT-01 | built | `attachment` tests and `imageInsert.test.ts` pass; not yet checked by hand on any system |
+| REQ-EDT-02 | verified | `Outline.test.tsx` and the sidebar tab tests |
 | REQ-EDT-03 | verified | `sanitizer_removes_active_content`, `sanitizer_drops_only_the_classes_that_cover_the_window` (CI) |
 | REQ-EDT-04 | verified | `PropertyInspector.test.tsx` (CI) |
 | REQ-EDT-05 | verified | `PropertyInspector.slots.test.tsx` (CI) |

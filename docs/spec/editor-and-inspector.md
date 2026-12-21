@@ -28,6 +28,10 @@ Before block widgets grow, the spike in [stage-4-editor.md](../spikes/stage-4-ed
 
 The file goes in the note's folder. A pasted one is named `Pasted image YYYYMMDDHHMMSS`, and a dropped one keeps its name. If any file in the vault has that name, the new one gets " 2", " 3" and so on, so `![[name]]` can only mean the new file. A failed save inserts nothing and shows the error. A dropped file of another kind is refused, and a file dropped outside the editor does nothing (`REQ-EDT-01`).
 
+## Outline
+
+A third sidebar tab beside Notes and Tags lists the open note's headings. It reloads when the note or the index changes, and a note without headings says so. Left, Right, Home and End move between the tabs, and `show-outline` opens it (`REQ-EDT-02`).
+
 ## Reload and undo
 
 A clean note reloads an outside change. A dirty one gets a three-way compare (`REQ-EDT-16`). `Cmd+Z` covers Markdown transactions and catalog events together (`REQ-EDT-17`).
