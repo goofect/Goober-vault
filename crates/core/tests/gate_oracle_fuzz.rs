@@ -219,12 +219,12 @@ fn model_list_inner(chain: &[Vec<Entry>], ids: &[String], union: bool) -> Option
     if let Some(s) = conflict_status(&rows) {
         return Some(none(s));
     }
+    // One wrong-typed scope is reported, never hidden behind `valid`, even beside good lists.
+    if bad_type > 0 {
+        return Some(none("invalid_type"));
+    }
     if list_rows.is_empty() {
-        return Some(none(if bad_type > 0 {
-            "invalid_type"
-        } else {
-            "valid"
-        }));
+        return Some(none("valid"));
     }
     let scopes = list_rows.len();
     let mut counts: std::collections::BTreeMap<(&'static str, String), usize> = Default::default();
@@ -296,12 +296,12 @@ fn model_extreme(chain: &[Vec<Entry>], ids: &[String], max: bool) -> Option<Effe
     if num_cnt > 0 && temporal_cnt > 0 {
         return Some(none("type_conflict"));
     }
+    // One wrong-typed scope is reported, never hidden behind `valid`, even beside good values.
+    if bad_type > 0 {
+        return Some(none("invalid_type"));
+    }
     if num_cnt + temporal_cnt == 0 {
-        return Some(none(if bad_type > 0 {
-            "invalid_type"
-        } else {
-            "valid"
-        }));
+        return Some(none("valid"));
     }
     let mut cands: Vec<&Row> = rows
         .iter()

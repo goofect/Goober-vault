@@ -309,7 +309,7 @@
   .search-field::placeholder { @apply text-fg-muted; }
   .search-field:focus-visible { outline: var(--focus-ring); outline-offset: -1px; }
 
-  .sidebar-views { @apply flex gap-1 pt-1; }
+  .sidebar-views { @apply flex flex-wrap gap-1 pt-1; }
   .sidebar-view {
     @apply flex items-center gap-1 px-2 bg-transparent border-0 rounded-md text-label font-semibold uppercase text-fg-muted cursor-pointer;
     letter-spacing: var(--label-tracking);
@@ -368,6 +368,15 @@
   .tag-name { @apply flex-1 min-w-0 truncate; unicode-bidi: plaintext; }
   .tag-count { @apply shrink-0 text-fg-muted; font-variant-numeric: tabular-nums; }
   @media (any-hover: hover) { .tag-row:hover { @apply bg-bg; } }
+
+  .outline-list { @apply flex-1 min-h-0 overflow-auto; }
+  .outline-row {
+    @apply block w-full truncate pr-2 bg-transparent text-left border-0 rounded-md cursor-pointer;
+    height: var(--row-height);
+    padding-left: calc(var(--depth) * var(--indent) + 2 * var(--space));
+    unicode-bidi: plaintext;
+  }
+  @media (any-hover: hover) { .outline-row:hover { @apply bg-bg; } }
 
   /* Search results */
   .results { @apply flex-1 min-h-0 overflow-auto; }
