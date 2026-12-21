@@ -22,7 +22,7 @@ Run Rust commands from the repo root, and JavaScript commands from `app/`.
 | Check generated Host API types | `cargo test -p notes-app --test host_bindings` | root |
 | Rust tests | `cargo test --workspace` | root |
 | Lints | `cargo clippy --workspace -- -D warnings` | root |
-| Core without a window | `cargo run -p notes-cli -- <tree\|search\|render\|census> <vault> …` | root |
+| Core without a window | `cargo run -p notes-cli -- <tree\|search\|render> <vault> …` | root |
 
 `npm run tauri dev` starts Vite on port 1420 and the Tauri host together (see
 `app/src-tauri/tauri.conf.json`).
@@ -79,7 +79,6 @@ not deleted:
 | Run every check, print one line | `node tools/work.mjs check [--quick] [--budget] [--only <step>]`; the full output is in `target/check.txt` |
 | What a change touched, without the diff | `node tools/work.mjs digest [--staged \| <commit>]` |
 | Read one function or type, not the file | `python tools/symbols.py outline <file>` or `python tools/symbols.py read <name> [file]` |
-| Rebuild the code graph (no model, zero tokens) | `tools/graph-refresh.sh`, also run after each commit by `.git/hooks/post-commit`: code, docs (sections and list items linked to the code they name), Tauri commands to their Rust functions and UI callers, CSS variables |
 
-`tools/symbols.py` and `tools/graph-rebuild.py` run with the interpreter graphify is installed with
+`tools/symbols.py` runs with the interpreter graphify is installed with
 (`graphify-out/.graphify_python`), which has tree-sitter.

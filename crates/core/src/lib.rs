@@ -5,7 +5,6 @@
 
 pub mod block_ops;
 pub mod catalog;
-pub mod census;
 pub mod collab;
 pub mod concepts;
 pub mod constructors;
