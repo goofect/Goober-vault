@@ -59,7 +59,9 @@ pub use error::{Error, Result};
 pub use formula::{FormulaDiagnostic, FormulaResult, FormulaSeverity, FormulaValue};
 pub use index::{
     Backlink, BlockAnchor, BlockRef, EmbedSlice, ExtractInheritedValue, ExtractLostPromotedEdge,
-    HeadingAnchor, IndexedBlock, LinkSuggestion, NoteAnchors, NoteBlocks, PropertyKey, TagCount,
+    HeadingAnchor, IndexedBlock, LinkSuggestion, NoteAnchors, NoteBlocks, NoteOverlay,
+    OverlayAssertion, OverlayConcept, OverlayDirection, OverlayEntityRef, OverlayInferredEdge,
+    OverlayLabel, OverlayQualifier, OverlayRedirect, OverlayTraceStep, PropertyKey, TagCount,
 };
 pub use markdown::{
     Analysis, AnchorStatus, Block, Frontmatter, Link, LinkKind, Rendered, SyntaxFacts, Tag,
