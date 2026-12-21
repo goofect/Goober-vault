@@ -1,6 +1,7 @@
 import { createEffect, createResource, createSignal, For, on, Show } from "solid-js";
 import { errorText, host, type AppPropertyState, type EffectiveProperty, type LinkSuggestion, type PropertyInspector as PropertyInspectorData, type PropertyMoveOutcome, type PropertyMoveRequest, type PropertyPatch, type PropertyPatchEntry, type PropertyTarget } from "../../host";
 import { collectPaneDiagnostics, diagnosticSeverityLabel, type PaneDiagnostic } from "./paneDiagnostics";
+import { AddPropertyForm } from "./AddPropertyForm";
 import type { AppPart } from "./session";
 
 interface Props {
@@ -971,6 +972,14 @@ export function PropertyInspector(props: Props) {
     await writeField(field, undefined, initial, snapshot.target, snapshot.revision);
   }
 
+  /** Adds a key that no type declares. The value already has the type the person chose in the form. */
+  async function addAnyProperty(key: string, value: unknown): Promise<boolean> {
+    const snapshot = data();
+    if (!snapshot) return false;
+    const field = untypedField({ key } as EffectiveProperty);
+    return writeField(field, undefined, value, snapshot.target, snapshot.revision);
+  }
+
   async function transferField(field: PropertyInspectorData["fields"][number], from: "app" | "markdown") {
     const snapshot = data();
     if (!snapshot || props.disabled() || busy()) return;
@@ -1562,6 +1571,15 @@ export function PropertyInspector(props: Props) {
                 <option value="">Add property</option>
                 <For each={addableFields()}>{(field) => <option value={field.key}>{field.key}</option>}</For>
               </select>
+            </Show>
+
+            {/* Keyed, so a half-typed property never carries over to another note or scope. */}
+            <Show keyed when={`${props.path}\n${targetId(snapshot().target) ?? ""}`}>
+              <AddPropertyForm
+                existing={[...snapshot().fields.map((field) => field.key), ...snapshot().properties.map((property) => property.key)]}
+                disabled={props.disabled() || busy()}
+                onAdd={addAnyProperty}
+              />
             </Show>
 
             <Show when={ruleFailures().length > 0}>

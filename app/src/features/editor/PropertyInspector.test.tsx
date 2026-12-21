@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -255,6 +256,66 @@ describe("PropertyInspector", () => {
       { kind: "add", value: 3 },
       revision,
     );
+  });
+
+  describe("adding any property", () => {
+    const typeInto = (label: string, value: string) => {
+      const element = root.querySelector<HTMLInputElement & HTMLSelectElement>(`[aria-label="${label}"]`)!;
+      element.value = value;
+      element.dispatchEvent(new Event("input", { bubbles: true }));
+      element.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+    const submit = () => root.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+
+    it("shows the form for a note that has no type, and writes an undeclared key", async () => {
+      host.propertyInspector.mockResolvedValue({ ...snapshot, fields: [], properties: [] });
+      await mount();
+      expect(root.querySelector('[aria-label="Add property"]')).toBeNull();
+      typeInto("Property name", "owner");
+      typeInto("Property value", "Alpha");
+      submit();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(applyMarkdownPatch).toHaveBeenCalledWith(target, "owner", { kind: "add", value: "Alpha" }, revision);
+    });
+
+    it("refuses a name the note already uses, in any letter case", async () => {
+      await mount();
+      typeInto("Property name", "FIELD_TEXT");
+      submit();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(applyMarkdownPatch).not.toHaveBeenCalled();
+      expect(root.querySelector('[role="alert"]')?.textContent).toBeTruthy();
+    });
+
+    it("keeps what was typed when the note changed meanwhile", async () => {
+      applyMarkdownPatch.mockResolvedValue(false);
+      await mount();
+      typeInto("Property name", "owner");
+      typeInto("Property value", "Alpha");
+      submit();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(root.querySelector<HTMLInputElement>('[aria-label="Property name"]')!.value).toBe("owner");
+      expect(root.querySelector(".property-inspector-message")?.textContent).toContain("changed");
+    });
+
+    it("forgets a half-typed property when another note opens", async () => {
+      const [path, setPath] = createSignal("A.md");
+      root = document.createElement("div");
+      document.body.append(root);
+      dispose = render(() => <PropertyInspector path={path()} line={8} indexVersion={1} disabled={() => false} applyMarkdownPatch={applyMarkdownPatch} />, root);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      typeInto("Property name", "owner");
+      setPath("B.md");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(root.querySelector<HTMLInputElement>('[aria-label="Property name"]')!.value).toBe("");
+    });
+
+    it("is disabled when the vault is read-only or the editor has unsaved changes", async () => {
+      await mount(true);
+      for (const control of root.querySelectorAll<HTMLInputElement>("form input, form select, form button")) {
+        expect(control.disabled).toBe(true);
+      }
+    });
   });
 
   it("shows a host error's message, not the error object", async () => {
