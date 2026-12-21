@@ -4,13 +4,14 @@ import { StatusBar } from "./features/metrics/StatusBar";
 import { currentThemeWarnings } from "./features/theme/apply";
 import { lazy, Show, Suspense } from "solid-js";
 import { state } from "./state/vault";
-import { defineRelationRequest } from "./features/definitions/dialogState";
+import { defineRelationRequest, defineTypeRequest } from "./features/definitions/dialogState";
 import { libraryOpen } from "./features/library/state";
 import { layoutMakerOpen } from "./features/workspace/layoutMakerState";
 
 const Workspace = lazy(() => import("./features/workspace/Workspace").then(({ Workspace: component }) => ({ default: component })));
 const ConstructorPicker = lazy(() => import("./features/constructors/ConstructorPicker").then(({ ConstructorPicker: component }) => ({ default: component })));
 const DefineRelationDialog = lazy(() => import("./features/definitions/DefineRelationDialog").then(({ DefineRelationDialog: component }) => ({ default: component })));
+const DefineTypeDialog = lazy(() => import("./features/definitions/DefineTypeDialog").then(({ DefineTypeDialog: component }) => ({ default: component })));
 const ExtractDialog = lazy(() => import("./features/extract/ExtractDialog").then(({ ExtractDialog: component }) => ({ default: component })));
 const LayoutEditor = lazy(() => import("./features/workspace/LayoutEditor").then(({ LayoutEditor: component }) => ({ default: component })));
 const LayoutMaker = lazy(() => import("./features/workspace/LayoutMaker").then(({ LayoutMaker: component }) => ({ default: component })));
@@ -52,6 +53,11 @@ export function App() {
       <Show when={defineRelationRequest()}>
         <Suspense>
           <DefineRelationDialog />
+        </Suspense>
+      </Show>
+      <Show when={defineTypeRequest()}>
+        <Suspense>
+          <DefineTypeDialog />
         </Suspense>
       </Show>
       <Suspense>

@@ -6,7 +6,7 @@ import { toggleSidebar } from "./features/sidebar/Sidebar";
 import { openCommandPalette } from "./features/commands/paletteState";
 import { openLibrary, toggleLibrary } from "./features/library/state";
 import { openConstructorCreation } from "./features/constructors/actions";
-import { openDefineRelation } from "./features/definitions/dialogState";
+import { openDefineRelation, openDefineType } from "./features/definitions/dialogState";
 import { extensionCommandIds, extensionCommands, refreshExtensions } from "./features/extensions/registry";
 import { editorSessionFor } from "./features/editor/registry";
 import { liveBlockEnd } from "./features/rules/noteRuleStyles";
@@ -66,6 +66,13 @@ function fillProperties() {
     .find((button) => button.closest<HTMLElement>("[data-note-path]")?.dataset.notePath === note);
   if (fill) fill.click();
   else setState("notice", "No empty properties to fill in for this note.");
+}
+
+function makeTypeFromNote() {
+  if (state.readOnly) return;
+  const note = focusedNotePath(document.activeElement);
+  if (note) openDefineType(note);
+  else setState("notice", "Open a note first.");
 }
 
 /** The saved, indexed block under the cursor of the focused editor, or null after a notice says why. */
@@ -195,6 +202,7 @@ export const commands: Command[] = [
   { id: "inspector.fill_properties", title: "Fill in properties", run: fillProperties },
   { id: "constructor.choose", title: "Create note with constructor", run: () => openConstructorCreation() },
   { id: "relation.define", title: "Define a relation", run: () => { if (!state.readOnly) openDefineRelation(); } },
+  { id: "type.define", title: "Make a type from this note", run: makeTypeFromNote },
   // The workspace chunk opens the sheet on this event, so the entry bundle stays at budget.
   { id: "migration.run", title: "Run a migration", run: () => { if (state.info) window.dispatchEvent(new Event("migrations:open")); } },
   {
@@ -215,7 +223,7 @@ export const commands: Command[] = [
 ];
 
 /** Commands that only write a declaration; a read-only vault does not offer them. */
-const DECLARING_COMMANDS = new Set(["relation.define"]);
+const DECLARING_COMMANDS = new Set(["relation.define", "type.define"]);
 
 export function commandsForCurrentWorkspace(target?: Element | null): Command[] {
   const layoutId = state.activeLayoutId;
