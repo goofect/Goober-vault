@@ -822,3 +822,62 @@ fn concurrent_context_compiles_return_identical_bytes() {
     assert_eq!(second.status.code(), Some(0));
     assert_eq!(first.stdout, second.stdout);
 }
+
+#[test]
+fn a_context_lens_adds_inferred_edges_only_when_asked_and_respects_its_hop_limit() {
+    let temp = TestDirectory::new();
+    let fixture = fixture(&temp, 12);
+    let paths = |lens: Option<serde_json::Value>| {
+        let mut spec: serde_json::Value =
+            serde_json::from_slice(&fs::read(&fixture.context).unwrap()).unwrap();
+        spec["hops"] = serde_json::json!([{"predicate":"related","dir":"outgoing","depth":1}]);
+        if let Some(lens) = lens {
+            spec["lens"] = lens;
+        }
+        save_spec(&fixture, &spec);
+        let output = invoke(&fixture, "neighborhood", "Alpha.md");
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        json(&output)["notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|note| note["path"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    // Stored edges only: the compiled packet is what it was before lenses existed.
+    assert_eq!(paths(None), ["Alpha.md", "Beta.md", "Delta.md"]);
+    assert_eq!(
+        paths(Some(serde_json::json!({"include_inferred": false}))),
+        ["Alpha.md", "Beta.md", "Delta.md"]
+    );
+    // Alpha reaches Gamma through two stored hops, so the transitive edge is one hop away.
+    assert_eq!(
+        paths(Some(serde_json::json!({"include_inferred": true}))),
+        ["Alpha.md", "Beta.md", "Delta.md", "Gamma.md"]
+    );
+    assert_eq!(
+        paths(Some(
+            serde_json::json!({"include_inferred": true, "max_inference_hops": 1})
+        )),
+        ["Alpha.md", "Beta.md", "Delta.md"]
+    );
+}
+
+#[test]
+fn a_context_lens_with_an_unbuilt_key_is_refused() {
+    let temp = TestDirectory::new();
+    let fixture = fixture(&temp, 12);
+    let mut spec: serde_json::Value =
+        serde_json::from_slice(&fs::read(&fixture.context).unwrap()).unwrap();
+    spec["lens"] = serde_json::json!({"as_of": "2026-01-01"});
+    save_spec(&fixture, &spec);
+    assert_ne!(
+        invoke(&fixture, "neighborhood", "Alpha.md").status.code(),
+        Some(0)
+    );
+}
