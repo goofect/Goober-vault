@@ -980,7 +980,7 @@ This gate must pass before Phase O2 introduces catalog qualifiers.
 
 ### WRK: Workbench and styling
 
-#### REQ-WRK-01: The file tree stays virtualized
+#### REQ-WRK-02: The file tree stays virtualized
 
 The file tree MUST render only the rows near the viewport.
 

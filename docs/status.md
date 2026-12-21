@@ -117,7 +117,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 
 | ID | State | Evidence |
 | --- | --- | --- |
-| REQ-WRK-01 | verified | `FileTree.test.tsx` (CI) |
+| REQ-WRK-02 | verified | `FileTree.test.tsx` (CI) |
 
 ## EXT: Extensions and CLI
 
