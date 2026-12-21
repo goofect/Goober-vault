@@ -71,4 +71,22 @@
   .property-inspector-severity { @apply text-label font-semibold; }
   .property-inspector-diagnostics [data-severity="warning"] .property-inspector-severity { text-decoration-line: underline; text-decoration-style: dotted; }
   .property-inspector-diagnostics [data-severity="error"] .property-inspector-severity { @apply text-danger; }
+  /* Ontology enrichment: shown only when a note has rows, below the property inspector. */
+  .overlay-sections { @apply grid gap-3 border-t border-line pt-3 text-fg; }
+  .overlay-sections h3 { @apply m-0 text-label font-semibold uppercase text-fg-muted; letter-spacing: var(--label-tracking); }
+  .overlay-sections h4 { @apply m-0 text-label font-semibold; overflow-wrap: anywhere; }
+  .overlay-sections ul,
+  .overlay-sections ol { @apply m-0 grid list-none gap-1 p-0; }
+  .overlay-sections ol { @apply pl-5 list-decimal; }
+  .overlay-sections li { @apply flex flex-wrap items-baseline gap-2 text-label; overflow-wrap: anywhere; }
+  .overlay-sections li > details { @apply basis-full; }
+  .overlay-group { @apply grid gap-1; }
+  .overlay-link { @apply max-w-full cursor-pointer bg-transparent p-0 text-left text-accent underline; overflow-wrap: anywhere; }
+  .overlay-kind,
+  .overlay-muted { @apply text-fg-muted; }
+  .overlay-badge { @apply rounded-full border border-line px-2 text-label text-fg-muted; }
+  .overlay-badge[data-status="deprecated"],
+  .overlay-badge[data-status="merged"],
+  .overlay-badge[data-status="split"] { @apply text-fg; border-style: dashed; }
+  .overlay-trace > summary { @apply cursor-pointer text-fg-muted; }
 }
