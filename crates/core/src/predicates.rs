@@ -8,6 +8,77 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+/// Most steps in one chain.
+pub const MAX_CHAIN_STEPS: usize = 4;
+/// Most `property_chain` entries on one predicate.
+pub const MAX_CHAINS_PER_PREDICATE: usize = 16;
+/// Most qualifier keys one rule may propagate.
+pub const MAX_PROPAGATED_KEYS: usize = 16;
+
+/// One step of a chain: a predicate, walked forward or, with a `^` prefix, backward.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Step {
+    pub predicate: String,
+    pub reverse: bool,
+}
+
+impl Step {
+    pub fn text(&self) -> String {
+        if self.reverse {
+            format!("^{}", self.predicate)
+        } else {
+            self.predicate.clone()
+        }
+    }
+}
+
+/// Parses `["^a", "b"]` into steps. A chain has `min_steps` to [`MAX_CHAIN_STEPS`] steps.
+pub fn parse_chain(items: &[String], min_steps: usize) -> Result<Vec<Step>, String> {
+    if items.len() < min_steps || items.len() > MAX_CHAIN_STEPS {
+        return Err(format!(
+            "a chain needs between {min_steps} and {MAX_CHAIN_STEPS} steps, not {}",
+            items.len()
+        ));
+    }
+    items
+        .iter()
+        .map(|item| {
+            let (reverse, name) = match item.strip_prefix('^') {
+                Some(rest) => (true, rest),
+                None => (false, item.as_str()),
+            };
+            if name.trim().is_empty() || name.starts_with('^') {
+                Err(format!(
+                    "'{item}' is not a predicate name, optionally prefixed with ^"
+                ))
+            } else {
+                Ok(Step {
+                    predicate: name.to_string(),
+                    reverse,
+                })
+            }
+        })
+        .collect()
+}
+
+/// A predicate name that a rule may produce: non-empty and not a `^` step.
+pub fn valid_predicate_name(name: &str) -> bool {
+    !name.trim().is_empty() && !name.starts_with('^')
+}
+
+/// Shared by both declaration files: at most [`MAX_PROPAGATED_KEYS`] non-empty keys.
+pub fn check_propagated_keys(keys: &[String]) -> Result<(), String> {
+    if keys.len() > MAX_PROPAGATED_KEYS {
+        return Err(format!(
+            "propagate_qualifiers lists more than {MAX_PROPAGATED_KEYS} keys"
+        ));
+    }
+    if keys.iter().any(|key| key.trim().is_empty()) {
+        return Err("propagate_qualifiers keys must be non-empty".into());
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PredicateCardinality {
@@ -39,6 +110,12 @@ pub struct PredicateDefinition {
     pub domain: Vec<String>,
     pub range: Vec<String>,
     pub promote: Vec<PromotionSelector>,
+    /// Predicates this one implies: an edge of this predicate also holds under each of them.
+    pub sub_property_of: Vec<String>,
+    /// Each entry is a chain of steps whose composition implies this predicate.
+    pub property_chain: Vec<Vec<Step>>,
+    /// Qualifier keys copied onto the edges this predicate's rules produce.
+    pub propagate_qualifiers: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -139,6 +216,9 @@ impl PredicateRegistry {
                 domain: string_list(object, "domain", name, &mut registry),
                 range: string_list(object, "range", name, &mut registry),
                 promote: promotion_selectors(object, name, &mut registry),
+                sub_property_of: sub_properties(object, name, &mut registry),
+                property_chain: property_chains(object, name, &mut registry),
+                propagate_qualifiers: propagated_qualifiers(object, name, &mut registry),
                 ..PredicateDefinition::default()
             };
             if definition.inherits {
@@ -322,6 +402,117 @@ fn string_list(
                 ),
                 predicate: Some(predicate.to_string()),
             });
+            Vec::new()
+        }
+    }
+}
+
+/// A rule problem in one field: the field is dropped as a whole, the predicate still loads.
+fn invalid_rule(registry: &mut PredicateRegistry, predicate: &str, message: String) {
+    registry.diagnostics.push(PredicateDiagnostic {
+        code: "predicate_invalid_inference_rule".into(),
+        message: format!("Predicate '{predicate}': {message}; it was ignored."),
+        predicate: Some(predicate.to_string()),
+    });
+}
+
+fn sub_properties(
+    object: &serde_json::Map<String, Value>,
+    predicate: &str,
+    registry: &mut PredicateRegistry,
+) -> Vec<String> {
+    let names: Vec<&Value> = match object.get("sub_property_of") {
+        None => return Vec::new(),
+        Some(Value::Array(items)) => items.iter().collect(),
+        Some(single) => vec![single],
+    };
+    let mut out = Vec::new();
+    for name in names {
+        match name.as_str().filter(|n| valid_predicate_name(n)) {
+            Some(name) if name != predicate => {
+                if !out.iter().any(|seen| seen == name) {
+                    out.push(name.to_string());
+                }
+            }
+            Some(_) => invalid_rule(
+                registry,
+                predicate,
+                "sub_property_of names the predicate itself".into(),
+            ),
+            None => invalid_rule(
+                registry,
+                predicate,
+                "sub_property_of must be a predicate name or an array of names".into(),
+            ),
+        }
+    }
+    out
+}
+
+fn property_chains(
+    object: &serde_json::Map<String, Value>,
+    predicate: &str,
+    registry: &mut PredicateRegistry,
+) -> Vec<Vec<Step>> {
+    let items = match object.get("property_chain") {
+        None => return Vec::new(),
+        Some(Value::Array(items)) => items,
+        Some(_) => {
+            invalid_rule(
+                registry,
+                predicate,
+                "property_chain must be an array of chains".into(),
+            );
+            return Vec::new();
+        }
+    };
+    let mut out = Vec::new();
+    for item in items {
+        if out.len() >= MAX_CHAINS_PER_PREDICATE {
+            invalid_rule(
+                registry,
+                predicate,
+                format!("more than {} property chains", MAX_CHAINS_PER_PREDICATE),
+            );
+            break;
+        }
+        let names: Option<Vec<String>> = item.as_array().and_then(|steps| {
+            steps
+                .iter()
+                .map(|step| step.as_str().map(str::to_string))
+                .collect()
+        });
+        match names
+            .ok_or_else(|| "a chain must be an array of predicate names".to_string())
+            .and_then(|names| parse_chain(&names, 2))
+        {
+            Ok(steps) => out.push(steps),
+            Err(message) => invalid_rule(registry, predicate, format!("property_chain: {message}")),
+        }
+    }
+    out
+}
+
+fn propagated_qualifiers(
+    object: &serde_json::Map<String, Value>,
+    predicate: &str,
+    registry: &mut PredicateRegistry,
+) -> Vec<String> {
+    let keys: Option<Vec<String>> = match object.get("propagate_qualifiers") {
+        None => return Vec::new(),
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|item| item.as_str().map(str::to_string))
+            .collect(),
+        Some(_) => None,
+    };
+    match keys
+        .ok_or_else(|| "propagate_qualifiers must be an array of strings".to_string())
+        .and_then(|keys| check_propagated_keys(&keys).map(|()| keys))
+    {
+        Ok(keys) => keys,
+        Err(message) => {
+            invalid_rule(registry, predicate, message);
             Vec::new()
         }
     }
