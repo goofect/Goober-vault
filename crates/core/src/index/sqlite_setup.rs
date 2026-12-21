@@ -546,10 +546,14 @@ CREATE TABLE relation_edge_sources(
   target_text TEXT NOT NULL,
   origin TEXT NOT NULL CHECK(origin IN ('authored','promoted')),
   block_id TEXT,
+  source_file_id TEXT NOT NULL,
+  source_scope_id TEXT NOT NULL,
+  assertion_key TEXT NOT NULL,     -- ordinal-free key (index_keys::assertion_key)
   byte_start INTEGER,
   byte_end INTEGER,
   CHECK((byte_start IS NULL)=(byte_end IS NULL))
 );
+CREATE INDEX relation_edge_sources_by_assertion ON relation_edge_sources(assertion_key);
 CREATE INDEX relation_edge_sources_by_predicate
   ON relation_edge_sources(predicate,source_path,target_path);
 CREATE INDEX relation_edge_sources_by_target
