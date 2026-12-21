@@ -41,6 +41,9 @@ export interface EditorProps {
   badge?: (path: string) => Promise<string | null>;
   /** A URL for an image link, or why there is none. */
   image?: (target: string) => Promise<ImageSource>;
+  /** Saves a pasted or dropped file next to the note and returns its path. */
+  saveAttachment?: (notePath: string, name: string, bytes: Uint8Array) => Promise<string>;
+  onAttachmentError?: (message: string) => void;
   /** Index data for link and tag suggestions while typing. */
   suggest?: Suggestions;
   /** The Rust HTML sanitiser; note HTML is drawn only through it. */
@@ -163,6 +166,10 @@ export function Editor(props: EditorProps) {
       },
     } : undefined,
     sanitize: props.sanitize,
+    images: props.saveAttachment ? {
+      save: (name, bytes) => props.saveAttachment!(session()?.path() ?? props.path, name, bytes),
+      failed: (message) => props.onAttachmentError?.(message),
+    } : undefined,
     taskStatuses,
   })];
 

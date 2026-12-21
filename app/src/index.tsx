@@ -4,6 +4,7 @@ import { installKeys } from "./commands";
 import { host } from "./host";
 import { handleCatalogEvent, loadCatalog, resetCatalog } from "./features/catalog";
 import { dispatchToEditors, flushEditors, loadDrafts } from "./features/editor";
+import { guardFileDrops } from "./features/editor/imageInsert";
 import { loadSplitCheck } from "./features/editor/splitCheck";
 import { loadActiveTheme } from "./features/theme/apply";
 import { setVaultLifecycle } from "./state/lifecycle";
@@ -28,6 +29,7 @@ setVaultLifecycle({
 });
 
 installKeys();
+guardFileDrops(window);
 // Window materials load apart from the startup bundle; most windows never show one.
 void import("./features/theme/material").then((m) => m.watchWindowMaterial());
 const root = document.getElementById("root")!;

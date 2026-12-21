@@ -165,6 +165,11 @@ File operations are implemented (same request): `noteCreate`, `folderCreate`,
 `pathRename` (with link rewriting, a recovery journal and `renameUndo`) and `pathTrash`,
 all used by the file tree, commands and the editable title.
 
+`attachmentSave(notePath, name, bytes)` saves a pasted or dropped image in the note's folder
+and returns its path. It never replaces a file, picks a name no other file in the vault has,
+refuses more than 25 MiB and refuses a read-only vault. The bytes are the raw request body;
+the note path and name are URL-encoded headers.
+
 ## Stage 2 Host API — implemented (Codex, 2026-12-07)
 
 Implemented from the consumer proposal. Rust commands, typed events, host client methods,

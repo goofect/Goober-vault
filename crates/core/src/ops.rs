@@ -217,12 +217,28 @@ pub fn create_note(root: &Path, path: &str, text: &str) -> Result<String> {
     Ok(path)
 }
 
-/// Creates a file at the vault root under `name`, or under a free variant of it (" 2", " 3"…
-/// before the extension). Never replaces a file. Returns the path created.
+/// Creates a file at `name` (a path in the vault whose folder exists), or under a free variant
+/// of it (" 2", " 3"… before the extension). Never replaces a file. Returns the path created.
 pub fn create_free_file(root: &Path, name: &str, bytes: &[u8]) -> Result<String> {
+    create_unclaimed_file(root, name, |_| false, bytes)
+}
+
+/// `create_free_file` that also skips any bare file name `claimed` elsewhere.
+pub(crate) fn create_unclaimed_file(
+    root: &Path,
+    name: &str,
+    claimed: impl Fn(&str) -> bool,
+    bytes: &[u8],
+) -> Result<String> {
     check_new_path(name)?;
+    let (folder, file) = match name.rsplit_once('/') {
+        Some((folder, file)) => (Some(folder), file),
+        None => (None, name),
+    };
+    let dir = folder.map_or_else(|| root.to_path_buf(), |folder| root.join(folder));
     loop {
-        let path = free_name(root, name, |_| false);
+        let free = free_name(&dir, file, &claimed);
+        let path = folder.map_or_else(|| free.clone(), |folder| format!("{folder}/{free}"));
         check_no_linked_folder(root, &path)?;
         let abs = root.join(&path);
         match write_new(&abs, bytes) {
