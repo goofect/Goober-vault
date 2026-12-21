@@ -120,7 +120,7 @@ pub(super) fn write_note(
             tx.execute("DELETE FROM schema_bindings WHERE file_id=?1", [id])?;
             tx.execute("DELETE FROM tags WHERE file_id=?1", [id])?;
             tx.execute("DELETE FROM aliases WHERE file_id=?1", [id])?;
-            tx.execute("DELETE FROM links WHERE file_id=?1", [id])?;
+            tx.execute("DELETE FROM links WHERE source_file_id=?1", [id])?;
             tx.execute("DELETE FROM file_diagnostics WHERE file_id=?1", [id])?;
             let fts_rowid: i64 = tx.query_row(
                 "SELECT fts_rowid FROM files WHERE file_id=?1",
@@ -630,10 +630,10 @@ pub(super) fn write_note(
         }
     }
     let mut stmt = tx.prepare_cached(
-        "INSERT INTO links(file_id,ordinal,target,kind,line,wiki,block_id,byte_start,byte_end)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+        "INSERT INTO links(source_file_id,target_raw,kind,line,wiki,source_block_id,byte_start,byte_end)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
     )?;
-    for (i, l) in analysis.links.iter().enumerate() {
+    for l in &analysis.links {
         let kind = serde_json::to_value(l.kind)
             .ok()
             .and_then(|v| v.as_str().map(String::from))
@@ -647,7 +647,7 @@ pub(super) fn write_note(
                 .and_then(|block| options.block_ids.get(block.ordinal as usize))
         };
         stmt.execute(params![
-            id, i as i64, l.target, kind, l.line, l.wiki, block_id, l.start, l.end,
+            id, l.target, kind, l.line, l.wiki, block_id, l.start, l.end,
         ])?;
     }
     let fm_value = fm.and_then(|f| f.value.as_ref());
