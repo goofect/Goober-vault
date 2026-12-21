@@ -54,3 +54,7 @@ Architecture decision records. Each file preserves one frozen legacy decision (`
 - [D155](D155.md): A visual rule can set one more token, style_tag, so the free-form CSS file (and nothing el…
 - [D156](D156.md): docs/free-form-css.md is a binding companion specification
 - [D157](D157.md): docs/encyclopedia-library.md is a binding companion specification for workstream W8, the E…
+
+New decisions (not frozen legacy `D#`):
+
+- [A001](A001-ontology-sources.md): Scheme and concept declaration formats
