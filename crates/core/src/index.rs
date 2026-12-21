@@ -66,6 +66,11 @@ pub use read_extract::{ExtractInheritedValue, ExtractLostPromotedEdge};
 mod read_formulas;
 mod read_inspector;
 mod read_lookup;
+mod read_overlay;
+pub use read_overlay::{
+    NoteOverlay, OverlayAssertion, OverlayConcept, OverlayDirection, OverlayEntityRef,
+    OverlayInferredEdge, OverlayLabel, OverlayQualifier, OverlayRedirect, OverlayTraceStep,
+};
 mod read_views;
 mod reader_open;
 mod relation_cache;
