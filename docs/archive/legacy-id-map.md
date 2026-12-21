@@ -2,7 +2,7 @@
 
 Where each decision of the legacy roadmap went. `D#` IDs are frozen at `D157`; code comments that cite one are resolved here. The original text is in [legacy-roadmap-D1-D157.md](legacy-roadmap-D1-D157.md).
 
-A new home is a `REQ-*` ID, an ADR, or a file path. When a topic moves, its rows change from the `docs/spec/D###.md` file to the requirement.
+A new home is a `REQ-*` ID, an ADR, or a file path. When a topic moves, its rows change from the `docs/spec/D###.md` file to the requirement; the remaining such rows belong to topics that have not moved.
 
 | Legacy | New home | Note |
 | --- | --- | --- |
@@ -23,8 +23,8 @@ A new home is a `REQ-*` ID, an ADR, or a file path. When a topic moves, its rows
 | D15 | docs/spec/D015.md | |
 | D16 | docs/adr/D016.md | |
 | D17 | docs/adr/D017.md | |
-| D18 | docs/spec/D018.md | |
-| D19 | docs/spec/D019.md | |
+| D18 | REQ-IDN-03 | |
+| D19 | REQ-IDN-04 | |
 | D20 | docs/spec/D020.md | |
 | D21 | docs/spec/D021.md | |
 | D22 | docs/spec/D022.md | |
@@ -42,20 +42,20 @@ A new home is a `REQ-*` ID, an ADR, or a file path. When a topic moves, its rows
 | D34 | docs/adr/D034.md | |
 | D35 | docs/spec/D035.md | |
 | D36 | docs/spec/D036.md | |
-| D37 | docs/spec/D037.md | |
-| D38 | docs/spec/D038.md | |
+| D37 | REQ-PAT-10 | |
+| D38 | REQ-STO-12 | |
 | D39 | docs/spec/D039.md | |
 | D40 | docs/adr/D040.md | |
 | D41 | docs/adr/D041.md | |
 | D42 | docs/adr/D042.md | |
 | D43 | docs/spec/D043.md | |
 | D44 | docs/spec/D044.md | |
-| D45 | docs/spec/D045.md | |
+| D45 | REQ-STO-03 | the version floor was later raised, see INV-IDX-02 |
 | D46 | docs/adr/D046.md | spike: docs/spikes/yaml-corpus.md |
-| D47 | docs/spec/D047.md | |
-| D48 | docs/spec/D047.md | merged into D47 |
-| D49 | docs/spec/D047.md | merged into D47 |
-| D50 | docs/spec/D050.md | |
+| D47 | REQ-STO-13, REQ-STO-16 | |
+| D48 | REQ-STO-13, REQ-STO-16 | merged into D47 |
+| D49 | REQ-STO-13, REQ-STO-16 | merged into D47 |
+| D50 | REQ-STO-02, REQ-STO-03, REQ-STO-04 | |
 | D51 | docs/spikes/catalog-sync.md | |
 | D52 | docs/adr/D052.md | |
 | D53 | docs/spec/D053.md | |
@@ -66,15 +66,15 @@ A new home is a `REQ-*` ID, an ADR, or a file path. When a topic moves, its rows
 | D58 | docs/adr/D058.md | |
 | D59 | docs/spec/D059.md | |
 | D60 | docs/spec/D060.md | |
-| D61 | docs/spec/D061.md | |
+| D61 | REQ-STO-18, REQ-STO-22 | |
 | D62 | docs/adr/D062.md | |
 | D63 | docs/spec/D063.md | |
 | D64 | docs/spec/D064.md | |
-| D65 | docs/spec/D065.md | |
-| D66 | docs/spec/D066.md | |
-| D67 | docs/spec/D067.md | |
-| D68 | docs/spec/D068.md | |
-| D69 | docs/spec/D069.md | |
+| D65 | REQ-STO-01, REQ-STO-19 | |
+| D66 | REQ-STO-09 | |
+| D67 | REQ-IDN-01 | |
+| D68 | REQ-STO-18 | |
+| D69 | REQ-STO-10 | |
 | D70 | docs/adr/D070.md | |
 | D71 | docs/spec/D071.md | |
 | D72 | docs/adr/D052.md | merged into D52 |
@@ -82,11 +82,11 @@ A new home is a `REQ-*` ID, an ADR, or a file path. When a topic moves, its rows
 | D74 | docs/spec/D074.md | |
 | D75 | docs/spec/D075.md | |
 | D76 | docs/adr/D076.md | |
-| D77 | docs/spec/D077.md | |
+| D77 | REQ-IDN-02 | |
 | D78 | docs/spec/D078.md | |
 | D79 | docs/spec/D079.md | |
-| D80 | docs/spec/D080.md | |
-| D81 | docs/spec/D080.md | merged into D80 |
+| D80 | REQ-PAT-09 | |
+| D81 | REQ-PAT-09 | merged into D80 |
 | D82 | docs/spec/D082.md | |
 | D83 | docs/spec/D083.md | |
 | D84 | docs/spec/D084.md | |
@@ -124,7 +124,7 @@ A new home is a `REQ-*` ID, an ADR, or a file path. When a topic moves, its rows
 | D116 | docs/spec/D116.md | |
 | D117 | docs/adr/D117.md | |
 | D118 | docs/spec/D118.md | |
-| D119 | docs/spec/device-retirement.md | |
+| D119 | REQ-RET-08, REQ-RET-09 | |
 | D120 | docs/spec/D120.md | |
 | D121 | docs/spec/D121.md | |
 | D122 | docs/spec/D122.md | |
@@ -143,8 +143,8 @@ A new home is a `REQ-*` ID, an ADR, or a file path. When a topic moves, its rows
 | D135 | docs/spec/D135.md | |
 | D136 | docs/spec/D136.md | |
 | D137 | docs/adr/D137.md | |
-| D138 | docs/spec/device-retirement.md | |
-| D139 | docs/spec/device-retirement.md | |
+| D138 | REQ-RET-04, REQ-RET-05 | |
+| D139 | REQ-RET-06 | |
 | D140 | fixtures/D140.md | |
 | D141 | fixtures/D141.md | |
 | D142 | fixtures/D142.md | |
@@ -157,7 +157,7 @@ A new home is a `REQ-*` ID, an ADR, or a file path. When a topic moves, its rows
 | D149 | docs/adr/D149.md | |
 | D150 | docs/spec/D150.md | |
 | D151 | docs/adr/D151.md | |
-| D152 | docs/spec/device-retirement.md | |
+| D152 | REQ-RET-05 | |
 | D153 | docs/spec/D153.md | |
 | D154 | docs/adr/D154.md | |
 | D155 | docs/adr/D155.md | |
