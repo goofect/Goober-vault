@@ -6,7 +6,7 @@
 //! deleted note leaves nothing behind; a rewrite keeps the note entity (and with it any
 //! redirect that points at it) and replaces only the rows it derives.
 
-use rusqlite::{Transaction, params};
+use rusqlite::{OptionalExtension, Transaction, params};
 
 /// Replaces the overlay rows that one note derives. Called after the note's blocks,
 /// aliases and schema matches are written, for new and rewritten notes alike.
@@ -54,6 +54,76 @@ pub(super) fn write_note_overlay(
         "INSERT INTO scope_schema_matches(scope_id, file_id, schema_id, priority)
          SELECT file_id, file_id, schema_id, ordinal FROM schema_matches WHERE file_id = ?1",
         [file_id],
+    )?;
+    Ok(())
+}
+
+/// Replaces the scheme and concept rows from the declarations, when they changed since the
+/// last sync (`metadata_state.concept_hash`).
+pub(super) fn refresh_concepts(
+    tx: &Transaction<'_>,
+    registry: &crate::concepts::ConceptRegistry,
+) -> rusqlite::Result<()> {
+    let stored: Option<String> = tx
+        .query_row(
+            "SELECT value FROM metadata_state WHERE key = 'concept_hash'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if stored.as_deref() == Some(registry.content_hash.as_str()) {
+        return Ok(());
+    }
+    // Concept entities cascade to their labels and redirects.
+    tx.execute("DELETE FROM entities WHERE entity_kind = 'concept'", [])?;
+    tx.execute("DELETE FROM schemes WHERE origin = 'vault'", [])?;
+    let mut scheme = tx.prepare_cached(
+        "INSERT INTO schemes(scheme_id, title, base_uri, pack_id, origin) VALUES(?1, ?2, ?3, ?4, 'vault')",
+    )?;
+    for decl in registry.schemes.values() {
+        scheme.execute(params![decl.id, decl.title, decl.base_uri, decl.pack_id])?;
+    }
+    let mut entity = tx.prepare_cached(
+        "INSERT INTO entities(entity_id, entity_kind, scheme_id, canonical_uri, status)
+         VALUES(?1, 'concept', ?2, ?3, ?4)",
+    )?;
+    let mut label = tx.prepare_cached(
+        "INSERT INTO concept_labels(entity_id, label, lang, kind, scope_note, origin)
+         VALUES(?1, ?2, ?3, ?4, ?5, 'scheme')",
+    )?;
+    for concept in &registry.concepts {
+        let id = concept.entity_id();
+        entity.execute(params![id, concept.scheme_id, concept.uri, concept.status])?;
+        for decl in &concept.labels {
+            label.execute(params![
+                id,
+                decl.label,
+                decl.lang,
+                decl.kind,
+                decl.scope_note
+            ])?;
+        }
+    }
+    let mut redirect = tx.prepare_cached(
+        "INSERT INTO entity_redirects(old_entity_id, new_entity_id, kind, effective_year)
+         VALUES(?1, ?2, ?3, ?4)",
+    )?;
+    // The registry already dropped redirects to unknown concepts and redirects that would
+    // close a cycle; the table's own triggers remain the backstop.
+    for concept in &registry.concepts {
+        for decl in &concept.redirects {
+            redirect.execute(params![
+                concept.entity_id(),
+                crate::concepts::entity_id(&concept.scheme_id, &decl.to),
+                decl.kind,
+                decl.effective_year
+            ])?;
+        }
+    }
+    tx.execute(
+        "INSERT INTO metadata_state(key, value) VALUES('concept_hash', ?1)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        [&registry.content_hash],
     )?;
     Ok(())
 }
@@ -281,5 +351,124 @@ mod tests {
         ] {
             assert_eq!(shape(&live, table), shape(&contract, table), "{table}");
         }
+    }
+
+    fn write_decl(vault_dir: &tempfile::TempDir, path: &str, text: &str) {
+        let full = vault_dir.path().join(".notes-app").join(path);
+        fs::create_dir_all(full.parent().unwrap()).unwrap();
+        fs::write(full, text).unwrap();
+    }
+
+    const CONCEPTS: &str = concat!(
+        r#"{"id":"c1","labels":[{"label":"Field","scope_note":"algebra"}]}"#,
+        "\n",
+        r#"{"id":"c2","labels":[{"label":"Field","lang":"en","kind":"alt"}]}"#,
+        "\n",
+        r#"{"id":"c3","status":"merged","redirects":[{"to":"c1","kind":"merged_into"}]}"#,
+        "\n"
+    );
+
+    #[test]
+    fn declared_schemes_and_concepts_become_entities_labels_and_redirects() {
+        let (vault_dir, _i, _vault, mut index) = setup(&[("Alpha.md", "Body\n")]);
+        write_decl(&vault_dir, "schemes/alpha.json", r#"{"title":"Alpha"}"#);
+        write_decl(&vault_dir, "concepts/alpha.ndjson", CONCEPTS);
+        index.sync(&Vault::open(vault_dir.path()).unwrap()).unwrap();
+        assert_eq!(count(&index, "SELECT COUNT(*) FROM schemes"), 1);
+        assert_eq!(
+            count(
+                &index,
+                "SELECT COUNT(*) FROM entities WHERE entity_kind='concept' AND scheme_id='alpha'"
+            ),
+            3
+        );
+        // The homonym label resolves to both concepts through the lookup index.
+        assert_eq!(
+            count(
+                &index,
+                "SELECT COUNT(DISTINCT entity_id) FROM concept_labels WHERE label='Field' AND origin='scheme'"
+            ),
+            2
+        );
+        assert_eq!(
+            count(
+                &index,
+                "SELECT COUNT(*) FROM entity_redirects WHERE old_entity_id='concept:alpha:c3' AND new_entity_id='concept:alpha:c1' AND kind='merged_into'"
+            ),
+            1
+        );
+        assert_eq!(
+            count(
+                &index,
+                "SELECT COUNT(*) FROM entities WHERE entity_id='concept:alpha:c3' AND status='merged'"
+            ),
+            1
+        );
+    }
+
+    #[test]
+    fn changed_or_removed_declarations_replace_the_rows_and_note_edits_leave_them_alone() {
+        let (vault_dir, _i, _vault, mut index) = setup(&[("Alpha.md", "Body\n")]);
+        write_decl(&vault_dir, "schemes/alpha.json", r#"{"title":"Alpha"}"#);
+        write_decl(&vault_dir, "concepts/alpha.ndjson", CONCEPTS);
+        index.sync(&Vault::open(vault_dir.path()).unwrap()).unwrap();
+        fs::write(vault_dir.path().join("Alpha.md"), "Changed\n").unwrap();
+        index.sync(&Vault::open(vault_dir.path()).unwrap()).unwrap();
+        assert_eq!(count(&index, "SELECT COUNT(*) FROM entity_redirects"), 1);
+
+        write_decl(
+            &vault_dir,
+            "concepts/alpha.ndjson",
+            r#"{"id":"c9","labels":[{"label":"Solo"}]}"#,
+        );
+        index.sync(&Vault::open(vault_dir.path()).unwrap()).unwrap();
+        assert_eq!(
+            count(
+                &index,
+                "SELECT COUNT(*) FROM entities WHERE entity_kind='concept'"
+            ),
+            1
+        );
+        assert_eq!(count(&index, "SELECT COUNT(*) FROM entity_redirects"), 0);
+
+        fs::remove_dir_all(vault_dir.path().join(".notes-app/concepts")).unwrap();
+        fs::remove_dir_all(vault_dir.path().join(".notes-app/schemes")).unwrap();
+        index.sync(&Vault::open(vault_dir.path()).unwrap()).unwrap();
+        assert_eq!(count(&index, "SELECT COUNT(*) FROM schemes"), 0);
+        assert_eq!(
+            count(
+                &index,
+                "SELECT COUNT(*) FROM entities WHERE entity_kind='concept'"
+            ),
+            0
+        );
+        // The note's own rows are untouched by all of this.
+        assert_eq!(
+            count(
+                &index,
+                "SELECT COUNT(*) FROM entities WHERE entity_kind='note'"
+            ),
+            1
+        );
+    }
+
+    #[test]
+    fn an_invalid_concepts_file_is_reported_and_leaves_no_rows() {
+        let (vault_dir, _i, _vault, mut index) = setup(&[("Alpha.md", "Body\n")]);
+        write_decl(&vault_dir, "concepts/alpha.ndjson", "oops\n");
+        let vault = Vault::open(vault_dir.path()).unwrap();
+        index.sync(&vault).unwrap();
+        assert_eq!(
+            count(
+                &index,
+                "SELECT COUNT(*) FROM entities WHERE entity_kind='concept'"
+            ),
+            0
+        );
+        let reported = vault
+            .diagnostics()
+            .iter()
+            .any(|d| matches!(d.kind, DiagnosticKind::InvalidConceptDeclaration));
+        assert!(reported);
     }
 }
