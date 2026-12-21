@@ -6,6 +6,7 @@ import { PropertyInspector } from "../editor/PropertyInspector";
 import { OverlaySections } from "./OverlaySections";
 import { paneDiagnosticCounts, type PaneDiagnostic } from "../editor/paneDiagnostics";
 import { openNote, state } from "../../state/vault";
+import { openDefineRelation } from "../definitions/dialogState";
 import "./record.css";
 
 function unavailableForEdit(kind: string | undefined): boolean {
@@ -67,6 +68,7 @@ export function RecordPanel(props: { path?: string; target?: PropertyTarget } = 
                 line={cursorLine()}
                 target={props.target}
                 indexVersion={state.indexVersion}
+                onDefineRelation={state.readOnly ? undefined : openDefineRelation}
                 onDiagnostics={setDiagnostics}
                 onEditInSource={() => {
                   const vault = vaultKey();
