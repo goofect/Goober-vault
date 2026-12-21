@@ -471,4 +471,40 @@ mod tests {
             .any(|d| matches!(d.kind, DiagnosticKind::InvalidConceptDeclaration));
         assert!(reported);
     }
+
+    /// INV-OPEN-01: deleting every declared file still leaves a working notes index.
+    #[test]
+    fn a_vault_with_no_notes_app_folder_still_indexes_its_notes_and_nothing_ontological() {
+        let vault_dir = tempfile::tempdir().unwrap();
+        fs::write(
+            vault_dir.path().join("Alpha.md"),
+            "---\naliases: [Beta]\n---\n[[Group]]\n",
+        )
+        .unwrap();
+        fs::write(vault_dir.path().join("Group.md"), "Other\n").unwrap();
+        let index_dir = tempfile::tempdir().unwrap();
+        let (mut index, _) = Index::open(&index_dir.path().join("index.sqlite")).unwrap();
+        index.sync(&Vault::open(vault_dir.path()).unwrap()).unwrap();
+        for table in [
+            "schemes",
+            "entity_redirects",
+            "cache_inferred_edges",
+            "scope_schema_matches",
+        ] {
+            assert_eq!(
+                count(&index, &format!("SELECT COUNT(*) FROM {table}")),
+                0,
+                "{table}"
+            );
+        }
+        assert_eq!(
+            count(
+                &index,
+                "SELECT COUNT(*) FROM entities WHERE entity_kind <> 'note'"
+            ),
+            0
+        );
+        assert_eq!(count(&index, "SELECT COUNT(*) FROM entities"), 2);
+        assert_eq!(count(&index, "SELECT COUNT(*) FROM concept_labels"), 3);
+    }
 }
