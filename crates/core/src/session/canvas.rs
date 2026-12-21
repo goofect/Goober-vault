@@ -92,6 +92,7 @@ impl VaultSession {
                 rules: Vec::new(),
                 on_drop: None,
                 on_connect: None,
+                lens: None,
                 canvas: canvas.clone(),
             };
             match self.save_saved_view(crate::views::SavedViewSaveRequest {

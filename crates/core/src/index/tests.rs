@@ -1300,6 +1300,7 @@ fn in_memory_panel_defaults_keep_intrinsic_fields_typed_and_refresh_modified_sta
         rules: Vec::new(),
         on_drop: None,
         on_connect: None,
+        lens: None,
         canvas: crate::graph::GraphCanvas::default(),
     };
     let request = |view| crate::views::SavedViewRequest {

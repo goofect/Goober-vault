@@ -6,5 +6,6 @@ import type { SavedViewKind } from "./SavedViewKind";
 import type { SavedViewSort } from "./SavedViewSort";
 import type { SavedViewSource } from "./SavedViewSource";
 import type { SavedViewTree } from "./SavedViewTree";
+import type { ViewLens } from "./ViewLens";
 
-export type SavedViewSpec = { id: string, name: string, kind: SavedViewKind, source: SavedViewSource, fields: Array<SavedViewField>, sort: Array<SavedViewSort>, group_by: string | null, column_field: string | null, tree: SavedViewTree | null, edge_predicates: Array<string>, rules: Array<string>, on_drop: SavedViewDrop | null, on_connect: SavedViewConnect | null, };
+export type SavedViewSpec = { id: string, name: string, kind: SavedViewKind, source: SavedViewSource, fields: Array<SavedViewField>, sort: Array<SavedViewSort>, group_by: string | null, column_field: string | null, tree: SavedViewTree | null, edge_predicates: Array<string>, rules: Array<string>, on_drop: SavedViewDrop | null, on_connect: SavedViewConnect | null, lens?: ViewLens, };

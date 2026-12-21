@@ -112,3 +112,31 @@ fn only_a_graph_view_gets_inferred_edges() {
         "{tree:?}"
     );
 }
+
+#[test]
+fn a_lens_can_turn_inferred_edges_off() {
+    let off = edges_of(
+        r#"{"id":"v","name":"V","kind":"graph","source":"notes","edge_predicates":["part"],"lens":{"include_inferred":false}}"#,
+        &CHAIN,
+    );
+    assert_eq!(
+        off,
+        [
+            edge("part", "A.md", "B.md", "authored"),
+            edge("part", "B.md", "C.md", "authored"),
+        ]
+    );
+    let on = edges_of(
+        r#"{"id":"v","name":"V","kind":"graph","source":"notes","edge_predicates":["part"],"lens":{"include_inferred":true}}"#,
+        &CHAIN,
+    );
+    assert_eq!(on.len(), 3);
+}
+
+#[test]
+fn a_lens_key_that_is_not_built_is_rejected_instead_of_ignored() {
+    let parsed = serde_json::from_str::<crate::views::SavedViewSpec>(
+        r#"{"id":"v","name":"V","kind":"graph","source":"notes","lens":{"as_of":"2026-01-01"}}"#,
+    );
+    assert!(parsed.is_err());
+}
