@@ -481,6 +481,8 @@ pub struct Index {
     path: PathBuf,
     /// Held only in memory (a shared-cache URI in `path`), for a read-only vault (D66).
     memory: bool,
+    /// Device-local vocabulary packs (`<app-data>/vocab/`), read at each sync when set.
+    vocab_dir: Option<PathBuf>,
 }
 
 enum OpenFailure {
