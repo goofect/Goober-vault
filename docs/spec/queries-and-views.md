@@ -1,0 +1,49 @@
+# Queries and views
+
+How the `VUE` rules of [the rulebook](../implementation-roadmap.md#vue-queries-and-views) behave.
+
+## Expressions
+
+The grammar is `docs/contracts/expression.ebnf`. Expressions are evaluated in Rust; a pushdown to SQL must give the same result. Limits and breaches are `REQ-VUE-01`. Callers send typed specs (`REQ-VUE-02`).
+
+The built-ins are listed in `REQ-VUE-03`. `today()` and `days_between(a, b)` work on calendar dates. `diagnostic_count` leaves some diagnostics out so that a formula cannot count itself (`REQ-VUE-04`).
+
+## Saved views
+
+A file in `.notes-app/views/` declares a `table`, `list`, `board`, `tree`, or `graph` view (`REQ-VUE-05`). Column and sort changes stay with the panel until "Save as view" (`REQ-VUE-10`). An app write updates open views at once (`REQ-VUE-16`).
+
+Graph views also draw inferred note-to-note edges, one per predicate, source, and target, dashed, and only between rows the view matched (`REQ-VUE-19`). Tree views keep stored edges unless the person turns inferred ones on.
+
+## Views without a file
+
+`list` and `table` panels can run directly over a folder, tag, schema, expression, or focus (`REQ-VUE-06`). Their default columns come from the intrinsic fields `{ "file": "name" }`, `{ "file": "path" }`, and `{ "file": "modified" }`, and a table also takes the one schema that matches every row (`REQ-VUE-07`, `REQ-VUE-22`).
+
+## Trees
+
+`predicate` is required unless it comes from `source.view`. `dir` is `incoming` or `outgoing`, and defaults to `incoming`. `depth` defaults to the predicate's `max_depth`, or 12 (`REQ-VUE-08`). A node with several parents shows "also under N" (`REQ-VUE-09`).
+
+## View blocks
+
+A fenced `view` block holds a saved view ID on one line, or an inline JSON spec:
+
+````markdown
+```view
+{ "kind": "table", "source": "focus" }
+```
+````
+
+Inside a block, `focus` and a tree's root mean the note that contains the block, not the focused pane. Blocks are interactive in Live Preview and live transclusions, and static in hover previews (`REQ-VUE-11`, `REQ-VUE-12`).
+
+## Write-backs
+
+A view can declare `on_drop` (move a card) and `on_connect` (draw a connection). Both use the inspector's patch path (`REQ-VUE-13`), and a connection is written at the scope the drag started from (`REQ-VUE-21`). A connection that fails domain or range asks first, and a predicate that declares neither is not checked (`REQ-VUE-14`).
+
+Replacing a `cardinality: one` value is confirmed in two steps: the second request carries `replace_of`, the value expected there. The core keeps no state between the two, and the UI and the CLI's `--replace` share it (`REQ-VUE-15`).
+
+## Lenses
+
+A `lens` sits in a view's filter bar and can be set on views, view blocks, and `context.compile`. `include_inferred` is on by default for graph views and off for contexts. `max_inference_hops` is 1 to 32 and `qualifier_filter` holds up to 8 entries (`REQ-VUE-17`, [A015](../adr/A015-lens-and-relation-caches.md)). `schemes` and `as_of` are deferred (`REQ-VUE-18`).
+
+## Caches
+
+Query caches carry the `cache_` prefix and can always be rebuilt. Differential tests compare them with reference views or Rust oracles after random edits (`REQ-VUE-20`).
