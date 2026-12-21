@@ -59,6 +59,7 @@ mod inferred;
 mod note_write;
 mod open_db;
 mod overlay;
+mod qualifiers;
 mod read_extract;
 pub(crate) use read_extract::ExtractScopePreview;
 pub use read_extract::{ExtractInheritedValue, ExtractLostPromotedEdge};
@@ -212,7 +213,7 @@ pub struct PropertyKey {
 }
 
 /// Bump when the schema changes; an index with another version is rebuilt.
-const SCHEMA_VERSION: i64 = 35;
+const SCHEMA_VERSION: i64 = 36;
 /// Notes read and parsed in parallel per step, so only this many bodies are in memory.
 const CHUNK: usize = 16;
 const STATEMENT_CACHE_CAPACITY: usize = 128;
