@@ -21,7 +21,6 @@ pub(super) const MAKE_PORTABLE_CODE: &str = "make_portable_suggested";
 struct Edge {
     edge_id: i64,
     predicate: String,
-    source_path: String,
     source_file_id: String,
     target: String,
     anchor: Option<String>,
@@ -55,25 +54,22 @@ pub(super) fn refresh_qualifiers(tx: &Transaction<'_>, vault: &Vault) -> rusqlit
     )?;
     let edges = {
         let mut stmt = tx.prepare_cached(
-            "SELECT e.edge_id, e.predicate, e.source_path, f.file_id,
-                    COALESCE(tf.file_id, e.target_text), b.anchor, e.byte_start, e.byte_end
-               FROM relation_edge_sources e
-               JOIN files f ON f.path = e.source_path
-               LEFT JOIN files tf ON tf.path = e.target_path
-               JOIN blocks b ON b.block_id = e.block_id
-              WHERE e.origin = 'authored'
-              ORDER BY e.source_path, e.byte_start, e.edge_id",
+            "SELECT e.edge_id, e.predicate, e.source_file_id,
+                    COALESCE(e.target_file_id, e.target_raw), b.anchor, e.byte_start, e.byte_end
+               FROM relation_edges e
+               JOIN blocks b ON b.block_id = e.source_scope_id
+              WHERE e.origin IN ('authored', 'both')
+              ORDER BY e.source_file_id, e.byte_start, e.edge_id",
         )?;
         stmt.query_map([], |row| {
             Ok(Edge {
                 edge_id: row.get(0)?,
                 predicate: row.get(1)?,
-                source_path: row.get(2)?,
-                source_file_id: row.get(3)?,
-                target: row.get(4)?,
-                anchor: row.get(5)?,
-                byte_start: row.get(6)?,
-                byte_end: row.get(7)?,
+                source_file_id: row.get(2)?,
+                target: row.get(3)?,
+                anchor: row.get(4)?,
+                byte_start: row.get(5)?,
+                byte_end: row.get(6)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?
@@ -83,18 +79,18 @@ pub(super) fn refresh_qualifiers(tx: &Transaction<'_>, vault: &Vault) -> rusqlit
     {
         let mut stmt = tx.prepare_cached(
             "SELECT e.edge_id, 'child_block', p.key, p.value_type, p.value_text, p.value_num, p.value_int, p.byte_start, p.byte_end, p.property_id, p.value_json
-               FROM relation_edge_sources e
-               JOIN blocks c ON c.parent_id = e.block_id
+               FROM relation_edges e
+               JOIN blocks c ON c.parent_id = e.source_scope_id
                JOIN properties p ON p.block_id = c.block_id
-              WHERE e.origin = 'authored' AND e.block_id IS NOT NULL
+              WHERE e.origin IN ('authored', 'both') AND e.source_scope_id <> e.source_file_id
                 AND p.origin IN ('line', 'span') AND p.conflict = 0
              UNION ALL
              SELECT e.edge_id, 'span', p.key, p.value_type, p.value_text, p.value_num, p.value_int, p.byte_start, p.byte_end, p.property_id, p.value_json
-               FROM relation_edge_sources e
-               JOIN properties p ON p.block_id = e.block_id
-              WHERE e.origin = 'authored' AND e.block_id IS NOT NULL
+               FROM relation_edges e
+               JOIN properties p ON p.block_id = e.source_scope_id
+              WHERE e.origin IN ('authored', 'both') AND e.source_scope_id <> e.source_file_id
                 AND p.origin = 'span' AND p.conflict = 0
-                AND p.key NOT IN (SELECT r.predicate FROM relation_edge_sources r WHERE r.block_id = e.block_id)
+                AND p.key NOT IN (SELECT r.predicate FROM relation_edges r WHERE r.source_scope_id = e.source_scope_id)
              ORDER BY 1, 10",
         )?;
         let mut links = LinkResolver::new(tx, vault)?;
@@ -140,7 +136,7 @@ pub(super) fn refresh_qualifiers(tx: &Transaction<'_>, vault: &Vault) -> rusqlit
     while start < edges.len() {
         let end = edges[start..]
             .iter()
-            .position(|edge| edge.source_path != edges[start].source_path)
+            .position(|edge| edge.source_file_id != edges[start].source_file_id)
             .map_or(edges.len(), |offset| start + offset);
         let note = &edges[start..end];
         let relations: Vec<AssertedRelation> = note
@@ -191,7 +187,7 @@ pub(super) fn refresh_qualifiers(tx: &Transaction<'_>, vault: &Vault) -> rusqlit
     }
     assign_remaining_keys(tx, &keys)?;
     let mut set_key =
-        tx.prepare_cached("UPDATE relation_edge_sources SET assertion_key=?1 WHERE edge_id=?2")?;
+        tx.prepare_cached("UPDATE relation_edges SET assertion_key=?1 WHERE edge_id=?2")?;
     for (edge_id, key) in &keys {
         set_key.execute(params![key, edge_id])?;
     }
@@ -283,12 +279,12 @@ fn assign_remaining_keys(
     }
     let rows = {
         let mut stmt = tx.prepare_cached(
-            "SELECT e.edge_id, e.source_file_id, e.predicate, COALESCE(tf.file_id, e.target_text),
-                    e.block_id, b.anchor, e.origin
-               FROM relation_edge_sources e
-               LEFT JOIN files tf ON tf.path = e.target_path
-               LEFT JOIN blocks b ON b.block_id = e.block_id
-              ORDER BY e.source_path, e.byte_start, e.edge_id",
+            "SELECT e.edge_id, e.source_file_id, e.predicate, COALESCE(e.target_file_id, e.target_raw),
+                    CASE WHEN e.source_scope_id <> e.source_file_id THEN e.source_scope_id END,
+                    b.anchor, e.origin
+               FROM relation_edges e
+               LEFT JOIN blocks b ON b.block_id = e.source_scope_id
+              ORDER BY e.source_file_id, e.byte_start, e.edge_id",
         )?;
         stmt.query_map([], |row| {
             Ok(Row {
@@ -319,7 +315,7 @@ fn assign_remaining_keys(
         }
     }
     let mut update =
-        tx.prepare_cached("UPDATE relation_edge_sources SET assertion_key=?1 WHERE edge_id=?2")?;
+        tx.prepare_cached("UPDATE relation_edges SET assertion_key=?1 WHERE edge_id=?2")?;
     let rest = rows
         .iter()
         .filter(|row| !keys.contains_key(&row.edge_id))
@@ -418,8 +414,8 @@ mod tests {
             .prepare(
                 "SELECT q.key, COALESCE(q.value_text, ''), q.origin, q.assertion_key
                    FROM assertion_qualifiers q
-                   JOIN relation_edge_sources e ON e.edge_id = q.edge_id
-                  WHERE e.source_path = ?1 ORDER BY q.key, q.value_text",
+                   JOIN relation_edges e ON e.edge_id = q.edge_id
+                  WHERE e.source_file_id = (SELECT file_id FROM files WHERE path = ?1) ORDER BY q.key, q.value_text",
             )
             .unwrap();
         stmt.query_map([path], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
@@ -550,11 +546,9 @@ mod tests {
         let (_v, _i, index) = setup(&[("A.md", NOTE), ("B.md", "Body\n")]);
         let edge: i64 = index
             .conn
-            .query_row(
-                "SELECT edge_id FROM relation_edge_sources LIMIT 1",
-                [],
-                |r| r.get(0),
-            )
+            .query_row("SELECT edge_id FROM relation_edges LIMIT 1", [], |r| {
+                r.get(0)
+            })
             .unwrap();
         let insert = |edge: Option<i64>, origin: &str| {
             index.conn.execute(
