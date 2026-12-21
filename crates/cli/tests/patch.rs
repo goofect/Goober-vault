@@ -55,6 +55,7 @@ fn invoke_patch(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn invoke_patch_mode(
     vault: &Path,
     data_dir: &Path,
