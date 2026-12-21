@@ -2343,6 +2343,7 @@ impl VaultSession {
             vault.record_diagnostic(&warning.path, warning.kind, warning.message);
         }
         let (mut index, rebuilt) = Index::open(&path)?;
+        index.set_vocab_dir(Some(data_dir.join("vocab")));
         let catalog = Arc::new(Catalog::open(
             &root,
             &Catalog::device_state_path_for(&path),
@@ -2539,6 +2540,7 @@ impl VaultSession {
             vault.record_diagnostic(&warning.path, warning.kind, warning.message);
         }
         let mut index = Index::open_in_memory()?;
+        index.set_vocab_dir(Some(storage.data_dir.join("vocab")));
         let catalog = Arc::new(Catalog::open_read_only(&root)?);
         let opened = index.sync_with_catalog(&vault, &catalog)?;
         let reader = index.reader()?;

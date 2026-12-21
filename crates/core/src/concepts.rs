@@ -33,6 +33,8 @@ pub struct SchemeDecl {
     pub title: String,
     pub base_uri: Option<String>,
     pub pack_id: Option<String>,
+    /// True for a scheme read from a vocabulary pack (`origin = 'pack'`).
+    pub from_pack: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,6 +61,8 @@ pub struct ConceptDecl {
     pub status: String,
     pub labels: Vec<LabelDecl>,
     pub redirects: Vec<RedirectDecl>,
+    /// True for a concept read from a vocabulary pack (`origin = 'pack'` on its labels).
+    pub from_pack: bool,
 }
 
 impl ConceptDecl {
@@ -87,14 +91,26 @@ pub struct ConceptRegistry {
     pub concepts: Vec<ConceptDecl>,
     pub diagnostics: Vec<ConceptDiagnostic>,
     pub content_hash: String,
+    /// What diagnostics call the folder the declarations were read from.
+    shown: String,
 }
 
 impl ConceptRegistry {
     pub fn load(root: &Path) -> Self {
-        let mut registry = Self::default();
+        Self::load_from(&root.join(".notes-app"), ".notes-app")
+    }
+
+    /// Reads `schemes/` and `concepts/` under `base`; `shown` is the prefix diagnostics name it by.
+    fn load_from(base: &Path, shown: &str) -> Self {
+        let mut registry = Self {
+            shown: shown.to_string(),
+            ..Self::default()
+        };
         let mut hasher = blake3::Hasher::new();
         for (dir, extension) in [("schemes", "json"), ("concepts", "ndjson")] {
-            for (stem, path, relative) in declaration_files(root, dir, extension, &mut registry) {
+            for (stem, path, relative) in
+                declaration_files(base, shown, dir, extension, &mut registry)
+            {
                 let limit = if dir == "schemes" {
                     MAX_SCHEME_FILE_BYTES
                 } else {
@@ -143,10 +159,11 @@ impl ConceptRegistry {
             .collect();
         let mut edges: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
         let mut problems = Vec::new();
+        let shown = self.shown.clone();
         for concept in &mut self.concepts {
             let scheme = concept.scheme_id.clone();
             let from = concept.id.clone();
-            let path = format!(".notes-app/concepts/{scheme}.ndjson");
+            let path = format!("{shown}/concepts/{scheme}.ndjson");
             concept.redirects.retain(|redirect| {
                 if !known.contains(&(scheme.clone(), redirect.to.clone())) {
                     problems.push((
@@ -238,6 +255,7 @@ impl ConceptRegistry {
                 title,
                 base_uri: text("base_uri"),
                 pack_id: text("pack_id"),
+                from_pack: false,
             },
         );
     }
@@ -294,6 +312,95 @@ impl ConceptRegistry {
             return;
         }
         self.concepts.extend(concepts);
+    }
+}
+
+/// The packs under `<app-data>/vocab/`, read-only and device-local (roadmap section 12). Each
+/// `vocab/<pack_id>/` holds the same `schemes/` and `concepts/` files a vault does (A001), and
+/// its rows get `origin = 'pack'`. Packs are read in folder-name order.
+pub fn pack_id_is_valid(id: &str) -> bool {
+    !id.trim().is_empty() && !id.starts_with('.') && !id.contains([':', '/', '\\'])
+}
+
+impl ConceptRegistry {
+    /// Adds every pack under `vocab_dir` to this registry. A scheme id that the vault or an
+    /// earlier pack already uses is skipped with a diagnostic, so the vault's own declaration
+    /// always wins and no entity id can collide. The content hash covers the packs read.
+    pub fn add_packs(&mut self, vocab_dir: &Path) {
+        let entries = match fs::read_dir(vocab_dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => {
+                self.problem(
+                    "declaration_folder_unreadable",
+                    "vocab",
+                    format!("Could not list the vocabulary pack folder: {error}"),
+                );
+                return;
+            }
+        };
+        let mut folders = entries
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+            .filter_map(|entry| Some((entry.file_name().to_str()?.to_string(), entry.path())))
+            .collect::<Vec<_>>();
+        folders.sort();
+        let mut taken: std::collections::BTreeSet<String> = self
+            .schemes
+            .keys()
+            .cloned()
+            .chain(self.concepts.iter().map(|c| c.scheme_id.clone()))
+            .collect();
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(self.content_hash.as_bytes());
+        for (pack_id, folder) in folders {
+            let shown = format!("vocab/{pack_id}");
+            if !pack_id_is_valid(&pack_id) {
+                self.problem(
+                    "pack_id_invalid",
+                    &shown,
+                    format!("'{pack_id}' cannot be a pack id: it must not start with '.' or contain ':' or a slash. The pack was skipped."),
+                );
+                continue;
+            }
+            let pack = Self::load_from(&folder, &shown);
+            hasher.update(pack_id.as_bytes());
+            hasher.update(&[0]);
+            hasher.update(pack.content_hash.as_bytes());
+            self.diagnostics.extend(pack.diagnostics);
+            let used: std::collections::BTreeSet<String> = pack
+                .schemes
+                .keys()
+                .cloned()
+                .chain(pack.concepts.iter().map(|c| c.scheme_id.clone()))
+                .collect();
+            let shadowed: std::collections::BTreeSet<String> =
+                used.intersection(&taken).cloned().collect();
+            for scheme in &shadowed {
+                self.problem(
+                    "pack_scheme_shadowed",
+                    &shown,
+                    format!("Scheme '{scheme}' in {shown} is already declared by the vault or an earlier pack and was skipped."),
+                );
+            }
+            taken.extend(used);
+            for (id, mut scheme) in pack.schemes {
+                if shadowed.contains(&id) {
+                    continue;
+                }
+                scheme.pack_id = Some(pack_id.clone());
+                scheme.from_pack = true;
+                self.schemes.insert(id, scheme);
+            }
+            for mut concept in pack.concepts {
+                if shadowed.contains(&concept.scheme_id) {
+                    continue;
+                }
+                concept.from_pack = true;
+                self.concepts.push(concept);
+            }
+        }
+        self.content_hash = hasher.finalize().to_hex().to_string();
     }
 }
 
@@ -382,6 +489,7 @@ fn parse_concept(scheme_id: &str, line: &str) -> Result<ConceptDecl, String> {
         status,
         labels,
         redirects,
+        from_pack: false,
     })
 }
 
@@ -413,20 +521,21 @@ fn read_limited(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
 /// `(stem, absolute path, vault-relative path)` of each regular file in
 /// `.notes-app/<dir>/` with the extension, in name order. A missing folder is empty.
 fn declaration_files(
-    root: &Path,
+    base: &Path,
+    shown: &str,
     dir: &str,
     extension: &str,
     registry: &mut ConceptRegistry,
 ) -> Vec<(String, std::path::PathBuf, String)> {
-    let folder = root.join(".notes-app").join(dir);
+    let folder = base.join(dir);
     let entries = match fs::read_dir(&folder) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
         Err(error) => {
             registry.problem(
                 "declaration_folder_unreadable",
-                &format!(".notes-app/{dir}"),
-                format!("Could not list .notes-app/{dir}: {error}"),
+                &format!("{shown}/{dir}"),
+                format!("Could not list {shown}/{dir}: {error}"),
             );
             return Vec::new();
         }
@@ -438,7 +547,7 @@ fn declaration_files(
             let path = entry.path();
             (path.extension().and_then(|e| e.to_str()) == Some(extension)).then(|| {
                 let stem = path.file_stem()?.to_str()?.to_string();
-                let relative = format!(".notes-app/{dir}/{}", path.file_name()?.to_str()?);
+                let relative = format!("{shown}/{dir}/{}", path.file_name()?.to_str()?);
                 Some((stem, path, relative))
             })?
         })
