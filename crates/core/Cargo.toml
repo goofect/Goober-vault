@@ -1,6 +1,6 @@
 [package]
 name = "notes-core"
-description = "The app's core: vault, renderer, search and census. No dependency on any window."
+description = "The app's core: vault, renderer and search. No dependency on any window."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
