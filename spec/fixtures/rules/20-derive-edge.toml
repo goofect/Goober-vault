@@ -3,3 +3,9 @@ id = "siblings"
 predicate = "sibling_of"
 chain = ["^parent", "parent"]
 propagate_qualifiers = ["source"]
+
+[[derive_edge]]
+id = "open_siblings"
+predicate = "open_sibling_of"
+chain = ["^parent", "parent"]
+when = 'property("status") == "open"'

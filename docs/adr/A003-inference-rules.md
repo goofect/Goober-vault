@@ -20,7 +20,7 @@ All names come from files (INV-OPEN-01); the code names no predicate.
 
 A step is a predicate name, or `^name` to walk that predicate backward.
 
-**`rules/*.toml`**, `[[derive_edge]]`: `id` (unique in the vault), `predicate` (what it produces), `chain` (1 to 4 steps, same syntax), and optional `propagate_qualifiers`. A one-step chain copies or reverses a predicate. The rule has no `when` guard yet: the roadmap does not say what a guard may read.
+**`rules/*.toml`**, `[[derive_edge]]`: `id` (unique in the vault), `predicate` (what it produces), `chain` (1 to 4 steps, same syntax), and optional `propagate_qualifiers`. A one-step chain copies or reverses a predicate. An optional `when` guard is defined in A006.
 
 A malformed field or rule is skipped as a whole with an `invalid_inference_rule` diagnostic. The rest still load. Predicates named in a rule need not be declared; a rule over a predicate that never has edges derives nothing.
 

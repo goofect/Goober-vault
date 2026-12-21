@@ -28,6 +28,9 @@ pub struct DeriveEdge {
     pub predicate: String,
     pub steps: Vec<Step>,
     pub propagate_qualifiers: Vec<String>,
+    /// A formula over the source note's own properties; the rule fires for a source only
+    /// when it is `true` (docs/adr/A006).
+    pub when: Option<String>,
     pub path: String,
     pub line: u32,
 }
@@ -111,6 +114,7 @@ impl InferenceRules {
                     "predicate": rule.predicate,
                     "steps": rule.steps.iter().map(Step::text).collect::<Vec<_>>(),
                     "propagate": rule.propagate_qualifiers,
+                    "when": rule.when,
                 }))
                 .collect::<Vec<_>>()
         );
@@ -131,7 +135,7 @@ impl InferenceRules {
 fn parse_entry(entry: &toml::Value, path: &str, line: u32) -> Result<DeriveEdge, String> {
     let table = entry.as_table().ok_or("a derive_edge must be a table")?;
     for key in table.keys() {
-        if !["id", "predicate", "chain", "propagate_qualifiers"].contains(&key.as_str()) {
+        if !["id", "predicate", "chain", "propagate_qualifiers", "when"].contains(&key.as_str()) {
             return Err(format!("unknown key '{key}'"));
         }
     }
@@ -152,14 +156,40 @@ fn parse_entry(entry: &toml::Value, path: &str, line: u32) -> Result<DeriveEdge,
         .ok_or("needs a \"chain\" array of predicate names")?;
     let steps = parse_chain(&items, 1)?;
     let propagate_qualifiers = propagated_keys(table.get("propagate_qualifiers"))?;
+    let when = match table.get("when") {
+        None => None,
+        Some(value) => Some(guard(value)?),
+    };
     Ok(DeriveEdge {
         id,
         predicate,
         steps,
         propagate_qualifiers,
+        when,
         path: path.to_string(),
         line,
     })
+}
+
+/// A guard is a formula over the source note's own properties. It must compile, and it may
+/// not read relations or today's date: the inferred cache is rebuilt from stored edges and
+/// properties only, so anything else could not keep it current.
+fn guard(value: &toml::Value) -> Result<String, String> {
+    let source = value
+        .as_str()
+        .filter(|text| !text.trim().is_empty())
+        .ok_or("\"when\" must be a non-empty string")?;
+    let program = crate::formula::FormulaProgram::compile(source)
+        .map_err(|error| format!("\"when\" does not compile: {error}"))?;
+    let relations = program.relation_references();
+    if !relations.predicates.is_empty()
+        || relations.relational_children
+        || !relations.nearest_properties.is_empty()
+        || program.calls("today")
+    {
+        return Err("\"when\" may read only the source note's own properties".into());
+    }
+    Ok(source.to_string())
 }
 
 fn string_array(value: Option<&toml::Value>, key: &str) -> Result<Option<Vec<String>>, String> {
@@ -234,6 +264,33 @@ mod tests {
         assert_eq!(rules.derive_edges[0].propagate_qualifiers, ["q"]);
         assert_eq!(rules.derive_edges[0].line, 1);
         assert_eq!(rules.diagnostics.len(), 3, "{:?}", rules.diagnostics);
+    }
+
+    #[test]
+    fn a_when_guard_must_compile_and_read_only_the_source_notes_properties() {
+        let rules = load(&[(
+            "a.toml",
+            "[[derive_edge]]\nid='ok'\npredicate='x'\nchain=['a']\nwhen='property(\"status\") == \"open\"'\n\n\
+             [[derive_edge]]\nid='syntax'\npredicate='x'\nchain=['a']\nwhen='(('\n\n\
+             [[derive_edge]]\nid='empty'\npredicate='x'\nchain=['a']\nwhen=' '\n\n\
+             [[derive_edge]]\nid='kind'\npredicate='x'\nchain=['a']\nwhen=3\n\n\
+             [[derive_edge]]\nid='relation'\npredicate='x'\nchain=['a']\nwhen='incoming_count(\"a\") > 0'\n\n\
+             [[derive_edge]]\nid='today'\npredicate='x'\nchain=['a']\nwhen='today() == \"2026-01-01\"'\n",
+        )]);
+        let ids: Vec<_> = rules.derive_edges.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, ["ok"], "{:?}", rules.diagnostics);
+        assert_eq!(rules.diagnostics.len(), 5, "{:?}", rules.diagnostics);
+        assert!(rules.derive_edges[0].when.is_some());
+    }
+
+    #[test]
+    fn the_hash_follows_the_guard() {
+        let plain = "[[derive_edge]]\nid='r'\npredicate='x'\nchain=['a']\n";
+        let guarded = "[[derive_edge]]\nid='r'\npredicate='x'\nchain=['a']\nwhen='true'\n";
+        assert_ne!(
+            load(&[("a.toml", plain)]).content_hash,
+            load(&[("a.toml", guarded)]).content_hash
+        );
     }
 
     #[test]
