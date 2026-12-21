@@ -68,7 +68,7 @@ mod read_inspector;
 mod read_lookup;
 mod read_overlay;
 pub use read_overlay::{
-    InferredEdgeRow, InferredEdges, NoteOverlay, OverlayAssertion, OverlayConcept,
+    InferredEdgeRow, InferredEdges, NoteBadge, NoteOverlay, OverlayAssertion, OverlayConcept,
     OverlayDirection, OverlayEntityRef, OverlayInferredEdge, OverlayLabel, OverlayQualifier,
     OverlayRedirect, OverlayTraceStep,
 };

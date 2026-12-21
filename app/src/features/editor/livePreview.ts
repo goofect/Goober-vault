@@ -43,6 +43,9 @@ export interface PreviewHooks {
   followLink?(target: string, position?: number): void;
   openTag?(tag: string): void;
   embed?(target: string): Promise<EmbedContent | null>;
+  /** A short line of enrichment for the note at `path` (status, redirect, extra labels), or
+   *  null when it has none. Shown under a link's hover preview. */
+  badge?(path: string): Promise<string | null>;
   /** The embed chain above this view: a path per whole note, `embedKey` per block or
    *  section (7.4). Every sibling embed receives a fresh Set. */
   ancestorPaths?(): ReadonlySet<string>;

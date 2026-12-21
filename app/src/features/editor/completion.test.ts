@@ -33,6 +33,21 @@ describe("suggestions", () => {
     ]);
   });
 
+  it("shows a suggestion's badge before its folder, and nothing extra without one", async () => {
+    const source: Suggestions = {
+      ...index,
+      notes: async () => [
+        { path: "old/Item.md", title: "Item", alias: null, badge: "merged \u2192 Entry" },
+        { path: "Entry.md", title: "Entry", alias: null, badge: null },
+      ],
+    };
+    const r = (await linkSource(source)(at("See [[i")))!;
+    expect(r.options.map((o) => [o.label, o.detail])).toEqual([
+      ["Item", "merged \u2192 Entry \u00b7 old"],
+      ["Entry", undefined],
+    ]);
+  });
+
   it("uses the active link field for ranking and leaves prose unranked", async () => {
     const calls: [string, string | undefined][] = [];
     const source: Suggestions = {
