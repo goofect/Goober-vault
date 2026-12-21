@@ -32,6 +32,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 
 | ID | State | Evidence |
 | --- | --- | --- |
+| REQ-PRP-01 | verified | `AddPropertyForm.test.tsx`, `PropertyInspector.test.tsx` |
 
 ## ONT: Ontology and relations
 
