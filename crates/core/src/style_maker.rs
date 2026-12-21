@@ -1119,9 +1119,7 @@ mod tests {
 
     #[test]
     fn text_outside_the_markers_and_custom_blocks_is_untouched_by_a_write() {
-        let source = format!(
-            "\u{feff}/* mine */\r\n:root {{ --x: 1; }}\r\n\r\n/* style-maker:begin custom-one */\r\n.thing {{ color: red; }}\r\n/* style-maker:end custom-one */\r\n\r\n/* style-maker:begin tabs */\r\n[data-part=\"tab\"] {{\r\n  gap: 2px;\r\n}}\r\n/* style-maker:end tabs */\r\n\r\n@media print {{ body {{ color: black }} }}"
-        );
+        let source = "\u{feff}/* mine */\r\n:root { --x: 1; }\r\n\r\n/* style-maker:begin custom-one */\r\n.thing { color: red; }\r\n/* style-maker:end custom-one */\r\n\r\n/* style-maker:begin tabs */\r\n[data-part=\"tab\"] {\r\n  gap: 2px;\r\n}\r\n/* style-maker:end tabs */\r\n\r\n@media print { body { color: black } }".to_string();
         let next = write_block(
             &source,
             "tabs",
