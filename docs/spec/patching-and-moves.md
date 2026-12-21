@@ -29,3 +29,7 @@ A move is journaled in six steps with a commit point. Before the commit point, D
 Rule: REQ-PAT-10.
 
 A template is expanded by replacing `{{slug}}`, `{{title}}` and `{{property}}` with their values, once, as plain text. A value that itself looks like a placeholder is not expanded again.
+
+## Parser notes
+
+Comrak builds a whole tree at once (`typed_arena` and `RefCell`), so it is not incremental. `try_parse_document` checks for cancellation every 256 steps. Versions are in the rulebook's dependency baseline.
