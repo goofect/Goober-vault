@@ -47,7 +47,7 @@ export interface PreviewHooks {
    *  null when it has none. Shown under a link's hover preview. */
   badge?(path: string): Promise<string | null>;
   /** The embed chain above this view: a path per whole note, `embedKey` per block or
-   *  section (7.4). Every sibling embed receives a fresh Set. */
+   *  section (REQ-EDT-12). Every sibling embed receives a fresh Set. */
   ancestorPaths?(): ReadonlySet<string>;
   /** Mount an editable mirror while its widget is near the viewport. */
   mountMirror?(content: EmbedContent, container: HTMLElement, ancestors: ReadonlySet<string>): Promise<() => void> | (() => void);
@@ -58,7 +58,7 @@ export interface PreviewHooks {
   /** The vault's task status map (D15); the core's fallback until it is known. */
   taskStatuses?(): readonly TaskStatusDefinition[] | undefined;
   /** A property's type from the vault's Obsidian settings (`multitext`, `date`…). */
-  /** Draws a fenced `view` block (6.3) into `container`; `from` follows its widget as edits
+  /** Draws a fenced `view` block (REQ-VUE-11) into `container`; `from` follows its widget as edits
    *  map it. `changed` asks the editor to measure again. Returns a disposer. */
   viewBlock?(from: () => number, body: string, container: HTMLElement, changed: () => void): () => void;
   /** Draws a fenced `view` block read-only from the saved file of `path`, by the source

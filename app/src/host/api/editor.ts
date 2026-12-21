@@ -16,7 +16,7 @@ export const editorApi = {
     invoke<SaveOutcome>("note_save_edits", { path, batches, base }),
   noteApplyEdits: (source: string, batches: SourceEdit[][]) =>
     invoke<string>("note_apply_edits", { source, batches }),
-  /** Opens or restarts an editor session's live parse (7.2); `source` when it is not the
+  /** Opens or restarts an editor session's live parse (REQ-EDT-10); `source` when it is not the
    *  file on disk (a restored draft). */
   liveOpen: (key: string, path: string, revision: number, source?: string) =>
     read<LiveParse>("live_open", { key, path, revision, source: source ?? null }),

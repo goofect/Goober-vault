@@ -25,7 +25,7 @@ A desktop notes app for Obsidian-compatible Markdown vaults.
 
 If two files disagree, contracts win on exact values and the rulebook wins on everything else. Report the disagreement. The legacy roadmap with its `D1`-`D157` decision log is frozen at `docs/archive/legacy-roadmap-D1-D157.md`.
 
-Before changing code, read the invariants and the rules of the topic you are working in, including any older **Text still to move** under that topic.
+Before changing code, read the invariants and the rules of the topic you are working in.
 
 - Build only `approved` and `provisional` rules. A `deferred` or `gated by <gate>` rule is not approved to build. Build only the spike harness or reader support the rulebook names, and report results. Do not invent results.
 - Cite `REQ-*` and `INV-*` IDs, never section numbers.

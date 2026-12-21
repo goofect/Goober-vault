@@ -4,7 +4,7 @@ Status: accepted (2026-12-21, Aidan).
 
 ## Context
 
-Roadmap section 9 splits link-graph counts into `in_degree_distinct` (distinct predicate and source pairs from other notes) and `in_edge_count` (stored incoming edge rows from other notes). The older formula metric `in_degree` counts distinct predicate and source pairs and includes self-edges, so it matches neither new metric exactly.
+The schema contract splits link-graph counts into `in_degree_distinct` (distinct predicate and source pairs from other notes) and `in_edge_count` (stored incoming edge rows from other notes). The older formula metric `in_degree` counts distinct predicate and source pairs and includes self-edges, so it matches neither new metric exactly.
 
 ## Decision
 

@@ -86,7 +86,7 @@ pub enum PredicateCardinality {
     Many,
 }
 
-/// What a cycle among one predicate's stored edges costs (roadmap sections 6 and 11).
+/// What a cycle among one predicate's stored edges costs (REQ-ONT-30).
 /// Open-world: no policy ever blocks a save or indexing, `error` only raises the severity.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

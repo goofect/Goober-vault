@@ -8,7 +8,7 @@ pub(super) fn remove_db(path: &Path) {
     }
 }
 
-/// Replaces an index that must be rebuilt (roadmap section 0, rebuild mechanism). The new
+/// Replaces an index that must be rebuilt (REQ-STO-07). The new
 /// database is created beside the old one under a temporary name and closed cleanly, then
 /// the old file's `-wal` and `-shm` sidecars are removed and the new file is renamed over
 /// it in one step. The index is never absent from its path for longer than that rename, and

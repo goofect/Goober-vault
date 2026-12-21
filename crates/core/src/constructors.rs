@@ -1,4 +1,4 @@
-//! Declared constructor templates and deterministic schema selection (5.9, D79).
+//! Declared constructor templates and deterministic schema selection (REQ-WRK-12).
 
 use std::collections::{BTreeMap, HashSet};
 

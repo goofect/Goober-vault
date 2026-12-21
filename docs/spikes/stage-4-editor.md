@@ -1,6 +1,6 @@
 # Stage 4 editor spike (7.1)
 
-The gate for Stage 4 (`docs/implementation-roadmap.md` §7.1). Each cell is `not run`,
+The gate for Stage 4 (`REQ-EDT-18`). Each cell is `not run`,
 `pass`, `partial`, or `fail`, with the number measured. Nothing in Stage 4 beyond the
 spike is built until the gate review is done. Fixtures use neutral names (`Alpha`,
 `entry`, `item`).
@@ -99,7 +99,7 @@ spike is built until the gate review is done. Fixtures use neutral names (`Alpha
 Mirrors inside a document keep viewport-bounded mounting, which is what the app
 already does (`EmbedWidget` in `app/src/features/editor/livePreview.ts` mounts a
 live editor within 300 px of the viewport and shows static output otherwise).
-Static-until-focus, the proposed alternative in roadmap 7.3, is not built:
+Static-until-focus, the proposed alternative to REQ-EDT-13, is not built:
 
 - The measured cost it would save is small. At 50 mirrors, live editors held p95
   scroll work at 4 ms against 3 ms static, far inside the 16.7 ms frame.

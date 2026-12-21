@@ -1,4 +1,4 @@
-(* The bounded expression language (roadmap revision 3, sections 3 and 6).
+(* The bounded expression language (REQ-VUE-01 to REQ-VUE-04).
    Derived from the parser in crates/core/src/formula.rs; crates/core/src/defaults_contract.rs
    keeps the limits below in step with docs/contracts/defaults.toml.
    Formulas are never SQL. A name or function that is not listed here is a compile-time error.

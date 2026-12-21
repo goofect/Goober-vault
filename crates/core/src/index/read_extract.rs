@@ -36,7 +36,7 @@ impl<C> IndexReader<C>
 where
     C: Deref<Target = Connection>,
 {
-    /// Lists what the extracted block loses by leaving its ancestor scopes (5.1, D39):
+    /// Lists what the extracted block loses by leaving its ancestor scopes (REQ-PAT-09):
     /// authored values it inherits, and promoted edges inside its subtree whose selector
     /// no longer matches once the new note holds only the subtree, its own values, the
     /// values in `carry_over`, and `title` as its top heading. Nothing is written.
