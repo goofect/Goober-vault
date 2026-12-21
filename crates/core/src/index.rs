@@ -55,6 +55,7 @@ use crate::{Error, Result};
 
 mod effective_cache;
 mod identity_evidence;
+mod inferred;
 mod note_write;
 mod open_db;
 mod overlay;

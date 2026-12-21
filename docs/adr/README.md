@@ -58,5 +58,6 @@ Architecture decision records. Each file preserves one frozen legacy decision (`
 New decisions (not frozen legacy `D#`):
 
 - [A001](A001-ontology-sources.md): Scheme and concept declaration formats
-- [A002](A002-links-resolve-at-read-time.md): Link targets resolve at read time; the contract's stored `target_file_id` is not built
-- [A003](A003-in-degree-is-a-deprecated-alias.md): `in_degree` stays as a deprecated alias of the split metrics
+- [A002](A002-inference-and-qualifiers.md): Inferred edges and Markdown qualifiers in the live index
+- [A010](A010-links-resolve-at-read-time.md): Link targets resolve at read time; the contract's stored `target_file_id` is not built
+- [A011](A011-in-degree-is-a-deprecated-alias.md): `in_degree` stays as a deprecated alias of the split metrics
