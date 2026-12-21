@@ -1,5 +1,7 @@
 # Encyclopedia Library
 
+This is the topic spec for the `LIB` rules of [the rulebook](implementation-roadmap.md#lib-encyclopedia-library).
+
 Status: binding companion spec for workstream `W8`. The roadmap names it (D157). If it disagrees with the roadmap, the roadmap wins and this file is what gets reported as wrong.
 
 Feature spec, draft 2. Draft 1 was written by the project owner; draft 2 adds the answers recorded in section 15 and the build notes in section 16. Choices made while drafting are tagged **(E#)** and collected in section 13. E1 to E10 are accepted (D157).
