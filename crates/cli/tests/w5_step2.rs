@@ -448,7 +448,7 @@ fn doctor_fails_when_an_unreadable_folder_is_omitted_from_the_scan() {
     let index = temp.path().join("index.sqlite");
     fs::create_dir_all(&locked).unwrap();
     fs::write(locked.join("Alpha.md"), "A neutral entry.\n").unwrap();
-    fs::set_permissions(&locked, fs::Permissions::from_mode(0)).unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o0)).unwrap();
 
     if fs::read_dir(&locked).is_ok() {
         fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
