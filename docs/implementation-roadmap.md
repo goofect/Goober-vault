@@ -943,6 +943,14 @@ A rule that does not compile MUST be reported once on its file, rules in a depen
 
 ### ONT: Ontology and relations
 
+#### REQ-ONT-01: Typed links work without setup
+
+A property whose value is a `[[link]]` MUST be stored as a relation under its own name, declared or not.
+
+- **Done when:** `undeclared_typed_links_are_relations_in_a_plain_vault` passes.
+- **Approval:** approved
+- **Detail:** [Undeclared relations](spec/ontology-and-relations.md#undeclared-relations)
+
 #### REQ-ONT-04: Declared predicates add virtual edges
 
 A predicate's `inverse`, `symmetric`, and `transitive` options MUST add virtual edges, to at most `max_depth` (default 12), without changing Markdown.
