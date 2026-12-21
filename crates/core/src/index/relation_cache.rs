@@ -84,10 +84,10 @@ pub(super) fn relation_neighborhood(
     }
     let mut stmt = tx.prepare_cached(match edge_table {
         EdgeTable::Live => {
-            "SELECT target_path FROM relation_edges
+            "SELECT target_path FROM relation_edges_expanded
                WHERE predicate=?1 AND source_path=?2 AND target_path IS NOT NULL
              UNION
-             SELECT source_path FROM relation_edges
+             SELECT source_path FROM relation_edges_expanded
                WHERE predicate=?1 AND target_path=?2"
         }
         EdgeTable::Cached => {
@@ -157,7 +157,7 @@ pub(super) fn relation_closure_from_source(
     let mut queue = VecDeque::new();
     queue.push_back(source.to_string());
     let mut stmt = tx.prepare_cached(
-        "SELECT target_path FROM relation_edges
+        "SELECT target_path FROM relation_edges_expanded
            WHERE predicate=?1 AND source_path=?2 AND target_path IS NOT NULL",
     )?;
     while let Some(path) = queue.pop_front() {
@@ -206,7 +206,7 @@ pub(super) fn refresh_relation_caches(
                     "DELETE FROM cache_relation_edges;
                      DELETE FROM cache_relation_closure;
                      DELETE FROM cache_promoted_edges;
-                     DELETE FROM relation_edge_sources;
+                     DELETE FROM relation_edges;
                      DELETE FROM predicate_rules;",
                 )?;
             }
@@ -230,7 +230,7 @@ pub(super) fn refresh_relation_caches(
             "DELETE FROM cache_relation_edges;
              DELETE FROM cache_relation_closure;
              DELETE FROM cache_promoted_edges;
-             DELETE FROM relation_edge_sources;
+             DELETE FROM relation_edges;
              DELETE FROM predicate_rules;",
         )?;
     } else {
@@ -246,8 +246,9 @@ pub(super) fn refresh_relation_caches(
             insert.execute([path])?;
         }
         tx.execute(
-            "DELETE FROM relation_edge_sources
-              WHERE source_path IN (SELECT path FROM relation_dirty_paths)",
+            "DELETE FROM relation_edges
+              WHERE source_file_id IN (SELECT file_id FROM files
+                                        WHERE path IN (SELECT path FROM relation_dirty_paths))",
             [],
         )?;
     }
@@ -312,8 +313,7 @@ pub(super) fn refresh_relation_caches(
             .collect::<rusqlite::Result<Vec<_>>>()?;
         drop(stmt);
         let mut pending = Vec::new();
-        for (source, predicate, block_id, value_type, text, json, byte_start, byte_end, file_id) in
-            rows
+        for (_, predicate, block_id, value_type, text, json, byte_start, byte_end, file_id) in rows
         {
             let Some(value) = relation_property_value(&value_type, text, json) else {
                 continue;
@@ -325,7 +325,6 @@ pub(super) fn refresh_relation_caches(
                     .map(|entry| entry.path.clone());
                 pending.push(PendingEdge {
                     predicate: predicate.clone(),
-                    source_path: source.clone(),
                     source_file_id: file_id.clone(),
                     target_path,
                     target_text,
@@ -385,7 +384,7 @@ pub(super) fn refresh_relation_caches(
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?
         };
-        for (source_path, file_id, target_text, block_id, start, end, heading_path) in link_rows {
+        for (_, file_id, target_text, block_id, start, end, heading_path) in link_rows {
             let mut properties = effective_property_values_for_block(tx, &block_id)?;
             {
                 let mut stmt = tx.prepare_cached(
@@ -440,7 +439,6 @@ pub(super) fn refresh_relation_caches(
                     .map(|target| target.path.clone());
                 pending.push(PendingEdge {
                     predicate: (*predicate).clone(),
-                    source_path: source_path.clone(),
                     source_file_id: file_id.clone(),
                     target_path,
                     target_text: target_text.clone(),
@@ -461,7 +459,7 @@ pub(super) fn refresh_relation_caches(
         "INSERT INTO cache_relation_edges(
            predicate,origin_key,source_path,target_path,target_text,origin,block_id,byte_start,byte_end)
            SELECT predicate,origin_key,source_path,target_path,target_text,origin,block_id,byte_start,byte_end
-             FROM relation_edges;
+             FROM relation_edges_expanded;
          INSERT INTO cache_promoted_edges(
            predicate,origin_key,source_path,target_path,target_text,origin,block_id,byte_start,byte_end)
            SELECT predicate,origin_key,source_path,target_path,target_text,origin,block_id,byte_start,byte_end
@@ -495,7 +493,7 @@ pub(super) fn refresh_relation_caches(
             "INSERT INTO cache_relation_edges(
                predicate,origin_key,source_path,target_path,target_text,origin,block_id,byte_start,byte_end)
              SELECT predicate,origin_key,source_path,target_path,target_text,origin,block_id,byte_start,byte_end
-               FROM relation_edges
+               FROM relation_edges_expanded
               WHERE source_path IN (SELECT path FROM relation_affected_paths)",
             [],
         )?;
@@ -520,7 +518,7 @@ pub(super) fn refresh_relation_caches(
         let predicates = {
             let mut stmt = tx.prepare_cached(
                 "SELECT edges.predicate,COALESCE(r.max_depth,1)
-                   FROM (SELECT DISTINCT predicate FROM relation_edges) edges
+                   FROM (SELECT DISTINCT predicate FROM relation_edges_expanded) edges
                    LEFT JOIN predicate_rules r ON r.name=edges.predicate
                   ORDER BY edges.predicate",
             )?;
@@ -958,7 +956,6 @@ pub(super) fn refresh_shape_condition_diagnostics(
 /// One stored relation edge waiting for its assertion key.
 struct PendingEdge {
     predicate: String,
-    source_path: String,
     source_file_id: String,
     target_path: Option<String>,
     target_text: String,
@@ -1029,11 +1026,10 @@ fn merge_origins(authored: Vec<PendingEdge>, promoted: Vec<PendingEdge>) -> Vec<
 /// owns the key conventions so edges and qualifiers always agree.
 fn insert_edges(tx: &Transaction<'_>, pending: Vec<PendingEdge>) -> Result<()> {
     let mut insert = tx.prepare_cached(
-        "INSERT INTO relation_edge_sources(
-           predicate,origin_key,source_path,target_path,target_text,origin,block_id,
-           source_file_id,source_scope_id,target_file_id,assertion_key,byte_start,byte_end)
-         VALUES(?1,?1,?2,?3,?4,?5,?6,?7,?8,
-                (SELECT file_id FROM files WHERE path=?3),'',?9,?10)",
+        "INSERT INTO relation_edges(
+           predicate,target_raw,origin,source_file_id,source_scope_id,target_file_id,
+           assertion_key,byte_start,byte_end)
+         VALUES(?1,?2,?3,?4,?5,(SELECT file_id FROM files WHERE path=?6),'',?7,?8)",
     )?;
     let mut promotion = tx.prepare_cached(
         "INSERT INTO relation_edge_promotions(edge_id,byte_start,byte_end) VALUES(?1,?2,?3)",
@@ -1041,13 +1037,11 @@ fn insert_edges(tx: &Transaction<'_>, pending: Vec<PendingEdge>) -> Result<()> {
     for edge in pending {
         insert.execute(params![
             edge.predicate,
-            edge.source_path,
-            edge.target_path,
             edge.target_text,
             edge.origin,
-            edge.block_id,
             edge.source_file_id,
             edge.block_id.as_deref().unwrap_or(&edge.source_file_id),
+            edge.target_path,
             edge.byte_start,
             edge.byte_end,
         ])?;

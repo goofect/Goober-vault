@@ -557,56 +557,38 @@ where
                 })
             })
             .collect();
-        // Origins may have separate source rows, but each predicate/source/target is one edge.
-        let mut counted_edges = HashSet::new();
-        for edge in &source_edges {
-            let Some(target) = edge.target.as_deref() else {
-                continue;
-            };
-            if counted_edges.insert((edge.predicate.clone(), edge.source.clone(), target)) {
-                *result.in_degree.entry(target.to_string()).or_default() += 1;
-                if edge.source != target {
-                    *result
+        // The roadmap's link metrics read the stored `relation_edges` rows: one row per edge,
+        // whatever its origin, and no virtual inverse, symmetric or inferred rows.
+        {
+            let mut stmt = self.conn.prepare_cached(
+                "SELECT t.path,
+                        COUNT(DISTINCT e.predicate || char(0) || e.source_file_id),
+                        COUNT(DISTINCT CASE WHEN e.source_file_id <> t.file_id
+                                            THEN e.predicate || char(0) || e.source_file_id END),
+                        COUNT(CASE WHEN e.source_file_id <> t.file_id THEN 1 END)
+                   FROM relation_edges e JOIN files t ON t.file_id = e.target_file_id
+                  GROUP BY t.file_id",
+            )?;
+            let rows = stmt.query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, i64>(3)?,
+                ))
+            })?;
+            for row in rows {
+                let (path, degree, distinct, edge_count) = row?;
+                result.in_degree.insert(path.clone(), degree as usize);
+                if distinct > 0 {
+                    result
                         .in_degree_distinct
-                        .entry(target.to_string())
-                        .or_default() += 1;
+                        .insert(path.clone(), distinct as usize);
+                }
+                if edge_count > 0 {
+                    result.in_edge_count.insert(path, edge_count as usize);
                 }
             }
-        }
-        // One stored row per occurrence: every authored row, plus promoted rows no authored row
-        // already covers.
-        let authored_edges = source_edges
-            .iter()
-            .filter(|edge| {
-                edge.origins
-                    .iter()
-                    .any(|origin| origin.kind == RelationOriginKind::Authored)
-            })
-            .filter_map(|edge| {
-                Some((
-                    edge.predicate.as_str(),
-                    edge.source.as_str(),
-                    edge.target.as_deref()?,
-                ))
-            })
-            .collect::<HashSet<_>>();
-        for edge in &source_edges {
-            let Some(target) = edge.target.as_deref() else {
-                continue;
-            };
-            if edge.source == target {
-                continue;
-            }
-            let promoted_only = edge
-                .origins
-                .iter()
-                .all(|origin| origin.kind == RelationOriginKind::Promoted);
-            if promoted_only
-                && authored_edges.contains(&(edge.predicate.as_str(), edge.source.as_str(), target))
-            {
-                continue;
-            }
-            *result.in_edge_count.entry(target.to_string()).or_default() += 1;
         }
         for edge in unique_edges {
             by_predicate
