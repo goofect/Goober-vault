@@ -1,4 +1,4 @@
-# A001: Link targets resolve at read time
+# A002: Link targets resolve at read time
 
 Status: accepted (2026-12-21, the owner). Deliberate difference from `docs/implementation-roadmap.md` section 9 and `docs/contracts/schema.sql`.
 

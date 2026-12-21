@@ -230,6 +230,14 @@ impl Index {
                 diagnostic.message.clone(),
             );
         }
+        let concepts = crate::concepts::ConceptRegistry::load(vault.root());
+        for diagnostic in &concepts.diagnostics {
+            vault.record_diagnostic(
+                &diagnostic.path,
+                DiagnosticKind::InvalidConceptDeclaration,
+                diagnostic.message.clone(),
+            );
+        }
         let task_statuses = crate::metadata::TaskStatusMap::load(vault.root());
         for message in task_statuses.diagnostics() {
             vault.record_diagnostic(
@@ -837,6 +845,7 @@ impl Index {
                 Some(&relation_dirty_paths)
             },
         )?;
+        super::overlay::refresh_concepts(&tx, &concepts)?;
         refresh_link_diagnostics(&tx, vault)?;
         refresh_shape_condition_diagnostics(&tx, vault, &schemas)?;
         tx.execute("INSERT INTO metadata_state(key,value) VALUES('schema_hash',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[schemas.content_hash])?;
