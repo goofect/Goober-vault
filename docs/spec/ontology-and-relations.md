@@ -12,6 +12,24 @@ How the `ONT` rules of [the rulebook](../implementation-roadmap.md#ont-ontology-
 
 A note never has to become a database record. The `entities` table is a lookup index that lets notes, blocks, concepts, and library references be linked alike.
 
+## Undeclared relations
+
+A typed link needs no declaration (`REQ-ONT-01`). Both of these state a `linked` relation from the note to `B`:
+
+```markdown
+- linked:: [[B]]
+```
+
+```markdown
+---
+linked: ["[[B]]"]
+---
+```
+
+- An undeclared relation is plain. It has no inverse, chain or checks until a predicate of that name is declared.
+- In a list, only the `[[...]]` items are links, so `words: [one, two]` states nothing. A list under a declared predicate, or under a schema field of kind `link`, may also name its targets without brackets.
+- A target that is no note is kept as an unresolved relation.
+
 ## Predicates
 
 `.notes-app/predicates.json` (and schema mirrors) declare predicates. Names come only from files.

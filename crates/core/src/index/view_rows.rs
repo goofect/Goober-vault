@@ -48,6 +48,27 @@ pub(super) fn relation_link_targets(value: &Value) -> Vec<String> {
     }
 }
 
+/// Targets of the values written as `[[...]]`, and nothing else. An undeclared list is often
+/// plain words (`tags: [one, two]`), which are not links.
+pub(super) fn bracketed_link_targets(value: &Value) -> Vec<String> {
+    match value {
+        Value::String(raw) => {
+            let is_link = raw
+                .trim()
+                .strip_prefix("[[")
+                .and_then(|target| target.strip_suffix("]]"))
+                .is_some_and(|inner| !inner.contains("[[") && !inner.contains("]]"));
+            if is_link {
+                relation_link_targets(value)
+            } else {
+                Vec::new()
+            }
+        }
+        Value::Array(values) => values.iter().flat_map(bracketed_link_targets).collect(),
+        _ => Vec::new(),
+    }
+}
+
 pub(super) fn push_relation_diagnostic(
     relations: &mut RelationMetrics,
     edge: &RelationEdge,
