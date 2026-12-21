@@ -62,11 +62,11 @@ use notes_core::{
     BlockMoveFinish, BlockMovePlanSummary, BlockMovePosition, BlockMoveReferrer, BlockMoveReport,
     BlockMoveState, BlockRef, Diagnostic, DiagnosticKind, EntryKind, ExtractInheritedValue,
     ExtractLostPromotedEdge, HeadingAnchor, Hit, HitKind, IncompleteBlockMove, IndexedBlock,
-    InferredEdges, LinkSuggestion, LinkTarget, NoteAnchors, NoteBlocks, NoteIdentityReview,
-    NoteOverlay, NoteSource, NoteState, OverlayConcept, PortableEdit, PropertyKey, RenameReport,
-    RenderedNote, Revision, SaveOutcome, SchemaOutcome, SchemaResolution, SchemaSeverity,
-    SchemaState, SchemaStatus, SchemaStatusDiagnostic, SkippedBlockReferrer, TagCount, TreeEntry,
-    VaultEvent, VaultInfo,
+    InferredEdges, LinkSuggestion, LinkTarget, NoteAnchors, NoteBadge, NoteBlocks,
+    NoteIdentityReview, NoteOverlay, NoteSource, NoteState, OverlayConcept, PortableEdit,
+    PropertyKey, RenameReport, RenderedNote, Revision, SaveOutcome, SchemaOutcome,
+    SchemaResolution, SchemaSeverity, SchemaState, SchemaStatus, SchemaStatusDiagnostic,
+    SkippedBlockReferrer, TagCount, TreeEntry, VaultEvent, VaultInfo,
 };
 use notes_library::citation::RefTarget;
 use notes_library::context::{ContextMode, SuggestContext};
@@ -125,6 +125,7 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         BlockMoveState,
         BlockRef,
         InferredEdges,
+        NoteBadge,
         NoteOverlay,
         OverlayConcept,
         CanvasEdge,
