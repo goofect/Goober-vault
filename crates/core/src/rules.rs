@@ -3,7 +3,8 @@
 //! A `[[style]]` entry names a condition in the Stage 3 expression grammar and typed visual
 //! tokens to set on notes, blocks, rows, cards, or nodes. Files load in filename order and
 //! later matching entries override individual tokens (W3). The same files may also hold
-//! `[[derive]]` entries (6.2, `derivations.rs`) and `[[morph]]` entries (D114); this loader
+//! `[[derive]]` entries (6.2, `derivations.rs`), `[[derive_edge]]` entries (`inference_rules.rs`) and
+//! `[[morph]]` entries (D114); this loader
 //! reads neither, and [`read_rule_files`] is the shared way to walk the files in order.
 //!
 //! The app names no rule or property. Style token names are a closed set, and values are
@@ -544,7 +545,7 @@ impl RuleRegistry {
         if let Some(table) = file.document.as_table() {
             let unknown = table
                 .keys()
-                .filter(|key| !["style", "derive", "morph"].contains(&key.as_str()))
+                .filter(|key| !["style", "derive", "morph", "derive_edge"].contains(&key.as_str()))
                 .cloned()
                 .collect::<Vec<_>>();
             if !unknown.is_empty() {
@@ -553,7 +554,7 @@ impl RuleRegistry {
                     None,
                     "rules_unknown_section",
                     format!(
-                        "Unknown section(s) in {path}: {}. Allowed sections are style, derive, and morph.",
+                        "Unknown section(s) in {path}: {}. Allowed sections are style, derive, derive_edge, and morph.",
                         unknown.join(", ")
                     ),
                     None,

@@ -19,7 +19,7 @@ Section 9 defines `cache_inferred_edges` and `assertion_qualifiers` but not the 
 ## Decision: Markdown qualifiers
 
 - A property on an **indented child bullet** under the relation's block is a `child_block` qualifier. An inline `[key:: value]` span in the **same block** is a `span` qualifier, except a key that is itself a relation predicate of that block. Each relation in the block gets the block's span qualifiers.
-- `target_entity_id` stays NULL for now (link-valued qualifiers are stored as text).
+- `target_entity_id` is filled for link-valued qualifiers; see A004.
 - **Key scope.** `assertion_key` is computed per note with the note as scope (not the block), so the same relation written in two blocks gets two keys by content and rank, and a key never depends on a block id that has no durable meaning without a catalog. Only an authored `^anchor` counts as the anchor.
 - `catalog` and `pack` qualifiers are neither written nor deleted by the indexer (Dual-Authority Gate).
 - The `edge_id` foreign key points at `relation_edge_sources`, because the live `relation_edges` is a view over it.
