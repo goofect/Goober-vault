@@ -849,7 +849,7 @@ pub struct VaultSession {
     pub recovered: Option<RenameReport>,
     /// Block moves replayed during open, including moves that still need a retry.
     pub recovered_block_moves: Vec<BlockMoveReport>,
-    /// One live parse per open editor session, by the session's key (7.2). Memory only.
+    /// One live parse per open editor session, by the session's key (REQ-EDT-10). Memory only.
     live: Mutex<HashMap<String, LiveSession>>,
 }
 

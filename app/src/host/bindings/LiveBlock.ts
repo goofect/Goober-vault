@@ -20,7 +20,7 @@ anchor: string | null,
 heading_path: string | null,
 /**
  * For headings: the level (1–6) and where its section ends (the next heading of the
- * same or a higher level, or the end of the note). Headings embed as sections (7.3).
+ * same or a higher level, or the end of the note). Headings embed as sections (REQ-EDT-12).
  */
 heading_level: number | null, section_to: number | null,
 /**

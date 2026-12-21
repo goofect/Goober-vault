@@ -1,4 +1,4 @@
-// Obsidian `.canvas` import (W6, 4.6). The picked file is only read; the core parses it and
+// Obsidian `.canvas` import (REQ-COL-04). The picked file is only read; the core parses it and
 // saves a new canvas view, never replacing one.
 
 import { errorText, host } from "../../host";

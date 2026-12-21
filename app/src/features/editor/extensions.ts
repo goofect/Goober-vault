@@ -75,7 +75,7 @@ export interface EditorHooks {
   /** The Rust HTML sanitiser; without it, note HTML shows as text. */
   sanitize?: Sanitize;
   taskStatuses?: PreviewHooks["taskStatuses"];
-  /** Draws a fenced `view` block (6.3); see `PreviewHooks.viewBlock`. */
+  /** Draws a fenced `view` block (REQ-VUE-11); see `PreviewHooks.viewBlock`. */
   viewBlock?(from: () => number, body: string, container: HTMLElement, changed: () => void): () => void;
   /** Draws a fenced `view` block read-only from a saved file; see `PreviewHooks`. */
   staticViewBlock?(path: string, line: number, body: string, container: HTMLElement, rowLimit: number): () => void;
