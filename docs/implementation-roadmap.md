@@ -1044,7 +1044,7 @@ A bare `[[Alias]]` MUST NOT resolve through a frontmatter alias. Completion MUST
 
 `backlink_count`, `in_degree_distinct`, and `in_edge_count` MUST exclude self-edges, and the last two MUST count only stored edges, never virtual or inferred ones.
 
-- **Done when:** `link_metrics_exclude_self_edges_and_inferred_rows`, `in_degree_distinct_and_in_edge_count_exclude_self_edges_and_count_occurrences`, `inferred_edges_never_count_in_link_metrics` pass.
+- **Done when:** `link_metrics_exclude_self_edges_and_inferred_rows`, `in_degree_distinct_and_in_edge_count_exclude_self_edges_and_count_occurrences`, `inferred_edges_never_count_in_link_metrics`, `in_degree_is_not_a_formula_name` pass.
 - **Approval:** approved
 - **Detail:** [Ontology and relations](spec/ontology-and-relations.md#link-metrics)
 

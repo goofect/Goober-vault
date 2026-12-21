@@ -354,8 +354,6 @@ struct RelationDiagnostic {
 
 #[derive(Default)]
 struct RelationMetrics {
-    /// Legacy `in_degree`: distinct (predicate, source) pairs, self-edges included.
-    in_degree: HashMap<String, usize>,
     /// REQ-ONT-11 `in_degree_distinct`: distinct (predicate, source) pairs from other
     /// notes on stored edges.
     in_degree_distinct: HashMap<String, usize>,
