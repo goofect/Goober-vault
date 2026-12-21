@@ -62,6 +62,10 @@ struct ContextSpec {
     include: ContextInclude,
     max_chars: usize,
     format: ContextFormat,
+    /// The same lens a saved view takes. A context keeps stored edges only unless
+    /// `include_inferred` is `true`.
+    #[serde(default)]
+    lens: Option<crate::views::ViewLens>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -160,6 +164,7 @@ pub fn compile(
             &frontier,
             hop.dir.as_str(),
             hop.depth,
+            spec.lens.as_ref(),
         )?;
         frontier = reached.iter().map(|(_, path)| path.clone()).collect();
         for (_, path) in reached {
@@ -295,6 +300,9 @@ impl ContextSpec {
     ) -> Result<()> {
         if self.id != requested_id || !safe_view_id(&self.id) {
             return Err(invalid("context ID must match its file name"));
+        }
+        if let Some(lens) = &self.lens {
+            lens.validate().map_err(invalid)?;
         }
         if self.name.trim().is_empty() {
             return Err(invalid("context name must not be empty"));

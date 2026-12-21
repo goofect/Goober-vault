@@ -155,3 +155,45 @@ fn an_unknown_format_is_a_usage_error() {
     let out = export(&f, &["--format", "rdf-1.2"]);
     assert!(!out.status.success());
 }
+
+#[test]
+fn a_scheme_rdf_map_sets_predicate_iris_and_drives_the_skos_graph_lint() {
+    let f = fixture();
+    fs::write(
+        f.vault.join(".notes-app/predicates.json"),
+        r#"{"part":{"transitive":true,"max_depth":3},"peer":{}}"#,
+    )
+    .unwrap();
+    fs::write(
+        f.vault.join(".notes-app/schemes/alpha.json"),
+        r#"{"title":"Alpha","rdf_map":{"part":"skos:broader","peer":"skos:related"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        f.vault.join("A.md"),
+        "---\npart: \"[[B]]\"\npeer: \"[[C]]\"\n---\n",
+    )
+    .unwrap();
+    let rebuild = Command::new(env!("CARGO_BIN_EXE_notes"))
+        .args(["index", "rebuild"])
+        .arg(&f.vault)
+        .arg("--index")
+        .arg(&f.index)
+        .arg("--settings-dir")
+        .arg(&f.data)
+        .output()
+        .unwrap();
+    assert!(rebuild.status.success());
+
+    let out = export(&f, &["--format", "turtle-1.1", "--lint", "skos"]);
+    assert!(out.status.success());
+    let turtle = String::from_utf8(out.stdout).unwrap();
+    assert!(turtle.contains("<http://www.w3.org/2004/02/skos/core#broader>"));
+    assert!(turtle.contains("<http://www.w3.org/2004/02/skos/core#related>"));
+    let lint = String::from_utf8_lossy(&out.stderr);
+    assert!(lint.contains("lint\tS27\twarning"), "{lint}");
+    assert!(
+        lint.contains("lint\tskos_broader_transitive\tinfo"),
+        "{lint}"
+    );
+}

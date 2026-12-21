@@ -1608,6 +1608,8 @@ fn run(cli: Cli) -> Result<(), CliError> {
                 );
             }
             let vault = open(&vault)?;
+            options.predicate_iris = notes_core::semantic_export::load_rdf_maps(vault.root())
+                .map_err(|error| error.to_string())?;
             let index = open_index(&vault, &index)?;
             let edges = index
                 .export_edges(include_inferred)
@@ -1616,10 +1618,17 @@ fn run(cli: Cli) -> Result<(), CliError> {
                 .map_err(|error| error.to_string())?;
             print!("{text}");
             if lint.is_some() {
-                for finding in index
+                let predicates = notes_core::predicates::PredicateRegistry::load(vault.root())
+                    .map_err(|error| error.to_string())?;
+                let mut findings = index
                     .skos_label_findings()
-                    .map_err(|error| error.to_string())?
-                {
+                    .map_err(|error| error.to_string())?;
+                findings.extend(notes_core::semantic_export::skos_graph_findings(
+                    &edges,
+                    &options.predicate_iris,
+                    &predicates,
+                ));
+                for finding in findings {
                     eprintln!(
                         "lint\t{}\t{}\t{}",
                         finding.code, finding.severity, finding.message

@@ -3,10 +3,15 @@
 //! anything: a JSON-LD `@context` is embedded from a file the caller read locally, never from
 //! a URL. See docs/adr/A013.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
-use crate::index::ExportEdge;
+use crate::index::{ExportEdge, SkosFinding};
+use crate::predicates::PredicateRegistry;
 use crate::{Error, Result};
+
+/// The SKOS namespace, for the `skos:` prefix in a scheme's `rdf_map`.
+pub const SKOS: &str = "http://www.w3.org/2004/02/skos/core#";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GraphFormat {
@@ -36,6 +41,9 @@ pub struct GraphExportOptions {
     pub base: String,
     /// The `@context` object of a locally cached JSON-LD context, embedded by value.
     pub context: Option<serde_json::Value>,
+    /// Predicate name to absolute IRI, from the `rdf_map` of `.notes-app/schemes/*.json`.
+    /// A predicate with no entry gets `<base>predicate/<name>`.
+    pub predicate_iris: BTreeMap<String, String>,
 }
 
 impl Default for GraphExportOptions {
@@ -43,6 +51,7 @@ impl Default for GraphExportOptions {
         Self {
             base: DEFAULT_BASE.to_string(),
             context: None,
+            predicate_iris: BTreeMap::new(),
         }
     }
 }
@@ -71,6 +80,14 @@ pub fn note_iri(base: &str, path: &str) -> String {
 
 pub fn predicate_iri(base: &str, name: &str) -> String {
     format!("{base}predicate/{}", percent_encode(name))
+}
+
+fn predicate_iri_for(options: &GraphExportOptions, name: &str) -> String {
+    options
+        .predicate_iris
+        .get(name)
+        .cloned()
+        .unwrap_or_else(|| predicate_iri(&options.base, name))
 }
 
 fn percent_encode(text: &str) -> String {
@@ -114,7 +131,7 @@ fn turtle(edges: &[ExportEdge], options: &GraphExportOptions) -> String {
         triples.insert(format!(
             "<{}> <{}> <{}> .\n",
             note_iri(&options.base, &edge.source),
-            predicate_iri(&options.base, &edge.predicate),
+            predicate_iri_for(options, &edge.predicate),
             note_iri(&options.base, &edge.target),
         ));
     }
@@ -131,7 +148,7 @@ fn json_ld(edges: &[ExportEdge], options: &GraphExportOptions) -> Result<String>
                 map.insert(
                     name.to_string(),
                     serde_json::json!({
-                        "@id": predicate_iri(&options.base, name),
+                        "@id": predicate_iri_for(options, name),
                         "@type": "@id",
                     }),
                 );
@@ -162,6 +179,189 @@ fn json_ld(edges: &[ExportEdge], options: &GraphExportOptions) -> Result<String>
     serde_json::to_string_pretty(&serde_json::json!({"@context": context, "@graph": graph}))
         .map(|text| text + "\n")
         .map_err(|error| Error::Catalog(error.to_string()))
+}
+
+/// Reads the optional `rdf_map` of every `.notes-app/schemes/*.json`: an object from predicate
+/// name to an absolute IRI, where a `skos:` prefix stands for the SKOS namespace. Files are
+/// read in name order. A predicate mapped to two different IRIs is refused rather than
+/// guessed, and so is an IRI that is not absolute or holds markup characters.
+pub fn load_rdf_maps(root: &Path) -> Result<BTreeMap<String, String>> {
+    let dir = root.join(".notes-app/schemes");
+    let mut names = Vec::new();
+    match std::fs::read_dir(&dir) {
+        Ok(entries) => {
+            for entry in entries {
+                let entry = entry.map_err(|source| Error::Io {
+                    path: dir.clone(),
+                    source,
+                })?;
+                let path = entry.path();
+                if path.extension().is_some_and(|ext| ext == "json") && path.is_file() {
+                    names.push(path);
+                }
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+        Err(source) => return Err(Error::Io { path: dir, source }),
+    }
+    names.sort();
+    let mut map = BTreeMap::<String, String>::new();
+    for path in names {
+        let bytes = std::fs::read(&path).map_err(|source| Error::Io {
+            path: path.clone(),
+            source,
+        })?;
+        let Ok(serde_json::Value::Object(file)) =
+            serde_json::from_slice::<serde_json::Value>(&bytes)
+        else {
+            continue;
+        };
+        let Some(entries) = file.get("rdf_map") else {
+            continue;
+        };
+        let Some(entries) = entries.as_object() else {
+            return Err(Error::Catalog(format!(
+                "{}: rdf_map must be an object from predicate name to IRI",
+                path.display()
+            )));
+        };
+        for (predicate, iri) in entries {
+            let iri = iri.as_str().ok_or_else(|| {
+                Error::Catalog(format!(
+                    "{}: rdf_map.{predicate} must be a string",
+                    path.display()
+                ))
+            })?;
+            let iri = match iri.strip_prefix("skos:") {
+                Some(rest) => format!("{SKOS}{rest}"),
+                None => iri.to_string(),
+            };
+            if !is_absolute_iri(&iri) {
+                return Err(Error::Catalog(format!(
+                    "{}: rdf_map.{predicate} is not an absolute IRI",
+                    path.display()
+                )));
+            }
+            if let Some(previous) = map.insert(predicate.clone(), iri.clone())
+                && previous != iri
+            {
+                return Err(Error::Catalog(format!(
+                    "predicate '{predicate}' is mapped to two different IRIs by the schemes"
+                )));
+            }
+        }
+    }
+    Ok(map)
+}
+
+fn is_absolute_iri(iri: &str) -> bool {
+    let Some((scheme, rest)) = iri.split_once(':') else {
+        return false;
+    };
+    scheme
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic())
+        && scheme
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+        && !rest.is_empty()
+        && !iri.contains(char::is_whitespace)
+        && !iri.contains(['<', '>', '"'])
+}
+
+/// SKOS graph checks (roadmap section 6, interop boundary), over the edges about to be
+/// exported and the predicates mapped to SKOS terms. Optional export diagnostics only:
+///
+/// - `S27`: `skos:related` is disjoint with `skos:broaderTransitive`. A pair that is related
+///   in either direction and also lies on a broader chain is reported once.
+/// - `skos_broader_transitive`: a predicate mapped to `skos:broader` or `skos:narrower` is
+///   declared transitive. SKOS keeps those two non-transitive; the transitive terms exist
+///   for that.
+pub fn skos_graph_findings(
+    edges: &[ExportEdge],
+    predicate_iris: &BTreeMap<String, String>,
+    predicates: &PredicateRegistry,
+) -> Vec<SkosFinding> {
+    let term = |iri: &str| iri.strip_prefix(SKOS).map(str::to_string);
+    let mut findings = Vec::new();
+    for (name, iri) in predicate_iris {
+        if matches!(term(iri).as_deref(), Some("broader" | "narrower"))
+            && predicates
+                .definitions
+                .get(name)
+                .is_some_and(|d| d.transitive)
+        {
+            findings.push(SkosFinding {
+                code: "skos_broader_transitive",
+                severity: "info",
+                entity_id: name.clone(),
+                message: format!(
+                    "'{name}' is mapped to {iri} but declared transitive; SKOS broader and narrower are not transitive, use the Transitive terms."
+                ),
+            });
+        }
+    }
+    // `(child, parent)` pairs: the parent is broader than the child.
+    let mut up = BTreeSet::<(String, String)>::new();
+    let mut related = BTreeSet::<(String, String)>::new();
+    for edge in edges {
+        let Some(kind) = predicate_iris
+            .get(&edge.predicate)
+            .and_then(|iri| term(iri))
+        else {
+            continue;
+        };
+        match kind.as_str() {
+            "broader" | "broaderTransitive" => {
+                up.insert((edge.source.clone(), edge.target.clone()));
+            }
+            "narrower" | "narrowerTransitive" => {
+                up.insert((edge.target.clone(), edge.source.clone()));
+            }
+            "related" => {
+                related.insert((edge.source.clone(), edge.target.clone()));
+            }
+            _ => {}
+        }
+    }
+    let mut closure = up.clone();
+    loop {
+        let mut grown = Vec::new();
+        for (a, b) in &closure {
+            for (c, d) in &closure {
+                if b == c && a != d && !closure.contains(&(a.clone(), d.clone())) {
+                    grown.push((a.clone(), d.clone()));
+                }
+            }
+        }
+        if grown.is_empty() {
+            break;
+        }
+        closure.extend(grown);
+    }
+    let mut reported = BTreeSet::new();
+    for (a, b) in &related {
+        if closure.contains(&(a.clone(), b.clone())) || closure.contains(&(b.clone(), a.clone())) {
+            let pair = if a <= b {
+                (a.clone(), b.clone())
+            } else {
+                (b.clone(), a.clone())
+            };
+            if reported.insert(pair.clone()) {
+                findings.push(SkosFinding {
+                    code: "S27",
+                    severity: "warning",
+                    entity_id: pair.0.clone(),
+                    message: format!(
+                        "{} and {} are related and also on one broader chain; skos:related is disjoint with skos:broaderTransitive.",
+                        pair.0, pair.1
+                    ),
+                });
+            }
+        }
+    }
+    findings
 }
 
 /// Reads one cached JSON-LD context file's `@context`. A URL is refused: contexts are never
@@ -301,8 +501,101 @@ mod tests {
     fn a_base_with_markup_characters_is_refused() {
         let options = GraphExportOptions {
             base: "urn:a> <b:".into(),
-            context: None,
+            ..GraphExportOptions::default()
         };
         assert!(render(&[], GraphFormat::Turtle, &options).is_err());
+    }
+
+    fn maps(entries: &[(&str, &str)]) -> BTreeMap<String, String> {
+        entries
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn a_mapped_predicate_uses_its_iri_in_turtle_and_json_ld() {
+        let options = GraphExportOptions {
+            predicate_iris: maps(&[("part", "http://example.invalid/vocab#part")]),
+            ..GraphExportOptions::default()
+        };
+        let edges = [edge("part", "A.md", "B.md"), edge("peer", "A.md", "C.md")];
+        let turtle = render(&edges, GraphFormat::Turtle, &options).unwrap();
+        assert!(turtle.contains("<http://example.invalid/vocab#part>"));
+        assert!(turtle.contains("<urn:notes:predicate/peer>"));
+        let ld: serde_json::Value =
+            serde_json::from_str(&render(&edges, GraphFormat::JsonLd, &options).unwrap()).unwrap();
+        assert_eq!(
+            ld["@context"]["part"]["@id"],
+            "http://example.invalid/vocab#part"
+        );
+    }
+
+    #[test]
+    fn rdf_maps_expand_the_skos_prefix_and_refuse_conflicts_and_relative_iris() {
+        let dir = tempfile::tempdir().unwrap();
+        let schemes = dir.path().join(".notes-app/schemes");
+        std::fs::create_dir_all(&schemes).unwrap();
+        std::fs::write(
+            schemes.join("a.json"),
+            r#"{"title":"A","rdf_map":{"part":"skos:broader","peer":"skos:related"}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            schemes.join("b.json"),
+            r#"{"title":"B","rdf_map":{"part":"skos:broader"}}"#,
+        )
+        .unwrap();
+        let map = load_rdf_maps(dir.path()).unwrap();
+        assert_eq!(map["part"], format!("{SKOS}broader"));
+        std::fs::write(
+            schemes.join("b.json"),
+            r#"{"title":"B","rdf_map":{"part":"urn:x:other"}}"#,
+        )
+        .unwrap();
+        assert!(load_rdf_maps(dir.path()).is_err());
+        std::fs::write(
+            schemes.join("b.json"),
+            r#"{"title":"B","rdf_map":{"other":"relative"}}"#,
+        )
+        .unwrap();
+        assert!(load_rdf_maps(dir.path()).is_err());
+        assert!(load_rdf_maps(&dir.path().join("none")).unwrap().is_empty());
+    }
+
+    #[test]
+    fn s27_reports_a_related_pair_that_is_also_on_a_broader_chain() {
+        let iris = maps(&[
+            ("part", &format!("{SKOS}broader")),
+            ("peer", &format!("{SKOS}related")),
+        ]);
+        let edges = [
+            edge("part", "A.md", "B.md"),
+            edge("part", "B.md", "C.md"),
+            edge("peer", "C.md", "A.md"),
+            edge("peer", "A.md", "D.md"),
+        ];
+        let found = skos_graph_findings(&edges, &iris, &PredicateRegistry::default());
+        let messages: Vec<_> = found
+            .iter()
+            .map(|f| (f.code, f.entity_id.as_str()))
+            .collect();
+        assert_eq!(messages, [("S27", "A.md")]);
+        assert!(found[0].message.contains("A.md and C.md"));
+    }
+
+    #[test]
+    fn a_transitive_predicate_mapped_to_skos_broader_is_reported() {
+        let iris = maps(&[
+            ("part", &format!("{SKOS}broader")),
+            ("below", &format!("{SKOS}broaderTransitive")),
+        ]);
+        let predicates = PredicateRegistry::from_bytes(
+            br#"{"part":{"transitive":true},"below":{"transitive":true}}"#,
+        );
+        let found = skos_graph_findings(&[], &iris, &predicates);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].code, "skos_broader_transitive");
+        assert_eq!(found[0].entity_id, "part");
     }
 }
