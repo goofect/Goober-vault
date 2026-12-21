@@ -1,43 +1,91 @@
 ---
-id: IMPLEMENTATION-ROADMAP
-title: Notes App — Complete Self-Contained Implementation Roadmap
+id: MASTER-PLAN
+title: Goober-vault — Master Architecture & Integrated Ontology Plan
 status: active
-date: 2026-12-19
-revision: 3-standalone
 supersedes: legacy-roadmap-D1-D157
+date: 2026-12-20
+revision: 3-hardened-rekey-status
 ---
 
-# Notes App — Complete Self-Contained Implementation Roadmap
+# Goober-vault — Master Plan & Integrated Ontology Architecture (Hardened Rev 3)
 
-This document is the **single, self-contained source of truth** for building a **local-first Markdown notes app whose flagship superpower is integrated ontological mapping**. It consolidates the product vision, code architecture, core invariants, filesystem layout, device retirement protocol, staged build plan (Stages 0–4), workstreams (`W1`–`W8`, `W1b`, `W2b`, `W2c`), hardened SQLite reference schema, CI gates, test matrix, shipped defaults, glossary, and legacy `D1–D157` archive map.
+This plan replaces the flat, chronological `D1–D157` decision log with an **artifact-typed documentation system** for a **single, cohesive Markdown notes app whose flagship superpower is integrated ontological mapping**.
 
-Nothing feels bolted on: there is no "Ontology Mode," no separate "Concept Manager," and no parallel set of panels. Users write plain Markdown notes, indent bullets, type `[[links]]`, and add `key:: value` lines—and the exact same editor, autocomplete, `record` inspector, and views smoothly gain deeper ontological power whenever declarations exist in `.notes-app/`.
+Nothing feels bolted on: there is no "Ontology Mode," no separate "Concept Manager," and no parallel set of panels. You write plain Markdown notes, indent bullets, type `[[links]]`, and add `key:: value` lines—and the exact same editor, autocomplete, inspector, and views smoothly gain deeper ontological power whenever declarations exist in `.notes-app/`.
+
+Revision 3 folds in:
+- Current Goober-vault PR state (**PR 203**, **PR 204**, **PR 205**), the version-bump live-index rekey strategy, and the multi-PR rollout plan.
+- Verified SQLite schema execution fixes, late-2026 dependency/CVE floors, cloud-sync/WebView/Wasmtime limits, and Semantic Web specification boundaries from `Notes App Roadmap Critique.docx`.
+- The explicit `assertion_qualifiers` `CHECK` constraints ensuring `catalog`/`pack` rows keep `edge_id = NULL` so they survive edge rebuilds, plus the ordinal-free `assertion_key` contract.
+
+Legacy `D#` IDs remain frozen at `D157` and mapped in Section 13.
 
 ---
 
-## 1. Product Vision & Precedent Guardrails
+## 0. Current Execution Status & Live-Index Rekey Plan (Dec 2026)
 
-### 1.1 Core Functions (One Unified Notes Experience)
+### Active PR Stack
+- **PR 203** *(unmerged)*: Adds the new roadmap file. Must merge first.
+- **PR 204** *(unmerged)*: Check overlap with index SQL, storage code, and Host bindings before branching the rekey; land or rebase first to avoid double conflict resolution.
+- **PR 205** *(unmerged, stacked on PR 203)*: Adds the reference schema as `docs/contracts/schema.sql` with **13 verification tests passing locally**. The live index still runs the old schema.
+
+### Rebuild Mechanism
+- No separate rebuild-on-version-mismatch migration step is needed: the index already rebuilds automatically when the schema version changes. The live-index rekey ships as a `user_version` bump.
+- Verify the existing rebuild path builds into a temp file and swaps atomically (clearing stale `-wal`/`-shm` sidecars) rather than dropping tables in-place, leaves `drafts.sqlite` untouched, runs `PRAGMA foreign_keys = ON` on **every** connection (reader and writer), and asserts runtime `SELECT sqlite_version()` in CI.
+
+### Open Contract Gaps (From PR 205 Checklist)
+1. **Ordinal-shift stability of `assertion_key`:** Requires the Rust key generator (rules below). Not covered by SQL-only tests.
+2. **Catalog qualifiers surviving edge rebuild:** `assertion_qualifiers.edge_id` cascades on delete, so `catalog`/`pack` rows must have `edge_id IS NULL`. Enforce this via explicit `CHECK` constraints in `docs/contracts/schema.sql` (Section 9) rather than convention alone, and add the delete/re-insert rebuild survival test.
+
+### Split PR Plan for the Live-Index Rekey
+1. **PR 1 — Contract tightening + standalone Rust primitives *(no live DB change)***
+   - Add the `assertion_qualifiers` `CHECK` constraints (Section 9) plus two tests: (a) insert an edge with one `child_block` qualifier (`edge_id` set) and one `catalog` qualifier (`edge_id = NULL`, same `assertion_key`), delete and re-insert the edge with a new `edge_id`, assert `child_block` cascaded away and `catalog` survived and re-joins on `assertion_key`; (b) assert a `catalog`/`pack` row with non-null `edge_id` is rejected.
+   - Implement and unit-test standalone Rust helpers:
+     - Ordinal-free `assertion_key` generator + bullet-insert/reorder test:
+       1. Explicit `^anchor` or minted durable `block_id` → hash `(source_entity_id, predicate, target_canonical_id, anchor_or_block_id)`.
+       2. Unique within scope → hash `(source_entity_id, predicate, target_canonical_id)`.
+       3. Duplicate identical relation in one scope with no `^anchor` → disambiguate with a normalized line/qualifier-content fingerprint and emit a diagnostic suggesting `Make portable` (`^id`) before attaching catalog-backed qualifiers.
+     - Canonical JSON object-key sorter (SQLite `json()` preserves insertion order).
+     - UTC epoch normalization for `date`/`datetime` before writing `value_int`/`value_num`.
+     - Strict `i64` → `value_int` vs. `f64` → `value_num` routing (never both).
+     - Guard guaranteeing `file_id` and `block_id` never contain `|` (delimiter in `scope_ancestry.visited`).
+2. **PR 2 — Live-index rekey + `user_version` bump**
+   - Bump schema version and switch live `index.sqlite` creation to `docs/contracts/schema.sql`.
+   - Update writer/indexer and core queries together in one pass: `files`/`blocks`/`scopes` (`path_fold` non-`UNIQUE` on POSIX with case-collision diagnostic; `UNIQUE` only in case-insensitive mode), `block_aliases` with 1-hop chain flattening on `alias.add`, `properties`, `relation_edges` (using PR 1's `assertion_key`), `effective_*` views, and `note_link_metrics`.
+   - Keep Host response shapes temporarily compatible via a thin adapter so UI diffs stay out of this PR.
+3. **PR 3 — Host bindings & UI contract switch**
+   - Expose explicit `status` (`storage_conflict`, `duplicate_conflict`, `malformed_value`, `type_conflict`, `invalid_type`), split `in_degree_distinct` / `in_edge_count`, and remove the PR 2 adapter.
+   - **JS IPC boundary for `value_int`:** `JSON.parse()` rounds integers above `9007199254740992` (`2^53`), silently breaking `value_int` precision on the frontend. Serialize out-of-safe-range `value_int` values as strings (or tagged `i64` strings) across IPC rather than bare JSON numbers.
+   - Update `record` inspector / diagnostics panels to surface explicit conflict statuses instead of rendering missing values as empty.
+4. **PR 4 — Ontology overlay tables & `cache_` differential tests**
+   - Wire live reads/writes for `entities`, `schemes`, `concept_labels`, `entity_redirects`, `scope_schema_matches`, `cache_inferred_edges`, and **Markdown-origin `assertion_qualifiers` (`span`/`child_block`) only**. Keep `catalog`-origin qualifiers behind the Dual-Authority Gate until PR 1's reorder tests and PR 2's live rebuilds are proven in real use.
+   - Add randomized differential tests asserting materialized `cache_` tables match the Section 9 oracle views across edits, deletes, and conflicts.
+
+---
+
+## 1. What This App Does (One Unified Notes Experience)
+
+This is a **local-first Markdown notes app** where rich, cross-disciplinary knowledge mapping grows naturally out of everyday note-taking:
 
 1. **Plain-Text Authoring & Live Preview:** Edit Markdown notes with inline syntax hiding, math/table rendering, block-level transclusions (`![[Note#^id]]`), and live mirrors where editing an embedded block updates the source note directly.
-2. **Properties, Qualifiers & Inheritance:** Attach metadata via YAML frontmatter, `key:: value` lines, inline `[key:: value]` spans, nested child bullets under a link, or app-only catalog events. Values inherit structurally (`file root -> heading -> block`), validate against user-declared JSON Schemas without blocking saves, and appear in the regular `record` inspector.
+2. **Properties, Qualifiers & Inheritance:** Attach metadata via YAML frontmatter, `key:: value` lines, inline `[key:: value]` spans, nested child bullets under a link, or app-only catalog events. Values inherit structurally (file root -> heading -> block), validate against user-declared JSON Schemas without blocking saves, and show up in the regular `record` inspector.
 3. **Seamless Ontological Mapping:** Every ontological capability lives *inside* normal note surfaces rather than a separate tool:
-   * **Typing & facets** appear in the regular `record` inspector (matching notes *and* headings/blocks automatically).
-   * **Qualified relations** are indented bullets or `[key:: value]` spans right under a link (`- depends_on:: [[X]]` + `  - since:: 2024`).
-   * **Homonyms, multilingual labels & external vocab packs** appear directly inside `[[` autocomplete and hover previews (e.g., `Field (abstract algebra)` vs. `Field (physics)`).
-   * **Inference & hierarchies** appear inside ordinary `Tree`, `Graph`, `Table`, and `record` views alongside written links, with a subtle hover trace explaining *why* an implied link is there.
-   * **Epistemic lenses** are the regular filter bar inside views, view blocks, and `notes context` (filtering by discipline, perspective, date, or asserted vs. inferred edges).
+   - **Typing & facets** appear in the regular `record` inspector (matching notes *and* headings/blocks automatically).
+   - **Qualified relations** are just indented bullets or `[key:: value]` spans right under a link (`- depends_on:: [[X]]` + `  - since:: 2024`).
+   - **Homonyms, multilingual labels & external vocab packs** appear directly inside `[[` autocomplete and hover previews (e.g., `Field (abstract algebra)` vs. `Field (physics)`).
+   - **Inference & hierarchies** appear inside ordinary `Tree`, `Graph`, `Table`, and `record` views alongside written links, with a subtle hover trace explaining *why* an implied link is there.
+   - **Epistemic lenses** are just the regular filter bar inside views, view blocks, and `notes context` (filtering by discipline, perspective, date, or asserted vs. inferred edges).
 4. **Queries, Formulas & Live Views:** Run bounded, safe expressions (never raw SQL) to compute rollups, derived properties, derived edges, and live `table`, `list`, `board`, `tree`, and `graph` views—both as workspace panels and embedded inside notes as fenced `view` blocks.
 5. **Spatial & Collaborative Workspaces:** Arrange notes, blocks, and live views on an infinite 2D canvas where connectors write typed predicate edges back to notes; define layouts, themes, rules, and keymaps declaratively; and optionally co-edit via Yrs CRDTs.
 6. **Automation, Interop & Reference Libraries:** Script, validate, query, patch, migrate, and export (optional, lossy `rdf-1.1`/`turtle-1.1`, locally cached `json-ld-1.1`, and `csv-edges`) headlessly via the `notes` CLI; compile deterministic context slices; run sandboxed WASM extensions; and mount read-only reference works (`library/`, W8) and vocabulary packs (`vocab/`).
 
-### 1.2 Explicit Trade-Off Anchor
+### Explicit Trade-Off Anchor (Lessons from Precedents)
 
 | Precedent | Key Lesson Adopted | Deliberate Guardrail in This App |
 | --- | --- | --- |
-| **Logseq DB transition** | Dual-write sync between live DB and Markdown files raced with external edits; Markdown Mirror remained one-way. | **Markdown wins for prose & authored properties.** Sidecar `catalog` holds IDs and opt-in app-only fields only, never shadowing Markdown text. |
-| **Obsidian Bases** | Dropping inline/block parsing unlocked near-instant views even on massive vaults. | File-root views read fast materialized `cache_` tables; inline/block parsing stays bounded and incremental with zero blocking on saves. |
-| **Dataview / Datacore** | Heavy in-note JS queries degraded responsiveness and stalled release velocity. | Bounded Rust expression language (no runtime JS queries in core views) with hard per-cell scan limits. |
+| **Logseq DB transition** | Dual-write sync between live DB and Markdown files raced with external edits; as of May 2026, Logseq's Markdown Mirror remained one-way only. | **Markdown wins for prose & authored properties.** Sidecar `catalog` holds IDs and opt-in app-only fields only, never shadowing Markdown text. |
+| **Obsidian Bases** | Dropping inline/block parsing unlocked near-instant views on huge vaults. | File-root views read fast materialized `cache_` tables; inline/block parsing stays bounded and incremental with zero blocking on saves. |
+| **Dataview / Datacore** | Heavy in-note JS queries degraded responsiveness and stalled release velocity (`0.5.70` Apr 2025; Datacore `v0.1.29` Mar 2026). | Bounded Rust expression language (no runtime JS queries in core views) with hard per-cell scan limits. |
 | **Anytype & Tana** | Encrypted Protobuf / proprietary graph stores enable rich types and CRDTs, but break plain-text sovereignty and clean Markdown round-trips. | Plain Markdown + optional `.notes-app/` declarations stay human-readable and Git-diffable even if every app database is deleted. |
 | **SilverBullet** | Embedding `${lua}` runtime expressions couples note readability to one engine and blocks native C libraries like LPeg. | Executable queries live strictly inside fenced `view` blocks or `.notes-app/views/*.json`; notes stay portable Markdown. |
 
@@ -45,7 +93,7 @@ Nothing feels bolted on: there is no "Ontology Mode," no separate "Concept Manag
 
 ## 2. Code Architecture (Modular Monolith with a Micro-Kernel Core)
 
-Code modularity does **not** mean product separation. The codebase is a **modular monolith in Rust with a micro-kernel-inspired core**, compiled into one binary shared identically by the desktop app and the `notes` CLI.
+Under the hood, **code modularity does not mean product separation**. The codebase is a **modular monolith in Rust with a micro-kernel-inspired core**, compiled into one binary shared identically by the desktop app and the `notes` CLI.
 
 The core stays strictly about **notes** (files, blocks, links, properties, sessions, patches, catalog). Ontological capabilities plug directly into the *existing* index, autocomplete, inspector, and view pipelines—quiet when a vault is plain Markdown, immediately active when declarations exist.
 
@@ -85,17 +133,31 @@ The core stays strictly about **notes** (files, blocks, links, properties, sessi
 +----------------------------+                       +------------------------+
 ```
 
-* **Notes-first micro-kernel:** Zero hardcoded note types, disciplines, predicates, views, or panels. Delete every declared file in `.notes-app/` and what remains is still a complete, fast, portable Markdown notes app.
-* **Single-writer / multi-reader SQLite:** Writes funnel through one writer thread maintaining transactional `cache_` tables; reads use a separate read-only connection. Saves never wait on indexing.
-* **Sandboxed edge extensibility:** Third-party code runs outside the kernel in a fresh Wasmtime `Store` per call with bounded memory, fuel, and wall-clock time—sized conservatively so pooling does not balloon idle RSS.
-* **Dependency baseline:**
-  * `rusqlite 0.44.0` / `libsqlite3-sys 0.41.0` (bundled SQLite `3.55.0`; SQLCipher `4.22.0` if ever enabled; MSRV Rust `1.88`/`1.89`). Note that `rusqlite 0.44.0` retains an `auto_extension` type mismatch if combined with `libsqlite3-sys`'s `loadable_extension` feature.
-  * `comrak 1.2+`/`1.3+` (with `ammonia` + CSP if raw HTML is permitted, since `tagfilter` was removed in `0.56.0`).
-  * `@codemirror/view >= 6.28.5` (fixing the Chrome `EditContext` leak on `destroy()`).
+- **Notes-first micro-kernel:** Zero hardcoded note types, disciplines, predicates, views, or panels. Delete every declared file in `.notes-app/` and what remains is still a complete, fast, portable Markdown notes app.
+- **Single-writer / multi-reader SQLite:** Writes funnel through one writer thread maintaining transactional `cache_` tables; reads use a separate read-only connection. Saves never wait on indexing.
+- **Sandboxed edge extensibility:** Third-party code runs outside the kernel in a fresh Wasmtime `Store` per call with bounded memory, fuel, and wall-clock time—sized conservatively so pooling does not balloon idle RSS.
+- **Dependency baseline:** Target `rusqlite 0.44.0` / `libsqlite3-sys 0.41.0` (bundled SQLite `3.55.0`; SQLCipher `4.22.0` if ever enabled; note `rusqlite 0.44.0` hits an `auto_extension` compile error if combined with `libsqlite3-sys`'s `loadable_extension` feature), Comrak `1.2+`/`1.3+` (with `ammonia` + CSP if raw HTML is permitted, since `tagfilter` was removed in `0.56.0`), and `@codemirror/view >= 6.28.5` (fixing the Chrome `EditContext` leak on `destroy()`).
 
 ---
 
-## 3. Core Invariants
+## 3. Artifact-Typed Documentation System
+
+Every document has one job. Never mix architecture bets, present-tense rules, data contracts, bug fixes, and proposals in a single flat list.
+
+| Artifact Type | Location | Purpose |
+| --- | --- | --- |
+| **Core Invariants** | Section 4 (below) | Non-negotiable rules checked across every subsystem |
+| **ADRs** | `docs/adr/####-<slug>.md` | ~18 immutable records of high-stakes trade-offs (context, rejected options, consequences) |
+| **Living Spec** | `docs/spec/*.md` | Present-tense system behavior with zero chronology and zero inline `D#` tags |
+| **Device Retirement Spec** | `docs/spec/device-retirement.md` | Standalone protocol for device retirement, cut-offs, checkpoint pruning, and returning devices |
+| **Executable Contracts** | `docs/contracts/` | Single source of truth: `schema.sql`, `*.schema.json`, `defaults.toml`, expression EBNF |
+| **Fixture Catalogs** | `fixtures/` | Executable Given/When/Then proof (modeled on `fixtures/extensions/catalog.json`) |
+| **Spikes** | `docs/spikes/*.md` | Per-OS/provider empirical ledgers (`catalog-sync.md`, `stage-4-editor.md`, `w2a-theme-loader.md`, `yaml-corpus.md`) |
+| **Companion Guides** | `docs/how-the-app-works.md`, `docs/build-playbook.md`, `docs/free-form-css.md`, `docs/encyclopedia-library.md` | Plain-English design walkthroughs, build slices, styling/makers, and W8 Encyclopedia Library |
+
+---
+
+## 4. Core Invariants
 
 | ID | Rule |
 | --- | --- |
@@ -118,7 +180,7 @@ The core stays strictly about **notes** (files, blocks, links, properties, sessi
 
 ---
 
-## 4. Canonical Filesystem Layout
+## 5. Canonical Filesystem Layout
 
 ```text
 <vault>/
@@ -164,30 +226,7 @@ The core stays strictly about **notes** (files, blocks, links, properties, sessi
 
 ---
 
-## 5. Device Retirement, Checkpoint Pruning & Recovery Protocol
-
-Each device writes to its own sequence-numbered catalog stream (`.notes-app/catalog/<device-id>/`). To safely prune old event segments after checkpointing, every registered device normally publishes a `device.ack` for the new checkpoint. A lost, wiped, or permanently offline device would block pruning forever unless it can be **retired**.
-
-1. **Retiring a Device:** Any active device may retire another device only after explicit user confirmation. Retirement emits a `device.retire` catalog event naming `retired_device_id` and `cutoff_sequence` (the last sequence observed from that device). Once retired, it no longer needs to publish `device.ack`.
-2. **Checkpoints & Retirement Lists:**
-   * Every checkpoint MUST list every retirement it applied (`retired_device_id` + `cutoff_sequence`).
-   * Before compacting a checkpoint, a device reads all visible retirement records and applies their cut-offs.
-   * If a loader knows of a retirement record that a checkpoint omits, it rejects that checkpoint with a diagnostic and falls back to the newest checkpoint that *does* list the retirement (or replays raw events).
-   * **Recovery-load exception (concurrent retirements):** If two devices retire each other concurrently, an unlisted-retirement checkpoint MAY still be loaded *strictly for visibility/recovery* when it covers events neither accepted checkpoints nor disk event files supply, and covers no unlisted retired device beyond its cut-off. **A checkpoint loaded under this exception never authorizes pruning.**
-3. **Incomparable Checkpoints:** Checkpoints are ordered strictly by **vector-clock dominance**, never wall time. When two checkpoints are incomparable, both are kept, the loader merges them by replaying every `identity.transition` in causal order (vector clock, breaking ties by `device_id`, then `sequence`), and pruning is blocked until a single dominating checkpoint exists.
-4. **Pruning Gate:** Covered catalog event files may be deleted **only** when:
-   * Every registered, **non-retired** device has published `device.ack` for the checkpoint.
-   * The checkpoint **dominates** every other known checkpoint by vector clock.
-   * The checkpoint lists **every** known retirement record (and was not loaded via the recovery exception).
-5. **Returning Retired Device & Backup Restore Detection:** If a retired device returns (or if the catalog already contains events from the local `device_id` at a higher sequence than local `device.json`'s `last_sequence`), it:
-   * Registers under a **brand-new `device_id`** and never reuses the retired ID or sequence numbers.
-   * Loads the newest valid checkpoint before publishing anything new.
-   * Writes unpublished local events from the retired session to a local conflict report instead of publishing them.
-   * Re-emits unpublished `identity.mint` and `alias.add` events referenced by authored `^block-id` anchors in synced Markdown files under its **new `device_id`** (aliasing to any existing ID if already indexed elsewhere) so anchors never lose catalog history.
-
----
-
-## 6. Integrated Ontological Capabilities
+## 6. Integrated Ontological Capabilities (Inside Everyday Note Surfaces)
 
 No separate ontology app, no forced forms. Every capability enriches normal Markdown notes progressively:
 
@@ -199,64 +238,65 @@ No separate ontology app, no forced forms. Every capability enriches normal Mark
 | **4. Facet-typed note or block** | Frontmatter or block properties matching 1+ schemas (`applies_to: "note" \| "block" \| "both"`) | Compatible constraints compose inside the regular `record` inspector; `x-notes.{ontology,storage,ui}` keeps concerns clean |
 | **5. Cross-discipline algebra & interop** | `sub_property_of`, `property_chain`, `disjoint_with`, `cycle_policy`, `schemes/*.json`, `vocab/` packs | Implied edges appear inside normal views with hover provenance traces (`derivation_json`); homonym labels & external terms appear directly inside `[[` completion; CLI exports lossy `rdf-1.1` / `turtle-1.1` / locally cached `json-ld-1.1` / `csv-edges` |
 
-### Key Integration & Interop Rules
-* **Dual-Authority De-Risking Gate (before Phase O2 catalog qualifiers):** Ship Stages 0–2 with Markdown strictly authoritative for content, properties, and child-bullet qualifiers, using `catalog` strictly for minted IDs and opt-in schema-declared `storage: app` properties. Only widen `catalog`-backed qualifiers on `relation_edges` once stable explicit/anchor-backed `assertion_key` semantics prove zero orphan drift across list reorders.
-* **Notes remain first-class:** `entities` is a lightweight index lookup table bridging notes, blocks, optional non-file terms, external IRIs, and W8 `ref:` links so `[[` completion and graphs treat them seamlessly—without turning every note into an abstract database record.
-* **Symmetric metrics:** `backlink_count` counts distinct other notes linking/embedding the target (no self-edges). `in_degree_distinct` counts distinct `(predicate, source_file_id)` pairs from other notes on stored `relation_edges`, and `in_edge_count` counts stored non-self incoming edge multiplicity (never virtual inverse/symmetric or inferred rows).
-* **Open-world validation:** Legitimate cycles exist in academic domains (dualities, mutual definitions). `cycle_policy` defaults to `warn`, never blocking saves or indexing.
-* **Semantic Web interop boundary:**
-  * *Supported (optional, explicitly lossy adapters):* **RDF 1.1 / Turtle 1.1** and **JSON-LD 1.1** using **locally cached `@context`s only** (never runtime HTTP fetching, which introduces latency spikes, huge context downloads, and SSRF exposure).
-  * *Export lint only:* **SKOS** integrity rules (`S13`, `S14`, `S27`) and non-transitive `skos:broader` clash with casual personal tagging; expose them strictly as optional export diagnostics (`info`/`warning`), never vault constraints.
-  * *Deferred until finalized and supported by mainstream libraries:* **RDF 1.2** triple terms, **JSON-LD 1.2 / 1.3**, and **SHACL 1.2 Rules**.
-* **Filter bars are the lenses:** Saved views, fenced `view` blocks, and `context.compile` accept an optional `lens` (`schemes`, `qualifier_filter`, `include_inferred`, `max_inference_hops`, `as_of`) directly inside the normal view filter bar.
+### Key Integration & De-Risking Rules
+- **Dual-Authority De-Risking Gate (before Phase O2 catalog qualifiers):** Ship Stage 0–2 with Markdown strictly authoritative for content, properties, and child-bullet qualifiers, using `catalog` strictly for minted IDs and opt-in schema-declared `storage: app` properties. Only widen `catalog`-backed qualifiers on `relation_edges` once PR 1's `CHECK` constraints, edge-rebuild survival test, and anchor/content `assertion_key` reorder tests pass and prove zero drift in live use.
+- **Notes remain first-class:** `entities` is a lightweight index lookup table bridging notes, blocks, optional non-file terms, external IRIs, and W8 `ref:` links so `[[` completion and graphs treat them seamlessly—without turning every note into an abstract database record.
+- **Metrics never drift:** `backlink_count` counts distinct other notes linking/embedding the target (no self-edges). `in_degree_distinct` counts distinct `(predicate, source_file_id)` pairs from other notes on stored `relation_edges`, and `in_edge_count` counts stored non-self incoming edge multiplicity (never virtual inverse/symmetric or inferred rows).
+- **Open-world validation:** Legitimate cycles exist in academic domains (dualities, mutual definitions). `cycle_policy` defaults to `warn`, never blocking saves or indexing.
+- **Semantic Web interop boundary:**
+  - *Supported (optional, explicitly lossy adapters):* **RDF 1.1 / Turtle 1.1** and **JSON-LD 1.1** using **locally cached `@context`s only** (never runtime HTTP fetching, which can run orders of magnitude slower than plain JSON parsing, pull `1.5 MB+` contexts such as `schema.org`, and add SSRF exposure).
+  - *Export lint only:* **SKOS** integrity rules (`S13`, `S14`, `S27`) and non-transitive `skos:broader` clash with casual personal tagging; expose them strictly as optional export diagnostics (`info`/`warning`), never vault constraints.
+  - *Deferred until finalized and supported by mainstream libraries:* **RDF 1.2** triple terms (`<<(...)>>` / `rdf:reifies`), **JSON-LD 1.2 / 1.3**, and **SHACL 1.2 Rules**.
+- **Filter bars are the lenses:** Saved views, fenced `view` blocks, and `context.compile` accept an optional `lens` (`schemes`, `qualifier_filter`, `include_inferred`, `max_inference_hops`, `as_of`) directly inside the normal view filter bar.
 
 ---
 
 ## 7. Staged Implementation Plan
 
-### Stage 0 — Baseline, Companion Audit & Storage Safety
-* Preserve baseline: single SQLite writer thread, parallel Comrak parsing, separate read-only index connection, virtualized file tree.
-* **Hardened SQLite version & Cargo gate:** Target `rusqlite 0.44.0` / `libsqlite3-sys 0.41.0` (bundling SQLite `3.55.0`; MSRV Rust `1.88`/`1.89`). Startup and CI assert runtime `SELECT sqlite_version() >= 3.54.1` (refusing `< 3.54.0`, `3.52.x`, and `3.54.0`). Audit lockfiles for `links = "sqlite3"` version blockers (`sqlx-sqlite`, `matrix-sdk-sqlite`, `sqlcipher-src`) and prevent silent transitive downgrades. Note that `ALTER TABLE` in `3.53.0+` adds/removes `NOT NULL` and `CHECK`, but still requires manual table rebuilds for column type changes, `UNIQUE`, or foreign keys.
-* Enforce local non-roaming app-data dir for `index.sqlite` (`synchronous = NORMAL`) and `drafts.sqlite` (`synchronous = FULL`). Refuse paths inside vaults or remote/UNC/network drives. Fall back to a live in-memory read-only vault when no local folder is writable.
-* **Advisory lock realism:** Treat OS `flock()`/`fcntl()`/`lockf()` strictly as cooperative best-effort guards on local files—never as guarantees against non-cooperative external editors, BSD NFS no-ops, Linux NFS (`>= 2.6.12`) / SMB (`>= 5.5`) byte-range emulation quirks, `fork()` ownership bugs, lock-upgrade races, NFSv3 NLM stale locks, NFSv4.x lease drops, or `mmap` incompatibility. Revision checks remain the true write guard.
+### Stage 0 — Baseline & Storage Safety
+- Preserve baseline: single SQLite writer thread, parallel Comrak parsing, separate read-only index connection, virtualized file tree.
+- **Hardened SQLite version & Cargo gate:** Target `rusqlite 0.44.0` / `libsqlite3-sys 0.41.0` (bundling SQLite `3.55.0`; MSRV Rust `1.88`/`1.89`). Startup and CI assert runtime `SELECT sqlite_version() >= 3.54.1` (closing the WAL-reset bug since `3.7.0`, withdrawn `3.52.0`, the Oct 30, 2026 CVE wave `< 3.54.0` including `CVE-2026-119375`/`RUSTSEC-2026-0459`, `CVE-2026-11822` `< 3.53.2`, and the `3.54.0` 32-bit heap overflow; `3.55.0` adds `SQLITE_LIMIT_CTES`). Audit lockfiles for `links = "sqlite3"` version blockers (`sqlx-sqlite 0.9.0`, `matrix-sdk-sqlite 0.19.1`, `sqlcipher-src`) and prevent silent transitive downgrades. Note `ALTER TABLE` in `3.53.0+` adds/removes `NOT NULL` and `CHECK`, but still requires manual table rebuilds for column type changes, `UNIQUE`, or foreign keys.
+- Enforce local non-roaming app-data dir for `index.sqlite` (`synchronous = NORMAL`) and `drafts.sqlite` (`synchronous = FULL`). Refuse paths inside vaults or remote/UNC/network drives (never place `-wal` files on synced or remote mounts). Fall back to a live in-memory read-only vault when no local folder is writable.
+- **Advisory lock realism:** Treat OS `flock()`/`fcntl()`/`lockf()` strictly as cooperative best-effort guards on local files—never as guarantees against non-cooperative external editors, BSD NFS no-ops, Linux NFS (`>= 2.6.12`) / SMB (`>= 5.5`) byte-range emulation quirks, `fork()` ownership bugs, lock-upgrade races, NFSv3 NLM stale locks, NFSv4.x lease drops, or `mmap` incompatibility. Revision checks remain the true write guard.
 
 ### Stage 1 — Identity, Catalog, Transfer & Cloud-Sync Resilience
-* `.notes-app/vault.json` identity (`Back up and recreate` banner on invalid/unwritable file).
-* **Sync-safe catalog layout:** Emit **1 immutable file per event** inside any detected/declared sync folder (and keep segment rollover at `500` events / `1 MiB` strictly off synced folders until a provider passes every scenario in `docs/spikes/catalog-sync.md`).
-* **Non-aborting conflict-copy & temp handling:** Never abort workspace open on an unparseable or conflicted filename. Skip/quarantine unrecognized files with a warning, ignore Syncthing temp namespaces (`.syncthing.*`, `~syncthing~`), deduplicate re-ingested event IDs, and flag probable sibling conflict copies (`conflicted copy`, `.sync-conflict-*`, `ops-2.jsonl`) for manual review.
-* **Dataless / cloud-eviction handling:** Check APFS `SF_DATALESS` before reading (setting `IOPOL_MATERIALIZE_DATALESS_FILES_OFF` and handling `EDEADLK` cleanly, noting that `stat`/`getattrlist` still materialize dataless parent directories) and Windows `FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS`. Hydrate with bounded concurrency and visible progress instead of hanging, and flag suspicious 0-byte overwrites without silently wiping index history.
-* Checkpoints at `1,000` events / `16 MiB`, ordered by vector-clock dominance; full retirement/pruning/recovery protocol per Section 5.
-* Position-independent block fingerprinting, internal `(device_id, local_counter)` IDs, derived orphan/relink reviews in `diagnostics` (`dismissed-reviews.json`).
-* Read-only verified import (BLAKE3, skips symlinks, never overwrites), plain Markdown export (omits `.notes-app/`), BLAKE3-verified workspace backups (excludes all device-local files except opt-in `drafts.sqlite` snapshot).
+- `.notes-app/vault.json` identity (`Back up and recreate` banner on invalid/unwritable file).
+- **Sync-safe catalog layout:** Emit **1 immutable file per event** inside any detected/declared sync folder (and keep segment rollover at `500` events / `1 MiB` strictly off synced folders until a provider passes every scenario in `docs/spikes/catalog-sync.md`).
+- **Non-aborting conflict-copy & temp handling:** On startup/watch, never abort workspace open on an unparseable or conflicted filename. Skip/quarantine unrecognized files with a warning, ignore Syncthing temp namespaces (`.syncthing.*`, `~syncthing~`), deduplicate re-ingested event IDs, and flag probable sibling conflict copies (`conflicted copy`, `.sync-conflict-*`, `ops-2.jsonl`) for manual review. Warn against multi-file metadata corruption across offline Syncthing devices.
+- **Dataless / cloud-eviction handling:** Check APFS `SF_DATALESS` before reading (setting `IOPOL_MATERIALIZE_DATALESS_FILES_OFF` and handling `EDEADLK` cleanly, noting that `stat`/`getattrlist` still materialize dataless parent directories) and Windows `FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS` (OneDrive on macOS `12.3+` enforces APFS + Files On-Demand under `~/Library/CloudStorage/...`). Hydrate with bounded concurrency and visible progress instead of hanging, and flag suspicious 0-byte overwrites without silently wiping index history.
+- Checkpoints at `1,000` events / `16 MiB`, ordered by vector-clock dominance.
+- **Device retirement, cut-offs, checkpoint pruning, and returning-device reconciliation:** specified exclusively in `docs/spec/device-retirement.md`.
+- Position-independent block fingerprinting, internal `(device_id, local_counter)` IDs, derived orphan/relink reviews in `diagnostics` (`dismissed-reviews.json`).
+- Read-only verified import (BLAKE3, skips symlinks, never overwrites), plain Markdown export (omits `.notes-app/`), BLAKE3-verified workspace backups (excludes all device-local files except opt-in `drafts.sqlite` snapshot).
 
 ### Stage 2 — Offsets, Patching, Metadata & Integrated Enrichment (O1)
-* **Comrak authority & hardening:** Align on Comrak `1.2+`/`1.3+` (supporting `ofm_comments`, `ofm_callouts`, `ofm_block_ids`, `math_dollars_block`, and `grid_table`). Account for Comrak's non-incremental `typed_arena` + `RefCell` architecture and `try_parse_document` cancelling every 256 steps. Sanitize via `ammonia` + CSP anywhere raw HTML is enabled, since `tagfilter` was removed in `0.56.0`. Include regression fixtures for known dialect hazards (autocompleted table cell `sourcepos`, same-line `$$...$$` math breaking downstream wikilinks, and multiple frontmatter wikilinks requiring YAML list type).
-* `SourceOffsetMap` (LF/CRLF/lone CR/mixed, BOM, invalid UTF-8 read-only).
-* **Lossless YAML writer selection (spike gate):** Exclude archived `serde_yaml`, unmaintained `yaml-rust`, and deprecated `serde_yml`. Benchmark **`yamlpath` + `yamlpatch` (`1.32.0`)** against **`oneyaml` (`1.2.0`)**, keeping `yaml-edit`, `noyalib`, and `yaml-rt-core` as baselines. Corpus covers colons, leading zeros, tabs, YAML 1.1 booleans (`yes`/`no`/`on`/`off`), multi-doc `---`/`...`, custom tags (`!expr`), anchors/aliases (`&`/`*`), alias-expansion resource budgets, non-string keys (`true: true`), flow vs. block lists, and frontmatter wikilink lists.
-* Lossless span-preserving Markdown/YAML patcher (`property.value`, `property.add`, `property.remove`, `task.toggle`; keeps `^id` last).
-* Deterministic 8-char base32 `Make portable` anchors and 6-step journaled block moves (Finish / Dismiss recovery, never deletes text).
-* Property extraction (`frontmatter`, `line`, `span`, `catalog`), `!unset` sentinel vs. `remove`, `merge` modes (`override`, `union`, `intersect`, `min`, `max`), task status map (`tasks.json`).
-* **Integrated Ontology O1:** Plug hardened `entities`, `schemes`, `concept_labels`, `entity_redirects` (insert/update cycle-guarded), and `scope_schema_matches` (`applies_to: note | block | both`, `x-notes.{ontology,storage,ui}`) directly into indexing, `[[` completion, and schema matching.
-* Inspector (`record` panel) in Stage 2's minimal fixed 3-panel host (`file_tree`, `editor`, `record`), supporting direct/collapsed tiers (`>5` items), empty `required`/`prompt` slots, and array item controls.
+- **Comrak authority & hardening:** Align on Comrak `1.2+`/`1.3+` (`ofm_comments`, `ofm_callouts`, `ofm_block_ids`, `math_dollars_block`, `grid_table`). Account for Comrak's non-incremental `typed_arena` + `RefCell` architecture and `try_parse_document` cancelling every 256 steps. Sanitize via `ammonia` + CSP anywhere raw HTML is enabled (`tagfilter` removed in `0.56.0`). Include regression fixtures for autocompleted table cell `sourcepos`, same-line `$$...$$` math breaking downstream wikilinks, and multiple frontmatter wikilinks requiring YAML list type.
+- `SourceOffsetMap` (LF/CRLF/lone CR/mixed, BOM, invalid UTF-8 read-only).
+- **Lossless YAML writer selection (`docs/spikes/yaml-corpus.md`):** Exclude archived `serde_yaml` (`0.9.34+deprecated`), unmaintained `yaml-rust` (`RUSTSEC-2024-0320`), and deprecated `serde_yml` (`0.0.13` shim). Benchmark **`yamlpath` + `yamlpatch` (`1.32.0`)** against **`oneyaml` (`1.2.0`)**, keeping `yaml-edit`, `noyalib`, and `yaml-rt-core` (`0.3.2`) as baselines. Corpus covers colons, leading zeros, tabs, YAML 1.1 booleans (`yes`/`no`/`on`/`off`), multi-doc `---`/`...`, custom tags (`!expr`), anchors/aliases (`&`/`*`), alias-expansion resource budgets, non-string keys (`true: true`), flow vs. block lists, and frontmatter wikilink lists.
+- Lossless span-preserving Markdown/YAML patcher (`property.value`, `property.add`, `property.remove`, `task.toggle`; keeps `^id` last).
+- Deterministic 8-char base32 `Make portable` anchors and 6-step journaled block moves (Finish / Dismiss recovery, never deletes text).
+- Property extraction (`frontmatter`, `line`, `span`, `catalog`), `!unset` sentinel vs. `remove`, `merge` modes (`override`, `union`, `intersect`, `min`, `max`), task status map (`tasks.json`).
+- **Integrated Ontology O1:** Plug hardened `entities`, `schemes`, `concept_labels`, `entity_redirects` (insert/update cycle-guarded), and `scope_schema_matches` (`applies_to: note | block | both`, `x-notes.{ontology,storage,ui}`) directly into indexing, `[[` completion, and schema matching.
+- Inspector (`record` panel) in Stage 2's minimal fixed 3-panel host, supporting direct/collapsed tiers, empty `required`/`prompt` slots, and array item controls.
 
 ### Stage 3 — Queries, Qualifiers, Inference (O2) & Views
-* Bounded Rust expression evaluator (optional identical SQL pushdown). Limits: `4,096 B`, `128` AST nodes, depth `16`, `4` nested filters, `10,000` scan rows/cell.
-* `nearest()`, `diagnostic_count`, `task_progress`, `backlink_count`, `in_degree_distinct` / `in_edge_count`, derivation rules (`[[derive]]`), **derived edges (`[[derive_edge]]`)**, and schema `formula` precedence (`authored/app` > `derived` > `seed default`).
-* **Hardened Ontology O2 (post Dual-Authority Gate):** Attach `assertion_qualifiers` keyed by **anchor- or content-stable `assertion_key`** (never bare sibling ordinal). Add predicate algebra (`sub_property_of`, `property_chain`, `asymmetric`, `irreflexive`, `disjoint_with`, `cycle_policy`), deduplicated `cache_inferred_edges` with `derivation_json` traces, and `oracle_inferred_edges`.
-* **Strict oracle semantics:** Combining views validate `json_valid()`/`json_type()='array'`, distinguish `(jtype, canonical_json)` (`1` vs. `1.0` vs. `true` vs. `"1"` vs. `null` vs. objects), canonicalize object key ordering in Rust before indexing, emit explicit conflict/malformed/type statuses instead of hiding them behind `'valid'`, reject mixed `number` vs. `date`/`datetime` in `min`/`max` (`type_conflict`), store exact integers above $2^{53}$ in `value_int` (mutually exclusive with `value_num` on numbers), normalize calendar dates consistently in UTC, break ties deterministically without `prop_id`, and preserve single-scope `origin`/`source_scope_id`.
-* Materialized `cache_block_ancestry`, `cache_effective_properties`, `cache_relation_closure`, `cache_promoted_edges`, `note_fts` verified against Section 9 views / Rust oracles.
-* Saved views (`table`, `list`, `board`, `tree`, `graph`), in-memory views with intrinsic file fields (`name`, `path`, `modified`), fenced `view` blocks (max 20 rows static in hover preview), integrated `lens` filter options, `on_drop`/`on_connect` write-backs (stateless `replace_of` for `cardinality: one`), and field-scoped `disambiguate_by` alias handling.
+- Bounded Rust expression evaluator (optional identical SQL pushdown). Limits: `4,096 B`, `128` AST nodes, depth `16`, `4` nested filters, `10,000` scan rows/cell.
+- `nearest()`, `diagnostic_count`, `task_progress`, `backlink_count`, `in_degree_distinct` / `in_edge_count`, derivation rules (`[[derive]]`), **derived edges (`[[derive_edge]]`)**, and schema `formula` precedence (`authored/app` > `derived` > `seed default`).
+- **Hardened Ontology O2 (post Dual-Authority Gate):** Attach `assertion_qualifiers` keyed by **anchor- or content-stable `assertion_key`** (never bare sibling ordinal!). Add predicate algebra (`sub_property_of`, `property_chain`, `asymmetric`, `irreflexive`, `disjoint_with`, `cycle_policy`), deduplicated `cache_inferred_edges` with `derivation_json` traces, and `oracle_inferred_edges`.
+- **Strict oracle semantics:** Combining views validate `json_valid()`/`json_type()='array'`, distinguish `(jtype, canonical_json)` (`1` vs. `1.0` vs. `true` vs. `"1"` vs. `null` vs. objects), canonicalize object key ordering in Rust before indexing, emit explicit conflict/malformed/type statuses instead of hiding them behind `'valid'`, reject mixed `number` vs. `date`/`datetime` in `min`/`max` (`type_conflict`), store exact integers above `2^53` in `value_int` (mutually exclusive with `value_num` on numbers; serialized safely across JS IPC), normalize calendar dates in UTC, break ties deterministically without `prop_id`, and preserve single-scope `origin`/`source_scope_id`.
+- Materialized `cache_block_ancestry`, `cache_effective_properties`, `cache_relation_closure`, `cache_promoted_edges`, `note_fts` verified against hardened Section 9 views / Rust oracles.
+- Saved views (`table`, `list`, `board`, `tree`, `graph`), in-memory views with intrinsic file fields (`name`, `path`, `modified`), fenced `view` blocks (max 20 rows static in hover preview), integrated `lens` filter options, `on_drop`/`on_connect` write-backs (stateless `replace_of` for `cardinality: one`), and field-scoped `disambiguate_by` alias handling.
 
 ### Stage 4 — CodeMirror Sessions, Live Mirrors, Live Preview & Undo
-* **Hardened WebView / CodeMirror 6 spike gate:**
-  * Require **`@codemirror/view >= 6.28.5`** (fixes Chrome `EditContext` leak on `destroy()`) and wire **`EditorView.atomicRanges`** (not deprecated `PluginField.atomicRanges`).
-  * Validate adjacent block `Decoration.replace` + point block widget boundaries (guarding against disappearing widgets), drag-selection flicker mitigation when collapsing/expanding block widgets, viewport-clipping implications for in-app find & printing, and view-tree corruption telemetry (`ChildCursor.findPos`, `measureVisibleLineHeights`, `drawForLine`, `posAtCoords`).
-  * **Mandatory physical-device CJK IME verification** on all three engines (macOS WKWebView, Linux WebKitGTK, Windows WebView2) covering Chinese Pinyin widget retention, Korean IME blur-during-composition, and Hangul toggling, plus Safari-class atomic-widget selection behavior.
-  * **Static-until-focus is not adopted** for document mirrors; mirrors use viewport-bounded live mounting, while `W6` canvas cards mount on focus only.
-* Canonical session per `(vault_id, note_entity_id)` with debounced ~`150 ms` `LiveDoc` sync.
-* Synchronous WASM Comrak slice-split validation (`'wasm-unsafe-eval'` CSP) and path-scoped embed cycle guards.
-* Live Preview `Decoration.replace` + `StateField` + `EditorView.atomicRanges`, rebuilt incrementally for changed ranges + viewport margin.
-* Clean reload / dirty three-way compare; unified `Cmd+Z` across Markdown transactions and append-only catalog events (undoing a first write emits `remove`, never `unset`).
+- **Hardened WebView / CodeMirror 6 spike gate (`docs/spikes/stage-4-editor.md`):**
+  - Require **`@codemirror/view >= 6.28.5`** (`EditContext` leak fix) and wire **`EditorView.atomicRanges`** (not deprecated `PluginField.atomicRanges`).
+  - Validate adjacent block `Decoration.replace` + point block widget boundaries, drag-selection flicker mitigation, viewport-clipping implications for in-app find & printing, and view-tree corruption telemetry (`ChildCursor.findPos`, `measureVisibleLineHeights`, `drawForLine`, `posAtCoords`).
+  - **Mandatory physical-device CJK IME verification** on all three engines (macOS WKWebView, Linux WebKitGTK, Windows WebView2): Chinese Pinyin widget retention, Korean IME blur-during-composition (regression for WebView2 `#5475`), Hangul toggling (tracking WebView2 `#5637` under Tauri v2), and Safari-class atomic-widget selection behavior.
+  - **Static-until-focus is not adopted** for document mirrors; mirrors use viewport-bounded live mounting, while `W6` canvas cards mount on focus only.
+- Canonical session per `(vault_id, note_entity_id)` with debounced ~`150 ms` `LiveDoc` sync.
+- Synchronous WASM Comrak slice-split validation (`'wasm-unsafe-eval'` CSP) and path-scoped embed cycle guards.
+- Live Preview `Decoration.replace` + `StateField` + `EditorView.atomicRanges`, rebuilt incrementally for changed ranges + viewport margin.
+- Clean reload / dirty three-way compare; unified `Cmd+Z` across Markdown transactions and append-only catalog events (undoing a first write emits `remove`, never `unset`).
 
 ---
 
@@ -265,23 +305,25 @@ No separate ontology app, no forced forms. Every capability enriches normal Mark
 **Sequence:** `Stage 0` -> `Stage 1–2 (+ O1)` -> `Stage 3 (+ O2) || W2a` -> `Stage 4 (spike gate)` -> `W1` -> `W5 (+ O3)` -> `W2b` -> `W4` -> `W3` -> `W6` -> `W7`
 *(Parallelizable: `W1` reader/fallback/docks/palette/keymap need only Stage 2 + W2a. `W1b` and `W2c` run beside remaining workstreams once prerequisites land. `W8` needs Stage 2, Stage 3, W1, W2a — Stage 4 is not required. Defer `W7` Yrs co-editing and heavy Wasmtime pooling tuning until the core Markdown + integrated ontology loop proves out in daily use.)*
 
-| WS | Starts After | Delivers | Notes |
+| WS | Starts After | Delivers | Companion / Notes |
 | --- | --- | --- | --- |
-| **W1** | Stage 2, W2a *(editor panels need Stage 4)* | Declared layouts (11 panel kinds: `editor`, `file_tree`, `record`, `list`, `table`, `board`, `tree`, `graph`, `diagnostics`, `conflicts`, `canvas`; fallback 3-panel host, docks, `follow_focus`), command registry, palette, keymap (`when` grammar), **Constructors (`block.extract_to_note`)** | Literal template substitution only; `range` schema hints on unresolved links |
-| **W1b** | W1 | Layout maker | Visual editor for `layouts/*.json` |
-| **W2a** | Stage 0 | Base tokens, cascade layers, Live Preview height probe, theme loader, `@scope` / `[data-scope-id]` isolation | Separates `*.tokens.json` from `bindings.json` |
+| **W1** | Stage 2, W2a *(editor panels need Stage 4)* | Declared layouts (11 panel kinds, fallback 3-panel host, docks, `follow_focus`), command registry, palette, keymap (`when` grammar), **Constructors (`block.extract_to_note`)** | — |
+| **W1b** | W1 | Layout maker | `docs/free-form-css.md` §4, §8–§9 |
+| **W2a** | Stage 0 | Base tokens, cascade layers, Live Preview height probe, theme loader, `@scope` / `[data-scope-id]` isolation | `docs/spikes/w2a-theme-loader.md` |
 | **W2b** | W2a | Native window materials behind `--window-material` (`none`, `auto`, `vibrancy`, `mica`, `acrylic`) | Reduced-transparency fallback -> `none` |
-| **W2c** | W2a, W1, W5 *(`data-style` needs W3)* | Free-form CSS file (`themes/free-form.css`, off per device) + style maker | Optional power-user styling |
-| **W3** | Stage 3 expressions, W2a | Visual rules (`[[style]]`), `--rule-*` tokens, `style_tag` -> `data-style` (max 8 tags/item) | Pattern-validated tags |
-| **W4** | W1 registry, Stage 2 patches, Stage 3 queries | Wasmtime sandbox (ABI v1, manifest v1, fresh `Store`, `32 MiB` / `5M` fuel / `250 ms` watchdog at `50 ms` epoch tick, `ResourceLimiter`, supervised ticker, `max_wasm_stack` guard), `command`/`importer`/`exporter`, `extensions-enabled.json`, read-only ontology host ops (`ontology.get_schemes`, `ontology.get_predicates`, `graph.traverse`) | Do **not** use default 1,000-slot `PoolingAllocationConfig`; defer pooling until profiled; note `Pulley` fallback, fuel ~5–15% overhead, `memory.copy` epoch limit, and `wasmi` only for rare cold hooks |
+| **W2c** | W2a, W1, W5 *(`data-style` needs W3)* | Free-form CSS file (`themes/free-form.css`, off per device) + style maker | `docs/free-form-css.md` §5–§9, §22–§23 |
+| **W3** | Stage 3 expressions, W2a | Visual rules (`[[style]]`), `--rule-*` tokens, `style_tag` -> `data-style` (max 8 tags/item) | — |
+| **W4** | W1 registry, Stage 2 patches, Stage 3 queries | Wasmtime sandbox (ABI v1, manifest v1, fresh `Store`, `32 MiB` / `5M` fuel / `250 ms` watchdog at `50 ms` epoch tick, `ResourceLimiter`, supervised ticker, `max_wasm_stack` guard), `command`/`importer`/`exporter`, `extensions-enabled.json`, read-only ontology host ops (`ontology.get_schemes`, `ontology.get_predicates`, `graph.traverse`) | Do **not** use default 1,000-slot `PoolingAllocationConfig` (RSS vs. ~2x CPU cliff); defer pooling until profiled; `wasmi` only for rare cold hooks |
 | **W5** | Stage 2 patches, Stage 3 queries | `notes` CLI (`index`, `validate`, `query`, `patch`, `migrate`, `transfer`, `catalog`, `doctor`, `context`), **Migrations**, context slices (with `lens`), **Integrated Ontology O3** (`vocab/` packs surfacing in `[[` completion + optional lossy `rdf-1.1`/`turtle-1.1`/locally-cached `json-ld-1.1`/`csv-edges` export; SKOS lint opt-in only) | Refuses notes with unsaved draft (`note_has_unsaved_draft`); defers RDF 1.2 / JSON-LD 1.3 / SHACL 1.2 Rules |
-| **W6** | Stage 4 sessions, W1, Stage 3 predicates | Spatial canvas (Canvas2D/DOM required, WebGPU optional; focus-only cards, `on_connect` write-back) | Uses `views/*.json` (`kind: "graph"`) |
+| **W6** | Stage 4 sessions, W1, Stage 3 predicates | Spatial canvas (Canvas2D/DOM required, WebGPU optional; focus-only cards, `on_connect` write-back) | — |
 | **W7** | Stage 4 sessions, undo | Opt-in Yrs CRDT logs, single-writer lease materializer, backoff (`250 ms`, `2x`, `30 s` cap, `+/-20%`), client-scoped Yrs `UndoManager` | Gated on dual-write reliability lessons |
-| **W8** | Stage 2, Stage 3, W1, W2a | Encyclopedia Library (`L0–L4`, read-only works in `<app-data>/library/`, `ref:` citations linked seamlessly as `reference` entities, external to `backlink_count`/`in_degree_distinct`) | Independent of vault backups |
+| **W8** | Stage 2, Stage 3, W1, W2a | Encyclopedia Library (`L0–L4`, read-only works in `<app-data>/library/`, `ref:` citations linked seamlessly as `reference` entities, external to `backlink_count`/`in_degree_distinct`) | `docs/encyclopedia-library.md` |
 
 ---
 
-## 9. Hardened SQLite Reference Schema (`schema.sql`)
+## 9. Hardened SQLite Reference Schema (`docs/contracts/schema.sql`)
+
+All `||` concatenation operators are intact and valid SQLite SQL. Includes the tightened `assertion_qualifiers` `CHECK` constraints so `catalog`/`pack` qualifiers keep `edge_id = NULL` and survive `relation_edges` rebuilds.
 
 ```sql
 PRAGMA foreign_keys = ON;
@@ -290,7 +332,7 @@ PRAGMA foreign_keys = ON;
 CREATE TABLE files (
   file_id         TEXT PRIMARY KEY,
   path            TEXT NOT NULL UNIQUE,                  -- NFC vault-relative path
-  path_fold       TEXT GENERATED ALWAYS AS (lower(path)) STORED, -- non-UNIQUE by default so POSIX case-collisions index + emit diagnostic; enforce UNIQUE on case-insensitive mode
+  path_fold       TEXT GENERATED ALWAYS AS (lower(path)) STORED, -- non-UNIQUE on POSIX (emit diagnostic); UNIQUE in case-insensitive mode
   title           TEXT NOT NULL,
   content_hash    TEXT NOT NULL,
   revision        INTEGER NOT NULL,
@@ -431,29 +473,6 @@ CREATE TABLE field_rules (
   key             TEXT NOT NULL,
   merge_mode      TEXT NOT NULL DEFAULT 'override'
                   CHECK (merge_mode IN ('override', 'union', 'intersect', 'min', 'max')),
-  -- Declaration columns the app needs beyond section 9 (Aidan's decision, 2026-12-20:
-  -- extend field_rules rather than add a second table). Resolved from schemas per file.
-  value_type           TEXT NOT NULL DEFAULT 'text',
-  items_json           TEXT CHECK (items_json IS NULL OR json_valid(items_json)),
-  object_value         INTEGER NOT NULL DEFAULT 0 CHECK (object_value IN (0, 1)),
-  relation_cardinality TEXT CHECK (relation_cardinality IS NULL OR relation_cardinality IN ('one', 'many')),
-  storage              TEXT NOT NULL DEFAULT 'markdown' CHECK (storage IN ('markdown', 'app')),
-  schema_id            TEXT,
-  default_json         TEXT CHECK (default_json IS NULL OR json_valid(default_json)),
-  placement            TEXT,
-  enum_json            TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(enum_json)),
-  minimum              REAL,
-  maximum              REAL,
-  auto_link            INTEGER NOT NULL DEFAULT 0 CHECK (auto_link IN (0, 1)),
-  canonicalize_aliases INTEGER NOT NULL DEFAULT 0 CHECK (canonicalize_aliases IN (0, 1)),
-  widget               TEXT,
-  formula              TEXT,
-  mirror               TEXT,
-  disambiguate_json    TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(disambiguate_json)),
-  relation             INTEGER NOT NULL DEFAULT 0 CHECK (relation IN (0, 1)),
-  display_order        INTEGER NOT NULL DEFAULT 0,
-  required             INTEGER NOT NULL DEFAULT 0 CHECK (required IN (0, 1)),
-  prompt               INTEGER NOT NULL DEFAULT 0 CHECK (prompt IN (0, 1)),
   PRIMARY KEY (file_id, key)
 ) WITHOUT ROWID;
 
@@ -828,12 +847,8 @@ CREATE TABLE assertion_qualifiers (
   origin           TEXT NOT NULL CHECK (origin IN ('span','child_block','catalog','pack')),
   byte_start       INTEGER,
   byte_end         INTEGER,
-  -- Markdown-sourced qualifiers belong to one parsed edge and go with it when the edge is
-  -- re-parsed. Catalog and pack qualifiers join on assertion_key alone, so they never hold an
-  -- edge_id that a rebuild would cascade away.
-  CHECK ((origin IN ('span','child_block') AND edge_id IS NOT NULL)
-      OR (origin IN ('catalog','pack') AND edge_id IS NULL)),
-  CHECK (origin NOT IN ('catalog','pack') OR (byte_start IS NULL AND byte_end IS NULL)),
+  CHECK (origin NOT IN ('catalog', 'pack') OR (edge_id IS NULL AND byte_start IS NULL AND byte_end IS NULL)),
+  CHECK (origin NOT IN ('span', 'child_block') OR edge_id IS NOT NULL),
   CHECK (value_type <> 'unset' OR (value_text IS NULL AND value_num IS NULL AND value_int IS NULL)),
   CHECK (value_type <> 'number' OR NOT (value_num IS NOT NULL AND value_int IS NOT NULL))
 );
@@ -886,19 +901,16 @@ CREATE VIRTUAL TABLE note_fts USING fts5(
 ```
 
 *Implementation notes:*
-* Canonicalize JSON object keys in Rust before writing list items into `properties.value_text`.
-* On POSIX filesystems, `idx_files_path_fold` stays non-`UNIQUE` so case collisions index cleanly and emit a diagnostic; enforce `UNIQUE` in case-insensitive mode to match APFS/Windows defaults.
-* `assertion_qualifiers` carries CHECKs: markdown-sourced origins (`span`, `child_block`) require an `edge_id`; `catalog`/`pack` origins require `edge_id IS NULL` and no byte span (they join on `assertion_key` alone, so a rebuild never cascades them away); `unset` qualifiers hold no value; a `number` qualifier never sets both `value_num` and `value_int`.
-* `field_rules` also carries the declaration columns the app resolves per file (`value_type`, `items_json`, `object_value`, `relation_cardinality`, `storage`, `schema_id`, `default_json`, `placement`, `enum_json`, `minimum`, `maximum`, `auto_link`, `canonicalize_aliases`, `widget`, `formula`, `mirror`, `disambiguate_json`, `relation`, `display_order`, `required`, `prompt`).
-* **Open item (undecided):** whether `links` are resolved to a target at read time or stored resolved at index time. The schema above stores `target_file_id`; the choice is not settled here.
+- Because SQLite's `json()` preserves object key order, canonicalize JSON object keys in Rust before writing list items into `properties.value_text`.
+- On POSIX filesystems, `idx_files_path_fold` stays non-`UNIQUE` so case collisions index cleanly and emit a diagnostic; enforce `UNIQUE` in case-insensitive mode to match APFS/Windows defaults.
 
 ---
 
-## 10. Four CI Gates & Subsystem Verification Matrix
+## 10. Four CI Gates & Subsystem-Grouped Test Plan (`fixtures/` & CI)
 
 ### Mandatory Release Gates (Block Merge on Failure)
 1. **SQLite version & Cargo gate:** Assert runtime `SELECT sqlite_version() >= 3.54.1` (target `3.55.0`), reject `3.52.x` and `3.54.0`, and audit Cargo lockfiles for `libsqlite3-sys`, `rusqlite`, `sqlx-sqlite`, `matrix-sdk-sqlite`, and `sqlcipher-src` pins.
-2. **Property-based SQLite oracle fuzzing:** Fuzz cycles, duplicate/storage conflicts, malformed JSON, mixed JSON types (`1`, `1.0`, `true`, `"1"`, `null`, objects), `NULL` lists, mixed `number`/`date` extremes, integers above $2^{53}$, cross-file `parent_id`, self-edges, and list reordering above relations.
+2. **Property-based SQLite oracle fuzzing:** Fuzz cycles, duplicate/storage conflicts, malformed JSON, mixed JSON types (`1`, `1.0`, `true`, `"1"`, `null`, objects), `NULL` lists, mixed `number`/`date` extremes, integers above `2^53`, cross-file `parent_id`, self-edges, `catalog` qualifier edge-rebuild survival, and list reordering above relations.
 3. **Sync & eviction resilience fuzzing:** Inject `.sync-conflict-*`, `conflicted copy`, `ops-2.jsonl`, `.syncthing.*`, `~syncthing~`, 0-byte stubs, and APFS/Windows dataless placeholders into test vaults; verify startup never aborts and history never vanishes.
 4. **Physical-device CJK IME gate:** Verify Pinyin/Hangul composition, blur-during-composition, Hangul toggle, and block-widget drag-selection flicker on physical WKWebView, WebKitGTK, and WebView2 builds before expanding block-replacement widgets.
 
@@ -906,17 +918,17 @@ CREATE VIRTUAL TABLE note_fts USING fts5(
 
 | Subsystem | Required Verification |
 | --- | --- |
-| **Storage, SQLite & Sync** | Writer serialization; parallel parse determinism; SQLite `>= 3.54.1` (`3.55.0` target); vault/remote paths refused; read-only fallback stays live; save during 10k-note index finishes before indexing ends; eviction never deletes; conflict copies skipped/flagged without aborting open; temp namespaces ignored. |
-| **Identity, Catalog & Retirement** | Block IDs survive edits/renames/rebuilds; truncated segment halts cleanly (`sync incomplete`); deleted+recreated note keeps old app values orphaned; block app value mints ID; orphan reviews survive restart; interrupted rename converges identically at open vs. in-session; undo of first write emits `remove`; full retirement/pruning/returning-device suite per Section 5. |
-| **Offsets, Patching & Moves** | `SourceOffsetMap` round-trips LF/CRLF/lone CR/mixed/emoji/BOM; Comrak dialect fixtures (table `sourcepos`, same-line `$$...$$`, frontmatter wikilink lists); no-op patch byte-identical; messy YAML corpus (`yamlpath`+`yamlpatch` vs `oneyaml`); stale rev rejects with 0 writes; property added before `^id` keeps anchor last; `Make portable` deterministic; block move & `extract_to_note` crash recovery + Finish/Dismiss. |
-| **Properties, Schemas & Ontology** | Frontmatter/line/span/child qualifiers exact byte spans; heading-adjacent 0/1 blank line attaches; duplicate/storage/malformed/type conflicts surfaced honestly; `!unset` stops walk; `merge` modes match Section 9 oracles; ordinal-shift reorder keeps qualifiers anchored; scope-level `note`/`block` facet composition; homonym labels in `[[` completion & insert/update cycle-guarded redirects; `sub_property_of`/`property_chain`/`disjoint_with`/`cycle_policy`; `cache_inferred_edges` deduplicated & matches `oracle_inferred_edges`; schema `formula` precedence & short-circuit. |
-| **Queries, Lenses & Views** | Rejects SQL & enforces byte/AST/depth/10k-row limits; no UI formula text & view blocks use core ordinal; app-value write emits `query.delta` in same tick; caches match oracles; `in_degree_distinct`/`in_edge_count` exclude self-edges & virtual/inferred rows; `nearest()` skips seed defaults; `lens` filters schemes/qualifiers/inferred/`as_of`; field-scoped `[[` completion & candidate-own-key alias labels. |
-| **Editor, Workbench & Styling** | Stage 4 physical-device spike passes per platform (incl. CJK IME); `@codemirror/view >= 6.28.5` leak check; `EditorView.atomicRanges`; live mirrors converge; WASM Comrak slice split rejected; cycle guard stops recursion; unified `Cmd+Z` across stores; deleting all layouts/keymap leaves fallback app; keymap `when` precedence & dual-matched `schema:` atoms; Live Preview line-height invariance; `--window-material` fallbacks; `style_tag` max 8 valid tags in `data-style`; `free-form.css` & makers pass tests. |
-| **Extensions, CLI, Canvas, Collab & Library** | Wasmtime `Store` drops cleanly across 1,000 calls with bounded pool RSS & CPU measurement; extension fixture catalog passes; ontology host ops read-only; CLI exit codes `0`/`1`/`2`; `notes patch` refuses unsaved drafts; concurrent `notes patch` leaves 1 success + 1 exit `2` (no lock file); `notes context` byte-identical + uncut units + `lens`; optional RDF `1.1`/Turtle `1.1`/cached JSON-LD `1.1` export round-trips with zero HTTP fetches; canvas focus-only editing; Yrs convergence & backoff; W8 library suite passes. |
+| **Storage, SQLite & Sync** | Writer serialization; parallel parse determinism; atomic temp-file rebuild on `user_version` bump (stale `-wal`/`-shm` cleared, `drafts.sqlite` untouched); `PRAGMA foreign_keys = ON` on every connection; SQLite `>= 3.54.1` (`3.55.0` target); vault/remote paths refused; read-only fallback stays live; save during 10k-note index finishes before indexing ends; eviction never deletes; conflict copies skipped/flagged without aborting open; temp namespaces ignored. |
+| **Identity, Catalog & Retirement** | Block IDs survive edits/renames/rebuilds; `|` rejected from `file_id`/`block_id`; 1-hop `block_aliases` flattening on `alias.add`; truncated segment halts cleanly (`sync incomplete`); deleted+recreated note keeps old app values orphaned; block app value mints ID; orphan reviews survive restart; interrupted rename converges identically at open vs. in-session; undo of first write emits `remove`; full retirement/pruning/returning-device suite per `docs/spec/device-retirement.md`. |
+| **Offsets, Patching & Moves** | `SourceOffsetMap` round-trips LF/CRLF/lone CR/mixed/emoji/BOM; Comrak dialect fixtures (table `sourcepos`, same-line `$$...$$`, frontmatter wikilink lists); no-op patch byte-identical; messy YAML corpus (`yamlpath`+`yamlpatch` vs. `oneyaml`); stale rev rejects with 0 writes; property added before `^id` keeps anchor last; `Make portable` deterministic; block move & `extract_to_note` crash recovery + Finish/Dismiss. |
+| **Properties, Schemas & Ontology** | Frontmatter/line/span/child qualifiers exact byte spans; heading-adjacent 0/1 blank line attaches; duplicate/storage/malformed/type conflicts surfaced honestly; `!unset` stops walk; `merge` modes match Section 9 oracles; `assertion_qualifiers` `CHECK` rejects non-null `edge_id` on `catalog`/`pack`; `catalog` qualifiers survive edge delete+re-insert; ordinal-shift reorder keeps Rust `assertion_key` stable; scope-level `note`/`block` facet composition; homonym labels in `[[` completion & insert/update cycle-guarded redirects; `sub_property_of`/`property_chain`/`disjoint_with`/`cycle_policy`; `cache_inferred_edges` deduplicated & matches `oracle_inferred_edges`; schema `formula` precedence & short-circuit. |
+| **Queries, Lenses & Views** | Rejects SQL & enforces byte/AST/depth/10k-row limits; no UI formula text & view blocks use core ordinal; JS IPC preserves `value_int` above `2^53`; app-value write emits `query.delta` in same tick; caches match oracles; `in_degree_distinct`/`in_edge_count` exclude self-edges & virtual/inferred rows; `nearest()` skips seed defaults; `lens` filters schemes/qualifiers/inferred/`as_of`; field-scoped `[[` completion & candidate-own-key alias labels. |
+| **Editor, Workbench & Styling** | Stage 4 physical-device spike passes per platform (incl. CJK IME); `@codemirror/view >= 6.28.5` leak check; `EditorView.atomicRanges`; live mirrors converge; WASM Comrak slice split rejected; cycle guard stops recursion; unified `Cmd+Z` across stores; deleting all layouts/keymap leaves fallback app; keymap `when` precedence & dual-matched `schema:` atoms; Live Preview line-height invariance; `--window-material` fallbacks; `style_tag` max 8 valid tags in `data-style`; `free-form.css` & makers pass `docs/free-form-css.md` §9 & §23. |
+| **Extensions, CLI, Canvas, Collab & Library** | Wasmtime `Store` drops cleanly across 1,000 calls with bounded pool RSS & CPU measurement; `fixtures/extensions/catalog.json` passes; ontology host ops read-only; CLI exit codes `0`/`1`/`2`; `notes patch` refuses unsaved drafts; concurrent `notes patch` leaves 1 success + 1 exit `2` (no lock file); `notes context` byte-identical + uncut units + `lens`; optional RDF `1.1`/Turtle `1.1`/cached JSON-LD `1.1` export round-trips with zero HTTP fetches; canvas focus-only editing; Yrs convergence & backoff; W8 passes `docs/encyclopedia-library.md` §12. |
 
 ---
 
-## 11. Shipped Defaults
+## 11. Shipped Defaults (`docs/contracts/defaults.toml`)
 
 | Setting | Default | Override / Location |
 | --- | --- | --- |
@@ -924,7 +936,7 @@ CREATE VIRTUAL TABLE note_fts USING fts5(
 | Index / drafts location | OS local non-roaming app-data dir (`drafts`: `synchronous=FULL`) | `sync.json` chosen folder |
 | Catalog layout in sync folders | `1 file per event` (segments `500` / `1 MiB` only outside sync folders post-spike) | Internal + `catalog-sync.md` |
 | Catalog checkpoint threshold | `1,000` events or `16 MiB` | Internal |
-| `scope_ancestry` recursion guard | `128` max depth + `visited` cycle guard | `schema.sql` |
+| `scope_ancestry` recursion guard | `128` max depth + `visited` cycle guard (`\|` disallowed in IDs) | `docs/contracts/schema.sql` |
 | Transitive `max_depth` | `12` | `.notes-app/predicates.json` |
 | Predicate `cycle_policy` | `warn` | `.notes-app/predicates.json` |
 | Tree view `dir` / `depth` | `dir: "incoming"`, `depth: max_depth ?? 12` | Panel / view / block |
@@ -935,37 +947,20 @@ CREATE VIRTUAL TABLE note_fts USING fts5(
 | `--window-material` | `none` | Theme `tokens` map |
 | `free-form.css` / extensions | `off` per device | Device-local state |
 | `style_tag` pattern & cap | `^[a-z][a-z0-9-]{0,31}$`, max `8` tags/item | `.notes-app/rules/*.toml` |
-| WASM sandbox caps | `32 MiB` memory, `5M` fuel, `250 ms` watchdog (`50 ms` epoch tick), `1 MiB` payload/req/resp/res; **pooling disabled or small explicit cap until profiled** | Host runtime (manifest may lower) |
+| WASM sandbox caps | `32 MiB` memory, `5M` fuel, `250 ms` watchdog (`50 ms` epoch tick), `1 MiB` payload/req/resp/res; pooling disabled or small explicit cap until profiled | Host runtime (manifest may lower) |
 | Semantic Web export default | Optional lossy RDF `1.1` / Turtle `1.1` + locally cached JSON-LD `1.1` (no remote `@context` fetch) | CLI `--format` |
 | Collaboration retry backoff | `250 ms` base, `2x` factor, `30 s` cap, `+/-20%` jitter | Internal (`W7`) |
 
 ---
 
-## 12. Glossary
-
-* **Assertion qualifier:** Property attached to a specific `relation_edges` assertion via a stable `assertion_key` (authored as an inline span or indented child bullet).
-* **Empty slot:** Interface-only unasserted `required` or `x-notes.prompt: true` field rendered in the `record` inspector's direct tier without writing placeholder text.
-* **Epistemic lens:** Optional filter configuration inside views, view blocks, and `notes context` narrowing results by scheme, qualifier, inference depth, or `as_of` date.
-* **Orphan review:** Derived review row in the `diagnostics` panel for a block or note identity whose text vanished, offering Confirm/Dismiss.
-* **`record` panel:** The built-in sidebar property inspector panel tracking the active note/block scope and rendering schema-driven typed controls.
-* **Shape:** Cross-field schema constraint (`exactly_one_of`, `mutually_exclusive`, `requires_if`, `disjoint_with`) emitting non-blocking diagnostics.
-* **`style_tag`:** Pattern-validated tag emitted by `[[style]]` rules into `data-style` (max 8 per item) for selection by `free-form.css`.
-* **Transition:** Schema state-machine edge with optional `guard` and `require_input` batching within one store.
-* **View block:** Fenced `view` code block inside Markdown holding a saved view ID or inline JSON view spec.
-* **Vocabulary pack:** Read-only external ontology package stored in `<app-data>/vocab/<pack_id>/` surfaced seamlessly in `[[` completion.
-* **Window material:** Opt-in native shell vibrancy/Mica/acrylic selected by `--window-material`.
-* **Write-back:** View interaction (`on_drop`, `on_connect`) routed through the revision-checked patch path.
-
----
-
-## 13. Frozen Legacy `D#` Archive Map
+## 12. Frozen Legacy `D#` Archive Map
 
 `D#` IDs are permanently frozen at `D157`.
 
 | New Home | Legacy IDs |
 | --- | --- |
 | **ADRs (`docs/adr/`)** | `D1–D9`, `D13`, `D14`, `D16`, `D17`, `D23–D25`, `D32–D34`, `D40–D42`, `D46`, `D52`, `D58`, `D62`, `D70`, `D76`, `D95`, `D98`, `D102`, `D104`, `D107`, `D108`, `D110`, `D113`, `D117`, `D123`, `D126–D128`, `D132`, `D134`, `D137`, `D147–D149`, `D151`, `D154–D157` |
-| **Device Retirement (Section 5)** | `D119`, `D138`, `D139`, `D152` |
+| **Device Retirement (`docs/spec/device-retirement.md`)** | `D119`, `D138`, `D139`, `D152` |
 | **Living Spec (`docs/spec/`)** | `D10–D12`, `D15`, `D18–D22`, `D26–D31`, `D35–D39`, `D43–D45`, `D47`, `D50`, `D53–D57`, `D59–D61`, `D63–D69`, `D71`, `D74–D75`, `D77–D80`, `D82–D85`, `D88–D91`, `D96–D97`, `D99–D101`, `D103`, `D116`, `D118`, `D120–D122`, `D124–D125`, `D135–D136`, `D143–D145`, `D150`, `D153` |
 | **Fixture Catalogs (`fixtures/`)** | `D129–D131`, `D133`, `D140–D142`, `D146` *(plus contract fixtures for `D128`)* |
 | **Spikes** | `D46` (`yaml-corpus.md`), `D51` (`catalog-sync.md`), `D102` (`w2a-theme-loader.md`) |
