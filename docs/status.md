@@ -101,7 +101,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-PRP-04 | verified | `heading_property_paragraph_attachment_obeys_blank_and_block_boundaries` (CI) |
 | REQ-PRP-05 | verified | `extracts_typed_values_and_flags_duplicate_scope_keys`, `a_store_conflict_belongs_to_the_scope_that_holds_it` (CI) |
 | REQ-PRP-06 | verified | `seed_defaults_are_lowest_precedence_and_empty_or_null_are_not_unset`, `catalog_unset_stops_inheritance_and_remove_resumes_it_in_views_and_cache` (CI) |
-| REQ-PRP-07 | not built | The live app already withholds the value; pull request 250 adds the view status and the test |
+| REQ-PRP-07 | verified | `gate_oracle_fuzz`, `one_wrong_typed_scope_is_an_invalid_type_in_every_combining_mode` (CI) |
 | REQ-PRP-08 | verified | `merge_strategies_and_unset_resolve_structural_scopes_without_mutation`, `effective_merge_views_cache_and_resolver_match_d103` (CI) |
 | REQ-PRP-09 | verified | `combining_modes_skip_a_conflicted_scope`, `conflicted_or_misstored_unset_does_not_stop_a_combining_merge` (CI) |
 | REQ-PRP-10 | verified | `union_and_intersect_keep_json_types_distinct`, `min_max_mixing_numbers_and_dates_is_a_type_conflict`, `datetime_min_merge_uses_epoch_millisecond_tie_order_across_oracles` (CI) |
