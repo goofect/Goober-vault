@@ -1,6 +1,7 @@
 //! Creating, importing, exporting, backing up, renaming and trashing files.
 
 use crate::*;
+use tauri::ipc::{InvokeBody, Request};
 
 #[tauri::command]
 pub(crate) async fn note_create(
@@ -10,6 +11,66 @@ pub(crate) async fn note_create(
 ) -> HostResult<String> {
     let session = state.session()?;
     Ok(spawn_blocking(move || session.create_note(&path, &text)).await??)
+}
+
+/// Saves a pasted or dropped file next to a note and returns the path created. The request body
+/// is the file's bytes; the note path and file name arrive URL-encoded in headers.
+#[tauri::command]
+pub(crate) async fn attachment_save(
+    request: Request<'_>,
+    state: State<'_, AppState>,
+) -> HostResult<String> {
+    let session = state.session()?;
+    let note_path = decoded_header(request.headers().get("x-note-path"))?;
+    let name = decoded_header(request.headers().get("x-file-name"))?;
+    let InvokeBody::Raw(bytes) = request.body() else {
+        return Err(bad_attachment("the file's bytes are missing"));
+    };
+    // Refused before the bytes are copied again; the core checks the same limit.
+    if bytes.len() > VaultSession::ATTACHMENT_LIMIT_BYTES {
+        return Err(notes_core::Error::AttachmentTooLarge {
+            size: bytes.len(),
+            limit: VaultSession::ATTACHMENT_LIMIT_BYTES,
+        }
+        .into());
+    }
+    let bytes = bytes.clone();
+    Ok(spawn_blocking(move || session.save_attachment(&note_path, &name, &bytes)).await??)
+}
+
+fn bad_attachment(message: &str) -> HostError {
+    HostError {
+        code: "invalid_request",
+        message: message.into(),
+    }
+}
+
+/// A header value written with `encodeURIComponent`.
+fn decoded_header(value: Option<&tauri::http::HeaderValue>) -> HostResult<String> {
+    let text = value
+        .and_then(|value| value.to_str().ok())
+        .ok_or_else(|| bad_attachment("the note path or file name is missing"))?;
+    Ok(percent_encoding::percent_decode_str(text)
+        .decode_utf8()
+        .map_err(|_| bad_attachment("the note path or file name is not UTF-8"))?
+        .into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tauri::http::HeaderValue;
+
+    #[test]
+    fn headers_are_url_decoded_and_must_be_present() {
+        let value = HeaderValue::from_static("Gr%C3%BCn%2FPasted%20image.png");
+        assert_eq!(
+            decoded_header(Some(&value)).ok().as_deref(),
+            Some("Grün/Pasted image.png")
+        );
+        assert!(decoded_header(None).is_err());
+        assert!(decoded_header(Some(&HeaderValue::from_static("%FF"))).is_err());
+    }
 }
 
 /// Copies a source vault without modifying it. The destination may already exist; name
