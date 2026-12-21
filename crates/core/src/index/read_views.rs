@@ -730,7 +730,15 @@ where
         } else {
             Vec::new()
         };
-        let inferred = if view.kind == crate::views::SavedViewKind::Graph && view.tree.is_none() {
+        let include_inferred = view
+            .lens
+            .as_ref()
+            .and_then(|lens| lens.include_inferred)
+            .unwrap_or(true);
+        let inferred = if include_inferred
+            && view.kind == crate::views::SavedViewKind::Graph
+            && view.tree.is_none()
+        {
             self.inferred_view_edges()?
         } else {
             Vec::new()

@@ -422,6 +422,7 @@ fn view_request(
                 rules: Vec::new(),
                 on_drop: None,
                 on_connect: None,
+                lens: None,
                 canvas: Default::default(),
             }),
         ),

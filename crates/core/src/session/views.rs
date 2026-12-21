@@ -781,6 +781,7 @@ impl VaultSession {
                 rules: Vec::new(),
                 on_drop: None,
                 on_connect: None,
+                lens: None,
                 canvas: crate::graph::GraphCanvas::default(),
             }
         };
