@@ -195,6 +195,13 @@ impl<'de> Deserialize<'de> for OrderedLayoutValue {
     }
 }
 
+/// Refuses JSON that repeats an object member, which an ordinary parse would silently drop.
+pub(crate) fn check_unique_members(bytes: &[u8]) -> Result<(), String> {
+    serde_json::from_slice::<OrderedLayoutValue>(bytes)
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
 struct OrderedLayoutValueVisitor;
 
 impl<'de> Visitor<'de> for OrderedLayoutValueVisitor {
@@ -2676,6 +2683,31 @@ pub(crate) fn layout_directory(root: &Path) -> Result<Option<PathBuf>, LayoutDia
         }
     }
     Ok(Some(layouts))
+}
+
+/// `.notes-app` itself, created when missing and refused when it is not a real directory.
+pub(crate) fn ensure_app_directory(root: &Path) -> crate::Result<PathBuf> {
+    let app_data = root.join(".notes-app");
+    match fs::create_dir(&app_data) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(source) => {
+            return Err(crate::Error::Io {
+                path: app_data,
+                source,
+            });
+        }
+    }
+    let metadata = fs::symlink_metadata(&app_data).map_err(|source| crate::Error::Io {
+        path: app_data.clone(),
+        source,
+    })?;
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return Err(crate::Error::UnsafePatch(
+            ".notes-app must be a real directory".into(),
+        ));
+    }
+    Ok(app_data)
 }
 
 pub(crate) fn ensure_layout_directory(root: &Path) -> crate::Result<PathBuf> {
