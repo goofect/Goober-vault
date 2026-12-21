@@ -111,7 +111,7 @@ where
     /// Diagnostics found in note content: invalid front matter, duplicate IDs, non-UTF-8.
     pub fn diagnostics(&self) -> Result<Vec<Diagnostic>> {
         let mut stmt = self.conn.prepare(
-            "SELECT f.path, d.kind, d.message FROM file_diagnostics d JOIN files f ON f.file_id = d.file_id ORDER BY f.path",
+            "SELECT f.path, d.code, d.message FROM diagnostics d JOIN files f ON f.file_id = d.file_id WHERE d.source_tag='file' ORDER BY f.path, d.diag_id",
         )?;
         let rows = stmt.query_map([], |r| {
             Ok((
@@ -138,8 +138,9 @@ where
     pub fn workspace_metadata_problems(&self) -> Result<Vec<WorkspaceProblem>> {
         let mut stmt = self.conn.prepare(
             "SELECT f.path,d.code,d.severity,d.message,d.key
-             FROM metadata_diagnostics d JOIN files f ON f.file_id=d.file_id
-             ORDER BY f.path,d.diagnostic_id",
+             FROM diagnostics d JOIN files f ON f.file_id=d.file_id
+             WHERE d.source_tag='metadata'
+             ORDER BY f.path,d.diag_id",
         )?;
         let rows = stmt.query_map([], |row| {
             let severity = match row.get::<_, String>(2)?.as_str() {
