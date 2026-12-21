@@ -779,7 +779,7 @@ fn unreadable_regular_declarations_fall_back_with_diagnostics() {
     let mut permissions = std::fs::metadata(&binding_path)
         .expect("binding metadata")
         .permissions();
-    permissions.set_mode(0);
+    permissions.set_mode(0o0);
     std::fs::set_permissions(&binding_path, permissions).expect("make binding unreadable");
     if std::fs::File::open(&binding_path).is_err() {
         let binding = load_theme(directory.path(), None);
@@ -798,7 +798,7 @@ fn unreadable_regular_declarations_fall_back_with_diagnostics() {
     let mut permissions = std::fs::metadata(&theme_path)
         .expect("theme metadata")
         .permissions();
-    permissions.set_mode(0);
+    permissions.set_mode(0o0);
     std::fs::set_permissions(&theme_path, permissions).expect("make theme unreadable");
     if std::fs::File::open(&theme_path).is_err() {
         let theme = load_theme(directory.path(), None);
