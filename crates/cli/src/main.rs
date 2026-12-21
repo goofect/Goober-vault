@@ -147,6 +147,30 @@ enum Command {
         #[arg(long)]
         index: PathBuf,
     },
+    /// Export the note graph as csv-edges, Turtle or JSON-LD (optional, lossy). Reads an
+    /// existing index and never creates, updates or fetches anything.
+    GraphExport {
+        vault: PathBuf,
+        /// Existing per-user index file.
+        #[arg(long)]
+        index: PathBuf,
+        /// `csv-edges`, `turtle-1.1` (alias `rdf-1.1`) or `json-ld-1.1`.
+        #[arg(long)]
+        format: String,
+        /// Also export edges the declared rules infer.
+        #[arg(long)]
+        include_inferred: bool,
+        /// Prefix of the generated IRIs. Defaults to `urn:notes:`.
+        #[arg(long)]
+        base: Option<String>,
+        /// A locally cached JSON-LD `@context` file to embed. URLs are refused.
+        #[arg(long)]
+        context_file: Option<PathBuf>,
+        /// Run an optional lint over the declared concepts: `skos`. Findings go to stderr
+        /// as `lint<TAB>code<TAB>severity<TAB>message` and never change the exit code.
+        #[arg(long)]
+        lint: Option<String>,
+    },
     /// Render one note to sanitised HTML.
     Render {
         vault: PathBuf,
@@ -1551,6 +1575,56 @@ fn run(cli: Cli) -> Result<(), CliError> {
                 emit_json(serde_json::to_value(packet).map_err(|error| error.to_string())?)?;
             } else {
                 print!("{}", packet.text);
+            }
+        }
+        Command::GraphExport {
+            vault,
+            index,
+            format,
+            include_inferred,
+            base,
+            context_file,
+            lint,
+        } => {
+            let format =
+                notes_core::semantic_export::GraphFormat::parse(&format).ok_or_else(|| {
+                    format!(
+                        "unknown export format '{format}'; use csv-edges, turtle-1.1 or json-ld-1.1"
+                    )
+                })?;
+            if let Some(lint) = &lint
+                && lint != "skos"
+            {
+                return Err(format!("unknown lint '{lint}'; only 'skos' exists").into());
+            }
+            let mut options = notes_core::semantic_export::GraphExportOptions::default();
+            if let Some(base) = base {
+                options.base = base;
+            }
+            if let Some(path) = context_file {
+                options.context = Some(
+                    notes_core::semantic_export::load_cached_context(&path)
+                        .map_err(|error| error.to_string())?,
+                );
+            }
+            let vault = open(&vault)?;
+            let index = open_index(&vault, &index)?;
+            let edges = index
+                .export_edges(include_inferred)
+                .map_err(|error| error.to_string())?;
+            let text = notes_core::semantic_export::render(&edges, format, &options)
+                .map_err(|error| error.to_string())?;
+            print!("{text}");
+            if lint.is_some() {
+                for finding in index
+                    .skos_label_findings()
+                    .map_err(|error| error.to_string())?
+                {
+                    eprintln!(
+                        "lint\t{}\t{}\t{}",
+                        finding.code, finding.severity, finding.message
+                    );
+                }
             }
         }
         Command::Render { vault, note } => {

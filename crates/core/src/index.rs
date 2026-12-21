@@ -68,8 +68,8 @@ mod read_inspector;
 mod read_lookup;
 mod read_ontology_ops;
 pub use read_ontology_ops::{
-    DEFAULT_TRAVERSE_DEPTH, MAX_TRAVERSE_DEPTH, MAX_TRAVERSE_NODES, OntologyScheme, Traversal,
-    TraverseDirection, TraverseEdge, TraverseNode,
+    DEFAULT_TRAVERSE_DEPTH, ExportEdge, MAX_TRAVERSE_DEPTH, MAX_TRAVERSE_NODES, OntologyScheme,
+    SkosFinding, Traversal, TraverseDirection, TraverseEdge, TraverseNode,
 };
 mod read_overlay;
 pub use read_overlay::{

@@ -38,6 +38,7 @@ pub mod predicates;
 pub mod query;
 pub mod rules;
 pub mod search;
+pub mod semantic_export;
 pub mod session;
 pub mod source_offset;
 #[cfg(test)]
@@ -68,8 +69,8 @@ pub use index::{
     OverlayTraceStep, PropertyKey, TagCount,
 };
 pub use index::{
-    DEFAULT_TRAVERSE_DEPTH, MAX_TRAVERSE_DEPTH, MAX_TRAVERSE_NODES, OntologyScheme, Traversal,
-    TraverseDirection, TraverseEdge, TraverseNode,
+    DEFAULT_TRAVERSE_DEPTH, ExportEdge, MAX_TRAVERSE_DEPTH, MAX_TRAVERSE_NODES, OntologyScheme,
+    SkosFinding, Traversal, TraverseDirection, TraverseEdge, TraverseNode,
 };
 pub use markdown::{
     Analysis, AnchorStatus, Block, Frontmatter, Link, LinkKind, Rendered, SyntaxFacts, Tag,
