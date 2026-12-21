@@ -64,6 +64,8 @@ export interface EditorHooks {
   onTag?(tag: string): void;
   /** Content for a `![[note]]` embed. */
   embed?(target: string): Promise<EmbedContent | null>;
+  /** Enrichment line for a link's hover preview; see `PreviewHooks.badge`. */
+  badge?(path: string): Promise<string | null>;
   ancestorPaths?(): ReadonlySet<string>;
   mountMirror?(content: EmbedContent, container: HTMLElement, ancestors: ReadonlySet<string>): Promise<() => void> | (() => void);
   /** A URL for an image link, or why there is none. */
@@ -289,6 +291,7 @@ export function noteEditorExtensions(hooks: EditorHooks): Extension[] {
       followLink: (t, position) => hooks.onFollowLink(t, position),
       openTag: (t) => hooks.onTag?.(t),
       embed: hooks.embed,
+      badge: hooks.badge,
       ancestorPaths: hooks.ancestorPaths,
       mountMirror: hooks.mountMirror,
       image: hooks.image,

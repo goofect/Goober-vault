@@ -638,6 +638,7 @@ pub fn run(started: Instant) {
             commands::overlay::note_overlay,
             commands::overlay::concept_search,
             commands::overlay::inferred_edges,
+            commands::overlay::note_badges,
             commands::blocks::note_normalize_line_endings,
             commands::blocks::block_make_portable,
             commands::blocks::block_extract_plan,
