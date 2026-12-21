@@ -1,6 +1,6 @@
 //! Executable checks for the ontology overlay tables in `docs/contracts/schema.sql`
-//! (roadmap section 9 part 4; ontology items O1 to O3), plus the scaffold for the
-//! `cache_inferred_edges` versus oracle differential test (section 10).
+//! (REQ-ONT-17 to REQ-ONT-20), plus the scaffold for the
+//! `cache_inferred_edges` versus oracle differential test (REQ-ONT-26).
 //!
 //! Catalog-origin qualifiers stay behind the Dual-Authority Gate, so nothing here
 //! writes them. Inference itself is not built yet: the oracle below is a small Rust

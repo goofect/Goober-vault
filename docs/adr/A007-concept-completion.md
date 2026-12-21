@@ -4,7 +4,7 @@ Status: accepted (agent-chosen; roadmap revision 3 says labels "appear in `[[` a
 
 ## Context
 
-Roadmap sections 1, 6 and 10 require homonym labels, multilingual labels and vocabulary-pack terms in `[[` completion, with hover previews, such as `Field (abstract algebra)` and `Field (physics)`. Concepts are not files (A001), and nothing read `concept_labels`.
+The roadmap (revision 3) required homonym labels, multilingual labels and vocabulary-pack terms in `[[` completion, with hover previews, such as `Field (abstract algebra)` and `Field (physics)`. Concepts are not files (A001), and nothing read `concept_labels`.
 
 ## Decision
 

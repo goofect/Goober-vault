@@ -1,6 +1,6 @@
 # A010: Link targets resolve at read time
 
-Status: accepted (2026-12-21, Aidan). Deliberate difference from `docs/implementation-roadmap.md` section 9 and `docs/contracts/schema.sql`.
+Status: accepted (2026-12-21, Aidan). Deliberate difference from `docs/contracts/schema.sql`.
 
 ## Context
 

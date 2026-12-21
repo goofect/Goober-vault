@@ -4,7 +4,7 @@ Status: accepted (agent-chosen; roadmap revision 3 is silent on what a guard may
 
 ## Context
 
-`[[derive]]` and `[[style]]` rules carry a `when` formula; `[[derive_edge]]` (roadmap section 7 stage 3) did not, so every matching chain produced an edge. ADR A003 left the guard out because the roadmap does not say what it may read.
+`[[derive]]` and `[[style]]` rules carry a `when` formula; `[[derive_edge]]` did not, so every matching chain produced an edge. ADR A003 left the guard out because the roadmap does not say what it may read.
 
 ## Decision
 

@@ -388,7 +388,7 @@ pub enum CollabState {
         reason: String,
     },
     /// The `.md` file changed outside collaboration. Writing it back is paused until the
-    /// person resolves the three-way compare (7.6).
+    /// person resolves the three-way compare (REQ-EDT-16).
     Paused { disk_hash: String },
     /// The note cannot be shared; it stays a local session.
     Unsupported { reason: String },

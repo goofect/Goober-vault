@@ -1,4 +1,4 @@
-//! Markdown-origin `assertion_qualifiers` (roadmap section 7 stage 3, O2; Rekey PR 4).
+//! Markdown-origin `assertion_qualifiers` (REQ-ONT-21).
 //!
 //! A qualifier is a property written next to a relation, either on an indented child bullet
 //! under the relation's line (`child_block`) or as an inline `[key:: value]` span in the same
@@ -15,7 +15,7 @@ use rusqlite::{Transaction, params};
 use crate::Vault;
 use crate::index_keys::{AssertedRelation, assign_keys};
 
-/// Diagnostic code for a duplicate relation that has no `^anchor` (roadmap section 7, `Make portable`).
+/// Diagnostic code for a duplicate relation that has no `^anchor` (REQ-ONT-23).
 pub(super) const MAKE_PORTABLE_CODE: &str = "make_portable_suggested";
 
 struct Edge {

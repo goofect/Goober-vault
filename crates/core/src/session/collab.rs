@@ -250,7 +250,7 @@ impl VaultSession {
     /// take) the materialization lease (W7 step 3). The write goes through the ordinary
     /// revision-checked save, so it carries a write token and the watcher ignores it. When
     /// the file holds bytes that no materialization wrote, writing pauses and the state
-    /// names them for the three-way compare (7.6). Another device's live lease means it
+    /// names them for the three-way compare (REQ-EDT-16). Another device's live lease means it
     /// writes; this device only checks the file.
     pub fn collab_materialize(&self, key: &str) -> Result<crate::collab::CollabSync> {
         use crate::collab::{CollabState, MarkerRead};
@@ -391,7 +391,7 @@ impl VaultSession {
         }
     }
 
-    /// Finishes a three-way compare on a paused shared note (7.6): `text` is the editor
+    /// Finishes a three-way compare on a paused shared note (REQ-EDT-16): `text` is the editor
     /// text the person confirmed, checked against the file they compared with
     /// (`disk_hash`). The text becomes one local Yrs transaction, and the note is written
     /// with it at once, which ends the pause for every device.

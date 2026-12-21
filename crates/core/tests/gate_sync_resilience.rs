@@ -1,4 +1,4 @@
-//! Release gate 3 (roadmap section 10): sync and eviction resilience.
+//! Release gate 3 (INV-SYNC-02): sync and eviction resilience.
 //!
 //! Sync engines and cloud providers leave odd files in a vault: conflict copies, temporary
 //! namespaces, 0-byte stubs and placeholders. Whatever subset of them appears, in the vault or in

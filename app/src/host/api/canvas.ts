@@ -9,7 +9,7 @@ export const canvasApi = {
   canvasCardsMove: (request: CanvasMoveRequest) => invoke<SavedViewDocument>("canvas_cards_move", { request }),
   /** Adds and removes canvas cards; the core picks IDs and note identities. */
   canvasCardsEdit: (request: CanvasEditRequest) => invoke<SavedViewDocument>("canvas_cards_edit", { request }),
-  /** Imports a picked Obsidian `.canvas` file as a new canvas view (4.6). */
+  /** Imports a picked Obsidian `.canvas` file as a new canvas view (REQ-COL-04). */
   canvasImport: (path: string) => invoke<SavedViewDocument>("canvas_import", { path }),
   /** Exports a canvas view to a new `.canvas` file at the vault root; returns its path. */
   canvasExport: (viewId: string) => invoke<string>("canvas_export", { viewId }),

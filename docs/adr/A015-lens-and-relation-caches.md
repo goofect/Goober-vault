@@ -4,7 +4,7 @@ Status: accepted (agent-chosen where the roadmap is silent, flagged for review)
 
 ## Context
 
-Roadmap section 6 gives the lens five fields: `schemes`, `qualifier_filter`, `include_inferred`, `max_inference_hops` and `as_of`, and says saved views, fenced view blocks and `context.compile` accept it. It defines none of them beyond the name. Section 7 names `cache_relation_closure` and `cache_promoted_edges`, and the live index also has `cache_relation_edges`; section 9 and `schema.sql` define none of the three, so the roadmap gives no keys for them.
+The roadmap (revision 3) gave the lens five fields: `schemes`, `qualifier_filter`, `include_inferred`, `max_inference_hops` and `as_of`, and says saved views, fenced view blocks and `context.compile` accept it. It defines none of them beyond the name. It named `cache_relation_closure` and `cache_promoted_edges`, and the live index also has `cache_relation_edges`; its reference schema and `schema.sql` define none of the three, so the roadmap gives no keys for them.
 
 ## Decision
 

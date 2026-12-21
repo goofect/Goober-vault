@@ -521,7 +521,7 @@ fn selected_backup_path(path: &str, options: BackupOptions) -> bool {
         match top {
             // The vault identity always goes with a backup (D67).
             crate::identity::VAULT_FILE => true,
-            // Part of `.notes-app/`, with no option of its own to turn it off (§4.6).
+            // Part of `.notes-app/`, with no option of its own to turn it off.
             "extensions" => true,
             "schemas" | "predicates.json" | "tasks.json" => options.data_model,
             "catalog" => options.catalog,

@@ -74,7 +74,7 @@ pub struct BlockExtractPlanSummary {
     pub title: String,
     pub source_revision: Revision,
     pub referrers: Vec<BlockMoveReferrer>,
-    /// Values the extracted block inherits from ancestor scopes (5.1). The new note stops
+    /// Values the extracted block inherits from ancestor scopes (REQ-PAT-09). The new note stops
     /// inheriting them; `carry_over` lists the keys the plan writes into it.
     pub inherited: Vec<ExtractInheritedValue>,
     pub carry_over: Vec<String>,
