@@ -90,7 +90,7 @@ async function blockAtCursor() {
   return { view, path, session, revision, block };
 }
 
-/** Writes a portable anchor for the block under the cursor of the focused editor (5.6). */
+/** Writes a portable anchor for the block under the cursor of the focused editor. */
 async function makeBlockPortable() {
   const found = await blockAtCursor();
   if (!found) return;
@@ -366,7 +366,7 @@ function compareBindings(
     || left.order - right.order;
 }
 
-/** The menu on a note block: one entry, the same command as the palette's (5.9, D80). */
+/** The menu on a note block: one entry, the same command as the palette's (REQ-WRK-12). */
 function openBlockMenu(request: BlockMenuRequest) {
   if (state.readOnly) return;
   const extract = commands.find((command) => command.id === "block.extract_to_note");

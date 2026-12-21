@@ -3,7 +3,7 @@
 use super::*;
 
 impl VaultSession {
-    /// Opens (or restarts) the live parse for an editor session (7.2). `source` is the
+    /// Opens (or restarts) the live parse for an editor session (REQ-EDT-10). `source` is the
     /// session's exact text when it is not the file on disk (a restored draft); otherwise
     /// the note is read.
     pub fn live_open(
@@ -260,7 +260,7 @@ impl VaultSession {
         })
     }
 
-    /// Runs a fenced `view` block (6.3, D99). The body comes from the session's live
+    /// Runs a fenced `view` block (REQ-VUE-11). The body comes from the session's live
     /// document or the saved file, so the renderer never supplies a spec or formula text.
     /// The note holding the block is the reference note. A session sort applies to this
     /// run only. Nothing is written.

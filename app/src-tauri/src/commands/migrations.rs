@@ -1,4 +1,4 @@
-//! Declared migrations (5.8): list, plan (the dry run), and apply a reviewed plan.
+//! Declared migrations (REQ-EXT-09): list, plan (the dry run), and apply a reviewed plan.
 
 use crate::*;
 use notes_core::migrate::{MigrationReport, MigrationSummary};

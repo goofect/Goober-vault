@@ -149,7 +149,7 @@ class SliceBuffer implements EditorBuffer {
   sourceLength: number;
   valid = true;
   private mappedRange = false;
-  /** A list item or task slice may not gain a sibling (7.3). */
+  /** A list item or task slice may not gain a sibling (REQ-EDT-11). */
   listItem = false;
 
   constructor(

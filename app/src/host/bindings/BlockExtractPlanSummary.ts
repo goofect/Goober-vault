@@ -12,7 +12,7 @@ export type BlockExtractPlanSummary = { move_id: string, source: BlockRef, desti
  */
 embed_name: string, title: string, source_revision: Revision, referrers: Array<BlockMoveReferrer>,
 /**
- * Values the extracted block inherits from ancestor scopes (5.1). The new note stops
+ * Values the extracted block inherits from ancestor scopes (REQ-PAT-09). The new note stops
  * inheriting them; `carry_over` lists the keys the plan writes into it.
  */
 inherited: Array<ExtractInheritedValue>, carry_over: Array<string>,
