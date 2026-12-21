@@ -88,6 +88,9 @@ pub enum Error {
     /// reserved left-out marker (D127). `needed` is the character count that would fit.
     #[error("context_limit_too_small: need {needed} characters")]
     ContextLimitTooSmall { needed: usize },
+    /// An attachment is bigger than the app will save from a paste or drop.
+    #[error("that file is {size} bytes; attachments over {limit} bytes are not saved")]
+    AttachmentTooLarge { size: usize, limit: usize },
     /// A collaboration request on a shared note could not be carried out (W7).
     #[error("{0}")]
     Collab(String),
@@ -138,6 +141,7 @@ impl Error {
             Error::LiveStale(_) => "live_stale",
             Error::Live(_) => "live",
             Error::ContextLimitTooSmall { .. } => "context_limit_too_small",
+            Error::AttachmentTooLarge { .. } => "attachment_too_large",
             Error::Collab(_) => "collab",
             Error::CollabStaleDisk(_) => "stale_disk",
         }
