@@ -59,4 +59,7 @@ pub enum DiagnosticKind {
     OrphanedNoteProperties,
     /// A journal records a value move whose destination or source step is unfinished.
     PropertyMoveInterrupted,
+    /// A file under `.notes-app/schemes/` or `.notes-app/concepts/` could not be read or did
+    /// not match its declared shape, or a concept redirect could not be applied.
+    InvalidConceptDeclaration,
 }
