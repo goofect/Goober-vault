@@ -658,7 +658,7 @@ mod tests {
     }
 
     fn fixtures_dir() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/extensions")
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/extensions")
     }
 
     fn catalog() -> Vec<Fixture> {
