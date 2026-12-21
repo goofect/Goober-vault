@@ -635,6 +635,8 @@ pub fn run(started: Instant) {
             commands::files::path_trash,
             commands::lookup::note_anchors,
             commands::lookup::note_blocks,
+            commands::overlay::note_overlay,
+            commands::overlay::concept_search,
             commands::blocks::note_normalize_line_endings,
             commands::blocks::block_make_portable,
             commands::blocks::block_extract_plan,
