@@ -1,6 +1,6 @@
 # Fixture catalogs
 
-Catalogs of fixture cases for the legacy decisions that section 12 of `docs/implementation-roadmap.md` assigns to `fixtures/`. These catalogs record the rule and the cases required; they hold no case data yet. Existing schema example fixtures stay in `spec/fixtures/`.
+Catalogs of fixture cases for the legacy decisions that [the legacy ID map](../docs/archive/legacy-id-map.md) assigns to `fixtures/`. These catalogs record the rule and the cases required; they hold no case data yet. Existing schema example fixtures stay in `spec/fixtures/`.
 
 - [D129](D129.md): A note deleted outside the app and later recreated at the same path is a new note with a n…
 - [D130](D130.md): An app-only value on a block is written only once the block has a minted catalog ID, and t…
