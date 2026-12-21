@@ -39,6 +39,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | ID | State | Evidence |
 | --- | --- | --- |
 | REQ-ONT-02 | verified | the three named tests in `crates/core/src/session/tests.rs` |
+| REQ-ONT-03 | verified | `DefineRelationDialog.test.tsx`, `PropertyInspector.test.tsx` |
 
 ## VUE: Queries and views
 
