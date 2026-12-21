@@ -2528,7 +2528,7 @@ mod tests {
         let mut permissions = fs::metadata(&manifest_path)
             .expect("read manifest metadata")
             .permissions();
-        permissions.set_mode(0);
+        permissions.set_mode(0o0);
         fs::set_permissions(&manifest_path, permissions).expect("make manifest unreadable");
 
         match fs::read(&manifest_path) {
