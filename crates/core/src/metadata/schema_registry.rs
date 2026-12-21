@@ -132,6 +132,13 @@ impl SchemaRegistry {
         constructor_selection(constructors, schema_hints)
     }
 
+    /// Whether a schema file already claims this ID.
+    pub(crate) fn declares(&self, schema_id: &str) -> bool {
+        self.documents
+            .iter()
+            .any(|document| document.id == schema_id)
+    }
+
     pub(crate) fn constructor_definition(&self, schema_id: &str) -> Option<&ConstructorDefinition> {
         let mut documents = self
             .documents

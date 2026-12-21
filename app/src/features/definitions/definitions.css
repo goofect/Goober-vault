@@ -20,6 +20,16 @@
 .definition-dialog select:focus-visible,
 .definition-actions button:focus-visible { outline: var(--focus-ring); outline-offset: calc(var(--space) / 2); }
 
+.definition-dialog { max-height: 85vh; overflow: auto; }
+.definition-dialog input[type="radio"],
+.definition-dialog input[type="checkbox"] { min-height: 0; }
+.definition-match { margin: 0 0 calc(2 * var(--space)); padding: 0; border: 0; }
+.definition-pair { display: flex; align-items: center; gap: calc(2 * var(--space)); margin-bottom: calc(2 * var(--space)); }
+.definition-pair input { flex: 1; min-width: 0; }
+.definition-fields { margin: 0; padding: 0; list-style: none; }
+.definition-fields li { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto; gap: calc(2 * var(--space)); align-items: center; min-height: var(--row-height); }
+.definition-key { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 .definition-error { color: var(--danger); }
 
 .definition-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: calc(2 * var(--space)); margin-top: calc(3 * var(--space)); }

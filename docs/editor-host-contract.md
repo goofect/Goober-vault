@@ -176,6 +176,9 @@ writes them, and refuses a file that changed since it was read, a file it cannot
 that would add a diagnostic, and a read-only vault. The saved file has its keys in alphabetical
 order and keeps its line endings.
 
+`typeDefine(draft)` writes `.notes-app/schemas/<id>.schema.json` for a new type and returns
+that path. It never replaces a file or reuses an ID, and refuses a read-only vault.
+
 ## Stage 2 Host API — implemented (Codex, 2026-12-07)
 
 Implemented from the consumer proposal. Rust commands, typed events, host client methods,
