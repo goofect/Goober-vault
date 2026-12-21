@@ -8780,3 +8780,83 @@ fn in_degree_distinct_and_in_edge_count_exclude_self_edges_and_count_occurrences
         );
     }
 }
+
+/// Stored relations as `(predicate, source path, target path)`.
+fn stored_relations(index: &Index) -> Vec<(String, String, Option<String>)> {
+    let mut stmt = index
+        .conn
+        .prepare(
+            "SELECT e.predicate,s.path,t.path FROM relation_edges e
+               JOIN files s ON s.file_id=e.source_file_id
+               LEFT JOIN files t ON t.file_id=e.target_file_id
+              ORDER BY e.predicate,s.path,t.path",
+        )
+        .unwrap();
+    stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap()
+}
+
+#[test]
+fn undeclared_typed_links_are_relations_in_a_plain_vault() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("A.md"), "- linked:: [[B]]\n").unwrap();
+    fs::write(dir.path().join("B.md"), "Body.\n").unwrap();
+    fs::write(
+        dir.path().join("C.md"),
+        "---\nmany: [\"[[A]]\", \"[[B]]\"]\nwords: [one, two]\n---\n[[A]]\n",
+    )
+    .unwrap();
+    let (_index_dir, mut index) = index_for(&dir);
+    index.sync(&Vault::open(dir.path()).unwrap()).unwrap();
+
+    let edge = |predicate: &str, source: &str, target: &str| {
+        (
+            predicate.to_string(),
+            source.to_string(),
+            Some(target.to_string()),
+        )
+    };
+    assert_eq!(
+        stored_relations(&index),
+        vec![
+            edge("linked", "A.md", "B.md"),
+            edge("many", "C.md", "A.md"),
+            edge("many", "C.md", "B.md"),
+        ]
+    );
+    let inferred: i64 = index
+        .conn
+        .query_row("SELECT COUNT(*) FROM cache_inferred_edges", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(inferred, 0);
+}
+
+#[test]
+fn the_first_and_last_undeclared_relation_come_and_go_incrementally() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("A.md"), "Body.\n").unwrap();
+    fs::write(dir.path().join("B.md"), "Body.\n").unwrap();
+    let (_index_dir, mut index) = index_for(&dir);
+    index.sync(&Vault::open(dir.path()).unwrap()).unwrap();
+    assert_eq!(stored_relations(&index).len(), 0);
+
+    fs::write(dir.path().join("A.md"), "- linked:: [[B]]\n").unwrap();
+    index.sync(&Vault::open(dir.path()).unwrap()).unwrap();
+    assert_eq!(stored_relations(&index).len(), 1);
+    assert_query_caches_match_oracles(&index);
+
+    fs::write(dir.path().join("A.md"), "Nothing here.\n").unwrap();
+    index.sync(&Vault::open(dir.path()).unwrap()).unwrap();
+    assert_eq!(stored_relations(&index).len(), 0);
+    let cached: i64 = index
+        .conn
+        .query_row("SELECT COUNT(*) FROM cache_relation_edges", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(cached, 0);
+}
