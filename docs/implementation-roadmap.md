@@ -486,6 +486,14 @@ A person MUST be able to add a property of any name from the inspector and MUST 
 - **Approval:** approved
 - **Basis:** INV-OPEN-01
 
+#### REQ-PRP-02: Make a type from a note
+
+A person MUST be able to make a type from a note without editing JSON. Making one MUST NOT replace a file or reuse an existing type's ID, and the ID MUST match `^[a-z0-9][a-z0-9-]{0,63}$`. A read-only vault MUST NOT offer it.
+
+- **Done when:** `a_defined_type_matches_the_note_it_came_from`, `defining_a_type_never_replaces_a_file`, `type_ids_are_safe_file_names` and `DefineTypeDialog.test.tsx` pass.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01
+
 **Text still to move**
 
 ##### Stage 2: Offsets, patching, metadata, and enrichment (O1)
