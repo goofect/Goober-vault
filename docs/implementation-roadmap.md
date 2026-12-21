@@ -222,41 +222,7 @@ This gate must pass before Phase O2 introduces catalog qualifiers.
 
 ### Verification by subsystem
 
-#### Editor, workbench, and styling
-
-- The Stage 4 physical-device spike passes on each platform, including CJK IME.
-- The `@codemirror/view >= 6.28.5` leak check passes, and `EditorView.atomicRanges` is used.
-- Live mirrors converge.
-- A WASM Comrak slice split is rejected, and the cycle guard stops recursion.
-- `Cmd+Z` is unified across stores.
-- Deleting all layouts and the keymap leaves the fallback app.
-- Keymap `when` precedence and dual-matched `schema:` atoms work.
-- Live Preview line height does not vary.
-- `--window-material` fallbacks work.
-- `style_tag` puts at most 8 valid tags in `data-style`.
-- `free-form.css` and the makers pass `docs/free-form-css.md` §9 and §23.
-
-#### Extensions, CLI, canvas, collaboration, and library
-
-*Extensions*
-
-- The Wasmtime `Store` drops cleanly across 1,000 calls, with bounded pool RSS and a CPU measurement.
-- `fixtures/extensions/catalog.json` passes.
-- Ontology host operations are read-only.
-
-*CLI and export*
-
-- CLI exit codes are `0`/`1`/`2`.
-- `notes patch` refuses unsaved drafts.
-- Concurrent `notes patch` runs leave 1 success and 1 exit `2`, with no lock file.
-- `notes context` output is byte-identical, keeps units uncut, and supports `lens`.
-- Optional RDF `1.1`/Turtle `1.1`/cached JSON-LD `1.1` export round-trips with zero HTTP fetches.
-
-*Canvas, collaboration, and library*
-
-- Canvas editing is focus-only.
-- Yrs convergence and backoff work.
-- W8 passes `docs/encyclopedia-library.md` §12.
+Each topic's checks are in the "Done when" lines of its requirements.
 
 ---
 
@@ -1405,39 +1371,134 @@ Raw HTML shown in the app MUST pass the sanitizer, which removes active content.
 - **Done when:** `sanitizer_removes_active_content`, `sanitizer_drops_only_the_classes_that_cover_the_window` pass.
 - **Approval:** approved
 
-**Text still to move**
+#### REQ-EDT-04: The inspector leads with what is set here
 
-**Inspector.** Ship the `record` panel in Stage 2's minimal, fixed 3-panel host. It supports direct and collapsed tiers, empty `required`/`prompt` slots, and array item controls.
+The inspector MUST show a scope's own properties first, group more than five inherited or computed ones, and keep unused optional fields behind "Add property".
 
-##### Stage 4: CodeMirror sessions, live mirrors, Live Preview, and undo
+- **Done when:** `PropertyInspector.test.tsx` passes.
+- **Approval:** approved
+- **Detail:** [Editor and inspector](spec/editor-and-inspector.md#the-inspector)
 
-**WebView / CodeMirror 6 spike gate** (`docs/spikes/stage-4-editor.md`).
+#### REQ-EDT-05: Required fields wait as empty slots
 
-- Require **`@codemirror/view >= 6.28.5`** for the `EditContext` leak fix.
-- Wire **`EditorView.atomicRanges`**, not the deprecated `PluginField.atomicRanges`.
-- Validate:
-  - Boundaries between adjacent block `Decoration.replace` and point block widgets.
-  - Mitigation of drag-selection flicker.
-  - Effects of viewport clipping on in-app find and printing.
-  - View-tree corruption telemetry (`ChildCursor.findPos`, `measureVisibleLineHeights`, `drawForLine`, `posAtCoords`).
-- **Verify CJK IME on physical devices.** This is mandatory on all three engines (macOS WKWebView, Linux WebKitGTK, Windows WebView2) and covers:
-  - Chinese Pinyin widget retention.
-  - Korean IME blur during composition (regression for WebView2 `#5475`).
-  - Hangul toggling (tracking WebView2 `#5637` under Tauri v2).
-  - Safari-class atomic-widget selection behavior.
-- **Do not adopt static-until-focus** for document mirrors. Mirrors use viewport-bounded live mounting; only `W6` canvas cards mount on focus.
+A `required` or `x-notes.prompt` field with no value MUST show as an empty slot that writes nothing until filled and takes no focus on open.
 
-**Sessions and live mirrors.**
+- **Done when:** `PropertyInspector.slots.test.tsx` passes.
+- **Approval:** approved
+- **Basis:** INV-PORT-01
+- **Detail:** [Editor and inspector](spec/editor-and-inspector.md#the-inspector)
 
-- Keep one canonical session per `(vault_id, note_entity_id)`, with `LiveDoc` sync debounced at ~`150 ms`.
-- Run synchronous WASM Comrak slice-split validation (`'wasm-unsafe-eval'` CSP) and path-scoped embed cycle guards.
+#### REQ-EDT-06: Lists have typed item controls
 
-**Live Preview.** Combine `Decoration.replace`, `StateField`, and `EditorView.atomicRanges`. Rebuild incrementally for changed ranges plus the viewport margin.
+Array fields MUST show one control per item, typed from the schema's `items`, and MUST keep unsupported item schemas read-only.
 
-**Reload and undo.**
+- **Done when:** `PropertyInspector.list-items.test.tsx` passes.
+- **Approval:** approved
+- **Detail:** [Editor and inspector](spec/editor-and-inspector.md#the-inspector)
 
-- Reload clean files directly, and use a three-way compare for dirty ones.
-- Unify `Cmd+Z` across Markdown transactions and append-only catalog events. Undoing a first write emits `remove`, never `unset`.
+#### REQ-EDT-07: Empty link slots offer the right notes
+
+An empty link slot MUST offer the same suggestions and labels as `[[` completion, limited to the predicate's range, and write through the patch path.
+
+- **Done when:** `PropertyInspector.slots.test.tsx` passes.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Editor and inspector](spec/editor-and-inspector.md#the-inspector)
+
+#### REQ-EDT-08: A shown default can be written
+
+A muted default MUST offer "Set value", which writes it as an authored value in the field's declared storage.
+
+- **Done when:** `PropertyInspector.slots.test.tsx` passes.
+- **Approval:** approved
+- **Detail:** [Editor and inspector](spec/editor-and-inspector.md#the-inspector)
+
+#### REQ-EDT-09: One session per note
+
+Each note MUST have one editing session, and every live view of it MUST converge on that session.
+
+- **Done when:** `mirror.integration.test.ts` passes.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Editor and inspector](spec/editor-and-inspector.md#sessions-and-mirrors)
+
+#### REQ-EDT-10: Typing syncs after a short pause
+
+Live sync MUST send edits after about 150 ms idle, and MUST drop an answer that newer edits have overtaken.
+
+- **Done when:** `liveSync.test.ts` passes.
+- **Approval:** approved
+- **Detail:** [Editor and inspector](spec/editor-and-inspector.md#sessions-and-mirrors)
+
+#### REQ-EDT-11: An edit cannot split a mirrored block
+
+An edit that would split a mirrored block MUST be refused as it happens, and refused while the Comrak checker is not ready.
+
+- **Done when:** `splitCheck.test.ts` passes.
+- **Approval:** approved
+- **Basis:** INV-PARSE-01
+- **Detail:** [Editor and inspector](spec/editor-and-inspector.md#sessions-and-mirrors)
+
+#### REQ-EDT-12: Embedding stops at a repeat
+
+Transclusion MUST stop when a block recurs on its own path.
+
+- **Done when:** The test "mirrors a block of the same note and stops only when that block recurs" passes.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Editor and inspector](spec/editor-and-inspector.md#sessions-and-mirrors)
+
+#### REQ-EDT-13: Mirrors mount near the viewport
+
+Document mirrors MUST mount live within a margin of the viewport and MUST NOT wait for focus; only canvas cards mount on focus.
+
+- **Done when:** A test to write scrolls a long note and finds mirrors live without focusing them.
+- **Approval:** approved
+- **Detail:** [Editor and inspector](spec/editor-and-inspector.md#sessions-and-mirrors)
+
+#### REQ-EDT-14: Live Preview never edits the note
+
+Live Preview MUST change only what is drawn, never the document.
+
+- **Done when:** `livePreview.test.ts` passes.
+- **Approval:** approved
+- **Basis:** INV-PORT-01
+- **Detail:** [Editor and inspector](spec/editor-and-inspector.md#live-preview)
+
+#### REQ-EDT-15: Hidden text is atomic
+
+Replaced ranges MUST be registered with `EditorView.atomicRanges`, on `@codemirror/view` 6.28.5 or later.
+
+- **Done when:** `livePreview.views.test.ts` passes.
+- **Approval:** approved
+- **Detail:** [Editor and inspector](spec/editor-and-inspector.md#live-preview)
+
+#### REQ-EDT-16: Outside changes never clobber typing
+
+A clean note MUST reload an outside change directly, and a dirty one MUST offer a three-way compare.
+
+- **Done when:** `threeWay.test.ts` passes, as does `an_external_edit_pauses_writing_until_the_compare_is_resolved`.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Editor and inspector](spec/editor-and-inspector.md#reload-and-undo)
+
+#### REQ-EDT-17: Undo covers both stores
+
+Undo MUST step through text edits and app value changes in the order done, and undoing a first write MUST remove the value, not unset it.
+
+- **Done when:** `session.undo.test.ts` passes.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Editor and inspector](spec/editor-and-inspector.md#reload-and-undo)
+
+#### REQ-EDT-18: Wider block widgets wait for real input tests
+
+Block-replacement widgets MUST NOT be expanded until Pinyin and Hangul composition pass on physical WKWebView, WebKitGTK, and WebView2.
+
+- **Done when:** Release gate 4 passes on each platform.
+- **Approval:** gated by Physical-device CJK IME gate
+- **Basis:** INV-PLAT-01
+- **Detail:** [Editor and inspector](spec/editor-and-inspector.md#live-preview)
 
 ### WRK: Workbench and styling
 
@@ -1448,68 +1509,468 @@ The file tree MUST render only the rows near the viewport.
 - **Done when:** `app/src/features/file-tree/FileTree.test.tsx` passes.
 - **Approval:** approved
 
-**Text still to move**
+#### REQ-WRK-03: Layouts are declared files
 
-##### W1: Workbench
+Layouts MUST be pane trees in `.notes-app/layouts/` over the closed panel kinds, and unknown members MUST survive a read.
 
-- Declared layouts: 11 panel kinds, a fallback 3-panel host, docks, and `follow_focus`.
-- Command registry, palette, and keymap (`when` grammar).
-- **Constructors** (`block.extract_to_note`).
+- **Done when:** `parses_nested_layouts_and_retains_unknown_members`, `appendix_b_layout_tree_loads_with_required_panel_members` pass.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#layouts)
+
+#### REQ-WRK-04: The app works with no layout
+
+With no layout or keymap, or only invalid ones, the app MUST open a usable fallback workspace.
+
+- **Done when:** `Workspace.test.tsx` passes.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#layouts)
+
+#### REQ-WRK-05: Panel IDs are stable without being written
+
+A panel MAY omit `id` and `name`, and MUST then get the same ones at every load from its place in the tree.
+
+- **Done when:** `layout_panel_view_reads_expression_from_layout_file_and_rejects_unknown_ids`, `accepts_the_long_ids_the_layout_loader_generates` pass.
+- **Approval:** approved
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#layouts)
+
+#### REQ-WRK-06: Following focus does not take it
+
+A `follow_focus` panel MUST track the last focused editor's note without taking keyboard focus.
+
+- **Done when:** A test to write moves between editors and checks the panel's note and the focused element.
+- **Approval:** approved
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#layouts)
+
+#### REQ-WRK-07: Problems need no view file
+
+The `diagnostics` and `conflicts` panels MUST work without a saved view.
+
+- **Done when:** `diagnostics_panel_is_a_supported_builtin_panel_kind` passes, as do `ProblemsPanel.test.tsx` and `ConflictsPanel.test.tsx`.
+- **Approval:** approved
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#layouts)
+
+#### REQ-WRK-08: Layout edits lose nothing
+
+A layout write MUST keep unknown members and key order, refuse a stale revision, and never write a layout the reader rejects.
+
+- **Done when:** `layout_saves_preserve_unknown_members_and_reject_stale_revisions`, `layout_edits_reject_new_reader_diagnostics_but_keep_existing_ones`, `layout_edit_noop_keeps_the_original_bytes` pass.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#layouts)
+
+#### REQ-WRK-09: Resizing stays on the device
+
+Resizing a pane MUST change device-local sizes, not the layout file.
+
+- **Done when:** The test "stores resized split weights in device-local workspace state" passes.
+- **Approval:** approved
+- **Basis:** INV-SYNC-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#layouts)
+
+#### REQ-WRK-10: Your keys beat the built-ins
+
+`keymap.json` MUST override built-in bindings; a `when` with more atoms MUST beat one with fewer, and a later entry MUST win a tie.
+
+- **Done when:** `commands.test.ts` passes.
+- **Approval:** approved
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#commands-and-keys)
+
+#### REQ-WRK-11: When clauses use a closed set
+
+`when` MUST accept only `panel:<kind>`, `selection`, `dirty`, `clean`, and `schema:<id>`, each negatable, and `schema:` MUST be true for every schema the focused note matches.
+
+- **Done when:** `keymapWhen.test.ts` passes.
+- **Approval:** approved
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#commands-and-keys)
+
+#### REQ-WRK-12: Constructors come from schemas
+
+New-note constructors MUST come only from declared schema recipes and MUST NOT overwrite an existing file.
+
+- **Done when:** `schema_files_contribute_only_declared_constructor_recipes`, `constructor_creation_keeps_two_racing_actions_from_overwriting_each_other` pass.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#constructors)
+
+#### REQ-WRK-13: Theme tokens apply whole and readable
+
+Theme tokens MUST come from files, apply only when the whole theme is valid, and fall back when text contrast cannot be met.
+
+- **Done when:** `invalid_theme_files_never_apply_partial_tokens`, `shipped_base_palette_passes_every_contrast_pair`, `unrepairable_text_foreground_falls_back_without_partial_tokens` pass.
+- **Approval:** approved
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#look)
+
+#### REQ-WRK-14: Line heights do not move
+
+Styling MUST NOT change a Live Preview line height between cursor states.
+
+- **Done when:** `lineBoxes.test.ts` passes, as does `text_size_above_the_fixed_line_height_boundary_falls_back_with_a_diagnostic`.
+- **Approval:** approved
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#look)
+
+#### REQ-WRK-15: Visual rules set named tokens
+
+`[[style]]` rules MUST set only `--rule-*` tokens from a closed list, and an invalid value MUST be reported.
+
+- **Done when:** `style_shapes_targets_keys_and_values_are_closed_and_typed`, `values_must_be_valid_css_for_their_property` pass.
+- **Approval:** approved
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#look)
+
+#### REQ-WRK-16: Style tags are bounded names
+
+`style_tag` MUST put at most 8 tags matching `^[a-z][a-z0-9-]{0,31}$` into `data-style`.
+
+- **Done when:** `matching_style_tags_accumulate_in_order_deduplicate_and_stop_at_eight`, `style_tag_names_are_validated_without_dropping_the_other_tokens` pass.
+- **Approval:** approved
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#look)
+
+#### REQ-WRK-17: Scoped styles stay in their scope
+
+Styles for view blocks and canvas cards MUST NOT leak between scopes, with or without `@scope` support.
+
+- **Done when:** `scopeIsolation.test.ts` passes.
+- **Approval:** approved
+- **Basis:** INV-PROG-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#look)
+
+#### REQ-WRK-18: Window materials are opt-in
+
+`--window-material` MUST default to `none` and MUST fall back to `none` when unavailable, unreadable, or when reduced transparency is on.
+
+- **Done when:** `unavailable_materials_and_reduced_transparency_resolve_to_none`, `unknown_window_material_reports_info_and_falls_back_to_none` pass, as does `material.test.ts`.
+- **Approval:** approved
+- **Basis:** INV-PROG-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#look)
+
+#### REQ-WRK-19: Custom CSS is filtered before use
+
+`free-form.css` MUST reach the renderer only as text the core has parsed and filtered, with every remote address removed, and a file over 256 KiB MUST be skipped whole.
+
+- **Done when:** `permits_data_and_theme_asset_urls_but_drops_other_addresses`, `decodes_escaped_url_functions_and_rejects_dynamic_addresses`, and `skips_an_oversized_stylesheet_whole` pass, and a test to write loads the file in the app.
+- **Approval:** approved
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#look)
+
+#### REQ-WRK-20: Custom CSS is off until this device turns it on
+
+`free-form.css` MUST apply only when this device has enabled it outside the vault.
+
+- **Done when:** The "missing or off switch" test in the free-form CSS guide.
+- **Approval:** approved
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#look)
+
+#### REQ-WRK-21: Custom CSS cannot lock you out
+
+Protected rules MUST keep the workbench and command palette visible and line metrics fixed, and safe start, the CLI, and a boot guard MUST each be able to turn custom CSS off.
+
+- **Done when:** The protected-rule and recovery tests in the free-form CSS guide.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#look)
+
+#### REQ-WRK-22: Custom CSS has named hooks
+
+The app MUST put the `data-part` and `data-panel-kind` hooks on its parts.
+
+- **Done when:** A test to write finds each hook on its element.
+- **Approval:** approved
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#look)
+
+#### REQ-WRK-23: The style maker touches only its block
+
+A style maker write MUST change only its own marked block, and MUST write nothing while a marker is unpaired.
+
+- **Done when:** `text_outside_the_markers_and_custom_blocks_is_untouched_by_a_write` and `an_unpaired_marker_gives_css_maker_unbalanced_and_blocks_every_write` pass, and a test to write drives the style maker in the app.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#look)
+
+#### REQ-WRK-24: Maker actions are commands
+
+Every layout maker action MUST be a registered command.
+
+- **Done when:** The test "registers the sheet and every maker action in the command registry" passes.
+- **Approval:** approved
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#commands-and-keys)
 
 ### EXT: Extensions and CLI
 
-**Text still to move**
+#### REQ-EXT-01: Extensions run in a sandbox with limits
 
-##### Semantic Web interop boundary
+Every extension call MUST run in a fresh store under limits of 32 MiB memory, 5M fuel, a 250 ms watchdog, and 1 MiB payloads.
 
-| Status | Scope |
-| --- | --- |
-| **Supported** (optional, explicitly lossy adapters) | **RDF 1.1 / Turtle 1.1**, and **JSON-LD 1.1** using **locally cached `@context`s only** |
-| **Export lint only** | **SKOS** integrity rules (`S13`, `S14`, `S27`) and non-transitive `skos:broader`, as optional export diagnostics (`info`/`warning`) |
-| **Deferred** until finalized and supported by mainstream libraries | **RDF 1.2** triple terms (`<<(...)>>` / `rdf:reifies`), **JSON-LD 1.2 / 1.3**, and **SHACL 1.2 Rules** |
+- **Done when:** `runtime_invocation_uses_abi_v1_and_a_fresh_store_for_each_call`, `runtime_drops_stores_after_fuel_memory_and_timeout_traps`, `runtime_limits_payload_and_result_sizes_and_stubs_host_requests`, `runtime_catalog_cases_report_their_expected_diagnostics` pass.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Extensions and cli](spec/extensions-and-cli.md#extensions)
 
-- **No remote contexts:** Never fetch a JSON-LD `@context` over HTTP at runtime. Doing so can run orders of magnitude slower than plain JSON parsing, pull contexts of `1.5 MB+` such as `schema.org`, and add SSRF exposure.
-- **No SKOS vault constraints:** SKOS rules clash with casual personal tagging, so they never constrain the vault.
+#### REQ-EXT-02: Extensions are enabled per device, by consent
 
-##### W4: Extension sandbox
+An extension MUST stay off until the person on this device agrees to what it may do.
 
-- **Contract:** ABI v1, manifest v1, and a fresh `Store` per call.
-- **Limits:** `32 MiB` memory, `5M` fuel, and a `250 ms` watchdog at a `50 ms` epoch tick. Enforce them with a `ResourceLimiter`, a supervised ticker, and a `max_wasm_stack` guard.
-- **Extension kinds:** `command`, `importer`, and `exporter`, enabled through `extensions-enabled.json`.
-- **Read-only ontology host operations:** `ontology.get_schemes`, `ontology.get_predicates`, and `graph.traverse`.
-- **Pooling:** Do **not** use the default 1,000-slot `PoolingAllocationConfig`, which trades RSS against a ~2x CPU cliff. Defer pooling until profiled.
-- **`wasmi`:** Use only for rare cold hooks.
+- **Done when:** `extensions.test.ts` passes.
+- **Approval:** approved
+- **Basis:** INV-SYNC-01
+- **Detail:** [Extensions and cli](spec/extensions-and-cli.md#extensions)
 
-##### W5: CLI, migrations, and Ontology O3
+#### REQ-EXT-03: Extension writes are confirmed
 
-- **`notes` CLI:** `index`, `validate`, `query`, `patch`, `migrate`, `transfer`, `catalog`, `doctor`, and `context`. It refuses notes with an unsaved draft (`note_has_unsaved_draft`).
-- **Migrations** and context slices (with `lens`).
-- **Integrated Ontology O3:**
-  - `vocab/` packs surface in `[[` completion.
-  - Optional export to lossy `rdf-1.1`/`turtle-1.1`, locally cached `json-ld-1.1`, and `csv-edges`.
-  - SKOS lint is opt-in only.
-  - RDF 1.2, JSON-LD 1.3, and SHACL 1.2 Rules are deferred.
+Command, importer, and exporter results MUST pass the same gate, apply only after confirmation, and write nowhere the person did not pick.
+
+- **Done when:** `command_results_register_under_the_extension_id_and_apply_only_after_confirmation`, `importers_and_exporters_run_through_the_same_gate`, `exporter_results_write_only_to_the_user_picked_folder_outside_the_vault` pass.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Extensions and cli](spec/extensions-and-cli.md#extensions)
+
+#### REQ-EXT-04: Ontology host calls only read
+
+`ontology.get_schemes`, `ontology.get_predicates`, and `graph.traverse` MUST be read-only, need `read_index`, and accept no SQL or formula text.
+
+- **Done when:** `ontology_operations_need_read_index_and_answer_from_the_session` passes.
+- **Approval:** provisional
+- **Basis:** INV-CORE-01
+- **Detail:** [Extensions and cli](spec/extensions-and-cli.md#host-operations)
+
+#### REQ-EXT-05: Instance pooling waits for a profile
+
+The host MUST NOT use a large pooling allocator until profiling shows it is worth it.
+
+- **Done when:** A measurement over 1,000 calls records memory and CPU.
+- **Approval:** approved
+- **Detail:** [Extensions and cli](spec/extensions-and-cli.md#extensions)
+
+#### REQ-EXT-06: CLI exit codes mean one thing
+
+The `notes` CLI MUST exit `0` on success, `1` on failure, and `2` only for a conflict.
+
+- **Done when:** `runtime_invalid_input_exits_1_not_conflict_code_2`, `patch_requires_replace_confirmation_and_stale_revisions_exit_two` pass.
+- **Approval:** approved
+- **Detail:** [Extensions and cli](spec/extensions-and-cli.md#the-notes-cli)
+
+#### REQ-EXT-07: The CLI will not write over a draft
+
+`notes patch` MUST refuse a note with an unsaved draft, and MUST refuse when it cannot read the draft store.
+
+- **Done when:** `patch_refuses_a_saved_draft_without_changing_the_note_or_draft_store`, `patch_fails_closed_on_an_unreadable_draft_database` pass.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Extensions and cli](spec/extensions-and-cli.md#the-notes-cli)
+
+#### REQ-EXT-08: Racing patches give one winner
+
+Concurrent patches from one revision MUST give one save and one conflict, without a lock file.
+
+- **Done when:** `racing_patch_commands_with_one_revision_produce_one_save_and_one_conflict` passes.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Extensions and cli](spec/extensions-and-cli.md#the-notes-cli)
+
+#### REQ-EXT-09: Migrations are reviewed and run once
+
+A migration MUST apply only the reviewed plan and record its spec hash and outcome, so it runs once across devices.
+
+- **Done when:** `migrations_from_the_app_apply_only_the_reviewed_plan`, `concurrent_apply_processes_record_one_migration_result` pass.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Extensions and cli](spec/extensions-and-cli.md#migrations)
+
+#### REQ-EXT-10: Context slices are repeatable
+
+`notes context` MUST give byte-identical output for the same inputs, never cut inside a block, and accept a lens.
+
+- **Done when:** `concurrent_context_compiles_return_identical_bytes`, `context_max_chars_cuts_between_blocks_and_reports_left_out_counts`, `a_context_lens_adds_inferred_edges_only_when_asked_and_respects_its_hop_limit` pass.
+- **Approval:** approved
+- **Detail:** [Extensions and cli](spec/extensions-and-cli.md#context-slices)
+
+#### REQ-EXT-11: Graph export is lossy and offline
+
+Graph export MUST be optional, cover note-to-note edges only, and never fetch anything.
+
+- **Done when:** `turtle_round_trips_every_edge_including_awkward_paths`, `a_context_url_is_refused_and_never_fetched`, `csv_edges_lists_stored_edges_and_adds_inferred_ones_on_request` pass.
+- **Approval:** provisional
+- **Detail:** [Extensions and cli](spec/extensions-and-cli.md#graph-export)
+
+#### REQ-EXT-12: SKOS checks never constrain a vault
+
+SKOS lint MUST run only when asked and MUST NOT change an exit code or refuse a write.
+
+- **Done when:** `the_skos_lint_is_opt_in_and_never_changes_the_exit_code` passes.
+- **Approval:** provisional
+- **Detail:** [Extensions and cli](spec/extensions-and-cli.md#graph-export)
+
+#### REQ-EXT-13: Newer Semantic Web drafts wait
+
+RDF 1.2, JSON-LD 1.3, and SHACL 1.2 Rules MAY be supported once they are final and in mainstream libraries.
+
+- **Done when:** Not defined yet.
+- **Approval:** deferred
+- **Detail:** [Extensions and cli](spec/extensions-and-cli.md#graph-export)
 
 ### COL: Canvas and collaboration
 
-**Text still to move**
+#### REQ-COL-01: The canvas works without a GPU
 
-##### W7: Collaboration
+The canvas MUST work with Canvas2D and the DOM; WebGPU is an optional enhancement.
 
-- Opt-in Yrs CRDT logs and a single-writer lease materializer.
-- Retry backoff: `250 ms` base, `2x` factor, `30 s` cap, `+/-20%` jitter.
-- Client-scoped Yrs `UndoManager`.
-- Gated on dual-write reliability lessons.
+- **Done when:** The test "draws edges and minimap nodes with Canvas2D when WebGPU is unavailable" passes.
+- **Approval:** approved
+- **Basis:** INV-PROG-01
+- **Detail:** [Canvas and collaboration](spec/canvas-and-collaboration.md#the-canvas)
+
+#### REQ-COL-02: Only the focused card edits
+
+A canvas card MUST mount an editor only while focused.
+
+- **Done when:** The test "mounts a live editor only while focused and restores its selection after blur" passes.
+- **Approval:** approved
+- **Detail:** [Canvas and collaboration](spec/canvas-and-collaboration.md#the-canvas)
+
+#### REQ-COL-03: Moving cards changes only positions
+
+Moving a card MUST save only coordinates and keep the rest of the view file.
+
+- **Done when:** `canvas_moves_save_coordinates_and_keep_the_rest_of_the_view` passes.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Canvas and collaboration](spec/canvas-and-collaboration.md#the-canvas)
+
+#### REQ-COL-04: Canvas files go in and out safely
+
+Importing a JSON Canvas file MUST create a new view, and exporting MUST NOT replace a file.
+
+- **Done when:** `obsidian_canvas_imports_as_a_new_view_and_exports_without_replacing_a_file` passes.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Canvas and collaboration](spec/canvas-and-collaboration.md#the-canvas)
+
+#### REQ-COL-05: Collaboration is opt-in
+
+Co-editing MUST stay off until the synced `.notes-app/collab.json` shares the vault or a folder.
+
+- **Done when:** `yrs_binding_refuses_malformed_updates_and_does_not_activate_by_default`, `collaboration_paths_name_the_shared_note_or_the_opt_in` pass.
+- **Approval:** approved
+- **Detail:** [Canvas and collaboration](spec/canvas-and-collaboration.md#collaboration)
+
+#### REQ-COL-06: One device writes the file at a time
+
+Only the holder of the lease MUST write a shared note's Markdown.
+
+- **Done when:** `lease_is_held_until_it_expires`, `another_devices_live_lease_means_it_writes_and_release_hands_over` pass.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Canvas and collaboration](spec/canvas-and-collaboration.md#collaboration)
+
+#### REQ-COL-07: Peers converge and undo stays yours
+
+Devices MUST converge on the same text, and undo MUST revert only this device's edits.
+
+- **Done when:** `empty_sessions_converge_after_the_first_local_edit`, `devices_that_seed_the_same_text_at_once_do_not_duplicate_it`, `undo_reverts_only_this_devices_edits` pass.
+- **Approval:** approved
+- **Detail:** [Canvas and collaboration](spec/canvas-and-collaboration.md#collaboration)
+
+#### REQ-COL-08: Different histories are never merged silently
+
+Starting texts that differ MUST NOT be merged without the person.
+
+- **Done when:** `different_starting_texts_are_never_merged` passes.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Canvas and collaboration](spec/canvas-and-collaboration.md#collaboration)
+
+#### REQ-COL-09: Retries back off
+
+A transient sync failure MUST retry after 250 ms, doubling to 30 s with 20% jitter, reset on progress, and offer "Retry sync".
+
+- **Done when:** `backoff_follows_d118`, `the_collaboration_backoff_matches_the_contract` pass.
+- **Approval:** approved
+- **Detail:** [Canvas and collaboration](spec/canvas-and-collaboration.md#collaboration)
 
 ### LIB: Encyclopedia Library
 
-**Text still to move**
+#### REQ-LIB-01: Reference works are never changed
 
-##### W8: Encyclopedia Library
+The library MUST treat sources as read-only, and removing a work MUST leave its source and every note untouched.
 
-- `L0–L4`, with read-only works in `<app-data>/library/`.
-- `ref:` citations link as `reference` entities, and do not count toward `backlink_count`/`in_degree_distinct`.
-- Companion: `docs/encyclopedia-library.md`.
+- **Done when:** `citations_round_trip_and_show_unresolved_once_the_work_is_removed` passes.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Encyclopedia library](encyclopedia-library.md#3-principles)
+
+#### REQ-LIB-02: The library lives outside the vault
+
+Library databases MUST be per-user app data, never in the vault, and rebuildable from the sources.
+
+- **Done when:** `citations_round_trip_and_show_unresolved_once_the_work_is_removed`, `changed_sources_are_indexed_again_and_versions_rebuild` pass.
+- **Approval:** approved
+- **Basis:** INV-IDX-01
+- **Detail:** [Encyclopedia library](encyclopedia-library.md#6-indexing)
+
+#### REQ-LIB-03: Search works while indexing
+
+Titles MUST be searchable before later passes finish, and an interrupted index MUST resume.
+
+- **Done when:** `titles_are_searchable_before_the_later_passes_finish`, `an_interrupted_index_resumes_where_it_stopped` pass.
+- **Approval:** approved
+- **Detail:** [Encyclopedia library](encyclopedia-library.md#6-indexing)
+
+#### REQ-LIB-04: Reference content is untrusted
+
+Archives and HTML MUST be limited, path-checked, and sanitized, and shown without scripts or network access.
+
+- **Done when:** `hostile_archives_are_refused_or_neutralized`, `hostile_markup_is_neutralized` pass.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Encyclopedia library](encyclopedia-library.md#10-security-and-licensing)
+
+#### REQ-LIB-05: Citations are plain links
+
+A citation MUST be a standard Markdown `ref:` link with a readable label, and MUST show unresolved rather than change when its work is gone.
+
+- **Done when:** `citations_are_ordinary_markdown_links`, `citations_round_trip_through_their_link` pass.
+- **Approval:** approved
+- **Basis:** INV-PORT-01
+- **Detail:** [Encyclopedia library](encyclopedia-library.md#8-integration-with-the-vault)
+
+#### REQ-LIB-06: Reference links do not count as backlinks
+
+`ref:` links MUST NOT count toward `backlink_count` or `in_degree_distinct`.
+
+- **Done when:** A test to write indexes a note with a `ref:` link and reads both counts.
+- **Approval:** approved
+- **Detail:** [Encyclopedia library](encyclopedia-library.md#8-integration-with-the-vault)
+
+#### REQ-LIB-07: Excerpts are asked for and credited
+
+An excerpt MUST be inserted only on request, as a quote with attribution and the work's license.
+
+- **Done when:** `excerpts_quote_and_credit` passes.
+- **Approval:** approved
+- **Detail:** [Encyclopedia library](encyclopedia-library.md#8-integration-with-the-vault)
+
+#### REQ-LIB-08: Suggestions never block typing
+
+Suggestions MUST run off the UI thread and discard answers for an older context.
+
+- **Done when:** The test "drops an answer that a newer question overtook" passes.
+- **Approval:** approved
+- **Detail:** [Encyclopedia library](encyclopedia-library.md#7-finding-relevant-articles)
+
+#### REQ-LIB-09: Reference links have their own table
+
+Citations SHOULD be indexed apart from note links, so a vault can list the notes that cite a work.
+
+- **Done when:** A test to write lists the notes citing one work.
+- **Approval:** approved
+- **Detail:** [Encyclopedia library](encyclopedia-library.md#8-integration-with-the-vault)
+
+#### REQ-LIB-10: Semantic matching is opt-in and local
+
+Semantic matching MAY be added, off by default and run only on the device.
+
+- **Done when:** Not defined yet.
+- **Approval:** deferred
+- **Detail:** [Encyclopedia library](encyclopedia-library.md#7-finding-relevant-articles)
 
 ### Shared reference
 
@@ -1616,17 +2077,17 @@ Parallel and deferred work:
 
 | Workstream | Starts after | Delivers | Companion or notes |
 | --- | --- | --- | --- |
-| **W1** | Stage 2, W2a *(editor panels need Stage 4)* | Workbench: layouts, commands, keymap, Constructors | [Details](#w1-workbench) |
+| **W1** | Stage 2, W2a *(editor panels need Stage 4)* | Workbench: layouts, commands, keymap, Constructors | [WRK](#wrk-workbench-and-styling) |
 | **W1b** | W1 | Layout maker | `docs/free-form-css.md` §4, §8–§9 |
 | **W2a** | Stage 0 | Base tokens, cascade layers, Live Preview height probe, theme loader, `@scope` / `[data-scope-id]` isolation | `docs/spikes/w2a-theme-loader.md` |
 | **W2b** | W2a | Native window materials behind `--window-material` (`none`, `auto`, `vibrancy`, `mica`, `acrylic`) | Reduced transparency falls back to `none` |
 | **W2c** | W2a, W1, W5 *(`data-style` needs W3)* | Free-form CSS file (`themes/free-form.css`, off per device) and style maker | `docs/free-form-css.md` §5–§9, §22–§23 |
 | **W3** | Stage 3 expressions, W2a | Visual rules (`[[style]]`), `--rule-*` tokens, `style_tag` → `data-style` (max 8 tags/item) | — |
-| **W4** | W1 registry, Stage 2 patches, Stage 3 queries | Wasmtime extension sandbox | [Details](#w4-extension-sandbox) |
-| **W5** | Stage 2 patches, Stage 3 queries | `notes` CLI, migrations, context slices, Integrated Ontology O3 | [Details](#w5-cli-migrations-and-ontology-o3) |
+| **W4** | W1 registry, Stage 2 patches, Stage 3 queries | Wasmtime extension sandbox | [EXT](#ext-extensions-and-cli) |
+| **W5** | Stage 2 patches, Stage 3 queries | `notes` CLI, migrations, context slices, Integrated Ontology O3 | [EXT](#ext-extensions-and-cli) |
 | **W6** | Stage 4 sessions, W1, Stage 3 predicates | Spatial canvas: Canvas2D/DOM required, WebGPU optional, focus-only cards, `on_connect` write-back | — |
-| **W7** | Stage 4 sessions, undo | Opt-in Yrs collaboration | [Details](#w7-collaboration) |
-| **W8** | Stage 2, Stage 3, W1, W2a | Encyclopedia Library | [Details](#w8-encyclopedia-library) |
+| **W7** | Stage 4 sessions, undo | Opt-in Yrs collaboration | [COL](#col-canvas-and-collaboration) |
+| **W8** | Stage 2, Stage 3, W1, W2a | Encyclopedia Library | [LIB](#lib-encyclopedia-library) |
 
 ---
 
