@@ -127,6 +127,20 @@ pub struct InferredEdgeRow {
     pub via: Vec<String>,
 }
 
+/// What a link or a preview adds for a note beyond its name: why it was found, or that it
+/// has been replaced. Only notes with something to say are returned.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct NoteBadge {
+    pub path: String,
+    /// `active`, `deprecated`, `split` or `merged`.
+    pub status: String,
+    /// What the note was merged into, split into or replaced by.
+    pub redirect: Option<OverlayEntityRef>,
+    pub redirect_kind: Option<String>,
+    /// Labels from schemes, packs or the catalog (not the note's own title and aliases).
+    pub labels: Vec<String>,
+}
+
 /// The inferred edges of one predicate, capped.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 pub struct InferredEdges {
@@ -318,6 +332,50 @@ where
             });
         }
         Ok(InferredEdges { edges, truncated })
+    }
+
+    /// Badges for up to 200 note paths, in the order asked. A note with nothing to add, or
+    /// not indexed, is left out.
+    pub fn note_badges(&self, paths: &[String]) -> Result<Vec<NoteBadge>> {
+        let mut out = Vec::new();
+        for path in paths.iter().take(MAX_OVERLAY_ROWS) {
+            let Some((file_id, status)) = self
+                .conn
+                .query_row(
+                    "SELECT f.file_id, COALESCE(e.status, 'active') FROM files f
+                       LEFT JOIN entities e ON e.entity_id = f.file_id WHERE f.path = ?1",
+                    [path],
+                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+                )
+                .optional()?
+            else {
+                continue;
+            };
+            let labels: Vec<String> = {
+                let mut stmt = self.conn.prepare_cached(
+                    "SELECT label FROM concept_labels
+                      WHERE entity_id = ?1 AND origin <> 'frontmatter' AND kind <> 'hidden'
+                      ORDER BY kind = 'pref' DESC, label_id LIMIT 5",
+                )?;
+                stmt.query_map([&file_id], |r| r.get(0))?
+                    .collect::<rusqlite::Result<_>>()?
+            };
+            let redirect = self
+                .redirects(&file_id, true)?
+                .into_iter()
+                .find(|redirect| redirect.other.path.is_some());
+            if status == "active" && labels.is_empty() && redirect.is_none() {
+                continue;
+            }
+            out.push(NoteBadge {
+                path: path.clone(),
+                status,
+                redirect_kind: redirect.as_ref().map(|r| r.kind.clone()),
+                redirect: redirect.map(|r| r.other),
+                labels,
+            });
+        }
+        Ok(out)
     }
 
     fn labels_of(&self, entity_id: &str) -> Result<Vec<OverlayLabel>> {
@@ -788,5 +846,82 @@ mod tests {
         );
         // A limit smaller than the rows says so instead of dropping silently.
         assert!(reader.inferred_edges("part", 0).unwrap().truncated);
+    }
+
+    #[test]
+    fn badges_cover_status_redirects_and_extra_labels_only() {
+        let (_v, _i, index) = setup(&[("A.md", "x\n"), ("B.md", "x\n"), ("C.md", "x\n")], &[]);
+        let id = |path: &str| -> String {
+            index
+                .conn
+                .query_row("SELECT file_id FROM files WHERE path = ?1", [path], |r| {
+                    r.get(0)
+                })
+                .unwrap()
+        };
+        let reader = IndexReader::borrowed(&index.conn);
+        let all = ["A.md", "B.md", "C.md", "Missing.md"].map(String::from);
+        assert!(reader.note_badges(&all).unwrap().is_empty());
+        let (a, b) = (id("A.md"), id("B.md"));
+        index
+            .conn
+            .execute(
+                "UPDATE entities SET status = 'merged' WHERE entity_id = ?1",
+                [&a],
+            )
+            .unwrap();
+        index
+            .conn
+            .execute(
+                "INSERT INTO entity_redirects(old_entity_id, new_entity_id, kind) VALUES(?1, ?2, 'merged_into')",
+                [&a, &b],
+            )
+            .unwrap();
+        index
+            .conn
+            .execute(
+                "INSERT INTO concept_labels(entity_id, label, lang, kind, origin) VALUES(?1, 'Nick', '', 'alt', 'catalog'), (?1, 'Typo', '', 'hidden', 'catalog')",
+                [&id("C.md")],
+            )
+            .unwrap();
+        let badges = reader.note_badges(&all).unwrap();
+        assert_eq!(badges.len(), 2, "{badges:?}");
+        assert_eq!(badges[0].path, "A.md");
+        assert_eq!(badges[0].status, "merged");
+        assert_eq!(
+            badges[0].redirect.as_ref().unwrap().path.as_deref(),
+            Some("B.md")
+        );
+        assert_eq!(badges[0].redirect_kind.as_deref(), Some("merged_into"));
+        assert_eq!(badges[1].path, "C.md");
+        assert_eq!(badges[1].labels, ["Nick"], "hidden labels are not shown");
+    }
+
+    #[test]
+    fn link_suggestions_also_match_scheme_and_catalog_labels_of_a_note() {
+        let (_v, _i, index) = setup(&[("Alpha.md", "x\n"), ("Beta.md", "x\n")], &[]);
+        let id: String = index
+            .conn
+            .query_row(
+                "SELECT file_id FROM files WHERE path = 'Beta.md'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let reader = IndexReader::borrowed(&index.conn);
+        assert!(reader.suggest_links("nick", 10).unwrap().is_empty());
+        index
+            .conn
+            .execute(
+                "INSERT INTO concept_labels(entity_id, label, lang, kind, origin) VALUES(?1, 'Nickname', '', 'alt', 'catalog')",
+                [&id],
+            )
+            .unwrap();
+        let found = reader.suggest_links("nick", 10).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].path, "Beta.md");
+        assert_eq!(found[0].alias.as_deref(), Some("Nickname"));
+        // The note's own title still finds it the usual way.
+        assert_eq!(reader.suggest_links("bet", 10).unwrap()[0].alias, None);
     }
 }
