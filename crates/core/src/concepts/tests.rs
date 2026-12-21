@@ -153,3 +153,71 @@ fn redirects_to_unknown_concepts_or_that_close_a_cycle_are_dropped_with_a_diagno
     assert!(redirects("c").is_empty());
     assert_eq!(codes(&registry), ["redirect_unusable", "redirect_unusable"]);
 }
+
+#[test]
+fn packs_load_in_folder_order_with_the_same_formats_and_the_vault_shadows_a_clash() {
+    let vault_dir = vault(&[
+        ("schemes/shared.json", r#"{"title":"Vault"}"#),
+        ("concepts/shared.ndjson", "{\"id\":\"v\"}\n"),
+    ]);
+    let packs = tempfile::tempdir().unwrap();
+    let write = |pack: &str, path: &str, text: &str| {
+        let full = packs.path().join(pack).join(path);
+        fs::create_dir_all(full.parent().unwrap()).unwrap();
+        fs::write(full, text).unwrap();
+    };
+    write("b-pack", "schemes/own.json", r#"{"title":"Own B"}"#);
+    write("a-pack", "schemes/own.json", r#"{"title":"Own A"}"#);
+    write("a-pack", "concepts/own.ndjson", "{\"id\":\"x\"}\n");
+    write("a-pack", "schemes/shared.json", r#"{"title":"Pack"}"#);
+    write("a-pack", "concepts/shared.ndjson", "{\"id\":\"p\"}\n");
+    write(".hidden", "schemes/h.json", r#"{"title":"H"}"#);
+    let mut registry = ConceptRegistry::load(vault_dir.path());
+    let before = registry.content_hash.clone();
+    registry.add_packs(packs.path());
+    assert_ne!(registry.content_hash, before);
+    // a-pack comes first, so it keeps `own`; b-pack's clash is reported and dropped.
+    assert_eq!(registry.schemes["own"].title, "Own A");
+    assert!(registry.schemes["own"].from_pack);
+    assert_eq!(registry.schemes["own"].pack_id.as_deref(), Some("a-pack"));
+    assert_eq!(registry.schemes["shared"].title, "Vault");
+    assert!(!registry.schemes["shared"].from_pack);
+    let ids: Vec<_> = registry.concepts.iter().map(|c| c.entity_id()).collect();
+    assert_eq!(ids, ["concept:shared:v", "concept:own:x"]);
+    assert!(registry.concepts[1].from_pack && !registry.concepts[0].from_pack);
+    let found = codes(&registry);
+    assert_eq!(
+        found
+            .iter()
+            .filter(|c| **c == "pack_scheme_shadowed")
+            .count(),
+        2,
+        "{:?}",
+        registry.diagnostics
+    );
+    assert!(found.contains(&"pack_id_invalid"));
+}
+
+#[test]
+fn a_missing_vocab_folder_is_no_packs_and_changes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut registry = ConceptRegistry::load(dir.path());
+    let before = registry.content_hash.clone();
+    registry.add_packs(&dir.path().join("vocab"));
+    assert_eq!(registry.content_hash, before);
+    assert!(registry.diagnostics.is_empty());
+}
+
+#[test]
+fn a_bad_concepts_file_in_a_pack_skips_that_file_only_and_names_the_pack() {
+    let packs = tempfile::tempdir().unwrap();
+    let full = packs.path().join("pk/concepts");
+    fs::create_dir_all(&full).unwrap();
+    fs::write(full.join("bad.ndjson"), "not json\n").unwrap();
+    fs::write(full.join("good.ndjson"), "{\"id\":\"g\"}\n").unwrap();
+    let mut registry = ConceptRegistry::default();
+    registry.add_packs(packs.path());
+    assert_eq!(registry.concepts.len(), 1);
+    assert_eq!(registry.diagnostics.len(), 1);
+    assert_eq!(registry.diagnostics[0].path, "vocab/pk/concepts/bad.ndjson");
+}
