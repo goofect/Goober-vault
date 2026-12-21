@@ -1,4 +1,4 @@
-//! Read-only ontology queries for extensions (roadmap section 8, W4): the declared concept
+//! Read-only ontology queries for extensions (REQ-EXT-04): the declared concept
 //! schemes, and a bounded walk along one predicate. Nothing here names a predicate or a
 //! scheme; callers pass them. Every answer is capped and says when it was cut.
 
@@ -10,7 +10,7 @@ pub const MAX_TRAVERSE_NODES: usize = 1000;
 /// The deepest walk one traversal makes, whatever the predicate allows (the hard cap on
 /// `max_depth` in `predicates.json`).
 pub const MAX_TRAVERSE_DEPTH: u8 = 32;
-/// Used when the predicate declares no `max_depth` (roadmap section 11).
+/// Used when the predicate declares no `max_depth` (REQ-ONT-04).
 pub const DEFAULT_TRAVERSE_DEPTH: u8 = 12;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -185,7 +185,7 @@ pub struct ExportEdge {
     pub origins: Vec<String>,
 }
 
-/// A finding of the opt-in SKOS label lint (roadmap section 6, interop boundary).
+/// A finding of the opt-in SKOS label lint (REQ-EXT-12).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SkosFinding {
     /// SKOS integrity condition: `S13` or `S14`.

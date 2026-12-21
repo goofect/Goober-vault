@@ -1,6 +1,6 @@
 // Pure helpers for the layout maker (W1b, docs/free-form-css.md section 4). They only build
 // requests for the core's `LayoutEdit`; structure, panel-ID writing and reader validation stay in
-// Rust. Nothing here names a panel, saved view or layout (invariant 10): the panel kinds are the
+// Rust. Nothing here names a panel, saved view or layout (INV-OPEN-01): the panel kinds are the
 // closed list of D31.
 
 import type { LayoutDocument, LayoutEdit, LayoutNode } from "../../host";

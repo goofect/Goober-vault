@@ -2,7 +2,7 @@
 //!
 //! Built from the note's text with the core's Comrak analysis, so headings and links are
 //! the ones the index sees. Only the interop keys `aliases` and `tags` are read from
-//! front matter (invariant 10).
+//! front matter (INV-OPEN-01).
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
