@@ -544,7 +544,7 @@ CREATE TABLE relation_edge_sources(
   source_path TEXT NOT NULL,
   target_path TEXT,
   target_text TEXT NOT NULL,
-  origin TEXT NOT NULL CHECK(origin IN ('authored','promoted')),
+  origin TEXT NOT NULL CHECK(origin IN ('authored','promoted','both')),
   block_id TEXT,
   source_file_id TEXT NOT NULL,
   source_scope_id TEXT NOT NULL,
@@ -562,19 +562,36 @@ CREATE INDEX relation_edge_sources_by_predicate
   ON relation_edge_sources(predicate,source_path,target_path);
 CREATE INDEX relation_edge_sources_by_target
   ON relation_edge_sources(predicate,target_path,source_path);
+-- An edge that is both authored and promoted is one row with origin 'both'. Its row span is the
+-- authored one; the promoted link's span lives here.
+CREATE TABLE relation_edge_promotions(
+  edge_id INTEGER PRIMARY KEY REFERENCES relation_edge_sources(edge_id) ON DELETE CASCADE,
+  byte_start INTEGER NOT NULL,
+  byte_end INTEGER NOT NULL
+);
+-- One row per origin an edge has: a 'both' edge shows once as authored and once as promoted.
+CREATE VIEW relation_edge_facets AS
+  SELECT edge_id,predicate,origin_key,source_path,target_path,target_text,origin,block_id,byte_start,byte_end
+    FROM relation_edge_sources WHERE origin IN ('authored','promoted')
+  UNION ALL
+  SELECT edge_id,predicate,origin_key,source_path,target_path,target_text,'authored',block_id,byte_start,byte_end
+    FROM relation_edge_sources WHERE origin='both'
+  UNION ALL
+  SELECT e.edge_id,e.predicate,e.origin_key,e.source_path,e.target_path,e.target_text,'promoted',e.block_id,p.byte_start,p.byte_end
+    FROM relation_edge_sources e JOIN relation_edge_promotions p ON p.edge_id=e.edge_id;
 CREATE VIEW promoted_edges AS
   SELECT predicate,origin_key,source_path,target_path,target_text,origin,block_id,byte_start,byte_end
-    FROM relation_edge_sources WHERE origin='promoted';
+    FROM relation_edge_facets WHERE origin='promoted';
 CREATE VIEW relation_edges AS
   SELECT predicate,origin_key,source_path,target_path,target_text,origin,block_id,byte_start,byte_end
-    FROM relation_edge_sources
+    FROM relation_edge_facets
   UNION ALL
   SELECT r.inverse,e.origin_key,e.target_path,e.source_path,e.source_path,e.origin,e.block_id,e.byte_start,e.byte_end
-    FROM relation_edge_sources e JOIN predicate_rules r ON r.name=e.predicate
+    FROM relation_edge_facets e JOIN predicate_rules r ON r.name=e.predicate
    WHERE r.inverse IS NOT NULL AND e.target_path IS NOT NULL
   UNION ALL
   SELECT e.predicate,e.origin_key,e.target_path,e.source_path,e.source_path,e.origin,e.block_id,e.byte_start,e.byte_end
-    FROM relation_edge_sources e JOIN predicate_rules r ON r.name=e.predicate
+    FROM relation_edge_facets e JOIN predicate_rules r ON r.name=e.predicate
    WHERE r.symmetric=1 AND e.target_path IS NOT NULL;
 CREATE VIEW relation_closure AS
   WITH RECURSIVE walk(predicate,source_path,target_path,depth,max_depth) AS (

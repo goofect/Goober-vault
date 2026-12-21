@@ -280,6 +280,7 @@ pub(super) fn refresh_relation_caches(
         }
     }
 
+    let authored_edges;
     {
         let source_filter = if full_rebuild {
             String::new()
@@ -332,11 +333,13 @@ pub(super) fn refresh_relation_caches(
                     block_id: block_id.clone(),
                     byte_start,
                     byte_end,
+                    promoted_span: None,
                 });
             }
         }
-        insert_edges(tx, pending)?;
+        authored_edges = pending;
     }
+    let mut promoted_edges = Vec::new();
 
     if predicates
         .definitions
@@ -445,11 +448,13 @@ pub(super) fn refresh_relation_caches(
                     block_id: Some(block_id.clone()),
                     byte_start: Some(start),
                     byte_end: Some(end),
+                    promoted_span: None,
                 });
             }
         }
-        insert_edges(tx, pending)?;
+        promoted_edges = pending;
     }
+    insert_edges(tx, merge_origins(authored_edges, promoted_edges))?;
 
     if full_rebuild {
         tx.execute_batch(
@@ -961,6 +966,63 @@ struct PendingEdge {
     block_id: Option<String>,
     byte_start: Option<u32>,
     byte_end: Option<u32>,
+    /// The promoted link's span, set only on an authored edge that is also promoted.
+    promoted_span: Option<(u32, u32)>,
+}
+
+/// Folds each promoted edge into the authored edge it duplicates, so an assertion present in
+/// both forms is one row with origin `both`. Two edges are the same assertion when they share
+/// source note, predicate and target, and the promoted link sits in the authored edge's block or
+/// inside its span. A promoted edge pairs with at most one authored edge and the other way round,
+/// so repeated links stay repeated rows.
+fn merge_origins(authored: Vec<PendingEdge>, promoted: Vec<PendingEdge>) -> Vec<PendingEdge> {
+    type Group = (String, String, Option<String>, String);
+    fn group(edge: &PendingEdge) -> Group {
+        let (path, text) = match &edge.target_path {
+            Some(path) => (Some(path.clone()), String::new()),
+            None => (None, edge.target_text.clone()),
+        };
+        (
+            edge.source_file_id.clone(),
+            edge.predicate.clone(),
+            path,
+            text,
+        )
+    }
+    let mut edges = authored;
+    let mut open = HashMap::<Group, Vec<usize>>::new();
+    for (index, edge) in edges.iter().enumerate() {
+        if edge.block_id.is_some() {
+            open.entry(group(edge)).or_default().push(index);
+        }
+    }
+    let mut rest = Vec::new();
+    for edge in promoted {
+        let Some((start, end)) = edge.byte_start.zip(edge.byte_end) else {
+            rest.push(edge);
+            continue;
+        };
+        let twin = open.get_mut(&group(&edge)).and_then(|candidates| {
+            let position = candidates.iter().position(|&index| {
+                let authored = &edges[index];
+                authored.block_id == edge.block_id
+                    || authored
+                        .byte_start
+                        .zip(authored.byte_end)
+                        .is_some_and(|(a, b)| a <= start && end <= b)
+            })?;
+            Some(candidates.remove(position))
+        });
+        match twin {
+            Some(index) => {
+                edges[index].origin = "both";
+                edges[index].promoted_span = Some((start, end));
+            }
+            None => rest.push(edge),
+        }
+    }
+    edges.extend(rest);
+    edges
 }
 
 /// Inserts edges. Their `assertion_key` is filled in by `qualifiers::refresh_qualifiers`, which
@@ -972,6 +1034,9 @@ fn insert_edges(tx: &Transaction<'_>, pending: Vec<PendingEdge>) -> Result<()> {
            source_file_id,source_scope_id,target_file_id,assertion_key,byte_start,byte_end)
          VALUES(?1,?1,?2,?3,?4,?5,?6,?7,?8,
                 (SELECT file_id FROM files WHERE path=?3),'',?9,?10)",
+    )?;
+    let mut promotion = tx.prepare_cached(
+        "INSERT INTO relation_edge_promotions(edge_id,byte_start,byte_end) VALUES(?1,?2,?3)",
     )?;
     for edge in pending {
         insert.execute(params![
@@ -986,6 +1051,9 @@ fn insert_edges(tx: &Transaction<'_>, pending: Vec<PendingEdge>) -> Result<()> {
             edge.byte_start,
             edge.byte_end,
         ])?;
+        if let Some((start, end)) = edge.promoted_span {
+            promotion.execute(params![tx.last_insert_rowid(), start, end])?;
+        }
     }
     Ok(())
 }
