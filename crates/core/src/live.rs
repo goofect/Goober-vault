@@ -178,13 +178,9 @@ impl LiveDoc {
         }
     }
 
-    /// The editor position of a source byte. Comrak's ranges can end inside a CRLF pair
-    /// or (with a BOM) before the text starts; those snap to the nearest editor position.
-    /// The editor position (UTF-16, LF line breaks) of a source byte offset.
-    pub fn editor_offset(&self, byte: usize) -> u32 {
-        self.editor_position(byte)
-    }
-
+    /// The editor position (UTF-16, LF line breaks) of a source byte. Comrak's ranges can end
+    /// inside a CRLF pair or (with a BOM) before the text starts; those snap to the nearest
+    /// editor position.
     fn editor_position(&self, byte: usize) -> u32 {
         let mut byte = byte.min(self.map.source_text().len());
         loop {
