@@ -70,7 +70,7 @@ where
         byte_offset: u32,
     ) -> Result<Vec<String>> {
         let mut statement = self.conn.prepare_cached(
-            "SELECT DISTINCT predicate FROM relation_edge_sources
+            "SELECT DISTINCT predicate FROM relation_edge_facets
              WHERE source_path=?1 AND target_path IS NULL
                AND byte_start <= ?2 AND byte_end > ?2
              ORDER BY predicate",

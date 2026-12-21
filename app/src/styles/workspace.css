@@ -232,6 +232,8 @@
   .query-tree-entry-group { @apply flex min-w-0 items-center gap-2 overflow-hidden; }
   .query-tree-entry { @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap font-semibold; }
   .query-tree-also-under { @apply shrink-0 rounded-md border border-line px-1 text-label text-fg-muted; }
+  .query-tree-inferred { @apply shrink-0 rounded-md border border-dashed border-line px-1 text-label text-fg-muted; }
+  .query-tree-inferred-toggle { @apply flex shrink-0 items-center gap-2 border-b border-line px-2 py-1 text-label text-fg-muted; }
   .query-tree-fields { @apply flex min-w-0 gap-3 overflow-hidden; }
   .query-tree-field { @apply flex min-w-0 items-baseline gap-1 overflow-hidden; }
   .query-tree-field-name { @apply shrink-0 text-label text-fg-muted; }

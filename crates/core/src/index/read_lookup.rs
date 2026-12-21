@@ -373,6 +373,12 @@ where
                SELECT f.file_id AS file_id,f.path,f.title,a.alias,a.key,a.key AS alias_key
                FROM aliases a JOIN files f ON f.file_id = a.file_id
                WHERE a.key LIKE ?1 ESCAPE '\\'
+               UNION ALL
+               SELECT f.file_id,f.path,f.title,l.label,lower(l.label),NULL
+               FROM concept_labels l
+               JOIN entities e ON e.entity_id = l.entity_id AND e.entity_kind = 'note'
+               JOIN files f ON f.file_id = e.file_id
+               WHERE l.origin <> 'frontmatter' AND lower(l.label) LIKE ?1 ESCAPE '\\'
              ) suggestions
              ORDER BY key LIKE ?2 ESCAPE '\\' DESC, length(key), key, path
              LIMIT ?3",
