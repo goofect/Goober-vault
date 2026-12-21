@@ -71,6 +71,8 @@ export type * from "./IdentityReview";
 export type * from "./ImportReport";
 export type * from "./IncompleteBlockMove";
 export type * from "./IndexedBlock";
+export type * from "./InferredEdgeRow";
+export type * from "./InferredEdges";
 export type * from "./InspectorField";
 export type * from "./InspectorTransition";
 export type * from "./IntrinsicFileField";
