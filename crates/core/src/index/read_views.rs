@@ -15,9 +15,9 @@ where
         anchor: &str,
     ) -> Result<Vec<IndexedBlockReferrer>> {
         let mut stmt = self.conn.prepare_cached(
-            "SELECT f.path, f.size, f.modified, f.hash, l.target, l.kind
-             FROM links l JOIN files f ON f.file_id = l.file_id
-             WHERE l.target LIKE ?1 COLLATE NOCASE OR instr(l.target, '%') > 0",
+            "SELECT f.path, f.size, f.modified, f.hash, l.target_raw, l.kind
+             FROM links l JOIN files f ON f.file_id = l.source_file_id
+             WHERE l.target_raw LIKE ?1 COLLATE NOCASE OR instr(l.target_raw, '%') > 0",
         )?;
         // Authored anchors are restricted to ASCII letters, digits, and hyphens, so they
         // need no LIKE escaping. Include percent-encoded targets too: link_name decodes

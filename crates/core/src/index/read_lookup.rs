@@ -68,9 +68,9 @@ where
     /// Every indexed link: (source note, target as written, kind, line), by note and line.
     pub fn links(&self) -> Result<Vec<(String, String, LinkKind, u32)>> {
         let mut stmt = self.conn.prepare_cached(
-            "SELECT f.path, l.target, l.kind, l.line
-             FROM links l JOIN files f ON f.file_id = l.file_id
-             ORDER BY f.path, l.line, l.ordinal",
+            "SELECT f.path, l.target_raw, l.kind, l.line
+             FROM links l JOIN files f ON f.file_id = l.source_file_id
+             ORDER BY f.path, l.line, l.link_id",
         )?;
         let rows = stmt.query_map([], |r| {
             let kind = match r.get::<_, String>(2)?.as_str() {
