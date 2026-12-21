@@ -1111,7 +1111,10 @@ fn propagated_qualifiers_match(
             None => !values.is_empty(),
             Some(wanted) => values.iter().any(|entry| match entry.get("value") {
                 Some(Value::String(text)) => text == wanted,
-                Some(other) => other.to_string() == *wanted,
+                Some(other) => {
+                    let rendered = other.to_string();
+                    rendered == *wanted
+                }
                 None => false,
             }),
         }
