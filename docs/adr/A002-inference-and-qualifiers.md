@@ -4,7 +4,7 @@ Status: accepted (agent-chosen; roadmap revision 3 leaves these open, flagged fo
 
 ## Context
 
-Section 9 defines `cache_inferred_edges` and `assertion_qualifiers` but not the inference semantics (depth, `rule_id`, trace shape) or exactly which Markdown becomes a qualifier. The earlier O1 to O3 status listed these as open.
+The reference schema defines `cache_inferred_edges` and `assertion_qualifiers` but not the inference semantics (depth, `rule_id`, trace shape) or exactly which Markdown becomes a qualifier. The earlier O1 to O3 status listed these as open.
 
 ## Decision: inferred edges
 

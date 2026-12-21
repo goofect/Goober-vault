@@ -4,7 +4,7 @@ Status: accepted (agent-chosen; roadmap revision 3 names the keys and one defaul
 
 ## Context
 
-Roadmap sections 6 and 7 list `asymmetric`, `irreflexive`, `disjoint_with` and `cycle_policy` as predicate algebra, and section 11 ships `cycle_policy = warn`. Section 6 adds that validation is open-world and never blocks a save or indexing. The code had only the legacy `acyclic` flag.
+The roadmap (revision 3) listed `asymmetric`, `irreflexive`, `disjoint_with` and `cycle_policy` as predicate algebra, and shipped `cycle_policy = warn`. It added that validation is open-world and never blocks a save or indexing. The code had only the legacy `acyclic` flag.
 
 ## Decision
 

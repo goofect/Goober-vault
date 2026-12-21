@@ -75,7 +75,7 @@ pub(crate) async fn canvas_cards_edit(
 /// The largest `.canvas` file `canvas_import` reads.
 const CANVAS_IMPORT_LIMIT: u64 = 16 * 1024 * 1024;
 
-/// Imports an Obsidian `.canvas` file the person picked as a new canvas view (W6, 4.6).
+/// Imports an Obsidian `.canvas` file the person picked as a new canvas view (REQ-COL-04).
 /// The file is read only, never changed; its content is untrusted and is parsed by the core.
 #[tauri::command]
 pub(crate) async fn canvas_import(

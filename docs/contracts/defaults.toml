@@ -1,4 +1,4 @@
-# Shipped defaults (roadmap revision 3, section 11). This file is the machine-readable
+# Shipped defaults (the rulebook's "Shipped defaults"). This file is the machine-readable
 # copy of the values the code compiles in. `crates/core/src/defaults_contract.rs` fails when
 # a compiled constant drifts from a value here. Values the roadmap gives only as prose
 # (UI rules, spike-tuned numbers) are listed for completeness and are not asserted.

@@ -1,4 +1,4 @@
-//! Declared inference rules beyond a predicate's own flags (roadmap section 7 stage 3, O2).
+//! Declared inference rules beyond a predicate's own flags (REQ-ONT-27).
 //!
 //! Two files can declare them, and neither names a predicate in code:
 //!

@@ -1,4 +1,4 @@
-//! Release gate 2 (roadmap section 10): property-based fuzzing of the SQLite oracles in
+//! Release gate 2 (docs/implementation-roadmap.md): property-based fuzzing of the SQLite oracles in
 //! `docs/contracts/schema.sql` against an independent Rust model.
 //!
 //! The model below is deliberately written from the roadmap's rules, not from the SQL, so a

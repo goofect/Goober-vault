@@ -1,4 +1,4 @@
-//! Live parse for open editor sessions (roadmap 7.2, D44). A `LiveDoc` holds the exact
+//! Live parse for open editor sessions (REQ-EDT-10). A `LiveDoc` holds the exact
 //! source text of one open note as the editor changes it: editor batches arrive in
 //! CodeMirror's LF-normalized UTF-16 coordinates and are applied to the exact bytes
 //! through `SourceOffsetMap`, so line endings and a BOM are kept. Each parse runs Comrak
@@ -30,7 +30,7 @@ pub struct LiveBlock {
     /// slice after edits. It is a location hint, not a durable identity.
     pub heading_path: Option<String>,
     /// For headings: the level (1–6) and where its section ends (the next heading of the
-    /// same or a higher level, or the end of the note). Headings embed as sections (7.3).
+    /// same or a higher level, or the end of the note). Headings embed as sections (REQ-EDT-12).
     pub heading_level: Option<u8>,
     pub section_to: Option<u32>,
     /// A task's status character.

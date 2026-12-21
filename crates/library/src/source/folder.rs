@@ -1,8 +1,8 @@
 //! Store layer: a folder of Markdown or HTML files, read in place.
 //!
-//! Markdown goes through the core's Comrak parser (invariant 4): `analyze` for front
+//! Markdown goes through the core's Comrak parser (INV-PARSE-01): `analyze` for front
 //! matter, tags and links, `render_markdown` for the HTML the reader shows. Only the
-//! interop keys `aliases` and `tags` are read from front matter (invariant 10).
+//! interop keys `aliases` and `tags` are read from front matter (INV-OPEN-01).
 
 use std::fs::File;
 use std::path::{Path, PathBuf};

@@ -1,4 +1,4 @@
-//! Declared migrations (5.8) run from the app: list, plan, and apply a reviewed plan.
+//! Declared migrations (REQ-EXT-09) run from the app: list, plan, and apply a reviewed plan.
 
 use super::*;
 use crate::migrate::{MigrationReport, MigrationSummary};
@@ -16,7 +16,7 @@ impl VaultSession {
         crate::migrate::list(&vault)
     }
 
-    /// The dry run (5.8): the exact patches, app-value changes and skipped files, with
+    /// The dry run (REQ-EXT-09): the exact patches, app-value changes and skipped files, with
     /// nothing written. `notes migrate <id>` prints the same plan.
     pub fn plan_migration(&self, id: &str) -> Result<MigrationReport> {
         let vault = self.fresh_vault()?;

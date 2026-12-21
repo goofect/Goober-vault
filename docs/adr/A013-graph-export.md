@@ -4,7 +4,7 @@ Status: accepted (agent-chosen where the roadmap is silent, flagged for review)
 
 ## Context
 
-Roadmap sections 1, 6, 8 (W5 O3) and 11 call for an optional, explicitly lossy export to RDF 1.1 / Turtle 1.1, to JSON-LD 1.1 using locally cached contexts only, and to `csv-edges`, plus an opt-in SKOS lint (`S13`, `S14`, `S27`, non-transitive `skos:broader`). They say `schemes/<id>.json` may carry "RDF 1.1/SKOS maps", but no shape for those maps, no IRI scheme for notes, and no command name.
+The roadmap (revision 3) called for an optional, explicitly lossy export to RDF 1.1 / Turtle 1.1, to JSON-LD 1.1 using locally cached contexts only, and to `csv-edges`, plus an opt-in SKOS lint (`S13`, `S14`, `S27`, non-transitive `skos:broader`). They say `schemes/<id>.json` may carry "RDF 1.1/SKOS maps", but no shape for those maps, no IRI scheme for notes, and no command name.
 
 ## Decision
 
