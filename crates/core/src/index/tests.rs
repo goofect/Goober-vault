@@ -3787,6 +3787,61 @@ fn full_relation_refresh_clears_stale_rows_when_no_predicates_are_declared() {
 }
 
 #[test]
+fn relation_assertion_keys_survive_text_inserted_above_the_relation() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join(".notes-app")).unwrap();
+    fs::write(
+        dir.path().join(".notes-app/predicates.json"),
+        r#"{"edge":{},"represents":{"promote":[{"heading":"Relevant"}]}}"#,
+    )
+    .unwrap();
+    let before = "---\nedge: \"[[B]]\"\n---\n# Relevant\n\nProse to [[C]].\n";
+    let after = "---\nextra: one\nedge: \"[[B]]\"\n---\nIntro line.\n\nMore intro.\n\n# Relevant\n\nProse to [[C]].\n";
+    fs::write(dir.path().join("A.md"), before).unwrap();
+    fs::write(dir.path().join("B.md"), "# B\n").unwrap();
+    fs::write(dir.path().join("C.md"), "# C\n").unwrap();
+    let (_index_dir, mut index) = index_for(&dir);
+    let keys = |index: &Index| {
+        let mut stmt = index
+            .conn
+            .prepare(
+                "SELECT predicate,target_text,origin,assertion_key FROM relation_edge_sources
+                  WHERE source_path='A.md' ORDER BY predicate,origin",
+            )
+            .unwrap();
+        stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+            ))
+        })
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap()
+    };
+    index.sync(&Vault::open(dir.path()).unwrap()).unwrap();
+    let first = keys(&index);
+    assert_eq!(first.len(), 2);
+    assert!(first.iter().all(|row| row.3.len() == 32));
+    assert_ne!(first[0].3, first[1].3);
+
+    fs::write(dir.path().join("A.md"), after).unwrap();
+    index.sync(&Vault::open(dir.path()).unwrap()).unwrap();
+    assert_eq!(keys(&index), first);
+    let unkeyed: i64 = index
+        .conn
+        .query_row(
+            "SELECT COUNT(*) FROM relation_edge_sources WHERE assertion_key=''",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(unkeyed, 0);
+}
+
+#[test]
 fn ancestry_and_effective_property_caches_match_views_after_full_and_incremental_sync() {
     let vault_dir = tempfile::tempdir().unwrap();
     fs::create_dir_all(vault_dir.path().join(".notes-app")).unwrap();
