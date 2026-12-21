@@ -15,6 +15,9 @@ use rusqlite::{Transaction, params};
 use crate::Vault;
 use crate::index_keys::{AssertedRelation, assign_keys};
 
+/// Diagnostic code for a duplicate relation that has no `^anchor` (roadmap section 7, `Make portable`).
+pub(super) const MAKE_PORTABLE_CODE: &str = "make_portable_suggested";
+
 struct Edge {
     edge_id: i64,
     predicate: String,
@@ -22,6 +25,8 @@ struct Edge {
     source_file_id: String,
     target: String,
     anchor: Option<String>,
+    byte_start: Option<i64>,
+    byte_end: Option<i64>,
 }
 
 struct Qualifier {
@@ -44,10 +49,14 @@ pub(super) fn refresh_qualifiers(tx: &Transaction<'_>, vault: &Vault) -> rusqlit
         "DELETE FROM assertion_qualifiers WHERE origin IN ('span', 'child_block')",
         [],
     )?;
+    tx.execute(
+        "DELETE FROM diagnostics WHERE source_tag = 'metadata' AND code = ?1",
+        [MAKE_PORTABLE_CODE],
+    )?;
     let edges = {
         let mut stmt = tx.prepare_cached(
             "SELECT e.edge_id, e.predicate, e.source_path, f.file_id,
-                    COALESCE(tf.file_id, e.target_text), b.anchor
+                    COALESCE(tf.file_id, e.target_text), b.anchor, e.byte_start, e.byte_end
                FROM relation_edge_sources e
                JOIN files f ON f.path = e.source_path
                LEFT JOIN files tf ON tf.path = e.target_path
@@ -63,6 +72,8 @@ pub(super) fn refresh_qualifiers(tx: &Transaction<'_>, vault: &Vault) -> rusqlit
                 source_file_id: row.get(3)?,
                 target: row.get(4)?,
                 anchor: row.get(5)?,
+                byte_start: row.get(6)?,
+                byte_end: row.get(7)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?
@@ -121,6 +132,10 @@ pub(super) fn refresh_qualifiers(tx: &Transaction<'_>, vault: &Vault) -> rusqlit
         "INSERT INTO assertion_qualifiers(assertion_key, edge_id, key, value_text, value_num, value_int, value_type, target_entity_id, origin, byte_start, byte_end)
          VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
     )?;
+    let mut suggest = tx.prepare_cached(
+        "INSERT INTO diagnostics(file_id, code, severity, message, source_tag, key, byte_start, byte_end)
+         VALUES(?1, ?2, 'info', ?3, 'metadata', ?4, ?5, ?6)",
+    )?;
     let mut start = 0;
     while start < edges.len() {
         let end = edges[start..]
@@ -143,6 +158,19 @@ pub(super) fn refresh_qualifiers(tx: &Transaction<'_>, vault: &Vault) -> rusqlit
             .collect();
         for (edge, key) in note.iter().zip(assign_keys(&relations)) {
             keys.insert(edge.edge_id, key.key.clone());
+            if key.suggest_portable_anchor {
+                suggest.execute(params![
+                    edge.source_file_id,
+                    MAKE_PORTABLE_CODE,
+                    format!(
+                        "'{}:: {}' is written more than once in this note without a ^anchor. Use Make portable to give each an anchor before attaching catalog-backed qualifiers to them.",
+                        edge.predicate, edge.target
+                    ),
+                    edge.predicate,
+                    edge.byte_start,
+                    edge.byte_end
+                ])?;
+            }
             for q in by_edge.get(&edge.edge_id).into_iter().flatten() {
                 insert.execute(params![
                     key.key,
@@ -646,5 +674,62 @@ mod tests {
         fs::remove_file(notes_app.join("concepts/sch.ndjson")).unwrap();
         resync(&vault_dir, &mut index);
         assert_eq!(targets(&index), [("source".to_string(), None)]);
+    }
+
+    fn suggestions(index: &Index) -> Vec<(String, String, Option<i64>)> {
+        let mut stmt = index
+            .conn
+            .prepare(
+                "SELECT f.path, d.key, d.byte_start FROM diagnostics d JOIN files f ON f.file_id = d.file_id
+                  WHERE d.code = 'make_portable_suggested' ORDER BY f.path, d.byte_start",
+            )
+            .unwrap();
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .map(|row| row.unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn duplicate_relations_without_an_anchor_suggest_make_portable_and_anchored_or_unique_ones_do_not()
+     {
+        let dup = "- part:: [[B]]\n  - conditions:: wet\n- part:: [[B]]\n  - conditions:: dry\n";
+        let (vault_dir, _i, mut index) = setup(&[
+            ("A.md", dup),
+            ("C.md", "- part:: [[B]]\n"),
+            ("B.md", "Body\n"),
+        ]);
+        let got = suggestions(&index);
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert!(
+            got.iter()
+                .all(|(path, key, start)| path == "A.md" && key == "part" && start.is_some())
+        );
+        // Anchoring each copy removes the suggestion for that note.
+        fs::write(
+            vault_dir.path().join("A.md"),
+            "- part:: [[B]] ^one\n  - conditions:: wet\n- part:: [[B]] ^two\n  - conditions:: dry\n",
+        )
+        .unwrap();
+        resync(&vault_dir, &mut index);
+        assert_eq!(suggestions(&index), []);
+        // Deleting the duplicate note also clears it.
+        fs::write(vault_dir.path().join("A.md"), dup).unwrap();
+        resync(&vault_dir, &mut index);
+        assert_eq!(suggestions(&index).len(), 2);
+        fs::remove_file(vault_dir.path().join("A.md")).unwrap();
+        resync(&vault_dir, &mut index);
+        assert_eq!(suggestions(&index), []);
+    }
+
+    #[test]
+    fn the_make_portable_diagnostic_never_blocks_the_save_or_changes_the_note() {
+        let dup = "- part:: [[B]]\n- part:: [[B]]\n";
+        let (vault_dir, _i, index) = setup(&[("A.md", dup), ("B.md", "Body\n")]);
+        assert_eq!(suggestions(&index).len(), 2);
+        assert_eq!(
+            fs::read_to_string(vault_dir.path().join("A.md")).unwrap(),
+            dup
+        );
     }
 }
