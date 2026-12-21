@@ -43,11 +43,9 @@ pub(super) fn refresh_qualifiers(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     )?;
     let edges = {
         let mut stmt = tx.prepare_cached(
-            "SELECT e.edge_id, e.predicate, e.source_path, f.file_id,
-                    COALESCE(tf.file_id, e.target_text), b.anchor
+            "SELECT e.edge_id, e.predicate, e.source_path, e.source_file_id,
+                    COALESCE(e.target_file_id, e.target_text), b.anchor
                FROM relation_edge_sources e
-               JOIN files f ON f.path = e.source_path
-               LEFT JOIN files tf ON tf.path = e.target_path
                JOIN blocks b ON b.block_id = e.block_id
               WHERE e.origin = 'authored'
               ORDER BY e.source_path, e.byte_start, e.edge_id",
@@ -178,10 +176,9 @@ fn assign_remaining_keys(
     }
     let rows = {
         let mut stmt = tx.prepare_cached(
-            "SELECT e.edge_id, e.source_file_id, e.predicate, COALESCE(tf.file_id, e.target_text),
+            "SELECT e.edge_id, e.source_file_id, e.predicate, COALESCE(e.target_file_id, e.target_text),
                     e.block_id, b.anchor, e.origin
                FROM relation_edge_sources e
-               LEFT JOIN files tf ON tf.path = e.target_path
                LEFT JOIN blocks b ON b.block_id = e.block_id
               ORDER BY e.source_path, e.byte_start, e.edge_id",
         )?;

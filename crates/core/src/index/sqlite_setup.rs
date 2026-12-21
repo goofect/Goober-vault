@@ -548,11 +548,15 @@ CREATE TABLE relation_edge_sources(
   block_id TEXT,
   source_file_id TEXT NOT NULL,
   source_scope_id TEXT NOT NULL,
+  target_file_id TEXT REFERENCES files(file_id) ON DELETE SET NULL,
   assertion_key TEXT NOT NULL,     -- ordinal-free key (index_keys::assertion_key)
   byte_start INTEGER,
   byte_end INTEGER,
-  CHECK((byte_start IS NULL)=(byte_end IS NULL))
+  CHECK((byte_start IS NULL)=(byte_end IS NULL)),
+  FOREIGN KEY(source_file_id,source_scope_id) REFERENCES scopes(file_id,scope_id) ON DELETE CASCADE
 );
+CREATE INDEX relation_edge_sources_by_source_file ON relation_edge_sources(source_file_id);
+CREATE INDEX relation_edge_sources_by_target_file ON relation_edge_sources(target_file_id);
 CREATE INDEX relation_edge_sources_by_assertion ON relation_edge_sources(assertion_key);
 CREATE INDEX relation_edge_sources_by_predicate
   ON relation_edge_sources(predicate,source_path,target_path);
@@ -601,6 +605,8 @@ CREATE TABLE cache_relation_edges(
 );
 CREATE INDEX cache_relation_edges_by_target
   ON cache_relation_edges(predicate,target_path,source_path);
+CREATE INDEX cache_relation_edges_by_source
+  ON cache_relation_edges(predicate,source_path,target_path);
 CREATE TABLE cache_relation_closure(
   predicate TEXT NOT NULL,
   source_path TEXT NOT NULL,
