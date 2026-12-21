@@ -172,10 +172,6 @@ impl Index {
     /// A sync, written but not committed: readers keep seeing the index as it was until
     /// `commit`, so the caller can publish it together with the matching vault snapshot.
     /// Dropping it rolls everything back.
-    pub fn prepare_sync(&mut self, vault: &Vault, scope: SyncScope<'_>) -> Result<PendingSync<'_>> {
-        self.prepare(vault, scope, false, None)
-    }
-
     pub fn prepare_sync_with_catalog<'a>(
         &'a mut self,
         vault: &Vault,

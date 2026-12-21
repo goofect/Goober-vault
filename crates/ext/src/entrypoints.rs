@@ -976,11 +976,11 @@ fn validate_import_path(path: &str) -> Result<(), ExtensionDiagnostic> {
                 "Importer paths cannot traverse outside the vault.",
             ));
         }
-        if component.eq_ignore_ascii_case(".notes-app")
-            || component.eq_ignore_ascii_case(".obsidian")
-        {
+        // The indexer ignores every hidden name, so a note written under one would vanish from
+        // the vault. No hidden name, such as another tool's folder, is special-cased (INV-DIR-01).
+        if component.starts_with('.') {
             return Err(bad_result(
-                "Importer paths cannot point into .notes-app/ or .obsidian/.",
+                "Importer paths cannot use hidden folders or names, such as .notes-app/.",
             ));
         }
     }
@@ -1329,6 +1329,18 @@ mod tests {
             )),
             "extension.bad_result"
         );
+        for hidden in [".git/item.md", "Group/.hidden/item.md", "Group/.item.md"] {
+            let payload = format!(r#"{{"notes":[{{"path":"{hidden}","markdown":"blocked"}}]}}"#);
+            assert_eq!(
+                diagnostic(validate_entrypoint_result(
+                    &entrypoint,
+                    &capabilities,
+                    payload.as_bytes(),
+                )),
+                "extension.bad_result",
+                "{hidden}"
+            );
+        }
         assert_eq!(
             diagnostic(validate_entrypoint_result(
                 &entrypoint,
