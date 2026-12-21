@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 
 use rusqlite::{Transaction, params};
 
+use crate::Vault;
 use crate::index_keys::{AssertedRelation, assign_keys};
 
 struct Edge {
@@ -31,11 +32,13 @@ struct Qualifier {
     value_int: Option<i64>,
     byte_start: Option<i64>,
     byte_end: Option<i64>,
+    /// For a `link` value: the entity it names, when it resolves.
+    target_entity_id: Option<String>,
 }
 
 /// Rebuilds the Markdown-origin qualifiers from the stored relation edges and the properties
 /// beside them. Rows with another origin are left alone.
-pub(super) fn refresh_qualifiers(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+pub(super) fn refresh_qualifiers(tx: &Transaction<'_>, vault: &Vault) -> rusqlite::Result<()> {
     tx.execute(
         "DELETE FROM assertion_qualifiers WHERE origin IN ('span', 'child_block')",
         [],
@@ -64,14 +67,14 @@ pub(super) fn refresh_qualifiers(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     let mut by_edge: BTreeMap<i64, Vec<Qualifier>> = BTreeMap::new();
     {
         let mut stmt = tx.prepare_cached(
-            "SELECT e.edge_id, 'child_block', p.key, p.value_type, p.value_text, p.value_num, p.value_int, p.byte_start, p.byte_end, p.property_id
+            "SELECT e.edge_id, 'child_block', p.key, p.value_type, p.value_text, p.value_num, p.value_int, p.byte_start, p.byte_end, p.property_id, p.value_json
                FROM relation_edges e
                JOIN blocks c ON c.parent_id = e.source_scope_id
                JOIN properties p ON p.block_id = c.block_id
               WHERE e.origin IN ('authored', 'both') AND e.source_scope_id <> e.source_file_id
                 AND p.origin IN ('line', 'span') AND p.conflict = 0
              UNION ALL
-             SELECT e.edge_id, 'span', p.key, p.value_type, p.value_text, p.value_num, p.value_int, p.byte_start, p.byte_end, p.property_id
+             SELECT e.edge_id, 'span', p.key, p.value_type, p.value_text, p.value_num, p.value_int, p.byte_start, p.byte_end, p.property_id, p.value_json
                FROM relation_edges e
                JOIN properties p ON p.block_id = e.source_scope_id
               WHERE e.origin IN ('authored', 'both') AND e.source_scope_id <> e.source_file_id
@@ -79,17 +82,24 @@ pub(super) fn refresh_qualifiers(tx: &Transaction<'_>) -> rusqlite::Result<()> {
                 AND p.key NOT IN (SELECT r.predicate FROM relation_edges r WHERE r.source_scope_id = e.source_scope_id)
              ORDER BY 1, 10",
         )?;
+        let mut links = LinkResolver::new(tx, vault)?;
         let rows = stmt.query_map([], |row| {
+            let value_type: String = row.get(3)?;
+            let value_text: Option<String> = row.get(4)?;
+            let value_json: Option<String> = row.get(10)?;
             Ok((
                 row.get::<_, i64>(0)?,
                 Qualifier {
+                    target_entity_id: (value_type == "link")
+                        .then(|| links.resolve(value_text.clone(), value_json))
+                        .flatten(),
                     origin: match row.get::<_, String>(1)?.as_str() {
                         "child_block" => "child_block",
                         _ => "span",
                     },
                     key: row.get(2)?,
-                    value_type: row.get(3)?,
-                    value_text: row.get(4)?,
+                    value_type,
+                    value_text,
                     value_num: row.get(5)?,
                     value_int: row.get(6)?,
                     byte_start: row.get(7)?,
@@ -104,8 +114,8 @@ pub(super) fn refresh_qualifiers(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     }
     // Keys are assigned per note, in source order, so duplicates rank by content.
     let mut insert = tx.prepare_cached(
-        "INSERT INTO assertion_qualifiers(assertion_key, edge_id, key, value_text, value_num, value_int, value_type, origin, byte_start, byte_end)
-         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        "INSERT INTO assertion_qualifiers(assertion_key, edge_id, key, value_text, value_num, value_int, value_type, target_entity_id, origin, byte_start, byte_end)
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
     )?;
     let mut start = 0;
     while start < edges.len() {
@@ -138,6 +148,7 @@ pub(super) fn refresh_qualifiers(tx: &Transaction<'_>) -> rusqlite::Result<()> {
                     q.value_num,
                     q.value_int,
                     q.value_type,
+                    q.target_entity_id,
                     q.origin,
                     q.byte_start,
                     q.byte_end
@@ -153,6 +164,72 @@ pub(super) fn refresh_qualifiers(tx: &Transaction<'_>) -> rusqlite::Result<()> {
         set_key.execute(params![key, edge_id])?;
     }
     Ok(())
+}
+
+/// Resolves a link-valued qualifier to an entity (docs/adr/A004): a note by the same resolver
+/// relations use, or the anchored block after `#^`, or else a declared concept written as
+/// `scheme:id`. Anything else stays unresolved, which is NULL, never a guess.
+struct LinkResolver<'a> {
+    tx: &'a Transaction<'a>,
+    vault: &'a Vault,
+    file_ids: std::collections::HashMap<String, String>,
+}
+
+impl<'a> LinkResolver<'a> {
+    fn new(tx: &'a Transaction<'a>, vault: &'a Vault) -> rusqlite::Result<Self> {
+        let mut stmt = tx.prepare_cached("SELECT path, file_id FROM files")?;
+        let file_ids = stmt
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(Self {
+            tx,
+            vault,
+            file_ids,
+        })
+    }
+
+    fn resolve(&mut self, text: Option<String>, json: Option<String>) -> Option<String> {
+        let value = super::relation_cache::relation_property_value("link", text, json)?;
+        let raw = super::view_rows::relation_link_targets(&value)
+            .into_iter()
+            .next()?;
+        let (name, fragment) = raw.split_once('#').unwrap_or((raw.as_str(), ""));
+        let note = self
+            .vault
+            .resolve_link(&crate::markdown::link_name(
+                name,
+                crate::markdown::LinkKind::Wikilink,
+            ))
+            .filter(|entry| entry.kind == crate::vault::EntryKind::Note)
+            .and_then(|entry| self.file_ids.get(&entry.path))
+            .cloned();
+        if let Some(file_id) = note {
+            if let Some(anchor) = fragment.strip_prefix('^') {
+                let block: Option<String> = self
+                    .tx
+                    .query_row(
+                        "SELECT block_id FROM blocks WHERE file_id = ?1 AND anchor = ?2 COLLATE NOCASE
+                          ORDER BY byte_start LIMIT 1",
+                        params![file_id, anchor],
+                        |row| row.get(0),
+                    )
+                    .ok();
+                if block.is_some() {
+                    return block;
+                }
+            }
+            return Some(file_id);
+        }
+        let (scheme, id) = name.split_once(':')?;
+        let entity = crate::concepts::entity_id(scheme.trim(), id.trim());
+        self.tx
+            .query_row(
+                "SELECT entity_id FROM entities WHERE entity_id = ?1",
+                [&entity],
+                |row| row.get(0),
+            )
+            .ok()
+    }
 }
 
 /// Keys for the edges the qualifier pass does not cover (front matter edges, promoted edges).
@@ -467,5 +544,101 @@ mod tests {
         let got = rows(&index, "A.md");
         assert_eq!(got.len(), 1, "{got:?}");
         assert_eq!((got[0].0.as_str(), got[0].2.as_str()), ("when", "span"));
+    }
+
+    fn targets(index: &Index) -> Vec<(String, Option<String>)> {
+        let mut stmt = index
+            .conn
+            .prepare(
+                "SELECT key, target_entity_id FROM assertion_qualifiers WHERE value_type = 'link' ORDER BY key",
+            )
+            .unwrap();
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .map(|row| row.unwrap())
+            .collect()
+    }
+
+    fn file_id(index: &Index, path: &str) -> String {
+        index
+            .conn
+            .query_row("SELECT file_id FROM files WHERE path = ?1", [path], |r| {
+                r.get(0)
+            })
+            .unwrap()
+    }
+
+    #[test]
+    fn a_link_valued_qualifier_resolves_to_the_note_it_names_and_is_null_when_it_does_not() {
+        let (vault_dir, _i, mut index) = setup(&[
+            (
+                "A.md",
+                "- part:: [[B]]\n  - source:: [[C]]\n  - gone:: [[Nowhere]]\n  - plain:: text\n",
+            ),
+            ("B.md", "Body\n"),
+            ("C.md", "Body\n"),
+        ]);
+        let c = file_id(&index, "C.md");
+        assert_eq!(
+            targets(&index),
+            [("gone".to_string(), None), ("source".to_string(), Some(c))]
+        );
+        // The note appears later: the qualifier is picked up without A.md changing.
+        fs::write(vault_dir.path().join("Nowhere.md"), "Body\n").unwrap();
+        resync(&vault_dir, &mut index);
+        let nowhere = file_id(&index, "Nowhere.md");
+        assert_eq!(targets(&index)[0], ("gone".to_string(), Some(nowhere)));
+        // And it clears when the note is deleted.
+        fs::remove_file(vault_dir.path().join("Nowhere.md")).unwrap();
+        resync(&vault_dir, &mut index);
+        assert_eq!(targets(&index)[0], ("gone".to_string(), None));
+    }
+
+    #[test]
+    fn a_link_to_an_anchored_block_resolves_to_the_block_entity() {
+        let (_v, _i, index) = setup(&[
+            (
+                "A.md",
+                "- part:: [[B]]\n  - source:: [[C#^k1]]\n  - other:: [[C#^missing]]\n",
+            ),
+            ("B.md", "Body\n"),
+            ("C.md", "A claim ^k1\n"),
+        ]);
+        let block: String = index
+            .conn
+            .query_row("SELECT block_id FROM blocks WHERE anchor = 'k1'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        // An anchor that does not exist falls back to the note; an existing one names the block.
+        assert_eq!(
+            targets(&index),
+            [
+                ("other".to_string(), Some(file_id(&index, "C.md"))),
+                ("source".to_string(), Some(block)),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_link_to_a_declared_concept_resolves_to_the_concept_and_follows_its_declaration() {
+        let (vault_dir, _i, mut index) = setup(&[
+            ("A.md", "- part:: [[B]]\n  - source:: [[sch:k1]]\n"),
+            ("B.md", "Body\n"),
+        ]);
+        assert_eq!(targets(&index), [("source".to_string(), None)]);
+        let notes_app = vault_dir.path().join(".notes-app");
+        fs::create_dir_all(notes_app.join("schemes")).unwrap();
+        fs::create_dir_all(notes_app.join("concepts")).unwrap();
+        fs::write(notes_app.join("schemes/sch.json"), r#"{"title":"Sch"}"#).unwrap();
+        fs::write(notes_app.join("concepts/sch.ndjson"), "{\"id\":\"k1\"}\n").unwrap();
+        resync(&vault_dir, &mut index);
+        assert_eq!(
+            targets(&index),
+            [("source".to_string(), Some("concept:sch:k1".to_string()))]
+        );
+        fs::remove_file(notes_app.join("concepts/sch.ndjson")).unwrap();
+        resync(&vault_dir, &mut index);
+        assert_eq!(targets(&index), [("source".to_string(), None)]);
     }
 }
