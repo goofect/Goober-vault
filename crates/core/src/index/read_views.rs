@@ -730,11 +730,17 @@ where
         } else {
             Vec::new()
         };
+        let inferred = if view.kind == crate::views::SavedViewKind::Graph && view.tree.is_none() {
+            self.inferred_view_edges()?
+        } else {
+            Vec::new()
+        };
         let edges = if view.tree.is_some() || view.kind == crate::views::SavedViewKind::Graph {
             metrics
                 .relations
                 .edges
                 .into_iter()
+                .chain(inferred)
                 .filter(|edge| {
                     !cancelled()
                         && (requested_predicates.is_empty()

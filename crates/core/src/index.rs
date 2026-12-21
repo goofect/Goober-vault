@@ -585,6 +585,8 @@ impl<C> IndexReader<C> where C: Deref<Target = Connection> {}
 #[cfg(test)]
 mod concept_completion_tests;
 #[cfg(test)]
+mod graph_inferred_tests;
+#[cfg(test)]
 mod relation_shape_tests;
 #[cfg(test)]
 mod tests;
