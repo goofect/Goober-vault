@@ -29,7 +29,13 @@
   .property-inspector-row[data-origin="empty"] .property-inspector-control { border-style: dashed; }
   .property-inspector-key { @apply truncate text-label text-fg-muted; }
   .property-inspector-control,
-  .property-inspector-add { @apply min-w-0 px-2 bg-bg-raised border border-line rounded-md text-fg font-ui; min-height: var(--button-height); }
+  .property-inspector-add,
+  .property-inspector-add-form input,
+  .property-inspector-add-form select,
+  .property-inspector-add-form button { @apply min-w-0 px-2 bg-bg-raised border border-line rounded-md text-fg font-ui; min-height: var(--button-height); }
+  .property-inspector-add-form { @apply flex flex-wrap items-center gap-1; }
+  .property-inspector-add-form input[type="text"] { @apply flex-1; min-width: 6rem; }
+  .property-inspector-add-form button:disabled { @apply opacity-50 cursor-not-allowed; }
   .property-inspector-control[type="checkbox"] { @apply justify-self-start; accent-color: var(--accent); }
   .property-inspector-list-editor { @apply grid gap-1; min-width: 0; }
   .property-inspector-list-editor > .property-inspector-control,
