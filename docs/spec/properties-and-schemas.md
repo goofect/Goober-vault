@@ -6,6 +6,10 @@ How the `PRP` rules of [the rulebook](../implementation-roadmap.md#prp-propertie
 
 A property has a source: `frontmatter`, `line` (`key:: value`), `span` (`[key:: value]` inside a sentence), or `catalog` (a value the app stores for a field declared `storage: app`). See `REQ-PRP-03`.
 
+## Adding a property
+
+The inspector's form adds any key, also on a note with no type. The person picks Text (the default), Number, Yes or no, Date, Link, or List, and the value is checked against that choice before anything is written. A link is written as `"[[name]]"`, and a list is split at commas. Fields that a type declares keep their own menu. See `REQ-PRP-01`.
+
 ## Which block owns a property
 
 A paragraph made only of `key:: value` lines right after a heading, with no blank line or one blank line and nothing in between, belongs to the heading's scope. Two or more blank lines leave it with the parent scope. An inline span belongs to its containing block and creates no child scope. See `REQ-PRP-04`.

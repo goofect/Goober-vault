@@ -97,6 +97,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 
 | ID | State | Evidence |
 | --- | --- | --- |
+| REQ-PRP-01 | verified | `AddPropertyForm.test.tsx`, `PropertyInspector.test.tsx` |
 | REQ-PRP-03 | verified | `extracts_typed_values_and_flags_duplicate_scope_keys`, `inline_span_brackets_are_balanced`, `code_creates_no_properties` (CI) |
 | REQ-PRP-04 | verified | `heading_property_paragraph_attachment_obeys_blank_and_block_boundaries` (CI) |
 | REQ-PRP-05 | verified | `extracts_typed_values_and_flags_duplicate_scope_keys`, `a_store_conflict_belongs_to_the_scope_that_holds_it` (CI) |
@@ -185,6 +186,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | ID | State | Evidence |
 | --- | --- | --- |
 | REQ-EDT-01 | built | `attachment` tests and `imageInsert.test.ts` pass; not yet checked by hand on any system |
+| REQ-EDT-02 | verified | `Outline.test.tsx` and the sidebar tab tests |
 | REQ-EDT-03 | verified | `sanitizer_removes_active_content`, `sanitizer_drops_only_the_classes_that_cover_the_window` (CI) |
 | REQ-EDT-04 | verified | `PropertyInspector.test.tsx` (CI) |
 | REQ-EDT-05 | verified | `PropertyInspector.slots.test.tsx` (CI) |

@@ -757,6 +757,15 @@ Before the app adopts a third-party YAML writer, that writer MUST keep every byt
 
 ### PRP: Properties and schemas
 
+#### REQ-PRP-01: Add any property from the inspector
+
+A person MUST be able to add a property of any name from the inspector and MUST choose its type; the app MUST NOT guess it. A name the note already uses in any letter case, or one holding `:`, `[`, `]`, or a line break, MUST be refused.
+
+- **Done when:** `AddPropertyForm.test.tsx` and the "adding any property" tests in `PropertyInspector.test.tsx` pass.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01
+- **Detail:** [Properties and schemas](spec/properties-and-schemas.md#adding-a-property)
+
 #### REQ-PRP-03: Properties come from the note and the catalog
 
 The indexer MUST read properties from frontmatter, `key:: value` lines, inline `[key:: value]` spans, and app values in the catalog, record the exact byte span of each one written in a note, and MUST NOT create properties from code.
@@ -1369,6 +1378,14 @@ A pasted or dropped PNG, JPEG, GIF, or WebP MUST be saved in the note's folder a
 
 - **Done when:** the `attachment` tests in `notes-core` and `imageInsert.test.ts` pass, and dropping an image, dragging a block, and dragging a layout panel work by hand on each system (INV-PLAT-01).
 - **Approval:** approved
+
+#### REQ-EDT-02: A note outline
+
+The sidebar MUST offer an outline of the open note's headings, in order and indented by nesting, and choosing one MUST open the note at that line. It MUST follow the open note and index updates.
+
+- **Done when:** `Outline.test.tsx` and the sidebar tab tests pass.
+- **Approval:** approved
+- **Detail:** [Editor and inspector](spec/editor-and-inspector.md#outline)
 
 #### REQ-EDT-03: Raw HTML is sanitized
 
