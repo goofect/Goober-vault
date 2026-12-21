@@ -10,8 +10,6 @@ use serde_json::Value;
 
 /// Most steps in one chain.
 pub const MAX_CHAIN_STEPS: usize = 4;
-/// Most `property_chain` entries on one predicate.
-pub const MAX_CHAINS_PER_PREDICATE: usize = 16;
 /// Most qualifier keys one rule may propagate.
 pub const MAX_PROPAGATED_KEYS: usize = 16;
 
@@ -32,11 +30,11 @@ impl Step {
     }
 }
 
-/// Parses `["^a", "b"]` into steps. A chain has `min_steps` to [`MAX_CHAIN_STEPS`] steps.
-pub fn parse_chain(items: &[String], min_steps: usize) -> Result<Vec<Step>, String> {
-    if items.len() < min_steps || items.len() > MAX_CHAIN_STEPS {
+/// Parses `["^a", "b"]` into steps. A chain has 1 to [`MAX_CHAIN_STEPS`] steps.
+pub fn parse_chain(items: &[String]) -> Result<Vec<Step>, String> {
+    if items.is_empty() || items.len() > MAX_CHAIN_STEPS {
         return Err(format!(
-            "a chain needs between {min_steps} and {MAX_CHAIN_STEPS} steps, not {}",
+            "a chain needs between 1 and {MAX_CHAIN_STEPS} steps, not {}",
             items.len()
         ));
     }
@@ -132,8 +130,6 @@ pub struct PredicateDefinition {
     pub promote: Vec<PromotionSelector>,
     /// Predicates this one implies: an edge of this predicate also holds under each of them.
     pub sub_property_of: Vec<String>,
-    /// Each entry is a chain of steps whose composition implies this predicate.
-    pub property_chain: Vec<Vec<Step>>,
     /// Qualifier keys copied onto the edges this predicate's rules produce.
     pub propagate_qualifiers: Vec<String>,
 }
@@ -240,7 +236,6 @@ impl PredicateRegistry {
                 range: string_list(object, "range", name, &mut registry),
                 promote: promotion_selectors(object, name, &mut registry),
                 sub_property_of: sub_properties(object, name, &mut registry),
-                property_chain: property_chains(object, name, &mut registry),
                 propagate_qualifiers: propagated_qualifiers(object, name, &mut registry),
                 ..PredicateDefinition::default()
             };
@@ -293,6 +288,13 @@ impl PredicateRegistry {
                     ),
                     predicate: Some(name.clone()),
                 });
+            }
+            if object.contains_key("property_chain") {
+                invalid_rule(
+                    &mut registry,
+                    name,
+                    "property_chain was removed; write the chain as a [[derive_edge]] rule in .notes-app/rules/".into(),
+                );
             }
             registry.definitions.insert(name.clone(), definition);
         }
@@ -562,50 +564,6 @@ fn sub_properties(
     out
 }
 
-fn property_chains(
-    object: &serde_json::Map<String, Value>,
-    predicate: &str,
-    registry: &mut PredicateRegistry,
-) -> Vec<Vec<Step>> {
-    let items = match object.get("property_chain") {
-        None => return Vec::new(),
-        Some(Value::Array(items)) => items,
-        Some(_) => {
-            invalid_rule(
-                registry,
-                predicate,
-                "property_chain must be an array of chains".into(),
-            );
-            return Vec::new();
-        }
-    };
-    let mut out = Vec::new();
-    for item in items {
-        if out.len() >= MAX_CHAINS_PER_PREDICATE {
-            invalid_rule(
-                registry,
-                predicate,
-                format!("more than {} property chains", MAX_CHAINS_PER_PREDICATE),
-            );
-            break;
-        }
-        let names: Option<Vec<String>> = item.as_array().and_then(|steps| {
-            steps
-                .iter()
-                .map(|step| step.as_str().map(str::to_string))
-                .collect()
-        });
-        match names
-            .ok_or_else(|| "a chain must be an array of predicate names".to_string())
-            .and_then(|names| parse_chain(&names, 2))
-        {
-            Ok(steps) => out.push(steps),
-            Err(message) => invalid_rule(registry, predicate, format!("property_chain: {message}")),
-        }
-    }
-    out
-}
-
 fn propagated_qualifiers(
     object: &serde_json::Map<String, Value>,
     predicate: &str,
@@ -668,6 +626,19 @@ fn promotion_selectors(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn property_chain_points_to_derive_edge() {
+        let registry = PredicateRegistry::from_bytes(
+            br#"{"reachable":{"property_chain":[["a","b"]],"inverse":"reached_from"}}"#,
+        );
+        assert_eq!(registry.diagnostics.len(), 1);
+        assert!(registry.diagnostics[0].message.contains("[[derive_edge]]"));
+        assert_eq!(
+            registry.definitions["reachable"].inverse.as_deref(),
+            Some("reached_from")
+        );
+    }
 
     #[test]
     fn reads_predicate_options_and_caps_transitive_depth() {
