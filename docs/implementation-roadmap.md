@@ -478,6 +478,14 @@ Offset and patching text is in Stage 2, under [PRP](#prp-properties-and-schemas)
 
 ### PRP: Properties and schemas
 
+#### REQ-PRP-01: Add any property from the inspector
+
+A person MUST be able to add a property of any name from the inspector and MUST choose its type; the app MUST NOT guess it. A name the note already uses in any letter case, or one holding `:`, `[`, `]`, or a line break, MUST be refused.
+
+- **Done when:** `AddPropertyForm.test.tsx` and the "adding any property" tests in `PropertyInspector.test.tsx` pass.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01
+
 **Text still to move**
 
 ##### Stage 2: Offsets, patching, metadata, and enrichment (O1)
