@@ -101,6 +101,48 @@ describe("internal link hover previews", () => {
     }
   });
 
+  it("adds the enrichment line under the title when the note has one, and keeps the plain preview otherwise", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("CSS", { supports: vi.fn(() => true) });
+    const embed = vi.fn(async (target: string) => ({ path: `${target}.md`, html: "<p>Alpha</p>", line: null }));
+    const badge = vi.fn(async (path: string) => (path === "item.md" ? "merged \u2192 Entry" : null));
+    const source = "See [[item]] and [[plain]]";
+    const parent = document.createElement("div");
+    document.body.append(parent);
+    const view = new EditorView({
+      parent,
+      state: EditorState.create({
+        doc: source,
+        extensions: [
+          markdown({ base: markdownLanguage, extensions: obsidianMarkdown }),
+          previewHooks.of({ embed, badge }),
+          livePreview(),
+          linkHoverPreview,
+        ],
+      }),
+    });
+    try {
+      const links = [...view.dom.querySelectorAll<HTMLElement>(".cm-lp-link")];
+      const hover = async (link: HTMLElement, word: string) => {
+        Object.defineProperty(view, "posAtCoords", { configurable: true, value: () => source.indexOf(word) + 1 });
+        link.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+        await vi.advanceTimersByTimeAsync(300);
+      };
+      const popup = view.dom.querySelector<HTMLElement>(".cm-link-hover-preview")!;
+      await hover(links[0], "item");
+      expect(badge).toHaveBeenCalledWith("item.md");
+      expect(popup.querySelector(".cm-link-hover-badge")?.textContent).toBe("merged \u2192 Entry");
+      expect(popup.querySelector("strong + small + p")).not.toBeNull();
+
+      await hover(links[1], "plain");
+      expect(popup.querySelector("strong")?.textContent).toBe("plain.md");
+      expect(popup.querySelector(".cm-link-hover-badge")).toBeNull();
+    } finally {
+      view.destroy();
+      parent.remove();
+    }
+  });
+
   it("does not ask the vault to preview external URLs", async () => {
     vi.useFakeTimers();
     const embed = vi.fn(async () => ({ path: "item.md", html: "<p>Alpha</p>", line: null }));

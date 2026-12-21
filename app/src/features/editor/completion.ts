@@ -14,6 +14,8 @@ export interface Suggestions {
     label?: string | null;
     /** A declared concept, not a note: the `scheme:id` to write inside the brackets. */
     concept?: string | null;
+    /** Enrichment shown beside the suggestion, such as `merged \u2192 Name`. */
+    badge?: string | null;
   }[]>;
   /** Headings and blocks of the note a link names, or null if it names none. */
   anchors(note: string): Promise<{
@@ -240,9 +242,12 @@ export function linkSource(s: Suggestions) {
         const text = n.alias ? `${name}|${n.alias}` : name;
         return {
           label: n.alias && n.label ? n.label : n.alias ?? n.title,
-          detail: n.alias
-            ? n.label ? n.path : n.title
-            : n.path.includes("/") ? n.path.slice(0, n.path.lastIndexOf("/")) : undefined,
+          detail: [
+            n.badge,
+            n.alias
+              ? n.label ? n.path : n.title
+              : n.path.includes("/") ? n.path.slice(0, n.path.lastIndexOf("/")) : undefined,
+          ].filter(Boolean).join(" \u00b7 ") || undefined,
           apply: (view, _c, f, t) => {
             const insert = text + closing(context, t);
             view.dispatch({ changes: { from: f, to: t, insert }, selection: { anchor: f + insert.length } });

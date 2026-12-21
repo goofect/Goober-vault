@@ -68,8 +68,9 @@ mod read_inspector;
 mod read_lookup;
 mod read_overlay;
 pub use read_overlay::{
-    NoteOverlay, OverlayAssertion, OverlayConcept, OverlayDirection, OverlayEntityRef,
-    OverlayInferredEdge, OverlayLabel, OverlayQualifier, OverlayRedirect, OverlayTraceStep,
+    InferredEdgeRow, InferredEdges, NoteBadge, NoteOverlay, OverlayAssertion, OverlayConcept,
+    OverlayDirection, OverlayEntityRef, OverlayInferredEdge, OverlayLabel, OverlayQualifier,
+    OverlayRedirect, OverlayTraceStep,
 };
 mod read_views;
 mod reader_open;
@@ -223,7 +224,7 @@ pub struct PropertyKey {
 }
 
 /// Bump when the schema changes; an index with another version is rebuilt.
-const SCHEMA_VERSION: i64 = 38;
+const SCHEMA_VERSION: i64 = 42;
 /// Notes read and parsed in parallel per step, so only this many bodies are in memory.
 const CHUNK: usize = 16;
 const STATEMENT_CACHE_CAPACITY: usize = 128;

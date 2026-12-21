@@ -55,6 +55,7 @@
 }
 .cm-completion-anchor[popover] { margin: 0; }
 .cm-link-hover-preview[popover] { margin: 0; }
+.cm-link-hover-badge { display: block; color: var(--fg-muted); }
 /* A previewed note's view blocks show up to 20 rows (D99); give them room where :has works. */
 .cm-link-hover-preview:has(.cm-lp-view-block) { max-height: min(28rem, 60vh); }
 
