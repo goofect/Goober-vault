@@ -1,4 +1,4 @@
-//! Executable checks for the reference schema in `docs/contracts/schema.sql` (roadmap section 9).
+//! Executable checks for the reference schema in `docs/contracts/schema.sql` (REQ-STO-25).
 //! They run against the reference file itself, so the contract is proven before the index adopts it.
 
 use rusqlite::{Connection, params};

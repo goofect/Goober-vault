@@ -1,5 +1,4 @@
-//! `cache_inferred_edges`: edges implied by the declared inference rules (roadmap section 7
-//! stage 3, O2). Nothing here names a predicate; the rules come from `predicate_rules` (filled
+//! `cache_inferred_edges`: edges implied by the declared inference rules (REQ-ONT-26). Nothing here names a predicate; the rules come from `predicate_rules` (filled
 //! from `.notes-app/predicates.json` and schema mirrors), from the algebra fields on the same
 //! predicate declarations (`sub_property_of`, `property_chain`, `propagate_qualifiers`), and
 //! from `[[derive_edge]]` entries in `.notes-app/rules/*.toml`. See `docs/adr/A002` and `A003`.

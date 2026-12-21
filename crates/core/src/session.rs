@@ -855,7 +855,7 @@ pub struct VaultSession {
     pub recovered: Option<RenameReport>,
     /// Block moves replayed during open, including moves that still need a retry.
     pub recovered_block_moves: Vec<BlockMoveReport>,
-    /// One live parse per open editor session, by the session's key (7.2). Memory only.
+    /// One live parse per open editor session, by the session's key (REQ-EDT-10). Memory only.
     live: Mutex<HashMap<String, LiveSession>>,
 }
 
@@ -2376,7 +2376,7 @@ impl VaultSession {
         let mut opened = match index.sync_with_catalog(&vault, &catalog) {
             Ok(opened) => opened,
             // A truncated or evicted segment of this device's own history pauses event creation
-            // (roadmap section 10, gate 3). Opening must not abort and history must not change,
+            // (REQ-IDN-10, release gate 3). Opening must not abort and history must not change,
             // so the vault opens read-only until the segment is whole again.
             Err(error @ Error::Catalog(_))
                 if !catalog.sync_state().incomplete_devices.is_empty() =>

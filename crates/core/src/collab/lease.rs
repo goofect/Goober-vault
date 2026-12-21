@@ -4,7 +4,7 @@
 //! device named in it is the only one that writes the converged text to the note's `.md`
 //! file until the lease expires. It also records the hash of the bytes last materialized,
 //! so a peer can tell a materialization from an external edit, and the hash of an external
-//! edit that paused materialization (7.6) until someone resolves it.
+//! edit that paused materialization (REQ-EDT-16) until someone resolves it.
 //!
 //! A lease in a synced folder is advisory: two devices can briefly both think they hold
 //! it. That is safe here because a materialization only ever writes the rendering of the

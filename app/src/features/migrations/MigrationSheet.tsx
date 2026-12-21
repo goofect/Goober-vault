@@ -1,4 +1,4 @@
-// Runs a declared migration from the app (5.8). Every run starts with the dry-run plan:
+// Runs a declared migration from the app (REQ-EXT-09). Every run starts with the dry-run plan:
 // the files, the exact byte-span patches, the app-value changes, and what cannot be
 // changed. Nothing is written until the person applies that plan, and the core refuses
 // the plan if the vault changed since it was shown.

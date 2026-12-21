@@ -1,5 +1,5 @@
 // Live preview blocks that replace whole lines: the properties panel (front matter),
-// tables, $$math$$ blocks and fenced `view` blocks (6.3). They show their Markdown while the cursor is in them
+// tables, $$math$$ blocks and fenced `view` blocks (REQ-VUE-11). They show their Markdown while the cursor is in them
 // (tables and math: in or right against them; properties: on a YAML line, which the
 // panel's "Edit as YAML" gives), and are drawn otherwise.
 //
@@ -483,7 +483,7 @@ class HtmlBlockWidget extends WidgetType {
 
 // ---------------------------------------------------------------------------------------
 // View blocks: a fenced block with the info word `view` holds a saved view ID or an
-// inline spec (6.3). The editor's host draws its rows; the Markdown is never changed.
+// inline spec (REQ-VUE-11). The editor's host draws its rows; the Markdown is never changed.
 // Clicking the label shows the source.
 
 /** Each drawn view block's disposer, by its DOM: one widget may be drawn more than once. */

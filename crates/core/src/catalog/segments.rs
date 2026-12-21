@@ -53,7 +53,7 @@ pub(super) struct ActiveSegment {
 }
 
 /// One event as a segment line: the event's JSON with `line_hash`, the BLAKE3 of the
-/// other fields, added last, then a newline (4.2).
+/// other fields, added last, then a newline.
 pub(super) fn hashed_line(event: &CatalogEvent) -> Result<Vec<u8>> {
     let mut value = serde_json::to_value(event).map_err(|e| Error::Catalog(e.to_string()))?;
     let canonical = serde_json::to_vec(&value).map_err(|e| Error::Catalog(e.to_string()))?;

@@ -11,7 +11,7 @@ pub(crate) async fn note_render(
     Ok(spawn_blocking(move || session.render_note(&path)).await??)
 }
 
-/// Opens or restarts the live parse for an editor session (7.2, D44). `source` is the
+/// Opens or restarts the live parse for an editor session (REQ-EDT-10). `source` is the
 /// session's exact text when it is not the file on disk.
 #[tauri::command]
 pub(crate) async fn live_open(
@@ -68,7 +68,7 @@ pub(crate) fn live_close(key: String, state: State<'_, AppState>) -> HostResult<
     Ok(())
 }
 
-/// Runs a fenced `view` block from the open session's live document (6.3).
+/// Runs a fenced `view` block from the open session's live document (REQ-VUE-11).
 #[tauri::command]
 pub(crate) async fn view_block_run(
     request: notes_core::view_block::ViewBlockRequest,

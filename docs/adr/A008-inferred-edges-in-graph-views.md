@@ -4,7 +4,7 @@ Status: accepted (agent-chosen; roadmap revision 3 says implied edges "appear in
 
 ## Context
 
-Roadmap sections 1 and 6 say implied links appear beside written ones in the `Tree`, `Graph`, `Table` and `record` views, with a hover trace, and that a lens can filter asserted against inferred edges. `cache_inferred_edges` was only read by the record panel (`read_overlay.rs`), so no view drew an inferred edge.
+The roadmap (revision 3) said implied links appear beside written ones in the `Tree`, `Graph`, `Table` and `record` views, with a hover trace, and that a lens can filter asserted against inferred edges. `cache_inferred_edges` was only read by the record panel (`read_overlay.rs`), so no view drew an inferred edge.
 
 ## Decision
 

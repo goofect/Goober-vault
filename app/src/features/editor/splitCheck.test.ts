@@ -21,7 +21,7 @@ describe("slice split guard", () => {
   });
 
   it("never refuses the session's own updates to the mirror", () => {
-    // Splitting from the source note is allowed (7.3); the mirror must follow it, and a
+    // Splitting from the source note is allowed (REQ-EDT-11); the mirror must follow it, and a
     // mirror whose validator is not ready must still show the source's changes.
     for (const check of [() => false, () => null]) {
       const state = EditorState.create({ doc: "One block", extensions: singleBlockChangeFilter(check) });

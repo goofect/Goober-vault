@@ -1,7 +1,7 @@
 # W1 overlay positioning probe
 
 This probe measures the completion popup paths and command-palette open latency
-required by roadmap §8. The fixtures use only neutral names. Browser results are
+required by the W1 workstream. The fixtures use only neutral names. Browser results are
 local to this machine; a platform or engine not run remains unmeasured.
 
 ## Results

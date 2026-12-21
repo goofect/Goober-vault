@@ -356,10 +356,10 @@ struct RelationDiagnostic {
 struct RelationMetrics {
     /// Legacy `in_degree`: distinct (predicate, source) pairs, self-edges included.
     in_degree: HashMap<String, usize>,
-    /// Roadmap section 9 `in_degree_distinct`: distinct (predicate, source) pairs from other
+    /// REQ-ONT-11 `in_degree_distinct`: distinct (predicate, source) pairs from other
     /// notes on stored edges.
     in_degree_distinct: HashMap<String, usize>,
-    /// Roadmap section 9 `in_edge_count`: stored incoming edge occurrences from other notes.
+    /// REQ-ONT-11 `in_edge_count`: stored incoming edge occurrences from other notes.
     /// An authored and a promoted row for the same (predicate, source, target) are one edge.
     in_edge_count: HashMap<String, usize>,
     declared_predicates: HashSet<String>,

@@ -1,4 +1,4 @@
-//! Stage 0 characterization tests (docs/implementation-roadmap.md §3). They pin down how
+//! Stage 0 characterization tests (docs/implementation-roadmap.md). They pin down how
 //! the core behaves today, so later stages can change it knowingly:
 //! - parallel indexing matches sequential parsing for blocks, links, and tags;
 //! - concurrent submitters and readers run while every runtime index pass is published by

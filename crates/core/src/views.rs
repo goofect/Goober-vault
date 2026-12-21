@@ -109,7 +109,7 @@ pub enum SavedViewConnectFailureSide {
     Range,
 }
 
-// The lens fields a view can set (roadmap section 6, docs/adr/A008 and A015). The roadmap also
+// The lens fields a view can set (REQ-VUE-17, docs/adr/A008 and A015). REQ-VUE-18
 // names `schemes` and `as_of` but gives them no meaning; they are refused as unknown, so a
 // view never silently ignores a filter it asked for.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -186,7 +186,7 @@ pub struct SavedViewSpec {
     pub on_drop: Option<SavedViewDrop>,
     #[serde(default)]
     pub on_connect: Option<SavedViewConnect>,
-    // The epistemic lens (roadmap section 6); docs/adr/A008 and A015.
+    // The epistemic lens (REQ-VUE-17); docs/adr/A008 and A015.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub lens: Option<ViewLens>,

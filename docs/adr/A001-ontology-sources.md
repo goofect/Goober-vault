@@ -4,7 +4,7 @@ Status: accepted (agent-chosen; roadmap revision 3 is silent, flagged for review
 
 ## Context
 
-Roadmap section 5 lists `.notes-app/schemes/<scheme-id>.json` and `.notes-app/concepts/<scheme-id>.ndjson`, and Rekey PR 4 asks for live `schemes`, `concept_labels`, `entities` and `entity_redirects`. It gives no file format. INV-OPEN-01 requires that the declarations, not the code, carry every name.
+The roadmap (revision 3) listed `.notes-app/schemes/<scheme-id>.json` and `.notes-app/concepts/<scheme-id>.ndjson`, and Rekey PR 4 asks for live `schemes`, `concept_labels`, `entities` and `entity_redirects`. It gives no file format. INV-OPEN-01 requires that the declarations, not the code, carry every name.
 
 ## Decision
 
@@ -33,7 +33,7 @@ A concept's entity id is `concept:<scheme-id>:<id>`, which cannot collide with n
 Packs, `skos` maps and `derive_edge` rules can later add other `origin`s without changing these tables. If the roadmap later fixes a different format, only `crates/core/src/concepts.rs` changes. 
 ## Vocabulary packs
 
-A pack is a folder `<app-data>/vocab/<pack_id>/` (device-local and read-only, roadmap section 12) holding the same two formats inside it: `schemes/<scheme-id>.json` and `concepts/<scheme-id>.ndjson`. There is no manifest. The folder name is the pack id; it must not start with `.` or contain `:` or a slash, or the pack is skipped with a diagnostic. Packs are read in folder-name order, with the same size limits and the same skip-the-whole-file rule as the vault's own declarations.
+A pack is a folder `<app-data>/vocab/<pack_id>/` (device-local and read-only, REQ-ONT-18) holding the same two formats inside it: `schemes/<scheme-id>.json` and `concepts/<scheme-id>.ndjson`. There is no manifest. The folder name is the pack id; it must not start with `.` or contain `:` or a slash, or the pack is skipped with a diagnostic. Packs are read in folder-name order, with the same size limits and the same skip-the-whole-file rule as the vault's own declarations.
 
 - A pack scheme has `origin = 'pack'` and `pack_id` set to the folder name (whatever the file declared). Its concepts' labels have `origin = 'pack'`. Entity ids stay `concept:<scheme-id>:<id>`.
 - **The vault wins a clash.** If a scheme id (from a scheme or a concepts file) is already declared by the vault or by an earlier pack, that scheme in the pack is skipped with a `pack_scheme_shadowed` diagnostic, so no entity id can collide and a user can always override a pack by declaring the scheme themselves.

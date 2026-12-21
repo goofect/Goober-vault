@@ -1,8 +1,8 @@
--- Reference index.sqlite schema: docs/implementation-roadmap.md section 9 (revision 3-standalone),
--- with one tightening that the roadmap text does not yet carry: the CHECK constraints on
--- assertion_qualifiers (edge_id by origin, catalog spans, unset and number exclusivity) and the
--- extra field_rules declaration columns the app needs.
--- Section 9 should be updated to match; until then this file is the stricter contract.
+-- The reference index.sqlite schema. This file is the contract for exact values; the
+-- rulebook is docs/implementation-roadmap.md. The live index differs only in the ways
+-- docs/adr/A014-live-index-vs-contract.md lists (REQ-STO-25).
+-- SQLite's json() keeps object key order, so Rust sorts object keys before it writes list
+-- items into properties.value_text.
 PRAGMA foreign_keys = ON;
 
 -- 1. Files, Blocks, and Unified Scopes

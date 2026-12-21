@@ -1,4 +1,4 @@
-//! Optional, explicitly lossy graph export (roadmap sections 1, 6 and 8, W5 O3): `csv-edges`,
+//! Optional, explicitly lossy graph export (REQ-EXT-11): `csv-edges`,
 //! Turtle 1.1 and JSON-LD 1.1. Only note-to-note edges leave the app. Nothing here fetches
 //! anything: a JSON-LD `@context` is embedded from a file the caller read locally, never from
 //! a URL. See docs/adr/A013.
@@ -270,7 +270,7 @@ fn is_absolute_iri(iri: &str) -> bool {
         && !iri.contains(['<', '>', '"'])
 }
 
-/// SKOS graph checks (roadmap section 6, interop boundary), over the edges about to be
+/// SKOS graph checks (REQ-EXT-12), over the edges about to be
 /// exported and the predicates mapped to SKOS terms. Optional export diagnostics only:
 ///
 /// - `S27`: `skos:related` is disjoint with `skos:broaderTransitive`. A pair that is related
@@ -365,7 +365,7 @@ pub fn skos_graph_findings(
 }
 
 /// Reads one cached JSON-LD context file's `@context`. A URL is refused: contexts are never
-/// fetched (roadmap section 6).
+/// fetched (REQ-EXT-11).
 pub fn load_cached_context(path: &std::path::Path) -> Result<serde_json::Value> {
     let shown = path.to_string_lossy();
     if shown.contains("://") {

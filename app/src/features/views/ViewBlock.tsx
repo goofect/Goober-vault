@@ -1,4 +1,4 @@
-// A fenced `view` block (6.3, D99). The core reads the block's body (from the open
+// A fenced `view` block (REQ-VUE-11). The core reads the block's body (from the open
 // session's live document, or from the saved file) and runs it; this component only draws
 // the rows. Live blocks use interactive view renderers; static blocks (a static mirror, a
 // hover preview) show a capped, read-only rendering and say how many rows are left.
