@@ -69,6 +69,7 @@
     font-weight: 600;
   }
   .command-palette-title { min-width: 0; overflow-wrap: anywhere; }
+  .command-palette-detail { min-width: 0; overflow-wrap: anywhere; margin-inline-start: auto; color: var(--text-secondary); font-weight: 400; }
   .command-palette-option kbd { flex-shrink: 0; color: var(--text-secondary); font: inherit; white-space: nowrap; }
   .command-palette-empty { margin: calc(3 * var(--space)) 0; color: var(--text-secondary); }
   .command-palette-options { overscroll-behavior: contain; }
