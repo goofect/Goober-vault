@@ -394,7 +394,8 @@ where
         })?;
         let rows = rows.collect::<rusqlite::Result<Vec<_>>>()?;
         drop(stmt);
-        rows.into_iter()
+        let notes = rows
+            .into_iter()
             .map(|(file_id, path, title, alias, colliding_alias)| {
                 Ok(LinkSuggestion {
                     path,
@@ -403,9 +404,76 @@ where
                     label: colliding_alias
                         .then(|| self.alias_completion_label(&file_id, &title))
                         .transpose()?,
+                    concept: None,
                 })
             })
-            .collect()
+            .collect::<Result<Vec<_>>>()?;
+        let concepts = self.suggest_concepts(&q, limit)?;
+        Ok(merge_suggestions(notes, concepts, &q, limit))
+    }
+
+    /// Declared concepts (docs/adr/A001, A007) whose label contains `query`, one row per
+    /// concept, best label first. A concept's hidden labels match but never show.
+    fn suggest_concepts(&self, query: &str, limit: usize) -> Result<Vec<LinkSuggestion>> {
+        let pattern = format!("%{}%", like_escape(query));
+        let prefix = format!("{}%", like_escape(query));
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT e.entity_id, s.title, cl.label, cl.scope_note,
+                    (SELECT p.label FROM concept_labels p
+                      WHERE p.entity_id = e.entity_id AND p.kind = 'pref'
+                      ORDER BY p.lang <> '', p.lang, p.label_id LIMIT 1)
+               FROM concept_labels cl
+               JOIN entities e ON e.entity_id = cl.entity_id
+                AND e.entity_kind = 'concept' AND e.status = 'active'
+               LEFT JOIN schemes s ON s.scheme_id = e.scheme_id
+              WHERE lower(cl.label) LIKE ?1 ESCAPE '\\'
+              ORDER BY lower(cl.label) LIKE ?2 ESCAPE '\\' DESC, length(cl.label),
+                       lower(cl.label), e.entity_id, cl.label_id
+              LIMIT ?3",
+        )?;
+        // Several labels of one concept can match; only the best one is offered.
+        let rows = stmt.query_map(
+            params![pattern, prefix, (limit.saturating_mul(8).min(2_000)) as i64],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                ))
+            },
+        )?;
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for row in rows {
+            let (entity_id, scheme_title, matched, scope_note, preferred) = row?;
+            let Some(target) = entity_id.strip_prefix("concept:") else {
+                continue;
+            };
+            if !seen.insert(entity_id.clone()) {
+                continue;
+            }
+            let title = preferred.unwrap_or_else(|| matched.clone());
+            let label = match (scheme_title, scope_note) {
+                (Some(scheme), Some(note)) if !note.trim().is_empty() => {
+                    Some(format!("{scheme}: {note}"))
+                }
+                (Some(scheme), _) => Some(scheme),
+                (None, note) => note,
+            };
+            out.push(LinkSuggestion {
+                path: String::new(),
+                alias: (matched != title).then_some(matched),
+                title,
+                label,
+                concept: Some(target.to_string()),
+            });
+            if out.len() >= limit {
+                break;
+            }
+        }
+        Ok(out)
     }
 
     /// Ranks candidates against a note's declared link-field policy.
@@ -576,6 +644,7 @@ where
                     label: colliding_alias
                         .then(|| self.alias_completion_label(&file_id, &title))
                         .transpose()?,
+                    concept: None,
                 })
             })
             .collect()
@@ -689,4 +758,45 @@ where
             raw.map(|raw| (raw, json.and_then(|j| serde_json::from_str(&j).ok())))
         }))
     }
+}
+
+/// Notes and concepts in one list, by the order `suggest_links` already gives notes: names
+/// that start with the query first, then shorter names, then alphabetical. Each input stays
+/// in its own order, and a name tie goes to the note.
+fn merge_suggestions(
+    notes: Vec<LinkSuggestion>,
+    concepts: Vec<LinkSuggestion>,
+    query: &str,
+    limit: usize,
+) -> Vec<LinkSuggestion> {
+    if concepts.is_empty() {
+        return notes;
+    }
+    let rank = |suggestion: &LinkSuggestion| {
+        let name = suggestion
+            .alias
+            .as_deref()
+            .unwrap_or(&suggestion.title)
+            .to_lowercase();
+        (!name.starts_with(query), name.chars().count(), name)
+    };
+    let mut merged = Vec::with_capacity(limit.min(notes.len() + concepts.len()));
+    let mut notes = notes.into_iter().peekable();
+    let mut concepts = concepts.into_iter().peekable();
+    while merged.len() < limit {
+        let next = match (notes.peek(), concepts.peek()) {
+            (Some(note), Some(concept)) => {
+                if rank(note) <= rank(concept) {
+                    notes.next()
+                } else {
+                    concepts.next()
+                }
+            }
+            (Some(_), None) => notes.next(),
+            (None, Some(_)) => concepts.next(),
+            (None, None) => break,
+        };
+        merged.extend(next);
+    }
+    merged
 }

@@ -153,6 +153,11 @@ export function canvasMinimapToWorld(
   };
 }
 
+/** True when no written note supports the edge: its only origin is `inferred`. */
+export function isInferredEdge(edge: PositionedCanvasEdge): boolean {
+  return edge.edge.origins.length > 0 && edge.edge.origins.every((origin) => origin === "inferred");
+}
+
 export function drawCanvasEdges(
   context: CanvasRenderingContext2D,
   edges: readonly PositionedCanvasEdge[],
@@ -167,6 +172,8 @@ export function drawCanvasEdges(
   context.font = style.labelFont;
 
   for (const edge of edges) {
+    // An edge only the declared rules imply is dashed, so it reads as implied, not written.
+    context.setLineDash(isInferredEdge(edge) ? [style.lineWidth * 4, style.lineWidth * 3] : []);
     for (const segment of canvasEdgeSegments(
       [edge],
       viewport.left,
@@ -180,6 +187,7 @@ export function drawCanvasEdges(
       context.lineTo(segment.x2, segment.y2);
       context.stroke();
     }
+    context.setLineDash([]);
 
     const labelX = edge.labelX - viewport.left;
     const labelY = edge.labelY - viewport.top - 4;

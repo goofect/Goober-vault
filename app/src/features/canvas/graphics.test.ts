@@ -9,6 +9,7 @@ import {
   canvasMinimapToWorld,
   createWebGpuLineRenderers,
   drawCanvasEdges,
+  isInferredEdge,
   type CanvasDrawStyle,
   type WebGpuApi,
 } from "./graphics";
@@ -123,6 +124,7 @@ describe("canvas graphics", () => {
       moveTo: vi.fn(),
       lineTo: vi.fn(),
       stroke: vi.fn(),
+      setLineDash: vi.fn(),
       strokeText: vi.fn(),
       fillText: vi.fn(),
       save: vi.fn(),
@@ -153,6 +155,39 @@ describe("canvas graphics", () => {
     expect(buildGpuLineVertices([], 0, 80)).toHaveLength(0);
   });
 
+  it("dashes an edge that only the declared rules imply, and no other", () => {
+    const written = edge("declared predicate", 10, 20, 90, 60);
+    const implied = { ...edge("declared predicate", 10, 20, 90, 60), edge: { ...written.edge, origins: ["inferred"] } };
+    const mixed = { ...written, edge: { ...written.edge, origins: ["authored", "inferred"] } };
+    const dashes: number[][] = [];
+    const context = {
+      clearRect: vi.fn(),
+      beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      stroke: vi.fn(),
+      setLineDash: vi.fn((pattern: number[]) => dashes.push(pattern)),
+      strokeText: vi.fn(),
+      fillText: vi.fn(),
+    } as unknown as CanvasRenderingContext2D;
+    const style: CanvasDrawStyle = {
+      edgeColor: "rgb(10, 20, 30)",
+      labelColor: "rgb(40, 50, 60)",
+      surfaceColor: "rgb(255, 255, 255)",
+      labelFont: "12px system-ui",
+      lineWidth: 1,
+      arrowLength: 6,
+      arrowWidth: 3,
+    };
+    const viewport = { left: 0, top: 0, width: 100, height: 80 };
+
+    expect(isInferredEdge(written)).toBe(false);
+    expect(isInferredEdge(mixed)).toBe(false);
+    expect(isInferredEdge(implied)).toBe(true);
+    drawCanvasEdges(context, [written, implied, mixed], viewport, style);
+    expect(dashes).toEqual([[], [], [4, 3], [], [], []]);
+  });
+
   it("keeps Unicode predicate labels intact and clears empty edge input", () => {
     const positioned = edge("relación — 🧭", 10, 20, 90, 60);
     const clearRect = vi.fn();
@@ -164,6 +199,7 @@ describe("canvas graphics", () => {
       moveTo: vi.fn(),
       lineTo: vi.fn(),
       stroke,
+      setLineDash: vi.fn(),
       strokeText: vi.fn(),
       fillText,
     } as unknown as CanvasRenderingContext2D;

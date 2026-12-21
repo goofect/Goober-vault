@@ -2841,6 +2841,7 @@ fn saved_view_specs_round_trip_and_conflicting_updates_are_rejected() {
         rules: Vec::new(),
         on_drop: None,
         on_connect: None,
+        lens: None,
         canvas: crate::graph::GraphCanvas::default(),
     };
     assert!(session.validate_saved_view(&view).valid);
@@ -3042,6 +3043,7 @@ fn app_property_write_emits_index_update_for_saved_view_refresh() {
         rules: Vec::new(),
         on_drop: None,
         on_connect: None,
+        lens: None,
         canvas: crate::graph::GraphCanvas::default(),
     };
     session

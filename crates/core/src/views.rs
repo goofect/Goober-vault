@@ -109,6 +109,18 @@ pub enum SavedViewConnectFailureSide {
     Range,
 }
 
+// The lens fields a view can set. The roadmap also names `schemes`, `qualifier_filter`,
+// `max_inference_hops` and `as_of`; they are refused as unknown until they are built, so a
+// view never silently ignores a filter it asked for.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct ViewLens {
+    // Whether a graph view draws the edges the declared rules imply. Default `true`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub include_inferred: Option<bool>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct SavedViewSpec {
     pub id: String,
@@ -133,6 +145,10 @@ pub struct SavedViewSpec {
     pub on_drop: Option<SavedViewDrop>,
     #[serde(default)]
     pub on_connect: Option<SavedViewConnect>,
+    // The epistemic lens (roadmap section 6). Only `include_inferred` is built; docs/adr/A008.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub lens: Option<ViewLens>,
     /// Spatial node data is flattened into the saved view JSON (`nodes`, `edges`, `positions`).
     /// It stays out of the Host type until the canvas UI slice consumes it.
     #[serde(default, flatten)]

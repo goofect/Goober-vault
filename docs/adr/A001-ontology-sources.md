@@ -41,4 +41,4 @@ A pack is a folder `<app-data>/vocab/<pack_id>/` (device-local and read-only, ro
 - Pack diagnostics reuse `invalid_concept_declaration` and name the file as `vocab/<pack_id>/...`.
 - The indexer never writes `pack`-origin qualifiers (Dual-Authority Gate).
 
-Pack rows land in the same tables, so a link-valued qualifier can name a pack concept (A004). Surfacing labels in `[[` completion is not built.
+Pack rows land in the same tables, so a link-valued qualifier can name a pack concept (A004). Labels surface in `[[` completion (A007).

@@ -1,0 +1,55 @@
+# Shipped defaults (roadmap revision 3, section 11). This file is the machine-readable
+# copy of the values the code compiles in. `crates/core/src/defaults_contract.rs` fails when
+# a compiled constant drifts from a value here. Values the roadmap gives only as prose
+# (UI rules, spike-tuned numbers) are listed for completeness and are not asserted.
+
+[sqlite]
+minimum = "3.54.1"
+target = "3.55.0"
+refused = ["3.54.0", "3.52.x"]
+
+[predicates]
+transitive_max_depth = 12
+transitive_max_depth_cap = 32
+cycle_policy = "warn"
+
+[views]
+tree_dir = "incoming"
+tree_depth_fallback = 12
+
+[expression_limits]
+max_bytes = 4096
+max_ast_nodes = 128
+max_depth = 16
+max_nested_filters = 4
+max_scan_rows = 10000
+
+[scope_ancestry]
+max_depth = 128
+
+[collaboration_backoff]
+base_ms = 250
+factor = 2
+cap_ms = 30000
+jitter = 0.2
+
+[wasm_sandbox]
+memory_mib = 32
+fuel = 5000000
+watchdog_ms = 250
+epoch_tick_ms = 50
+payload_mib = 1
+
+[catalog]
+checkpoint_events = 1000
+checkpoint_mib = 16
+
+[ui]
+inspector_collapse_inherited_over = 5
+hover_preview_max_rows = 20
+window_material = "none"
+live_doc_sync_debounce_ms = 150
+
+[style_tags]
+pattern = "^[a-z][a-z0-9-]{0,31}$"
+max_per_item = 8

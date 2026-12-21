@@ -66,6 +66,11 @@ pub use read_extract::{ExtractInheritedValue, ExtractLostPromotedEdge};
 mod read_formulas;
 mod read_inspector;
 mod read_lookup;
+mod read_ontology_ops;
+pub use read_ontology_ops::{
+    DEFAULT_TRAVERSE_DEPTH, ExportEdge, MAX_TRAVERSE_DEPTH, MAX_TRAVERSE_NODES, OntologyScheme,
+    SkosFinding, Traversal, TraverseDirection, TraverseEdge, TraverseNode,
+};
 mod read_overlay;
 pub use read_overlay::{
     InferredEdgeRow, InferredEdges, NoteBadge, NoteOverlay, OverlayAssertion, OverlayConcept,
@@ -136,8 +141,13 @@ pub struct LinkSuggestion {
     pub title: String,
     /// The alias that matched, when it was not the name.
     pub alias: Option<String>,
-    /// The target name plus its own link-field keys, for a colliding alias.
+    /// The target name plus its own link-field keys, for a colliding alias. For a concept:
+    /// its scheme's title, and its scope note when it has one.
     pub label: Option<String>,
+    /// Set when this is a declared concept, not a note: the target to write inside `[[ ]]`,
+    /// `scheme:id` (docs/adr/A001, A007). `path` is empty then, and `title` is the concept's
+    /// preferred label.
+    pub concept: Option<String>,
 }
 
 /// A heading a link can point at (`[[Note#Heading]]`).
@@ -219,7 +229,7 @@ pub struct PropertyKey {
 }
 
 /// Bump when the schema changes; an index with another version is rebuilt.
-const SCHEMA_VERSION: i64 = 42;
+const SCHEMA_VERSION: i64 = 43;
 /// Notes read and parsed in parallel per step, so only this many bodies are in memory.
 const CHUNK: usize = 16;
 const STATEMENT_CACHE_CAPACITY: usize = 128;
@@ -578,6 +588,12 @@ pub struct BlockLocation {
 
 impl<C> IndexReader<C> where C: Deref<Target = Connection> {}
 
+#[cfg(test)]
+mod concept_completion_tests;
+#[cfg(test)]
+mod graph_inferred_tests;
+#[cfg(test)]
+mod ontology_ops_tests;
 #[cfg(test)]
 mod relation_shape_tests;
 #[cfg(test)]
