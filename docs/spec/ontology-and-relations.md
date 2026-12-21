@@ -59,7 +59,7 @@ A frontmatter alias never silently resolves a bare link (`REQ-ONT-09`). `disambi
 | `in_degree_distinct` | Distinct (predicate, source note) pairs on stored incoming edges |
 | `in_edge_count` | Stored incoming edges, one per source row |
 
-Virtual inverse and symmetric rows are for traversal and display and are not counted (`REQ-ONT-11`). `in_degree` is a deprecated alias of `in_degree_distinct` ([A011](../adr/A011-in-degree-is-a-deprecated-alias.md)).
+Virtual inverse and symmetric rows are for traversal and display and are not counted (`REQ-ONT-11`).
 
 ## Reserved keys
 
