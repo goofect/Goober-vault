@@ -40,6 +40,7 @@ pub struct OverlayRedirect {
     pub other: OverlayEntityRef,
     /// `merged_into`, `split_into` or `replaced_by`.
     pub kind: String,
+    #[ts(type = "number | null")]
     pub effective_year: Option<i64>,
 }
 
@@ -67,6 +68,7 @@ pub struct OverlayInferredEdge {
     pub direction: OverlayDirection,
     /// The note at the other end.
     pub other: OverlayEntityRef,
+    #[ts(type = "number")]
     pub depth: i64,
     /// `inverse`, `symmetric`, `sub_property`, `chain`, `transitive` or `derived_rule`.
     pub rule_kind: String,
