@@ -66,6 +66,11 @@ pub use read_extract::{ExtractInheritedValue, ExtractLostPromotedEdge};
 mod read_formulas;
 mod read_inspector;
 mod read_lookup;
+mod read_ontology_ops;
+pub use read_ontology_ops::{
+    DEFAULT_TRAVERSE_DEPTH, MAX_TRAVERSE_DEPTH, MAX_TRAVERSE_NODES, OntologyScheme, Traversal,
+    TraverseDirection, TraverseEdge, TraverseNode,
+};
 mod read_overlay;
 pub use read_overlay::{
     InferredEdgeRow, InferredEdges, NoteBadge, NoteOverlay, OverlayAssertion, OverlayConcept,
@@ -587,6 +592,8 @@ impl<C> IndexReader<C> where C: Deref<Target = Connection> {}
 mod concept_completion_tests;
 #[cfg(test)]
 mod graph_inferred_tests;
+#[cfg(test)]
+mod ontology_ops_tests;
 #[cfg(test)]
 mod relation_shape_tests;
 #[cfg(test)]

@@ -67,6 +67,10 @@ pub use index::{
     OverlayEntityRef, OverlayInferredEdge, OverlayLabel, OverlayQualifier, OverlayRedirect,
     OverlayTraceStep, PropertyKey, TagCount,
 };
+pub use index::{
+    DEFAULT_TRAVERSE_DEPTH, MAX_TRAVERSE_DEPTH, MAX_TRAVERSE_NODES, OntologyScheme, Traversal,
+    TraverseDirection, TraverseEdge, TraverseNode,
+};
 pub use markdown::{
     Analysis, AnchorStatus, Block, Frontmatter, Link, LinkKind, Rendered, SyntaxFacts, Tag,
     analyze, render_markdown, sanitize_html, syntax_facts,
