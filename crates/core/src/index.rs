@@ -59,6 +59,7 @@ mod inferred;
 mod note_write;
 mod open_db;
 mod overlay;
+mod qualifiers;
 mod read_extract;
 pub(crate) use read_extract::ExtractScopePreview;
 pub use read_extract::{ExtractInheritedValue, ExtractLostPromotedEdge};
