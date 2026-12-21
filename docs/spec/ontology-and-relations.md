@@ -23,7 +23,7 @@ A note never has to become a database record. The `entities` table is a lookup i
 
 ## Defining a relation
 
-The app writes one entry of `.notes-app/predicates.json` from four answers: the name from the other note (`inverse`), the same in both directions (`symmetric`), carries on through a chain (`transitive`), and only one per note (`cardinality: "one"`). Answering no removes the key, and with `transitive` also `max_depth`. Other entries and unknown keys stay. The file is rewritten with keys in alphabetical order and keeps its line endings. A file with invalid JSON, a repeated member, or an entry that is not an object is refused, as are answers that would add a diagnostic. See `REQ-ONT-02`.
+The app writes one entry of `.notes-app/predicates.json` from four answers: the name from the other note (`inverse`), the same in both directions (`symmetric`), carries on through a chain (`transitive`), and only one per note (`cardinality: "one"`). Answering no removes the key, and with `transitive` also `max_depth`. Other entries and unknown keys stay. The file is rewritten with keys in alphabetical order and keeps its line endings. A file with invalid JSON, a repeated member, or an entry that is not an object is refused, as are answers that would add a diagnostic. It opens from the **Define** button on a row whose value is a link, or from the "Define a relation" command. See `REQ-ONT-02` and `REQ-ONT-03`.
 
 ## Promoted links
 
