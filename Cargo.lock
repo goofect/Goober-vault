@@ -2833,6 +2833,7 @@ dependencies = [
  "notes-core",
  "notes-ext",
  "notes-library",
+ "percent-encoding",
  "rusqlite",
  "serde",
  "serde_json",
