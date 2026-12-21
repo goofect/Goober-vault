@@ -5,4 +5,4 @@ export type OverlayRedirect = { other: OverlayEntityRef,
 /**
  * `merged_into`, `split_into` or `replaced_by`.
  */
-kind: string, effective_year: bigint | null, };
+kind: string, effective_year: number | null, };
