@@ -73,7 +73,7 @@ or reset them.)
 |---|---|---|---|
 | **The vault**: `*.md` files | Note text, properties written in Markdown, authored `^block-id` anchors | Yes (the user's own sync tool) | No: this is the truth |
 | **`.notes-app/`** inside the vault | Schemas, predicates, views, layouts, keymap, themes, rules, the **catalog** (append-only events), task statuses, `vault.json` | Yes, with the vault | No: user data |
-| **Per-user app data**, outside the vault | The SQLite **index**, the unsaved-**draft** store, device ID and counters, the link-rewrite journal, `sync.json`, `workspace-state.json` | **Never** | Index: yes. Drafts, journal: no, but they are only for this device |
+| **Per-user app data**, outside the vault | The SQLite **index**, the unsaved-**draft** store, the device ID and its last event number, the move and rename journal, `sync.json`, `workspace-state.json` | **Never** | Index: yes. Drafts, journal: no, but they are only for this device |
 
 Two consequences you will use constantly:
 
@@ -114,7 +114,7 @@ Facts to keep in mind:
 - **The road is the Host API.** Its types are written in Rust and
   *generated* into TypeScript. You never write those TypeScript types by
   hand. If the generated output is out of date, the tests fail. The command
-  to regenerate is in `AGENTS.md`.
+  to regenerate is in [development.md](development.md).
 - **There is one writer.** One thread owns writes to the index. Readers use
   a separate read-only connection. Do not add a second writer.
 - **Events flow back.** When something changes (a file changed on disk, an
@@ -187,14 +187,15 @@ What to notice:
 - The UI **cannot** ask for "write these bytes at this offset". It names the
   thing (a property on a note or block) and the revision; Rust finds the
   bytes.
-- If the open note has unsaved typed text, property controls are disabled
-  ("Save first") until Stage 4 brings editor sessions.
+- If the note is open in an editor, the inspector's change is applied to that
+  editor's text, on top of anything typed and not yet saved, and saved with
+  it.
 
 ---
 
 ## 7. The vocabulary in plain words
 
-Learn these. Appendix D of the roadmap has the full glossary.
+Learn these. The rulebook's [glossary](implementation-roadmap.md#glossary) has more.
 
 - **Vault**: the folder of notes.
 - **Note**: one `.md` file.
@@ -212,8 +213,9 @@ Learn these. Appendix D of the roadmap has the full glossary.
   A field can instead be declared to **combine** values from every scope
   that has one: `union` or `intersect` for lists, `min` or `max` for numbers
   and dates (the default, `override`, is nearest wins). A scope with a
-  duplicate-key conflict contributes nothing to a combining field. Roadmap
-  5.1 and Appendix A define each mode.
+  duplicate-key conflict contributes nothing to a combining field. The `PRP`
+  rules define each mode; see [properties and
+  schemas](spec/properties-and-schemas.md).
 - **`!unset`**: written as a value, it cancels an inherited value at that
   scope.
 - **Schema**: a JSON file the user writes that says what fields a kind of
@@ -225,17 +227,20 @@ Learn these. Appendix D of the roadmap has the full glossary.
   placement says *where it is saved*.
 - **Authored anchor**: a `^block-id` the user (or "Make portable") wrote in
   the Markdown. It is portable, so other tools understand it.
-- **Generated block ID**: an internal ID the app makes for a block,
-  `(device_id, counter)`. It lives only in the catalog, never in Markdown.
+- **Generated block ID**: an internal ID the app makes for a block, a random
+  UUID. It lives only in the catalog, never in Markdown.
 - **Fingerprint**: evidence used to recognise "the same block" after other
   parts of the file shift (note path, heading path, block kind, content
   hash, occurrence rank).
-- **Alias**: a permanent statement that two IDs are the same block.
+- **Alias**: a statement that two IDs are the same block. A link the app made
+  because two devices each named one block can be undone.
 - **Catalog**: the append-only list of events the app keeps in
-  `.notes-app/catalog/`. Events are never edited or deleted. Undo appends a
-  new event. Only the device that owns a file writes it.
-- **Device ID**: names this install, so two computers never make the same
-  ID. Stored outside the vault.
+  `.notes-app/catalog/`. Events are never edited. Undo appends a new event.
+  Old event files can be pruned once a checkpoint covers them and every
+  active device has acknowledged it. Only the device that owns a file writes
+  it.
+- **Device ID**: names this install, so each device writes its own catalog
+  folder. Stored outside the vault.
 - **Predicate**: a user-declared kind of link between notes (for example one
   the user calls `parent`), with optional inverse, direction rules, and
   limits.
@@ -243,10 +248,11 @@ Learn these. Appendix D of the roadmap has the full glossary.
   some notes.
 - **Layout**: a JSON tree of splits and tabs that arranges **panels** (and
   optional **docks**) in the window.
-- **Panel**: one region of the window. It has a `kind` (note, record, list,
-  table, view, canvas), a `source` (what notes it shows) and a `scope` (what
-  note it follows).
-- **Session** (Stage 4): the one editing state per note: its text revision,
+- **Panel**: one region of the window. It has a `kind` (`editor`,
+  `file_tree`, `record`, `list`, `table`, `board`, `tree`, `canvas`,
+  `diagnostics`, or `placeholder`), and, depending on the kind, a `source`
+  (what notes it shows) or the note it follows.
+- **Session**: the one editing state per note: its text revision,
   its stream of changes, its undo history. Several views of a note share it.
 - **Mirror**: an editor view of a note or of a single block of it, bound to
   the session.
@@ -323,8 +329,9 @@ six-step, crash-safe operation. Steps (REQ-PAT-08):
 5. Remove the block from the source.
 6. Append the identity-transition event and clear the journal.
 
-After a crash the app rolls forward from the journal. The worst case is the
-block existing in both notes, never in neither.
+After an interruption the app offers Finish and Dismiss, and neither deletes
+text. The worst case is the block existing in both notes, never in
+neither.
 
 ---
 
@@ -359,50 +366,40 @@ and never edited. If you find yourself adding or subtracting from an offset
 in a component or feature, stop: that belongs in the helper.
 
 Other facts: a UTF-8 BOM is remembered and written back. Files keep their
-own line endings unless the user explicitly runs "Normalize line endings".
+own line endings unless the user explicitly asks to normalize them (the Host
+command is `note_normalize_line_endings`; the app has no button for it yet).
 A file that is not valid UTF-8 opens read-only.
 
 ---
 
 ## 11. What exists today and what is new
 
-The code has some work in it already: one SQLite writer thread, parallel
-note parsing, a separate read-only index connection, and a virtualized
-file tree. Keep these. The roadmap's "Stage 0" is about proving they work
-with tests and committing that baseline.
+[status.md](status.md) lists every rule with what is built and which check
+proves it. Most are built.
 
-**Do not trust a status line. Trust the code.** Before you start a stage,
+**Do not trust a status line. Trust the code.** Before you start a task,
 look at what is really there (search the code, run the tests) and write
 down what is done, half done, and missing.
 
-Do not rebuild the old "single mutex / Electron" design mentioned in older
-notes. It is stale.
-
 ---
 
-## 12. Who edits what
+## 12. What to update with a change
 
 From `AGENTS.md`:
 
-- `crates/`, `app/src-tauri/`, `app/src/host/`: the Rust side and its
-  client.
-- `app/src/features/`, `app/src/styles/`: the UI.
-- Shared (one agent at a time, announce first): `app/src/state/`,
-  `app/src/App.tsx`, `app/src/index.tsx`, `docs/architecture.md`,
-  `docs/editor-host-contract.md`.
-- `docs/implementation-roadmap.md` is **read-only** for agents.
-
-If a task needs a Host API change, follow the procedure in `AGENTS.md`
-("Changing the Host API"). If you are told you are the only agent working,
-you may change both sides in one commit, but you still add the entry to
-`docs/editor-host-contract.md`.
+- When behavior changes, update the rule, its topic spec if there is one, and
+  its row in [status.md](status.md) in the same pull request.
+- Do not otherwise edit `docs/implementation-roadmap.md`. If it looks wrong
+  or unclear, say so in your report.
+- After a Host API change, regenerate the TypeScript types (see
+  [development.md](development.md)) and run `node tools/check-spec.mjs`.
 
 ---
 
 ## 13. Mistakes that small models make here (do not make them)
 
 1. **Reading the whole roadmap.** It is huge. Look things up by heading or
-   decision number.
+   rule ID (`REQ-*`, `INV-*`).
 2. **Inventing an API** that you did not find in the code. Search first. If
    it does not exist, either build it as part of the slice (Rust owns it) or
    report it.
@@ -414,10 +411,10 @@ you may change both sides in one commit, but you still add the entry to
 7. **Rewriting the whole front matter** to change one value.
 8. **Treating a missing or evicted file as deleted.**
 9. **"Fixing" a diagnostic by blocking the save.** Diagnostics inform.
-10. **Building the "proposed" parts** (anything marked proposed, deferred,
-    spike-gated, or optional) because they sound useful.
-11. **Adding migration or legacy code.** The app has never shipped; there
-    is no old data.
+10. **Building parts that are not approved** (anything marked deferred or
+    gated) because they sound useful.
+11. **Adding compatibility code for old data formats.** The app has never
+    shipped, so there is no old data to carry.
 12. **Hand-editing generated bindings.**
 13. **Making the UI the place the logic lives.** If it is about notes,
     properties, links or files, it belongs in the core.
@@ -441,4 +438,4 @@ you may change both sides in one commit, but you still add the entry to
 | How extensions are declared and run | [Extensions and CLI](spec/extensions-and-cli.md) |
 | The tables the index has | [schema.sql](contracts/schema.sql) |
 | A legacy decision (`D#`) | [The legacy ID map](archive/legacy-id-map.md) |
-| Commands to build and test | `AGENTS.md` |
+| Commands to build and test | [development.md](development.md) |
