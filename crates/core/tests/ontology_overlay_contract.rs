@@ -178,11 +178,12 @@ fn inferred_edges_check_depth_rule_kind_and_json() {
         )
     };
     ins(1, "inverse", None, "{}").unwrap();
-    ins(0, "chain", None, "{}").unwrap_err();
+    ins(0, "derived_rule", None, "{}").unwrap_err();
+    ins(1, "chain", None, "{}").unwrap_err();
     ins(1, "bogus", None, "{}").unwrap_err();
-    ins(2, "chain", None, "not json").unwrap_err();
-    ins(2, "chain", Some("not json"), "{}").unwrap_err();
-    ins(2, "chain", Some("{\"k\":1}"), "{}").unwrap();
+    ins(2, "derived_rule", None, "not json").unwrap_err();
+    ins(2, "derived_rule", Some("not json"), "{}").unwrap_err();
+    ins(2, "derived_rule", Some("{\"k\":1}"), "{}").unwrap();
     // The same pair may be derived by different rules, once each.
     assert_eq!(count(&c, "SELECT COUNT(*) FROM cache_inferred_edges"), 2);
     c.execute("DELETE FROM entities WHERE entity_id = 'e2'", [])

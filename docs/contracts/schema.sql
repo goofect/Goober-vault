@@ -565,7 +565,7 @@ CREATE TABLE cache_inferred_edges (
   source_entity_id     TEXT NOT NULL REFERENCES entities(entity_id) ON DELETE CASCADE,
   target_entity_id     TEXT NOT NULL REFERENCES entities(entity_id) ON DELETE CASCADE,
   depth                INTEGER NOT NULL CHECK (depth >= 1),
-  rule_kind            TEXT NOT NULL CHECK (rule_kind IN ('inverse','symmetric','sub_property','chain','transitive','derived_rule')),
+  rule_kind            TEXT NOT NULL CHECK (rule_kind IN ('inverse','symmetric','sub_property','transitive','derived_rule')),
   rule_id              TEXT NOT NULL DEFAULT '',
   propagated_qual_json TEXT CHECK (propagated_qual_json IS NULL OR json_valid(propagated_qual_json) = 1),
   derivation_json      TEXT NOT NULL CHECK (json_valid(derivation_json) = 1),
