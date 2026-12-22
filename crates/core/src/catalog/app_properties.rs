@@ -5,7 +5,13 @@ use super::*;
 impl Catalog {
     pub(super) fn property_heads(&self, entity: &str, key: &str) -> Vec<CatalogEvent> {
         let events = self.events.lock().unwrap();
-        property_heads_from_events(&events, entity, key)
+        let aliases = alias_map_from_events(&events);
+        let wanted = canonical_alias(&aliases, entity);
+        property_heads_among(
+            &events,
+            |written| canonical_alias(&aliases, written) == wanted,
+            key,
+        )
     }
 
     pub(super) fn resolve_app_property_entity_locked(
@@ -13,7 +19,8 @@ impl Catalog {
         entity: &str,
     ) -> Result<(String, Option<BlockFingerprint>)> {
         if !entity.starts_with(PROVISIONAL_PREFIX) {
-            return Ok((entity.to_string(), None));
+            let aliases = alias_map_from_events(&self.events.lock().unwrap());
+            return Ok((canonical_alias(&aliases, entity), None));
         }
         let fingerprint = self.current_provisional_fingerprint(entity)?;
         let Some(fingerprint) = fingerprint else {
@@ -85,10 +92,20 @@ impl Catalog {
             .iter()
             .map(|e| format!("{}:{}", e.device_id, e.sequence))
             .collect::<Vec<_>>();
+        // Joined IDs that say the same thing do not disagree.
+        let agreeing = heads.windows(2).all(|pair| {
+            property_payload_for(&pair[0], key).and_then(property_value)
+                == property_payload_for(&pair[1], key).and_then(property_value)
+        }) && heads
+            .iter()
+            .map(|head| &head.entity)
+            .collect::<BTreeSet<_>>()
+            .len()
+            == heads.len();
         AppPropertyState {
             present: value.is_some(),
             value,
-            conflicted: ids.len() > 1,
+            conflicted: ids.len() > 1 && !agreeing,
             heads: ids,
         }
     }
@@ -96,10 +113,9 @@ impl Catalog {
     /// Current app-only values in deterministic entity/key order, including unresolved
     /// concurrent heads so the derived index can expose conflicts.
     pub fn all_app_properties(&self) -> Vec<AppPropertyEntry> {
-        let keys: BTreeSet<(String, String)> = self
-            .events
-            .lock()
-            .unwrap()
+        let events = self.events.lock().unwrap().clone();
+        let aliases = alias_map_from_events(&events);
+        let keys: BTreeSet<(String, String)> = events
             .iter()
             .filter(|event| {
                 matches!(
@@ -110,7 +126,7 @@ impl Catalog {
             .flat_map(|event| {
                 property_keys_in_event(event)
                     .into_iter()
-                    .map(|key| (event.entity.clone(), key.to_string()))
+                    .map(|key| (canonical_alias(&aliases, &event.entity), key.to_string()))
             })
             .collect();
         keys.into_iter()

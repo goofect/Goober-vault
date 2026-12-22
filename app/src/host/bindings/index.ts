@@ -66,6 +66,7 @@ export type * from "./Hit";
 export type * from "./HitKind";
 export type * from "./HostError";
 export type * from "./IdentityCandidate";
+export type * from "./IdentityLink";
 export type * from "./IdentityMatch";
 export type * from "./IdentityReview";
 export type * from "./ImportReport";

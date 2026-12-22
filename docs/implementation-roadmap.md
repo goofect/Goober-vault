@@ -582,7 +582,7 @@ Writing an app-only value on a block MUST mint a catalog ID for it first.
 
 Orphaned blocks and unmatched notes MUST show as reviews in `diagnostics`, computed on each device, and dismissals MUST persist across restarts. A review MUST be raised only for an ID that carries something, such as an app value or a canvas card, and MUST show the old excerpt and the candidates, those in the same note first.
 
-- **Done when:** `block_identity_reviews_survive_restart_and_dismissal_tracks_candidates`, `note_identity_reviews_survive_restart_and_match_dismissed_candidate_sets` pass, and a test to write rewrites a block that has a value and reads its excerpt and candidates.
+- **Done when:** `block_identity_reviews_survive_restart_and_dismissal_tracks_candidates`, `note_identity_reviews_survive_restart_and_match_dismissed_candidate_sets`, `a_rewritten_block_shows_its_old_text_and_can_be_relinked`, `candidates_in_the_same_note_come_first`, `a_block_that_carries_nothing_raises_no_review`, `a_block_that_only_a_canvas_card_holds_raises_a_review`, `a_short_common_line_is_not_offered_as_moved_to_another_note`, `a_dismissed_review_stays_dismissed_after_an_unrelated_edit` pass.
 - **Approval:** approved
 - **Detail:** [Identity and catalog](spec/identity-and-catalog.md#reviews)
 
@@ -604,7 +604,7 @@ Undoing the first write of an app value MUST record `remove`, not an empty value
 
 Two IDs that claim one block of one revision MUST be linked by a reversible `same_as` record that the person can see and undo. Values under both MUST be kept, and two different values for one key MUST surface as a conflict. A block move MUST NOT link two IDs.
 
-- **Done when:** Tests to write merge two catalogs that each named one block, with agreeing and with clashing values, undo a link, and move a block onto an identical one.
+- **Done when:** `two_ids_for_one_block_are_joined_and_every_device_shows_the_smaller`, `different_values_under_joined_ids_surface_as_a_conflict`, `a_join_can_be_undone_and_is_not_made_again`, `a_join_undone_after_compaction_still_has_both_values`, `a_block_moved_in_front_of_an_identical_one_takes_nothing_from_it` pass.
 - **Approval:** approved
 - **Basis:** INV-SAFE-01
 - **Detail:** [Identity and catalog](spec/identity-and-catalog.md#competing-ids)

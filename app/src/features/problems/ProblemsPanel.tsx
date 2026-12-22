@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Show, lazy, Suspense } from "solid-js";
 import { createVirtualizer } from "@tanstack/solid-virtual";
 import { errorText, host, type IdentityReview, type NoteIdentityReview, type WorkspaceProblem } from "../../host";
 import {
@@ -12,6 +12,8 @@ import { onAppearanceChange } from "../../state/appearance";
 import { openNote, state } from "../../state/vault";
 import { ConflictList } from "../conflicts/ConflictList";
 import { ThemeDiagnostics } from "../theme/ThemeDiagnostics";
+
+const BlockCandidates = lazy(() => import("../catalog/BlockCandidates"));
 
 export type ProblemFilter = "all" | "conflicts" | "reviews" | "theme";
 
@@ -48,21 +50,14 @@ function BlockIdentityReviewRow(props: { review: IdentityReview }) {
       <Show when={props.review.candidates.length === 0}>
         <button class="link-button" type="button" disabled>Confirm</button>
       </Show>
-      <For each={props.review.candidates}>
-        {(candidate) => (
-          <div class="review-actions">
-            <span>Candidate: {candidate.path}</span>
-            <button
-              class="link-button"
-              type="button"
-              disabled={pending()}
-              onClick={() => void run(() => relink(props.review, candidate.block_id))}
-            >
-              Confirm same block in {candidate.path}
-            </button>
-          </div>
-        )}
-      </For>
+      <Suspense>
+        <BlockCandidates
+          review={props.review}
+          pending={pending()}
+          action={(candidate) => `Confirm same block in ${candidate.path}`}
+          onPick={(id) => void run(() => relink(props.review, id))}
+        />
+      </Suspense>
       <button
         class="link-button"
         type="button"

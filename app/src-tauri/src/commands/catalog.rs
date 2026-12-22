@@ -30,6 +30,25 @@ pub(crate) async fn block_identity_dismiss(
 }
 
 #[tauri::command]
+pub(crate) async fn identity_links(
+    state: State<'_, AppState>,
+) -> HostResult<Vec<notes_core::catalog::IdentityLink>> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.identity_links()).await?)
+}
+
+#[tauri::command]
+pub(crate) async fn identity_set_link(
+    a: String,
+    b: String,
+    linked: bool,
+    state: State<'_, AppState>,
+) -> HostResult<()> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.set_identity_link(&a, &b, linked)).await??)
+}
+
+#[tauri::command]
 pub(crate) async fn catalog_sync_status(
     state: State<'_, AppState>,
 ) -> HostResult<CatalogSyncState> {
