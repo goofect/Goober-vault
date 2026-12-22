@@ -31,7 +31,7 @@ interface Open {
 const [menu, setMenu] = createSignal<Open | null>(null);
 
 export function openMenu(x: number, y: number, items: MenuItem[], returnTo: HTMLElement | null = null) {
-  setMenu({ x, y, items, returnTo });
+  if (items.length) setMenu({ x, y, items, returnTo });
 }
 
 function close(restore = true) {
@@ -51,9 +51,13 @@ export function ContextMenu() {
           const away = (e: MouseEvent) => {
             if (!el.contains(e.target as Node)) close(false);
           };
+          const leave = () => close(false);
           window.addEventListener("mousedown", away, true);
-          window.addEventListener("blur", () => close(false), { once: true });
-          onCleanup(() => window.removeEventListener("mousedown", away, true));
+          window.addEventListener("blur", leave);
+          onCleanup(() => {
+            window.removeEventListener("mousedown", away, true);
+            window.removeEventListener("blur", leave);
+          });
         });
         function onKeyDown(e: KeyboardEvent) {
           const buttons = [...el.querySelectorAll<HTMLElement>("button")];

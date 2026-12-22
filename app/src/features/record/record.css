@@ -20,11 +20,11 @@
   .property-inspector-crumb { @apply p-0 bg-transparent border-0 text-fg-muted underline cursor-pointer; max-width: 100%; text-align: start; overflow-wrap: anywhere; }
   .property-inspector-crumb[aria-current="location"] { @apply text-fg no-underline; }
   .property-inspector-list { @apply grid gap-1; }
-  .property-inspector-fill { @apply justify-self-start px-2 bg-transparent border border-line rounded-md text-label text-fg cursor-pointer; min-height: calc(var(--button-height) - 4px); }
+  .property-inspector-fill { @apply justify-self-start px-2 bg-transparent border rounded-md text-label text-fg cursor-pointer; min-height: calc(var(--button-height) - 4px); border-color: var(--border-control); }
   .property-inspector-row { @apply grid items-center gap-3 border-b border-line; grid-template-columns: minmax(4.75rem, 1fr) minmax(0, 3fr) auto; min-height: calc(var(--row-height) + 1.5 * var(--space)); }
   /* Values read as text until pointed at or focused; a set choice reads as a chip. */
   .property-inspector-row:not([data-origin="empty"]) .property-inspector-control { @apply bg-transparent border-transparent; }
-  .property-inspector-row:not([data-origin="empty"]) .property-inspector-control:is(:hover, :focus-visible) { @apply border-line; }
+  .property-inspector-row:not([data-origin="empty"]) .property-inspector-control:is(:hover, :focus-visible) { border-color: var(--border-control); }
   .property-inspector-row:not([data-origin="empty"]) select.property-inspector-control { appearance: none; justify-self: start; padding-inline: calc(2.5 * var(--space)); min-height: calc(var(--row-height) - var(--space)); border-radius: 99px; background: var(--selection); color: color-mix(in srgb, var(--accent) 75%, var(--text-primary)); font-weight: 600; }
   .property-inspector-row[data-origin="empty"] .property-inspector-control { border-style: dashed; }
   .property-inspector-key { @apply truncate text-label text-fg-muted; }
@@ -32,7 +32,7 @@
   .property-inspector-add,
   .property-inspector-add-form input,
   .property-inspector-add-form select,
-  .property-inspector-add-form button { @apply min-w-0 px-2 bg-bg-raised border border-line rounded-md text-fg font-ui; min-height: var(--button-height); }
+  .property-inspector-add-form button { @apply min-w-0 px-2 bg-bg-raised border rounded-md text-fg font-ui; min-height: var(--button-height); border-color: var(--border-control); }
   .property-inspector-add-form { @apply flex flex-wrap items-center gap-1; }
   .property-inspector-add-form input[type="text"] { @apply flex-1; min-width: 6rem; }
   .property-inspector-add-form button:disabled { @apply opacity-50 cursor-not-allowed; }
@@ -42,9 +42,9 @@
   .property-inspector-list-editor > .property-inspector-link-picker { width: 100%; }
   .property-inspector-list-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0.25rem; min-width: 0; }
   .property-inspector-list-item > .property-inspector-link-picker { min-width: 0; }
-  .property-inspector-remove-item { @apply px-2 bg-transparent border border-line rounded-md text-label text-fg-muted cursor-pointer; min-height: calc(var(--button-height) - 4px); }
+  .property-inspector-remove-item { @apply px-2 bg-transparent border rounded-md text-label text-fg-muted cursor-pointer; min-height: calc(var(--button-height) - 4px); border-color: var(--border-control); }
   .property-inspector-remove-item:disabled { @apply opacity-50 cursor-not-allowed; }
-  .property-inspector-add-item { @apply justify-self-start px-2 bg-transparent border border-line rounded-md text-label text-fg-muted cursor-pointer; min-height: calc(var(--button-height) - 4px); }
+  .property-inspector-add-item { @apply justify-self-start px-2 bg-transparent border rounded-md text-label text-fg-muted cursor-pointer; min-height: calc(var(--button-height) - 4px); border-color: var(--border-control); }
   .property-inspector-add-item:disabled { @apply opacity-50 cursor-not-allowed; }
   .property-inspector-list-readonly { @apply grid gap-1 min-w-0 text-label text-fg-muted; }
   .property-inspector-list-readonly ul { @apply m-0 pl-5; }
@@ -59,11 +59,14 @@
   .property-inspector-rating > input { flex: 1; }
   .property-inspector-rating > output { @apply min-w-8 text-right text-label text-fg-muted; }
   .property-inspector-source { @apply text-label text-fg-muted; }
-  .property-inspector-transfer { @apply px-2 bg-transparent border border-line rounded-md text-label text-fg-muted cursor-pointer; min-height: calc(var(--button-height) - 4px); }
+  .property-inspector-transfer { @apply px-2 bg-transparent border rounded-md text-label text-fg-muted cursor-pointer; min-height: calc(var(--button-height) - 4px); border-color: var(--border-control); }
   .property-inspector-transfer:disabled { @apply opacity-50 cursor-not-allowed; }
   .property-inspector-inherited { @apply grid gap-1 text-fg-muted; }
   .property-inspector-inherited > summary { @apply cursor-pointer; }
   .property-inspector-inherited .property-inspector-row { @apply pl-3; grid-template-columns: minmax(6rem, 1fr) minmax(6rem, 2fr) auto auto; }
+  /* "Define" is a fourth item on a link row, so it gets a column, and the key and gaps give it room. */
+  .property-inspector-list .property-inspector-row:has(> .property-inspector-define) { @apply gap-2; grid-template-columns: minmax(3rem, 1fr) minmax(0, 3fr) auto auto; }
+  .property-inspector-list .property-inspector-define { grid-row: 1; grid-column: 4; }
   .property-inspector-value { @apply min-w-0 truncate text-fg; }
   /* An empty value says so, rather than leaving a blank cell. */
   .property-inspector-value:empty::before { content: "\2014"; @apply text-fg-muted; }
