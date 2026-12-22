@@ -227,7 +227,7 @@ CREATE TABLE properties(
   value_type TEXT NOT NULL CHECK(value_type IN ('text','number','boolean','date','datetime','link','enum','list','unset')),
   value_text TEXT,
   value_num REAL,
-  value_int INTEGER,               -- exact integers beyond 2^53; not populated yet
+  value_int INTEGER,               -- integers beyond 2^53, never beside value_num
   catalog_heads TEXT,              -- catalog head ids behind a catalog-origin value
   value_json TEXT CHECK(value_json IS NULL OR json_valid(value_json)),
   byte_start INTEGER,
@@ -347,7 +347,7 @@ CREATE VIEW scope_property_states AS
   )
   SELECT g.file_id,g.target_id,g.key,g.source_block_id,g.depth,g.merge_mode,g.storage,
          g.declared_type,g.entry_count,g.property_conflict,g.storage_conflict,g.unset_value,
-         p.property_id,p.value_type,p.value_text,COALESCE(p.value_num,CAST(p.value_int AS REAL)) AS value_num,
+         p.property_id,p.value_type,p.value_text,p.value_num,p.value_int,
          p.value_json,p.origin,
          CASE WHEN g.storage_conflict=1 THEN 'storage_conflict'
               WHEN g.property_conflict=1 OR g.entry_count>1 THEN 'duplicate_conflict'
@@ -380,6 +380,7 @@ CREATE VIEW effective_properties_override AS
   SELECT target_id,key,COALESCE(declared_type,value_type) AS value_type,
          CASE WHEN status='valid' THEN value_text END AS value_text,
          CASE WHEN status='valid' THEN value_num END AS value_num,
+         CASE WHEN status='valid' THEN value_int END AS value_int,
          CASE WHEN status='valid' THEN value_json END AS value_json,
          source_block_id,origin,depth AS inheritance_depth,
          CASE WHEN status IN ('storage_conflict','duplicate_conflict') THEN 1 ELSE 0 END AS has_conflict
@@ -394,7 +395,7 @@ CREATE VIEW merge_contributors AS
      WHERE merge_mode<>'override'
   )
   SELECT target_id,key,merge_mode,declared_type,property_id,value_type,value_text,value_num,
-         value_json,source_block_id,origin,depth
+         value_int,value_json,source_block_id,origin,depth
     FROM bounded
    WHERE status='valid' AND type_fits=1 AND (unset_depth IS NULL OR depth<unset_depth);
 CREATE VIEW effective_list_properties AS
@@ -414,7 +415,7 @@ CREATE VIEW effective_list_properties AS
       FROM items GROUP BY target_id,key,merge_mode,item_type,item_value
   )
   SELECT s.target_id,s.key,COALESCE(src.declared_type,'list') AS value_type,
-         NULL AS value_text,NULL AS value_num,
+         NULL AS value_text,NULL AS value_num,NULL AS value_int,
          COALESCE((
            SELECT json_group_array(
                     CASE WHEN i.item_type IN ('array','object') THEN json(i.item_value)
@@ -435,14 +436,14 @@ CREATE VIEW effective_extreme_properties AS
            MIN(c.depth) OVER (PARTITION BY target_id,key,merge_mode) AS nearest_depth,
            ROW_NUMBER() OVER(
       PARTITION BY target_id,key,merge_mode
-      ORDER BY CASE WHEN merge_mode='min' THEN value_num END ASC,
-               CASE WHEN merge_mode='max' THEN value_num END DESC,
+      ORDER BY CASE WHEN merge_mode='min' THEN COALESCE(value_int,value_num) END ASC,
+               CASE WHEN merge_mode='max' THEN COALESCE(value_int,value_num) END DESC,
                depth,property_id
     ) AS rn
       FROM merge_contributors c WHERE merge_mode IN ('min','max')
   )
-  SELECT target_id,key,COALESCE(declared_type,value_type) AS value_type,value_text,value_num,value_json,
-         source_block_id,origin,nearest_depth AS inheritance_depth,0 AS has_conflict
+  SELECT target_id,key,COALESCE(declared_type,value_type) AS value_type,value_text,value_num,value_int,
+         value_json,source_block_id,origin,nearest_depth AS inheritance_depth,0 AS has_conflict
     FROM ranked WHERE rn=1;
 CREATE VIEW effective_merge_empty_properties AS
   WITH bounded AS (
@@ -459,7 +460,7 @@ CREATE VIEW effective_merge_empty_properties AS
      WHERE merge_mode<>'override'
   )
   SELECT b.target_id,b.key,COALESCE(b.declared_type,b.value_type) AS value_type,
-         NULL AS value_text,NULL AS value_num,NULL AS value_json,
+         NULL AS value_text,NULL AS value_num,NULL AS value_int,NULL AS value_json,
          b.source_block_id,b.origin,b.depth AS inheritance_depth,
          CASE WHEN b.status IN ('storage_conflict','duplicate_conflict') THEN 1 ELSE 0 END AS has_conflict
     FROM bounded b
@@ -474,7 +475,7 @@ CREATE VIEW effective_unset_properties AS
      WHERE merge_mode<>'override' AND status='unset'
   )
   SELECT r.target_id,r.key,COALESCE(r.declared_type,r.value_type) AS value_type,
-         NULL AS value_text,NULL AS value_num,NULL AS value_json,
+         NULL AS value_text,NULL AS value_num,NULL AS value_int,NULL AS value_json,
          r.source_block_id,r.origin,r.depth AS inheritance_depth,0 AS has_conflict
     FROM ranked r
    WHERE r.rn=1 AND NOT EXISTS(
@@ -482,19 +483,19 @@ CREATE VIEW effective_unset_properties AS
    );
 CREATE VIEW effective_properties AS
   WITH resolved AS (
-    SELECT target_id,key,value_type,value_text,value_num,value_json,source_block_id,origin,
+    SELECT target_id,key,value_type,value_text,value_num,value_int,value_json,source_block_id,origin,
            inheritance_depth,has_conflict FROM effective_properties_override
     UNION ALL
-    SELECT target_id,key,value_type,value_text,value_num,value_json,source_block_id,origin,
+    SELECT target_id,key,value_type,value_text,value_num,value_int,value_json,source_block_id,origin,
            inheritance_depth,has_conflict FROM effective_list_properties
     UNION ALL
-    SELECT target_id,key,value_type,value_text,value_num,value_json,source_block_id,origin,
+    SELECT target_id,key,value_type,value_text,value_num,value_int,value_json,source_block_id,origin,
            inheritance_depth,has_conflict FROM effective_extreme_properties
     UNION ALL
-    SELECT target_id,key,value_type,value_text,value_num,value_json,source_block_id,origin,
+    SELECT target_id,key,value_type,value_text,value_num,value_int,value_json,source_block_id,origin,
            inheritance_depth,has_conflict FROM effective_merge_empty_properties
     UNION ALL
-    SELECT target_id,key,value_type,value_text,value_num,value_json,source_block_id,origin,
+    SELECT target_id,key,value_type,value_text,value_num,value_int,value_json,source_block_id,origin,
            inheritance_depth,has_conflict FROM effective_unset_properties
   ), depth_limited AS (
     SELECT DISTINCT a.block_id AS target_id
@@ -504,6 +505,7 @@ CREATE VIEW effective_properties AS
   SELECT r.target_id,r.key,r.value_type,
          CASE WHEN d.target_id IS NULL THEN r.value_text END AS value_text,
          CASE WHEN d.target_id IS NULL THEN r.value_num END AS value_num,
+         CASE WHEN d.target_id IS NULL THEN r.value_int END AS value_int,
          CASE WHEN d.target_id IS NULL THEN r.value_json END AS value_json,
          r.source_block_id,r.origin,r.inheritance_depth,r.has_conflict,
          d.target_id IS NOT NULL AS limit_exceeded
@@ -522,12 +524,14 @@ CREATE TABLE cache_effective_properties(
   value_type TEXT NOT NULL,
   value_text TEXT,
   value_num REAL,
+  value_int INTEGER,               -- integers beyond 2^53, never beside value_num
   value_json TEXT,
   source_block_id TEXT,
   origin TEXT NOT NULL,
   inheritance_depth INTEGER NOT NULL,
   has_conflict INTEGER NOT NULL,
   limit_exceeded INTEGER NOT NULL,
+  CHECK(value_num IS NULL OR value_int IS NULL),
   PRIMARY KEY(target_id,key)
 ) WITHOUT ROWID;
 CREATE INDEX cache_effective_properties_by_key

@@ -229,7 +229,7 @@ pub struct PropertyKey {
 }
 
 /// Bump when the schema changes; an index with another version is rebuilt.
-const SCHEMA_VERSION: i64 = 45;
+const SCHEMA_VERSION: i64 = 46;
 /// Notes read and parsed in parallel per step, so only this many bodies are in memory.
 const CHUNK: usize = 16;
 const STATEMENT_CACHE_CAPACITY: usize = 128;
@@ -319,6 +319,14 @@ impl SyncReport {
             && self.removed.is_empty()
             && self.renamed.is_empty()
     }
+}
+
+/// An integer a double cannot hold exactly. It is stored in `value_int` and not in `value_num`,
+/// which would round it (REQ-PRP-11).
+fn integer_beyond_double(value: &Value) -> Option<i64> {
+    value
+        .as_i64()
+        .filter(|value| value.unsigned_abs() > (1u64 << 53))
 }
 
 /// Reads a stored property number exactly: `COALESCE(value_num, value_int)` is REAL for
