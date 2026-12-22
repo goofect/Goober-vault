@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { createResource, onCleanup, Suspense } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Orientation, type SerializedDockview } from "dockview";
@@ -19,7 +20,8 @@ vi.mock("../../host", () => ({
   host: hostMock,
   errorText: (error: unknown) => String((error as { message?: unknown })?.message ?? error),
 }));
-vi.mock("../note-view/NoteView", () => ({ NoteView: (props: { path?: string }) => <main class="note-pane" data-path={props.path}>Note</main> }));
+const noteViewMock = vi.hoisted(() => ({ read: undefined as (() => unknown) | undefined }));
+vi.mock("../note-view/NoteView", () => ({ NoteView: (props: { path?: string }) => <main class="note-pane" data-path={props.path}>Note{String(noteViewMock.read?.() ?? "")}</main> }));
 vi.mock("../record/RecordPanel", () => ({ RecordPanel: (props: { path?: string; target?: unknown }) => <aside class="record-panel" data-path={props.path}>Record</aside> }));
 vi.mock("../views/SavedViewPanel", () => ({
   SavedViewPanel: (props: { layoutId?: string; panelId?: string; source?: unknown; followFocus?: boolean; kind?: string; name?: string; target?: unknown }) => {
@@ -349,6 +351,7 @@ beforeEach(() => {
   savedViewPanelMock.capture.mockReset();
   boardPanelMock.capture.mockReset();
   canvasPanelMock.capture.mockReset();
+  noteViewMock.read = undefined;
   hostMock.layoutSave.mockReset();
   localStorage.clear();
   restoreSidebarState(280, false);
@@ -599,6 +602,24 @@ describe("fallback workspace", () => {
     expect(state.activeLayoutId).toBeNull();
     expect(dock.api.fromJSON).toHaveBeenCalledTimes(1);
     expect(dock.api.fromJSON.mock.calls[0]?.[0].panels["fallback-note"]?.contentComponent).toBe("note");
+  });
+
+  it("keeps the workspace on the page while one panel waits for a reply", () => {
+    mount(1000, 600);
+    const createComponent = dock.componentFactory as (input: { name: string }) => { element: HTMLElement; init(): void; dispose(): void };
+    dispose?.();
+    function Panel() {
+      const [reply] = createResource(() => new Promise<string>(() => {}));
+      noteViewMock.read = reply;
+      const panel = createComponent({ name: "note" });
+      panel.init();
+      onCleanup(() => panel.dispose());
+      return panel.element;
+    }
+    // As in the app: Dockview builds its panels under the one boundary above the workspace.
+    dispose = render(() => <Suspense fallback="blank"><Panel /></Suspense>, root);
+    expect(root.querySelector(".workspace-panel-shell")).not.toBeNull();
+    expect(root.textContent).not.toContain("blank");
   });
 
   it("renders the existing file tree and note view in their fallback panels", async () => {

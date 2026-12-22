@@ -1,5 +1,5 @@
 import { createDockview, type DockviewApi, type DockviewTheme, type SerializedDockview } from "dockview";
-import { batch, createEffect, createSignal, For, onCleanup, onMount, Show, untrack } from "solid-js";
+import { batch, createEffect, createSignal, For, onCleanup, onMount, Show, Suspense, untrack } from "solid-js";
 import { render } from "solid-js/web";
 import "../../styles/workspace.css";
 import "../../styles/workspace-vendor.css";
@@ -274,7 +274,8 @@ function panelContent(
               </details>
             </Show>
           </div>
-          <div class="workspace-panel-body">{content()}</div>
+          {/* Its own boundary: a panel that waits for a reply must not blank the workspace. */}
+          <div class="workspace-panel-body"><Suspense>{content()}</Suspense></div>
         </div>
       ), element);
     },
