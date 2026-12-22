@@ -21,6 +21,8 @@ The `diagnostics` panel is the Problems panel. **All** lists vault diagnostics, 
 
 "Show problems" brings the layout's `diagnostics` panel forward. A layout without one gets the panel as a tab in its right dock, or in a right dock made for it, until the layout or folder changes. The added panel is in no file. Choosing a row, or the note's name in it, opens that note.
 
+For screen readers, the workspace's centre is the page's one main landmark and holds its level-one heading, the folder's name. A note pane is a named group, not a landmark, because there can be several.
+
 `id` and `name` are optional and default to `<layout-id>:<tree-path>:<kind>` (`REQ-WRK-05`). `follow_focus: true` tracks the last focused editor (`REQ-WRK-06`). Without a usable layout the app opens its fallback of file tree, editor, and record (`REQ-WRK-04`). The layout maker is described in [free-form-css.md](../free-form-css.md#4-layout-maker) (`REQ-WRK-08`, `REQ-WRK-09`).
 
 A list that cannot be read, such as the tags or the notes in "Go to note", says why instead of looking empty. The Problems panel announces loading only before a list's first reply.

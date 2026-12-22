@@ -65,6 +65,16 @@ async function open(
   return { view, saved };
 }
 
+describe("Editor landmarks", () => {
+  it("is a named group, so two panes do not make two regions with one name", async () => {
+    await open("Alpha.md", "a");
+    const editor = document.querySelector(".editor")!;
+    expect(editor.tagName).toBe("DIV");
+    expect(editor.getAttribute("role")).toBe("group");
+    expect(editor.getAttribute("aria-label")).toBe("Editor");
+  });
+});
+
 describe("Editor line endings", () => {
   it("shows a CRLF note as separate lines", async () => {
     const { view } = await open("Crlf.md", "a\r\nb\r\nc");
