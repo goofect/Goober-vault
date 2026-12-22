@@ -5012,3 +5012,45 @@ fn the_catalog_is_read_again_only_when_its_files_change() {
         );
     }
 }
+
+#[test]
+fn ids_minted_as_device_and_counter_are_read_beside_new_ones() {
+    let dir = tempfile::tempdir().unwrap();
+    let earlier = fingerprint("alpha");
+    let catalog = open(&dir);
+    {
+        let _writer = catalog.operation.lock().unwrap();
+        catalog
+            .append(
+                "identity.mint",
+                "blocks",
+                serde_json::json!({"identities":[{"block_id":"desk:12","fingerprint":earlier}]}),
+            )
+            .unwrap();
+    }
+    drop(catalog);
+
+    // A rebuilt index asks for a block by path, heading, text and rank.
+    let catalog = open(&dir);
+    assert_eq!(catalog.mint_identity(&earlier).unwrap(), "desk:12");
+    let new = catalog.mint_identity(&fingerprint("bravo")).unwrap();
+    assert_eq!(uuid::Uuid::parse_str(&new).unwrap().get_version_num(), 4);
+    catalog
+        .set_app_property("desk:12", "status", Value::from("ready"), &[])
+        .unwrap();
+    drop(catalog);
+
+    let catalog = open(&dir);
+    assert_eq!(
+        catalog.identity_for(&earlier).unwrap().as_deref(),
+        Some("desk:12")
+    );
+    assert_eq!(
+        catalog.identity_for(&fingerprint("bravo")).unwrap(),
+        Some(new)
+    );
+    assert_eq!(
+        catalog.app_property("desk:12", "status").value,
+        Some(Value::from("ready"))
+    );
+}
