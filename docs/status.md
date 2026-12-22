@@ -49,7 +49,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-IDN-03 | verified | `portable_anchor_placement_matches_block_kinds`, `anchors_list_headings_and_block_ids` (CI) |
 | REQ-IDN-04 | not built | Outside note and anchor moves are suggested (`external_note_move_keeps_values_orphaned_until_unique_relink_confirmation` and two more, CI); confirming a rename does not restore block IDs |
 | REQ-IDN-05 | not built | New note and block IDs are random (`a_new_id_is_random_and_names_no_device`, CI); event IDs are random too, and blocks are still found again by path, text and position, so identical blocks can swap IDs |
-| REQ-IDN-06 | not built | Generated IDs hold no `\|`, and nothing refuses one that does |
+| REQ-IDN-06 | verified | `an_id_holding_a_pipe_is_refused_from_a_write_and_from_sync` (CI) |
 | REQ-IDN-07 | not built | Aliases resolve (`block_ids_survive_reopen_and_aliases_resolve_transitively`), but can start from a temporary handle |
 | REQ-IDN-08 | verified | `a_vault_inside_a_declared_sync_root_keeps_one_file_per_event`, `segment_writer_appends_hashed_lines_and_rolls_over_every_500_events`, `segment_writer_rolls_over_before_a_line_would_pass_one_mebibyte` (CI) |
 | REQ-IDN-09 | verified | `a_device_checkpoints_after_a_thousand_events_or_sixteen_mebibytes`, `incomparable_checkpoints_merge_their_resolved_state` (CI) |

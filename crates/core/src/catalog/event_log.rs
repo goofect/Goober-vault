@@ -164,6 +164,9 @@ impl Catalog {
             entity: entity.to_string(),
             payload,
         };
+        if holds_piped_id(&event) {
+            return Err(Error::Catalog("an ID must not hold `|`".into()));
+        }
         let layout = *self.event_layout.lock().unwrap();
         let bytes = match layout {
             EventLayout::PerEvent => {

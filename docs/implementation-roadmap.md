@@ -492,7 +492,7 @@ Every new note ID, block ID and catalog event ID MUST be a random UUIDv4, which 
 
 A `|` MUST NOT be accepted in a `file_id` or `block_id`, whether this device writes it or reads it from a synced event.
 
-- **Done when:** A test to write offers an ID containing `|`, to a write and in a synced event, and sees both refused.
+- **Done when:** `an_id_holding_a_pipe_is_refused_from_a_write_and_from_sync` passes.
 - **Approval:** approved
 
 #### REQ-IDN-07: Aliases resolve in one step
