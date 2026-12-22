@@ -189,7 +189,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 
 | ID | State | Evidence |
 | --- | --- | --- |
-| REQ-EDT-01 | built | `attachment` tests and `imageInsert.test.ts` pass; not yet checked by hand on any system |
+| REQ-EDT-01 | built | `attachment` tests and `imageInsert.test.ts` pass; checked in the running app on Linux only, not on macOS or Windows |
 | REQ-EDT-02 | verified | `Outline.test.tsx` and the sidebar tab tests |
 | REQ-EDT-03 | verified | `sanitizer_removes_active_content`, `sanitizer_drops_only_the_classes_that_cover_the_window` (CI) |
 | REQ-EDT-04 | verified | `PropertyInspector.test.tsx` (CI) |
@@ -207,6 +207,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-EDT-16 | verified | `threeWay.test.ts` (CI) |
 | REQ-EDT-17 | verified | `session.undo.test.ts` (CI) |
 | REQ-EDT-18 | waiting | No recorded pass on physical devices |
+| REQ-EDT-19 | built | `linkGuard.test.ts` and `only_the_apps_own_page_may_load` pass; checked in the running app on Linux only, not on macOS or Windows |
 
 ## WRK: Workbench and styling
 
