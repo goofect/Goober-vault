@@ -63,7 +63,7 @@ describe("static view block requests", () => {
     const container = document.createElement("div");
     document.body.append(container);
     const line = source.slice(0, source.lastIndexOf("```view")).split("\n").length;
-    const dispose = mountStaticViewBlock("item.md", line, "item-view\n", container, 20);
+    const dispose = mountStaticViewBlock("item.md", line, "item-view\n", container);
     try {
       await vi.waitFor(() => expect(mocks.host.viewBlockRun).toHaveBeenCalledOnce());
       const request = mocks.host.viewBlockRun.mock.calls[0]?.[0] as ViewBlockRunInput;
@@ -113,7 +113,7 @@ describe("static view block requests", () => {
 
     const container = document.createElement("div");
     const line = source.slice(0, source.lastIndexOf("```view")).split(/\r\n?/u).length;
-    const dispose = mountStaticViewBlock("item.md", line, "item-view\n", container, 20);
+    const dispose = mountStaticViewBlock("item.md", line, "item-view\n", container);
     try {
       await vi.waitFor(() => expect(mocks.host.viewBlockRun).toHaveBeenCalledOnce());
       expect(mocks.host.viewBlockRun.mock.calls[0]?.[0]).toMatchObject({
@@ -139,7 +139,7 @@ describe("static view block requests", () => {
     });
 
     const container = document.createElement("div");
-    const dispose = mountStaticViewBlock("item.md", 1, "first-view\n", container, 20);
+    const dispose = mountStaticViewBlock("item.md", 1, "first-view\n", container);
     try {
       await vi.waitFor(() => expect(mocks.host.liveOpen).toHaveBeenCalledOnce());
       await load;
