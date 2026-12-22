@@ -39,6 +39,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-STO-23 | not built | No such warning was found |
 | REQ-STO-24 | not built | The policy is not set; `SF_DATALESS` is checked before reading |
 | REQ-STO-25 | verified | `the_live_schema_differs_from_the_contract_only_where_a014_says` (CI) |
+| REQ-STO-26 | verified | `a_rename_into_a_linked_folder_is_refused_and_changes_nothing`, `a_rename_out_of_a_folder_that_became_a_link_is_refused`, `undo_is_refused_when_the_old_folder_became_a_link`, `undo_is_refused_when_what_moved_is_now_behind_a_link`, `finishing_or_undoing_a_rename_never_rewrites_through_a_linked_folder` |
 
 ## IDN: Identity and catalog
 
