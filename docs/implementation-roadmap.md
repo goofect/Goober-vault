@@ -502,7 +502,7 @@ The app MUST NOT write a `^block-id` anchor onto a heading. A heading is address
 
 A rename, or a move to another note, made outside the app MUST NOT be healed silently. The app proposes candidates for the person to confirm, and confirming a note rename restores all its block IDs. Changes inside one note follow REQ-IDN-20.
 
-- **Done when:** `external_note_move_keeps_values_orphaned_until_unique_relink_confirmation`, `external_anchor_move_is_suggested_then_keeps_id_after_confirmation`, `pinned_note_identity_follows_in_app_rename_and_does_not_guess_external_moves` pass, and a test to write confirms a note rename and finds every block ID restored.
+- **Done when:** `external_note_move_keeps_values_orphaned_until_unique_relink_confirmation`, `external_anchor_move_is_suggested_then_keeps_id_after_confirmation`, `pinned_note_identity_follows_in_app_rename_and_does_not_guess_external_moves`, `confirming_a_note_rename_restores_every_block_id`, `a_renamed_and_edited_note_is_offered_by_its_recorded_blocks`, `a_file_put_where_a_renamed_note_was_takes_nothing`, `swapped_file_names_offer_each_note_where_its_text_went`, `a_canvas_card_follows_a_confirmed_note_rename` pass.
 - **Approval:** approved
 - **Basis:** INV-SAFE-01
 - **Detail:** [Identity and catalog](spec/identity-and-catalog.md#reviews)
@@ -567,7 +567,7 @@ A catalog event that is ingested again MUST be applied once, told apart by its e
 
 A note the app deleted or watched disappear, and later recreated at the same path, MUST get a new identity, and the old app-only values MUST be kept, orphaned, for review. A note with app data in which no recorded block remains, changed while the app was closed, MUST also be treated as new, with the old identity offered for relinking.
 
-- **Done when:** `recreated_note_at_same_path_gets_new_identity_and_keeps_old_values_for_review`, `recreated_note_is_a_review_candidate_even_when_its_content_changed` pass, and a test to write replaces a whole note while the app is closed.
+- **Done when:** `recreated_note_at_same_path_gets_new_identity_and_keeps_old_values_for_review`, `recreated_note_is_a_review_candidate_even_when_its_content_changed`, `a_note_wholly_replaced_while_closed_is_a_new_note`, `an_edited_note_is_still_itself_after_a_restart` pass.
 - **Approval:** approved
 - **Detail:** [Identity and catalog](spec/identity-and-catalog.md#reviews)
 
@@ -640,7 +640,7 @@ Without asking, the app MUST re-attach a block ID only when the text equals a re
 
 Every identity lookup MUST compare paths in one Unicode form. Two files on disk whose names differ only in that form MUST stay two notes.
 
-- **Done when:** `files_that_differ_only_by_unicode_form_open_and_stay_two_notes`, `a_block_of_a_decomposed_file_name_takes_an_app_value` pass, and a test to write renames a file between the forms.
+- **Done when:** `files_that_differ_only_by_unicode_form_open_and_stay_two_notes`, `a_block_of_a_decomposed_file_name_takes_an_app_value`, `a_rename_between_unicode_forms_keeps_the_note` pass.
 - **Approval:** approved
 - **Detail:** [Identity and catalog](spec/identity-and-catalog.md#paths)
 
