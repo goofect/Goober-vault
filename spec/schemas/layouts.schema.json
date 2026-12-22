@@ -30,7 +30,9 @@
         "tabs": {
           "type": "array",
           "items": { "$ref": "#/$defs/panel" }
-        }
+        },
+        "hidden": { "type": "boolean" },
+        "size": { "type": "number", "minimum": 0.02, "maximum": 0.9 }
       }
     },
     "node": {

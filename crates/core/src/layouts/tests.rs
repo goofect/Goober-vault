@@ -1920,3 +1920,200 @@ fn hidden_dock_edit_serializes_as_a_layout_edit() {
         }
     );
 }
+
+fn arrange(raw: &Value, edit: Value) -> Result<Value, String> {
+    let bytes = serde_json::to_vec(raw).unwrap();
+    let edit = serde_json::from_value::<LayoutEdit>(edit).unwrap();
+    let edited = apply_layout_edit(&bytes, "main", edit)?;
+    Ok(serde_json::from_slice(&edited).unwrap())
+}
+
+fn arranged_file() -> Value {
+    json!({
+        "format": 2,
+        "id": "main",
+        "future_file_member": "keep",
+        "root": {
+            "type": "row",
+            "future_split_member": "keep",
+            "weights": [2, 6, 2],
+            "children": [
+                { "tabs": [{ "kind": "file_tree" }, panel("alpha")], "future_tabs_member": "keep" },
+                { "tabs": [{ "kind": "editor", "future_panel_member": "keep" }] },
+                { "type": "future_node", "value": 1 }
+            ]
+        },
+        "docks": {
+            "right": { "tabs": [{ "kind": "record", "follow_focus": true }], "future_dock_member": "keep" },
+            "bottom": { "tabs": [panel("bravo")], "hidden": true }
+        }
+    })
+}
+
+#[test]
+fn arranging_moves_panels_with_their_ids_and_keeps_unknown_members() {
+    // The editor's space is divided; the new space below it holds a new editor.
+    let edited = arrange(
+        &arranged_file(),
+        json!({
+            "op": "arrange",
+            "root": {
+                "node": "split", "from": ["root"], "direction": "row", "weights": [20, 60, 20],
+                "children": [
+                    { "node": "tabs", "from": ["root", "children", 0], "panels": [
+                        { "panel": "keep", "from": ["root", "children", 0, "tabs", 0] },
+                        { "panel": "keep", "from": ["root", "children", 0, "tabs", 1] }
+                    ] },
+                    { "node": "split", "from": null, "direction": "column", "weights": [3, 1], "children": [
+                        { "node": "tabs", "from": ["root", "children", 1], "panels": [
+                            { "panel": "keep", "from": ["root", "children", 1, "tabs", 0] }
+                        ] },
+                        { "node": "tabs", "from": null, "panels": [
+                            { "panel": "add", "value": { "kind": "editor" } }
+                        ] }
+                    ] },
+                    { "node": "unknown", "from": ["root", "children", 2] }
+                ]
+            },
+            "docks": [{ "side": "right", "size": 0.25, "panels": [
+                { "panel": "keep", "from": ["docks", "right", "tabs", 0] }
+            ] }]
+        }),
+    )
+    .unwrap();
+
+    let mut expected = arranged_file();
+    // Shares that did not change keep the numbers in the file, and an unmoved panel stays as it was.
+    expected["root"]["children"][1] = json!({
+        "type": "column",
+        "weights": [0.75, 0.25],
+        "children": [
+            { "tabs": [{
+                "kind": "editor",
+                "future_panel_member": "keep",
+                "id": "main:/root/children/1/tabs/0:editor"
+            }] },
+            { "tabs": [{ "kind": "editor" }] }
+        ]
+    });
+    expected["docks"]["right"]["size"] = json!(0.25);
+    assert_eq!(edited, expected);
+}
+
+#[test]
+fn arranging_can_turn_a_dock_into_an_ordinary_space() {
+    let edited = arrange(
+        &arranged_file(),
+        json!({
+            "op": "arrange",
+            "root": { "node": "split", "from": null, "direction": "row", "weights": [0.123456, 0.876544], "children": [
+                { "node": "tabs", "from": null, "panels": [] },
+                { "node": "tabs", "from": ["docks", "right"], "panels": [
+                    { "panel": "keep", "from": ["docks", "right", "tabs", 0] },
+                    { "panel": "keep", "from": ["root", "children", 1, "tabs", 0] }
+                ] }
+            ] },
+            "docks": []
+        }),
+    )
+    .unwrap();
+    assert_eq!(edited["root"]["weights"], json!([0.12346, 0.87654]));
+    let space = &edited["root"]["children"][1];
+    assert_eq!(space["future_dock_member"], "keep");
+    assert_eq!(space["tabs"][0]["id"], "main:/docks/right/tabs/0:record");
+    assert_eq!(
+        space["tabs"][1]["id"],
+        "main:/root/children/1/tabs/0:editor"
+    );
+    // The hidden dock is not on screen, so arranging leaves it alone.
+    assert_eq!(
+        edited["docks"],
+        json!({ "bottom": arranged_file()["docks"]["bottom"] })
+    );
+}
+
+#[test]
+fn a_new_panel_never_takes_the_id_of_a_moved_one() {
+    let file = json!({ "format": 2, "id": "main", "root": { "tabs": [{ "kind": "editor" }] } });
+    let edited = arrange(
+        &file,
+        json!({
+            "op": "arrange",
+            "root": { "node": "tabs", "from": ["root"], "panels": [
+                { "panel": "add", "value": { "kind": "editor" } },
+                { "panel": "keep", "from": ["root", "tabs", 0] }
+            ] },
+            "docks": []
+        }),
+    )
+    .unwrap();
+    assert_eq!(edited["root"]["tabs"][1]["id"], "main:/root/tabs/0:editor");
+    assert_eq!(
+        edited["root"]["tabs"][0]["id"],
+        "main:/root/tabs/0:editor:copy"
+    );
+}
+
+#[test]
+fn an_arrangement_that_copies_or_invents_a_part_changes_nothing() {
+    let file = arranged_file();
+    let bytes = serde_json::to_vec(&file).unwrap();
+    let editor = json!({ "panel": "keep", "from": ["root", "children", 1, "tabs", 0] });
+    let tabs = |panels: Value| json!({ "node": "tabs", "from": null, "panels": panels });
+    let cases = [
+        json!({ "root": tabs(json!([editor, editor])), "docks": [] }),
+        json!({ "root": tabs(json!([{ "panel": "keep", "from": ["root", "children", 9, "tabs", 0] }])), "docks": [] }),
+        json!({ "root": tabs(json!([{ "panel": "keep", "from": ["root", "children", 0] }])), "docks": [] }),
+        json!({ "root": tabs(json!([{ "panel": "keep", "from": ["docks", "bottom", "tabs", 0] }])), "docks": [] }),
+        json!({ "root": { "node": "unknown", "from": ["root", "children", 1] }, "docks": [] }),
+        json!({ "root": tabs(json!([])), "docks": [{ "side": "left", "size": 0.2, "panels": [] }] }),
+        json!({ "root": tabs(json!([])), "docks": [{ "side": "right", "size": 2.0, "panels": [] }] }),
+        json!({ "root": { "node": "split", "from": null, "direction": "row", "weights": [1], "children": [tabs(json!([]))] }, "docks": [] }),
+    ];
+    for mut case in cases {
+        case["op"] = json!("arrange");
+        let edit = serde_json::from_value(case.clone()).unwrap();
+        assert_eq!(
+            apply_layout_edit(&bytes, "main", edit).unwrap(),
+            bytes,
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn an_arrangement_of_a_file_that_changed_is_a_conflict() {
+    let bytes = serde_json::to_vec(&arranged_file()).unwrap();
+    let mut raw = arranged_file();
+    raw["root"]["children"][1]["tabs"][0]["name"] = json!("Alpha");
+    let newer = serde_json::to_vec(&raw).unwrap();
+    let edit = serde_json::from_value(json!({
+        "op": "arrange", "root": { "node": "tabs", "from": null, "panels": [] }, "docks": []
+    }))
+    .unwrap();
+    assert!(matches!(
+        apply_layout_maker_edit(&bytes, &newer, "main", edit),
+        Err(LayoutMakerError::Conflict(_))
+    ));
+}
+
+#[test]
+fn a_dock_reads_its_size_and_reports_one_out_of_range() {
+    let mut raw = layout_file("main");
+    raw["docks"] = json!({
+        "left": { "tabs": [panel("alpha")], "size": 0.3 },
+        "right": { "tabs": [panel("bravo")], "size": 7 }
+    });
+    let document = parse(raw);
+    let size = |id: &str| {
+        document
+            .spec
+            .docks
+            .iter()
+            .find(|dock| dock.id == id)
+            .unwrap()
+            .size
+    };
+    assert_eq!((size("left"), size("right")), (0.3, 0.2));
+    assert_eq!(document.diagnostics[0].code, "layout_dock_size_invalid");
+}
