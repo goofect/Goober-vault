@@ -821,6 +821,15 @@ Before the app adopts a third-party YAML writer, that writer MUST keep every byt
 - **Approval:** gated by the YAML writer spike
 - **Detail:** [Patching and moves](spec/patching-and-moves.md#the-patcher)
 
+#### REQ-PAT-13: A block move cuts whole lines
+
+A block move or extraction MUST take whole source lines and remove the surrounding indentation and quote markers from the moved text. If it would change the kind or nesting of a block left behind, it MUST be refused with every note byte-identical, and recovery MUST apply the same check before removing source text.
+
+- **Done when:** `moving_a_tab_nested_item_keeps_its_sibling`, `extracting_a_nested_item_keeps_the_list_around_it`, `a_move_that_would_change_a_remaining_block_is_refused`, `recovery_leaves_a_block_whose_removal_would_now_change_others` pass.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Patching and moves](spec/patching-and-moves.md#block-moves)
+
 ### PRP: Properties and schemas
 
 #### REQ-PRP-01: Add any property from the inspector

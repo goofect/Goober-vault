@@ -100,6 +100,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-PAT-10 | verified | `parses_declared_templates_without_expanding_them`, `keeps_unicode_constructor_templates_literal` (CI) |
 | REQ-PAT-11 | not built | The shared syntax spec has a block `$$` case only |
 | REQ-PAT-12 | waiting | The spike has not been run |
+| REQ-PAT-13 | verified | `moving_a_tab_nested_item_keeps_its_sibling`, `extracting_a_nested_item_keeps_the_list_around_it`, `a_move_that_would_change_a_remaining_block_is_refused`, `recovery_leaves_a_block_whose_removal_would_now_change_others` (CI) |
 
 ## PRP: Properties and schemas
 
