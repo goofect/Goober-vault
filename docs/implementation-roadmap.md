@@ -856,6 +856,15 @@ When the first two lines of a note are both `---`, they MUST be read as empty fr
 - **Approval:** approved
 - **Detail:** [Patching and moves](spec/patching-and-moves.md#parser-notes)
 
+#### REQ-PAT-17: A written value reads back
+
+After a property patch the key MUST read back as the requested value, with other properties and the surrounding body unchanged. Otherwise the patch MUST be refused with a diagnostic naming the key, changing no bytes. Spaces around an inline value are not part of it.
+
+- **Done when:** `an_inline_value_that_would_not_read_back_is_refused`, `an_inline_value_that_reaches_past_its_own_text_is_refused`, `inline_values_that_read_back_are_written`, `a_refused_property_edit_leaves_the_file_and_the_draft_unchanged`, `spaces_around_an_inline_value_are_trimmed_not_refused` pass.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Patching and moves](spec/patching-and-moves.md#the-patcher)
+
 ### PRP: Properties and schemas
 
 #### REQ-PRP-01: Add any property from the inspector
