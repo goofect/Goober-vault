@@ -6,6 +6,9 @@ import "./definitions.css";
 
 const EMPTY: RelationDraft = { inverse: null, symmetric: false, transitive: false, single: false };
 
+/** The core's refusals that are about the name typed for the other note. */
+const INVERSE_FAULT = /^(The name from the other note|A relation name cannot)/;
+
 /** Asks the questions a relation definition answers, so nobody has to write the file by hand. */
 export function DefineRelationDialog() {
   let dialog!: HTMLDialogElement;
@@ -18,6 +21,9 @@ export function DefineRelationDialog() {
   const [draft, setDraft] = createSignal<RelationDraft>(EMPTY);
   const [inverse, setInverse] = createSignal("");
   const [error, setError] = createSignal("");
+  /** What the error is about: the control it describes. */
+  const [fault, setFault] = createSignal<"inverse" | "save">("save");
+  const describedBy = (at: "inverse" | "save") => (error() && fault() === at ? "define-relation-error" : undefined);
   const [changed, setChanged] = createSignal(false);
   const [saving, setSaving] = createSignal(false);
 
@@ -30,6 +36,7 @@ export function DefineRelationDialog() {
     const version = ++loadVersion;
     setName(relation);
     setError("");
+    setFault("save");
     try {
       const definition = await host.relationDefinition(relation);
       if (version !== loadVersion) return;
@@ -78,6 +85,7 @@ export function DefineRelationDialog() {
     if (!definition || saving()) return;
     setSaving(true);
     setError("");
+    setFault("save");
     const version = loadVersion;
     try {
       await host.relationDefine(
@@ -93,7 +101,9 @@ export function DefineRelationDialog() {
     } catch (cause) {
       if (version !== loadVersion) return;
       if (errorCode(cause) !== "stale_plan") {
-        setError(dialogError(cause));
+        const message = dialogError(cause);
+        if (inverse().trim() && INVERSE_FAULT.test(message)) setFault("inverse");
+        setError(message);
       } else {
         // Keep what the person answered; the next save is checked against the file as it is now.
         try {
@@ -118,6 +128,7 @@ export function DefineRelationDialog() {
       <input
         type="checkbox"
         aria-label={label}
+        aria-describedby={help ? `define-relation-${key}-help` : undefined}
         checked={draft()[key]}
         disabled={saving()}
         onChange={(event) => {
@@ -127,7 +138,7 @@ export function DefineRelationDialog() {
         }}
       />
       <span>{label}</span>
-      <Show when={help}><span class="definition-help">{help}</span></Show>
+      <Show when={help}><span class="definition-help" id={`define-relation-${key}-help`}>{help}</span></Show>
     </label>
   );
 
@@ -167,22 +178,27 @@ export function DefineRelationDialog() {
                 autocomplete="off"
                 value={inverse()}
                 disabled={saving() || draft().symmetric}
+                aria-invalid={!draft().symmetric && describedBy("inverse") ? true : undefined}
+                aria-describedby={draft().symmetric ? "define-relation-inverse-off" : describedBy("inverse")}
                 onInput={(event) => setInverse(event.currentTarget.value)}
               />
+              <Show when={draft().symmetric}>
+                <span id="define-relation-inverse-off">Not needed when it means the same in both directions.</span>
+              </Show>
             </label>
             {check("Does it mean the same in both directions?", "symmetric")}
             {check("Does it carry on through a chain?", "transitive", "If Alpha links to Bravo and Bravo links to Charlie, Alpha also links to Charlie.")}
             {check("Can a note have only one?", "single")}
           </Show>
         </Show>
-        <Show when={error()}><p class="definition-error" role="alert">{error()}</p></Show>
+        <Show when={error()}><p class="definition-error" id="define-relation-error" role="alert">{error()}</p></Show>
         <div class="definition-actions">
           <Show when={changed() && loaded()}>
             <button type="button" disabled={saving()} onClick={() => fill(loaded()!.draft)}>Show the file's answers</button>
           </Show>
           <button type="button" disabled={saving()} onClick={close}>Cancel</button>
           <Show when={name() === null}><button type="submit">Continue</button></Show>
-          <Show when={loaded()}><button type="submit" disabled={saving()}>Save</button></Show>
+          <Show when={loaded()}><button type="submit" disabled={saving()} aria-describedby={describedBy("save")}>Save</button></Show>
         </div>
       </form>
     </dialog>
