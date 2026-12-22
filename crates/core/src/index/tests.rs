@@ -5303,7 +5303,7 @@ fn anchors_list_headings_and_block_ids() {
 }
 
 #[test]
-fn indexing_recovers_a_portable_anchor_saved_before_catalog_aliasing() {
+fn indexing_recovers_a_portable_anchor_saved_before_its_identity() {
     let vault_dir = tempfile::tempdir().unwrap();
     let index_dir = tempfile::tempdir().unwrap();
     let original = "A paragraph.\n";
@@ -5322,12 +5322,11 @@ fn indexing_recovers_a_portable_anchor_saved_before_catalog_aliasing() {
         .sync_with_catalog(&Vault::open(vault_dir.path()).unwrap(), &catalog)
         .unwrap();
 
-    let provisional = Catalog::provisional_id(&fingerprint).unwrap();
     let blocks = index.reader().unwrap().blocks("A.md").unwrap();
     assert_eq!(blocks.blocks.len(), 1);
     assert_eq!(
-        catalog.resolve_identity(&provisional).unwrap(),
-        blocks.blocks[0].block.block_id
+        catalog.identity_for(&fingerprint).unwrap().as_ref(),
+        Some(&blocks.blocks[0].block.block_id)
     );
     assert!(
         !blocks.blocks[0]
@@ -8922,5 +8921,37 @@ fn after_an_outside_rename_the_index_takes_the_catalog_id() {
     assert_eq!(
         indexed_id(&index, "B.md"),
         catalog.note_identity_for_path("B.md").unwrap().id
+    );
+}
+
+#[test]
+fn a_chain_of_aliases_is_listed_in_one_step() {
+    let vault_dir = tempfile::tempdir().unwrap();
+    let index_dir = tempfile::tempdir().unwrap();
+    let catalog = Catalog::open(vault_dir.path(), &index_dir.path().join("device.json")).unwrap();
+    let (mut index, _) = Index::open(&index_dir.path().join("index.sqlite")).unwrap();
+    catalog.add_alias("first", "second").unwrap();
+    catalog.add_alias("second", "third").unwrap();
+
+    index
+        .sync_with_catalog(&Vault::open(vault_dir.path()).unwrap(), &catalog)
+        .unwrap();
+
+    let rows = index
+        .conn
+        .prepare("SELECT alias_id, canonical_id FROM block_aliases ORDER BY alias_id")
+        .unwrap()
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+    assert_eq!(
+        rows,
+        [
+            ("first".to_string(), "third".to_string()),
+            ("second".to_string(), "third".to_string())
+        ]
     );
 }

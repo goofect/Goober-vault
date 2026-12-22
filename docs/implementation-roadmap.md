@@ -499,7 +499,7 @@ A `|` MUST NOT be accepted in a `file_id` or `block_id`, whether this device wri
 
 On `alias.add`, block aliases MUST resolve to the canonical ID in one hop. An alias MUST join two stored IDs, never a temporary handle.
 
-- **Done when:** A test to write builds a chain of aliases and reads one-hop rows from `block_aliases`, and another sees an alias from a temporary handle refused.
+- **Done when:** `a_chain_of_aliases_is_listed_in_one_step`, `an_alias_never_starts_from_a_temporary_handle` pass.
 - **Approval:** approved
 - **Detail:** [Identity and catalog](spec/identity-and-catalog.md#competing-ids)
 
@@ -637,7 +637,7 @@ A copied, restored or torn device state MUST NOT let two writers issue one ID or
 
 A handle for a block with no stored ID MUST be tied to the revision it was read from, refused once that revision is gone, and never stored as an alias or a durable key.
 
-- **Done when:** A test to write reads a handle, edits the note, and sees a write through the handle refused.
+- **Done when:** `a_temporary_handle_is_refused_once_its_note_changes` passes.
 - **Approval:** approved
 - **Basis:** INV-ANCHOR-01
 - **Detail:** [Identity and catalog](spec/identity-and-catalog.md#temporary-handles)
