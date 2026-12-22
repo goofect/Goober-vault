@@ -524,7 +524,9 @@ pub struct PendingSync<'a> {
     started: Instant,
     _sync_lock: Option<fs::File>,
     catalog: Option<&'a Catalog>,
-    orphaned_identities: Vec<(String, BlockFingerprint)>,
+    unbound_identities: Vec<(String, BlockFingerprint)>,
+    /// Notes this index held that are no longer on disk.
+    vanished_notes: Vec<String>,
 }
 
 /// Read-only queries. Paths in, facts out; the frontend never sends SQL.
