@@ -67,6 +67,10 @@ pub(crate) fn recover_portable_identities(
         {
             continue;
         }
+        // Competing IDs are reported, never chosen between here (REQ-IDN-22).
+        if catalog.is_ambiguous(fingerprint)? {
+            continue;
+        }
         let provisional = Catalog::provisional_id(fingerprint)?;
         let canonical = catalog.mint_identity(fingerprint)?;
         catalog.add_alias(&provisional, &canonical)?;

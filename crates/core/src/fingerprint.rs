@@ -5,6 +5,7 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -149,6 +150,43 @@ pub(crate) fn block_fingerprints(
             }
         })
         .collect()
+}
+
+/// The fingerprints of a note in the vault at `root`. A path is keyed in one Unicode form,
+/// except where another file on disk already spells that form: the two stay two notes
+/// (REQ-IDN-21). A file system that folds the forms has no such pair.
+pub(crate) fn block_fingerprints_in(
+    root: &Path,
+    path: &str,
+    source: &str,
+    analysis: &Analysis,
+) -> Vec<BlockFingerprint> {
+    let mut fingerprints = block_fingerprints(path, source, analysis);
+    if has_composed_twin(root, path) {
+        for fingerprint in &mut fingerprints {
+            fingerprint.path = path.to_string();
+        }
+    }
+    fingerprints
+}
+
+fn has_composed_twin(root: &Path, path: &str) -> bool {
+    if path.is_ascii() {
+        return false;
+    }
+    let mut folder = root.to_path_buf();
+    path.split('/').any(|name| {
+        let composed = normalize_fingerprint_text(name);
+        // Read the folder: asking the file system for the name would fold the forms.
+        let twin = composed != name
+            && std::fs::read_dir(&folder).is_ok_and(|entries| {
+                entries
+                    .flatten()
+                    .any(|entry| entry.file_name().to_str() == Some(composed.as_str()))
+            });
+        folder.push(name);
+        twin
+    })
 }
 
 pub(crate) fn portable_anchor(fingerprint: &BlockFingerprint, collision: u32) -> Result<String> {

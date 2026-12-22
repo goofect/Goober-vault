@@ -1,6 +1,7 @@
 //! Catalog: block identities, provisional IDs, minting, transitions, aliases and relinks.
 
 use super::*;
+use unicode_normalization::UnicodeNormalization;
 
 impl Catalog {
     pub fn identity_for(&self, fingerprint: &BlockFingerprint) -> Result<Option<String>> {
@@ -9,6 +10,22 @@ impl Catalog {
             return Ok(None);
         }
         Ok(self.identities.lock().unwrap().get(&key).cloned())
+    }
+
+    /// The fingerprints of a note of this vault, keyed as this catalog keys them.
+    pub(crate) fn fingerprints(
+        &self,
+        path: &str,
+        source: &str,
+        analysis: &crate::markdown::Analysis,
+    ) -> Vec<BlockFingerprint> {
+        crate::fingerprint::block_fingerprints_in(&self.vault_root, path, source, analysis)
+    }
+
+    /// Whether two devices named this block differently and neither name has won.
+    pub(crate) fn is_ambiguous(&self, fingerprint: &BlockFingerprint) -> Result<bool> {
+        let key = fingerprint.key()?;
+        Ok(self.ambiguous_identities.lock().unwrap().contains(&key))
     }
 
     pub(super) fn provisional_digest(fingerprint: &BlockFingerprint) -> String {
@@ -104,9 +121,7 @@ impl Catalog {
             let source = file.text_lossy();
             let analysis = crate::markdown::analyze(&source);
             let mut matched = None;
-            for fingerprint in
-                crate::fingerprint::block_fingerprints(&entry.path, &source, &analysis)
-            {
+            for fingerprint in self.fingerprints(&entry.path, &source, &analysis) {
                 if Self::matches_provisional_id(entity, &fingerprint) {
                     if matched.is_some() {
                         return Err(Error::Catalog(
@@ -120,7 +135,12 @@ impl Catalog {
         };
 
         if let Some(path) = only_path {
-            if let Ok(entry) = vault.lookup(&path)
+            // The path in an ID is composed; the file may spell it decomposed.
+            let entry = vault
+                .lookup(&path)
+                .ok()
+                .or_else(|| vault.notes().find(|note| note.path.nfc().eq(path.chars())));
+            if let Some(entry) = entry
                 && entry.kind == crate::vault::EntryKind::Note
             {
                 found = inspect(entry)?;
@@ -413,22 +433,24 @@ impl Catalog {
         Ok(current)
     }
 
+    /// Every alias with the ID it resolves to, once each.
     pub fn aliases(&self) -> Result<Vec<(String, String)>> {
-        let raw: Vec<(String, String)> = self
+        let aliases = alias_map_from_events(&self.events.lock().unwrap());
+        let added: BTreeSet<String> = self
             .events
             .lock()
             .unwrap()
             .iter()
             .filter(|e| e.kind == "alias.add")
-            .filter_map(|e| {
-                e.payload
-                    .get("canonical_id")
-                    .and_then(Value::as_str)
-                    .map(|to| (e.entity.clone(), to.to_string()))
-            })
+            .map(|e| e.entity.clone())
             .collect();
-        raw.into_iter()
-            .map(|(from, to)| Ok((from, self.resolve_identity(&to)?)))
+        added
+            .into_iter()
+            .filter(|from| aliases.contains_key(from))
+            .map(|from| {
+                let canonical = self.resolve_identity(&from)?;
+                Ok((from, canonical))
+            })
             .collect()
     }
 
