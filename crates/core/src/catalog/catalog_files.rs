@@ -148,7 +148,6 @@ pub(super) fn ensure_device_state(path: &Path) -> io::Result<()> {
     let state = DeviceState {
         device_id: uuid::Uuid::new_v4().to_string(),
         last_sequence: 0,
-        local_counter: 0,
     };
     let bytes = serde_json::to_vec(&state).map_err(io::Error::other)?;
     let tmp = parent.join(format!(

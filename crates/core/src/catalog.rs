@@ -143,7 +143,6 @@ pub struct CatalogEvent {
 struct DeviceState {
     device_id: String,
     last_sequence: u64,
-    local_counter: u64,
 }
 
 pub use crate::fingerprint::BlockFingerprint;
