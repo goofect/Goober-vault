@@ -279,11 +279,7 @@ fn attributes_that_name_an_id_are_prefixed_with_it() {
         "aria-errormessage",
         "aria-flowto",
     ] {
-        assert_eq!(
-            attribute_values(&out, name),
-            ["user-content-root"],
-            "{out}"
-        );
+        assert_eq!(attribute_values(&out, name), ["user-content-root"], "{out}");
     }
     assert_eq!(
         attribute_values(&out, "aria-labelledby"),
@@ -301,7 +297,8 @@ fn attributes_that_name_an_id_are_prefixed_with_it() {
 #[test]
 fn a_wikilink_to_a_heading_of_the_same_note_keeps_its_target() {
     // A wikilink's `href` names a note or heading, not an element.
-    let r = render_markdown("See [[#Sub Title]] and [[Other#Head]] and [md](#x).\n\n## Sub Title\n");
+    let r =
+        render_markdown("See [[#Sub Title]] and [[Other#Head]] and [md](#x).\n\n## Sub Title\n");
     assert_eq!(
         attribute_values(&r.html, "href"),
         ["#Sub%20Title", "Other#Head", "#user-content-x"],
