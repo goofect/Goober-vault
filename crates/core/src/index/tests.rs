@@ -5715,7 +5715,13 @@ fn block_app_value_stays_orphaned_after_catalog_append_failure_and_identical_pas
     drop(catalog);
 
     let catalog = Catalog::open(vault_dir.path(), &catalog_path).unwrap();
-    fs::write(vault_dir.path().join("item.md"), source).unwrap();
+    // Pasted into a note that has changed since: the very same whole text would be the
+    // recorded revision, and would bring the old ID back.
+    fs::write(
+        vault_dir.path().join("item.md"),
+        format!("{source}\nfresh entry\n"),
+    )
+    .unwrap();
     index
         .sync_with_catalog(&Vault::open(vault_dir.path()).unwrap(), &catalog)
         .unwrap();
