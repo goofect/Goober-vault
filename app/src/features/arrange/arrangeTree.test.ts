@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  arrangeEdit, carve, changeSpace, cut, divide, isSplit, join, LEAST, newItem, place, readTree, rebase, remove, slide, space, spacesOf, trade,
+  arrangeEdit, carve, changeSpace, cut, divide, isSplit, join, keepAsDrawn, LEAST, newItem, place, readTree, rebase, remove, settle, slide, space, spacesOf, toggleKeep, trade,
   type Split, type Tree,
 } from "./arrangeTree";
 import { applyArrange } from "./testLayout";
@@ -141,5 +141,35 @@ describe("boxes", () => {
     const start = space();
     expect(carve(start, start.id, W, H, { l: 5, r: W - 5, t: 5, b: H - 5 })).toBeNull();
     expect(carve(start, start.id, W, H, { l: 300, r: 360, t: 300, b: 700 })).toBeNull();
+  });
+});
+
+describe("spaces that keep their size", () => {
+  const kept = (axis: "width" | "height", index: number) => {
+    const tree = read();
+    const part = place(tree, W, H).spaces[index];
+    return toggleKeep(tree, part.space.id, axis, axis === "width" ? part.w : part.h);
+  };
+
+  it("stay as they are in another window, and the others stretch", () => {
+    expect(place(settle(kept("width", 0), 1500, H), 1500, H).spaces.map(({ w }) => w)).toEqual([300, 300, 900]);
+  });
+
+  it("are written in pixels of the workbench, and read back", () => {
+    const scale = { x: 0.5, y: 1 };
+    const file = applyArrange(FILE, arrangeEdit(kept("width", 0), W, H, scale).edit);
+    expect((file.docks as Record<string, unknown>).left).toMatchObject({ keep: { width: 600 } });
+    const back = readTree(file, "alpha", W, H, undefined, scale);
+    expect(spacesOf(back)[0].keep).toEqual({ width: 300 });
+    expect(spacesOf(readTree(file, "alpha", W, H, { splits: {}, docks: {}, kept: { left: { width: 500 } } }, scale))[0].keep).toEqual({ width: 250 });
+  });
+
+  it("keep the size a line is dragged to, and let go when asked", () => {
+    const tree = kept("width", 0);
+    if (!isSplit(tree)) throw new Error("expected a line");
+    const dragged = keepAsDrawn(slide(tree, tree.id, 360), W, H);
+    const [first] = spacesOf(dragged);
+    expect(first.keep).toEqual({ width: 360 });
+    expect(spacesOf(toggleKeep(dragged, first.id, "width", 360))[0].keep).toBeUndefined();
   });
 });

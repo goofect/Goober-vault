@@ -4,9 +4,9 @@
 import { batch, createEffect, createSignal, on, onCleanup, type Accessor } from "solid-js";
 import { errorText, host, type LayoutDocument } from "../../host";
 import { setState, state } from "../../state/vault";
-import { deviceDockSizes, deviceSplitWeights, forgetDeviceSizes } from "../workspace/deviceSplitWeights";
+import { deviceDockSizes, deviceKeptSizes, deviceSplitWeights, forgetDeviceSizes, workbenchSize } from "../workspace/deviceSplitWeights";
 import { FALLBACK_LAYOUT_KEY, fallbackLayoutRaw } from "../workspace/fallbackLayout";
-import { arrangeEdit, readTree, rebase, space, type Tree } from "./arrangeTree";
+import { arrangeEdit, keepAsDrawn, readTree, rebase, space, type Tree } from "./arrangeTree";
 
 const HISTORY_LIMIT = 80;
 /** Arrow keys repeat faster than a file should be written. */
@@ -55,11 +55,15 @@ export function createArrangeSession(size: Accessor<{ w: number; h: number }>) {
   };
   const canEdit = () => ready() && !state.readOnly && problem() === "";
 
+  const scale = () => {
+    const { width, height } = workbenchSize();
+    return { x: width > 0 ? size().w / width : 1, y: height > 0 ? size().h / height : 1 };
+  };
   const show = (text: string, layoutId: string, asOnDevice: boolean) => {
     const { w, h } = size();
-    const device = { splits: deviceSplitWeights()[layoutId] ?? {}, docks: deviceDockSizes()[layoutId] ?? {} };
-    const next = readTree(JSON.parse(text), layoutId, w, h, asOnDevice ? device : undefined);
-    const differs = asOnDevice && (Object.keys(device.splits).length > 0 || Object.keys(device.docks).length > 0);
+    const device = { splits: deviceSplitWeights()[layoutId] ?? {}, docks: deviceDockSizes()[layoutId] ?? {}, kept: deviceKeptSizes()[layoutId] ?? {} };
+    const next = readTree(JSON.parse(text), layoutId, w, h, asOnDevice ? device : undefined, scale());
+    const differs = asOnDevice && (Object.keys(device.splits).length > 0 || Object.keys(device.docks).length > 0 || Object.keys(device.kept).length > 0);
     asFound = differs ? next : null;
     setTree(next);
   };
@@ -151,7 +155,7 @@ export function createArrangeSession(size: Accessor<{ w: number; h: number }>) {
     const id = editingId();
     const from = base();
     if (id === null || !from || !current()) return;
-    const { edit, places } = arrangeEdit(sent, size().w, size().h);
+    const { edit, places } = arrangeEdit(sent, size().w, size().h, scale());
     const result = await host.layoutMakerEdit({ id, edit, expected_hash: from.hash, base_json: from.text });
     if (!current() || editingId() !== id) return;
     setBase({ text: result.text, hash: result.document.hash });
@@ -187,7 +191,7 @@ export function createArrangeSession(size: Accessor<{ w: number; h: number }>) {
   const change = (next: Tree, message = "", later = false) => {
     if (!canEdit() || next === tree()) return;
     dirty = true;
-    setTree(next);
+    setTree(keepAsDrawn(next, size().w, size().h));
     setSaid(message);
     setDeleted(null);
     clearTimeout(timer);

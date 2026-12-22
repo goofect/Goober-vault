@@ -7,7 +7,7 @@ import { composing } from "../../ime";
 import { state } from "../../state/vault";
 import { layoutMakerOpen } from "../workspace/layoutMakerState";
 import {
-  changeSpace, divide, findSpace, findSplit, isSplit, join, LEAST, newItem, place, remove, settle, slide, space, trade,
+  changeSpace, divide, findSpace, findSplit, isSplit, join, LEAST, newItem, place, remove, settle, slide, space, toggleKeep, trade,
   type Direction, type PlacedLine, type PlacedSpace, type Space, type Tree,
 } from "./arrangeTree";
 import { closeArrange } from "./arrangeState";
@@ -49,7 +49,7 @@ export function Arrange() {
     const held = drag();
     return held?.kind === "line" ? held.tree : session.tree();
   };
-  const placed = createMemo(() => place(tree(), size().w, size().h));
+  const placed = createMemo(() => place(settle(tree(), size().w, size().h), size().w, size().h));
   const spaces = createMemo(() => new Map(placed().spaces.map((part) => [part.space.id, part])));
   const lines = createMemo(() => new Map(placed().lines.map((line) => [line.split.id, line])));
   const alone = () => placed().spaces.length === 1;
@@ -261,6 +261,10 @@ export function Arrange() {
       ...part,
       items: held === null ? [...part.items, newItem(choice.panel)] : part.items.filter((item) => item.uid !== held),
     })));
+  };
+  const keep = (id: number, axis: "width" | "height") => {
+    const part = spaces().get(id);
+    if (part) session.change(toggleKeep(settled(), id, axis, axis === "width" ? part.w : part.h));
   };
   const parts = (id: number, dir: Direction, count: number) => {
     const part = spaces().get(id);
@@ -551,6 +555,11 @@ export function Arrange() {
                 close={shut}
                 toggle={(choice, held) => toggle(part().space.id, choice, held)}
                 divide={(dir, count) => parts(part().space.id, dir, count)}
+                keepable={[
+                  ...(part().w < size().w ? ["width"] as const : []),
+                  ...(part().h < size().h ? ["height"] as const : []),
+                ]}
+                keep={(axis) => keep(part().space.id, axis)}
                 swap={() => { setSwapFrom(part().space.id); setOpen(null); }}
                 remove={() => removeSpace(part().space.id)}
               />

@@ -159,6 +159,21 @@ describe("Arrange", () => {
     expect(names()).toContain("Topics");
   });
 
+  it("has a space keep its width, and stretch again", async () => {
+    await open("alpha");
+    const box = (label: string) => [...root.querySelectorAll("label")].find((item) => item.textContent === label)?.querySelector("input");
+    await stroke(spaceAt(0), [[20, 400]]);
+    // It is as high as the window, so there is no height to keep.
+    expect(box("Keep this height")).toBeUndefined();
+    const width = Number.parseFloat((spaceAt(0) as HTMLElement).style.width);
+    box("Keep this width")!.click();
+    await settle();
+    expect(JSON.stringify(json("alpha"))).toContain(`"keep":{"width":${width}}`);
+    box("Keep this width")!.click();
+    await settle();
+    expect(JSON.stringify(json("alpha"))).not.toContain('"keep"');
+  });
+
   it("swaps two spaces when a name is dragged onto the other", async () => {
     await open("alpha");
     await stroke(root.querySelectorAll(".arrange-name")[0], [[300, 400], [900, 400]]);
