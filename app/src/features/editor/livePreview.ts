@@ -15,7 +15,6 @@ import { type EditorState, type Extension, Facet, type Range, StateEffect, State
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate, WidgetType } from "@codemirror/view";
 import type { SyntaxNode, Tree } from "@lezer/common";
 import type { TaskStatusDefinition } from "../../host/types";
-import { externalUrl } from "../../linkGuard";
 import { VIEW_BLOCK_SCOPE_ID } from "../theme/scope";
 import { renderMath } from "./math";
 import { readFrontMatter } from "./properties";
@@ -410,7 +409,7 @@ class EmbedWidget extends WidgetType {
       if (link) {
         const href = link.getAttribute("href") ?? "";
         // Web and mail addresses open on the click (linkGuard.ts).
-        if (href && !href.startsWith("#") && !externalUrl(href)) hooks.followLink?.(decodeURIComponent(href));
+        if (href && !href.startsWith("#") && !/^\s*(https?|mailto):/i.test(href)) hooks.followLink?.(decodeURIComponent(href));
         return;
       }
       view.dispatch({ selection: { anchor: view.posAtDOM(box) } });
