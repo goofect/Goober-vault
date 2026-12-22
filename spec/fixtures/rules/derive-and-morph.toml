@@ -1,6 +1,6 @@
 [[derive]]
 id = "linked-group"
-when = 'in_degree > 1'
+when = 'in_degree_distinct > 1'
 set = { group = "Linked" }
 
 [[morph]]
