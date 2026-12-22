@@ -381,8 +381,7 @@ impl Catalog {
     }
 
     pub fn resolve_identity(&self, id: &str) -> Result<String> {
-        let events = self.events.lock().unwrap();
-        let aliases = alias_map_from_events(&events);
+        let aliases = self.aliases_now();
         let mut current = id.to_string();
         let mut seen = BTreeSet::new();
         while let Some(next) = aliases.get(&current) {
