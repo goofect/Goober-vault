@@ -318,9 +318,9 @@ When the default app-data folder is remote or unwritable, the app MUST ask once 
 
 #### REQ-STO-10: Read-only sessions stay current
 
-A read-only session MUST keep running the watcher and incremental parser against an in-memory database, and MUST NOT write to disk or to the vault.
+A read-only session MUST keep running the watcher and incremental parser against an in-memory database, and MUST NOT write to disk or to the vault. The file tree and the note title MUST NOT offer a change there.
 
-- **Done when:** `a_read_only_vault_stays_current_and_refresh_rescans`, `a_read_only_vault_has_an_in_memory_index_and_writes_nothing` pass.
+- **Done when:** `a_read_only_vault_stays_current_and_refresh_rescans`, `a_read_only_vault_has_an_in_memory_index_and_writes_nothing` pass, and `file-tree/readOnly.test.tsx` and `NoteView.readOnly.test.tsx` pass.
 - **Approval:** approved
 - **Detail:** [Storage and sync](spec/storage-and-sync.md#read-only-sessions)
 
@@ -848,9 +848,9 @@ A person MUST be able to add a property of any name from the inspector and MUST 
 
 #### REQ-PRP-02: Make a type from a note
 
-A person MUST be able to make a type from a note without editing JSON. Making one MUST NOT replace a file or reuse an existing type's ID, and the ID MUST match `^[a-z0-9][a-z0-9-]{0,63}$`. A read-only vault MUST NOT offer it.
+A person MUST be able to make a type from a note without editing JSON. Making one MUST NOT replace a file or reuse an existing type's ID, and the ID MUST match `^[a-z0-9][a-z0-9-]{0,63}$`. A read-only vault MUST NOT offer it. The dialog MUST write only into the folder it was opened in, and opening a folder MUST close it.
 
-- **Done when:** `a_defined_type_matches_the_note_it_came_from`, `defining_a_type_never_replaces_a_file`, `type_ids_are_safe_file_names` and `DefineTypeDialog.test.tsx` pass.
+- **Done when:** `a_defined_type_matches_the_note_it_came_from`, `defining_a_type_never_replaces_a_file`, `type_ids_are_safe_file_names`, `DefineTypeDialog.test.tsx`, and the definition dialog tests in `vault.test.ts` and `generation.test.ts` pass.
 - **Approval:** approved
 - **Basis:** INV-OPEN-01
 - **Detail:** [Properties and schemas](spec/properties-and-schemas.md#making-a-type)
@@ -1051,9 +1051,9 @@ Saving a relation definition MUST change only that relation's answers in `.notes
 
 #### REQ-ONT-03: Define a relation on screen
 
-A person MUST be able to define a relation without editing JSON, from an inspector row whose value is a link or from the command "Define a relation". A read-only vault MUST NOT offer either.
+A person MUST be able to define a relation without editing JSON, from an inspector row whose value is a link or from the command "Define a relation". A read-only vault MUST NOT offer either. The dialog MUST write only into the folder it was opened in, and opening a folder MUST close it.
 
-- **Done when:** `DefineRelationDialog.test.tsx` and the "defining a relation" tests in `PropertyInspector.test.tsx` pass.
+- **Done when:** `DefineRelationDialog.test.tsx`, the "defining a relation" tests in `PropertyInspector.test.tsx`, and the definition dialog tests in `vault.test.ts` and `generation.test.ts` pass.
 - **Approval:** approved
 - **Basis:** INV-OPEN-01
 - **Detail:** [Ontology and relations](spec/ontology-and-relations.md#defining-a-relation)
@@ -1481,14 +1481,14 @@ A row without a `modified` value MUST sort last, without a diagnostic.
 
 #### REQ-EDT-01: Paste and drop images
 
-A pasted or dropped PNG, JPEG, GIF, or WebP MUST be saved in the note's folder and linked as `![[name]]`. Saving MUST NOT replace a file, and the name MUST be one no other file in the vault has. A paste that also carries text MUST paste the text. A file over 25 MiB, and any save in a read-only vault, MUST be refused with nothing written.
+A pasted or dropped PNG, JPEG, GIF, or WebP MUST be saved in the note's folder and linked as `![[name]]`. Saving MUST NOT replace a file, and the name MUST be one no other file in the vault has. A paste that also carries text MUST paste the text. A file over 25 MiB, and any save in a read-only vault, MUST be refused with nothing written. An image pasted or dropped into a read-only note MUST be refused with a notice.
 
 - **Done when:** the `attachment` tests in `notes-core` and `imageInsert.test.ts` pass, and dropping an image, dragging a block, and dragging a layout panel work by hand on each system (INV-PLAT-01).
 - **Approval:** approved
 
 #### REQ-EDT-02: A note outline
 
-The sidebar MUST offer an outline of the open note's headings, in order and indented by nesting, and choosing one MUST open the note at that line. It MUST follow the open note and index updates.
+The sidebar MUST offer an outline of the open note's headings, in order and indented by nesting, and choosing one MUST open the note at that line and move focus to its text. The nesting, and the heading the cursor is under, MUST also be exposed to assistive technology. It MUST follow the open note and index updates.
 
 - **Done when:** `Outline.test.tsx` and the sidebar tab tests pass.
 - **Approval:** approved
@@ -1683,9 +1683,9 @@ A `follow_focus` panel MUST track the last focused editor's note without taking 
 
 #### REQ-WRK-07: Problems need no view file
 
-One Problems panel (`diagnostics`) MUST list diagnostics, conflicts, identity reviews and theme warnings, with a filter for each of the last three, and MUST work without a saved view. No other panel or popup lists them.
+One Problems panel (`diagnostics`) MUST list diagnostics, conflicts, identity reviews and theme warnings, with a filter for each of the last three, and MUST work without a saved view. No other panel or popup lists them. The command `show-problems` ("Show problems") MUST open it under any layout without writing a layout file, and a diagnostic row that names a note MUST open that note.
 
-- **Done when:** `diagnostics_panel_is_a_supported_builtin_panel_kind` passes, as do `ProblemsPanel.test.tsx` and `ConflictList.test.tsx`.
+- **Done when:** `diagnostics_panel_is_a_supported_builtin_panel_kind` passes, as do `ProblemsPanel.test.tsx`, `ConflictList.test.tsx` and the tests for the command in `Workspace.test.tsx`.
 - **Approval:** approved
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#layouts)
 
