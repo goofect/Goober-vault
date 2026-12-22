@@ -58,7 +58,7 @@ vi.mock("../canvas/CanvasPanel", () => ({
 
 import { Workspace } from "./Workspace";
 import { ActiveLayoutSelect } from "./ActiveLayoutSelect";
-import { restoreSidebarState, sidebarHidden, sidebarWidth, storeSidebarWidth, toggleSidebar } from "../sidebar/Sidebar";
+import { restoreSidebarState, sidebarHidden, sidebarWidth, storeSidebarWidth, toggleSidebar } from "../sidebar/sidebarState";
 import { setState, state } from "../../state/vault";
 import { commandsForCurrentWorkspace } from "../../commands";
 
