@@ -2617,9 +2617,9 @@ fn assert_query_caches_match_oracles(index: &Index) {
                 "SELECT EXISTS(SELECT predicate,origin_key,source_path,target_path,target_text,
                                       origin,block_id,byte_start,byte_end FROM relation_edges_expanded
                                 EXCEPT SELECT predicate,origin_key,source_path,target_path,target_text,
-                                      origin,block_id,byte_start,byte_end FROM cache_relation_edges)
+                                      origin,block_id,byte_start,byte_end FROM cached_relation_edges)
                     OR EXISTS(SELECT predicate,origin_key,source_path,target_path,target_text,
-                                      origin,block_id,byte_start,byte_end FROM cache_relation_edges
+                                      origin,block_id,byte_start,byte_end FROM cached_relation_edges
                                 EXCEPT SELECT predicate,origin_key,source_path,target_path,target_text,
                                       origin,block_id,byte_start,byte_end FROM relation_edges_expanded)",
             ),
@@ -2628,9 +2628,9 @@ fn assert_query_caches_match_oracles(index: &Index) {
                 "SELECT EXISTS(SELECT predicate,origin_key,source_path,target_path,target_text,
                                       origin,block_id,byte_start,byte_end FROM promoted_edges
                                 EXCEPT SELECT predicate,origin_key,source_path,target_path,target_text,
-                                      origin,block_id,byte_start,byte_end FROM cache_promoted_edges)
+                                      origin,block_id,byte_start,byte_end FROM cached_promoted_edges)
                     OR EXISTS(SELECT predicate,origin_key,source_path,target_path,target_text,
-                                      origin,block_id,byte_start,byte_end FROM cache_promoted_edges
+                                      origin,block_id,byte_start,byte_end FROM cached_promoted_edges
                                 EXCEPT SELECT predicate,origin_key,source_path,target_path,target_text,
                                       origin,block_id,byte_start,byte_end FROM promoted_edges)",
             ),
@@ -2638,8 +2638,8 @@ fn assert_query_caches_match_oracles(index: &Index) {
                 "relation closure",
                 "SELECT EXISTS(SELECT predicate,source_path,target_path,depth FROM relation_closure
                                 EXCEPT SELECT predicate,source_path,target_path,depth
-                                          FROM cache_relation_closure)
-                    OR EXISTS(SELECT predicate,source_path,target_path,depth FROM cache_relation_closure
+                                          FROM cached_relation_closure)
+                    OR EXISTS(SELECT predicate,source_path,target_path,depth FROM cached_relation_closure
                                 EXCEPT SELECT predicate,source_path,target_path,depth
                                           FROM relation_closure)",
             ),
@@ -2746,7 +2746,7 @@ fn assert_relation_closure_cache_matches_oracle(index: &Index) {
             .conn
             .prepare(
                 "SELECT predicate,source_path,target_path,depth
-                       FROM cache_relation_closure",
+                       FROM cached_relation_closure",
             )
             .unwrap();
         stmt.query_map([], |row| {
@@ -2928,7 +2928,7 @@ fn assert_promoted_edges_cache_matches_oracle(index: &Index, vault: &Vault) {
             .prepare(
                 "SELECT predicate,origin_key,source_path,target_path,target_text,origin,
                             block_id,byte_start,byte_end
-                       FROM cache_promoted_edges",
+                       FROM cached_promoted_edges",
             )
             .unwrap();
         stmt.query_map([], |row| {
@@ -3086,18 +3086,18 @@ fn cache_parity_rows(index: &Index) -> Vec<String> {
                  UNION ALL
                  SELECT json_array('edge',e.predicate,e.origin_key,e.source_path,e.target_path,
                                    e.target_text,e.origin,owner.path,b.ordinal,e.byte_start,e.byte_end)
-                   FROM cache_relation_edges e
+                   FROM cached_relation_edges e
                    LEFT JOIN blocks b ON b.block_id=e.block_id
                    LEFT JOIN files owner ON owner.file_id=b.file_id
                  UNION ALL
                  SELECT json_array('promoted',e.predicate,e.origin_key,e.source_path,e.target_path,
                                    e.target_text,e.origin,owner.path,b.ordinal,e.byte_start,e.byte_end)
-                   FROM cache_promoted_edges e
+                   FROM cached_promoted_edges e
                    LEFT JOIN blocks b ON b.block_id=e.block_id
                    LEFT JOIN files owner ON owner.file_id=b.file_id
                  UNION ALL
                  SELECT json_array('closure',predicate,source_path,target_path,depth)
-                   FROM cache_relation_closure
+                   FROM cached_relation_closure
                  ORDER BY 1",
             )
             .unwrap();
@@ -3424,7 +3424,7 @@ fn assert_chain_depth_is_bounded(index: &Index) {
         .conn
         .query_row(
             "SELECT EXISTS(
-                   SELECT 1 FROM cache_relation_closure
+                   SELECT 1 FROM cached_relation_closure
                     WHERE predicate='chain'
                       AND source_path='Alpha.md'
                       AND target_path='Delta.md'
@@ -3441,7 +3441,7 @@ fn assert_chain_fixture_reaches_limit(index: &Index) {
         .conn
         .query_row(
             "SELECT EXISTS(
-                   SELECT 1 FROM cache_relation_closure
+                   SELECT 1 FROM cached_relation_closure
                     WHERE predicate='chain'
                       AND source_path='Alpha.md'
                       AND target_path='Charlie.md'
@@ -3778,7 +3778,7 @@ fn full_relation_refresh_clears_stale_rows_when_no_predicates_are_declared() {
             .conn
             .execute(
                 "INSERT INTO cache_relation_edges(
-                   predicate,origin_key,source_path,target_path,target_text,origin,
+                   predicate,origin_key,source_node,target_node,target_text,origin,
                    block_id,byte_start,byte_end
                  ) VALUES('predicate','field','item.md','entry.md','[[entry]]','authored',NULL,NULL,NULL)",
                 [],
@@ -3792,7 +3792,7 @@ fn full_relation_refresh_clears_stale_rows_when_no_predicates_are_declared() {
 
     let cached: i64 = index
         .conn
-        .query_row("SELECT COUNT(*) FROM cache_relation_edges", [], |row| {
+        .query_row("SELECT COUNT(*) FROM cached_relation_edges", [], |row| {
             row.get(0)
         })
         .unwrap();
@@ -3902,7 +3902,7 @@ fn ancestry_and_effective_property_caches_match_views_after_full_and_incremental
     let untouched_cached_edge: i64 = index
         .conn
         .query_row(
-            "SELECT cache_id FROM cache_relation_edges
+            "SELECT cache_id FROM cached_relation_edges
                   WHERE predicate='edge' AND source_path='D.md'",
             [],
             |row| row.get(0),
@@ -3912,7 +3912,7 @@ fn ancestry_and_effective_property_caches_match_views_after_full_and_incremental
         let mut stmt = index
             .conn
             .prepare(
-                "SELECT target_path,depth FROM cache_relation_closure
+                "SELECT target_path,depth FROM cached_relation_closure
                   WHERE predicate='edge' AND source_path='D.md' ORDER BY target_path",
             )
             .unwrap();
@@ -3949,7 +3949,7 @@ fn ancestry_and_effective_property_caches_match_views_after_full_and_incremental
         index
             .conn
             .query_row(
-                "SELECT cache_id FROM cache_relation_edges
+                "SELECT cache_id FROM cached_relation_edges
                       WHERE predicate='edge' AND source_path='D.md'",
                 [],
                 |row| row.get::<_, i64>(0),
@@ -3962,7 +3962,7 @@ fn ancestry_and_effective_property_caches_match_views_after_full_and_incremental
         let mut stmt = index
             .conn
             .prepare(
-                "SELECT target_path,depth FROM cache_relation_closure
+                "SELECT target_path,depth FROM cached_relation_closure
                   WHERE predicate='edge' AND source_path='D.md' ORDER BY target_path",
             )
             .unwrap();
@@ -4100,7 +4100,7 @@ fn dropping_a_scoped_edge_still_refreshes_the_notes_it_reached() {
         let mut stmt = index
             .conn
             .prepare(
-                "SELECT predicate,source_path,target_path FROM cache_relation_closure
+                "SELECT predicate,source_path,target_path FROM cached_relation_closure
                   ORDER BY predicate,source_path,target_path",
             )
             .unwrap();
@@ -8809,7 +8809,7 @@ fn the_first_and_last_undeclared_relation_come_and_go_incrementally() {
     assert_eq!(stored_relations(&index).len(), 0);
     let cached: i64 = index
         .conn
-        .query_row("SELECT COUNT(*) FROM cache_relation_edges", [], |r| {
+        .query_row("SELECT COUNT(*) FROM cached_relation_edges", [], |r| {
             r.get(0)
         })
         .unwrap();
@@ -9009,4 +9009,30 @@ fn stored_link_targets_follow_notes_that_appear_move_and_disappear() {
 
     fs::remove_file(dir.path().join("Missing.md")).unwrap();
     assert_eq!(paths(&sync()), [None, None, None, alpha, None]);
+}
+
+#[test]
+fn relation_caches_hold_note_ids_and_read_back_current_paths() {
+    let (dir, _index_dir, mut index) = indexed(&[
+        ("Alpha.md", "---\npeer: \"[[Bravo]]\"\n---\n"),
+        ("Bravo.md", "text\n"),
+    ]);
+    let rows = |index: &Index| -> (bool, String, String) {
+        index
+            .conn
+            .query_row(
+                "SELECT c.source_node=f.file_id,v.source_path,v.target_path
+                   FROM cache_relation_edges c
+                   JOIN cached_relation_edges v ON v.cache_id=c.cache_id
+                   JOIN files f ON f.path=v.source_path",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap()
+    };
+    assert_eq!(rows(&index), (true, "Alpha.md".into(), "Bravo.md".into()));
+    fs::rename(dir.path().join("Alpha.md"), dir.path().join("Delta.md")).unwrap();
+    index.sync(&Vault::open(dir.path()).unwrap()).unwrap();
+    assert_eq!(rows(&index), (true, "Delta.md".into(), "Bravo.md".into()));
+    assert_query_caches_match_oracles(&index);
 }

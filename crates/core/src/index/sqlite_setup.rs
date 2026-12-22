@@ -654,11 +654,13 @@ CREATE TABLE relation_edge_unavailable_targets(
 );
 -- One row per origin an edge has, with note paths: a 'both' edge shows once as authored and
 -- once as promoted. `block_id` is the block scope the edge sits in, NULL for a note-level edge.
+-- A node is a note's file_id. A note the index has never read has none, so its path stands in.
 CREATE VIEW relation_edge_facets AS
   SELECT e.edge_id,e.predicate,e.predicate AS origin_key,s.path AS source_path,COALESCE(t.path,u.target_path) AS target_path,
          e.target_raw AS target_text,e.origin,
          CASE WHEN e.source_scope_id=e.source_file_id THEN NULL ELSE e.source_scope_id END AS block_id,
-         e.byte_start,e.byte_end
+         e.byte_start,e.byte_end,
+         e.source_file_id AS source_node,COALESCE(e.target_file_id,u.target_path) AS target_node
     FROM relation_edges e JOIN files s ON s.file_id=e.source_file_id
     LEFT JOIN files t ON t.file_id=e.target_file_id
     LEFT JOIN relation_edge_unavailable_targets u ON u.edge_id=e.edge_id
@@ -666,7 +668,8 @@ CREATE VIEW relation_edge_facets AS
   UNION ALL
   SELECT e.edge_id,e.predicate,e.predicate,s.path,COALESCE(t.path,u.target_path),e.target_raw,'authored',
          CASE WHEN e.source_scope_id=e.source_file_id THEN NULL ELSE e.source_scope_id END,
-         e.byte_start,e.byte_end
+         e.byte_start,e.byte_end,
+         e.source_file_id AS source_node,COALESCE(e.target_file_id,u.target_path) AS target_node
     FROM relation_edges e JOIN files s ON s.file_id=e.source_file_id
     LEFT JOIN files t ON t.file_id=e.target_file_id
     LEFT JOIN relation_edge_unavailable_targets u ON u.edge_id=e.edge_id
@@ -674,48 +677,54 @@ CREATE VIEW relation_edge_facets AS
   UNION ALL
   SELECT e.edge_id,e.predicate,e.predicate,s.path,COALESCE(t.path,u.target_path),e.target_raw,'promoted',
          CASE WHEN e.source_scope_id=e.source_file_id THEN NULL ELSE e.source_scope_id END,
-         p.byte_start,p.byte_end
+         p.byte_start,p.byte_end,
+         e.source_file_id,COALESCE(e.target_file_id,u.target_path)
     FROM relation_edges e JOIN relation_edge_promotions p ON p.edge_id=e.edge_id
     JOIN files s ON s.file_id=e.source_file_id
     LEFT JOIN files t ON t.file_id=e.target_file_id
     LEFT JOIN relation_edge_unavailable_targets u ON u.edge_id=e.edge_id;
 CREATE VIEW promoted_edges AS
-  SELECT predicate,origin_key,source_path,target_path,target_text,origin,block_id,byte_start,byte_end
+  SELECT predicate,origin_key,source_path,target_path,target_text,origin,block_id,byte_start,byte_end,
+         source_node,target_node
     FROM relation_edge_facets WHERE origin='promoted';
 -- The stored edges plus their virtual inverse and symmetric rows, which the closure walks. The
 -- contract's `relation_edges` holds stored rows only.
 CREATE VIEW relation_edges_expanded AS
-  SELECT predicate,origin_key,source_path,target_path,target_text,origin,block_id,byte_start,byte_end
+  SELECT predicate,origin_key,source_path,target_path,target_text,origin,block_id,byte_start,byte_end,
+         source_node,target_node
     FROM relation_edge_facets
   UNION ALL
-  SELECT r.inverse,e.origin_key,e.target_path,e.source_path,e.source_path,e.origin,e.block_id,e.byte_start,e.byte_end
+  SELECT r.inverse,e.origin_key,e.target_path,e.source_path,e.source_path,e.origin,e.block_id,e.byte_start,e.byte_end,
+         e.target_node,e.source_node
     FROM relation_edge_facets e JOIN predicate_rules r ON r.name=e.predicate
    WHERE r.inverse IS NOT NULL AND e.target_path IS NOT NULL
   UNION ALL
-  SELECT e.predicate,e.origin_key,e.target_path,e.source_path,e.source_path,e.origin,e.block_id,e.byte_start,e.byte_end
+  SELECT e.predicate,e.origin_key,e.target_path,e.source_path,e.source_path,e.origin,e.block_id,e.byte_start,e.byte_end,
+         e.target_node,e.source_node
     FROM relation_edge_facets e JOIN predicate_rules r ON r.name=e.predicate
    WHERE r.symmetric=1 AND e.target_path IS NOT NULL;
 CREATE VIEW relation_closure AS
-  WITH RECURSIVE walk(predicate,source_path,target_path,depth,max_depth) AS (
-    SELECT e.predicate,e.source_path,e.target_path,1,
+  WITH RECURSIVE walk(predicate,source_path,target_path,source_node,target_node,depth,max_depth) AS (
+    SELECT e.predicate,e.source_path,e.target_path,e.source_node,e.target_node,1,
            CASE WHEN r.transitive=1 THEN COALESCE(r.max_depth,12) ELSE 1 END
       FROM relation_edges_expanded e LEFT JOIN predicate_rules r ON r.name=e.predicate
      WHERE e.target_path IS NOT NULL
     UNION
-    SELECT w.predicate,w.source_path,e.target_path,w.depth+1,w.max_depth
+    SELECT w.predicate,w.source_path,e.target_path,w.source_node,e.target_node,w.depth+1,w.max_depth
       FROM walk w JOIN relation_edges_expanded e
         ON e.predicate=w.predicate AND e.source_path=w.target_path
      WHERE w.depth<w.max_depth AND e.target_path IS NOT NULL
   )
-  SELECT predicate,source_path,target_path,MIN(depth) AS depth
+  SELECT predicate,source_path,target_path,MIN(depth) AS depth,
+         MIN(source_node) AS source_node,MIN(target_node) AS target_node
     FROM walk WHERE source_path<>target_path
    GROUP BY predicate,source_path,target_path;
 CREATE TABLE cache_relation_edges(
   cache_id INTEGER PRIMARY KEY,
   predicate TEXT NOT NULL,
   origin_key TEXT NOT NULL,
-  source_path TEXT NOT NULL,
-  target_path TEXT,
+  source_node TEXT NOT NULL,       -- a note's file_id, or its path if the index never read it
+  target_node TEXT,
   target_text TEXT NOT NULL,
   origin TEXT NOT NULL CHECK(origin IN ('authored','promoted')),
   block_id TEXT,
@@ -723,24 +732,24 @@ CREATE TABLE cache_relation_edges(
   byte_end INTEGER
 );
 CREATE INDEX cache_relation_edges_by_target
-  ON cache_relation_edges(predicate,target_path,source_path);
+  ON cache_relation_edges(predicate,target_node,source_node);
 CREATE INDEX cache_relation_edges_by_source
-  ON cache_relation_edges(predicate,source_path,target_path);
+  ON cache_relation_edges(predicate,source_node,target_node);
 CREATE TABLE cache_relation_closure(
   predicate TEXT NOT NULL,
-  source_path TEXT NOT NULL,
-  target_path TEXT NOT NULL,
+  source_node TEXT NOT NULL,
+  target_node TEXT NOT NULL,
   depth INTEGER NOT NULL,
-  PRIMARY KEY(predicate,source_path,target_path)
+  PRIMARY KEY(predicate,source_node,target_node)
 ) WITHOUT ROWID;
 CREATE INDEX cache_relation_closure_by_target
-  ON cache_relation_closure(predicate,target_path,source_path);
+  ON cache_relation_closure(predicate,target_node,source_node);
 CREATE TABLE cache_promoted_edges(
   cache_id INTEGER PRIMARY KEY,
   predicate TEXT NOT NULL,
   origin_key TEXT NOT NULL,
-  source_path TEXT NOT NULL,
-  target_path TEXT,
+  source_node TEXT NOT NULL,
+  target_node TEXT,
   target_text TEXT NOT NULL,
   origin TEXT NOT NULL CHECK(origin='promoted'),
   block_id TEXT,
@@ -748,7 +757,25 @@ CREATE TABLE cache_promoted_edges(
   byte_end INTEGER
 );
 CREATE INDEX cache_promoted_edges_by_target
-  ON cache_promoted_edges(predicate,target_path,source_path);
+  ON cache_promoted_edges(predicate,target_node,source_node);
+-- The relation caches with each note's current path.
+CREATE VIEW cached_relation_edges AS
+  SELECT c.cache_id,c.predicate,c.origin_key,COALESCE(s.path,c.source_node) AS source_path,
+         COALESCE(t.path,c.target_node) AS target_path,c.target_text,c.origin,c.block_id,
+         c.byte_start,c.byte_end
+    FROM cache_relation_edges c LEFT JOIN files s ON s.file_id=c.source_node
+    LEFT JOIN files t ON t.file_id=c.target_node;
+CREATE VIEW cached_promoted_edges AS
+  SELECT c.cache_id,c.predicate,c.origin_key,COALESCE(s.path,c.source_node) AS source_path,
+         COALESCE(t.path,c.target_node) AS target_path,c.target_text,c.origin,c.block_id,
+         c.byte_start,c.byte_end
+    FROM cache_promoted_edges c LEFT JOIN files s ON s.file_id=c.source_node
+    LEFT JOIN files t ON t.file_id=c.target_node;
+CREATE VIEW cached_relation_closure AS
+  SELECT c.predicate,COALESCE(s.path,c.source_node) AS source_path,
+         COALESCE(t.path,c.target_node) AS target_path,c.depth
+    FROM cache_relation_closure c LEFT JOIN files s ON s.file_id=c.source_node
+    LEFT JOIN files t ON t.file_id=c.target_node;
 CREATE TABLE tasks(
   block_id TEXT PRIMARY KEY REFERENCES blocks(block_id) ON DELETE CASCADE,
   status_char TEXT NOT NULL,

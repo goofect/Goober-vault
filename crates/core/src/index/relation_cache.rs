@@ -66,6 +66,7 @@ pub(super) fn effective_property_values_for_block(
 }
 
 /// Notes within `max_depth` hops of `seeds` over one predicate, following edges both ways.
+/// Notes are named by node: a file_id, or the path of a note the index never read.
 /// `edge_table` is `relation_edges` for the edges as they are now, or `cache_relation_edges` for
 /// the edges as the last refresh left them. A rewritten note's block scopes are deleted, and
 /// their edges with them, before the refresh runs, so the old neighbours are read from the cache.
@@ -84,18 +85,18 @@ pub(super) fn relation_neighborhood(
     }
     let mut stmt = tx.prepare_cached(match edge_table {
         EdgeTable::Live => {
-            "SELECT target_path FROM relation_edges_expanded
-               WHERE predicate=?1 AND source_path=?2 AND target_path IS NOT NULL
+            "SELECT target_node FROM relation_edges_expanded
+               WHERE predicate=?1 AND source_node=?2 AND target_node IS NOT NULL
              UNION
-             SELECT source_path FROM relation_edges_expanded
-               WHERE predicate=?1 AND target_path=?2"
+             SELECT source_node FROM relation_edges_expanded
+               WHERE predicate=?1 AND target_node=?2"
         }
         EdgeTable::Cached => {
-            "SELECT target_path FROM cache_relation_edges
-               WHERE predicate=?1 AND source_path=?2 AND target_path IS NOT NULL
+            "SELECT target_node FROM cache_relation_edges
+               WHERE predicate=?1 AND source_node=?2 AND target_node IS NOT NULL
              UNION
-             SELECT source_path FROM cache_relation_edges
-               WHERE predicate=?1 AND target_path=?2"
+             SELECT source_node FROM cache_relation_edges
+               WHERE predicate=?1 AND target_node=?2"
         }
     })?;
     while let Some(path) = queue.pop_front() {
@@ -157,8 +158,8 @@ pub(super) fn relation_closure_from_source(
     let mut queue = VecDeque::new();
     queue.push_back(source.to_string());
     let mut stmt = tx.prepare_cached(
-        "SELECT target_path FROM relation_edges_expanded
-           WHERE predicate=?1 AND source_path=?2 AND target_path IS NOT NULL",
+        "SELECT target_node FROM relation_edges_expanded
+           WHERE predicate=?1 AND source_node=?2 AND target_node IS NOT NULL",
     )?;
     while let Some(path) = queue.pop_front() {
         let depth = depths.get(&path).copied().unwrap_or(0);
@@ -223,14 +224,29 @@ pub(super) fn refresh_relation_caches(
     let note_count: i64 = tx.query_row("SELECT COUNT(*) FROM files", [], |row| row.get(0))?;
     let all_notes_dirty =
         dirty_paths.is_some_and(|paths| !paths.is_empty() && paths.len() as i64 >= note_count);
-    let old_affected = if let Some(paths) = dirty_paths {
-        if all_notes_dirty {
-            paths.clone()
-        } else {
-            relation_affected_nodes(tx, EdgeTable::Cached, paths)?
+    // The rewritten notes. A removed or new one forces a full rebuild, so each has its row.
+    let dirty_nodes = match dirty_paths {
+        Some(paths) => {
+            let mut stmt = tx.prepare_cached("SELECT file_id FROM files WHERE path=?1")?;
+            let mut nodes = HashSet::new();
+            for path in paths {
+                if let Some(node) = stmt
+                    .query_row([path], |row| row.get::<_, String>(0))
+                    .optional()?
+                {
+                    nodes.insert(node);
+                }
+            }
+            nodes
         }
-    } else {
+        None => HashSet::new(),
+    };
+    let old_affected = if full_rebuild {
         HashSet::new()
+    } else if all_notes_dirty {
+        dirty_nodes.clone()
+    } else {
+        relation_affected_nodes(tx, EdgeTable::Cached, &dirty_nodes)?
     };
     if full_rebuild {
         tx.execute_batch(
@@ -482,62 +498,62 @@ pub(super) fn refresh_relation_caches(
     if full_rebuild {
         tx.execute_batch(
         "INSERT INTO cache_relation_edges(
-           predicate,origin_key,source_path,target_path,target_text,origin,block_id,byte_start,byte_end)
-           SELECT predicate,origin_key,source_path,target_path,target_text,origin,block_id,byte_start,byte_end
+           predicate,origin_key,source_node,target_node,target_text,origin,block_id,byte_start,byte_end)
+           SELECT predicate,origin_key,source_node,target_node,target_text,origin,block_id,byte_start,byte_end
              FROM relation_edges_expanded;
          INSERT INTO cache_promoted_edges(
-           predicate,origin_key,source_path,target_path,target_text,origin,block_id,byte_start,byte_end)
-           SELECT predicate,origin_key,source_path,target_path,target_text,origin,block_id,byte_start,byte_end
+           predicate,origin_key,source_node,target_node,target_text,origin,block_id,byte_start,byte_end)
+           SELECT predicate,origin_key,source_node,target_node,target_text,origin,block_id,byte_start,byte_end
              FROM promoted_edges;
-         INSERT INTO cache_relation_closure(predicate,source_path,target_path,depth)
-           SELECT predicate,source_path,target_path,depth FROM relation_closure;",
+         INSERT INTO cache_relation_closure(predicate,source_node,target_node,depth)
+           SELECT predicate,source_node,target_node,depth FROM relation_closure;",
         )?;
     } else {
         let mut affected = old_affected;
-        let paths = dirty_paths.expect("incremental refresh has dirty paths");
         if !all_notes_dirty {
-            affected.extend(relation_affected_nodes(tx, EdgeTable::Live, paths)?);
+            affected.extend(relation_affected_nodes(tx, EdgeTable::Live, &dirty_nodes)?);
         }
         tx.execute_batch(
-            "CREATE TEMP TABLE IF NOT EXISTS relation_affected_paths(
-               path TEXT PRIMARY KEY
+            "CREATE TEMP TABLE IF NOT EXISTS relation_affected_temp(
+               node TEXT PRIMARY KEY
              ) WITHOUT ROWID;
-             DELETE FROM relation_affected_paths;",
+             DELETE FROM relation_affected_temp;",
         )?;
         let mut insert =
-            tx.prepare_cached("INSERT OR IGNORE INTO relation_affected_paths(path) VALUES(?1)")?;
-        for path in &affected {
-            insert.execute([path])?;
+            tx.prepare_cached("INSERT OR IGNORE INTO relation_affected_temp(node) VALUES(?1)")?;
+        for node in &affected {
+            insert.execute([node])?;
         }
         tx.execute(
             "DELETE FROM cache_relation_edges
-              WHERE source_path IN (SELECT path FROM relation_affected_paths)",
+              WHERE source_node IN (SELECT node FROM relation_affected_temp)",
             [],
         )?;
         tx.execute(
             "INSERT INTO cache_relation_edges(
-               predicate,origin_key,source_path,target_path,target_text,origin,block_id,byte_start,byte_end)
-             SELECT predicate,origin_key,source_path,target_path,target_text,origin,block_id,byte_start,byte_end
+               predicate,origin_key,source_node,target_node,target_text,origin,block_id,byte_start,byte_end)
+             SELECT predicate,origin_key,source_node,target_node,target_text,origin,block_id,byte_start,byte_end
                FROM relation_edges_expanded
-              WHERE source_path IN (SELECT path FROM relation_affected_paths)",
+              WHERE source_node IN (SELECT node FROM relation_affected_temp)",
             [],
         )?;
         tx.execute(
             "DELETE FROM cache_promoted_edges
-              WHERE source_path IN (SELECT path FROM relation_dirty_paths)",
+              WHERE source_node IN (SELECT file_id FROM files
+                                     WHERE path IN (SELECT path FROM relation_dirty_paths))",
             [],
         )?;
         tx.execute(
             "INSERT INTO cache_promoted_edges(
-               predicate,origin_key,source_path,target_path,target_text,origin,block_id,byte_start,byte_end)
-             SELECT predicate,origin_key,source_path,target_path,target_text,origin,block_id,byte_start,byte_end
+               predicate,origin_key,source_node,target_node,target_text,origin,block_id,byte_start,byte_end)
+             SELECT predicate,origin_key,source_node,target_node,target_text,origin,block_id,byte_start,byte_end
                FROM promoted_edges
               WHERE source_path IN (SELECT path FROM relation_dirty_paths)",
             [],
         )?;
         tx.execute(
             "DELETE FROM cache_relation_closure
-              WHERE source_path IN (SELECT path FROM relation_affected_paths)",
+              WHERE source_node IN (SELECT node FROM relation_affected_temp)",
             [],
         )?;
         let predicates = {
@@ -554,7 +570,7 @@ pub(super) fn refresh_relation_caches(
         };
         let affected_note_count: i64 = tx.query_row(
             "SELECT COUNT(*) FROM files f
-              WHERE f.path IN (SELECT path FROM relation_affected_paths)",
+              WHERE f.file_id IN (SELECT node FROM relation_affected_temp)",
             [],
             |row| row.get(0),
         )?;
@@ -564,13 +580,13 @@ pub(super) fn refresh_relation_caches(
             // per source while preserving the same transaction and oracle definition.
             tx.execute("DELETE FROM cache_relation_closure", [])?;
             tx.execute(
-                "INSERT INTO cache_relation_closure(predicate,source_path,target_path,depth)
-                 SELECT predicate,source_path,target_path,depth FROM relation_closure",
+                "INSERT INTO cache_relation_closure(predicate,source_node,target_node,depth)
+                 SELECT predicate,source_node,target_node,depth FROM relation_closure",
                 [],
             )?;
         } else {
             let mut insert = tx.prepare_cached(
-                "INSERT INTO cache_relation_closure(predicate,source_path,target_path,depth)
+                "INSERT INTO cache_relation_closure(predicate,source_node,target_node,depth)
                  VALUES(?1,?2,?3,?4)",
             )?;
             for (predicate, max_depth) in predicates {
