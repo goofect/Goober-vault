@@ -161,6 +161,8 @@ export function Editor(props: EditorProps) {
     suggest: props.suggest ? {
       ...props.suggest,
       notes: (query, field) => props.suggest!.notes(query, field, session()?.path() ?? props.path),
+      newConcept: async (field) =>
+        (await props.suggest!.newConcept?.(field, session()?.path() ?? props.path)) ?? null,
       async makePortable(path, blockId) {
         const owner = session();
         const write = async () => (await props.suggest!.makePortable?.(path, blockId)) ?? null;

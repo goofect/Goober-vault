@@ -89,7 +89,7 @@ Completion writes `[[scheme:id|Label]]`, matching any label of an `active` conce
 
 ## New concepts
 
-Typing `[[Free Will` offers "New concept" below the matches (`REQ-ONT-32`). The app suggests the ID `free-will`: the name in lower case, with each run of characters that are not letters or digits turned into one hyphen and none left at either end. Letters of any script are kept. An ID typed by hand holds letters, digits and hyphens. A name with nothing to make an ID from leaves the field empty for the person to fill (`REQ-ONT-33`).
+Typing `[[Free Will` offers "New concept" below the matches (`REQ-ONT-32`). The app suggests the ID `free-will`: the name in lower case, with each run of characters that are not letters or digits turned into one hyphen and none left at either end. Letters of any script are kept. An ID holds letters, digits and hyphens, at most 64 characters. A new scheme also avoids the ID of a vocabulary pack scheme, which it would hide. A name with nothing to make an ID from leaves the field empty for the person to fill (`REQ-ONT-33`).
 
 Confirming adds one line to `.notes-app/concepts/<scheme-id>.ndjson`, with a `scope_note` on the label if one was typed, and inserts `[[scheme:free-will|Free Will]]`:
 
