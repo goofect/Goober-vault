@@ -250,3 +250,105 @@ fn links_and_text_come_from_the_same_parse() {
         );
     }
 }
+
+#[test]
+fn note_ids_are_prefixed() {
+    let r = render_markdown(
+        "Ref[^1].\n\nPara ^blk\n\n- item ^item\n\n<div id=\"root\"><span id=\"app\">a</span><b id=\"user-content-own\">b</b></div>\n\n[^1]: one\n",
+    );
+    let ids: Vec<&str> = attribute_values(&r.html, "id");
+    assert_eq!(
+        ids,
+        [
+            "user-content-fnref-1",
+            "user-content-^blk",
+            "user-content-^item",
+            "user-content-root",
+            "user-content-app",
+            "user-content-own",
+            "user-content-fn-1",
+        ],
+        "{}",
+        r.html
+    );
+}
+
+#[test]
+fn in_note_anchor_links_follow_the_prefixed_ids() {
+    let r = render_markdown("Ref[^1] and again[^1].\n\n[^1]: one\n");
+    let ids = attribute_values(&r.html, "id");
+    let hrefs = attribute_values(&r.html, "href");
+    assert_eq!(hrefs.len(), 4, "{}", r.html);
+    for href in hrefs {
+        let target = href.strip_prefix('#').unwrap_or_default();
+        assert!(ids.contains(&target), "{href} has no target in {}", r.html);
+    }
+
+    // Raw HTML, including a fragment a browser would trim before following it.
+    let out = sanitize_html(
+        "<div id=\"root\">t</div><a href=\"#root\">a</a><a href=\"&#9; #root\">b</a><a href=\"#user-content-root\">c</a><a href=\"#\">d</a><a href=\"Other.md#root\">e</a><a href=\"https://example.org/#root\">f</a>",
+    );
+    assert_eq!(
+        attribute_values(&out, "href"),
+        [
+            "#user-content-root",
+            "#user-content-root",
+            "#user-content-root",
+            "#",
+            "Other.md#root",
+            "https://example.org/#root",
+        ],
+        "{out}"
+    );
+    assert_eq!(sanitize_html(&out), out, "sanitizing twice changes nothing");
+}
+
+#[test]
+fn attributes_that_name_an_id_are_prefixed_with_it() {
+    let out = sanitize_html(
+        r#"<div aria-labelledby="root  app" aria-describedby="root" aria-controls="root" aria-owns="root" aria-activedescendant="root" aria-details="root" aria-errormessage="root" aria-flowto="root" aria-label="root"><table><tr><td headers="h i">c</td></tr></table></div>"#,
+    );
+    for name in [
+        "aria-describedby",
+        "aria-controls",
+        "aria-owns",
+        "aria-activedescendant",
+        "aria-details",
+        "aria-errormessage",
+        "aria-flowto",
+    ] {
+        assert_eq!(attribute_values(&out, name), ["user-content-root"], "{out}");
+    }
+    assert_eq!(
+        attribute_values(&out, "aria-labelledby"),
+        ["user-content-root user-content-app"],
+        "{out}"
+    );
+    assert_eq!(
+        attribute_values(&out, "headers"),
+        ["user-content-h user-content-i"],
+        "{out}"
+    );
+    assert_eq!(attribute_values(&out, "aria-label"), ["root"], "{out}");
+}
+
+#[test]
+fn a_wikilink_to_a_heading_of_the_same_note_keeps_its_target() {
+    // A wikilink's `href` names a note or heading, not an element.
+    let r =
+        render_markdown("See [[#Sub Title]] and [[Other#Head]] and [md](#x).\n\n## Sub Title\n");
+    assert_eq!(
+        attribute_values(&r.html, "href"),
+        ["#Sub%20Title", "Other#Head", "#user-content-x"],
+        "{}",
+        r.html
+    );
+}
+
+/// The values of every ` name="…"` attribute, in order.
+fn attribute_values<'a>(html: &'a str, name: &str) -> Vec<&'a str> {
+    html.split(&format!(" {name}=\""))
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .collect()
+}
