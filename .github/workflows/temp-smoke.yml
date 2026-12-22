@@ -32,6 +32,18 @@ jobs:
           github-token: ${{ github.token }}
       - name: Install the WebDriver tools
         run: cargo install tauri-driver --version 2.2.0 --locked
+      # The runner's own msedgedriver follows Edge, which can be a version ahead of WebView2.
+      - name: Fetch the Edge WebDriver that matches WebView2
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $key = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          $version = (Get-ItemProperty $key).pv
+          "WebView2 $version"
+          Invoke-WebRequest "https://msedgedriver.microsoft.com/$version/edgedriver_win64.zip" -OutFile "$env:RUNNER_TEMP\edgedriver.zip"
+          Expand-Archive "$env:RUNNER_TEMP\edgedriver.zip" -DestinationPath "$env:RUNNER_TEMP\edgedriver"
+          "EdgeWebDriver=$env:RUNNER_TEMP\edgedriver" >> $env:GITHUB_ENV
+
       - name: Install the virtual display and Linux WebDriver
         if: runner.os == 'Linux'
         run: |
