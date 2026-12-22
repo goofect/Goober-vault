@@ -125,6 +125,10 @@ pub(super) fn current_identity_evidence(
         .iter()
         .map(|identity| identity.fingerprint.content_hash.clone())
         .collect::<HashSet<_>>();
+    let wanted_paths = previous
+        .iter()
+        .map(|identity| identity.path.as_str())
+        .collect::<HashSet<_>>();
     let mut stmt = tx.prepare(
         "SELECT b.block_id,b.anchor FROM blocks b JOIN files f ON f.file_id=b.file_id
          WHERE f.path=?1 ORDER BY b.ordinal",
@@ -141,83 +145,136 @@ pub(super) fn current_identity_evidence(
         let rows = stmt.query_map([&entry.path], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
         })?;
-        for (fingerprint, row) in fingerprints.into_iter().zip(rows) {
+        for ((fingerprint, block), row) in fingerprints.into_iter().zip(&analysis.blocks).zip(rows)
+        {
             let (block_id, anchor) = row?;
+            let excerpt = text
+                .get(block.byte_start as usize..block.byte_end as usize)
+                .unwrap_or_default()
+                .trim_end()
+                .chars()
+                .take(EXCERPT_CHARS)
+                .collect();
             if anchor
                 .as_deref()
                 .is_some_and(|anchor| wanted_anchors.contains(anchor))
                 || wanted_hashes.contains(&fingerprint.content_hash)
+                // A rewritten block is found among its old neighbours by its words.
+                || wanted_paths.contains(entry.path.as_str())
             {
                 evidence.push(CurrentBlockIdentity {
                     block_id,
                     path: entry.path.clone(),
                     anchor,
                     fingerprint,
+                    line: block.line_start,
+                    excerpt,
                 });
             }
         }
     }
-    evidence.sort_by(|a, b| {
-        a.path
-            .cmp(&b.path)
-            .then_with(|| a.block_id.cmp(&b.block_id))
-    });
+    evidence.sort_by(|a, b| a.path.cmp(&b.path).then_with(|| a.line.cmp(&b.line)));
     Ok(evidence)
 }
 
+/// The blocks a vanished ID may belong to: those of its own note first (REQ-IDN-14), then
+/// those of other notes. The flag says it looks moved to the one block elsewhere.
 pub(super) fn identity_candidates(
     evidence: &[CurrentBlockIdentity],
     previous: &PreviousBlockIdentity,
-) -> (Vec<IdentityCandidate>, IdentityMatch, bool) {
+    excerpt: Option<&str>,
+) -> (Vec<IdentityCandidate>, bool) {
     let anchor = previous
         .anchor
         .as_deref()
         .filter(|anchor| !anchor.is_empty());
-    let anchor_candidates = anchor
-        .map(|anchor| {
-            evidence
-                .iter()
-                .filter(|current| {
-                    current.path != previous.path
-                        && current.block_id != previous.block_id
-                        && current.anchor.as_deref() == Some(anchor)
-                })
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-    let (matches, matched_by) = if anchor_candidates.is_empty() {
-        (
-            evidence
-                .iter()
-                .filter(|current| {
-                    current.path != previous.path
-                        && current.block_id != previous.block_id
-                        && current.fingerprint.content_hash == previous.fingerprint.content_hash
-                })
-                .collect::<Vec<_>>(),
-            IdentityMatch::ContentHash,
-        )
-    } else {
-        (anchor_candidates, IdentityMatch::AuthoredAnchor)
+    let same_anchor =
+        |current: &CurrentBlockIdentity| anchor.is_some() && current.anchor.as_deref() == anchor;
+    let same_text = |current: &CurrentBlockIdentity| {
+        current.fingerprint.content_hash == previous.fingerprint.content_hash
     };
-    let source_evidence = evidence.iter().any(|current| {
+    let candidate = |current: &CurrentBlockIdentity, matched_by: IdentityMatch| IdentityCandidate {
+        block_id: current.block_id.clone(),
+        path: current.path.clone(),
+        matched_by,
+        line: current.line,
+        excerpt: current.excerpt.clone(),
+        content: current.fingerprint.content_hash.clone(),
+    };
+
+    // In its own note, only a block that has no ID of its own can take this one.
+    let own = || {
+        evidence.iter().filter(|current| {
+            current.path == previous.path
+                && current.block_id != previous.block_id
+                && current
+                    .block_id
+                    .starts_with(crate::catalog::PROVISIONAL_PREFIX)
+        })
+    };
+    let mut candidates = own()
+        .filter_map(|current| {
+            let matched_by = if same_anchor(current) {
+                IdentityMatch::AuthoredAnchor
+            } else if same_text(current) {
+                IdentityMatch::ContentHash
+            } else {
+                return None;
+            };
+            Some(candidate(current, matched_by))
+        })
+        .collect::<Vec<_>>();
+    if candidates.is_empty()
+        && let Some(excerpt) = excerpt
+    {
+        let old = words(excerpt);
+        candidates = own()
+            .filter(|current| {
+                let shared = old.intersection(&words(&current.excerpt)).count();
+                shared > 0 && shared * 2 >= old.len()
+            })
+            .map(|current| candidate(current, IdentityMatch::SimilarText))
+            .collect();
+    }
+    let in_its_note = !candidates.is_empty();
+
+    let elsewhere = || {
+        evidence.iter().filter(|current| {
+            current.path != previous.path && current.block_id != previous.block_id
+        })
+    };
+    let mut moved = elsewhere()
+        .filter(|current| same_anchor(current))
+        .map(|current| candidate(current, IdentityMatch::AuthoredAnchor))
+        .collect::<Vec<_>>();
+    let by_anchor = !moved.is_empty();
+    if !by_anchor {
+        moved = elsewhere()
+            .filter(|current| same_text(current))
+            .map(|current| candidate(current, IdentityMatch::ContentHash))
+            .collect();
+    }
+    let stayed = evidence.iter().any(|current| {
         current.path == previous.path
-            && match matched_by {
-                IdentityMatch::AuthoredAnchor => {
-                    anchor.is_some() && current.anchor.as_deref() == anchor
-                }
-                IdentityMatch::ContentHash => {
-                    current.fingerprint.content_hash == previous.fingerprint.content_hash
-                }
+            && if by_anchor {
+                same_anchor(current)
+            } else {
+                same_text(current)
             }
     });
-    let candidates = matches
-        .into_iter()
-        .map(|current| IdentityCandidate {
-            block_id: current.block_id.clone(),
-            path: current.path.clone(),
-            matched_by: matched_by.clone(),
-        })
-        .collect();
-    (candidates, matched_by, source_evidence)
+    let short = excerpt.is_some_and(|text| text.chars().count() < SHORT_LINE_CHARS);
+    if !by_anchor && short && (stayed || moved.len() > 1) {
+        moved.clear();
+    }
+    let probable_move = moved.len() == 1 && !stayed && !in_its_note;
+    candidates.append(&mut moved);
+    (candidates, probable_move)
+}
+
+/// The words of a text, in one case.
+fn words(text: &str) -> HashSet<String> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+        .collect()
 }

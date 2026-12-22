@@ -103,13 +103,20 @@ impl VaultSession {
             .get(block_id)
             .cloned()
             .ok_or_else(|| Error::Catalog("identity review is no longer available".into()))?;
+        // Compared by what the caller was shown, stored by what outlasts the next edit.
+        let shown = |ids: Vec<String>| {
+            DismissedReview::new(DismissedReviewKind::BlockOrphan, block_id.to_string(), ids)
+        };
         let dismissal = block_review_dismissal(&review);
-        let expected = DismissedReview::new(
-            DismissedReviewKind::BlockOrphan,
-            block_id.to_string(),
-            candidate_ids.to_vec(),
+        let current = shown(
+            review
+                .candidates
+                .iter()
+                .map(|candidate| candidate.block_id.clone())
+                .collect(),
         );
-        if dismissal != expected {
+        let expected = shown(candidate_ids.to_vec());
+        if current != expected {
             return Err(Error::StalePlan(
                 "block identity review candidates changed; refresh the review".into(),
             ));
@@ -221,6 +228,26 @@ impl VaultSession {
             .shared
             .catalog
             .confirm_identity_relink(&review.fingerprint, &fingerprint)?;
+        // The person's pick outranks what was only seen of this text (REQ-IDN-19).
+        if let Some(note) = self.shared.catalog.note_identity_for_path(&candidate.path) {
+            let fingerprints = self
+                .shared
+                .catalog
+                .fingerprints(&candidate.path, &text, &analysis);
+            let ids = self
+                .shared
+                .catalog
+                .identities_or_provisional(&fingerprints, &text)?;
+            self.shared.catalog.record_revisions(
+                &[crate::catalog::SeenNote {
+                    note_id: note.id,
+                    path: candidate.path.clone(),
+                    text: file.revision.hash.clone(),
+                    blocks: crate::catalog::recorded_blocks(&analysis, &fingerprints, &ids, &text),
+                }],
+                crate::catalog::Made::Confirmed,
+            )?;
+        }
         self.shared
             .identity_reviews
             .lock()

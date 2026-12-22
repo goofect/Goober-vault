@@ -195,7 +195,6 @@ use note_identities::*;
 use property_events::*;
 
 pub(crate) use carry::Before;
-#[cfg(test)]
 pub(crate) use revisions::EXCERPT_CHARS;
 #[cfg(test)]
 pub(crate) use revisions::RECORDS_PER_NOTE;

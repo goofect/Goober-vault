@@ -97,6 +97,26 @@ fn recorded_bindings(events: &[CatalogEvent]) -> RecordedBindings {
 }
 
 impl Catalog {
+    /// The start of a block as the newest record of it has it.
+    pub(crate) fn recorded_excerpt(&self, block_id: &str) -> Option<String> {
+        let events = self.events.lock().unwrap();
+        let aliases = alias_map_from_events(&events);
+        let wanted = canonical_alias(&aliases, block_id);
+        events
+            .iter()
+            .filter(|event| event.kind == RECORD_EVENT)
+            .filter_map(|event| {
+                let record = RevisionRecord::deserialize(&event.payload).ok()?;
+                let block = record
+                    .blocks
+                    .into_iter()
+                    .find(|block| canonical_alias(&aliases, &block.block_id) == wanted)?;
+                Some(((event.lamport, event.key()), block.excerpt))
+            })
+            .max()
+            .map(|(_, excerpt)| excerpt)
+    }
+
     pub(crate) fn recorded_bindings(&self) -> RecordedBindings {
         recorded_bindings(&self.events.lock().unwrap())
     }

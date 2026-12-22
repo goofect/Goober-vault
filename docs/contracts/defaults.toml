@@ -47,6 +47,8 @@ excerpt_chars = 120
 records_per_note = 20
 # old times new blocks that matching aligns after an outside edit; beyond it, they are reviews
 alignment_cells_max = 4000000
+# a line shorter than this that is in several places is not offered as moved to another note
+short_line_chars = 20
 
 [ui]
 inspector_collapse_inherited_over = 5
