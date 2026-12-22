@@ -3,7 +3,7 @@ import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { hostMock } = vi.hoisted(() => ({
-  hostMock: { propertyInspector: vi.fn(), typeDefine: vi.fn() },
+  hostMock: { propertyInspector: vi.fn(), typeDefine: vi.fn(), vaultGeneration: vi.fn() },
 }));
 vi.mock("../../host", () => ({
   host: hostMock,
@@ -34,6 +34,7 @@ let dispose: (() => void) | undefined;
 beforeEach(() => {
   stubDialog();
   hostMock.propertyInspector.mockReset().mockResolvedValue(inspector(own));
+  hostMock.vaultGeneration.mockReset().mockReturnValue(1);
   hostMock.typeDefine.mockReset().mockResolvedValue(".notes-app/schemas/item.schema.json");
   root = document.createElement("div");
   document.body.append(root);
@@ -81,6 +82,28 @@ describe("Make a type from a note", () => {
     }
   });
 
+  it("saves into the folder it was opened in, never one opened meanwhile", async () => {
+    await open();
+    hostMock.vaultGeneration.mockReturnValue(2);
+    type(get("Type name"), "item");
+    await save();
+    expect(hostMock.typeDefine.mock.calls[0][1]).toBe(1);
+  });
+
+  it("is not closed by the answer to a save that an earlier request sent", async () => {
+    let finish!: (value: unknown) => void;
+    hostMock.typeDefine.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    await open();
+    type(get("Type name"), "item");
+    await save();
+    setDefineTypeRequest(null);
+    await open("Items/Bravo.md");
+    finish(".notes-app/schemas/item.schema.json");
+    await flush();
+    expect(dialog().hasAttribute("open")).toBe(true);
+    expect(defineTypeRequest()).toEqual({ path: "Items/Bravo.md" });
+  });
+
   it("defines a type that matches notes by a property", async () => {
     await open();
     expect(get("Notes where a property has a value").checked).toBe(true);
@@ -98,7 +121,7 @@ describe("Make a type from a note", () => {
         { key: "count", value_type: "number", required: true },
         { key: "owner", value_type: "link", required: false },
       ],
-    });
+    }, 1);
     expect(dialog().hasAttribute("open")).toBe(false);
     expect(defineTypeRequest()).toBeNull();
     expect(state.notice).toContain("item");
