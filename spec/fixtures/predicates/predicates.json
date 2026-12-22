@@ -5,7 +5,6 @@
   "precedes": { "asymmetric": true, "irreflexive": true, "disjoint_with": ["follows"], "cycle_policy": "error" },
   "follows": { "cycle_policy": "ignore" },
   "linked": { "sub_property_of": "related", "propagate_qualifiers": ["source"] },
-  "reachable": { "property_chain": [["parent", "contains"]] },
   "contains": {
     "inverse": "contained_in", "transitive": true, "acyclic": true, "range": ["item"],
     "promote": [ { "where": "property(\"role\") == \"summary\"" }, { "heading": "Contents" } ]
