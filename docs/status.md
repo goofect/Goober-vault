@@ -195,7 +195,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-VUE-09 | verified | `saved_tree_view_expands_a_focused_note_through_declared_inverse_edges`, the multiple-parent cases in `QueryTree.test.tsx` (CI) |
 | REQ-VUE-10 | verified | `column_overrides_apply_to_a_saved_view_and_keep_its_own_fields_as_defaults`, the column and sort cases in `app/src/features/views` (`SavedViewPanel.test.tsx`) (CI) |
 | REQ-VUE-11 | verified | `fenced_view_blocks_run_from_live_and_static_editor_sessions`, `a_saved_view_id_stands_alone_on_one_line`, `live_view_block_requests_carry_the_core_note_revision_and_ordinal` (CI) |
-| REQ-VUE-12 | built | Only hover previews stop at 20 rows. Static embeds and canvas cards show up to 50 (`STATIC_VIEW_ROWS`). The named UI test passes its own limit, so it does not check what the app passes |
+| REQ-VUE-12 | verified | "draws a static block read-only, capped at its row limit, and counts the rest" (`ViewBlock.test.tsx`), and `viewBlocks.static.test.ts` for the 20-row page request (CI) |
 | REQ-VUE-13 | verified | `saved_view_drop_and_connect_use_revision_checked_property_patches`, `racing_saved_view_connections_do_not_overwrite_each_other` (CI) |
 | REQ-VUE-14 | verified | `saved_view_connect_writes_only_after_confirming_failed_domain_and_range`, `saved_view_connect_does_not_check_undeclared_domain_or_range` (CI) |
 | REQ-VUE-15 | verified | `cardinality_one_connect_requires_confirmation_and_rechecks_the_seen_value`, `patch_requires_replace_confirmation_and_stale_revisions_exit_two` (CI) |

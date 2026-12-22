@@ -32,7 +32,7 @@ A fenced `view` block holds a saved view ID on one line, or an inline JSON spec:
 ```
 ````
 
-Inside a block, `focus` and a tree's root mean the note that contains the block, not the focused pane. Blocks are interactive in Live Preview and live transclusions, and static in hover previews (`REQ-VUE-11`, `REQ-VUE-12`).
+Inside a block, `focus` and a tree's root mean the note that contains the block, not the focused pane. Blocks are interactive in Live Preview and live transclusions. They are static in hover previews, and in embeds and canvas cards that are not live, where they list the first rows and count the rest (`REQ-VUE-11`, `REQ-VUE-12`).
 
 ## Write-backs
 
