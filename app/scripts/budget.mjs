@@ -1,6 +1,6 @@
 // Size budgets for the built frontend (run after `vite build`). Budgets are set from the
 // current build and only ever lowered. KaTeX stays in its own on-demand chunk; Dockview
-// stays in the on-demand workspace chunk.
+// and the note editor stay in the on-demand workspace chunk.
 import { readdirSync, readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 
@@ -44,6 +44,12 @@ if (html.includes(workspaceName) || html.includes(workspaceCssName)) {
 }
 if (entry.includes("dv-dockview") || !workspace.includes("dv-dockview")) {
   failures.push("Dockview is not isolated in the workspace JS chunk");
+}
+
+// The editor's accessible name marks its code. A static import of the editor from startup
+// code (an index.ts re-export is enough) would pull all of it back before first paint.
+if (entry.includes("Note source") || !workspace.includes("Note source")) {
+  failures.push("the note editor is not isolated in the workspace JS chunk");
 }
 
 console.log(`entry JS ${entry.length} B raw / ${gz} B gzipped, entry CSS ${css.length} B raw`);
