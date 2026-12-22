@@ -1058,7 +1058,7 @@ mod live {
             .unwrap();
         c.pragma_update(None, "foreign_keys", "ON").unwrap();
         c.execute(
-            "INSERT INTO files(file_id,path,size,hash,title,title_key) VALUES('f','f.md',1,'h','f','f')",
+            "INSERT INTO files(file_id,path,size,content_hash,title,title_key) VALUES('f','f.md',1,'h','f','f')",
             [],
         )
         .unwrap();

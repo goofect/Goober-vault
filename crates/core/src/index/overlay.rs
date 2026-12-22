@@ -29,7 +29,7 @@ pub(super) fn write_note_overlay(
     tx.execute(
         "INSERT INTO entities(entity_id, entity_kind, file_id)
          SELECT block_id, 'block', file_id FROM blocks
-          WHERE file_id = ?1 AND anchor IS NOT NULL
+          WHERE file_id = ?1 AND authored_anchor IS NOT NULL
          ON CONFLICT(entity_id) DO UPDATE SET file_id = excluded.file_id
           WHERE entity_kind = 'block'",
         [file_id],

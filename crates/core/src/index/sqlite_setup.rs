@@ -119,7 +119,7 @@ CREATE TABLE files(
   path_fold TEXT GENERATED ALWAYS AS (lower(path)) STORED, -- non-UNIQUE: POSIX case collisions index and get a diagnostic from the walk
   size INTEGER NOT NULL,
   modified INTEGER,
-  hash TEXT NOT NULL,              -- BLAKE3 of the bytes indexed
+  content_hash TEXT NOT NULL,      -- BLAKE3 of the bytes indexed
   title TEXT NOT NULL,
   title_key TEXT NOT NULL,         -- title in lower case, for lookups
   lossy INTEGER NOT NULL DEFAULT 0,
@@ -137,8 +137,8 @@ CREATE TABLE blocks(
   line_start INTEGER NOT NULL,     -- location (1-based, inclusive)
   line_end INTEGER NOT NULL,
   byte_start INTEGER NOT NULL,     -- location: exact source range, end exclusive,
-  byte_end INTEGER NOT NULL,       --   valid for the revision in files.hash only
-  anchor TEXT,                     -- identity: an authored ^id, or NULL
+  byte_end INTEGER NOT NULL,       --   valid for the revision in files.content_hash only
+  authored_anchor TEXT,                     -- identity: an authored ^id, or NULL
   anchor_status TEXT,              -- 'primary' | 'duplicate' | NULL
   heading_path TEXT,               -- generated location for headings, e.g. 'Intro#Details'
   match_own TEXT NOT NULL DEFAULT '',   -- matching: type and own text, to carry IDs across the next change
@@ -182,7 +182,7 @@ BEGIN
       SELECT b.parent_id FROM blocks b JOIN anc ON b.block_id=anc.id WHERE b.parent_id IS NOT NULL
     ) SELECT 1 FROM anc WHERE id=NEW.block_id);
 END;
-CREATE INDEX blocks_by_anchor ON blocks(file_id, anchor COLLATE NOCASE) WHERE anchor IS NOT NULL;
+CREATE INDEX blocks_by_anchor ON blocks(file_id, authored_anchor COLLATE NOCASE) WHERE authored_anchor IS NOT NULL;
 CREATE INDEX blocks_by_parent ON blocks(parent_id);
 CREATE TABLE scopes(
   scope_id TEXT PRIMARY KEY,       -- a file's scope is its file_id; a block's is its block_id
@@ -221,7 +221,7 @@ CREATE TABLE links(
 CREATE INDEX links_by_source ON links(source_file_id);
 CREATE INDEX links_by_target ON links(target_raw);
 CREATE TABLE properties(
-  property_id INTEGER PRIMARY KEY,
+  prop_id INTEGER PRIMARY KEY,
   file_id TEXT NOT NULL REFERENCES files(file_id) ON DELETE CASCADE,
   block_id TEXT REFERENCES blocks(block_id) ON DELETE CASCADE,
   scope_id TEXT GENERATED ALWAYS AS (COALESCE(block_id, file_id)) STORED,
@@ -246,7 +246,7 @@ CREATE TABLE properties(
 );
 CREATE INDEX properties_by_block ON properties(block_id,key);
 CREATE INDEX properties_by_file ON properties(file_id,key) WHERE block_id IS NULL;
-CREATE INDEX properties_by_file_id ON properties(file_id,property_id);
+CREATE INDEX properties_by_file_id ON properties(file_id,prop_id);
 CREATE TABLE field_rules(
   file_id TEXT NOT NULL REFERENCES files(file_id) ON DELETE CASCADE,
   key TEXT NOT NULL,
@@ -312,19 +312,19 @@ CREATE VIEW block_ancestry AS
   ) SELECT block_id,ancestor_id,depth FROM walk;
 CREATE VIEW property_candidates AS
   WITH candidates AS (
-    SELECT b.file_id,a.block_id AS target_id,p.block_id AS source_block_id,p.key,p.property_id,a.depth
+    SELECT b.file_id,a.block_id AS target_id,p.block_id AS source_block_id,p.key,p.prop_id,a.depth
       FROM block_ancestry a JOIN blocks b ON b.block_id=a.block_id
       JOIN properties p ON p.block_id=a.ancestor_id
     UNION ALL
-    SELECT b.file_id,b.block_id,p.block_id AS source_block_id,p.key,p.property_id,
+    SELECT b.file_id,b.block_id,p.block_id AS source_block_id,p.key,p.prop_id,
            1+(SELECT MAX(x.depth) FROM block_ancestry x WHERE x.block_id=b.block_id)
       FROM blocks b JOIN properties p ON p.file_id=b.file_id AND p.block_id IS NULL
   )
   SELECT file_id,target_id,source_block_id,
          FIRST_VALUE(key) OVER(
-           PARTITION BY file_id,target_id,key COLLATE NOCASE ORDER BY property_id
+           PARTITION BY file_id,target_id,key COLLATE NOCASE ORDER BY prop_id
          ) AS key,
-         property_id,depth
+         prop_id,depth
     FROM candidates;
 CREATE VIEW scope_property_states AS
   WITH grouped AS (
@@ -340,9 +340,9 @@ CREATE VIEW scope_property_states AS
            MAX(CASE WHEN (p.origin<>'catalog' AND p.value_text='!unset')
                          OR (p.origin='catalog' AND p.value_json='{\"unset\":true}')
                     THEN 1 ELSE 0 END) AS unset_value,
-           COALESCE(MIN(CASE WHEN p.origin='catalog' THEN p.property_id END),MIN(p.property_id)) AS property_id
+           COALESCE(MIN(CASE WHEN p.origin='catalog' THEN p.prop_id END),MIN(p.prop_id)) AS prop_id
       FROM property_candidates c
-      JOIN properties p ON p.property_id=c.property_id
+      JOIN properties p ON p.prop_id=c.prop_id
       LEFT JOIN field_rules fr ON fr.file_id=c.file_id AND fr.key=c.key COLLATE NOCASE
      GROUP BY c.file_id,c.target_id,c.key COLLATE NOCASE,c.source_block_id,c.depth,
               COALESCE(fr.merge_mode,'override'),COALESCE(fr.storage,'markdown'),
@@ -350,7 +350,7 @@ CREATE VIEW scope_property_states AS
   )
   SELECT g.file_id,g.target_id,g.key,g.source_block_id,g.depth,g.merge_mode,g.storage,
          g.declared_type,g.entry_count,g.property_conflict,g.storage_conflict,g.unset_value,
-         p.property_id,p.value_type,p.value_text,p.value_num,p.value_int,
+         p.prop_id,p.value_type,p.value_text,p.value_num,p.value_int,
          p.value_json,p.origin,
          p.value_type IN ('text','enum') AND COALESCE(p.value_text,'')=''
            AND p.value_num IS NULL AND p.value_int IS NULL
@@ -374,7 +374,7 @@ CREATE VIEW scope_property_states AS
                       OR (COALESCE(g.declared_type,p.value_type)='datetime'
                           AND p.value_text IS NOT NULL AND p.value_num IS NOT NULL)
               ELSE 1 END AS type_fits
-    FROM grouped g JOIN properties p ON p.property_id=g.property_id;
+    FROM grouped g JOIN properties p ON p.prop_id=g.prop_id;
 CREATE VIEW effective_properties_override AS
   WITH ranked AS (
     SELECT s.*,ROW_NUMBER() OVER(
@@ -401,7 +401,7 @@ CREATE VIEW merge_contributors AS
       FROM scope_property_states s
      WHERE merge_mode<>'override'
   )
-  SELECT target_id,key,merge_mode,declared_type,property_id,value_type,value_text,value_num,
+  SELECT target_id,key,merge_mode,declared_type,prop_id,value_type,value_text,value_num,
          value_int,value_json,source_block_id,origin,depth
     FROM bounded
    WHERE status='valid' AND type_fits=1 AND (unset_depth IS NULL OR depth<unset_depth);
@@ -449,7 +449,7 @@ CREATE VIEW effective_list_properties AS
     SELECT target_id,key,merge_mode,COUNT(*) AS scope_count,MIN(depth) AS depth
       FROM contributors GROUP BY target_id,key,merge_mode
   ), sources AS (
-    SELECT *,ROW_NUMBER() OVER(PARTITION BY target_id,key,merge_mode ORDER BY depth,property_id) AS rn
+    SELECT *,ROW_NUMBER() OVER(PARTITION BY target_id,key,merge_mode ORDER BY depth,prop_id) AS rn
       FROM contributors
   ), items AS (
     SELECT DISTINCT c.target_id,c.key,c.merge_mode,c.depth,j.type AS item_type,j.value AS item_value
@@ -486,7 +486,7 @@ CREATE VIEW effective_extreme_properties AS
       PARTITION BY target_id,key,merge_mode
       ORDER BY CASE WHEN merge_mode='min' THEN COALESCE(value_int,value_num) END ASC,
                CASE WHEN merge_mode='max' THEN COALESCE(value_int,value_num) END DESC,
-               depth,property_id
+               depth,prop_id
     ) AS rn
       FROM merge_contributors c WHERE merge_mode IN ('min','max')
   )

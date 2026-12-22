@@ -97,7 +97,7 @@ pub(super) fn write_note(
     let id = match id {
         Some(id) => {
             tx.execute(
-                "UPDATE files SET path=?2, size=?3, modified=?4, hash=?5, title=?6, lossy=?7,
+                "UPDATE files SET path=?2, size=?3, modified=?4, content_hash=?5, title=?6, lossy=?7,
                  frontmatter_raw=?8, frontmatter_json=?9, title_key=?10 WHERE file_id=?1",
                 params![
                     id,
@@ -131,7 +131,7 @@ pub(super) fn write_note(
         }
         None => {
             let mut stmt = tx.prepare_cached(
-                "INSERT INTO files(file_id, path, size, modified, hash, title, lossy, frontmatter_raw, frontmatter_json, title_key)
+                "INSERT INTO files(file_id, path, size, modified, content_hash, title, lossy, frontmatter_raw, frontmatter_json, title_key)
                  VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             )?;
             // INV-IDX-01: the catalog mints file ids. A vault without a catalog (read-only or
@@ -174,7 +174,7 @@ pub(super) fn write_note(
     drop(fts_stmt);
 
     let mut stmt = tx.prepare_cached(
-        "INSERT INTO blocks(block_id, file_id, parent_id, ordinal, kind, task_status, line_start, line_end, byte_start, byte_end, anchor, anchor_status, heading_path, match_own, match_span, identity_key)
+        "INSERT INTO blocks(block_id, file_id, parent_id, ordinal, kind, task_status, line_start, line_end, byte_start, byte_end, authored_anchor, anchor_status, heading_path, match_own, match_span, identity_key)
          VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
     )?;
     let pieces = crate::matching::outline(&file.text_lossy(), analysis);
