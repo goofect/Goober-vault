@@ -320,7 +320,7 @@ where
                 .conn
                 .query_row(
                     "SELECT value_type,value_text,COALESCE(value_num,value_int),value_json FROM properties
-                     WHERE file_id=?1 AND block_id IS NULL AND key=?2 COLLATE NOCASE AND conflict=0
+                     WHERE file_id=?1 AND scope_id=file_id AND key=?2 COLLATE NOCASE AND conflict=0
                      ORDER BY prop_id DESC LIMIT 1",
                     params![file_id, key],
                     |row| {
@@ -577,10 +577,10 @@ where
                    SELECT 1 FROM properties candidate_value
                    JOIN properties current_value
                      ON current_value.file_id=current.file_id
-                    AND current_value.block_id IS NULL
+                    AND current_value.scope_id=current_value.file_id
                     AND current_value.key=candidate_value.key COLLATE NOCASE
                    WHERE candidate_value.file_id=candidate.file_id
-                     AND candidate_value.block_id IS NULL
+                     AND candidate_value.scope_id=candidate_value.file_id
                      AND candidate_value.key=?{position} COLLATE NOCASE
                      AND candidate_value.conflict=0 AND current_value.conflict=0
                      AND candidate_value.value_type=current_value.value_type

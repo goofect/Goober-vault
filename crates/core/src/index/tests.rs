@@ -179,7 +179,7 @@ fn rebuilding_with_an_unavailable_note_keeps_its_effective_cache_and_block_ident
     let cached_value: f64 = index
         .conn
         .query_row(
-            "SELECT value_num FROM cache_effective_properties WHERE target_id=?1 AND key='entry'",
+            "SELECT value_num FROM cache_effective_properties WHERE scope_id=?1 AND key='entry'",
             [&block_id],
             |row| row.get(0),
         )
@@ -205,7 +205,7 @@ fn rebuilding_with_an_unavailable_note_keeps_its_effective_cache_and_block_ident
     let retained_value: f64 = index
         .conn
         .query_row(
-            "SELECT value_num FROM cache_effective_properties WHERE target_id=?1 AND key='entry'",
+            "SELECT value_num FROM cache_effective_properties WHERE scope_id=?1 AND key='entry'",
             [&block_id],
             |row| row.get(0),
         )
@@ -2597,19 +2597,19 @@ fn assert_query_caches_match_oracles(index: &Index) {
             ),
             (
                 "effective properties",
-                "SELECT EXISTS(SELECT target_id,key,value_type,value_text,value_num,value_json,
-                                      source_block_id,origin,inheritance_depth,has_conflict,limit_exceeded
+                "SELECT EXISTS(SELECT scope_id,key,value_type,value_text,value_num,value_json,
+                                      source_scope_id,origin,depth,has_conflict,limit_exceeded
                                  FROM effective_properties
                                 EXCEPT
-                               SELECT target_id,key,value_type,value_text,value_num,value_json,
-                                      source_block_id,origin,inheritance_depth,has_conflict,limit_exceeded
+                               SELECT scope_id,key,value_type,value_text,value_num,value_json,
+                                      source_scope_id,origin,depth,has_conflict,limit_exceeded
                                  FROM cache_effective_properties)
-                    OR EXISTS(SELECT target_id,key,value_type,value_text,value_num,value_json,
-                                      source_block_id,origin,inheritance_depth,has_conflict,limit_exceeded
+                    OR EXISTS(SELECT scope_id,key,value_type,value_text,value_num,value_json,
+                                      source_scope_id,origin,depth,has_conflict,limit_exceeded
                                  FROM cache_effective_properties
                                 EXCEPT
-                               SELECT target_id,key,value_type,value_text,value_num,value_json,
-                                      source_block_id,origin,inheritance_depth,has_conflict,limit_exceeded
+                               SELECT scope_id,key,value_type,value_text,value_num,value_json,
+                                      source_scope_id,origin,depth,has_conflict,limit_exceeded
                                  FROM effective_properties)",
             ),
             (
@@ -2824,7 +2824,7 @@ fn oracle_promoted_edges(index: &Index, vault: &Vault) -> BTreeSet<PromotedEdge>
                 .conn
                 .prepare(
                     "SELECT key,value_type,value_text,value_num,value_json,has_conflict
-                           FROM effective_properties WHERE target_id=?1",
+                           FROM effective_properties WHERE scope_id=?1",
                 )
                 .unwrap();
             let rows = stmt
@@ -3077,12 +3077,12 @@ fn cache_parity_rows(index: &Index) -> Vec<String> {
                    JOIN files f ON f.file_id=b.file_id
                  UNION ALL
                  SELECT json_array('property',f.path,t.ordinal,c.key,c.value_type,c.value_text,
-                                   c.value_num,c.value_json,s.ordinal,c.origin,c.inheritance_depth,
+                                   c.value_num,c.value_json,s.ordinal,c.origin,c.depth,
                                    c.has_conflict)
                    FROM cache_effective_properties c
-                   JOIN blocks t ON t.block_id=c.target_id
+                   JOIN blocks t ON t.block_id=c.scope_id
                    JOIN files f ON f.file_id=t.file_id
-                   LEFT JOIN blocks s ON s.block_id=c.source_block_id
+                   LEFT JOIN blocks s ON s.block_id=c.source_scope_id
                  UNION ALL
                  SELECT json_array('edge',e.predicate,e.origin_key,e.source_path,e.target_path,
                                    e.target_text,e.origin,owner.path,b.ordinal,e.byte_start,e.byte_end)
@@ -3135,7 +3135,7 @@ fn assert_file_effective_properties_match_view(index: &Index) {
         .execute_batch(
             "CREATE TEMP VIEW IF NOT EXISTS parity_effective_properties AS
                  SELECT p.file_id,
-                        CASE WHEN p.block_id IS NULL THEN p.file_id ELSE p.block_id END AS scope_id,
+                        p.scope_id,
                         p.key,p.value_text,p.value_num,p.value_type,p.origin,p.value_json,
                         CASE WHEN p.conflict=0 THEN 'valid' ELSE 'conflict' END AS status
                    FROM main.properties p;
@@ -5559,7 +5559,7 @@ fn catalog_unset_stops_inheritance_and_remove_resumes_it_in_views_and_cache() {
     assert!(!view_has_root_child(&index), "the view fell through unset");
     let sql_value = |index: &Index, table: &str| {
         let sql = format!(
-            "SELECT COALESCE(value_json,value_text) FROM {table} WHERE target_id=?1 AND key='field_value'"
+            "SELECT COALESCE(value_json,value_text) FROM {table} WHERE scope_id=?1 AND key='field_value'"
         );
         let value: Option<String> = index
             .conn
@@ -6948,7 +6948,7 @@ fn merge_type_mismatch_does_not_expose_seed_default_across_oracles() {
         .block_id;
 
     for table in ["effective_properties", "cache_effective_properties"] {
-        let sql = format!("SELECT value_json FROM {table} WHERE target_id=?1 AND key='entry'");
+        let sql = format!("SELECT value_json FROM {table} WHERE scope_id=?1 AND key='entry'");
         let value: Option<String> = index
             .conn
             .query_row(&sql, [&heading_id], |row| row.get(0))
@@ -7001,7 +7001,7 @@ fn a_sibling_scope_does_not_change_the_effective_key_spelling() {
         .block_id;
 
     for table in ["effective_properties", "cache_effective_properties"] {
-        let sql = format!("SELECT key FROM {table} WHERE target_id=?1");
+        let sql = format!("SELECT key FROM {table} WHERE scope_id=?1");
         let key: String = index
             .conn
             .query_row(&sql, [&heading_id], |row| row.get(0))
@@ -7063,7 +7063,7 @@ fn conflicted_or_misstored_unset_does_not_stop_a_combining_merge() {
         .block_id;
 
     let sql_values = |table: &str| {
-        let sql = format!("SELECT key,value_json,has_conflict FROM {table} WHERE target_id=?1");
+        let sql = format!("SELECT key,value_json,has_conflict FROM {table} WHERE scope_id=?1");
         let mut stmt = index.conn.prepare(&sql).unwrap();
         stmt.query_map([&heading_id], |row| {
             Ok((
@@ -7162,7 +7162,7 @@ fn case_insensitive_date_merge_matches_views_cache_and_resolver() {
         index
             .conn
             .query_row(
-                &format!("SELECT value_text FROM {table} WHERE target_id=?1 AND key='entry'"),
+                &format!("SELECT value_text FROM {table} WHERE scope_id=?1 AND key='entry'"),
                 [&heading_id],
                 |row| row.get::<_, String>(0),
             )
@@ -7230,7 +7230,7 @@ fn datetime_min_merge_uses_epoch_millisecond_tie_order_across_oracles() {
         let value: String = index
             .conn
             .query_row(
-                &format!("SELECT value_text FROM {table} WHERE target_id=?1 AND key='entry'"),
+                &format!("SELECT value_text FROM {table} WHERE scope_id=?1 AND key='entry'"),
                 [&heading_id],
                 |row| row.get(0),
             )
@@ -7316,7 +7316,7 @@ fn effective_property_scope_limit_does_not_return_a_partial_merge() {
     index
         .conn
         .execute(
-            "INSERT INTO properties(file_id,block_id,key,origin,value_type,value_text,
+            "INSERT INTO properties(file_id,scope_id,key,origin,value_type,value_text,
                    value_num,value_json,byte_start,byte_end,conflict)
                  VALUES(?1,'scope-256','entry','line','list',NULL,NULL,'[\"far\"]',NULL,NULL,0)",
             [&file_id],
@@ -7344,9 +7344,9 @@ fn effective_property_scope_limit_does_not_return_a_partial_merge() {
     );
     for table in ["effective_properties", "cache_effective_properties"] {
         let sql = format!(
-            "SELECT value_json,limit_exceeded,source_block_id,origin,inheritance_depth
+            "SELECT value_json,limit_exceeded,source_scope_id,origin,depth
                    FROM {table}
-                  WHERE target_id=?1 AND key='entry'"
+                  WHERE scope_id=?1 AND key='entry'"
         );
         let row = index
             .conn
@@ -7431,7 +7431,7 @@ fn invalid_schema_and_empty_scopes_keep_effective_properties_consistent() {
         index
             .conn
             .query_row(
-                &format!("SELECT value_text FROM {table} WHERE target_id=?1 AND key='entry'"),
+                &format!("SELECT value_text FROM {table} WHERE scope_id=?1 AND key='entry'"),
                 [target],
                 |row| row.get::<_, Option<String>>(0),
             )
@@ -7696,7 +7696,7 @@ fn effective_merge_views_cache_and_resolver_match_d103() {
             ),
             (
                 "properties",
-                "SELECT block_id,key,origin,value_type,value_text,value_num,value_json,
+                "SELECT NULLIF(scope_id,file_id),key,origin,value_type,value_text,value_num,value_json,
                         byte_start,byte_end,conflict
                    FROM properties WHERE file_id=?1 ORDER BY prop_id",
                 "properties_by_file_id",
@@ -7740,7 +7740,7 @@ fn effective_merge_views_cache_and_resolver_match_d103() {
     let sql_values = |table: &str| {
         let sql = format!(
             "SELECT key,value_type,value_text,value_num,value_json,has_conflict
-                   FROM {table} WHERE target_id=?1"
+                   FROM {table} WHERE scope_id=?1"
         );
         let mut stmt = index.conn.prepare(&sql).unwrap();
         stmt.query_map([&heading_id], |row| {
@@ -7790,7 +7790,7 @@ fn effective_merge_views_cache_and_resolver_match_d103() {
         })
         .collect::<BTreeMap<_, _>>();
     let sql_depths = |table: &str| {
-        let sql = format!("SELECT key,inheritance_depth FROM {table} WHERE target_id=?1");
+        let sql = format!("SELECT key,depth FROM {table} WHERE scope_id=?1");
         let mut stmt = index.conn.prepare(&sql).unwrap();
         stmt.query_map([&heading_id], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, u32>(1)?))
@@ -7907,7 +7907,7 @@ fn effective_merge_views_cache_and_resolver_match_d103() {
         .conn
         .query_row(
             "SELECT COUNT(*) FROM scope_property_states
-                  WHERE target_id=?1 AND key='field_union'",
+                  WHERE scope_id=?1 AND key='field_union'",
             [&heading_id],
             |row| row.get(0),
         )
@@ -7920,7 +7920,7 @@ fn effective_merge_views_cache_and_resolver_match_d103() {
         .conn
         .query_row(
             "SELECT value_text,type_fits FROM scope_property_states
-                  WHERE target_id=?1 AND key='field_date_min' AND source_block_id=?1",
+                  WHERE scope_id=?1 AND key='field_date_min' AND source_scope_id=?1",
             [&heading_id],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
@@ -7940,7 +7940,7 @@ fn effective_merge_views_cache_and_resolver_match_d103() {
             .conn
             .query_row(
                 &format!(
-                    "SELECT value_json FROM {table} WHERE target_id=?1 AND key='field_min_ignored'"
+                    "SELECT value_json FROM {table} WHERE scope_id=?1 AND key='field_min_ignored'"
                 ),
                 [&heading_id],
                 |row| row.get(0),
@@ -7953,8 +7953,8 @@ fn effective_merge_views_cache_and_resolver_match_d103() {
             .conn
             .query_row(
                 &format!(
-                    "SELECT source_block_id,origin,inheritance_depth,has_conflict
-                           FROM {table} WHERE target_id=?1 AND key=?2"
+                    "SELECT source_scope_id,origin,depth,has_conflict
+                           FROM {table} WHERE scope_id=?1 AND key=?2"
                 ),
                 [&heading_id, key],
                 |row| {
@@ -8035,7 +8035,7 @@ fn effective_merge_views_cache_and_resolver_match_d103() {
             .conn
             .query_row(
                 &format!(
-                    "SELECT value_type FROM {table} WHERE target_id=?1 AND key='field_text_union'"
+                    "SELECT value_type FROM {table} WHERE scope_id=?1 AND key='field_text_union'"
                 ),
                 [&heading_id],
                 |row| row.get(0),
@@ -8073,7 +8073,7 @@ fn effective_merge_views_cache_and_resolver_match_d103() {
         ("field_datetime_lower_t_max", Some(lower_t_value)),
     ] {
         let read_sql_value = |table: &str| {
-            let sql = format!("SELECT value_text FROM {table} WHERE target_id=?1 AND key=?2");
+            let sql = format!("SELECT value_text FROM {table} WHERE scope_id=?1 AND key=?2");
             index
                 .conn
                 .query_row(&sql, [&offset_heading, key], |row| {
@@ -8129,8 +8129,8 @@ fn effective_merge_views_cache_and_resolver_match_d103() {
     let storage_source: (Option<String>, String) = index
         .conn
         .query_row(
-            "SELECT source_block_id,origin FROM effective_properties
-                  WHERE target_id=?1 AND key='field_store_override'",
+            "SELECT source_scope_id,origin FROM effective_properties
+                  WHERE scope_id=?1 AND key='field_store_override'",
             [&heading_id],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
@@ -8274,7 +8274,7 @@ fn effective_merge_views_cache_and_resolver_match_d103() {
     index
             .conn
             .execute(
-                "INSERT INTO properties(file_id,block_id,key,origin,value_type,value_text,
+                "INSERT INTO properties(file_id,scope_id,key,origin,value_type,value_text,
                    value_num,value_json,byte_start,byte_end,conflict)
                  VALUES(?1,'boundary-256','field_union','line','list',NULL,NULL,'[\"far\"]',NULL,NULL,0)",
                 [&file_id],
@@ -8293,9 +8293,9 @@ fn effective_merge_views_cache_and_resolver_match_d103() {
 
     let depth_row = |table: &str| {
         let sql = format!(
-            "SELECT value_json,limit_exceeded,source_block_id,origin,inheritance_depth
+            "SELECT value_json,limit_exceeded,source_scope_id,origin,depth
                    FROM {table}
-                  WHERE target_id=?1 AND key='field_union'"
+                  WHERE scope_id=?1 AND key='field_union'"
         );
         index
             .conn
@@ -8436,12 +8436,12 @@ fn depth_limited_provenance_matches_views_cache_and_resolver_in_every_mode() {
                 index
                     .conn
                     .execute(
-                        "INSERT INTO properties(file_id,block_id,key,origin,value_type,
+                        "INSERT INTO properties(file_id,scope_id,key,origin,value_type,
                                value_num,value_json,conflict)
                              VALUES(?1,?2,?3,'line',?4,?5,?6,0)",
                         params![
                             file_id,
-                            (!scope.is_empty()).then_some(*scope),
+                            if scope.is_empty() { file_id.as_str() } else { scope },
                             format!("{mode}_{name}"),
                             if list { "list" } else { "number" },
                             (!list).then_some(*number),
@@ -8466,8 +8466,9 @@ fn depth_limited_provenance_matches_views_cache_and_resolver_in_every_mode() {
     type Row = (String, bool, Option<String>, u32, bool);
     let rows = |table: &str| -> BTreeSet<Row> {
         let sql = format!(
-            "SELECT key,limit_exceeded,source_block_id,inheritance_depth,has_conflict
-                   FROM {table} WHERE target_id=?1"
+            "SELECT key,limit_exceeded,
+                  CASE WHEN source_scope_id IN (SELECT file_id FROM files) THEN NULL ELSE source_scope_id END,depth,has_conflict
+                   FROM {table} WHERE scope_id=?1"
         );
         index
             .conn
@@ -8569,9 +8570,9 @@ fn scopes_follow_files_and_blocks_and_properties_reference_them() {
     );
     assert_eq!(
         count(
-            "SELECT COUNT(*) FROM properties p JOIN files f ON f.file_id=p.scope_id WHERE p.block_id IS NULL"
+            "SELECT COUNT(*) FROM properties p JOIN files f ON f.file_id=p.scope_id WHERE p.scope_id=p.file_id"
         ),
-        count("SELECT COUNT(*) FROM properties WHERE block_id IS NULL")
+        count("SELECT COUNT(*) FROM properties WHERE scope_id=file_id")
     );
     idx.conn.execute("DELETE FROM files", []).unwrap();
     assert_eq!(count("SELECT COUNT(*) FROM scopes"), 0);

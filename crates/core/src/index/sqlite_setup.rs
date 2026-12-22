@@ -222,9 +222,8 @@ CREATE INDEX links_by_source ON links(source_file_id);
 CREATE INDEX links_by_target ON links(target_raw);
 CREATE TABLE properties(
   prop_id INTEGER PRIMARY KEY,
-  file_id TEXT NOT NULL REFERENCES files(file_id) ON DELETE CASCADE,
-  block_id TEXT REFERENCES blocks(block_id) ON DELETE CASCADE,
-  scope_id TEXT GENERATED ALWAYS AS (COALESCE(block_id, file_id)) STORED,
+  file_id TEXT NOT NULL,
+  scope_id TEXT NOT NULL,          -- the note's file_id, or a block_id in that note
   key TEXT NOT NULL,
   origin TEXT NOT NULL CHECK(origin IN ('frontmatter','line','span','catalog')),
   value_type TEXT NOT NULL CHECK(value_type IN ('text','number','boolean','date','datetime','link','enum','list','unset')),
@@ -244,8 +243,8 @@ CREATE TABLE properties(
   CHECK(value_type<>'number' OR NOT (value_num IS NOT NULL AND value_int IS NOT NULL)),
   FOREIGN KEY(file_id, scope_id) REFERENCES scopes(file_id, scope_id) ON DELETE CASCADE
 );
-CREATE INDEX properties_by_block ON properties(block_id,key);
-CREATE INDEX properties_by_file ON properties(file_id,key) WHERE block_id IS NULL;
+CREATE INDEX idx_properties_scope_key ON properties(file_id,scope_id,key);
+CREATE INDEX properties_by_scope ON properties(scope_id,key);
 CREATE INDEX properties_by_file_id ON properties(file_id,prop_id);
 CREATE TABLE field_rules(
   file_id TEXT NOT NULL REFERENCES files(file_id) ON DELETE CASCADE,
@@ -312,23 +311,23 @@ CREATE VIEW block_ancestry AS
   ) SELECT block_id,ancestor_id,depth FROM walk;
 CREATE VIEW property_candidates AS
   WITH candidates AS (
-    SELECT b.file_id,a.block_id AS target_id,p.block_id AS source_block_id,p.key,p.prop_id,a.depth
+    SELECT b.file_id,a.block_id AS scope_id,p.scope_id AS source_scope_id,p.key,p.prop_id,a.depth
       FROM block_ancestry a JOIN blocks b ON b.block_id=a.block_id
-      JOIN properties p ON p.block_id=a.ancestor_id
+      JOIN properties p ON p.scope_id=a.ancestor_id
     UNION ALL
-    SELECT b.file_id,b.block_id,p.block_id AS source_block_id,p.key,p.prop_id,
+    SELECT b.file_id,b.block_id,p.scope_id AS source_scope_id,p.key,p.prop_id,
            1+(SELECT MAX(x.depth) FROM block_ancestry x WHERE x.block_id=b.block_id)
-      FROM blocks b JOIN properties p ON p.file_id=b.file_id AND p.block_id IS NULL
+      FROM blocks b JOIN properties p ON p.file_id=b.file_id AND p.scope_id=b.file_id
   )
-  SELECT file_id,target_id,source_block_id,
+  SELECT file_id,scope_id,source_scope_id,
          FIRST_VALUE(key) OVER(
-           PARTITION BY file_id,target_id,key COLLATE NOCASE ORDER BY prop_id
+           PARTITION BY file_id,scope_id,key COLLATE NOCASE ORDER BY prop_id
          ) AS key,
          prop_id,depth
     FROM candidates;
 CREATE VIEW scope_property_states AS
   WITH grouped AS (
-    SELECT c.file_id,c.target_id,c.key,c.source_block_id,c.depth,
+    SELECT c.file_id,c.scope_id,c.key,c.source_scope_id,c.depth,
            COALESCE(fr.merge_mode,'override') AS merge_mode,
            COALESCE(fr.storage,'markdown') AS storage,
            CASE WHEN fr.object_value=1 THEN NULL ELSE fr.value_type END AS declared_type,
@@ -344,11 +343,11 @@ CREATE VIEW scope_property_states AS
       FROM property_candidates c
       JOIN properties p ON p.prop_id=c.prop_id
       LEFT JOIN field_rules fr ON fr.file_id=c.file_id AND fr.key=c.key COLLATE NOCASE
-     GROUP BY c.file_id,c.target_id,c.key COLLATE NOCASE,c.source_block_id,c.depth,
+     GROUP BY c.file_id,c.scope_id,c.key COLLATE NOCASE,c.source_scope_id,c.depth,
               COALESCE(fr.merge_mode,'override'),COALESCE(fr.storage,'markdown'),
               fr.value_type,fr.object_value
   )
-  SELECT g.file_id,g.target_id,g.key,g.source_block_id,g.depth,g.merge_mode,g.storage,
+  SELECT g.file_id,g.scope_id,g.key,g.source_scope_id,g.depth,g.merge_mode,g.storage,
          g.declared_type,g.entry_count,g.property_conflict,g.storage_conflict,g.unset_value,
          p.prop_id,p.value_type,p.value_text,p.value_num,p.value_int,
          p.value_json,p.origin,
@@ -378,17 +377,17 @@ CREATE VIEW scope_property_states AS
 CREATE VIEW effective_properties_override AS
   WITH ranked AS (
     SELECT s.*,ROW_NUMBER() OVER(
-      PARTITION BY target_id,key ORDER BY depth
+      PARTITION BY scope_id,key ORDER BY depth
     ) AS rn
       FROM scope_property_states s
      WHERE merge_mode='override'
   )
-  SELECT target_id,key,COALESCE(declared_type,value_type) AS value_type,
+  SELECT scope_id,key,COALESCE(declared_type,value_type) AS value_type,
          CASE WHEN status='valid' THEN value_text END AS value_text,
          CASE WHEN status='valid' THEN value_num END AS value_num,
          CASE WHEN status='valid' THEN value_int END AS value_int,
          CASE WHEN status='valid' THEN value_json END AS value_json,
-         source_block_id,origin,depth AS inheritance_depth,
+         source_scope_id,origin,depth,
          CASE WHEN status IN ('storage_conflict','duplicate_conflict') THEN 1 ELSE 0 END AS has_conflict,
          status
     FROM ranked WHERE rn=1;
@@ -396,13 +395,13 @@ CREATE VIEW merge_contributors AS
   WITH bounded AS (
     SELECT s.*,
            MIN(CASE WHEN status='unset' THEN depth END) OVER(
-             PARTITION BY target_id,key
+             PARTITION BY scope_id,key
            ) AS unset_depth
       FROM scope_property_states s
      WHERE merge_mode<>'override'
   )
-  SELECT target_id,key,merge_mode,declared_type,prop_id,value_type,value_text,value_num,
-         value_int,value_json,source_block_id,origin,depth
+  SELECT scope_id,key,merge_mode,declared_type,prop_id,value_type,value_text,value_num,
+         value_int,value_json,source_scope_id,origin,depth
     FROM bounded
    WHERE status='valid' AND type_fits=1 AND (unset_depth IS NULL OR depth<unset_depth);
 -- A combining merge with no value: a scope it reaches holds the wrong type (REQ-PRP-07), or
@@ -413,7 +412,7 @@ CREATE VIEW merge_type_problems AS
   WITH bounded AS (
     SELECT s.*,
            MIN(CASE WHEN status='unset' THEN depth END) OVER(
-             PARTITION BY target_id,key
+             PARTITION BY scope_id,key
            ) AS unset_depth
       FROM scope_property_states s
      WHERE merge_mode<>'override'
@@ -425,40 +424,40 @@ CREATE VIEW merge_type_problems AS
      WHERE status='valid' AND (unset_depth IS NULL OR depth<unset_depth)
   ), judged AS (
     SELECT *,
-           MIN(is_number) OVER(PARTITION BY target_id,key)
-             IS NOT MAX(is_number) OVER(PARTITION BY target_id,key) AS mixed
+           MIN(is_number) OVER(PARTITION BY scope_id,key)
+             IS NOT MAX(is_number) OVER(PARTITION BY scope_id,key) AS mixed
       FROM reached
   ), offending AS (
     SELECT *,
            ROW_NUMBER() OVER(
-             PARTITION BY target_id,key
+             PARTITION BY scope_id,key
              -- A wrong value first, then a fitting one; an empty one holds no value to point at.
              ORDER BY CASE WHEN type_fits IS 1 THEN 1 WHEN empty_value THEN 2 ELSE 0 END,depth
            ) AS rn
       FROM judged
      WHERE (type_fits IS NOT 1 AND NOT empty_value) OR mixed
   )
-  SELECT target_id,key,COALESCE(declared_type,value_type) AS value_type,source_block_id,origin,
-         depth AS inheritance_depth,
+  SELECT scope_id,key,COALESCE(declared_type,value_type) AS value_type,source_scope_id,origin,
+         depth,
          CASE WHEN mixed THEN 'type_conflict' ELSE 'invalid_type' END AS status
     FROM offending WHERE rn=1;
 CREATE VIEW effective_list_properties AS
   WITH contributors AS (
     SELECT * FROM merge_contributors WHERE merge_mode IN ('union','intersect')
   ), scopes AS (
-    SELECT target_id,key,merge_mode,COUNT(*) AS scope_count,MIN(depth) AS depth
-      FROM contributors GROUP BY target_id,key,merge_mode
+    SELECT scope_id,key,merge_mode,COUNT(*) AS scope_count,MIN(depth) AS depth
+      FROM contributors GROUP BY scope_id,key,merge_mode
   ), sources AS (
-    SELECT *,ROW_NUMBER() OVER(PARTITION BY target_id,key,merge_mode ORDER BY depth,prop_id) AS rn
+    SELECT *,ROW_NUMBER() OVER(PARTITION BY scope_id,key,merge_mode ORDER BY depth,prop_id) AS rn
       FROM contributors
   ), items AS (
-    SELECT DISTINCT c.target_id,c.key,c.merge_mode,c.depth,j.type AS item_type,j.value AS item_value
+    SELECT DISTINCT c.scope_id,c.key,c.merge_mode,c.depth,j.type AS item_type,j.value AS item_value
       FROM contributors c JOIN json_each(c.value_json) j
   ), counted AS (
-    SELECT target_id,key,merge_mode,item_type,item_value,COUNT(DISTINCT depth) AS scope_count
-      FROM items GROUP BY target_id,key,merge_mode,item_type,item_value
+    SELECT scope_id,key,merge_mode,item_type,item_value,COUNT(DISTINCT depth) AS scope_count
+      FROM items GROUP BY scope_id,key,merge_mode,item_type,item_value
   )
-  SELECT s.target_id,s.key,COALESCE(src.declared_type,'list') AS value_type,
+  SELECT s.scope_id,s.key,COALESCE(src.declared_type,'list') AS value_type,
          NULL AS value_text,NULL AS value_num,NULL AS value_int,
          COALESCE((
            SELECT json_group_array(
@@ -468,109 +467,109 @@ CREATE VIEW effective_list_properties AS
                          ELSE i.item_value END
                   )
              FROM counted i
-            WHERE i.target_id=s.target_id AND i.key=s.key AND i.merge_mode=s.merge_mode
+            WHERE i.scope_id=s.scope_id AND i.key=s.key AND i.merge_mode=s.merge_mode
               AND (s.merge_mode='union' OR i.scope_count=s.scope_count)
          ),'[]') AS value_json,
-         src.source_block_id,src.origin,s.depth AS inheritance_depth,0 AS has_conflict,
+         src.source_scope_id,src.origin,s.depth,0 AS has_conflict,
          'valid' AS status
     FROM scopes s JOIN sources src
-      ON src.target_id=s.target_id AND src.key=s.key AND src.merge_mode=s.merge_mode AND src.rn=1
+      ON src.scope_id=s.scope_id AND src.key=s.key AND src.merge_mode=s.merge_mode AND src.rn=1
    WHERE NOT EXISTS(
-     SELECT 1 FROM merge_type_problems t WHERE t.target_id=s.target_id AND t.key=s.key
+     SELECT 1 FROM merge_type_problems t WHERE t.scope_id=s.scope_id AND t.key=s.key
    );
 CREATE VIEW effective_extreme_properties AS
   WITH ranked AS (
     SELECT c.*,
-           MIN(c.depth) OVER (PARTITION BY target_id,key,merge_mode) AS nearest_depth,
+           MIN(c.depth) OVER (PARTITION BY scope_id,key,merge_mode) AS nearest_depth,
            ROW_NUMBER() OVER(
-      PARTITION BY target_id,key,merge_mode
+      PARTITION BY scope_id,key,merge_mode
       ORDER BY CASE WHEN merge_mode='min' THEN COALESCE(value_int,value_num) END ASC,
                CASE WHEN merge_mode='max' THEN COALESCE(value_int,value_num) END DESC,
                depth,prop_id
     ) AS rn
       FROM merge_contributors c WHERE merge_mode IN ('min','max')
   )
-  SELECT target_id,key,COALESCE(declared_type,value_type) AS value_type,value_text,value_num,value_int,
-         value_json,source_block_id,origin,nearest_depth AS inheritance_depth,0 AS has_conflict,
+  SELECT scope_id,key,COALESCE(declared_type,value_type) AS value_type,value_text,value_num,value_int,
+         value_json,source_scope_id,origin,nearest_depth AS depth,0 AS has_conflict,
          'valid' AS status
     FROM ranked r WHERE rn=1 AND NOT EXISTS(
-      SELECT 1 FROM merge_type_problems t WHERE t.target_id=r.target_id AND t.key=r.key
+      SELECT 1 FROM merge_type_problems t WHERE t.scope_id=r.scope_id AND t.key=r.key
     );
 CREATE VIEW effective_merge_empty_properties AS
   WITH bounded AS (
     SELECT s.*,
            MIN(CASE WHEN status='unset' THEN depth END) OVER(
-             PARTITION BY target_id,key
+             PARTITION BY scope_id,key
            ) AS unset_depth,
            ROW_NUMBER() OVER(
-             PARTITION BY target_id,key
+             PARTITION BY scope_id,key
              ORDER BY CASE WHEN status IN ('storage_conflict','duplicate_conflict') THEN 0 ELSE 1 END,
                       depth
            ) AS rn
       FROM scope_property_states s
      WHERE merge_mode<>'override'
   )
-  SELECT b.target_id,b.key,COALESCE(b.declared_type,b.value_type) AS value_type,
+  SELECT b.scope_id,b.key,COALESCE(b.declared_type,b.value_type) AS value_type,
          NULL AS value_text,NULL AS value_num,NULL AS value_int,NULL AS value_json,
-         b.source_block_id,b.origin,b.depth AS inheritance_depth,
+         b.source_scope_id,b.origin,b.depth,
          CASE WHEN b.status IN ('storage_conflict','duplicate_conflict') THEN 1 ELSE 0 END AS has_conflict,
          b.status
     FROM bounded b
    WHERE b.rn=1 AND b.unset_depth IS NULL
      AND NOT EXISTS(
-       SELECT 1 FROM merge_contributors c WHERE c.target_id=b.target_id AND c.key=b.key
+       SELECT 1 FROM merge_contributors c WHERE c.scope_id=b.scope_id AND c.key=b.key
      )
      AND NOT EXISTS(
-       SELECT 1 FROM merge_type_problems t WHERE t.target_id=b.target_id AND t.key=b.key
+       SELECT 1 FROM merge_type_problems t WHERE t.scope_id=b.scope_id AND t.key=b.key
      );
 CREATE VIEW effective_unset_properties AS
   WITH ranked AS (
-    SELECT s.*,ROW_NUMBER() OVER(PARTITION BY target_id,key ORDER BY depth) AS rn
+    SELECT s.*,ROW_NUMBER() OVER(PARTITION BY scope_id,key ORDER BY depth) AS rn
       FROM scope_property_states s
      WHERE merge_mode<>'override' AND status='unset'
   )
-  SELECT r.target_id,r.key,COALESCE(r.declared_type,r.value_type) AS value_type,
+  SELECT r.scope_id,r.key,COALESCE(r.declared_type,r.value_type) AS value_type,
          NULL AS value_text,NULL AS value_num,NULL AS value_int,NULL AS value_json,
-         r.source_block_id,r.origin,r.depth AS inheritance_depth,0 AS has_conflict,
+         r.source_scope_id,r.origin,r.depth,0 AS has_conflict,
          'unset' AS status
     FROM ranked r
    WHERE r.rn=1 AND NOT EXISTS(
-     SELECT 1 FROM merge_contributors c WHERE c.target_id=r.target_id AND c.key=r.key
+     SELECT 1 FROM merge_contributors c WHERE c.scope_id=r.scope_id AND c.key=r.key
    ) AND NOT EXISTS(
-     SELECT 1 FROM merge_type_problems t WHERE t.target_id=r.target_id AND t.key=r.key
+     SELECT 1 FROM merge_type_problems t WHERE t.scope_id=r.scope_id AND t.key=r.key
    );
 CREATE VIEW effective_properties AS
   WITH resolved AS (
-    SELECT target_id,key,value_type,value_text,value_num,value_int,value_json,source_block_id,origin,
-           inheritance_depth,has_conflict,status FROM effective_properties_override
+    SELECT scope_id,key,value_type,value_text,value_num,value_int,value_json,source_scope_id,origin,
+           depth,has_conflict,status FROM effective_properties_override
     UNION ALL
-    SELECT target_id,key,value_type,value_text,value_num,value_int,value_json,source_block_id,origin,
-           inheritance_depth,has_conflict,status FROM effective_list_properties
+    SELECT scope_id,key,value_type,value_text,value_num,value_int,value_json,source_scope_id,origin,
+           depth,has_conflict,status FROM effective_list_properties
     UNION ALL
-    SELECT target_id,key,value_type,value_text,value_num,value_int,value_json,source_block_id,origin,
-           inheritance_depth,has_conflict,status FROM effective_extreme_properties
+    SELECT scope_id,key,value_type,value_text,value_num,value_int,value_json,source_scope_id,origin,
+           depth,has_conflict,status FROM effective_extreme_properties
     UNION ALL
-    SELECT target_id,key,value_type,value_text,value_num,value_int,value_json,source_block_id,origin,
-           inheritance_depth,has_conflict,status FROM effective_merge_empty_properties
+    SELECT scope_id,key,value_type,value_text,value_num,value_int,value_json,source_scope_id,origin,
+           depth,has_conflict,status FROM effective_merge_empty_properties
     UNION ALL
-    SELECT target_id,key,value_type,value_text,value_num,value_int,value_json,source_block_id,origin,
-           inheritance_depth,has_conflict,status FROM effective_unset_properties
+    SELECT scope_id,key,value_type,value_text,value_num,value_int,value_json,source_scope_id,origin,
+           depth,has_conflict,status FROM effective_unset_properties
     UNION ALL
-    SELECT target_id,key,value_type,NULL,NULL,NULL,NULL,source_block_id,origin,
-           inheritance_depth,1,status FROM merge_type_problems
+    SELECT scope_id,key,value_type,NULL,NULL,NULL,NULL,source_scope_id,origin,
+           depth,1,status FROM merge_type_problems
   ), depth_limited AS (
-    SELECT DISTINCT a.block_id AS target_id
+    SELECT DISTINCT a.block_id AS scope_id
       FROM block_ancestry a JOIN blocks ancestor ON ancestor.block_id=a.ancestor_id
      WHERE a.depth=256
   )
-  SELECT r.target_id,r.key,r.value_type,
-         CASE WHEN d.target_id IS NULL THEN r.value_text END AS value_text,
-         CASE WHEN d.target_id IS NULL THEN r.value_num END AS value_num,
-         CASE WHEN d.target_id IS NULL THEN r.value_int END AS value_int,
-         CASE WHEN d.target_id IS NULL THEN r.value_json END AS value_json,
-         r.source_block_id,r.origin,r.inheritance_depth,r.has_conflict,
-         d.target_id IS NOT NULL AS limit_exceeded,r.status
-    FROM resolved r LEFT JOIN depth_limited d ON d.target_id=r.target_id;
+  SELECT r.scope_id,r.key,r.value_type,
+         CASE WHEN d.scope_id IS NULL THEN r.value_text END AS value_text,
+         CASE WHEN d.scope_id IS NULL THEN r.value_num END AS value_num,
+         CASE WHEN d.scope_id IS NULL THEN r.value_int END AS value_int,
+         CASE WHEN d.scope_id IS NULL THEN r.value_json END AS value_json,
+         r.source_scope_id,r.origin,r.depth,r.has_conflict,
+         d.scope_id IS NOT NULL AS limit_exceeded,r.status
+    FROM resolved r LEFT JOIN depth_limited d ON d.scope_id=r.scope_id;
 CREATE TABLE cache_block_ancestry(
   block_id TEXT NOT NULL,
   ancestor_id TEXT NOT NULL,
@@ -580,23 +579,23 @@ CREATE TABLE cache_block_ancestry(
 CREATE INDEX cache_block_ancestry_by_ancestor
   ON cache_block_ancestry(ancestor_id,block_id);
 CREATE TABLE cache_effective_properties(
-  target_id TEXT NOT NULL,
+  scope_id TEXT NOT NULL,
   key TEXT NOT NULL,
   value_type TEXT NOT NULL,
   value_text TEXT,
   value_num REAL,
   value_int INTEGER,               -- integers beyond 2^53, never beside value_num
   value_json TEXT,
-  source_block_id TEXT,
+  source_scope_id TEXT,
   origin TEXT NOT NULL,
-  inheritance_depth INTEGER NOT NULL,
+  depth INTEGER NOT NULL,
   has_conflict INTEGER NOT NULL,
   limit_exceeded INTEGER NOT NULL,
   CHECK(value_num IS NULL OR value_int IS NULL),
-  PRIMARY KEY(target_id,key)
+  PRIMARY KEY(scope_id,key)
 ) WITHOUT ROWID;
 CREATE INDEX cache_effective_properties_by_key
-  ON cache_effective_properties(key,target_id);
+  ON cache_effective_properties(key,scope_id);
 CREATE TABLE predicate_rules(
   name TEXT PRIMARY KEY,
   inverse TEXT,

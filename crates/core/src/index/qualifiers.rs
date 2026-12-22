@@ -81,13 +81,13 @@ pub(super) fn refresh_qualifiers(tx: &Transaction<'_>, vault: &Vault) -> rusqlit
             "SELECT e.edge_id, 'child_block', p.key, p.value_type, p.value_text, p.value_num, p.value_int, p.byte_start, p.byte_end, p.prop_id, p.value_json
                FROM relation_edges e
                JOIN blocks c ON c.parent_id = e.source_scope_id
-               JOIN properties p ON p.block_id = c.block_id
+               JOIN properties p ON p.scope_id = c.block_id
               WHERE e.origin IN ('authored', 'both') AND e.source_scope_id <> e.source_file_id
                 AND p.origin IN ('line', 'span') AND p.conflict = 0
              UNION ALL
              SELECT e.edge_id, 'span', p.key, p.value_type, p.value_text, p.value_num, p.value_int, p.byte_start, p.byte_end, p.prop_id, p.value_json
                FROM relation_edges e
-               JOIN properties p ON p.block_id = e.source_scope_id
+               JOIN properties p ON p.scope_id = e.source_scope_id
               WHERE e.origin IN ('authored', 'both') AND e.source_scope_id <> e.source_file_id
                 AND p.origin = 'span' AND p.conflict = 0
                 AND p.key NOT IN (SELECT r.predicate FROM relation_edges r WHERE r.source_scope_id = e.source_scope_id)
