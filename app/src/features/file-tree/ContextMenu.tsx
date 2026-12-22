@@ -51,9 +51,13 @@ export function ContextMenu() {
           const away = (e: MouseEvent) => {
             if (!el.contains(e.target as Node)) close(false);
           };
+          const leave = () => close(false);
           window.addEventListener("mousedown", away, true);
-          window.addEventListener("blur", () => close(false), { once: true });
-          onCleanup(() => window.removeEventListener("mousedown", away, true));
+          window.addEventListener("blur", leave);
+          onCleanup(() => {
+            window.removeEventListener("mousedown", away, true);
+            window.removeEventListener("blur", leave);
+          });
         });
         function onKeyDown(e: KeyboardEvent) {
           const buttons = [...el.querySelectorAll<HTMLElement>("button")];
