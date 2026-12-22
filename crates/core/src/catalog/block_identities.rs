@@ -42,26 +42,30 @@ impl Catalog {
         hasher.finalize().to_hex().to_string()
     }
 
-    pub(super) fn legacy_provisional_id(fingerprint: &BlockFingerprint) -> String {
-        format!(
-            "{PROVISIONAL_PREFIX}{}",
-            Self::provisional_digest(fingerprint)
-        )
+    /// What tells one text of a note from another, for temporary handles.
+    fn text_revision(source: &str) -> blake3::Hash {
+        blake3::hash(source.as_bytes())
     }
 
-    /// The ID a block has before it is minted. The path lets a later writer resolve the
-    /// current block without retaining every fingerprint in process memory. Values are
-    /// still written only under a minted catalog ID.
-    pub fn provisional_id(fingerprint: &BlockFingerprint) -> Result<String> {
+    /// The handle of a block with no stored ID. It names one block of one text of one
+    /// note: once the text changes, nothing matches it (REQ-IDN-24).
+    pub fn provisional_id(fingerprint: &BlockFingerprint, source: &str) -> Result<String> {
+        Self::handle(fingerprint, &Self::text_revision(source))
+    }
+
+    fn handle(fingerprint: &BlockFingerprint, revision: &blake3::Hash) -> Result<String> {
         const HEX: &[u8; 16] = b"0123456789abcdef";
         let mut path = String::with_capacity(fingerprint.path.len().saturating_mul(2));
         for &byte in fingerprint.path.as_bytes() {
             path.push(HEX[(byte >> 4) as usize] as char);
             path.push(HEX[(byte & 0x0f) as usize] as char);
         }
+        let mut digest = blake3::Hasher::new();
+        digest.update(revision.as_bytes());
+        digest.update(Self::provisional_digest(fingerprint).as_bytes());
         Ok(format!(
             "{PROVISIONAL_PATH_PREFIX}{path}:{}",
-            Self::provisional_digest(fingerprint)
+            digest.finalize().to_hex()
         ))
     }
 
@@ -84,134 +88,117 @@ impl Catalog {
         Some(path)
     }
 
-    pub(super) fn is_legacy_provisional_id(entity: &str) -> bool {
-        let Some(digest) = entity.strip_prefix(PROVISIONAL_PREFIX) else {
-            return false;
-        };
-        digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
-    }
-
-    pub(super) fn matches_provisional_id(entity: &str, fingerprint: &BlockFingerprint) -> bool {
-        if entity.starts_with(PROVISIONAL_PATH_PREFIX) {
-            Self::provisional_id(fingerprint).is_ok_and(|id| id == entity)
-        } else {
-            Self::legacy_provisional_id(fingerprint) == entity
-        }
-    }
-
     pub(super) fn current_provisional_fingerprint(
         &self,
         entity: &str,
     ) -> Result<Option<BlockFingerprint>> {
-        let (only_path, legacy) = if let Some(path) = Self::provisional_path(entity) {
-            (Some(path), false)
-        } else if Self::is_legacy_provisional_id(entity) {
-            (None, true)
-        } else {
+        // Older handles named a block by its text alone; they have expired.
+        let Some(path) = Self::provisional_path(entity) else {
             return Ok(None);
         };
 
         let vault = crate::vault::Vault::open(&self.vault_root)?;
-        let mut found = None;
-        let inspect = |entry: &crate::vault::TreeEntry| -> Result<Option<BlockFingerprint>> {
-            let Some(meta) = vault.meta(entry.id) else {
-                return Ok(None);
-            };
-            let file = vault.read_note_with_max_size(&entry.path, Some(meta.size))?;
-            let source = file.text_lossy();
-            let analysis = crate::markdown::analyze(&source);
-            let mut matched = None;
-            for fingerprint in self.fingerprints(&entry.path, &source, &analysis) {
-                if Self::matches_provisional_id(entity, &fingerprint) {
-                    if matched.is_some() {
-                        return Err(Error::Catalog(
-                            "provisional block identity matched more than one current block".into(),
-                        ));
-                    }
-                    matched = Some(fingerprint);
-                }
-            }
-            Ok(matched)
+        // The path in an ID is composed; the file may spell it decomposed.
+        let entry = vault
+            .lookup(&path)
+            .ok()
+            .or_else(|| vault.notes().find(|note| note.path.nfc().eq(path.chars())));
+        let Some(entry) = entry.filter(|entry| entry.kind == crate::vault::EntryKind::Note) else {
+            return Ok(None);
         };
-
-        if let Some(path) = only_path {
-            // The path in an ID is composed; the file may spell it decomposed.
-            let entry = vault
-                .lookup(&path)
-                .ok()
-                .or_else(|| vault.notes().find(|note| note.path.nfc().eq(path.chars())));
-            if let Some(entry) = entry
-                && entry.kind == crate::vault::EntryKind::Note
-            {
-                found = inspect(entry)?;
-            }
-        } else if legacy {
-            // Older indexes persist hash-only provisional IDs. Their path cannot be
-            // recovered, so look up the fingerprint one note at a time.
-            for entry in vault.notes() {
-                match inspect(entry) {
-                    Ok(Some(fingerprint)) => {
-                        found = Some(fingerprint);
-                        break;
-                    }
-                    Ok(None) | Err(Error::FileUnavailable(_)) => {}
-                    Err(error) => return Err(error),
+        let Some(meta) = vault.meta(entry.id) else {
+            return Ok(None);
+        };
+        let file = vault.read_note_with_max_size(&entry.path, Some(meta.size))?;
+        let source = file.text_lossy();
+        let analysis = crate::markdown::analyze(&source);
+        let revision = Self::text_revision(&source);
+        let mut found = None;
+        for fingerprint in self.fingerprints(&entry.path, &source, &analysis) {
+            if Self::handle(&fingerprint, &revision)? == entity {
+                if found.is_some() {
+                    return Err(Error::Catalog(
+                        "provisional block identity matched more than one current block".into(),
+                    ));
                 }
+                found = Some(fingerprint);
             }
         }
         Ok(found)
     }
 
-    pub(super) fn provisional_or_catalog_id(
-        fingerprint: &BlockFingerprint,
+    fn provisional_or_catalog_ids(
+        fingerprints: &[BlockFingerprint],
+        source: &str,
         identities: &HashMap<String, String>,
-    ) -> Result<String> {
-        if identities.is_empty() {
-            return Self::provisional_id(fingerprint);
-        }
-        let key = fingerprint.key()?;
-        match identities.get(&key) {
-            Some(id) => Ok(id.clone()),
-            None => Self::provisional_id(fingerprint),
-        }
+    ) -> Result<Vec<String>> {
+        let revision = Self::text_revision(source);
+        fingerprints
+            .iter()
+            .map(|fingerprint| {
+                if !identities.is_empty()
+                    && let Some(id) = identities.get(&fingerprint.key()?)
+                {
+                    return Ok(id.clone());
+                }
+                Self::handle(fingerprint, &revision)
+            })
+            .collect()
     }
 
-    /// Minted IDs where they exist, provisional ones elsewhere. Writes nothing.
+    /// Minted IDs where they exist, handles for this text elsewhere. Writes nothing.
     pub fn identities_or_provisional(
         &self,
         fingerprints: &[BlockFingerprint],
+        source: &str,
     ) -> Result<Vec<String>> {
-        let identities = self.identities.lock().unwrap();
-        let ids = fingerprints
-            .iter()
-            .map(|fingerprint| Self::provisional_or_catalog_id(fingerprint, &identities))
-            .collect::<Result<Vec<_>>>()?;
-        Ok(ids)
+        Self::provisional_or_catalog_ids(fingerprints, source, &self.identities.lock().unwrap())
     }
 
     /// The chunked index form avoids cloning every fingerprint into a second flat vector.
+    /// Each group comes with the text it was read from.
     pub fn identities_or_provisional_groups(
         &self,
         groups: &[Option<Vec<BlockFingerprint>>],
+        sources: &[Option<std::borrow::Cow<'_, str>>],
     ) -> Result<Vec<Option<Vec<String>>>> {
         let identities = self.identities.lock().unwrap();
-        let ids = groups
+        groups
             .iter()
-            .map(|group| {
+            .zip(sources)
+            .map(|(group, source)| {
                 group
                     .as_ref()
-                    .map(|fingerprints| {
-                        fingerprints
-                            .iter()
-                            .map(|fingerprint| {
-                                Self::provisional_or_catalog_id(fingerprint, &identities)
-                            })
-                            .collect::<Result<Vec<_>>>()
+                    .zip(source.as_ref())
+                    .map(|(fingerprints, source)| {
+                        Self::provisional_or_catalog_ids(fingerprints, source, &identities)
                     })
                     .transpose()
             })
-            .collect::<Result<Vec<_>>>()?;
-        Ok(ids)
+            .collect()
+    }
+
+    /// The block ID a caller means. A temporary handle is looked up in its note as the
+    /// note is now, so it stops meaning anything once the note changes (REQ-IDN-24).
+    pub fn resolve_handle(&self, block_id: &str) -> Result<String> {
+        if block_id.starts_with(PROVISIONAL_PREFIX)
+            && let Some(fingerprint) = self.current_provisional_fingerprint(block_id)?
+            && let Some(id) = self.identity_for(&fingerprint)?
+        {
+            return self.resolve_identity(&id);
+        }
+        self.resolve_identity(block_id)
+    }
+
+    /// As `resolve_handle`, minting the ID if the block has none: for work that has to
+    /// outlast this text of the note. A handle that is no longer current stays as it is.
+    pub fn pin_handle(&self, block_id: &str) -> Result<String> {
+        if block_id.starts_with(PROVISIONAL_PREFIX)
+            && let Some(fingerprint) = self.current_provisional_fingerprint(block_id)?
+        {
+            return self.mint_identity(&fingerprint);
+        }
+        self.resolve_identity(block_id)
     }
 
     pub fn mint_identity(&self, fingerprint: &BlockFingerprint) -> Result<String> {
@@ -353,6 +340,14 @@ impl Catalog {
     }
 
     pub(super) fn append_alias_locked(&self, alias_id: &str, canonical_id: &str) -> Result<()> {
+        if [alias_id, canonical_id]
+            .iter()
+            .any(|id| id.starts_with(PROVISIONAL_PREFIX))
+        {
+            return Err(Error::Catalog(
+                "a temporary handle cannot be an alias (REQ-IDN-07)".into(),
+            ));
+        }
         if alias_id == canonical_id {
             return Ok(());
         }
