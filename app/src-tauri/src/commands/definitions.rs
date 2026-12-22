@@ -1,6 +1,8 @@
 //! Declarations written from the app. The core checks the file the person last saw.
 
-use notes_core::{RelationDefinition, RelationDraft, TypeDraft};
+use notes_core::{
+    ConceptCheck, ConceptQuery, NewConcept, RelationDefinition, RelationDraft, TypeDraft,
+};
 
 use crate::*;
 
@@ -40,4 +42,35 @@ pub(crate) async fn type_define(
     require_current_generation(active.generation, generation)?;
     let session = active.session;
     Ok(spawn_blocking(move || session.define_type(&draft)).await??)
+}
+
+#[tauri::command]
+pub(crate) async fn concept_field_takes(
+    current_note: String,
+    field: String,
+    state: State<'_, AppState>,
+) -> HostResult<bool> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.field_takes_concepts(&current_note, &field)).await??)
+}
+
+#[tauri::command]
+pub(crate) async fn concept_check(
+    query: ConceptQuery,
+    state: State<'_, AppState>,
+) -> HostResult<ConceptCheck> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.concept_check(&query)).await??)
+}
+
+#[tauri::command]
+pub(crate) async fn concept_add(
+    concept: NewConcept,
+    generation: u64,
+    state: State<'_, AppState>,
+) -> HostResult<String> {
+    let active = state.active_vault()?;
+    require_current_generation(active.generation, generation)?;
+    let session = active.session;
+    Ok(spawn_blocking(move || session.concept_add(&concept)).await??)
 }
