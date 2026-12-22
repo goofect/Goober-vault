@@ -1572,9 +1572,9 @@ The file tree MUST render only the rows near the viewport.
 
 #### REQ-WRK-03: Layouts are declared files
 
-Layouts MUST be pane trees in `.notes-app/layouts/` over the closed panel kinds, and unknown members MUST survive a read.
+Layouts MUST be pane trees in `.notes-app/layouts/` over the closed panel kinds, and unknown members MUST survive a read. A canvas MUST have one panel kind, `canvas`; a saved view of kind `graph` opens in it.
 
-- **Done when:** `parses_nested_layouts_and_retains_unknown_members`, `appendix_b_layout_tree_loads_with_required_panel_members` pass.
+- **Done when:** `parses_nested_layouts_and_retains_unknown_members`, `appendix_b_layout_tree_loads_with_required_panel_members`, `optional_panel_defaults_and_kind_specific_bindings_are_stable` pass.
 - **Approval:** approved
 - **Basis:** INV-OPEN-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#layouts)

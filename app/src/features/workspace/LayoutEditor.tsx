@@ -21,10 +21,10 @@ import {
 type LayoutEditRequest = { layoutId?: unknown };
 
 const PANEL_KINDS = [
-  "editor", "file_tree", "record", "list", "table", "board", "tree", "graph", "diagnostics", "canvas",
+  "editor", "file_tree", "record", "list", "table", "board", "tree", "diagnostics", "canvas",
 ] as const;
 const VIEW_SOURCES = ["view", "folder", "tag", "schema", "expression", "focus"] as const;
-const VIEW_PANEL_KINDS = new Set(["list", "table", "board", "tree", "graph"]);
+const VIEW_PANEL_KINDS = new Set(["list", "table", "board", "tree"]);
 
 function object(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === "object" && !Array.isArray(value)

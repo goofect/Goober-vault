@@ -44,7 +44,7 @@ type PanelState =
 
 const PAGE_SIZE = 100;
 
-type PanelKind = "list" | "table" | "board" | "tree" | "graph";
+type PanelKind = "list" | "table" | "board" | "tree";
 type PanelPreferences = Pick<PanelViewState, "fields" | "sort">;
 /** Only device-local column and sort changes travel with a layout panel query. */
 type ViewRequest = Pick<SavedViewRequest, "overrides">;
@@ -303,7 +303,7 @@ export function SavedViewPanel(props: {
           };
         }
         if (!isRenderableView(view)) {
-          setPanelState({ status: "message", text: `The ${view.kind} view renderer is not available yet.`, viewKind: view.kind });
+          setPanelState({ status: "message", text: view.kind === "graph" ? "Open this view in a canvas panel." : `The ${view.kind} view renderer is not available yet.`, viewKind: view.kind });
           return;
         }
         if (sourceNeedsReference(view.source)) {

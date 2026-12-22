@@ -356,7 +356,7 @@ describe("view blocks", () => {
 
     const graph = mount(() => Promise.resolve(ready("graph", [row("Alpha/One.md")])));
     await settle();
-    expect(graph.container.textContent).toContain("graph view renderer is not available");
+    expect(graph.container.textContent).toContain("Open this view in a canvas panel.");
     cleanup?.();
 
     const failed = mount(() => Promise.reject(new Error("no live document")));
