@@ -311,9 +311,14 @@ export function PropertyInspector(props: Props) {
   type Loaded = { path: string; snapshot: PropertyInspectorData | null };
   const [loaded] = createResource(
     () => [props.path, props.line, props.indexVersion, selectedTarget()] as const,
-    ([path, line, _version, target]): Promise<Loaded> => host.propertyInspector(path, line ?? undefined, target)
+    ([path, line, _version, target]): Promise<Loaded | null> => host.propertyInspector(path, line ?? undefined, target)
       .then((snapshot) => ({ path, snapshot }))
       .catch((error: unknown) => {
+        // A temporary block reference expires when the note is saved: follow the cursor again.
+        if (target?.scope === "block" && target.block_id.startsWith("provisional:")) {
+          setSelectedTarget(undefined);
+          return null;
+        }
         setMessage(errorText(error));
         return { path, snapshot: null };
       }),
