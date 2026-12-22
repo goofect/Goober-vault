@@ -68,9 +68,18 @@ fn entities_check_kind_and_status_and_cascade_with_their_file() {
 
 #[test]
 fn redirect_updates_are_cycle_guarded_and_kind_is_checked() {
-    let c = db();
+    let app = Connection::open_in_memory().unwrap();
+    app.execute_batch(notes_core::index::live_index_schema())
+        .unwrap();
+    app.pragma_update(None, "foreign_keys", "ON").unwrap();
+    for c in [db(), app] {
+        redirects_are_guarded(&c);
+    }
+}
+
+fn redirects_are_guarded(c: &Connection) {
     for id in ["e1", "e2", "e3"] {
-        entity(&c, id, "concept").unwrap();
+        entity(c, id, "concept").unwrap();
     }
     let ins = |a: &str, b: &str, k: &str| {
         c.execute(
@@ -92,7 +101,7 @@ fn redirect_updates_are_cycle_guarded_and_kind_is_checked() {
     // Deleting an entity removes redirects on both ends.
     c.execute("DELETE FROM entities WHERE entity_id = 'e2'", [])
         .unwrap();
-    assert_eq!(count(&c, "SELECT COUNT(*) FROM entity_redirects"), 0);
+    assert_eq!(count(c, "SELECT COUNT(*) FROM entity_redirects"), 0);
 }
 
 #[test]

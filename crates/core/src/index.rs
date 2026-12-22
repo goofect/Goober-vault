@@ -37,7 +37,9 @@ use serde_json::Value;
 use ts_rs::TS;
 use unicode_normalization::UnicodeNormalization;
 
-use crate::catalog::{AppPropertyEntry, BlockFingerprint, Catalog};
+use crate::catalog::{
+    AppPropertyEntry, BlockFingerprint, Catalog, EXCERPT_CHARS, RecordedBlock, SeenNote,
+};
 use crate::formula::{
     Collection, FormulaCandidate, FormulaCollections, FormulaData, FormulaEngine, FormulaProgram,
     FormulaSeverity, FormulaValue,
@@ -228,8 +230,15 @@ pub struct PropertyKey {
     pub notes: u32,
 }
 
+/// The schema the app creates its index from, for the release gate and contract tests that run
+/// outside this crate. A check of `docs/contracts/schema.sql` alone does not test the app.
+#[doc(hidden)]
+pub fn live_index_schema() -> &'static str {
+    sqlite_setup::SCHEMA
+}
+
 /// Bump when the schema changes; an index with another version is rebuilt.
-const SCHEMA_VERSION: i64 = 45;
+const SCHEMA_VERSION: i64 = 47;
 /// Notes read and parsed in parallel per step, so only this many bodies are in memory.
 const CHUNK: usize = 16;
 const STATEMENT_CACHE_CAPACITY: usize = 128;
@@ -319,6 +328,14 @@ impl SyncReport {
             && self.removed.is_empty()
             && self.renamed.is_empty()
     }
+}
+
+/// An integer a double cannot hold exactly. It is stored in `value_int` and not in `value_num`,
+/// which would round it (REQ-PRP-11).
+fn integer_beyond_double(value: &Value) -> Option<i64> {
+    value
+        .as_i64()
+        .filter(|value| value.unsigned_abs() > (1u64 << 53))
 }
 
 /// Reads a stored property number exactly: `COALESCE(value_num, value_int)` is REAL for
@@ -527,6 +544,8 @@ pub struct PendingSync<'a> {
     unbound_identities: Vec<(String, BlockFingerprint)>,
     /// Notes this index held that are no longer on disk.
     vanished_notes: Vec<String>,
+    /// Texts read with their stored IDs, to be recorded.
+    seen_notes: Vec<SeenNote>,
 }
 
 /// Read-only queries. Paths in, facts out; the frontend never sends SQL.
