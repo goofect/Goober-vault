@@ -235,10 +235,7 @@ impl VaultSession {
             .map_err(|error| Error::InvalidQuery(error.to_string()))?;
         bytes.push(b'\n');
         if crate::note::write_atomic(&path, &bytes, expected_hash)
-            .map_err(|source| Error::Io {
-                path: path.clone(),
-                source,
-            })?
+            .map_err(|source| crate::note::write_error(&path, source))?
             .is_some()
         {
             return Err(Error::StalePlan(format!(

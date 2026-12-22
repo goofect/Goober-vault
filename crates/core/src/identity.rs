@@ -44,6 +44,19 @@ fn identity_path(root: &Path) -> PathBuf {
     root.join(".notes-app").join(VAULT_FILE)
 }
 
+/// A linked `.notes-app` would take what is written there outside the vault. The catalog
+/// refuses it too, but only after the identity has been written.
+fn check_app_folder(root: &Path) -> Result<()> {
+    let dir = root.join(".notes-app");
+    if std::fs::symlink_metadata(&dir).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return Err(Error::Catalog(format!(
+            "{} must be a real folder",
+            dir.display()
+        )));
+    }
+    Ok(())
+}
+
 fn valid_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= MAX_ID_LEN
@@ -60,6 +73,7 @@ fn new_id() -> String {
 /// approval. A valid ID that appeared after the read-only session opened is never replaced.
 /// Returns the new ID and the backup path, if a bad file existed.
 pub(crate) fn backup_and_recreate(root: &Path) -> Result<(String, Option<PathBuf>)> {
+    check_app_folder(root)?;
     let path = identity_path(root);
     let original = match std::fs::read(&path) {
         Ok(bytes) => Some(bytes),
@@ -203,6 +217,7 @@ fn write_file(path: &Path, bytes: &[u8], replace: bool) -> std::io::Result<()> {
 /// Reads the vault ID, minting one on first writable open. Invalid or unwritable
 /// identities refuse the writable open; existing files are never replaced.
 pub(crate) fn read_or_mint(root: &Path) -> Result<Identity> {
+    check_app_folder(root)?;
     if let Some(id) = read_vault_id(root)? {
         return Ok(Identity { key: id });
     }
