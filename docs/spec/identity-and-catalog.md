@@ -51,6 +51,16 @@ The old side of a match is the note as this device last indexed it, so matching 
 
 In practice, two plain paragraphs that swap places in another editor leave two alignments, so one of them asks.
 
+### Edits made in the app
+
+Every write path (typing, checkbox, property patch, portable anchor, migration and rename rewrites) carries the IDs of the whole note through one step, then records the new text as made by the app.
+
+The editor sends what each transaction took out and put in, so it is known which text was left. A block keeps its ID when its own text, not counting Markdown markers, survives in one block that holds no other block's text. A block typed over keeps nothing. A block split in two, or two merged, becomes a review. A block that is still all there, once, was moved by the edit, and keeps its ID.
+
+A write that does not send edit ranges is read from the two texts. Text shared at both ends counts only where it could not belong to either end, and only by whole words. A block left alone on each side of one gap, sharing a word, is the same block.
+
+Where the app's edit removes a block and another ID takes its place, the removal is recorded for other devices. A change only seen on disk is never recorded that way (REQ-IDN-18).
+
 ## Absence
 
 Rules: REQ-IDN-18.

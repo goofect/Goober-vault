@@ -22,6 +22,75 @@ pub struct SourceEdit {
     pub insert: String,
 }
 
+/// A run of the old text that is still in the new one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Kept {
+    pub old: usize,
+    pub new: usize,
+    pub len: usize,
+}
+
+/// What `apply_editor_batches` leaves of `source`.
+pub(crate) fn kept_by_editor_batches(
+    source: &str,
+    batches: &[Vec<SourceEdit>],
+) -> Result<Vec<Kept>, OffsetMapError> {
+    let mut current = source.to_string();
+    let mut kept = vec![Kept {
+        old: 0,
+        new: 0,
+        len: source.len(),
+    }];
+    for batch in batches.iter().filter(|batch| !batch.is_empty()) {
+        let offsets = SourceOffsetMap::new(current.as_bytes())?;
+        let next = offsets.apply_editor_edits(batch)?;
+        // Each edit as the bytes it takes out and the number it puts in.
+        let mut cuts = batch
+            .iter()
+            .map(|edit| {
+                let start = offsets.source_byte_from_editor_utf16(edit.from as usize)?;
+                let end = offsets.source_byte_from_editor_utf16(edit.to as usize)?;
+                let lines = edit.insert.replace("\r\n", "\n").replace('\r', "\n");
+                let put = lines.replace('\n', offsets.dominant.text()).len();
+                Ok((start, end, put))
+            })
+            .collect::<Result<Vec<_>, OffsetMapError>>()?;
+        cuts.sort_unstable();
+        kept = kept.iter().flat_map(|run| cut_run(*run, &cuts)).collect();
+        current = next;
+    }
+    Ok(kept)
+}
+
+/// The parts of `run` that `cuts` leave, where they are afterwards.
+fn cut_run(run: Kept, cuts: &[(usize, usize, usize)]) -> Vec<Kept> {
+    let end = run.new + run.len;
+    let (mut at, mut put, mut taken) = (run.new, 0, 0);
+    let mut left = Vec::new();
+    let mut keep = |from: usize, to: usize, put: usize, taken: usize| {
+        if to > from {
+            left.push(Kept {
+                old: run.old + (from - run.new),
+                new: from + put - taken,
+                len: to - from,
+            });
+        }
+    };
+    for &(start, stop, added) in cuts {
+        if stop > at {
+            if start >= end {
+                break;
+            }
+            keep(at, start, put, taken);
+            at = stop;
+        }
+        put += added;
+        taken += stop - start;
+    }
+    keep(at, end, put, taken);
+    left
+}
+
 /// Applies a sequence of editor transactions to exact source text. Each transaction is
 /// mapped from a fresh immutable offset map for the source produced by the previous one.
 pub fn apply_editor_batches(

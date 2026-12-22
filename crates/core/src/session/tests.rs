@@ -5523,7 +5523,7 @@ fn app_edits_keep_generated_ids_for_the_changed_block() {
         .mint_identity(&old_fingerprints[paragraph_ordinal])
         .unwrap();
 
-    let changed = "# Heading\n\nafter\n";
+    let changed = "# Heading\n\nbefore and after\n";
     assert!(matches!(
         session
             .save_note("A.md", changed, &old_file.revision)
@@ -9828,4 +9828,181 @@ fn a_migration_skips_a_read_only_note() {
             .unwrap()
             .contains("group: Alpha")
     );
+}
+
+/// A note with a `mark` on the given lines, open in the app.
+fn marked(text: &str, lines: &[(u32, &str)]) -> (Device, VaultSession) {
+    let device = Device::new(&[("A.md", text)]);
+    let session = device.open();
+    for (line, mark) in lines {
+        let block = block_on_line(&session, "A.md", *line);
+        session
+            .set_app_property(&block, "mark", (*mark).into(), &[])
+            .unwrap();
+        rescan(&session);
+    }
+    (device, session)
+}
+
+fn saved(session: &VaultSession, text: &str) {
+    let base = session.vault().read_note("A.md").unwrap().revision;
+    session.save_note("A.md", text, &base).unwrap();
+    rescan(session);
+}
+
+fn typed(session: &VaultSession, from: u32, to: u32, insert: &str) {
+    let base = session.vault().read_note("A.md").unwrap().revision;
+    let edit = crate::source_offset::SourceEdit {
+        from,
+        to,
+        insert: insert.into(),
+    };
+    session
+        .save_note_edits("A.md", &[vec![edit]], &base)
+        .unwrap();
+    rescan(session);
+}
+
+#[test]
+fn an_edit_typed_in_the_app_keeps_the_ids_of_the_text_it_left() {
+    // a copy inserted above: the editor says which one is new
+    let (_device, session) = marked("call back\n", &[(1, "a")]);
+    typed(&session, 0, 0, "call back\n\n");
+    assert_eq!(marks(&session), expected(&[(3, "a")]));
+
+    // the first of two copies deleted: the editor says which one is left
+    let (device, session) = marked("call back\n\ncall back\n", &[(1, "a"), (3, "b")]);
+    typed(&session, 0, 11, "");
+    assert_eq!(marks(&session), expected(&[(1, "b")]));
+    drop(session);
+    assert_eq!(marks(&device.open()), expected(&[(1, "b")]));
+
+    // part of one copy retyped
+    let (_device, session) = marked("call back\n\ncall back\n", &[(1, "a"), (3, "b")]);
+    typed(&session, 9, 9, " today");
+    assert_eq!(marks(&session), expected(&[(1, "a"), (3, "b")]));
+
+    // typed over completely: a new block
+    let (_device, session) = marked("alpha\n\nbuy milk\n", &[(3, "a")]);
+    typed(&session, 7, 15, "fire the vendor");
+    assert_eq!(marks(&session), []);
+    assert_eq!(session.identity_reviews().len(), 1);
+
+    // split in two: a person decides which half it was
+    let (_device, session) = marked("one two\n", &[(1, "a")]);
+    typed(&session, 3, 4, "\n\n");
+    assert_eq!(marks(&session), []);
+}
+
+#[test]
+fn a_save_without_editor_ranges_keeps_only_what_the_text_decides() {
+    let (_device, session) = marked("call back\n\ncall back\n", &[(1, "a"), (3, "b")]);
+    saved(&session, "call back today\n\ncall back\n");
+    assert_eq!(marks(&session), expected(&[(1, "a"), (3, "b")]));
+
+    let (_device, session) = marked("call back\n", &[(1, "a")]);
+    saved(&session, "call back\n\ncall back\n");
+    assert_eq!(marks(&session), []);
+
+    let (_device, session) = marked("alpha\n\nbuy milk\n\ncharlie\n", &[(3, "a")]);
+    saved(&session, "alpha\n\nfire the vendor\n\ncharlie\n");
+    assert_eq!(marks(&session), []);
+
+    // moved whole, in the app: the text is all still there, once
+    let (_device, session) = marked("alpha\n\nbravo\n\ncharlie\n", &[(1, "a"), (3, "b")]);
+    saved(&session, "bravo\n\nalpha\n\ncharlie\n");
+    assert_eq!(marks(&session), expected(&[(1, "b"), (3, "a")]));
+}
+
+#[test]
+fn a_checkbox_or_property_edit_keeps_every_id_of_the_note() {
+    let (_device, session) = marked("- [ ] parent\n  - [ ] child\n", &[(1, "a"), (2, "b")]);
+    let base = session.vault().read_note("A.md").unwrap().revision;
+    let child = block_on_line(&session, "A.md", 2);
+    session.toggle_task("A.md", &base, &child).unwrap();
+    rescan(&session);
+    assert_eq!(marks(&session), expected(&[(1, "a"), (2, "b")]));
+
+    // the first of two blocks that read the same gets a property
+    let (_device, session) = marked("call\n\ncall\n", &[(1, "a"), (3, "b")]);
+    let base = session.vault().read_note("A.md").unwrap().revision;
+    let first = block_on_line(&session, "A.md", 1);
+    session
+        .patch_property(
+            "A.md",
+            &base,
+            crate::metadata::PropertyTarget::Block(first),
+            "due",
+            crate::metadata::PropertyPatch::Add("friday".into()),
+        )
+        .unwrap();
+    rescan(&session);
+    assert_eq!(
+        marks(&session)
+            .into_iter()
+            .map(|(_, mark)| mark)
+            .collect::<Vec<_>>(),
+        ["a", "b"]
+    );
+}
+
+#[test]
+fn the_other_device_learns_which_of_two_copies_an_edit_left() {
+    for catalog_first in [true, false] {
+        let (one, first) = marked("call back\n\ncall back\n", &[(1, "a"), (3, "b")]);
+        let two = Device::new(&[("A.md", "call back\n\ncall back\n")]);
+        sync_catalog(one.dir.path(), two.dir.path());
+        let second = two.open();
+        assert_eq!(marks(&second), expected(&[(1, "a"), (3, "b")]));
+
+        typed(&first, 0, 11, "");
+        if catalog_first {
+            sync_catalog(one.dir.path(), two.dir.path());
+            rescan(&second);
+            two.write("A.md", "call back\n");
+        } else {
+            two.write("A.md", "call back\n");
+            rescan(&second);
+            sync_catalog(one.dir.path(), two.dir.path());
+        }
+        rescan(&second);
+        assert_eq!(marks(&second), expected(&[(1, "b")]), "{catalog_first}");
+    }
+}
+
+#[test]
+fn moving_one_of_two_copies_to_another_note_leaves_the_other_its_id() {
+    let (_device, session) = marked("call back\n\nmiddle\n\ncall back\n", &[(1, "a"), (5, "b")]);
+    fs::write(_device.dir.path().join("D.md"), "dest\n").unwrap();
+    rescan(&session);
+    let moved = block_on_line(&session, "A.md", 1);
+    let plan = session
+        .plan_block_move(
+            &crate::index::BlockRef {
+                note: "A.md".into(),
+                block_id: moved.clone(),
+            },
+            crate::block_ops::BlockMoveDestination {
+                note: "D.md".into(),
+                position: crate::block_ops::BlockMovePosition::EndOfNote,
+            },
+            &session.vault().read_note("A.md").unwrap().revision,
+            &session.vault().read_note("D.md").unwrap().revision,
+        )
+        .unwrap();
+    session.commit_block_move(plan).unwrap();
+    rescan(&session);
+    assert_eq!(marks(&session), expected(&[(3, "b")]));
+    assert_eq!(mark_of(&session, &moved), Some("a".into()));
+    assert_eq!(block_on_line(&session, "D.md", 3), moved);
+}
+
+#[test]
+fn an_edit_made_in_the_app_is_recorded_as_made_by_it() {
+    let (_device, session) = marked("alpha\n", &[(1, "a")]);
+    typed(&session, 5, 5, " bravo");
+    let records = records(&session);
+    let last = records.last().unwrap();
+    assert_eq!(last.payload["made"], "app");
+    assert_eq!(last.payload["blocks"][0]["excerpt"], "alpha bravo");
 }

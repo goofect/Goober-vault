@@ -38,7 +38,7 @@ use ts_rs::TS;
 use unicode_normalization::UnicodeNormalization;
 
 use crate::catalog::{
-    AppPropertyEntry, Before, BlockFingerprint, Catalog, EXCERPT_CHARS, RecordedBlock, SeenNote,
+    AppPropertyEntry, Before, BlockFingerprint, Catalog, Made, SeenNote, recorded_blocks,
 };
 use crate::formula::{
     Collection, FormulaCandidate, FormulaCollections, FormulaData, FormulaEngine, FormulaProgram,
