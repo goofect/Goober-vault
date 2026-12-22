@@ -39,6 +39,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-STO-23 | not built | No such warning was found |
 | REQ-STO-24 | not built | The policy is not set; `SF_DATALESS` is checked before reading |
 | REQ-STO-25 | verified | `the_live_schema_differs_from_the_contract_only_where_a014_says` (CI) |
+| REQ-STO-28 | verified | `a_linked_app_folder_is_refused_before_anything_is_written_through_it` |
 
 ## IDN: Identity and catalog
 

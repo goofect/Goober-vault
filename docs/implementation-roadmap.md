@@ -445,6 +445,13 @@ Every difference between the live index schema and `docs/contracts/schema.sql` M
 - **Done when:** `the_live_schema_differs_from_the_contract_only_where_a014_says` passes.
 - **Approval:** approved
 
+#### REQ-STO-28: A linked app folder is never written
+
+When `.notes-app` is a symbolic link, opening the vault to write and recreating its identity MUST be refused before anything is written through the link.
+
+- **Done when:** `a_linked_app_folder_is_refused_before_anything_is_written_through_it` passes.
+- **Approval:** approved
+
 ### IDN: Identity and catalog
 
 #### REQ-IDN-01: A vault keeps its identity when moved
