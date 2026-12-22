@@ -23,7 +23,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-STO-07 | verified | `a_rebuild_swaps_a_finished_file_in_and_clears_stale_sidecars`, `a_schema_version_mismatch_drops_the_derived_index_and_rebuilds`, `a_damaged_index_is_rebuilt`, `readers_see_the_old_index_until_a_rebuild_commits` (CI) |
 | REQ-STO-08 | verified | `paths_that_differ_only_by_case_index_cleanly_and_share_a_fold` (CI) |
 | REQ-STO-09 | verified | `a_read_only_vault_has_an_in_memory_index_and_writes_nothing`, the folder-prompt tests in `app/src/state/vault.test.ts` (CI) |
-| REQ-STO-10 | verified | `a_read_only_vault_stays_current_and_refresh_rescans`, `a_read_only_vault_has_an_in_memory_index_and_writes_nothing` (CI) |
+| REQ-STO-10 | verified | `a_read_only_vault_stays_current_and_refresh_rescans`, `a_read_only_vault_has_an_in_memory_index_and_writes_nothing`, `file-tree/readOnly.test.tsx`, `NoteView.readOnly.test.tsx` (CI) |
 | REQ-STO-11 | verified | `save_is_compare_and_swap`, `d151_save_conflicts_when_another_writer_holds_the_note_file_lock` (CI) |
 | REQ-STO-12 | verified | `token_matches_only_the_issued_bytes`, `deletion_token_matches_only_an_absent_path`, `app_saves_are_reported_as_saves_not_external_changes` (CI) |
 | REQ-STO-13 | verified | `reading_an_unavailable_note_keeps_its_indexed_blocks`, `rebuilding_with_an_unavailable_note_keeps_its_effective_cache_and_block_identity`, `unavailable_source_note_does_not_become_a_relink_review`, release gate 3 (`gate_sync_resilience`) (CI) |
@@ -106,7 +106,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | ID | State | Evidence |
 | --- | --- | --- |
 | REQ-PRP-01 | verified | `AddPropertyForm.test.tsx`, the "adding any property" tests in `PropertyInspector.test.tsx` (CI) |
-| REQ-PRP-02 | verified | `a_defined_type_matches_the_note_it_came_from`, `defining_a_type_never_replaces_a_file`, `type_ids_are_safe_file_names`, `DefineTypeDialog.test.tsx` (CI) |
+| REQ-PRP-02 | verified | `a_defined_type_matches_the_note_it_came_from`, `defining_a_type_never_replaces_a_file`, `type_ids_are_safe_file_names`, `DefineTypeDialog.test.tsx`, `vault.test.ts`, `generation.test.ts` (CI) |
 | REQ-PRP-03 | verified | `extracts_typed_values_and_flags_duplicate_scope_keys`, `inline_span_brackets_are_balanced`, `code_creates_no_properties` (CI) |
 | REQ-PRP-04 | verified | `heading_property_paragraph_attachment_obeys_blank_and_block_boundaries` (CI) |
 | REQ-PRP-05 | verified | `extracts_typed_values_and_flags_duplicate_scope_keys`, `a_store_conflict_belongs_to_the_scope_that_holds_it` (CI) |
@@ -135,7 +135,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | --- | --- | --- |
 | REQ-ONT-01 | verified | `undeclared_typed_links_are_relations_in_a_plain_vault` |
 | REQ-ONT-02 | verified | `defining_a_relation_keeps_other_entries_and_unknown_keys`, `a_hand_edit_made_meanwhile_is_kept`, `an_unreadable_definition_file_is_left_alone` (CI) |
-| REQ-ONT-03 | verified | `DefineRelationDialog.test.tsx`, the "defining a relation" tests in `PropertyInspector.test.tsx` (CI) |
+| REQ-ONT-03 | verified | `DefineRelationDialog.test.tsx`, the "defining a relation" tests in `PropertyInspector.test.tsx`, `vault.test.ts`, `generation.test.ts` (CI) |
 | REQ-ONT-04 | verified | `declared_predicates_build_inverse_closure_and_non_blocking_diagnostics`, `reads_predicate_options_and_caps_transitive_depth` (CI) |
 | REQ-ONT-05 | verified | `invalid_predicate_documents_are_diagnostics_not_load_failures`, `bad_declarations_are_reported_and_never_stop_indexing`, `a_malformed_rule_is_reported_and_the_other_rules_still_apply` (CI) |
 | REQ-ONT-06 | verified | `declared_predicates_build_inverse_closure_and_non_blocking_diagnostics`, `property_link_suggestions_use_the_range_and_field_ranking` (CI) |
@@ -228,7 +228,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-WRK-04 | verified | `Workspace.test.tsx` (CI) |
 | REQ-WRK-05 | verified | `layout_panel_view_reads_expression_from_layout_file_and_rejects_unknown_ids`, `accepts_the_long_ids_the_layout_loader_generates` (CI) |
 | REQ-WRK-06 | built | No test names the behavior |
-| REQ-WRK-07 | verified | `diagnostics_panel_is_a_supported_builtin_panel_kind`, `ProblemsPanel.test.tsx`, `ConflictList.test.tsx` (CI) |
+| REQ-WRK-07 | verified | `diagnostics_panel_is_a_supported_builtin_panel_kind`, `ProblemsPanel.test.tsx`, `ConflictList.test.tsx`, `Workspace.test.tsx`, `problemsDock.test.ts` (CI) |
 | REQ-WRK-08 | verified | `layout_saves_preserve_unknown_members_and_reject_stale_revisions`, `layout_edits_reject_new_reader_diagnostics_but_keep_existing_ones`, `layout_edit_noop_keeps_the_original_bytes` (CI) |
 | REQ-WRK-09 | verified | "stores resized split weights in device-local workspace state" in `Workspace.test.tsx` (CI) |
 | REQ-WRK-10 | verified | `commands.test.ts` (CI) |

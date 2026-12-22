@@ -51,6 +51,19 @@ afterEach(() => {
 });
 
 describe("ConflictList", () => {
+  it("announces loading only until the first reply, not on each update", async () => {
+    dispose = render(() => <ConflictList />, root);
+    expect(root.textContent).toContain("Loading conflicts…");
+    await waitForRender();
+    const statuses = () => [...root.querySelectorAll("[role='status']")];
+    const [none] = statuses();
+    expect(none.textContent).toBe("No unresolved conflicts.");
+
+    hostMock.workspaceConflicts.mockReturnValueOnce(new Promise(() => {}));
+    setState("problemsVersion", 1);
+    expect(statuses()).toEqual([none]);
+  });
+
   it("preserves absent and explicit-null app values when resolving conflicts", async () => {
     const conflicts: WorkspaceConflict[] = [
       {

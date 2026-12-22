@@ -20,6 +20,7 @@ vi.mock("../../host", async (importOriginal) => ({
 import type { LayoutDocument } from "../../host";
 import { setState, state } from "../../state/vault";
 import { LayoutMaker } from "./LayoutMaker";
+import { layoutMakerOpen, openLayoutMaker } from "./layoutMakerState";
 
 const TEXT = `${JSON.stringify({
   format: 2,
@@ -145,6 +146,15 @@ describe("layout maker sheet", () => {
     expect(state.activeLayoutId).toBeNull();
     button("Use this layout").click();
     expect(state.activeLayoutId).toBe("main");
+  });
+
+  it("stays open on an Escape that belongs to an input method", () => {
+    openLayoutMaker();
+    const sheet = root.querySelector(".layout-maker")!;
+    sheet.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, isComposing: true }));
+    expect(layoutMakerOpen()).toBe(true);
+    sheet.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(layoutMakerOpen()).toBe(false);
   });
 
   describe("docks", () => {
