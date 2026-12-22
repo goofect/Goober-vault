@@ -4,6 +4,7 @@
 import { host } from "../../host";
 import type { LiveParse, Revision } from "../../host/types";
 import type { ViewBlockProps } from "../views/ViewBlock";
+import { STATIC_VIEW_ROWS } from "../views/staticRows";
 import type { LiveSync } from "./liveSync";
 
 /** Rows per page of a live view block. */
@@ -92,8 +93,8 @@ export function mountLiveViewBlock(container: HTMLElement, block: LiveViewBlock)
   });
 }
 
-/** A read-only block from the saved file, at most `rowLimit` rows. */
-export function mountStaticViewBlock(path: string, line: number, body: string, container: HTMLElement, rowLimit: number): () => void {
+/** A read-only block from the saved file, capped at `STATIC_VIEW_ROWS` rows. */
+export function mountStaticViewBlock(path: string, line: number, body: string, container: HTMLElement): () => void {
   const key = `static-view-block-${path}\u0000${++staticViewBlockSerial}`;
   let target: Promise<{ kind: "live"; note_id: string; rev: number; block_ordinal: number }> | undefined;
   const blockTarget = () => target ??= (async () => {
@@ -113,8 +114,7 @@ export function mountStaticViewBlock(path: string, line: number, body: string, c
     body,
     path,
     mode: "static",
-    rowLimit,
-    load: async (cursor) => host.viewBlockRun({ path, target: await blockTarget(), sort: null, cursor, page_size: rowLimit }),
+    load: async (cursor) => host.viewBlockRun({ path, target: await blockTarget(), sort: null, cursor, page_size: STATIC_VIEW_ROWS }),
   });
   return () => {
     dispose();

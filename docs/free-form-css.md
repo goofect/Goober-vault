@@ -1,6 +1,8 @@
 # From visual tools to free-form CSS
 
-Status: binding companion spec. The roadmap names it (D156): the CSS file and the style maker are step `W2c`, the layout maker is step `W1b`. If it disagrees with the roadmap, the roadmap wins and this file is what gets reported as wrong. Agents do not edit the roadmap.
+Status: binding companion spec. The roadmap names it (D156): the CSS file and the style maker are step `W2c`, the layout maker is step `W1b`. If it disagrees with the roadmap, the roadmap wins and this file is what gets reported as wrong. Agents edit the roadmap only when the task is to update it.
+
+**What is built today** (the `WRK` rows in [status.md](status.md)): the layout maker, the core functions that read and write marked blocks, and the core filter for the CSS file. Not built: loading the file, the per-device switch, the protected rules and recovery paths, the `data-part` hooks, the style maker's sheet, the `notes css` commands and `notes-app --safe`. The text below about those parts is the design, not what the app does now.
 
 ## 1. In plain words
 
@@ -172,7 +174,7 @@ Everything below describes the file itself. Part A depends on it, and it stands 
 
 ## 12. Load pipeline
 
-1. The core reads the file, checks the limits (section 15), and parses it with a Rust CSS parser. The crate is chosen when this is built and recorded in `docs/development.md`.
+1. The core reads the file, checks the limits (section 15), and parses it with a Rust CSS parser (`cssparser`, see [development.md](development.md)).
 2. The core applies the allow rules (section 14), then serializes the result. The renderer only ever receives this serialized text, never the raw file, so unbalanced braces in the file cannot escape the wrapper.
 3. The renderer wraps it in the last layer and adopts it as one constructed stylesheet:
 
@@ -335,4 +337,3 @@ Needs `W2a` (layers, tokens, and the probe), `W1` (palette), and `W5` (CLI) firs
 ## 24. Open items
 
 * `<dialog>` with `showModal()` must be confirmed on the oldest WebKitGTK the app supports. If it is missing there, record that in the spike table (D107) and use the safe-start and CLI paths for that platform.
-* The Rust CSS parser crate is chosen at build time.
