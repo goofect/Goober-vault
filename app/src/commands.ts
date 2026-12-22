@@ -17,6 +17,7 @@ import { EditorView } from "@codemirror/view";
 import { openMenu } from "./features/file-tree/ContextMenu";
 import type { BlockMenuRequest } from "./features/editor/extensions";
 import { bringPanelForward } from "./features/workspace/panelsOnScreen";
+import { toggleFill, toggleFold } from "./features/workspace/filledSpace";
 import { toggleArrange } from "./features/arrange/arrangeState";
 import { LAYOUT_MAKER_ACTIONS, openLayoutMaker, runLayoutMakerAction } from "./features/workspace/layoutMakerState";
 import { keymapSpecificity, matchesKeymapWhen, type KeymapFocusContext } from "./keymapWhen";
@@ -194,6 +195,8 @@ export const commands: Command[] = [
       if (e) void trash(e.path);
     },
   },
+  { id: "layout.fill", title: "Fill the window with this space, or show all", run: () => toggleFill() },
+  { id: "layout.fold", title: "Fold this space to a strip, or open it", run: () => toggleFold() },
   { id: "layout.arrange", title: "Arrange the layout", run: toggleArrange },
   { id: "layout.maker.open", title: "Open the layout maker", run: openLayoutMaker },
   ...LAYOUT_MAKER_ACTIONS.map((action) => ({

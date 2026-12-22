@@ -1988,6 +1988,15 @@ A layout MUST be able to hold search, tags, the outline, and the links to a note
 - **Approval:** approved
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#layouts)
 
+#### REQ-WRK-28: Spaces fold, fill the window, and make room
+
+Any panel's space MUST be able to fill the window and go back. A space MUST be able to fold to a strip that shows its names, as long as another space in its row or column stays open, and choosing a name MUST open it at its earlier share. When the window is so narrow that the middle would be under 360 pixels wide, the side docks MUST fold by themselves, the right one first, until it is not, and MUST open again when there is room. A side dock opened by hand in a narrow window MUST stay open. Folded spaces MUST be remembered on this device only. None of this MUST change the layout file or this device's saved sizes.
+
+- **Done when:** `dockRoom.test.ts`, "lets one space fill the window, and shows them all again", "folds a side that leaves the middle too narrow, and keeps it open once asked", `foldedSpaces.test.ts`, "remembers the strip on this device, and opens it when its name is chosen", and `folded_spaces_are_device_local_and_old_state_has_none` pass.
+- **Approval:** approved
+- **Basis:** INV-SYNC-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#layouts)
+
 ### EXT: Extensions and CLI
 
 #### REQ-EXT-01: Extensions run in a sandbox with limits

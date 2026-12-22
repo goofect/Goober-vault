@@ -31,6 +31,12 @@ A list that cannot be read, such as the tags or the notes in "Go to note", says 
 
 A dock may carry `size`, its share of the window from 0.02 to 0.9. Without one it is 0.2. A value outside that range is reported as `layout_dock_size_invalid` and 0.2 is used. A size this device has set by dragging still wins (`REQ-WRK-09`).
 
+**Making room.** The arrows button in a panel's corner, or the command `layout.fill`, lets that panel's space fill the window. The same button, now "Show all spaces", or the command again brings the others back. So do changing the layout, opening Arrange, and showing a panel in another space (`REQ-WRK-28`).
+
+The line button beside it, or the command `layout.fold`, folds a space. In a row it becomes an upright strip 36 pixels wide, and in a column a strip as high as its names. Choosing a name on the strip opens the space at the share it had. The last open space of a row or column does not fold, and a note in the status bar says so. A dock folds as a whole. Which spaces are folded is kept in this device's `folded_spaces`, by layout and space ID, and is dropped when Arrange redraws the layout.
+
+When a narrower window would leave the middle under 360 pixels, the right dock folds to its strip, then the left one if that is not enough. They open again when the window is wide enough. Opening one by hand keeps it open until then. Only a change of the window's width or of the layout folds a dock: dragging a dock wide does not. A dock you folded yourself stays folded.
+
 ## Arrange
 
 Arrange shows the window as a plan and lets you draw the layout (`REQ-WRK-26`). It opens from "Arrange" in the status bar or the command `layout.arrange`, and takes the workbench's place until "Done".

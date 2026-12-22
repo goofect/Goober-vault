@@ -46,6 +46,10 @@ pub struct WorkspaceState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub folded_docks: Option<BTreeMap<String, BTreeMap<String, bool>>>,
+    /// Device-local folded spaces inside the workbench, keyed by layout ID then space ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub folded_spaces: Option<BTreeMap<String, BTreeMap<String, bool>>>,
     /// Device-local dock sizes, keyed by layout ID then dock side, as a workspace fraction.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -117,6 +121,8 @@ struct WorkspaceStateWire {
     #[serde(default)]
     folded_docks: Option<BTreeMap<String, BTreeMap<String, bool>>>,
     #[serde(default)]
+    folded_spaces: Option<BTreeMap<String, BTreeMap<String, bool>>>,
+    #[serde(default)]
     dock_sizes: Option<DockSizesByLayout>,
     #[serde(default)]
     split_weights: Option<SplitWeightsByLayout>,
@@ -148,6 +154,7 @@ impl<'de> Deserialize<'de> for WorkspaceState {
             active_tabs: value.active_tabs,
             panel_views: value.panel_views,
             folded_docks: value.folded_docks,
+            folded_spaces: value.folded_spaces,
             dock_sizes: value.dock_sizes,
             split_weights: value.split_weights,
             window: value.window,
@@ -167,6 +174,7 @@ impl Default for WorkspaceState {
             active_tabs: BTreeMap::new(),
             panel_views: BTreeMap::new(),
             folded_docks: None,
+            folded_spaces: None,
             dock_sizes: None,
             split_weights: None,
             window: None,
@@ -226,6 +234,17 @@ impl WorkspaceState {
                             || docks
                                 .keys()
                                 .any(|dock_id| dock_id.is_empty() || dock_id.len() > MAX_ID_BYTES)
+                    })
+            })
+            || self.folded_spaces.as_ref().is_some_and(|folded| {
+                folded.len() > 256
+                    || folded.iter().any(|(layout_id, spaces)| {
+                        layout_id.is_empty()
+                            || layout_id.len() > MAX_ID_BYTES
+                            || spaces.len() > 256
+                            || spaces
+                                .keys()
+                                .any(|id| id.is_empty() || id.len() > MAX_ID_BYTES)
                     })
             })
             || self.dock_sizes.as_ref().is_some_and(|sizes| {
@@ -652,6 +671,31 @@ mod tests {
         assert!(legacy_state.folded_docks.is_none());
         assert!(legacy_state.dock_sizes.is_none());
         assert!(legacy_state.split_weights.is_none());
+    }
+
+    #[test]
+    fn folded_spaces_are_device_local_and_old_state_has_none() {
+        let root = tempdir().unwrap();
+        let path = root.path().join(FILE_NAME);
+        let store = WorkspaceStateStore::new(Some(path.clone()));
+        let value = WorkspaceState {
+            folded_spaces: Some(BTreeMap::from([(
+                "layout-a".into(),
+                BTreeMap::from([("layout-a:/root/children/1".into(), true)]),
+            )])),
+            ..WorkspaceState::default()
+        };
+        assert_eq!(store.write(value.clone()).unwrap(), value);
+        assert_eq!(WorkspaceStateStore::new(Some(path)).read().unwrap(), value);
+        assert!(WorkspaceState::default().folded_spaces.is_none());
+        let nameless = WorkspaceState {
+            folded_spaces: Some(BTreeMap::from([(
+                "layout-a".into(),
+                BTreeMap::from([(String::new(), true)]),
+            )])),
+            ..WorkspaceState::default()
+        };
+        assert!(store.write(nameless).is_err());
     }
 
     #[test]

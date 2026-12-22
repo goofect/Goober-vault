@@ -12,6 +12,10 @@ active_theme?: string, active_tabs: { [key in string]: { [key in string]: string
  */
 folded_docks?: { [key in string]: { [key in string]: boolean } },
 /**
+ * Device-local folded spaces inside the workbench, keyed by layout ID then space ID.
+ */
+folded_spaces?: { [key in string]: { [key in string]: boolean } },
+/**
  * Device-local dock sizes, keyed by layout ID then dock side, as a workspace fraction.
  */
 dock_sizes?: { [key in string]: { [key in string]: number } },
