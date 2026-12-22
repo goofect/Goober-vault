@@ -9,7 +9,6 @@ import { loadSplitCheck } from "./features/editor/splitCheck";
 import { loadActiveTheme } from "./features/theme/apply";
 import { setVaultLifecycle } from "./state/lifecycle";
 import { handleVaultEvent, reopenLastFolder, setState } from "./state/vault";
-import { guardLinks } from "./linkGuard";
 import "./styles/index.css";
 
 // Switching folders: editors finish saving first; afterwards, text kept from conflicts in
@@ -31,14 +30,17 @@ setVaultLifecycle({
 
 installKeys();
 guardFileDrops(window);
-// Links in note HTML never move the window; web and mail addresses open in the system's browser.
-guardLinks(window, (url) => {
-  void host.openExternal(url).catch((error) => setState("notice", `Could not open the link: ${errorText(error)}`));
-});
 // Window materials load apart from the startup bundle; most windows never show one.
 void import("./features/theme/material").then((m) => m.watchWindowMaterial());
 const root = document.getElementById("root")!;
-void loadSplitCheck().then(() => render(() => <App />, root));
+// Links in note HTML never move the window; web and mail addresses open in the system's browser.
+// The guard loads apart from the startup bundle, and is in place before anything is drawn.
+const links = import("./linkGuard").then(({ guardLinks }) =>
+  guardLinks(window, (url) => {
+    void host.openExternal(url).catch((error) => setState("notice", `Could not open the link: ${errorText(error)}`));
+  }),
+);
+void Promise.all([loadSplitCheck(), links]).then(() => render(() => <App />, root));
 
 // Close the startup timer after the first frame is actually painted.
 requestAnimationFrame(() =>
