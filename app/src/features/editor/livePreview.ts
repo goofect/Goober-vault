@@ -408,7 +408,8 @@ class EmbedWidget extends WidgetType {
       e.preventDefault();
       if (link) {
         const href = link.getAttribute("href") ?? "";
-        if (href && !href.startsWith("#")) hooks.followLink?.(decodeURIComponent(href));
+        // Web and mail addresses open on the click (linkGuard.ts).
+        if (href && !href.startsWith("#") && !/^\s*(https?|mailto):/i.test(href)) hooks.followLink?.(decodeURIComponent(href));
         return;
       }
       view.dispatch({ selection: { anchor: view.posAtDOM(box) } });

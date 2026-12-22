@@ -2,6 +2,7 @@
 
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { ask, message, open } from "@tauri-apps/plugin-dialog";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { read, adopt, generation, setEventChannel } from "../transport";
 import type { AppliedWindowMaterial, Metrics, ThemeLoad, VaultEnvelope, VaultEvent } from "../types";
 
@@ -10,6 +11,9 @@ export const shellApi = {
     const picked = await open({ directory: true, multiple: false, title });
     return typeof picked === "string" ? picked : null;
   },
+  /** Opens a web or mail address with the system's default app. The capability file
+   *  refuses every other scheme. */
+  openExternal: (url: string) => openUrl(url),
   /** A native yes/no question; true only when the person says yes. */
   askYesNo: (message: string, title: string) => ask(message, { title, kind: "warning" }),
   /** Asks whether a folder carrying a known vault ID is a copy or the same vault moved
