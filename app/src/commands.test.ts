@@ -15,7 +15,7 @@ vi.mock("./host", async (importOriginal) => ({
 import { createRoot } from "solid-js";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { commands, installKeys, keyLabelsForCommand, unknownCommandDiagnostics } from "./commands";
+import { commands, commandsForCurrentWorkspace, installKeys, keyLabelsForCommand, unknownCommandDiagnostics } from "./commands";
 import type { LayoutDocument } from "./host";
 import { onAppearanceChange } from "./state/appearance";
 import { setState, state } from "./state/vault";
@@ -97,6 +97,43 @@ describe("zoom commands", () => {
     press("=");
     await vi.waitFor(() => expect(state.error).toContain("Zoom could not be saved"));
     uninstall();
+  });
+
+  it("runs no shortcut behind a modal dialog, except zoom", () => {
+    hostMock.windowZoom.mockResolvedValue(110);
+    setState("keymapFile", { bindings: [{ chord: "f2", command: "toggle-density", when: null }], diagnostics: [] });
+    const uninstall = installKeys();
+    const isMac = navigator.platform.toLowerCase().includes("mac");
+    const dialog = document.createElement("dialog");
+    const button = document.createElement("button");
+    dialog.append(button);
+    dialog.setAttribute("open", "");
+    document.body.append(dialog);
+    const press = (key: string, mod = true) => {
+      const event = new KeyboardEvent("keydown", {
+        key, bubbles: true, cancelable: true, metaKey: mod && isMac, ctrlKey: mod && !isMac,
+      });
+      button.dispatchEvent(event);
+      return event;
+    };
+    const run = vi.spyOn(commands.find((command) => command.id === "new-note")!, "run").mockImplementation(() => {});
+
+    // A Mod chord stays claimed, so the webview does not print or open a window instead.
+    expect(press("n").defaultPrevented).toBe(true);
+    expect(run).not.toHaveBeenCalled();
+    // A plain key is the dialog's own.
+    expect(press("F2", false).defaultPrevented).toBe(false);
+    expect(document.documentElement.hasAttribute("data-density")).toBe(false);
+    press("=");
+    expect(hostMock.windowZoom).toHaveBeenCalledWith("in");
+
+    dialog.removeAttribute("open");
+    press("n");
+    expect(run).toHaveBeenCalledOnce();
+
+    run.mockRestore();
+    uninstall();
+    dialog.remove();
   });
 
   it("overlays fallback bindings and lets a later declared binding win", () => {
@@ -546,6 +583,19 @@ describe("block context menu", () => {
     expect(host.querySelector("[role='menu']")).toBeNull();
     dispose();
     uninstall();
+  });
+});
+
+describe("a read-only vault", () => {
+  afterEach(() => setState("readOnly", false));
+
+  it("lists no command that writes to the folder", () => {
+    setState("readOnly", true);
+    const ids = commandsForCurrentWorkspace().map((command) => command.id);
+    for (const id of ["new-note", "new-folder", "rename", "trash", "type.define", "relation.define"]) {
+      expect(ids).not.toContain(id);
+    }
+    expect(ids).toContain("note.open");
   });
 });
 
