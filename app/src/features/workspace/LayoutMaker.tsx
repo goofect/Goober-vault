@@ -9,6 +9,7 @@ import { setState, state } from "../../state/vault";
 import { fallbackLayoutRaw } from "./fallbackLayout";
 import { deviceSplitWeights } from "./deviceSplitWeights";
 import { closeLayoutMaker } from "./layoutMakerState";
+import { composing } from "../../ime";
 import {
   dropEdit,
   EMPTY_PANEL_FIELDS,
@@ -524,7 +525,7 @@ export function LayoutMaker() {
       class="layout-maker"
       aria-label="Layout maker"
       onKeyDown={(event) => {
-        if (event.key === "Escape" && !event.defaultPrevented) closeLayoutMaker();
+        if (event.key === "Escape" && !event.defaultPrevented && !composing(event)) closeLayoutMaker();
       }}
     >
       <header class="layout-maker-header">
