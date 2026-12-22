@@ -30,7 +30,9 @@ impl Catalog {
         }
         let read = read_catalog(&self.vault_root)?;
         let local = self.device_id();
-        if !read.retirements.contains_key(&local) && read.has_rejected_gap(&local) {
+        if !read.retirements.contains_key(&local)
+            && (read.forked.contains(&local) || read.has_rejected_gap(&local))
+        {
             *self.state.lock().unwrap() = new_device_state(&self.state_path, &self.operation)?;
         }
         let maximal = maximal_checkpoint_hashes(&read.checkpoints);
@@ -97,11 +99,6 @@ impl Catalog {
         {
             return Err(Error::Catalog("injected catalog append failure".into()));
         }
-        let local_counter = payload
-            .get("counter_end")
-            .and_then(Value::as_u64)
-            .or_else(|| payload.get("counter").and_then(Value::as_u64))
-            .unwrap_or(0);
         let mut state = self.state.lock().unwrap();
         let previous_sequence = state.last_sequence;
         if !self.read_only {
@@ -116,7 +113,6 @@ impl Catalog {
                         })?;
                     if persisted.device_id == state.device_id {
                         state.last_sequence = state.last_sequence.max(persisted.last_sequence);
-                        state.local_counter = state.local_counter.max(persisted.local_counter);
                     } else {
                         // Another process moved this install to a new device ID.
                         *state = persisted;
@@ -159,6 +155,7 @@ impl Catalog {
                 serde_json::to_value(vector_clock).map_err(|e| Error::Catalog(e.to_string()))?;
         }
         let event = CatalogEvent {
+            event_id: Some(uuid::Uuid::new_v4().to_string()),
             format_version: FORMAT_VERSION,
             device_id: state.device_id.clone(),
             sequence,
@@ -167,6 +164,9 @@ impl Catalog {
             entity: entity.to_string(),
             payload,
         };
+        if holds_piped_id(&event) {
+            return Err(Error::Catalog("an ID must not hold `|`".into()));
+        }
         let layout = *self.event_layout.lock().unwrap();
         let bytes = match layout {
             EventLayout::PerEvent => {
@@ -183,7 +183,8 @@ impl Catalog {
             )?;
             match layout {
                 EventLayout::PerEvent => {
-                    let path = dir.join(format!("{sequence:020}.json"));
+                    let event_id = event.key();
+                    let path = dir.join(format!("{sequence:020}-{event_id}.json"));
                     write_new_atomic(&path, &bytes).map_err(|e| io_error(&path, e))?;
                 }
                 EventLayout::Segments => {
@@ -194,12 +195,6 @@ impl Catalog {
             }
         }
         state.last_sequence = sequence;
-        if matches!(
-            kind,
-            "identity.mint" | "note.identity.mint" | "note.identity.mint_batch"
-        ) {
-            state.local_counter = state.local_counter.max(local_counter);
-        }
         if !self.read_only {
             let state_bytes =
                 serde_json::to_vec(&*state).map_err(|e| Error::Catalog(e.to_string()))?;
