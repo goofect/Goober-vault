@@ -68,4 +68,21 @@ describe("sidebar view tabs", () => {
       expect(document.activeElement).toBe(tabs[index]);
     }
   });
+
+  it("ties each tab to one panel named by the chosen tab (REQ-EDT-02)", () => {
+    setState({ info: { name: "Vault", root: "/v", note_count: 0, scan_ms: 0 } as never, sidebarView: "files", entries: [], current: null });
+    mount(() => <Sidebar />);
+    const tabs = [...root.querySelectorAll<HTMLButtonElement>("[role='tab']")];
+    const panels = root.querySelectorAll<HTMLElement>("[role='tabpanel']");
+    expect(panels).toHaveLength(1);
+    const panel = panels[0]!;
+    expect(panel.id).not.toBe("");
+    for (const tab of tabs) expect(tab.getAttribute("aria-controls")).toBe(panel.id);
+    for (const [view, content] of [[0, "[role='tree']"], [1, ".tag-list"], [2, ".outline-list"]] as const) {
+      tabs[view]!.click();
+      expect(tabs[view]!.id).not.toBe("");
+      expect(panel.getAttribute("aria-labelledby")).toBe(tabs[view]!.id);
+      expect(panel.querySelector(content)).not.toBeNull();
+    }
+  });
 });

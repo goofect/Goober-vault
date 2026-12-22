@@ -42,3 +42,5 @@ Three things change how the app looks, from broad to narrow:
 The full contract for CSS, its makers, limits, diagnostics, and tests is [free-form-css.md](../free-form-css.md). The core can parse and filter the file and write style maker blocks (`REQ-WRK-19`, `REQ-WRK-23`), but the app does not load the file or offer a style maker yet. Turning it on, protected rules, hooks, and recovery are not built (`REQ-WRK-20`, `REQ-WRK-21`, `REQ-WRK-22`). Layout maker actions are commands (`REQ-WRK-24`).
 
 Styles for view blocks and canvas cards are scoped by `data-scope-id`, with `@scope` where the webview has it (`REQ-WRK-17`).
+
+The chosen sidebar tab is underlined, so color is not its only mark, and the tabs control one tab panel named by it.
