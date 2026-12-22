@@ -155,7 +155,7 @@ export const commands: Command[] = [
   { id: "toggle-sidebar", title: "Show or hide the sidebar", keys: "Mod+\\", run: toggleSidebar },
   { id: "show-tags", title: "Show tags", run: () => showSidebarView("tags") },
   { id: "show-outline", title: "Show outline", run: () => showSidebarView("outline") },
-  { id: "toggle-theme", title: "Switch light and dark", keys: "Mod+Shift+L", run: toggleTheme },
+  { id: "toggle-theme", title: "Switch light and dark", keys: "Mod+Shift+H", run: toggleTheme },
   { id: "toggle-density", title: "Toggle compact density", run: toggleDensity },
   { id: "zoom-in", title: "Zoom in", keys: "Mod+=", run: () => zoom("in") },
   { id: "zoom-out", title: "Zoom out", keys: "Mod+-", run: () => zoom("out") },
