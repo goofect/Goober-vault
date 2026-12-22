@@ -7,15 +7,15 @@ import type { LayoutDocument, LayoutEdit, LayoutNode } from "../../host";
 import { layoutOutline, type LayoutOutlineNode } from "./layoutTree";
 
 export const PANEL_KINDS = [
-  "editor", "file_tree", "record", "list", "table", "board", "tree", "graph", "diagnostics", "canvas",
+  "editor", "file_tree", "record", "list", "table", "board", "tree", "diagnostics", "canvas",
 ] as const;
 export type PanelKind = (typeof PANEL_KINDS)[number];
 
 export const VIEW_SOURCES = ["view", "folder", "tag", "schema", "expression", "focus"] as const;
 export type ViewSourceMode = (typeof VIEW_SOURCES)[number];
 
-const VIEW_KINDS: ReadonlySet<string> = new Set(["list", "table", "board", "tree", "graph"]);
-const FOLLOW_FOCUS_KINDS: ReadonlySet<string> = new Set(["editor", "record", "list", "table", "board", "tree", "graph"]);
+const VIEW_KINDS: ReadonlySet<string> = new Set(["list", "table", "board", "tree"]);
+const FOLLOW_FOCUS_KINDS: ReadonlySet<string> = new Set(["editor", "record", "list", "table", "board", "tree"]);
 
 /** The form fields a panel kind declares (D124), so the add form shows only what applies. */
 export interface PanelDescriptor {

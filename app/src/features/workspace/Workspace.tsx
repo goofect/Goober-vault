@@ -85,14 +85,6 @@ function targetNoteId(target: unknown): string | null {
     : null;
 }
 
-function savedViewSourceId(source: unknown): string | null {
-  if (!source || typeof source !== "object" || Array.isArray(source)) return null;
-  const entries = Object.entries(source);
-  return entries.length === 1 && entries[0][0] === "view" && typeof entries[0][1] === "string"
-    ? entries[0][1]
-    : null;
-}
-
 /** A note or record panel pinned to one note: the catalog ID is resolved to its current
  *  path. Focus-following panels render NoteView and RecordPanel directly, which follow
  *  the focused note themselves. */
@@ -219,15 +211,6 @@ function panelContent(
               name={typeof panel.panelName === "string" ? panel.panelName : name}
             />
           );
-        }
-        if (name === "graph") {
-          const panel = params && typeof params === "object"
-            ? params as { source?: unknown }
-            : {};
-          const viewId = savedViewSourceId(panel.source);
-          return viewId
-            ? <CanvasPanel viewId={viewId} vaultKey={state.vaultKey ?? ""} vaultRoot={state.info?.root ?? ""} />
-            : <p role="status">Graph panels need a saved view.</p>;
         }
         if (name === "list" || name === "table" || name === "tree") {
           const panel = params && typeof params === "object"

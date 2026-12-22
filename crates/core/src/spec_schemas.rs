@@ -447,7 +447,6 @@ fn layouts_schema_accepts_unbound_builtin_panels_and_rejects_dead_bindings() {
                     { "kind": "board", "source": { "schema": "item" } },
                     { "kind": "tree", "follow_focus": true, "predicate": "parent" },
                     { "kind": "tree", "source": { "view": "saved-tree" } },
-                    { "kind": "graph", "source": { "expression": "true" } },
                     { "kind": "canvas", "view": "saved" }
                 ] }
             ]
