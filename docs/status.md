@@ -125,7 +125,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-PRP-06 | verified | `seed_defaults_are_lowest_precedence_and_empty_or_null_are_not_unset`, `catalog_unset_stops_inheritance_and_remove_resumes_it_in_views_and_cache` (CI) |
 | REQ-PRP-07 | verified | `gate_oracle_fuzz`, `one_wrong_typed_scope_is_an_invalid_type_in_every_combining_mode`, `a_wrong_typed_scope_is_an_invalid_type_in_the_live_app`, on the live and reference schemas (CI) |
 | REQ-PRP-08 | verified | `merge_strategies_and_unset_resolve_structural_scopes_without_mutation`, `effective_merge_views_cache_and_resolver_match_d103` (CI) |
-| REQ-PRP-09 | verified | `combining_modes_skip_a_conflicted_scope`, `conflicted_or_misstored_unset_does_not_stop_a_combining_merge` (CI) |
+| REQ-PRP-09 | verified | `combining_modes_skip_a_conflicted_scope`, `conflicted_or_misstored_unset_does_not_stop_a_combining_merge`, and on the reference schema `a_conflicted_scope_adds_nothing_to_a_combining_merge_in_the_reference_schema`, `gate_oracle_fuzz` (CI) |
 | REQ-PRP-10 | verified | `union_and_intersect_keep_json_types_distinct`, `min_max_mixing_numbers_and_dates_is_a_type_conflict`, `datetime_min_merge_uses_epoch_millisecond_tie_order_across_oracles`, `mixed_numbers_and_dates_are_a_type_conflict_in_the_live_app`, on the live and reference schemas (CI) |
 | REQ-PRP-11 | verified | `integers_beyond_two_to_the_53_are_stored_and_read_exactly`, `effective_property_json_sends_big_integers_as_strings`, `integers_above_two_to_the_53_stay_exact_in_max`, `a_big_integer_in_a_min_or_max_field_is_merged_exactly` (CI) |
 | REQ-PRP-12 | verified | `schema_match_precedence_and_validation_are_stable`, `schema_selector_ties_are_broken_by_id_within_each_class` (CI) |
