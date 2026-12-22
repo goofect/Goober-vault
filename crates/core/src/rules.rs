@@ -792,7 +792,7 @@ impl RuleRegistry {
             report(
                 "style_unavailable_name",
                 format!(
-                    "Style '{id}' refers to undeclared predicate(s): {}.",
+                    "Style '{id}' refers to undeclared relation(s): {}.",
                     unavailable.join(", ")
                 ),
                 Some(id),

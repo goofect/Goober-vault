@@ -364,7 +364,7 @@ fn validate_static_types(expr: &Expr) -> Result<()> {
                 "incoming_count" | "outgoing_count" => {
                     if !matches!(args.as_slice(), [Expr::Literal(FormulaValue::Text(_))]) {
                         return Err(Error::Formula(format!(
-                            "{name} expects one declared predicate name"
+                            "{name} expects one declared relation name"
                         )));
                     }
                 }
@@ -377,7 +377,7 @@ fn validate_static_types(expr: &Expr) -> Result<()> {
                         ]
                     ) {
                         return Err(Error::Formula(
-                            "nearest expects a predicate name and property key".into(),
+                            "nearest expects a relation name and property key".into(),
                         ));
                     }
                 }
@@ -637,20 +637,20 @@ impl Parser {
                 "incoming" | "outgoing" | "ancestors" | "descendants" | "related" => {
                     if self.take() != Token::LParen {
                         return Err(Error::Formula(format!(
-                            "{collection_name} expects a declared predicate"
+                            "{collection_name} expects a declared relation"
                         )));
                     }
                     let predicate = match self.take() {
                         Token::String(value) | Token::Ident(value) => value,
                         _ => {
                             return Err(Error::Formula(format!(
-                                "{collection_name} expects a declared predicate"
+                                "{collection_name} expects a declared relation"
                             )));
                         }
                     };
                     if predicate.is_empty() || self.take() != Token::RParen {
                         return Err(Error::Formula(format!(
-                            "{collection_name} expects one predicate name"
+                            "{collection_name} expects one relation name"
                         )));
                     }
                     match collection_name.as_str() {

@@ -172,14 +172,6 @@ export const commands: Command[] = [
       if (e) void trash(e.path);
     },
   },
-  {
-    id: "layout.edit",
-    title: "Edit workspace layout",
-    run: () => {
-      const layoutId = state.activeLayoutId;
-      window.dispatchEvent(new CustomEvent("workspace:layout-edit", { detail: { layoutId } }));
-    },
-  },
   { id: "layout.maker.open", title: "Open the layout maker", run: openLayoutMaker },
   ...LAYOUT_MAKER_ACTIONS.map((action) => ({
     id: action.id,

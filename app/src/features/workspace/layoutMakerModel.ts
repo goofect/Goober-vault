@@ -89,7 +89,7 @@ export function newPanel(kind: string, fields: NewPanelFields): NewPanelResult {
     const predicate = fields.predicate.trim();
     const fromView = fields.sourceMode === "view";
     if (predicate) panel.predicate = predicate;
-    else if (!fromView) return { ok: false, reason: "A tree panel needs a predicate, unless its saved view has one." };
+    else if (!fromView) return { ok: false, reason: "A tree panel needs a relation, unless its saved view has one." };
   }
   if (descriptor.view) {
     if (!fields.view.trim()) return { ok: false, reason: "Choose the saved view this canvas shows." };

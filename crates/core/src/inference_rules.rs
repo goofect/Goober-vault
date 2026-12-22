@@ -150,10 +150,10 @@ fn parse_entry(entry: &toml::Value, path: &str, line: u32) -> Result<DeriveEdge,
     let id = text("id")?;
     let predicate = text("predicate")?;
     if !valid_predicate_name(&predicate) {
-        return Err(format!("'{predicate}' cannot be a derived predicate"));
+        return Err(format!("'{predicate}' cannot be a derived relation"));
     }
     let items = string_array(table.get("chain"), "chain")?
-        .ok_or("needs a \"chain\" array of predicate names")?;
+        .ok_or("needs a \"chain\" array of relation names")?;
     let steps = parse_chain(&items)?;
     let propagate_qualifiers = propagated_keys(table.get("propagate_qualifiers"))?;
     let when = match table.get("when") {

@@ -921,11 +921,11 @@ function CanvasViewport(props: { view: CanvasView; hash: string; vaultKey: strin
           </Show>
           <Show when={predicatePrompt()}>
             {(prompt) => (
-              <div class="spatial-canvas-predicate-prompt" role="group" aria-label="Choose a predicate">
+              <div class="spatial-canvas-predicate-prompt" role="group" aria-label="Choose a relation">
                 <label>
-                  Predicate
+                  Relation
                   <select
-                    aria-label="Predicate"
+                    aria-label="Relation"
                     value={prompt().selected}
                     disabled={writingConnection()}
                     onChange={(event) => setPredicatePrompt((current) => current
