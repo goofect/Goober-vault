@@ -131,6 +131,9 @@ fn operation_lock(state_path: &Path) -> CatalogOperationLock {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CatalogEvent {
     pub format_version: u32,
+    /// Random, so two writers can never name one event alike. Older events have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event_id: Option<String>,
     pub device_id: String,
     pub sequence: u64,
     pub lamport: u64,
@@ -143,7 +146,6 @@ pub struct CatalogEvent {
 struct DeviceState {
     device_id: String,
     last_sequence: u64,
-    local_counter: u64,
 }
 
 pub use crate::fingerprint::BlockFingerprint;
@@ -280,6 +282,19 @@ pub struct CatalogDeviceState {
     pub acknowledged_checkpoints: Vec<String>,
 }
 
+impl CatalogEvent {
+    /// What tells a second record of one event from a second event.
+    pub(crate) fn key(&self) -> String {
+        match &self.event_id {
+            Some(id) => id.clone(),
+            None if self.sequence == 0 => {
+                format!("{}:{}:{}", self.device_id, self.kind, self.entity)
+            }
+            None => format!("{}:{}", self.device_id, self.sequence),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct CatalogCheckpoint {
     format_version: u32,
@@ -287,10 +302,16 @@ struct CatalogCheckpoint {
     lamport: u64,
     #[serde(default)]
     retirements: BTreeMap<String, u64>,
+    /// The IDs of the events this checkpoint holds the result of. A second event at a
+    /// covered sequence is told apart by not being listed.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    covered: BTreeSet<String>,
     state: Vec<CatalogEvent>,
 }
 
 struct CatalogRead {
+    /// Devices with two different events at one sequence.
+    forked: BTreeSet<String>,
     events: Vec<CatalogEvent>,
     tail_events: Vec<CatalogEvent>,
     /// Events a retired device wrote after the point where it was retired. They are never
@@ -316,6 +337,8 @@ pub struct Catalog {
     ambiguous_identities: Mutex<BTreeSet<String>>,
     /// Bindings this device saw vanish (REQ-IDN-18). Never synced.
     unbound: Mutex<Vec<Unbound>>,
+    /// What opening had to do to this device's own state, for diagnostics.
+    state_notice: Option<String>,
     pending_identities: Mutex<Vec<Value>>,
     sync_state: Mutex<CatalogSyncState>,
     retirements: Mutex<BTreeMap<String, u64>>,

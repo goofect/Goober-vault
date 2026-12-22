@@ -2409,12 +2409,7 @@ fn property_edits_mint_only_the_block_they_target() {
     )
     .unwrap();
     assert_eq!(minted(&catalog), 1, "only the targeted block is minted");
-    assert!(
-        catalog
-            .resolve_identity(&ids[second])
-            .unwrap()
-            .contains(':')
-    );
+    assert!(uuid::Uuid::parse_str(&catalog.resolve_identity(&ids[second]).unwrap()).is_ok());
     assert!(
         !catalog
             .resolve_identity(&ids[second])
