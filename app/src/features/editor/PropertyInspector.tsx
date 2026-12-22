@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createResource, createSignal, For, on, Show } from "solid-js";
+import { createEffect, createMemo, createResource, createSignal, For, on, onCleanup, Show } from "solid-js";
 import { errorText, host, type AppPropertyState, type EffectiveProperty, type LinkSuggestion, type PropertyInspector as PropertyInspectorData, type PropertyMoveOutcome, type PropertyMoveRequest, type PropertyPatch, type PropertyPatchEntry, type PropertyTarget } from "../../host";
 import { collectPaneDiagnostics, diagnosticSeverityLabel, type PaneDiagnostic } from "./paneDiagnostics";
 import { AddPropertyForm } from "./AddPropertyForm";
@@ -27,6 +27,14 @@ interface Props {
 }
 
 type AppWrite = { key: string; before: AppPropertyState; value: unknown; written: AppPropertyState | undefined };
+
+/** Keeps the last reply's object for each item that did not change, so `For` keeps its element. */
+function kept<T>(items: () => T[]) {
+  return createMemo<T[]>((previous) => {
+    const old = new Map(previous.map((item) => [JSON.stringify(item), item]));
+    return items().map((item) => old.get(JSON.stringify(item)) ?? item);
+  }, []);
+}
 
 const targetId = (target: PropertyTarget) => target.scope === "block" ? target.block_id : null;
 type DirectInspectorRow = {
@@ -180,6 +188,7 @@ function NoteLinkPicker(props: NoteLinkPickerProps) {
   );
   // `.latest` never suspends; reading the resource itself would take the workspace off the page.
   const matches = () => suggestions.latest;
+  createEffect(on(() => props.value, () => setSelected(null), { defer: true }));
   const listId = `property-link-options-${props.inputId}`;
 
   function wikilink(suggestion: LinkSuggestion, matches: LinkSuggestion[]): string {
@@ -340,7 +349,8 @@ export function PropertyInspector(props: Props) {
       for (const key of valuedKeys) delete remaining[key];
       return remaining;
     });
-    setListDraftValues({});
+    // Transition draft keys are JSON arrays. A row's own drafts go when the row does.
+    setListDraftValues((values) => Object.fromEntries(Object.entries(values).filter(([key]) => !key.startsWith("["))));
   }));
 
   createEffect(() => props.onDiagnostics?.(collectPaneDiagnostics(data()?.properties ?? [])));
@@ -388,6 +398,11 @@ export function PropertyInspector(props: Props) {
       return [];
     }).concat(untyped);
   };
+  // A row is rebuilt only when its shape changes; a list row, also when its items do.
+  const rows = createMemo(() => new Map(directRows().map((row) => [
+    JSON.stringify([row.field, row.slot, row.readonly, data()?.target, row.field.value_type === "list" ? row.value?.value : null]),
+    row,
+  ])));
   const availableTransitions = (snapshot: PropertyInspectorData) => {
     if (snapshot.target.scope !== "file") return [];
     return (snapshot.transitions ?? []).filter((transition) => {
@@ -753,7 +768,6 @@ export function PropertyInspector(props: Props) {
     current: EffectiveProperty | undefined,
     next: unknown,
     target: PropertyTarget,
-    revision: PropertyInspectorData["revision"],
   ): Promise<boolean> {
     // No snapshot means the note changed and this field is on its way out.
     if (!data() || props.disabled() || busy()) return false;
@@ -775,7 +789,7 @@ export function PropertyInspector(props: Props) {
         const patch: PropertyPatch = current && directAt(current, target)
           ? { kind: "set", value: next }
           : { kind: "add", value: next };
-        const applied = await props.applyMarkdownPatch(target, field.key, patch, revision);
+        const applied = await props.applyMarkdownPatch(target, field.key, patch, data()!.revision);
         if (!applied) setMessage("The note or its draft changed while this edit was prepared. Try the edit again.");
         return applied;
       }
@@ -907,7 +921,7 @@ export function PropertyInspector(props: Props) {
       }
       return;
     }
-    await writeField(field, current, transition.to, snapshot.target, snapshot.revision);
+    await writeField(field, current, transition.to, snapshot.target);
   }
 
   async function writeListItem(
@@ -915,7 +929,6 @@ export function PropertyInspector(props: Props) {
     index: number,
     next: unknown,
     target: PropertyTarget,
-    revision: PropertyInspectorData["revision"],
   ): Promise<boolean> {
     const spec = listItemControlSpec(field);
     if (!spec || !listItemMatches(spec, next)) {
@@ -942,7 +955,7 @@ export function PropertyInspector(props: Props) {
         return true;
       }
       const patch: PropertyPatch = { kind: "set_list_item", value: { index, value: next } };
-      const applied = await props.applyMarkdownPatch(target, field.key, patch, revision);
+      const applied = await props.applyMarkdownPatch(target, field.key, patch, data()!.revision);
       if (!applied) setMessage("The note or its draft changed while this edit was prepared. Try the edit again.");
       return applied;
     } catch (error) {
@@ -957,7 +970,6 @@ export function PropertyInspector(props: Props) {
     field: PropertyInspectorData["fields"][number],
     index: number,
     target: PropertyTarget,
-    revision: PropertyInspectorData["revision"],
   ): Promise<boolean> {
     // No snapshot means the note changed and this field is on its way out.
     if (!data() || props.disabled() || busy()) return false;
@@ -978,7 +990,7 @@ export function PropertyInspector(props: Props) {
         return true;
       }
       const patch: PropertyPatch = { kind: "remove_list_item", value: index };
-      const applied = await props.applyMarkdownPatch(target, field.key, patch, revision);
+      const applied = await props.applyMarkdownPatch(target, field.key, patch, data()!.revision);
       if (!applied) setMessage("The note or its draft changed while this edit was prepared. Try the edit again.");
       return applied;
     } catch (error) {
@@ -995,7 +1007,7 @@ export function PropertyInspector(props: Props) {
     if (!snapshot || !field) return;
     const inherited = snapshot.properties.find((property) => property.key === key);
     const initial = inherited?.value ?? (field.value_type === "list" ? [] : null);
-    await writeField(field, undefined, initial, snapshot.target, snapshot.revision);
+    await writeField(field, undefined, initial, snapshot.target);
   }
 
   /** Adds a key that no type declares. The value already has the type the person chose in the form. */
@@ -1003,7 +1015,7 @@ export function PropertyInspector(props: Props) {
     const snapshot = data();
     if (!snapshot) return false;
     const field = untypedField({ key } as EffectiveProperty);
-    return writeField(field, undefined, value, snapshot.target, snapshot.revision);
+    return writeField(field, undefined, value, snapshot.target);
   }
 
   async function transferField(field: PropertyInspectorData["fields"][number], from: "app" | "markdown") {
@@ -1052,20 +1064,19 @@ export function PropertyInspector(props: Props) {
     field: PropertyInspectorData["fields"][number],
     raw: string,
     target: PropertyTarget,
-    revision: PropertyInspectorData["revision"],
   ) {
     if (raw === "" || field.value_type === "list" || props.disabled() || busy()) return;
     const next = field.value_type === "number" ? Number(raw) : raw;
-    void writeField(field, undefined, next, target, revision);
+    void writeField(field, undefined, next, target);
   }
 
-  function slotControl(field: PropertyInspectorData["fields"][number], target: PropertyTarget, revision: PropertyInspectorData["revision"]) {
-    if (field.value_type === "list") return listSlotControl(field, target, revision);
+  function slotControl(field: PropertyInspectorData["fields"][number], target: PropertyTarget) {
+    if (field.value_type === "list") return listSlotControl(field, target);
     const disabled = () => props.disabled() || busy();
     const draft = () => slotDrafts()[field.key] ?? "";
     const setDraft = (raw: string) => setSlotDrafts((drafts) => ({ ...drafts, [field.key]: raw }));
     const leave = (event: FocusEvent & { currentTarget: HTMLInputElement | HTMLSelectElement }) => {
-      commitSlot(field, event.currentTarget.value, target, revision);
+      commitSlot(field, event.currentTarget.value, target);
     };
     const enter = (event: KeyboardEvent & { currentTarget: HTMLInputElement | HTMLSelectElement }) => {
       if (event.key === "Enter") {
@@ -1083,7 +1094,7 @@ export function PropertyInspector(props: Props) {
           inputId={propertyLinkInputId(field.key)}
           disabled={disabled()}
           openOnEmpty
-          onChoose={(value) => writeField(field, undefined, value, target, revision)}
+          onChoose={(value) => writeField(field, undefined, value, target)}
         />
       );
     }
@@ -1099,7 +1110,7 @@ export function PropertyInspector(props: Props) {
           onBlur={(event) => {
             const index = Number(event.currentTarget.value);
             if (event.currentTarget.value !== "" && Number.isInteger(index) && field.enum_values[index] !== undefined) {
-              void writeField(field, undefined, field.enum_values[index], target, revision);
+              void writeField(field, undefined, field.enum_values[index], target);
             }
           }}
           onKeyDown={enter}
@@ -1120,7 +1131,7 @@ export function PropertyInspector(props: Props) {
           onChange={(event) => setDraft(event.currentTarget.value)}
           onBlur={(event) => {
             if (event.currentTarget.value !== "") {
-              void writeField(field, undefined, event.currentTarget.value === "true", target, revision);
+              void writeField(field, undefined, event.currentTarget.value === "true", target);
             }
           }}
           onKeyDown={enter}
@@ -1163,6 +1174,7 @@ export function PropertyInspector(props: Props) {
     const disabled = () => props.disabled() || busy() || field.storage === "app" && data()?.properties.find((property) => property.key === field.key)?.conflicted === true;
     const valueKey = draftKeyPrefix ?? `${field.key}:${index}`;
     const finishDraft = (saved: boolean) => {
+      if (!saved && !draft) setListDraftValues(({ [valueKey]: _refused, ...values }) => values);
       if (!saved || !draft) return;
       if (onDraftSaved) onDraftSaved();
       else setAddingListItems((values) => ({ ...values, [field.key]: false }));
@@ -1285,7 +1297,7 @@ export function PropertyInspector(props: Props) {
     );
   }
 
-  function listSlotControl(field: PropertyInspectorData["fields"][number], target: PropertyTarget, revision: PropertyInspectorData["revision"]) {
+  function listSlotControl(field: PropertyInspectorData["fields"][number], target: PropertyTarget) {
     const spec = listItemControlSpec(field);
     if (!spec) {
       return (
@@ -1296,14 +1308,13 @@ export function PropertyInspector(props: Props) {
       );
     }
     return listItemControl(field, spec, null, 0, true, async (next) =>
-      writeField(field, undefined, [next], target, revision));
+      writeField(field, undefined, [next], target));
   }
 
   function listControl(
     field: PropertyInspectorData["fields"][number],
     value: EffectiveProperty | undefined,
     target: PropertyTarget,
-    revision: PropertyInspectorData["revision"],
   ) {
     const current = value?.value;
     const items = Array.isArray(current) ? current : [];
@@ -1331,21 +1342,21 @@ export function PropertyInspector(props: Props) {
               item,
               index(),
               false,
-              (next) => writeListItem(field, index(), next, target, revision),
+              (next) => writeListItem(field, index(), next, target),
             )}
             <button
               class="property-inspector-remove-item"
               type="button"
               aria-label={`Remove ${field.key} item ${index() + 1}`}
               disabled={props.disabled() || busy()}
-              onClick={() => void removeListItem(field, index(), target, revision)}
+              onClick={() => void removeListItem(field, index(), target)}
             >Remove</button>
           </div>
         )}</For>
         <Show when={addingListItems()[field.key]}>
           {listItemControl(field, typedSpec, null, items.length, true, async (next) =>
-            value ? writeListItem(field, items.length, next, target, revision)
-              : writeField(field, undefined, [next], target, revision))}
+            value ? writeListItem(field, items.length, next, target)
+              : writeField(field, undefined, [next], target))}
         </Show>
         <button
           class="property-inspector-add-item"
@@ -1367,23 +1378,27 @@ export function PropertyInspector(props: Props) {
     return `${key} (conflict: ${why})`;
   }
 
-  function control(field: PropertyInspectorData["fields"][number], value: EffectiveProperty | undefined, slot = false) {
+  /** Built once per row: `value` is read inside the attributes, so the element stays. */
+  function control(field: PropertyInspectorData["fields"][number], value: () => EffectiveProperty | undefined, slot = false) {
     const snapshot = data();
     if (!snapshot) return null;
-    if (slot) return slotControl(field, snapshot.target, snapshot.revision);
-    const current = value?.value ?? null;
-    const disabled = () => props.disabled() || busy() || field.storage === "app" && value?.conflicted === true;
-    const change = (next: unknown) => writeField(field, value, next, snapshot.target, snapshot.revision);
+    if (slot) return slotControl(field, snapshot.target);
+    const current = createMemo(() => value()?.value ?? null);
+    const disabled = () => props.disabled() || busy() || field.storage === "app" && value()?.conflicted === true;
+    const change = (next: unknown) => writeField(field, value(), next, snapshot.target);
+    /** A refused write must not leave the control showing what was not saved. */
+    const save = (next: unknown, restore: () => void) => void change(next).then((saved) => { if (!saved) restore(); });
+    const enumIndex = () => String(field.enum_values.findIndex((option) => JSON.stringify(option) === JSON.stringify(current())));
     const label = field.key;
 
-    if (field.value_type === "list") return listControl(field, value, snapshot.target, snapshot.revision);
+    if (field.value_type === "list") return listControl(field, value(), snapshot.target);
 
     if (field.value_type === "link" || field.relation_cardinality === "one") {
       return (
         <NoteLinkPicker
           path={props.path}
           field={field.key}
-          value={textValue(current)}
+          value={textValue(current())}
           label={field.key}
           inputId={propertyLinkInputId(field.key)}
           disabled={disabled()}
@@ -1407,15 +1422,15 @@ export function PropertyInspector(props: Props) {
             class="property-inspector-control"
             type="range"
             aria-label={label}
-            aria-valuetext={current === null ? "Unset" : `${textValue(current)} of ${field.maximum}`}
-            value={current === null ? field.minimum : textValue(current)}
+            aria-valuetext={current() === null ? "Unset" : `${textValue(current())} of ${field.maximum}`}
+            value={current() === null ? field.minimum! : textValue(current())}
             min={field.minimum}
             max={field.maximum}
             step={1}
             disabled={disabled()}
-            onChange={(event) => change(Number(event.currentTarget.value))}
+            onChange={({ currentTarget: input }) => save(Number(input.value), () => { input.value = textValue(current() ?? field.minimum); })}
           />
-          <output aria-label={`${label} value`}>{current === null ? "Unset" : textValue(current)}</output>
+          <output aria-label={`${label} value`}>{current() === null ? "Unset" : textValue(current())}</output>
         </div>
       );
     }
@@ -1425,11 +1440,11 @@ export function PropertyInspector(props: Props) {
         <select
           class="property-inspector-control"
           aria-label={label}
-          value={String(field.enum_values.findIndex((option) => JSON.stringify(option) === JSON.stringify(current)))}
+          value={enumIndex()}
           disabled={disabled()}
-          onChange={(event) => {
-            const index = Number(event.currentTarget.value);
-            if (index >= 0) change(field.enum_values[index]);
+          onChange={({ currentTarget: select }) => {
+            const index = Number(select.value);
+            if (index >= 0) save(field.enum_values[index], () => { select.value = enumIndex(); });
           }}
         >
           <option value="-1">Choose…</option>
@@ -1439,7 +1454,7 @@ export function PropertyInspector(props: Props) {
     }
 
     if (field.value_type === "boolean") {
-      return <input class="property-inspector-control" type="checkbox" aria-label={label} checked={current === true} disabled={disabled()} onChange={(event) => change(event.currentTarget.checked)} />;
+      return <input class="property-inspector-control" type="checkbox" aria-label={label} checked={current() === true} disabled={disabled()} onChange={({ currentTarget: box }) => save(box.checked, () => { box.checked = current() === true; })} />;
     }
 
     const type = field.value_type === "number" ? "number" : field.value_type === "date" ? "date" : field.value_type === "datetime" ? "datetime-local" : "text";
@@ -1448,18 +1463,20 @@ export function PropertyInspector(props: Props) {
         class="property-inspector-control"
         type={type}
         aria-label={label}
-        value={textValue(current)}
+        value={textValue(current())}
         min={field.minimum ?? undefined}
         max={field.maximum ?? undefined}
         disabled={disabled()}
-        onChange={(event) => {
-          const raw = event.currentTarget.value;
-          const next = field.value_type === "number" ? (raw === "" ? null : Number(raw)) : raw;
-          change(next);
+        onChange={({ currentTarget: input }) => {
+          const next = field.value_type === "number" ? (input.value === "" ? null : Number(input.value)) : input.value;
+          save(next, () => { input.value = textValue(current()); });
         }}
       />
     );
   }
+
+  const crumbs = kept(() => data()?.breadcrumb ?? []);
+  const inherited = kept(indirectRows);
 
   const DefineButton = (rowProps: { name: string; value: EffectiveProperty | undefined }) => (
     <Show when={props.onDefineRelation && holdsLink(rowProps.value)}>
@@ -1479,7 +1496,7 @@ export function PropertyInspector(props: Props) {
         <nav aria-label="Property scope">
           <Show when={data()} fallback={<span class="property-inspector-muted">{loaded.loading ? "Loading…" : "Unavailable"}</span>}>
             {(snapshot) => (
-              <For each={snapshot().breadcrumb}>{(crumb, index) => (
+              <For each={crumbs()}>{(crumb, index) => (
                 <>
                   {index() > 0 && <span aria-hidden="true"> / </span>}
                   <button
@@ -1505,20 +1522,35 @@ export function PropertyInspector(props: Props) {
               >Fill in properties</button>
             </Show>
             <div class="property-inspector-list">
-              <For each={directRows()}>{({ field, value, slot, readonly }) => (
-                <div class="property-inspector-row" data-origin={value?.origin ?? (slot ? "empty" : undefined)} data-conflict={value?.conflicted ? (value.conflict_kind ?? "unknown") : undefined}>
-                  <span class="property-inspector-key" title={conflictTitle(field.key, value)}>{field.key}</span>
-                  {readonly ? <span class="property-inspector-value" title={textValue(value?.value)}>{textValue(value?.value)}</span> : control(field, value, slot)}
-                  <span class="property-inspector-source">{value?.origin === "catalog" ? "App" : slot ? "Empty" : "Direct"}</span>
-                  <DefineButton name={field.key} value={value} />
-                  <Show when={!slot && field.storage === "app" && value?.origin === "catalog"}>
-                    <button class="property-inspector-transfer" disabled={props.disabled() || busy()} onClick={() => void transferField(field, "app")}>Promote to note</button>
-                  </Show>
-                  <Show when={!slot && field.storage === "app" && value?.origin !== "catalog"}>
-                    <button class="property-inspector-transfer" disabled={props.disabled() || busy()} onClick={() => void transferField(field, "markdown")}>Demote to app</button>
-                  </Show>
-                </div>
-              )}</For>
+              <For each={[...rows().keys()]}>{(id) => {
+                let last = rows().get(id)!;
+                const row = () => (last = rows().get(id) ?? last);
+                const value = () => row().value;
+                const { field, slot, readonly } = last;
+                let element!: HTMLDivElement;
+                onCleanup(() => {
+                  // A focused field fires change and blur as it is removed; neither may save.
+                  for (const type of ["change", "blur"]) element.addEventListener(type, (event) => event.stopPropagation(), true);
+                  setListDraftValues((values) => Object.fromEntries(Object.entries(values).filter(([key]) => !key.startsWith(`${field.key}:`))));
+                });
+                const body = readonly
+                  ? <span class="property-inspector-value" title={textValue(value()?.value)}>{textValue(value()?.value)}</span>
+                  : control(field, value, slot);
+                return (
+                  <div ref={element} class="property-inspector-row" data-origin={value()?.origin ?? (slot ? "empty" : undefined)} data-conflict={value()?.conflicted ? (value()!.conflict_kind ?? "unknown") : undefined}>
+                    <span class="property-inspector-key" title={conflictTitle(field.key, value())}>{field.key}</span>
+                    {body}
+                    <span class="property-inspector-source">{value()?.origin === "catalog" ? "App" : slot ? "Empty" : "Direct"}</span>
+                    <DefineButton name={field.key} value={value()} />
+                    <Show when={!slot && field.storage === "app" && value()?.origin === "catalog"}>
+                      <button class="property-inspector-transfer" disabled={props.disabled() || busy()} onClick={() => void transferField(field, "app")}>Promote to note</button>
+                    </Show>
+                    <Show when={!slot && field.storage === "app" && value()?.origin !== "catalog"}>
+                      <button class="property-inspector-transfer" disabled={props.disabled() || busy()} onClick={() => void transferField(field, "markdown")}>Demote to app</button>
+                    </Show>
+                  </div>
+                );
+              }}</For>
             </div>
 
             <Show when={availableTransitions(snapshot()).length > 0}>
@@ -1567,9 +1599,9 @@ export function PropertyInspector(props: Props) {
             </Show>
 
             <Show when={indirectRows().length > 0}>
-              <details class="property-inspector-inherited" open={indirectRows().length <= 5}>
+              <details class="property-inspector-inherited" open={inherited().length <= 5}>
                 <summary>Inherited / computed ({indirectRows().length})</summary>
-                <For each={indirectRows()}>{(property) => (
+                <For each={inherited()}>{(property) => (
                   <div class="property-inspector-row" data-origin={property.origin}>
                     <span class="property-inspector-key" title={property.key}>{property.key}</span>
                     <span class={`property-inspector-value${property.origin === "default" ? " property-inspector-muted" : ""}`} title={textValue(property.value)}>
@@ -1586,7 +1618,7 @@ export function PropertyInspector(props: Props) {
                           class="property-inspector-transfer"
                           aria-label={property.origin === "default" ? `Set ${property.key} value` : `Override ${property.key} here`}
                           disabled={props.disabled() || busy()}
-                          onClick={() => void writeField(field(), property, property.value, snapshot().target, snapshot().revision)}
+                          onClick={() => void writeField(field(), property, property.value, snapshot().target)}
                         >{property.origin === "default" ? "Set value" : "Override here"}</button>
                       )}
                     </Show>
