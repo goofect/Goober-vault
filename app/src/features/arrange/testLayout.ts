@@ -1,0 +1,36 @@
+// Test support: writes an `arrange` edit the way the core does, without its checks.
+
+import type { LayoutArrangedPanel, LayoutArrangement, LayoutEdit } from "../../host";
+import type { Path } from "./arrangeTree";
+
+type Json = Record<string, unknown>;
+
+export function applyArrange(file: Json, edit: LayoutEdit): Json {
+  if (edit.op !== "arrange") throw new Error(`unexpected ${edit.op}`);
+  const at = (path: Path) => path.reduce<unknown>((value, key) => {
+    const next = (value as Json | undefined)?.[key as string];
+    if (next === undefined) throw new Error(`nothing at ${path.join("/")}`);
+    return next;
+  }, file);
+  const used = new Set<string>();
+  const once = (path: Path) => {
+    const key = path.join("/");
+    if (used.has(key)) throw new Error(`${key} is used twice`);
+    used.add(key);
+    return at(path) as Json;
+  };
+  const tabs = (panels: LayoutArrangedPanel[]) => panels.map((panel) => panel.panel === "keep" ? once(panel.from as Path) : panel.value);
+  const node = (part: LayoutArrangement): Json => {
+    if (part.node === "unknown") return once(part.from as Path);
+    const kept: Json = part.from ? { ...once(part.from as Path) } : {};
+    if (part.from?.[0] === "docks") delete kept.size;
+    if (part.node === "tabs") return { ...kept, tabs: tabs(part.panels) };
+    if (part.children.length < 2) throw new Error("a split needs two parts");
+    const total = part.weights.reduce((sum, weight) => sum + weight, 0);
+    return { ...kept, type: part.direction, weights: part.weights.map((weight) => weight / total), children: part.children.map(node) };
+  };
+  const old = (file.docks ?? {}) as Record<string, Json>;
+  const docks = Object.fromEntries(Object.entries(old).filter(([, dock]) => dock.hidden === true));
+  for (const dock of edit.docks) docks[dock.side] = { ...old[dock.side], size: dock.size, tabs: tabs(dock.panels) };
+  return { ...file, root: node(edit.root), docks };
+}

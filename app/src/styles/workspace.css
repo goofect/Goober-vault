@@ -4,6 +4,8 @@
 
 @layer shell {
   .workspace-shell { @apply grid h-full; }
+  /* Arrange covers the workbench, so nothing raised inside it may show through. */
+  .workspace-shell[inert] { isolation: isolate; }
   .workspace-main { @apply min-h-0 min-w-0 overflow-hidden; grid-area: main; }
   .workspace-shell[data-fallback] .dv-tab .dv-default-tab-action { display: none; }
   /* A dock with one panel needs no tab strip: the panel's own heading names it. */

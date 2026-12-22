@@ -414,4 +414,13 @@ describe("ActiveLayoutSelect", () => {
     update!();
     expect(onChange).toHaveBeenCalledExactlyOnceWith(null);
   });
+
+  it("keeps showing the active layout when its document is replaced", () => {
+    const [layouts, setLayouts] = createSignal([layout("alpha", "Alpha")]);
+    dispose = render(() => <ActiveLayoutSelect layouts={layouts()} activeId="alpha" onChange={() => undefined} />, document.body);
+    const select = document.querySelector("select")!;
+    expect(select.value).toBe("alpha");
+    setLayouts([layout("alpha", "Alpha again")]);
+    expect(select.value).toBe("alpha");
+  });
 });

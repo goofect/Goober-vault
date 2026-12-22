@@ -16,6 +16,7 @@ import { errorText, host, type KeymapDiagnostic, type ZoomChange } from "./host"
 import { EditorView } from "@codemirror/view";
 import { openMenu } from "./features/file-tree/ContextMenu";
 import type { BlockMenuRequest } from "./features/editor/extensions";
+import { toggleArrange } from "./features/arrange/arrangeState";
 import { LAYOUT_MAKER_ACTIONS, openLayoutMaker, runLayoutMakerAction } from "./features/workspace/layoutMakerState";
 import { keymapSpecificity, matchesKeymapWhen, type KeymapFocusContext } from "./keymapWhen";
 import { composing } from "./ime";
@@ -182,6 +183,7 @@ export const commands: Command[] = [
       if (e) void trash(e.path);
     },
   },
+  { id: "layout.arrange", title: "Arrange the layout", run: toggleArrange },
   { id: "layout.maker.open", title: "Open the layout maker", run: openLayoutMaker },
   ...LAYOUT_MAKER_ACTIONS.map((action) => ({
     id: action.id,

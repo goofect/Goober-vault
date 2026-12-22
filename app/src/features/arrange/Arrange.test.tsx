@@ -1,0 +1,315 @@
+// @vitest-environment jsdom
+import { render } from "solid-js/web";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const hostMock = vi.hoisted(() => ({
+  layoutReadText: vi.fn(),
+  layoutMakerEdit: vi.fn(),
+  layoutRestoreText: vi.fn(),
+  layoutCopy: vi.fn(),
+  layoutDelete: vi.fn(),
+  layoutUndelete: vi.fn(),
+  layoutSaveText: vi.fn(),
+  savedViewsList: vi.fn(),
+}));
+vi.mock("../../host", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../host")>()),
+  host: { ...(await importOriginal<typeof import("../../host")>()).host, ...hostMock },
+}));
+
+import type { LayoutDocument, LayoutEdit } from "../../host";
+import { setState, state } from "../../state/vault";
+import { publishDeviceDockSizes, publishDeviceSplitWeights } from "../workspace/deviceSplitWeights";
+import { Arrange } from "./Arrange";
+import { arrangeOpen, closeArrange, toggleArrange } from "./arrangeState";
+import { applyArrange } from "./testLayout";
+
+type Json = Record<string, unknown>;
+interface Tabs { tabs: Array<{ kind: string }>; size?: number }
+
+const ALPHA = {
+  format: 2,
+  id: "alpha",
+  name: "Alpha",
+  root: { type: "row", weights: [1, 1], children: [{ tabs: [{ kind: "file_tree" }] }, { tabs: [{ kind: "editor" }] }] },
+};
+/** The vault's layout files, as text by ID. */
+let files: Map<string, string>;
+const hashOf = (text: string) => `h${[...text].reduce((sum, char) => (sum * 31 + char.charCodeAt(0)) >>> 0, 7)}`;
+const json = (id: string) => JSON.parse(files.get(id)!) as Json & { root: Json & Tabs & { children: Json[] }; docks: Record<string, Tabs> };
+const documentOf = (id: string): LayoutDocument => {
+  const text = files.get(id)!;
+  const value = JSON.parse(text) as Json;
+  const has = JSON.stringify(value).includes("\"kind\"");
+  return {
+    spec: {
+      format: 2, id, name: (value.name as string | undefined) ?? null, docks: [],
+      root: { node_type: "tabs", id: `${id}:/root`, panels: has ? [{ id: "p", name: "p", kind: "editor", follow_focus: false, raw: {} }] : [] },
+    } as LayoutDocument["spec"],
+    hash: hashOf(text), read_only: false, diagnostics: [], raw: value,
+  } as LayoutDocument;
+};
+const check = (id: string, hash: string | null) => {
+  if ((files.has(id) ? hashOf(files.get(id)!) : null) !== hash) throw new Error("layout changed on disk");
+};
+
+let root: HTMLDivElement;
+let dispose: (() => void) | undefined;
+const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+const names = () => [...root.querySelectorAll(".arrange-name")].map((name) => name.textContent);
+const button = (label: string) =>
+  [...root.querySelectorAll<HTMLButtonElement>("button")].find((candidate) => candidate.textContent?.trim() === label)!;
+const hint = () => root.querySelector("[role='status']")!.textContent;
+const pointer = (type: string, x: number, y: number, shiftKey = false) =>
+  new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: x, clientY: y, shiftKey });
+
+async function stroke(from: Element, points: Array<[number, number]>) {
+  from.dispatchEvent(pointer("pointerdown", ...points[0]));
+  points.slice(1).forEach(([x, y], index) => {
+    const [px, py] = points[index];
+    for (let step = 1; step <= 10; step += 1) {
+      window.dispatchEvent(pointer("pointermove", px + (x - px) * step / 10, py + (y - py) * step / 10));
+    }
+  });
+  window.dispatchEvent(pointer("pointerup", ...points[points.length - 1]));
+  await settle();
+}
+const spaceAt = (index: number) => root.querySelectorAll(".arrange-space")[index];
+async function open(active: string | null) {
+  setState("activeLayoutId", active);
+  dispose = render(() => <Arrange />, root);
+  await settle();
+}
+
+beforeEach(() => {
+  files = new Map([["alpha", `${JSON.stringify(ALPHA, null, 2)}\n`]]);
+  root = document.createElement("div");
+  document.body.append(root);
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1200);
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(800);
+  setState("vaultKey", "vault-alpha");
+  setState("readOnly", false);
+  setState("layoutRegistry", { layouts: [documentOf("alpha")], diagnostics: [] });
+  Object.values(hostMock).forEach((mock) => mock.mockReset());
+  hostMock.savedViewsList.mockResolvedValue({ views: [{ id: "topics", name: "Topics", kind: "board" }], diagnostics: [] });
+  hostMock.layoutReadText.mockImplementation(async (id: string) => ({ text: files.get(id)!, hash: hashOf(files.get(id)!) }));
+  hostMock.layoutMakerEdit.mockImplementation(async (request: { id: string; edit: LayoutEdit; expected_hash: string }) => {
+    check(request.id, request.expected_hash);
+    const before = files.get(request.id)!;
+    const value = request.edit.op === "set_layout_name"
+      ? { ...JSON.parse(before), name: request.edit.name }
+      : applyArrange(JSON.parse(before), request.edit);
+    const text = `${JSON.stringify(value, null, 2)}\n`;
+    files.set(request.id, text);
+    return { document: documentOf(request.id), text, previous_text: before, changed: text !== before, reapplied: false };
+  });
+  hostMock.layoutRestoreText.mockImplementation(async (request: { id: string; text: string; expected_hash: string }) => {
+    check(request.id, request.expected_hash);
+    files.set(request.id, request.text);
+    return documentOf(request.id);
+  });
+  hostMock.layoutSaveText.mockImplementation(async (request: { id: string; raw_json: string; expected_hash: string | null }) => {
+    check(request.id, request.expected_hash);
+    files.set(request.id, request.raw_json);
+    return documentOf(request.id);
+  });
+});
+
+afterEach(async () => {
+  dispose?.();
+  dispose = undefined;
+  await settle();
+  root.remove();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  publishDeviceDockSizes({});
+  publishDeviceSplitWeights({});
+  setState("vaultKey", null);
+  setState("activeLayoutId", null);
+  setState("layoutRegistry", null);
+  closeArrange();
+});
+
+describe("Arrange", () => {
+  it("divides a space where a line is drawn, and saves it", async () => {
+    await open("alpha");
+    expect(names()).toEqual(["Files", "Note"]);
+    await stroke(spaceAt(1), [[900, 300], [1190, 302]]);
+    expect(names()).toEqual(["Files", "Choose", "Note"]);
+    const saved = json("alpha").root.children[1] as unknown as { type: string; weights: number[] };
+    expect(saved.type).toBe("column");
+    expect(saved.weights[0]).toBeCloseTo(302 / 800, 5);
+    expect(hint()).toContain("Divided");
+  });
+
+  it("fills a space from its panel, with a saved view beside a built-in panel", async () => {
+    await open("alpha");
+    await stroke(spaceAt(1), [[900, 300], [1190, 302]]);
+    await stroke(spaceAt(1), [[900, 100]]);
+    const box = (label: string) => [...root.querySelectorAll("label")].find((item) => item.textContent === label)!.querySelector("input")!;
+    box("Problems").click();
+    await settle();
+    box("Topics").click();
+    await settle();
+    expect(names()).toContain("Problems + Topics");
+    expect(JSON.stringify(json("alpha"))).toContain('{"kind":"board","name":"Topics","source":{"view":"topics"}}');
+    box("Problems").click();
+    await settle();
+    expect(names()).toContain("Topics");
+  });
+
+  it("swaps two spaces when a name is dragged onto the other", async () => {
+    await open("alpha");
+    await stroke(root.querySelectorAll(".arrange-name")[0], [[300, 400], [900, 400]]);
+    expect(names()).toEqual(["Note", "Files"]);
+    expect((json("alpha").root.children[0] as unknown as Tabs).tabs[0].kind).toBe("editor");
+  });
+
+  it("rubs out a line that is scribbled over, and undoes and redoes with exact text", async () => {
+    await open("alpha");
+    const before = files.get("alpha")!;
+    await stroke(spaceAt(0), [[550, 300], [650, 320], [550, 340], [650, 360], [550, 380]]);
+    expect(names()).toHaveLength(1);
+    const after = files.get("alpha")!;
+    button("Undo").click();
+    await settle();
+    expect(files.get("alpha")).toBe(before);
+    expect(names()).toEqual(["Files", "Note"]);
+    button("Redo").click();
+    await settle();
+    expect(files.get("alpha")).toBe(after);
+  });
+
+  it("moves and rubs out a line with the keyboard", async () => {
+    await open("alpha");
+    const line = () => root.querySelector<HTMLElement>("[role='separator']")!;
+    line().focus();
+    for (let step = 0; step < 3; step += 1) line().dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", shiftKey: true, bubbles: true }));
+    expect(line().getAttribute("aria-valuenow")).toBe("660");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(hostMock.layoutMakerEdit).toHaveBeenCalledTimes(1);
+    line().dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true }));
+    await settle();
+    expect(names()).toHaveLength(1);
+  });
+
+  it("keeps a change made while the one before it is being written", async () => {
+    await open("alpha");
+    const write = hostMock.layoutMakerEdit.getMockImplementation()!;
+    let release!: () => void;
+    hostMock.layoutMakerEdit.mockImplementationOnce(async (request) => {
+      await new Promise<void>((resolve) => { release = resolve; });
+      return write(request);
+    });
+    await stroke(spaceAt(1), [[900, 300], [1190, 302]]);
+    await stroke(spaceAt(0), [[100, 500], [590, 500]]);
+    release();
+    await settle();
+    expect(hostMock.layoutMakerEdit).toHaveBeenCalledTimes(2);
+    expect(json("alpha").root.children.map((child) => child.type)).toEqual(["column", "column"]);
+  });
+
+  it("starts from the sizes on screen, and Undo goes back to them", async () => {
+    publishDeviceSplitWeights({ alpha: { "alpha:/root": { "alpha:/root/children/0": 1, "alpha:/root/children/1": 3 } } });
+    const forgotten = vi.fn();
+    window.addEventListener("workspace:forget-sizes", forgotten);
+    await open("alpha");
+    expect((spaceAt(0) as HTMLElement).style.width).toBe("300px");
+    await stroke(spaceAt(1), [[900, 300], [1190, 302]]);
+    expect(forgotten).toHaveBeenCalled();
+    window.removeEventListener("workspace:forget-sizes", forgotten);
+    button("Undo").click();
+    await settle();
+    expect(names()).toEqual(["Files", "Note"]);
+    expect((spaceAt(0) as HTMLElement).style.width).toBe("300px");
+  });
+
+  it("shows the fallback without writing, and the first change makes a layout", async () => {
+    files.clear();
+    setState("layoutRegistry", { layouts: [], diagnostics: [] });
+    await open(null);
+    expect(names()).toEqual(["Files", "Note", "Properties"]);
+    expect(hostMock.layoutSaveText).not.toHaveBeenCalled();
+    await stroke(spaceAt(1), [[400, 500], [900, 500]]);
+    expect([...files.keys()]).toEqual(["layout-1"]);
+    expect(state.activeLayoutId).toBe("layout-1");
+    expect(Object.keys(json("layout-1").docks)).toEqual(["left", "right"]);
+    expect(json("layout-1").root.type).toBe("column");
+    button("Undo").click();
+    await settle();
+    expect(names()).toEqual(["Files", "Note", "Properties"]);
+  });
+
+  it("makes a new layout as one empty space, used once it shows something", async () => {
+    await open("alpha");
+    button("New").click();
+    await settle();
+    expect(root.querySelector("h2")!.textContent).toBe("Draw a line to start");
+    expect(state.activeLayoutId).toBe("alpha");
+    await stroke(spaceAt(0), [[600, 400]]);
+    [...root.querySelectorAll("label")].find((item) => item.textContent === "Note")!.querySelector("input")!.click();
+    await settle();
+    expect(state.activeLayoutId).toBe("layout-2");
+  });
+
+  it("reads the file again when it changed elsewhere, and writes nothing over it", async () => {
+    await open("alpha");
+    files.set("alpha", `${JSON.stringify({ ...ALPHA, root: { tabs: [{ kind: "diagnostics" }] } })}\n`);
+    const theirs = files.get("alpha");
+    await stroke(spaceAt(1), [[900, 300], [1190, 302]]);
+    expect(files.get("alpha")).toBe(theirs);
+    expect(names()).toEqual(["Problems"]);
+    expect(hint()).toContain("layout changed on disk");
+  });
+
+  it("changes nothing in a file that cannot be read", async () => {
+    hostMock.layoutReadText.mockRejectedValue(new Error("not valid JSON"));
+    await open("alpha");
+    expect(root.querySelector("[role='alert']")!.textContent).toContain("nothing will be written");
+    expect(button("Start over").disabled).toBe(true);
+  });
+
+  it("goes between layouts without calling the other one changed", async () => {
+    files.set("bravo", `${JSON.stringify({ format: 2, id: "bravo", name: "Bravo", root: { tabs: [{ kind: "diagnostics" }] } })}\n`);
+    setState("layoutRegistry", { layouts: [documentOf("alpha"), documentOf("bravo")], diagnostics: [] });
+    await open("alpha");
+    button("Bravo").click();
+    await settle();
+    expect(names()).toEqual(["Problems"]);
+    expect(hint()).not.toContain("changed outside");
+    expect(state.activeLayoutId).toBe("bravo");
+  });
+
+  it("deletes a layout and brings it back", async () => {
+    await open("alpha");
+    const text = files.get("alpha")!;
+    hostMock.layoutDelete.mockImplementation(async () => { files.delete("alpha"); return { deleted_as: "alpha.1" }; });
+    hostMock.layoutUndelete.mockImplementation(async () => { files.set("alpha", text); return documentOf("alpha"); });
+    button("Alpha").click();
+    button("Delete this layout").click();
+    await settle();
+    expect(state.activeLayoutId).toBeNull();
+    expect(names()).toEqual(["Files", "Note", "Properties"]);
+    button("Bring it back").click();
+    await settle();
+    expect(state.activeLayoutId).toBe("alpha");
+    expect(names()).toEqual(["Files", "Note"]);
+  });
+
+  it("keeps saving after an Undo that had nothing left to write", async () => {
+    await open("alpha");
+    await stroke(spaceAt(1), [[900, 300], [1190, 302]]);
+    button("Undo").click();
+    await settle();
+    await stroke(spaceAt(0), [[100, 500], [590, 500]]);
+    expect(json("alpha").root.children[0].type).toBe("column");
+  });
+
+  it("opens and closes from one command", () => {
+    toggleArrange();
+    expect(arrangeOpen()).toBe(true);
+    toggleArrange();
+    expect(arrangeOpen()).toBe(false);
+  });
+});

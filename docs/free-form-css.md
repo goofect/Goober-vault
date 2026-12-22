@@ -49,6 +49,8 @@ When to move up a rung: the makers cover the common cases and deliberately stop 
 
 A layout maker edits `.notes-app/layouts/<id>.json` (`W1`). It opens from the palette (`layout.maker.open`) as a sheet beside the workbench. The workbench itself is the preview, so each change shows as it is made. It is a sheet and not a panel kind, so the closed list in D31 does not change.
 
+To draw a layout instead, use [Arrange](spec/workbench-and-styling.md#arrange). Both write the same files.
+
 **What it shows.** The active layout as an outline: nested `row` and `column` containers, tab groups, the three docks, and every panel with its kind and name.
 
 **What it can do** (closed list):

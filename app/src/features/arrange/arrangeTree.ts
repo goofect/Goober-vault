@@ -1,0 +1,390 @@
+// The tree that Arrange draws on: lines divide the window, spaces hold panels. Sizes are pixels of
+// the window being arranged. The core writes the file; this only works out where things go and says
+// it as one `arrange` edit (REQ-WRK-26). Nothing here names a panel, view or layout (INV-OPEN-01).
+
+import type { LayoutArrangedDock, LayoutArrangedPanel, LayoutArrangement, LayoutEdit, LayoutPathSegment } from "../../host";
+import { resolveSplitWeights } from "../workspace/splitWeights";
+
+export type Direction = "row" | "column";
+export type DockSide = "left" | "right" | "bottom";
+export type Path = LayoutPathSegment[];
+
+/** A panel in a space. One without `from` is not in the file yet. */
+export interface Item {
+  uid: number;
+  from?: Path;
+  panel: Record<string, unknown>;
+}
+
+export interface Space {
+  id: number;
+  items: readonly Item[];
+  from?: Path;
+  /** A node this version does not understand. It moves as it is. */
+  unknown?: boolean;
+  /** Still a dock, as long as it stays at that edge of the window. */
+  dock?: DockSide;
+}
+
+export interface Split {
+  id: number;
+  dir: Direction;
+  a: Tree;
+  b: Tree;
+  sa: number;
+  sb: number;
+  from?: Path;
+}
+
+export type Tree = Space | Split;
+
+export interface PlacedSpace { space: Space; x: number; y: number; w: number; h: number }
+export interface PlacedLine { split: Split; x: number; y: number; length: number; start: number; a: number; b: number }
+export interface Placed { spaces: PlacedSpace[]; lines: PlacedLine[] }
+
+/** The least a space may measure: the workbench gives a panel no less. */
+export const LEAST = 100;
+
+let serial = 1;
+export const isSplit = (tree: Tree): tree is Split => "dir" in tree;
+export const space = (items: readonly Item[] = [], more: Partial<Space> = {}): Space => ({ id: serial++, items, ...more });
+export const split = (dir: Direction, a: Tree, b: Tree, sa: number, sb: number, from?: Path): Split =>
+  ({ id: serial++, dir, a, b, sa, sb, ...(from ? { from } : {}) });
+export const newItem = (panel: Record<string, unknown>): Item => ({ uid: serial++, panel });
+
+const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(high, value));
+
+export const spacesOf = (tree: Tree): Space[] => isSplit(tree) ? [...spacesOf(tree.a), ...spacesOf(tree.b)] : [tree];
+
+export function find(tree: Tree, id: number): Tree | null {
+  if (tree.id === id) return tree;
+  return isSplit(tree) ? find(tree.a, id) ?? find(tree.b, id) : null;
+}
+
+export function findSplit(tree: Tree, id: number): Split | null {
+  const found = find(tree, id);
+  return found && isSplit(found) ? found : null;
+}
+
+export function findSpace(tree: Tree, id: number): Space | null {
+  const found = find(tree, id);
+  return found && !isSplit(found) ? found : null;
+}
+
+function replace(tree: Tree, id: number, by: (node: Tree) => Tree): Tree {
+  if (tree.id === id) return by(tree);
+  if (!isSplit(tree)) return tree;
+  const a = replace(tree.a, id, by);
+  const b = replace(tree.b, id, by);
+  return a === tree.a && b === tree.b ? tree : { ...tree, a, b };
+}
+
+export const changeSpace = (tree: Tree, id: number, by: (space: Space) => Tree): Tree =>
+  replace(tree, id, (node) => isSplit(node) ? node : by(node));
+
+export function place(tree: Tree, w: number, h: number, x = 0, y = 0, out: Placed = { spaces: [], lines: [] }): Placed {
+  if (!isSplit(tree)) {
+    out.spaces.push({ space: tree, x, y, w, h });
+    return out;
+  }
+  const row = tree.dir === "row";
+  const [a, b] = share(tree, row ? w : h);
+  out.lines.push({ split: tree, x: row ? x + a : x, y: row ? y : y + a, length: row ? h : w, start: row ? x : y, a, b });
+  place(tree.a, row ? a : w, row ? h : a, x, y, out);
+  return place(tree.b, row ? b : w, row ? h : b, row ? x + a : x, row ? y : y + a, out);
+}
+
+function share(node: Split, total: number): [number, number] {
+  const sum = node.sa + node.sb;
+  if (sum === total) return [node.sa, node.sb];
+  const a = Math.round(sum > 0 ? total * node.sa / sum : total / 2);
+  return [a, total - a];
+}
+
+/** Fits the tree to a window, so that an edit starts from the sizes on screen. */
+export function settle(tree: Tree, w: number, h: number): Tree {
+  if (!isSplit(tree)) return tree;
+  const row = tree.dir === "row";
+  const [sa, sb] = share(tree, row ? w : h);
+  return { ...tree, sa, sb, a: settle(tree.a, row ? sa : w, row ? h : sa), b: settle(tree.b, row ? sb : w, row ? h : sb) };
+}
+
+type Side = "start" | "end";
+
+/** Adds `by` at one side. Only the space that touches that side changes size. */
+function grow(tree: Tree, dir: Direction, by: number, side: Side): Tree {
+  if (!isSplit(tree)) return tree;
+  if (tree.dir !== dir) return { ...tree, a: grow(tree.a, dir, by, side), b: grow(tree.b, dir, by, side) };
+  return side === "start"
+    ? { ...tree, sa: tree.sa + by, a: grow(tree.a, dir, by, side) }
+    : { ...tree, sb: tree.sb + by, b: grow(tree.b, dir, by, side) };
+}
+
+/** How much the spaces at one side can give up. */
+function spare(tree: Tree, dir: Direction, size: number, side: Side): number {
+  if (!isSplit(tree)) return Math.max(0, size - LEAST);
+  if (tree.dir !== dir) return Math.min(spare(tree.a, dir, size, side), spare(tree.b, dir, size, side));
+  return side === "start" ? spare(tree.a, dir, tree.sa, side) : spare(tree.b, dir, tree.sb, side);
+}
+
+/** Moves a line so that its first side measures `to`. */
+export function slide(tree: Tree, id: number, to: number): Tree {
+  return replace(tree, id, (node) => {
+    if (!isSplit(node)) return node;
+    const by = clamp(Math.round(to) - node.sa, -spare(node.a, node.dir, node.sa, "end"), spare(node.b, node.dir, node.sb, "start"));
+    return by === 0 ? node : {
+      ...node,
+      sa: node.sa + by,
+      sb: node.sb - by,
+      a: grow(node.a, node.dir, by, "end"),
+      b: grow(node.b, node.dir, -by, "start"),
+    };
+  });
+}
+
+/** Divides a space with one line. The larger part keeps what was there. */
+export function cut(tree: Tree, id: number, dir: Direction, at: number, size: number): Tree {
+  return replace(tree, id, (node) => {
+    const a = Math.round(at);
+    return a >= size - a ? split(dir, node, space(), a, size - a) : split(dir, space(), node, a, size - a);
+  });
+}
+
+/** Divides a space into equal parts. */
+export function divide(tree: Tree, id: number, dir: Direction, parts: number, size: number): Tree {
+  const equal = (first: Tree, count: number, total: number): Tree => {
+    if (count < 2) return first;
+    const a = Math.round(total / count);
+    return split(dir, first, equal(space(), count - 1, total - a), a, total - a);
+  };
+  return replace(tree, id, (node) => equal(node, parts, size));
+}
+
+/** What is left of a split when one side goes. It keeps the split's own place in the file. */
+function survivor(node: Split, side: "a" | "b"): Tree {
+  const rest = node[side];
+  return isSplit(rest) && rest.dir === node.dir && !rest.from && node.from ? { ...rest, from: node.from } : rest;
+}
+
+/** Removes a space. Its neighbour takes the room. */
+export function remove(tree: Tree, id: number): Tree {
+  if (!isSplit(tree)) return tree;
+  if (tree.a.id === id) return grow(survivor(tree, "b"), tree.dir, tree.sa, "start");
+  if (tree.b.id === id) return grow(survivor(tree, "a"), tree.dir, tree.sb, "end");
+  const a = remove(tree.a, id);
+  const b = remove(tree.b, id);
+  return a === tree.a && b === tree.b ? tree : { ...tree, a, b };
+}
+
+function edgeSpace(tree: Tree, dir: Direction, side: Side): Space {
+  if (!isSplit(tree)) return tree;
+  return edgeSpace(tree.dir === dir && side === "end" ? tree.b : tree.a, dir, side);
+}
+
+export interface Joined { tree: Tree; gone: Space; into: Space }
+
+/** Rubs out a line. What was on both sides ends up in one space, as tabs. Null when both sides are divided. */
+export function join(tree: Tree, id: number): Joined | null {
+  const node = findSplit(tree, id);
+  if (!node) return null;
+  const a = isSplit(node.a) ? null : node.a;
+  const b = isSplit(node.b) ? null : node.b;
+  const empty = (part: Space) => part.items.length === 0 && !part.unknown;
+  const firstGoes = a !== null
+    && (b === null || (empty(a) && !empty(b)) || (empty(a) === empty(b) && node.sa < node.sb));
+  const gone = firstGoes ? a : b;
+  if (!gone) return null;
+  const into = edgeSpace(firstGoes ? node.b : node.a, node.dir, firstGoes ? "start" : "end");
+  if (gone.unknown || (into.unknown && gone.items.length > 0)) return null;
+  return {
+    gone,
+    into,
+    tree: changeSpace(remove(tree, gone.id), into.id, (kept) => ({ ...kept, items: [...kept.items, ...gone.items] })),
+  };
+}
+
+/** Two spaces trade what they hold. No size changes. */
+export function trade(tree: Tree, first: number, second: number): Tree {
+  const a = findSpace(tree, first);
+  const b = findSpace(tree, second);
+  if (!a || !b || a === b) return tree;
+  if (!a.unknown && !b.unknown) {
+    return changeSpace(changeSpace(tree, first, (node) => ({ ...node, items: b.items })), second, (node) => ({ ...node, items: a.items }));
+  }
+  // A node this version does not understand moves whole, and cannot be a dock.
+  const whole = (from: Space, id: number): Space => {
+    const { dock: _dock, ...rest } = from;
+    return { ...rest, id };
+  };
+  return changeSpace(changeSpace(tree, first, () => whole(b, first)), second, () => whole(a, second));
+}
+
+export interface Box { l: number; r: number; t: number; b: number }
+
+/** Cuts a box out of a space with straight lines. What was there moves to the largest part around it. */
+export function carve(tree: Tree, id: number, w: number, h: number, box: Box): { tree: Tree; inner: number; x: number; y: number; w: number; h: number } | null {
+  const low = (value: number) => value < LEAST ? 0 : Math.round(value);
+  const high = (value: number, total: number) => value > total - LEAST ? total : Math.round(value);
+  const [l, r, t, b] = [low(box.l), high(box.r, w), low(box.t), high(box.b, h)];
+  if (r - l < LEAST || b - t < LEAST || (l === 0 && t === 0 && r === w && b === h)) return null;
+  const inner = space();
+  const around: Array<{ id: number; area: number }> = [];
+  const piece = (width: number, height: number) => {
+    const part = space();
+    around.push({ id: part.id, area: width * height });
+    return part;
+  };
+  const columnOf = (node: Tree, width: number) => {
+    const lower = b < h ? split("column", node, piece(width, h - b), b - t, h - b) : node;
+    return t ? split("column", piece(width, t), lower, t, h - t) : lower;
+  };
+  const rowOf = (node: Tree, height: number) => {
+    const right = r < w ? split("row", node, piece(w - r, height), r - l, w - r) : node;
+    return l ? split("row", piece(l, height), right, l, w - l) : right;
+  };
+  // The lines along the longer side run the whole way.
+  const all = (b - t) / h >= (r - l) / w ? rowOf(columnOf(inner, r - l), h) : columnOf(rowOf(inner, b - t), w);
+  const keep = around.reduce((best, part) => part.area > best.area ? part : best).id;
+  return { tree: replace(tree, id, (node) => replace(all, keep, () => node)), inner: inner.id, x: l, y: t, w: r - l, h: b - t };
+}
+
+const object = (value: unknown): Record<string, unknown> | null =>
+  value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
+
+export interface DeviceSizes {
+  splits: Readonly<Record<string, Readonly<Record<string, number>>>>;
+  docks: Readonly<Record<string, number>>;
+}
+
+/** Reads a layout file's JSON as a tree of `w` by `h`, at the sizes this device shows. */
+export function readTree(raw: unknown, layoutId: string, w: number, h: number, device: DeviceSizes = { splits: {}, docks: {} }): Tree {
+  const items = (tabs: readonly unknown[], path: Path): Item[] =>
+    tabs.map((panel, index) => ({ uid: serial++, from: [...path, "tabs", index], panel: object(panel) ?? {} }));
+  const read = (value: unknown, path: Path): Tree => {
+    const node = object(value);
+    const dir = node?.type;
+    if (node && (dir === "row" || dir === "column") && Array.isArray(node.children) && node.children.length > 0) {
+      const id = `${layoutId}:/${path.join("/")}`;
+      const declared = Array.isArray(node.weights) ? node.weights : [];
+      const own = device.splits[id] ?? {};
+      const weights = resolveSplitWeights(node.children.map((_, index) => {
+        const weight: unknown = own[`${id}/children/${index}`] ?? declared[index];
+        return typeof weight === "number" ? weight : null;
+      }));
+      const children = node.children.map((child, index) => read(child, [...path, "children", index]));
+      const nest = (index: number): Tree => {
+        if (index === children.length - 1) return children[index];
+        const rest = weights.slice(index + 1).reduce((sum, weight) => sum + weight, 0);
+        // Fractions here; `settle` turns them into pixels.
+        return split(dir, children[index], nest(index + 1), weights[index], rest, index === 0 ? path : undefined);
+      };
+      return nest(0);
+    }
+    if (node && node.type === undefined && Array.isArray(node.tabs)) return space(items(node.tabs, path), { from: path });
+    return space([], { from: path, unknown: true });
+  };
+  let tree = read(object(raw)?.root, ["root"]);
+  const docks = object(object(raw)?.docks);
+  for (const side of ["bottom", "right", "left"] as const) {
+    const dock = object(docks?.[side]);
+    if (!dock || !Array.isArray(dock.tabs) || dock.hidden === true) continue;
+    const declared = typeof dock.size === "number" && dock.size >= 0.02 && dock.size <= 0.9 ? dock.size : 0.2;
+    const size = device.docks[side] ?? declared;
+    const part = space(items(dock.tabs, ["docks", side]), { from: ["docks", side], dock: side });
+    // Left and right are shares of the whole window, so the second one is a larger share of the rest.
+    if (side === "bottom") tree = split("column", tree, part, 1 - size, size);
+    else if (side === "right") tree = split("row", tree, part, w - size * w - leftShare(docks, device) * w, size * w);
+    else tree = split("row", part, tree, size, 1 - size);
+  }
+  return settle(tree, w, h);
+}
+
+function leftShare(docks: Record<string, unknown> | null, device: DeviceSizes): number {
+  const left = object(docks?.left);
+  if (!left || !Array.isArray(left.tabs) || left.hidden === true) return 0;
+  return device.docks.left ?? (typeof left.size === "number" && left.size >= 0.02 && left.size <= 0.9 ? left.size : 0.2);
+}
+
+/** Where every node and panel of a tree is once the edit is written. */
+export type Places = ReadonlyMap<number, Path>;
+
+function takeDock(tree: Tree, side: DockSide): { dock: Space; size: number; rest: Tree } | null {
+  const dir: Direction = side === "bottom" ? "column" : "row";
+  if (!isSplit(tree) || tree.dir !== dir) return null;
+  const [near, far] = side === "left" ? ["a", "b"] as const : ["b", "a"] as const;
+  const child = tree[near];
+  const size = side === "left" ? tree.sa : tree.sb;
+  if (!isSplit(child)) return child.dock === side && !child.unknown ? { dock: child, size, rest: survivor(tree, far) } : null;
+  const taken = takeDock(child, side);
+  if (!taken) return null;
+  const rest = side === "left"
+    ? { ...tree, a: taken.rest, sa: tree.sa - taken.size }
+    : { ...tree, b: taken.rest, sb: tree.sb - taken.size };
+  return { ...taken, rest };
+}
+
+/** Says a tree of `w` by `h` as one edit, and where each part of it lands in the file. */
+export function arrangeEdit(tree: Tree, w: number, h: number): { edit: LayoutEdit; places: Places } {
+  const places = new Map<number, Path>();
+  const docks: LayoutArrangedDock[] = [];
+  const panelsOf = (items: readonly Item[], path: Path): LayoutArrangedPanel[] => items.map((item, index) => {
+    places.set(item.uid, [...path, "tabs", index]);
+    return item.from ? { panel: "keep", from: item.from } : { panel: "add", value: item.panel };
+  });
+  let rest = settle(tree, w, h);
+  for (const side of ["left", "right", "bottom"] as const) {
+    const taken = takeDock(rest, side);
+    const share = taken ? taken.size / (side === "bottom" ? h : w) : 0;
+    if (!taken || share < 0.02 || share > 0.9) continue;
+    const path: Path = ["docks", side];
+    places.set(taken.dock.id, path);
+    docks.push({ side, size: share, panels: panelsOf(taken.dock.items, path) });
+    rest = taken.rest;
+  }
+  const write = (node: Tree, path: Path): LayoutArrangement => {
+    places.set(node.id, path);
+    if (!isSplit(node)) {
+      if (node.unknown && node.from) return { node: "unknown", from: node.from };
+      return { node: "tabs", from: node.from ?? null, panels: panelsOf(node.items, path) };
+    }
+    // Lines drawn beside each other are one split in the file.
+    const parts: Array<{ tree: Tree; size: number }> = [];
+    const collect = (part: Tree, size: number) => {
+      if (isSplit(part) && part.dir === node.dir && !part.from) {
+        collect(part.a, part.sa);
+        collect(part.b, part.sb);
+      } else parts.push({ tree: part, size });
+    };
+    collect(node.a, node.sa);
+    collect(node.b, node.sb);
+    return {
+      node: "split",
+      from: node.from ?? null,
+      direction: node.dir,
+      weights: parts.map((part) => Math.max(part.size, 1)),
+      children: parts.map((part, index) => write(part.tree, [...path, "children", index])),
+    };
+  };
+  const root = write(rest, ["root"]);
+  return { edit: { op: "arrange", root, docks }, places };
+}
+
+/** After a save, points a tree at the file as it is now. The tree may have been edited since. */
+export function rebase(tree: Tree, places: Places, saved: Tree): Tree {
+  const dockIds = new Set(spacesOf(saved).filter((part) => part.dock && places.get(part.id)?.[0] === "docks").map((part) => part.id));
+  const at = <T extends { from?: Path }>(node: T, id: number): T => {
+    const { from: _from, ...rest } = node;
+    const path = places.get(id);
+    return (path ? { ...rest, from: path } : rest) as T;
+  };
+  const visit = (node: Tree): Tree => {
+    if (isSplit(node)) return { ...at(node, node.id), a: visit(node.a), b: visit(node.b) };
+    const { dock, ...rest } = at(node, node.id);
+    return {
+      ...rest,
+      ...(dock && dockIds.has(node.id) ? { dock } : {}),
+      items: node.items.map((item) => at(item, item.uid)),
+    };
+  };
+  return visit(tree);
+}

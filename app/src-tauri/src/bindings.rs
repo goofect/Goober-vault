@@ -17,11 +17,12 @@ use notes_core::graph::{
 use notes_core::index::{IdentityCandidate, IdentityMatch, IdentityReview};
 use notes_core::keymap::{KeymapBinding, KeymapDiagnostic, KeymapFile};
 use notes_core::layouts::{
-    LayoutChild, LayoutCopyRequest, LayoutDeleteRequest, LayoutDeleteResult, LayoutDiagnostic,
-    LayoutDirection, LayoutDocument, LayoutDraftEditRequest, LayoutDraftEditResult, LayoutEdit,
-    LayoutMakerEditRequest, LayoutMakerEditResult, LayoutNode, LayoutPanelEntry, LayoutPanelTarget,
-    LayoutPathSegment, LayoutRegistry, LayoutRestoreTextRequest, LayoutSaveRequest,
-    LayoutSaveTextRequest, LayoutSpec, LayoutTextRead, LayoutTreeNodeKind, LayoutUndeleteRequest,
+    LayoutArrangedDock, LayoutArrangedPanel, LayoutArrangement, LayoutChild, LayoutCopyRequest,
+    LayoutDeleteRequest, LayoutDeleteResult, LayoutDiagnostic, LayoutDirection, LayoutDocument,
+    LayoutDraftEditRequest, LayoutDraftEditResult, LayoutEdit, LayoutMakerEditRequest,
+    LayoutMakerEditResult, LayoutNode, LayoutPanelEntry, LayoutPanelTarget, LayoutPathSegment,
+    LayoutRegistry, LayoutRestoreTextRequest, LayoutSaveRequest, LayoutSaveTextRequest, LayoutSpec,
+    LayoutTextRead, LayoutTreeNodeKind, LayoutUndeleteRequest,
 };
 use notes_core::live::{LiveBlock, LiveParse};
 use notes_core::metadata::{
@@ -208,6 +209,9 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         LayoutUndeleteRequest,
         LayoutDraftEditResult,
         LayoutEdit,
+        LayoutArrangement,
+        LayoutArrangedPanel,
+        LayoutArrangedDock,
         LayoutPathSegment,
         LayoutTreeNodeKind,
         LayoutNode,

@@ -5,8 +5,10 @@ import { lazy, Show, Suspense } from "solid-js";
 import { state } from "./state/vault";
 import { defineRelationRequest, defineTypeRequest, newConceptRequest } from "./features/definitions/dialogState";
 import { libraryOpen } from "./features/library/state";
+import { arrangeOpen } from "./features/arrange/arrangeState";
 import { layoutMakerOpen } from "./features/workspace/layoutMakerState";
 
+const Arrange = lazy(() => import("./features/arrange/Arrange").then(({ Arrange: component }) => ({ default: component })));
 const Workspace = lazy(() => import("./features/workspace/Workspace").then(({ Workspace: component }) => ({ default: component })));
 const ConstructorPicker = lazy(() => import("./features/constructors/ConstructorPicker").then(({ ConstructorPicker: component }) => ({ default: component })));
 const DefineRelationDialog = lazy(() => import("./features/definitions/DefineRelationDialog").then(({ DefineRelationDialog: component }) => ({ default: component })));
@@ -28,6 +30,11 @@ export function App() {
       <Suspense fallback={<div class="workspace" aria-label="Workspace" aria-busy="true" />}>
         <Workspace />
       </Suspense>
+      <Show when={arrangeOpen()}>
+        <Suspense>
+          <Arrange />
+        </Suspense>
+      </Show>
       <Show when={layoutMakerOpen()}>
         <Suspense>
           <LayoutMaker />
