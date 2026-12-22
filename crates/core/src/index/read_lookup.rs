@@ -520,6 +520,40 @@ where
         self.suggest_links_for_note_filtered(current_note, Some(field), query, limit, range)
     }
 
+    /// The `disambiguate_by` keys of one link field of a note, none when it declares none.
+    fn disambiguation_keys(&self, file_id: &str, field: &str) -> Result<Vec<String>> {
+        let declared: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT disambiguate_json FROM field_rules
+                 WHERE file_id=?1 AND key=?2 COLLATE NOCASE AND value_type='link'",
+                params![file_id, field],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten();
+        Ok(declared
+            .as_deref()
+            .map(serde_json::from_str::<Vec<String>>)
+            .transpose()
+            .map_err(|error| Error::Catalog(error.to_string()))?
+            .unwrap_or_default())
+    }
+
+    /// Whether a link field of the note at `path` ranks its candidates by `disambiguate_by`.
+    pub fn field_disambiguates(&self, path: &str, field: &str) -> Result<bool> {
+        let file_id: Option<String> = self
+            .conn
+            .query_row("SELECT file_id FROM files WHERE path=?1", [path], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        match file_id {
+            Some(file_id) => Ok(!self.disambiguation_keys(&file_id, field)?.is_empty()),
+            None => Ok(false),
+        }
+    }
+
     pub(super) fn suggest_links_for_note_filtered(
         &self,
         current_note: &str,
@@ -537,25 +571,10 @@ where
             )
             .optional()?
             .ok_or_else(|| Error::NotANote(current_note.to_string()))?;
-        let disambiguate: Option<String> = field
-            .map(|field| {
-                self.conn
-                    .query_row(
-                        "SELECT disambiguate_json FROM field_rules
-                         WHERE file_id=?1 AND key=?2 COLLATE NOCASE AND value_type='link'",
-                        params![file_id, field],
-                        |row| row.get(0),
-                    )
-                    .optional()
-            })
-            .transpose()?
-            .flatten();
-        let keys = disambiguate
-            .as_deref()
-            .map(serde_json::from_str::<Vec<String>>)
-            .transpose()
-            .map_err(|error| Error::Catalog(error.to_string()))?
-            .unwrap_or_default();
+        let keys = match field {
+            Some(field) => self.disambiguation_keys(&file_id, field)?,
+            None => Vec::new(),
+        };
         if keys.is_empty() && range.is_empty() {
             return self.suggest_links(query, limit);
         }

@@ -2,7 +2,8 @@
 
 This contract is implemented in `crates/core/src/note.rs`, coordinated by
 `VaultSession` in `crates/core/src/session.rs`, and exposed through the
-renderer-independent Host API as `note_read`, `note_check`, and `note_save`.
+renderer-independent Host API as `note_read`, `note_check`, `note_save`, and
+`note_save_edits`.
 
 ## Revisions
 
@@ -33,8 +34,11 @@ App-originated saves are serialized in the session. A save based on a stale revi
 never knowingly allowed to overwrite an external edit. Portable filesystems do not offer
 a cross-platform compare-and-swap rename, so a non-cooperating external writer could still
 change the file in the very small interval between the final revision check and rename.
-If stronger multi-process conflict protection becomes necessary, add a recovery-copy or
-locking design before exposing editing to users.
+
+`note_save_edits(path, batches, base)` takes the editor's edit batches against `base`
+instead of the whole text, and ends in the same `saved` or `conflict` outcome. A save is
+committed by the file write: if recording block identities afterwards fails, the save
+still reports `saved` and the failure arrives as an `index_failed` event.
 
 ## External edits
 
@@ -51,7 +55,8 @@ offer reload or a deliberate copy/recovery flow rather than retrying with the ne
 
 `path_rename` moves a note or folder and rewrites links to it in other notes
 (`crates/core/src/ops.rs`). A SQLite transaction cannot make filesystem renames atomic, so
-the plan is journaled first in `<index>.ops/rename.json`, outside the vault:
+the plan is journaled first in `journal/rename.json` in the vault's per-user data folder,
+outside the vault:
 
 - every rewrite is a revision-checked atomic save; a note that changed since planning is
   skipped and reported in `RenameReport.skipped`, never overwritten;

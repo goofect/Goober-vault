@@ -84,6 +84,23 @@ impl VaultSession {
             .suggest_links_for_note(current_note, field, query, limit)
     }
 
+    /// Whether `[[` in this link field may name a declared concept: a field that picks among
+    /// notes, by a relation's range or by `disambiguate_by`, takes notes only (REQ-ONT-20).
+    pub fn field_takes_concepts(&self, current_note: &str, field: &str) -> Result<bool> {
+        let _published = self.shared.published.read().unwrap();
+        let predicates = crate::predicates::PredicateRegistry::load(&self.shared.root)
+            .map_err(|error| crate::Error::Catalog(error.to_string()))?;
+        if predicates
+            .definitions
+            .get(field)
+            .is_some_and(|predicate| !predicate.range.is_empty())
+        {
+            return Ok(false);
+        }
+        let reader = self.shared.reader.lock().unwrap();
+        Ok(!reader.field_disambiguates(current_note, field)?)
+    }
+
     pub fn suggest_links_for_property(
         &self,
         current_note: &str,

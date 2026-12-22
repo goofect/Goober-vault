@@ -6,7 +6,7 @@ import type { EmbedContent } from "../editor";
 import { editorSessionFor } from "../editor/registry";
 import { mountLiveMirror } from "../editor/mirror";
 import type { MirrorOptions } from "../editor/mirror";
-import { drawStaticViewBlocks, showSection, STATIC_VIEW_ROWS } from "../editor/livePreview";
+import { drawStaticViewBlocks, showSection } from "../editor/livePreview";
 import { mountStaticViewBlock } from "../editor/viewBlocks";
 import { safeRuleStyleTags } from "../rules";
 import { CanvasStyleTable, type CanvasStyle } from "../rules/canvasStyle";
@@ -1207,7 +1207,7 @@ function CanvasFileCard(props: {
       staticMarkup = markup;
       staticPath = resolved.path;
       if (resolved.html !== null) {
-        disposeViews = drawStaticViewBlocks(staticBody, resolved.path, mountStaticViewBlock, STATIC_VIEW_ROWS);
+        disposeViews = drawStaticViewBlocks(staticBody, resolved.path, mountStaticViewBlock);
       }
     }
     staticBody.hidden = Boolean(disposeMirror || mounting);
