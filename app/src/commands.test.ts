@@ -99,6 +99,43 @@ describe("zoom commands", () => {
     uninstall();
   });
 
+  it("runs no shortcut behind a modal dialog, except zoom", () => {
+    hostMock.windowZoom.mockResolvedValue(110);
+    setState("keymapFile", { bindings: [{ chord: "f2", command: "toggle-density", when: null }], diagnostics: [] });
+    const uninstall = installKeys();
+    const isMac = navigator.platform.toLowerCase().includes("mac");
+    const dialog = document.createElement("dialog");
+    const button = document.createElement("button");
+    dialog.append(button);
+    dialog.setAttribute("open", "");
+    document.body.append(dialog);
+    const press = (key: string, mod = true) => {
+      const event = new KeyboardEvent("keydown", {
+        key, bubbles: true, cancelable: true, metaKey: mod && isMac, ctrlKey: mod && !isMac,
+      });
+      button.dispatchEvent(event);
+      return event;
+    };
+    const run = vi.spyOn(commands.find((command) => command.id === "new-note")!, "run").mockImplementation(() => {});
+
+    // A Mod chord stays claimed, so the webview does not print or open a window instead.
+    expect(press("n").defaultPrevented).toBe(true);
+    expect(run).not.toHaveBeenCalled();
+    // A plain key is the dialog's own.
+    expect(press("F2", false).defaultPrevented).toBe(false);
+    expect(document.documentElement.hasAttribute("data-density")).toBe(false);
+    press("=");
+    expect(hostMock.windowZoom).toHaveBeenCalledWith("in");
+
+    dialog.removeAttribute("open");
+    press("n");
+    expect(run).toHaveBeenCalledOnce();
+
+    run.mockRestore();
+    uninstall();
+    dialog.remove();
+  });
+
   it("overlays fallback bindings and lets a later declared binding win", () => {
     setState("keymapFile", {
       bindings: [
