@@ -233,8 +233,8 @@ pub struct PropertyKey {
     pub notes: u32,
 }
 
-/// The schema the app creates its index from, for the release gate and contract tests that run
-/// outside this crate. A check of `docs/contracts/schema.sql` alone does not test the app.
+/// The schema the app creates its index from, which is `docs/contracts/schema.sql`, for the
+/// release gate and contract tests that run outside this crate.
 #[doc(hidden)]
 pub fn live_index_schema() -> &'static str {
     sqlite_setup::SCHEMA
@@ -636,8 +636,6 @@ mod graph_inferred_tests;
 mod ontology_ops_tests;
 #[cfg(test)]
 mod relation_shape_tests;
-#[cfg(test)]
-mod schema_parity_tests;
 #[cfg(test)]
 mod tests;
 

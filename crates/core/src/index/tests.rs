@@ -8386,7 +8386,11 @@ fn depth_limited_provenance_matches_views_cache_and_resolver_in_every_mode() {
                              VALUES(?1,?2,?3,'line',?4,?5,?6,0)",
                         params![
                             file_id,
-                            if scope.is_empty() { file_id.as_str() } else { scope },
+                            if scope.is_empty() {
+                                file_id.as_str()
+                            } else {
+                                scope
+                            },
                             format!("{mode}_{name}"),
                             if list { "list" } else { "number" },
                             (!list).then_some(*number),
@@ -9002,10 +9006,7 @@ fn stored_link_targets_follow_notes_that_appear_move_and_disappear() {
 
     fs::rename(dir.path().join("Bravo.md"), dir.path().join("Missing.md")).unwrap();
     let missing = Some("Missing.md".to_string());
-    assert_eq!(
-        paths(&sync()),
-        [None, None, None, alpha.clone(), missing]
-    );
+    assert_eq!(paths(&sync()), [None, None, None, alpha.clone(), missing]);
 
     fs::remove_file(dir.path().join("Missing.md")).unwrap();
     assert_eq!(paths(&sync()), [None, None, None, alpha, None]);
@@ -9035,4 +9036,39 @@ fn relation_caches_hold_note_ids_and_read_back_current_paths() {
     index.sync(&Vault::open(dir.path()).unwrap()).unwrap();
     assert_eq!(rows(&index), (true, "Delta.md".into(), "Bravo.md".into()));
     assert_query_caches_match_oracles(&index);
+}
+
+/// REQ-STO-25. The schema is one file, and nothing the app runs afterwards may change what it
+/// declares: a bulk rebuild drops two cache indexes and creates them again.
+#[test]
+fn the_index_the_app_builds_is_the_contract_schema() {
+    let objects = |conn: &Connection| -> BTreeSet<(String, String, String)> {
+        let mut stmt = conn
+            .prepare("SELECT type,name,sql FROM sqlite_master WHERE sql IS NOT NULL")
+            .unwrap();
+        stmt.query_map([], |row| {
+            let sql: String = row.get(2)?;
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                sql.split_whitespace().collect::<String>(),
+            ))
+        })
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap()
+    };
+    let contract = Connection::open_in_memory().unwrap();
+    contract
+        .execute_batch(include_str!("../../../../docs/contracts/schema.sql"))
+        .unwrap();
+    let dir = sample();
+    let (_index_dir, mut index) = index_for(&dir);
+    assert_eq!(objects(&index.conn), objects(&contract), "as created");
+    index.sync(&Vault::open(dir.path()).unwrap()).unwrap();
+    assert_eq!(
+        objects(&index.conn),
+        objects(&contract),
+        "after a bulk sync"
+    );
 }

@@ -634,9 +634,11 @@ mod tests {
         ]);
         let block: String = index
             .conn
-            .query_row("SELECT block_id FROM blocks WHERE authored_anchor = 'k1'", [], |r| {
-                r.get(0)
-            })
+            .query_row(
+                "SELECT block_id FROM blocks WHERE authored_anchor = 'k1'",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         // An anchor that does not exist falls back to the note; an existing one names the block.
         assert_eq!(

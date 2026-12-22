@@ -16,7 +16,7 @@ The roadmap (revision 3) gave the lens five fields: `schemes`, `qualifier_filter
 - Defaults differ on purpose. A view draws inferred edges unless `include_inferred` is `false` (the roadmap's "implied links appear in normal views"). A context keeps stored edges only unless it says `include_inferred: true`, so a context written before lenses existed compiles byte for byte as it did.
 - `schemes` and `as_of` are not built. The roadmap does not say what a scheme filter selects on a note-to-note edge, nor which qualifiers hold the dates `as_of` compares, and any answer would name a qualifier in code. The lens rejects them as unknown keys rather than ignoring them. Open for Aidan.
 
-**`cache_relation_*`.** They stay keyed by note path. They are derived caches, rebuilt from `relation_edges` (which is keyed by file id since PR 233) in the same transaction as every parse, so a rename rewrites rows but never loses data, and the roadmap states no column list to follow. Re-keying them would touch about 76 sites in eight files for no change in behaviour. Revisit if profiling shows rename cost, or if section 9 gains definitions.
+**`cache_relation_*`.** (Replaced by [A019](A019-one-schema.md): they are now keyed by note id.) They stay keyed by note path. They are derived caches, rebuilt from `relation_edges` (which is keyed by file id since PR 233) in the same transaction as every parse, so a rename rewrites rows but never loses data, and the roadmap states no column list to follow. Re-keying them would touch about 76 sites in eight files for no change in behaviour. Revisit if profiling shows rename cost, or if section 9 gains definitions.
 
 ## Consequences
 

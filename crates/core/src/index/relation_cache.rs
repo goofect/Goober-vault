@@ -642,8 +642,7 @@ pub(super) fn refresh_link_targets(
                 .query_map([], row)?
                 .collect::<rusqlite::Result<Vec<_>>>()?,
             Some(sources) => {
-                let mut stmt =
-                    tx.prepare_cached(&format!("{COLUMNS} WHERE source_file_id=?1"))?;
+                let mut stmt = tx.prepare_cached(&format!("{COLUMNS} WHERE source_file_id=?1"))?;
                 let mut links = Vec::new();
                 for source in sources {
                     for link in stmt.query_map([source], row)? {

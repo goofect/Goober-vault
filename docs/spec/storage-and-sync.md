@@ -78,7 +78,7 @@ The new database is built as `<index>.rebuild`, left as one self-contained file 
 
 `files.path_fold` uses SQLite's `lower()`, which folds ASCII only, so non-ASCII names that differ only by case are not folded together. A `UNIQUE` form for case-insensitive volumes is not built, because nothing says how to detect such a volume and the vault walk already reports every collision.
 
-The live index differs from [schema.sql](../contracts/schema.sql) in ways recorded in [A014](../adr/A014-live-index-vs-contract.md).
+The index is created from [schema.sql](../contracts/schema.sql) itself ([A019](../adr/A019-one-schema.md)).
 
 ## Read-only sessions
 
