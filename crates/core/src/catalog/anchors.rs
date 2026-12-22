@@ -110,7 +110,6 @@ pub(super) fn anchored_identity_reconciliation(
             }
             identities.insert((key, id.to_string()), item.clone());
             identity_ids.insert(id.to_string());
-            identity_ids.insert(Catalog::provisional_id(&fingerprint)?);
             found = true;
         }
         if found {
