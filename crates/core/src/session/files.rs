@@ -71,13 +71,14 @@ impl VaultSession {
         self.writable()?;
         let _save = self.shared.save_lock.lock().unwrap();
         let vault = self.vault();
-        let mut snapshots = note_identity_snapshots(&vault, Some(from));
+        let mut snapshots = note_identity_snapshots(&self.shared.catalog, &vault, Some(from));
         let report = {
             let reader = self.shared.reader.lock().unwrap();
             ops::rename(&vault, &reader, &self.shared.journal_dir, from, to)?
         };
         for (path, before) in ops::pending_rewrites(&self.shared.journal_dir) {
-            let snapshot = crate::metadata::snapshot_block_identities(&path, &before);
+            let snapshot =
+                crate::metadata::snapshot_block_identities(&self.shared.catalog, &path, &before);
             snapshots.entry(path).or_insert(snapshot);
         }
         let identity_result = preserve_moved_note_ids(
@@ -98,7 +99,7 @@ impl VaultSession {
         self.writable()?;
         let _save = self.shared.save_lock.lock().unwrap();
         let vault = self.vault();
-        let snapshots = note_identity_snapshots(&vault, None);
+        let snapshots = note_identity_snapshots(&self.shared.catalog, &vault, None);
         let report = ops::undo_last_rename(&self.shared.root, &self.shared.journal_dir)?;
         let identity_result = preserve_moved_note_ids(
             &self.shared.root,
@@ -118,7 +119,7 @@ impl VaultSession {
         self.writable()?;
         let _save = self.shared.save_lock.lock().unwrap();
         let vault = self.vault();
-        let snapshots = note_identity_snapshots(&vault, Some(path));
+        let snapshots = note_identity_snapshots(&self.shared.catalog, &vault, Some(path));
         self.shared.catalog.refresh()?;
         let claimed = self
             .shared

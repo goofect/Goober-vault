@@ -30,7 +30,7 @@ impl VaultSession {
             .ok_or_else(|| Error::InvalidEncoding(path.to_string()))?;
         self.shared.catalog.refresh()?;
         let analysis = analyze(source);
-        let fingerprints = block_fingerprints(path, source, &analysis);
+        let fingerprints = self.shared.catalog.fingerprints(path, source, &analysis);
         let block_ids = self
             .shared
             .catalog
