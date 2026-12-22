@@ -15,6 +15,7 @@ pub(super) fn read_catalog(root: &Path) -> Result<CatalogRead> {
 pub(super) fn read_catalog_from(root: &Path, use_fallbacks: bool) -> Result<(CatalogRead, bool)> {
     let Some(dir) = checked_vault_dir(root, Path::new(CATALOG_DIR))? else {
         let read = CatalogRead {
+            forked: BTreeSet::new(),
             events: Vec::new(),
             tail_events: Vec::new(),
             ignored_events: Vec::new(),
@@ -217,7 +218,8 @@ pub(super) fn read_catalog_from(root: &Path, use_fallbacks: bool) -> Result<(Cat
         .iter()
         .flat_map(|checkpoint| checkpoint.covered.iter().cloned())
         .collect::<BTreeSet<_>>();
-    let mut applied = covered.clone();
+    let mut applied = BTreeSet::new();
+    let mut repeated = BTreeSet::new();
     let mut forked = BTreeMap::<String, u64>::new();
     for (device_id, sequence_files) in sequence_files_by_device {
         let base = vector_clock.get(&device_id).copied().unwrap_or_default();
@@ -274,6 +276,7 @@ pub(super) fn read_catalog_from(root: &Path, use_fallbacks: bool) -> Result<(Cat
                         break;
                     }
                     if !applied.insert(event.key()) {
+                        repeated.insert(event.key());
                         continue;
                     }
                     if fork {
@@ -355,6 +358,11 @@ pub(super) fn read_catalog_from(root: &Path, use_fallbacks: bool) -> Result<(Cat
             }
         }
     }
+    diagnostics.extend(
+        repeated
+            .iter()
+            .map(|id| format!("Event {id} is stored twice; it was applied once.")),
+    );
     diagnostics.extend(forked.iter().map(|(device, sequence)| {
         format!(
             "Two different events from device {device} have sequence {sequence}; both were applied. Its device state was probably copied."
@@ -479,6 +487,7 @@ pub(super) fn read_catalog_from(root: &Path, use_fallbacks: bool) -> Result<(Cat
             .any(|(device, seen)| vector_clock.get(device).is_none_or(|loaded| loaded < seen))
     });
     let read = CatalogRead {
+        forked: forked.into_keys().collect(),
         events,
         tail_events,
         ignored_events,

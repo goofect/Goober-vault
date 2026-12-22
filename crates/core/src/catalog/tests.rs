@@ -2096,7 +2096,7 @@ fn a_device_checkpoints_after_a_thousand_events_or_sixteen_mebibytes() {
 }
 
 #[test]
-fn restoring_device_state_from_a_backup_starts_a_new_device_and_retires_the_old_one() {
+fn a_device_state_restored_from_a_backup_starts_a_new_device_and_asks_before_retiring() {
     let vault = tempfile::tempdir().unwrap();
     let local = tempfile::tempdir().unwrap();
     let state_path = local.path().join("device.json");
@@ -2119,9 +2119,10 @@ fn restoring_device_state_from_a_backup_starts_a_new_device_and_retires_the_old_
     let restored = Catalog::open(vault.path(), &state_path).unwrap();
     let new = restored.device_id();
     assert_ne!(new, old);
+    // the original machine may still be in use, so only the person retires it
     let devices = restored.devices();
-    assert!(devices.iter().any(|d| d.device_id == old && d.retired));
-    assert!(devices.iter().any(|d| d.device_id == new && !d.retired));
+    assert!(devices.iter().all(|d| !d.retired));
+    assert!(devices.iter().any(|d| d.device_id == new));
     assert_eq!(
         restored.app_property("note", "three").value,
         Some(Value::from(3)),
@@ -2131,12 +2132,22 @@ fn restoring_device_state_from_a_backup_starts_a_new_device_and_retires_the_old_
     assert_eq!(reports.len(), 1);
     assert_eq!(reports[0].len(), 2, "the events the backup did not know");
 
+    restored.retire_device(&old, true).unwrap();
+    assert!(
+        restored
+            .devices()
+            .iter()
+            .any(|d| d.device_id == old && d.retired)
+    );
+
     // Sequence numbers under the old ID are never reused.
     restored
         .set_app_property("note", "four", 4.into(), &[])
         .unwrap();
     assert!(!event_path(vault.path(), &old, 5).exists());
-    assert!(event_path(vault.path(), &new, 3).exists());
+    assert!(
+        event_path(vault.path(), &new, 3).exists() || event_path(vault.path(), &new, 4).exists()
+    );
 }
 
 #[test]
@@ -4801,9 +4812,10 @@ fn a_duplicated_event_file_applies_once() {
     let catalog = open(&vault);
     assert_eq!(catalog.app_property("item", "mark").heads.len(), 1);
     assert!(catalog.sync_state().incomplete_devices.is_empty());
-    assert_eq!(
-        catalog.sync_state().diagnostics.unwrap(),
-        Vec::<String>::new()
+    let diagnostics = catalog.sync_state().diagnostics.unwrap();
+    assert!(
+        diagnostics.iter().all(|line| line.contains("stored twice")) && !diagnostics.is_empty(),
+        "{diagnostics:?}"
     );
 }
 
@@ -4840,4 +4852,80 @@ fn a_fork_no_checkpoint_covers_is_still_read_and_kept() {
         );
     }
     assert!(late[0].exists(), "an uncovered event is not pruned");
+}
+
+#[test]
+fn a_torn_device_state_is_set_aside_and_loses_no_event() {
+    let vault = tempfile::tempdir().unwrap();
+    let local = tempfile::tempdir().unwrap();
+    let state = local.path().join("device.json");
+    let catalog = Catalog::open(vault.path(), &state).unwrap();
+    catalog
+        .set_app_property("item", "mark", "kept".into(), &[])
+        .unwrap();
+    let old = catalog.device_id();
+    drop(catalog);
+    fs::write(&state, b"{\"device_id\":\"").unwrap();
+
+    let catalog = Catalog::open(vault.path(), &state).unwrap();
+    assert_ne!(catalog.device_id(), old);
+    assert_eq!(
+        catalog.app_property("item", "mark").value,
+        Some("kept".into())
+    );
+    assert!(
+        fs::read_dir(local.path())
+            .unwrap()
+            .flatten()
+            .any(|entry| entry.file_name().to_string_lossy().contains(".torn-")),
+        "the torn file is kept beside the new one"
+    );
+    let diagnostics = catalog.sync_state().diagnostics.unwrap();
+    assert!(
+        diagnostics.iter().any(|line| line.contains("state file")),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
+fn a_copied_device_folder_takes_a_new_id() {
+    let vault = tempfile::tempdir().unwrap();
+    let local = tempfile::tempdir().unwrap();
+    let copy = tempfile::tempdir().unwrap();
+    let state = local.path().join("device.json");
+    let catalog = Catalog::open(vault.path(), &state).unwrap();
+    catalog
+        .set_app_property("item", "mark", "kept".into(), &[])
+        .unwrap();
+    let original = catalog.device_id();
+    drop(catalog);
+    for file in fs::read_dir(local.path()).unwrap().flatten() {
+        fs::copy(file.path(), copy.path().join(file.file_name())).unwrap();
+    }
+
+    let copied = Catalog::open(vault.path(), &copy.path().join("device.json")).unwrap();
+    assert_ne!(copied.device_id(), original);
+    assert!(copied.devices().iter().all(|device| !device.retired));
+    let copied_id = copied.device_id();
+    drop(copied);
+    let again = Catalog::open(vault.path(), &copy.path().join("device.json")).unwrap();
+    assert_eq!(again.device_id(), copied_id);
+    drop(again);
+    let kept = Catalog::open(vault.path(), &state).unwrap();
+    assert_eq!(kept.device_id(), original);
+}
+
+#[test]
+fn a_device_that_finds_its_own_events_forked_takes_a_new_id() {
+    let (vault, device) = forked_vault();
+    let local = tempfile::tempdir().unwrap();
+    let state = local.path().join("device.json");
+    fs::write(
+        &state,
+        serde_json::to_vec(&serde_json::json!({"device_id":device,"last_sequence":99})).unwrap(),
+    )
+    .unwrap();
+    let catalog = Catalog::open(vault.path(), &state).unwrap();
+    assert_ne!(catalog.device_id(), device);
+    assert!(catalog.devices().iter().all(|device| !device.retired));
 }

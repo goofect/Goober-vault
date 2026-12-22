@@ -82,7 +82,8 @@ pub(super) fn event_file_sequence(name: &str) -> Option<u64> {
 pub(super) fn event_id_in_name(path: &Path) -> Option<String> {
     let stem = path.file_name()?.to_str()?.strip_suffix(".json")?;
     let (_, id) = stem.split_once('-')?;
-    Some(id.to_string())
+    // A copy a sync tool made may carry words after the ID.
+    Some(id.get(..36).unwrap_or(id).to_string())
 }
 
 pub(super) fn segment_first_sequence(name: &str) -> Option<u64> {

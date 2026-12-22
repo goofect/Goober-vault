@@ -70,6 +70,27 @@ impl Drop for LockedFile {
     }
 }
 
+/// The number the file system gives this file. A copy gets another one.
+pub(crate) fn file_number(file: &File) -> io::Result<u64> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Ok(file.metadata()?.ino())
+    }
+    #[cfg(windows)]
+    {
+        Ok(windows_file_id(file)?.1)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = file;
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "file identity checks are unavailable on this platform",
+        ))
+    }
+}
+
 pub(crate) fn same_file(left: &File, right: &File) -> io::Result<bool> {
     #[cfg(unix)]
     {
