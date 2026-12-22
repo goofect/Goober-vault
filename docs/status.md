@@ -240,7 +240,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-WRK-19 | built | The core filter and its tests exist; nothing loads the file yet |
 | REQ-WRK-20 | not built | No switch or loading is built |
 | REQ-WRK-21 | not built | No protected rules or recovery paths are built |
-| REQ-WRK-22 | not built | No `data-part` hooks exist |
+| REQ-WRK-22 | not built | No `data-part` hooks exist. `data-panel-kind` exists and is checked in `Workspace.test.tsx` |
 | REQ-WRK-23 | built | The core functions and their tests exist; the app has no style maker |
 | REQ-WRK-24 | verified | `commands.test.ts` (CI) |
 | REQ-WRK-25 | verified | `wording.test.mjs`, `commands.test.ts` (CI) |
