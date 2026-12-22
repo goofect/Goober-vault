@@ -137,7 +137,7 @@ impl Catalog {
     }
 
     /// Records each text in which the IDs sit somewhere no record of it says yet.
-    pub(crate) fn record_revisions(&self, seen: &[SeenNote]) -> Result<()> {
+    pub(crate) fn record_revisions(&self, seen: &[SeenNote], made: Made) -> Result<()> {
         if self.read_only || seen.is_empty() {
             return Ok(());
         }
@@ -154,7 +154,7 @@ impl Catalog {
         };
         for note in seen {
             let held = known.get(&(note.note_id.clone(), note.text.clone()));
-            let mut unrecorded = false;
+            let mut unrecorded = held.is_none();
             for block in &note.blocks {
                 let key = block.fingerprint.key()?;
                 unrecorded |= held.and_then(|held| held.get(&key)) != Some(&block.block_id);
@@ -167,7 +167,7 @@ impl Catalog {
                 path: note.path.clone(),
                 text: note.text.clone(),
                 parents: latest.get(&note.note_id).cloned().into_iter().collect(),
-                made: Made::Observed,
+                made,
                 blocks: note.blocks.clone(),
             };
             let payload =
@@ -177,6 +177,36 @@ impl Catalog {
         }
         Ok(())
     }
+}
+
+/// The blocks of one text that a record lists: those with a stored ID.
+pub(crate) fn recorded_blocks(
+    analysis: &crate::markdown::Analysis,
+    fingerprints: &[BlockFingerprint],
+    block_ids: &[String],
+    text: &str,
+) -> Vec<RecordedBlock> {
+    analysis
+        .blocks
+        .iter()
+        .zip(fingerprints)
+        .zip(block_ids)
+        .enumerate()
+        .filter(|(_, (_, id))| !id.starts_with(PROVISIONAL_PREFIX))
+        .map(|(ordinal, ((block, fingerprint), id))| RecordedBlock {
+            block_id: id.clone(),
+            fingerprint: fingerprint.clone(),
+            ordinal: ordinal as u32,
+            anchor: block.anchor.clone(),
+            excerpt: text
+                .get(block.byte_start as usize..block.byte_end as usize)
+                .unwrap_or_default()
+                .trim_end()
+                .chars()
+                .take(EXCERPT_CHARS)
+                .collect(),
+        })
+        .collect()
 }
 
 #[cfg(test)]

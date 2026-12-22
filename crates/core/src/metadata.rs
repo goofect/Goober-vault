@@ -1,6 +1,6 @@
 //! Typed Markdown properties, schema matching, and revision-checked byte patches.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 use std::sync::{LazyLock, Mutex, PoisonError};
@@ -46,7 +46,8 @@ use extraction::*;
 #[allow(unused_imports)]
 use identity_preservation::*;
 pub(crate) use identity_preservation::{
-    preserve_app_edit_identities, preserve_moved_note_identities, snapshot_block_identities,
+    AppEdit, carry_app_edit, preserve_app_edit_identities, preserve_moved_note_identities,
+    snapshot_block_identities,
 };
 #[allow(unused_imports)]
 use patching::*;
@@ -537,9 +538,8 @@ pub struct TaskStatusMap {
 #[derive(Debug, Clone)]
 pub(crate) struct BlockIdentitySnapshot {
     pub(crate) fingerprints: Vec<BlockFingerprint>,
-    kinds: Vec<String>,
-    anchors: Vec<Option<String>>,
-    primary_anchors: Vec<bool>,
+    /// The text they were read from.
+    source: String,
 }
 
 /// A committed (or refused) edit. The note is the source of truth, so trouble recording
