@@ -59,6 +59,12 @@ const places = StateField.define<ReadonlyMap<number, Place>>({
 
 let lastId = 0;
 
+/** A read-only note takes no image; say so rather than doing nothing. */
+function refused(view: EditorView, hooks: ImageInsertHooks) {
+  if (view.state.readOnly) hooks.failed("Read-only note: image not added.");
+  return view.state.readOnly;
+}
+
 async function saveAndLink(
   view: EditorView,
   hooks: ImageInsertHooks,
@@ -101,7 +107,7 @@ export function imageInsert(hooks: ImageInsertHooks | undefined, now: () => Date
         const files = data ? imagesToInsert(data, "paste") : [];
         if (!files.length) return false;
         event.preventDefault();
-        if (!hooks || view.state.readOnly) return true;
+        if (!hooks || refused(view, hooks)) return true;
         const stamp = now();
         const { from, to } = view.state.selection.main;
         void saveAndLink(view, hooks, files.map((file) => ({ file, name: pastedImageName(file.type, stamp) })), { from, to });
@@ -111,7 +117,7 @@ export function imageInsert(hooks: ImageInsertHooks | undefined, now: () => Date
         const data = event.dataTransfer;
         if (!data?.files.length) return false;
         event.preventDefault();
-        if (!hooks || view.state.readOnly) return true;
+        if (!hooks || refused(view, hooks)) return true;
         const files = imagesToInsert(data, "drop");
         if (!files.length) {
           hooks.failed("Only PNG, JPEG, GIF and WebP images can be dropped into a note.");

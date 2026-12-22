@@ -9,7 +9,7 @@ import {
   relinkNoteIdentity,
 } from "../catalog/catalog";
 import { onAppearanceChange } from "../../state/appearance";
-import { state } from "../../state/vault";
+import { openNote, state } from "../../state/vault";
 import { ConflictList } from "../conflicts/ConflictList";
 import { ThemeDiagnostics } from "../theme/ThemeDiagnostics";
 
@@ -125,7 +125,10 @@ function NoteIdentityReviewRow(props: { review: NoteIdentityReview }) {
 export function ProblemsPanel() {
   let scroller!: HTMLDivElement;
   const [problems, setProblems] = createSignal<WorkspaceProblem[]>([]);
-  const [loading, setLoading] = createSignal(false);
+  /** The vault whose first reply, good or not, has arrived. */
+  const [answered, setAnswered] = createSignal<string | null>(null);
+  // Only the first read is announced: a later one keeps what is on screen.
+  const loading = () => Boolean(state.vaultKey) && answered() !== state.vaultKey;
   const [error, setError] = createSignal<string | null>(null);
   let requestSequence = 0;
   const [filter, setFilter] = createSignal<ProblemFilter>("all");
@@ -139,19 +142,20 @@ export function ProblemsPanel() {
     const request = ++requestSequence;
     if (!vaultKey) {
       setProblems([]);
-      setLoading(false);
+      setAnswered(null);
       setError(null);
       return;
     }
 
-    setLoading(true);
-    setError(null);
     void host.workspaceProblems().then((next) => {
-      if (request === requestSequence && state.vaultKey === vaultKey) setProblems(next);
+      if (request !== requestSequence || state.vaultKey !== vaultKey) return;
+      setProblems(next);
+      setError(null);
+      setAnswered(vaultKey);
     }).catch((cause: unknown) => {
-      if (request === requestSequence && state.vaultKey === vaultKey) setError(errorText(cause));
-    }).finally(() => {
-      if (request === requestSequence && state.vaultKey === vaultKey) setLoading(false);
+      if (request !== requestSequence || state.vaultKey !== vaultKey) return;
+      setError(errorText(cause));
+      setAnswered(vaultKey);
     });
   });
 
@@ -207,7 +211,7 @@ export function ProblemsPanel() {
           </ul>
         </section>
       </Show>
-      <Show when={filter() === "all" && error()}>
+      <Show when={filter() === "all" && !loading() && error()}>
         {(message) => <p class="problems-panel-error" role="alert">Could not refresh problems: {message()}</p>}
       </Show>
       <Show when={filter() === "all" && loading()}>
@@ -228,6 +232,8 @@ export function ProblemsPanel() {
           <For each={rows()}>
             {(row) => {
               const problem = () => problems()[row.index];
+              // Declarations under .notes-app/ and vault-wide problems have no note to open.
+              const opens = () => /^(?!\.).*\.md$/i.test(problem().path);
               return (
                 <article
                   class="problems-panel-item"
@@ -238,12 +244,22 @@ export function ProblemsPanel() {
                   aria-setsize={problems().length}
                   aria-label={`${severityLabel(problem())}: ${problem().path || "Workspace"}: ${problem().message}`}
                   style={{ transform: `translateY(${row.start}px)` }}
+                  data-opens={opens() ? "" : undefined}
+                  onClick={(event) => {
+                    // A click that ends a text selection is for copying, not for opening.
+                    if (opens() && (event.detail === 0 || window.getSelection()?.isCollapsed !== false)) {
+                      void openNote(problem().path);
+                    }
+                  }}
                 >
                   <div class="problems-panel-item-heading">
                     <span class="problems-panel-severity" data-severity={severityLabel(problem())}>
                       {severityLabel(problem())}
                     </span>
-                    <strong>{problem().path || "Workspace"}</strong>
+                    <Show when={opens()} fallback={<strong>{problem().path || "Workspace"}</strong>}>
+                      {/* The click reaches the row, which opens the note. */}
+                      <button type="button" class="link-button"><strong>{problem().path}</strong></button>
+                    </Show>
                     <span>{codeLabel(problem().code)}</span>
                   </div>
                   <p>{problem().message}</p>
