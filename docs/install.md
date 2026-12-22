@@ -1,7 +1,8 @@
 # Install and build the app
 
 The app is built with Tauri, so each operating system gets its own installer.
-The installers are **not code-signed** yet, so each system warns you the first time.
+No installer is signed with a paid developer certificate yet, so Windows and macOS warn you the
+first time.
 
 ## Get an installer
 
@@ -9,7 +10,8 @@ The installers are **not code-signed** yet, so each system warns you the first t
 `release` workflow, choose Run workflow, and download the `notes-<platform>` artifact
 when it finishes. Pushing a tag such as `v0.1.0` also attaches the installers to a draft
 GitHub release. Either way, the run first does every check in `checks.yml` on that commit and
-builds nothing if one fails.
+builds nothing if one fails. It then installs and starts each installer on a fresh runner
+(`tools/smoke-installers.mjs`), and makes the draft release only if that passes.
 
 **Build it yourself.** Needs Rust (rustup.rs), Node 24 or newer, and
 `cargo install wasm-bindgen-cli --version 0.2.130 --locked`. Then, from the repository root:
@@ -30,7 +32,7 @@ sudo apt-get install build-essential curl file libayatana-appindicator3-dev \
 | System | File | First run |
 | --- | --- | --- |
 | Windows | `*-setup.exe` or `.msi` | SmartScreen: choose More info, then Run anyway. |
-| macOS | `.dmg` | Drag to Applications. Right-click the app, choose Open, then Open again. |
+| macOS | `.dmg` | Drag to Applications and open it. When macOS refuses, open System Settings, Privacy & Security, and choose Open Anyway. Before macOS 15, right-click the app and choose Open instead. |
 | Linux | `.deb`, `.rpm` or `.AppImage` | `sudo apt install ./Notes_*.deb`, or `chmod +x Notes_*.AppImage` and run it. |
 
 On first launch, choose a folder that holds your Markdown notes. The app keeps its own
@@ -39,6 +41,12 @@ Try it on a copy of a vault first.
 
 ## Known limits
 
-- No code signing or notarization, no auto-update.
-- The Linux build was run once in a headless X server and stayed up for 20 seconds. Windows and
-  macOS installers come from CI and have not been run on those systems.
+- The macOS app has only an ad hoc signature and is not notarized. The Windows installers are
+  unsigned. There is no auto-update.
+- What a release run checks on GitHub's runners:
+  - Linux `.deb` and `.AppImage`, Windows `-setup.exe` and `.msi`: the app starts, opens a folder
+    and shows a note.
+  - Linux `.rpm` (on Fedora) and both macOS `.dmg` files: the app installs, starts and stays up.
+    Opening a folder is not checked there.
+- Not yet tried on a Windows or Mac computer: downloading and installing by hand, the first-run
+  warnings above, the folder picker, and everyday editing.

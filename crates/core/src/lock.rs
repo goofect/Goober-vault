@@ -162,8 +162,9 @@ fn lock_windows(file: &File, overlapped: &mut Overlapped, try_only: bool) -> io:
     Ok(())
 }
 
+/// The volume and file numbers Windows gives an open file. `std` has no stable way to read them.
 #[cfg(windows)]
-fn windows_file_id(file: &File) -> io::Result<(u32, u64)> {
+pub fn windows_file_id(file: &File) -> io::Result<(u32, u64)> {
     use std::os::windows::io::AsRawHandle;
 
     #[repr(C)]

@@ -205,3 +205,14 @@ jobs:
 
       - name: Exercise note and device-state locking (D151)
         run: cargo test -p notes-core d151_
+
+      - name: Exercise the extension importer's writes and rollback
+        run: cargo test -p notes-ext importer_
+
+      # The release build is the only other place these crates meet Windows. The empty `dist`
+      # stands in for the built interface, which `generate_context!` only needs to exist.
+      - name: Compile the whole desktop app for Windows
+        shell: bash
+        run: |
+          mkdir -p app/dist
+          cargo check --locked --workspace --all-targets
