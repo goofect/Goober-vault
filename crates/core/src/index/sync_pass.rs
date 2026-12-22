@@ -655,7 +655,7 @@ impl Index {
                     .collect()
             });
 
-            let fingerprint_groups: Vec<Option<Vec<crate::catalog::BlockFingerprint>>> = chunk
+            let (fingerprint_groups, texts): (Vec<_>, Vec<_>) = chunk
                 .iter()
                 .zip(&read)
                 .map(|((entry, row), result)| {
@@ -666,18 +666,20 @@ impl Index {
                         return None;
                     }
                     let text = file.text_lossy();
-                    Some(crate::fingerprint::block_fingerprints_in(
+                    let fingerprints = crate::fingerprint::block_fingerprints_in(
                         vault.root(),
                         &entry.path,
                         &text,
                         analysis,
-                    ))
+                    );
+                    Some((fingerprints, text))
                 })
-                .collect();
+                .map(|group| group.unzip())
+                .unzip();
             let mut identities_by_note: Vec<Option<Vec<String>>> = if let Some(catalog) = catalog {
                 // Unminted blocks use derived IDs; the sole write exception below repairs a
                 // proven portable-anchor save that stopped before its catalog event.
-                catalog.identities_or_provisional_groups(&fingerprint_groups)?
+                catalog.identities_or_provisional_groups(&fingerprint_groups, &texts)?
             } else {
                 fingerprint_groups
                     .iter()

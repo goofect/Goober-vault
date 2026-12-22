@@ -110,7 +110,7 @@ impl VaultSession {
             .ok_or_else(|| Error::Live(format!("no live document is open for {key}")))?;
         let _published = self.shared.published.read().unwrap();
         self.shared.catalog.refresh()?;
-        let canonical = self.shared.catalog.resolve_identity(block_id)?;
+        let canonical = self.shared.catalog.resolve_handle(block_id)?;
         let cached_range = {
             let docs = self.live.lock().unwrap();
             let Some(doc) = docs.get(key).map(|session| &session.doc) else {
@@ -136,7 +136,7 @@ impl VaultSession {
         let identities = self
             .shared
             .catalog
-            .identities_or_provisional(&fingerprints)?;
+            .identities_or_provisional(&fingerprints, &source)?;
         let mut found = None;
         for (ordinal, identity) in identities.iter().enumerate() {
             let resolves = self.shared.catalog.resolve_identity(identity)? == canonical;
