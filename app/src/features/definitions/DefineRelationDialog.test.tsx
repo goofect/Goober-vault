@@ -55,6 +55,8 @@ const save = async () => {
   root.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
   await flush();
 };
+const description = (element: Element) => (element.getAttribute("aria-describedby") ?? "")
+  .split(" ").map((id) => (id ? root.querySelector(`#${id}`)?.textContent : "")).join(" ").trim();
 async function open(name?: string) {
   openDefineRelation(name);
   await flush();
@@ -148,6 +150,40 @@ describe("Define a relation", () => {
     symmetric().click();
     await save();
     expect(root.querySelector('[role="alert"]')!.textContent).toBe("Relation 'linked' is both symmetric and asymmetric.");
+  });
+
+  it("ties the example to its question, and the reason to the box it disables", async () => {
+    await open("linked");
+    expect(description(transitive())).toBe("If Alpha links to Bravo and Bravo links to Charlie, Alpha also links to Charlie.");
+    expect(description(inverse())).toBe("");
+    symmetric().click();
+    expect(inverse().disabled).toBe(true);
+    expect(description(inverse())).toBe("Not needed when it means the same in both directions.");
+    symmetric().click();
+    expect(description(inverse())).toBe("");
+  });
+
+  it("ties a refusal to the other name when that is at fault, and otherwise to Save", async () => {
+    const save_ = () => root.querySelector<HTMLButtonElement>(".definition-actions button[type=submit]")!;
+    const refuse = (message: string) => hostMock.relationDefine.mockRejectedValueOnce({ code: "invalid_query", message: `invalid query: ${message}` });
+    await open("linked");
+    type(inverse(), "linked");
+    refuse("The name from the other note must differ. If it means the same in both directions, say so instead.");
+    await save();
+    expect(description(inverse())).toContain("must differ");
+    expect(inverse().getAttribute("aria-invalid")).toBe("true");
+    expect(description(save_())).toBe("");
+
+    type(inverse(), "a:b");
+    refuse("A relation name cannot contain a colon, square brackets, or a line break.");
+    await save();
+    expect(description(inverse())).toContain("cannot contain a colon");
+
+    refuse("Predicate 'linked' is both symmetric and asymmetric.");
+    await save();
+    expect(description(inverse())).toBe("");
+    expect(inverse().hasAttribute("aria-invalid")).toBe(false);
+    expect(description(save_())).toContain("both symmetric and asymmetric");
   });
 
   it("asks which relation when opened without a name", async () => {
