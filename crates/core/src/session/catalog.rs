@@ -88,6 +88,20 @@ impl VaultSession {
     }
 
     /// Dismisses a block review only while the displayed candidate IDs are current.
+    /// The block IDs that were joined, and whether they still are (REQ-IDN-17).
+    pub fn identity_links(&self) -> Vec<crate::catalog::IdentityLink> {
+        self.shared.catalog.identity_links()
+    }
+
+    /// Undoes a join of two block IDs, or makes it again.
+    pub fn set_identity_link(&self, a: &str, b: &str, linked: bool) -> Result<()> {
+        self.writable()?;
+        self.wait_for_index_barrier()?;
+        self.shared.catalog.set_identity_link(a, b, linked)?;
+        self.reconcile();
+        Ok(())
+    }
+
     pub fn dismiss_identity_review_for_candidates(
         &self,
         block_id: &str,

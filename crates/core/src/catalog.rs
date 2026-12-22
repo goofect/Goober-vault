@@ -161,6 +161,7 @@ mod checkpoints;
 mod device_lifecycle;
 mod event_log;
 mod identity_graph;
+mod links;
 mod note_identities;
 mod property_events;
 mod revisions;
@@ -189,6 +190,8 @@ use device_lifecycle::*;
 use event_log::*;
 #[allow(unused_imports)]
 use identity_graph::*;
+pub use links::IdentityLink;
+use links::*;
 #[allow(unused_imports)]
 use note_identities::*;
 #[allow(unused_imports)]

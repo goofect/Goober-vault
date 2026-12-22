@@ -99,6 +99,11 @@ fn recorded_bindings(events: &[CatalogEvent]) -> RecordedBindings {
 impl Catalog {
     /// The start of a block as the newest record of it has it.
     pub(crate) fn recorded_excerpt(&self, block_id: &str) -> Option<String> {
+        self.recorded_place(block_id).map(|(_, excerpt)| excerpt)
+    }
+
+    /// The note and the start of a block, as the newest record of it has them.
+    pub(super) fn recorded_place(&self, block_id: &str) -> Option<(String, String)> {
         let events = self.events.lock().unwrap();
         let aliases = alias_map_from_events(&events);
         let wanted = canonical_alias(&aliases, block_id);
@@ -111,10 +116,10 @@ impl Catalog {
                     .blocks
                     .into_iter()
                     .find(|block| canonical_alias(&aliases, &block.block_id) == wanted)?;
-                Some(((event.lamport, event.key()), block.excerpt))
+                Some(((event.lamport, event.key()), (record.path, block.excerpt)))
             })
-            .max()
-            .map(|(_, excerpt)| excerpt)
+            .max_by(|a, b| a.0.cmp(&b.0))
+            .map(|(_, place)| place)
     }
 
     pub(crate) fn recorded_bindings(&self) -> RecordedBindings {
