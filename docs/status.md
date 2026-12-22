@@ -23,7 +23,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-STO-07 | verified | `a_rebuild_swaps_a_finished_file_in_and_clears_stale_sidecars`, `a_schema_version_mismatch_drops_the_derived_index_and_rebuilds`, `a_damaged_index_is_rebuilt`, `readers_see_the_old_index_until_a_rebuild_commits` (CI) |
 | REQ-STO-08 | verified | `paths_that_differ_only_by_case_index_cleanly_and_share_a_fold` (CI) |
 | REQ-STO-09 | verified | `a_read_only_vault_has_an_in_memory_index_and_writes_nothing` (CI) |
-| REQ-STO-10 | verified | `a_read_only_vault_stays_current_and_refresh_rescans`, `a_read_only_vault_has_an_in_memory_index_and_writes_nothing` (CI) |
+| REQ-STO-10 | verified | `a_read_only_vault_stays_current_and_refresh_rescans`, `a_read_only_vault_has_an_in_memory_index_and_writes_nothing`, `file-tree/readOnly.test.tsx`, `NoteView.readOnly.test.tsx` (CI) |
 | REQ-STO-11 | verified | `save_is_compare_and_swap`, `d151_save_conflicts_when_another_writer_holds_the_note_file_lock` (CI) |
 | REQ-STO-12 | verified | `token_matches_only_the_issued_bytes`, `deletion_token_matches_only_an_absent_path`, `app_saves_are_reported_as_saves_not_external_changes` (CI) |
 | REQ-STO-13 | verified | `reading_an_unavailable_note_keeps_its_indexed_blocks`, `rebuilding_with_an_unavailable_note_keeps_its_effective_cache_and_block_identity`, `unavailable_source_note_does_not_become_a_relink_review` (CI) |

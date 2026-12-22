@@ -537,6 +537,7 @@ export function Editor(props: EditorProps) {
             aria-label="Title (renames the note)"
             title={titleOf(session()?.path() ?? props.path)}
             spellcheck={false}
+            readOnly={!props.onRename}
             value={titleOf(session()?.path() ?? props.path)}
             onKeyDown={(ev) => {
               if (composing(ev)) return;
