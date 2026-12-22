@@ -1,6 +1,6 @@
 # A008: Inferred edges in graph views
 
-Status: accepted (agent-chosen; roadmap revision 3 says implied edges "appear in normal views" and names a `lens` filter without fixing either, flagged for review)
+Status: accepted (agent-chosen; roadmap revision 3 says implied edges "appear in normal views" and names a `lens` filter without fixing either, flagged for review). Superseded in part by A015, which builds the `qualifier_filter` and `max_inference_hops` lens keys.
 
 ## Context
 

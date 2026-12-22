@@ -39,6 +39,10 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-STO-23 | not built | No such warning was found |
 | REQ-STO-24 | not built | The policy is not set; `SF_DATALESS` is checked before reading |
 | REQ-STO-25 | verified | `the_live_schema_differs_from_the_contract_only_where_a014_says` (CI) |
+| REQ-STO-26 | verified | `a_rename_into_a_linked_folder_is_refused_and_changes_nothing`, `a_rename_out_of_a_folder_that_became_a_link_is_refused`, `undo_is_refused_when_the_old_folder_became_a_link`, `undo_is_refused_when_what_moved_is_now_behind_a_link`, `finishing_or_undoing_a_rename_never_rewrites_through_a_linked_folder` |
+| REQ-STO-27 | verified | `trash_refuses_a_linked_trash_folder_and_deletes_nothing` |
+| REQ-STO-28 | verified | `a_linked_app_folder_is_refused_before_anything_is_written_through_it` |
+| REQ-STO-29 | verified | `a_read_only_note_opens_read_only_and_refuses_every_write`, `a_rename_leaves_links_in_a_read_only_note_and_lists_it`, `a_block_move_or_extract_from_a_read_only_note_writes_nothing`, `a_migration_skips_a_read_only_note`, `a_note_this_user_cannot_write_is_refused_although_others_can` |
 
 ## IDN: Identity and catalog
 
@@ -97,7 +101,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-PAT-07 | verified | `portable_anchor_format_and_collision_derivation_are_stable`, `move_makes_generated_block_portable_with_deterministic_anchor` (CI) |
 | REQ-PAT-08 | verified | `dismiss_before_the_commit_point_drops_only_the_journal`, `extract_recovery_rolls_forward_after_the_create_only_commit_point`, `dismiss_after_the_commit_point_keeps_both_copies_and_moves_the_identity`, `recovery_never_removes_a_block_edited_after_the_commit` (CI) |
 | REQ-PAT-09 | verified | `extract_heading_to_new_note_shifts_headings_heals_links_and_keeps_block_ids`, `extracting_a_heading_makes_a_note_beside_the_source_and_leaves_an_embed` (CI) |
-| REQ-PAT-10 | verified | `parses_declared_templates_without_expanding_them`, `keeps_unicode_constructor_templates_literal` (CI) |
+| REQ-PAT-10 | verified | `parses_declared_templates_without_expanding_them`, `keeps_unicode_constructor_templates_literal`, `template_values_that_look_like_templates_are_inserted_as_written` (CI) |
 | REQ-PAT-11 | not built | The shared syntax spec has a block `$$` case only |
 | REQ-PAT-12 | waiting | The spike has not been run |
 
@@ -243,7 +247,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-WRK-19 | built | The core filter and its tests exist; nothing loads the file yet |
 | REQ-WRK-20 | not built | No switch or loading is built |
 | REQ-WRK-21 | not built | No protected rules or recovery paths are built |
-| REQ-WRK-22 | not built | No `data-part` hooks exist |
+| REQ-WRK-22 | not built | No `data-part` hooks exist. `data-panel-kind` exists and is checked in `Workspace.test.tsx` |
 | REQ-WRK-23 | built | The core functions and their tests exist; the app has no style maker |
 | REQ-WRK-24 | verified | "registers the sheet and every maker action in the command registry" in `commands.test.ts` (CI) |
 | REQ-WRK-25 | verified | `wording.test.mjs`, `has no separate command for the JSON editor: the layout maker opens it` (CI) |
