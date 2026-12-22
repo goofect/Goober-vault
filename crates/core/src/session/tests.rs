@@ -9399,7 +9399,12 @@ fn a_block_move_or_extract_from_a_read_only_note_writes_nothing() {
         position: crate::block_ops::BlockMovePosition::EndOfNote,
     };
     let moved = session
-        .plan_block_move(&source, destination, &source_revision, &destination_revision)
+        .plan_block_move(
+            &source,
+            destination,
+            &source_revision,
+            &destination_revision,
+        )
         .unwrap();
     let extracted = session
         .plan_block_extract(&source, None, "Fresh", &source_revision, &[])
