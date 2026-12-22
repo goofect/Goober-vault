@@ -155,7 +155,7 @@ export function StatusBar() {
           </span>
         )}
       </Show>
-      <Show when={state.workspaceStateLoadedFor === state.vaultKey && state.layoutRegistry?.layouts.length}>
+      <Show when={!arrangeOpen() && state.workspaceStateLoadedFor === state.vaultKey && state.layoutRegistry?.layouts.length}>
         <ActiveLayoutSelect
           layouts={state.layoutRegistry!.layouts}
           activeId={state.activeLayoutId}

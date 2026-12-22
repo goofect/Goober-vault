@@ -291,6 +291,7 @@ export function Arrange() {
     const from = swapFrom();
     if (from !== null) return `Click the space to swap with ${titleAt(from)}.`;
     if (session.said()) return session.said();
+    if (state.readOnly) return "This folder is read-only here, so its layouts can't be changed.";
     if (blank()) return "Your window is one empty space.";
     return placed().spaces.some(({ space: part }) => part.items.length === 0 && !part.unknown)
       ? "Click a space to fill it. An empty one is left out when you are done."
