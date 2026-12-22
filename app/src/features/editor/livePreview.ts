@@ -637,8 +637,8 @@ function buildDecorationSets(
             if (!isActive(node.from, node.to)) add(node.from, node.from + 1, hide);
             return false;
           case "Link":
-            link(node);
-            return false;
+            // Bracketed text with no destination ("[#tag]") is not a link: draw what is in it.
+            return link(node) ? false : undefined;
           case "Wikilink":
             wikilink(node);
             return false;
@@ -708,19 +708,22 @@ function buildDecorationSets(
     });
   }
 
-  function link(node: SyntaxNode) {
+  /** Draws `node` if it is a link; false when what is inside it is ordinary text. */
+  function link(node: SyntaxNode): boolean {
     const marks = node.getChildren("LinkMark");
     if (doc.sliceString(node.from, node.from + 2) === "[^") {
       // `[^1]: …` at the start of a line: a footnote definition.
       if (doc.sliceString(node.to, node.to + 1) === ":" && doc.lineAt(node.from).from === node.from) addLine(node.from, "cm-lp-footnote-def");
-      return;
+      return true;
     }
     // Only inline links (`[text](destination)`); `[text]` and `[text][ref]` stay as written.
-    if (marks.length < 3 || !node.getChild("URL")) return;
+    if (marks.length < 3 || !node.getChild("URL")) return false;
     add(marks[0].to, marks[1].from, markClass("cm-lp-link"));
-    if (isActive(node.from, node.to)) return;
-    add(marks[0].from, marks[0].to, hide);
-    add(marks[1].from, node.to, hide); // `](destination "title")`
+    if (!isActive(node.from, node.to)) {
+      add(marks[0].from, marks[0].to, hide);
+      add(marks[1].from, node.to, hide); // `](destination "title")`
+    }
+    return true;
   }
 
   function wikilink(node: SyntaxNode) {

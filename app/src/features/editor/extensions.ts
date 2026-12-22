@@ -292,7 +292,7 @@ export function noteEditorExtensions(hooks: EditorHooks): Extension[] {
     syntaxHighlighting(markdownClasses),
     previewHooks.of({
       followLink: (t, position) => hooks.onFollowLink(t, position),
-      openTag: (t) => hooks.onTag?.(t),
+      openTag: hooks.onTag && ((t) => hooks.onTag?.(t)),
       embed: hooks.embed,
       badge: hooks.badge,
       ancestorPaths: hooks.ancestorPaths,

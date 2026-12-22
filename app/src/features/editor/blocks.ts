@@ -406,6 +406,12 @@ class TableWidget extends WidgetType {
         view.state.facet(previewHooks).followLink?.(link.dataset.link!);
         return;
       }
+      const tag = target.closest(".cm-lp-tag");
+      const { openTag } = view.state.facet(previewHooks);
+      if (tag && openTag) {
+        openTag(tag.textContent!);
+        return;
+      }
       const cell = target.closest<HTMLElement>("[data-offset]");
       editAt(view, view.posAtDOM(wrap) + (cell ? Number(cell.dataset.offset) : 0));
     });
