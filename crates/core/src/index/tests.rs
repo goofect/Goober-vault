@@ -5303,7 +5303,7 @@ fn anchors_list_headings_and_block_ids() {
 }
 
 #[test]
-fn indexing_recovers_a_portable_anchor_saved_before_catalog_aliasing() {
+fn indexing_recovers_a_portable_anchor_saved_before_its_identity() {
     let vault_dir = tempfile::tempdir().unwrap();
     let index_dir = tempfile::tempdir().unwrap();
     let original = "A paragraph.\n";
@@ -5322,12 +5322,11 @@ fn indexing_recovers_a_portable_anchor_saved_before_catalog_aliasing() {
         .sync_with_catalog(&Vault::open(vault_dir.path()).unwrap(), &catalog)
         .unwrap();
 
-    let provisional = Catalog::provisional_id(&fingerprint).unwrap();
     let blocks = index.reader().unwrap().blocks("A.md").unwrap();
     assert_eq!(blocks.blocks.len(), 1);
     assert_eq!(
-        catalog.resolve_identity(&provisional).unwrap(),
-        blocks.blocks[0].block.block_id
+        catalog.identity_for(&fingerprint).unwrap().as_ref(),
+        Some(&blocks.blocks[0].block.block_id)
     );
     assert!(
         !blocks.blocks[0]
@@ -5716,7 +5715,13 @@ fn block_app_value_stays_orphaned_after_catalog_append_failure_and_identical_pas
     drop(catalog);
 
     let catalog = Catalog::open(vault_dir.path(), &catalog_path).unwrap();
-    fs::write(vault_dir.path().join("item.md"), source).unwrap();
+    // Pasted into a note that has changed since: the very same whole text would be the
+    // recorded revision, and would bring the old ID back.
+    fs::write(
+        vault_dir.path().join("item.md"),
+        format!("{source}\nfresh entry\n"),
+    )
+    .unwrap();
     index
         .sync_with_catalog(&Vault::open(vault_dir.path()).unwrap(), &catalog)
         .unwrap();
@@ -7842,7 +7847,7 @@ fn effective_merge_views_cache_and_resolver_match_d103() {
             (Some(serde_json::json!(["Alpha"])), false),
         ),
         ("field_min".into(), (Some(Value::from(3.0)), false)),
-        ("field_min_ignored".into(), (None, false)),
+        ("field_min_ignored".into(), (None, true)),
         ("field_max".into(), (Some(Value::from(10.0)), false)),
         ("field_inferred_min".into(), (Some(Value::from(3.0)), false)),
         (
@@ -7872,30 +7877,21 @@ fn effective_merge_views_cache_and_resolver_match_d103() {
             "field_inferred_temporal_min".into(),
             (Some(Value::String("2024-01-01".into())), false),
         ),
-        (
-            "field_date_min".into(),
-            (Some(Value::String("2024-02-01".into())), false),
-        ),
-        (
-            "field_datetime".into(),
-            (Some(Value::String("2024-01-02T00:00:00Z".into())), false),
-        ),
+        ("field_date_min".into(), (None, true)),
+        ("field_datetime".into(), (None, true)),
         ("field_unset".into(), (None, false)),
         ("field_unset_invalid_parent".into(), (None, false)),
         (
             "field_unset_parent".into(),
             (Some(serde_json::json!(["near"])), false),
         ),
-        ("field_unset_after_invalid".into(), (None, false)),
+        ("field_unset_after_invalid".into(), (None, true)),
         ("field_app_unset".into(), (None, false)),
         (
             "field_app_literal_unset".into(),
             (Some(Value::String("!unset".into())), false),
         ),
-        (
-            "field_invalid".into(),
-            (Some(serde_json::json!(["Alpha"])), false),
-        ),
+        ("field_invalid".into(), (None, true)),
         (
             "field_duplicate".into(),
             (Some(serde_json::json!(["Alpha"])), false),
@@ -7972,7 +7968,7 @@ fn effective_merge_views_cache_and_resolver_match_d103() {
             )
             .unwrap()
     };
-    let expected_fallback = (None, "catalog".to_string(), 1, true);
+    let expected_fallback = (Some(heading_id.clone()), "catalog".to_string(), 0, true);
     let view_fallback = sql_provenance("effective_properties", "field_empty_fallback");
     let cache_fallback = sql_provenance("cache_effective_properties", "field_empty_fallback");
     assert_eq!(
@@ -7981,7 +7977,7 @@ fn effective_merge_views_cache_and_resolver_match_d103() {
     );
     assert_eq!(
         view_fallback, expected_fallback,
-        "the conflicted scope wins over a nearer wrong-typed value"
+        "a wrong-typed value is reported over a conflicted scope, which adds nothing"
     );
     let fallback = index
         .reader()
@@ -8007,12 +8003,13 @@ fn effective_merge_views_cache_and_resolver_match_d103() {
         "Rust resolver provenance matches the SQL view and refreshed cache"
     );
     assert_eq!(view_fallback.1, "catalog");
-    let expected_unset = (None, "frontmatter".to_string(), 1, false);
+    // The heading's wrong-typed value is nearer than `!unset`, so the walk reaches it.
+    let expected_unset = (Some(heading_id.clone()), "line".to_string(), 0, true);
     for table in ["effective_properties", "cache_effective_properties"] {
         assert_eq!(
             sql_provenance(table, "field_unset_after_invalid"),
             expected_unset,
-            "{table} keeps the unset barrier provenance"
+            "{table} points at the wrong-typed scope"
         );
     }
     let unset_after_invalid = index
@@ -8023,10 +8020,16 @@ fn effective_merge_views_cache_and_resolver_match_d103() {
         .into_iter()
         .find(|property| property.key == "field_unset_after_invalid")
         .unwrap();
-    assert_eq!(unset_after_invalid.source_block_id, None);
-    assert_eq!(unset_after_invalid.origin, PropertyOrigin::Frontmatter);
-    assert_eq!(unset_after_invalid.inheritance_depth, 1);
-    assert!(!unset_after_invalid.conflicted);
+    assert_eq!(
+        unset_after_invalid.source_block_id,
+        Some(heading_id.clone())
+    );
+    assert_eq!(unset_after_invalid.origin, PropertyOrigin::Line);
+    assert_eq!(unset_after_invalid.inheritance_depth, 0);
+    assert_eq!(
+        unset_after_invalid.conflict_kind.as_deref(),
+        Some("invalid_type")
+    );
     for table in ["effective_properties", "cache_effective_properties"] {
         let value_type: String = index
             .conn
@@ -8922,5 +8925,37 @@ fn after_an_outside_rename_the_index_takes_the_catalog_id() {
     assert_eq!(
         indexed_id(&index, "B.md"),
         catalog.note_identity_for_path("B.md").unwrap().id
+    );
+}
+
+#[test]
+fn a_chain_of_aliases_is_listed_in_one_step() {
+    let vault_dir = tempfile::tempdir().unwrap();
+    let index_dir = tempfile::tempdir().unwrap();
+    let catalog = Catalog::open(vault_dir.path(), &index_dir.path().join("device.json")).unwrap();
+    let (mut index, _) = Index::open(&index_dir.path().join("index.sqlite")).unwrap();
+    catalog.add_alias("first", "second").unwrap();
+    catalog.add_alias("second", "third").unwrap();
+
+    index
+        .sync_with_catalog(&Vault::open(vault_dir.path()).unwrap(), &catalog)
+        .unwrap();
+
+    let rows = index
+        .conn
+        .prepare("SELECT alias_id, canonical_id FROM block_aliases ORDER BY alias_id")
+        .unwrap()
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+    assert_eq!(
+        rows,
+        [
+            ("first".to_string(), "third".to_string()),
+            ("second".to_string(), "third".to_string())
+        ]
     );
 }
