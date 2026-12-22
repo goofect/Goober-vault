@@ -315,7 +315,7 @@ CREATE VIEW block_ancestry AS
     SELECT block_id,block_id,0 FROM blocks
     UNION ALL
     SELECT w.block_id,b.parent_id,w.depth+1 FROM walk w JOIN blocks b ON b.block_id=w.ancestor_id
-      WHERE b.parent_id IS NOT NULL AND w.depth<256
+      WHERE b.parent_id IS NOT NULL AND w.depth<128
   ) SELECT block_id,ancestor_id,depth FROM walk;
 CREATE VIEW property_candidates AS
   WITH candidates AS (
@@ -568,7 +568,7 @@ CREATE VIEW effective_properties AS
   ), depth_limited AS (
     SELECT DISTINCT a.block_id AS scope_id
       FROM block_ancestry a JOIN blocks ancestor ON ancestor.block_id=a.ancestor_id
-     WHERE a.depth=256
+     WHERE a.depth=128
   )
   SELECT r.scope_id,r.key,r.value_type,
          CASE WHEN d.scope_id IS NULL THEN r.value_text END AS value_text,
