@@ -164,6 +164,8 @@ export function DockArea(props: DockAreaProps) {
   };
   const items = createMemo(() => choices(props.dock.root));
   let lastLayout: SerializedDockview | null = null;
+  // Applying a layout moves the panels it keeps; only a person's moves are reported.
+  let applying = false;
 
   onMount(() => {
     const dock = createDockview(hostElement, {
@@ -195,11 +197,13 @@ export function DockArea(props: DockAreaProps) {
     const resizeFrame = frameTask(resize);
     const observer = new ResizeObserver(resizeFrame.schedule);
     observer.observe(hostElement);
-    const moveListener = dock.onDidMovePanel(({ panel, to }) => props.onChanged(props.dock.id, dock, "move", {
-      id: panel.id,
-      name: panel.title ?? panel.id,
-      groupId: to.id,
-    }));
+    const moveListener = dock.onDidMovePanel(({ panel, to }) => {
+      if (!applying) props.onChanged(props.dock.id, dock, "move", {
+        id: panel.id,
+        name: panel.title ?? panel.id,
+        groupId: to.id,
+      });
+    });
     const layoutListener = dock.onDidLayoutChange((event) => {
       if (event.reasons.has("geometry")) props.onChanged(props.dock.id, dock, "resize");
     });
@@ -285,6 +289,7 @@ export function DockArea(props: DockAreaProps) {
     if (!dock || layout === lastLayout) return;
     try {
       activePanelsByGroup.clear();
+      applying = true;
       dock.fromJSON(layout, { reuseExistingPanels: true });
       rememberActivePanels(dock);
       lastLayout = layout;
@@ -295,6 +300,8 @@ export function DockArea(props: DockAreaProps) {
       });
     } catch (error) {
       props.onDiagnostic(`Dock '${props.dock.id}' could not be restored: ${String(error)}`);
+    } finally {
+      applying = false;
     }
   });
 

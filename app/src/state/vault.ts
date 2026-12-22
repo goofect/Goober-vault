@@ -10,6 +10,7 @@ import { clearExtensions, refreshExtensions } from "../features/extensions/regis
 import { deliverQueryDelta } from "../features/rules";
 import { loadActiveTheme } from "../features/theme/apply";
 import { isReferenceLink, openReference } from "../features/library/state";
+import { setDefineRelationRequest, setDefineTypeRequest } from "../features/definitions/dialogState";
 
 const LAST_FOLDER = "notes.lastFolder"; // a preference only; the vault holds all content
 
@@ -214,6 +215,9 @@ export async function openFolder(path: string) {
     const opened = await openAnswering(path);
     if (!opened) return;
     const { info, vaultKey, readOnly } = opened;
+    // A dialog opened in the folder before belongs to it.
+    setDefineRelationRequest(null);
+    setDefineTypeRequest(null);
     setState({ vaultKey, readOnly, layoutRegistry: null, keymapFile: null, activeLayoutId: null, workspaceStateLoadedFor: null });
     await refreshVaultSnapshot();
     await refreshLayouts();

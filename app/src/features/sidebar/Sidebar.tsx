@@ -1,5 +1,5 @@
-import { createResource, createSignal, For, Match, Show, Switch } from "solid-js";
-import { host, type TagCount } from "../../host";
+import { createResource, createSignal, createUniqueId, For, Match, Show, Suspense, Switch } from "solid-js";
+import { errorText, host, type TagCount } from "../../host";
 import { pickAndOpenFolder, runSearch, setState, state } from "../../state/vault";
 import { FileTree } from "../file-tree/FileTree";
 import { SearchField, SearchResults } from "../search/Search";
@@ -38,12 +38,15 @@ export function restoreSidebarState(restoredWidth: number, restoredHidden: boole
 function TagList() {
   const [tags] = createResource(
     () => state.indexVersion + (state.info ? 1 : 0),
-    () => host.tagList().catch(() => [] as TagCount[]),
+    () => host.tagList().catch((error: unknown) => `Could not load: ${errorText(error)}`),
+    // A string says why the list could not be read.
+    { initialValue: null as TagCount[] | string | null },
   );
+  const list = () => (typeof tags.latest === "string" ? undefined : tags.latest);
   return (
     <div class="tag-list" role="group" aria-label="Tags">
-      <Show when={(tags() ?? []).length > 0} fallback={<p class="empty">No tags in this folder.</p>}>
-        <For each={tags()}>
+      <Show when={list()?.length} fallback={<Show when={tags.latest}><p class="empty" role="status">{list() ? "No tags in this folder." : String(tags.latest)}</p></Show>}>
+        <For each={list()}>
           {(t) => (
             <button class="tag-row" title={`#${t.name} (${t.notes})`} style={{ "--depth": String(t.name.split("/").length - 1) }} onClick={() => void runSearch(`#${t.name}`)}>
               <TagIcon aria-hidden="true" />
@@ -77,6 +80,7 @@ function onTabsKeyDown(event: KeyboardEvent & { currentTarget: HTMLElement }) {
 
 /** The folder's name (click to open another), the search field, and files, tags or outline. */
 export function Sidebar() {
+  const id = createUniqueId();
   return (
     <nav class="sidebar" aria-label={state.info?.name ?? "Folder"} hidden={hidden() || !state.info}>
       <header class="sidebar-head">
@@ -94,17 +98,19 @@ export function Sidebar() {
               <div class="sidebar-views" role="tablist" aria-label="List" onKeyDown={onTabsKeyDown}>
                 <For each={VIEWS}>
                   {(view) => (
-                    <button role="tab" class="sidebar-view" tabIndex={state.sidebarView === view.id ? 0 : -1} aria-selected={state.sidebarView === view.id} onClick={() => setState("sidebarView", view.id)}>
+                    <button role="tab" id={`${id}-${view.id}`} aria-controls={id} class="sidebar-view" tabIndex={state.sidebarView === view.id ? 0 : -1} aria-selected={state.sidebarView === view.id} onClick={() => setState("sidebarView", view.id)}>
                       <view.Icon aria-hidden="true" />
                       {view.label}
                     </button>
                   )}
                 </For>
               </div>
-              <Switch fallback={<FileTree />}>
-                <Match when={state.sidebarView === "tags"}><TagList /></Match>
-                <Match when={state.sidebarView === "outline"}><Outline /></Match>
-              </Switch>
+              <div id={id} class="sidebar-panel" role="tabpanel" aria-labelledby={`${id}-${state.sidebarView}`}>
+                <Switch fallback={<FileTree />}>
+                  <Match when={state.sidebarView === "tags"}><TagList /></Match>
+                  <Match when={state.sidebarView === "outline"}><Suspense><Outline /></Suspense></Match>
+                </Switch>
+              </div>
             </>
           }
         >
