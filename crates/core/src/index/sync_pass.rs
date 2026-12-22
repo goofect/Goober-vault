@@ -631,6 +631,8 @@ impl Index {
             .unwrap_or(4)
             .min(crate::note::INDEX_READ_THREADS_MAX);
         let mut note_identity_hash_updates = Vec::new();
+        let records = catalog.map(Catalog::recorded_bindings).unwrap_or_default();
+        let mut seen_notes = Vec::new();
         for chunk in pending.chunks(CHUNK) {
             let per = chunk.len().div_ceil(threads).max(1);
             let read: Vec<_> = std::thread::scope(|s| {
@@ -655,7 +657,7 @@ impl Index {
                     .collect()
             });
 
-            let fingerprint_groups: Vec<Option<Vec<crate::catalog::BlockFingerprint>>> = chunk
+            let (fingerprint_groups, texts): (Vec<_>, Vec<_>) = chunk
                 .iter()
                 .zip(&read)
                 .map(|((entry, row), result)| {
@@ -666,18 +668,44 @@ impl Index {
                         return None;
                     }
                     let text = file.text_lossy();
-                    Some(crate::fingerprint::block_fingerprints_in(
+                    let fingerprints = crate::fingerprint::block_fingerprints_in(
                         vault.root(),
                         &entry.path,
                         &text,
                         analysis,
-                    ))
+                    );
+                    Some((fingerprints, text))
                 })
-                .collect();
+                .map(|group| group.unzip())
+                .unzip();
+            // A text recorded before gets its IDs back. Only a change of the file does
+            // this, so two devices never push IDs back and forth.
+            if let Some(catalog) = catalog {
+                for (index, result) in read.iter().enumerate() {
+                    let ((entry, row), Ok((file, _, _))) = (&chunk[index], result) else {
+                        continue;
+                    };
+                    let changed = row
+                        .as_ref()
+                        .is_none_or(|row| row.hash != file.revision.hash);
+                    if let (Some(fingerprints), Some(note_id)) = (
+                        fingerprint_groups[index].as_deref(),
+                        catalog_file_ids.get(&entry.path),
+                    ) && changed
+                    {
+                        catalog.restore_recorded(
+                            &records,
+                            note_id,
+                            &file.revision.hash,
+                            fingerprints,
+                        )?;
+                    }
+                }
+            }
             let mut identities_by_note: Vec<Option<Vec<String>>> = if let Some(catalog) = catalog {
                 // Unminted blocks use derived IDs; the sole write exception below repairs a
                 // proven portable-anchor save that stopped before its catalog event.
-                catalog.identities_or_provisional_groups(&fingerprint_groups)?
+                catalog.identities_or_provisional_groups(&fingerprint_groups, &texts)?
             } else {
                 fingerprint_groups
                     .iter()
@@ -705,6 +733,33 @@ impl Index {
                         fingerprints,
                         block_ids,
                     )?;
+                }
+                for (index, ((entry, _), result)) in chunk.iter().zip(&read).enumerate() {
+                    let (
+                        Ok((file, analysis, false)),
+                        Some(fingerprints),
+                        Some(block_ids),
+                        Some(text),
+                    ) = (
+                        result,
+                        fingerprint_groups[index].as_deref(),
+                        identities_by_note[index].as_deref(),
+                        texts[index].as_deref(),
+                    )
+                    else {
+                        continue;
+                    };
+                    let blocks = recorded_blocks(analysis, fingerprints, block_ids, text);
+                    if let Some(note_id) = catalog_file_ids.get(&entry.path)
+                        && !blocks.is_empty()
+                    {
+                        seen_notes.push(SeenNote {
+                            note_id: note_id.clone(),
+                            path: entry.path.clone(),
+                            text: file.revision.hash.clone(),
+                            blocks,
+                        });
+                    }
                 }
             }
             for (index, ((entry, row), result)) in chunk.iter().zip(read).enumerate() {
@@ -971,6 +1026,7 @@ impl Index {
             catalog,
             unbound_identities,
             vanished_notes: vanished,
+            seen_notes,
         })
     }
 }
@@ -986,18 +1042,50 @@ impl PendingSync<'_> {
             catalog,
             unbound_identities,
             vanished_notes,
+            seen_notes,
         } = self;
         if let Some(catalog) = catalog {
             for (id, fingerprint) in unbound_identities {
                 catalog.unbind_identity(&id, &fingerprint)?;
             }
             catalog.release_note_paths(&vanished_notes)?;
+            catalog.record_revisions(&seen_notes)?;
         }
         tx.commit()?;
         let mut report = report;
         report.ms = started.elapsed().as_secs_f64() * 1000.0;
         Ok(report)
     }
+}
+
+/// The blocks of a text that have stored IDs, as a revision record keeps them.
+fn recorded_blocks(
+    analysis: &crate::markdown::Analysis,
+    fingerprints: &[crate::catalog::BlockFingerprint],
+    block_ids: &[String],
+    text: &str,
+) -> Vec<RecordedBlock> {
+    analysis
+        .blocks
+        .iter()
+        .zip(fingerprints)
+        .zip(block_ids)
+        .enumerate()
+        .filter(|(_, (_, id))| !id.starts_with(crate::catalog::PROVISIONAL_PREFIX))
+        .map(|(ordinal, ((block, fingerprint), id))| RecordedBlock {
+            block_id: id.clone(),
+            fingerprint: fingerprint.clone(),
+            ordinal: ordinal as u32,
+            anchor: block.anchor.clone(),
+            excerpt: text
+                .get(block.byte_start as usize..block.byte_end as usize)
+                .unwrap_or_default()
+                .trim_end()
+                .chars()
+                .take(EXCERPT_CHARS)
+                .collect(),
+        })
+        .collect()
 }
 
 /// Removes a note's row, its search text and, by cascade, everything scoped to it.

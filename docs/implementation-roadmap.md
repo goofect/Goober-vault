@@ -499,7 +499,7 @@ A `|` MUST NOT be accepted in a `file_id` or `block_id`, whether this device wri
 
 On `alias.add`, block aliases MUST resolve to the canonical ID in one hop. An alias MUST join two stored IDs, never a temporary handle.
 
-- **Done when:** A test to write builds a chain of aliases and reads one-hop rows from `block_aliases`, and another sees an alias from a temporary handle refused.
+- **Done when:** `a_chain_of_aliases_is_listed_in_one_step`, `an_alias_never_starts_from_a_temporary_handle` pass.
 - **Approval:** approved
 - **Detail:** [Identity and catalog](spec/identity-and-catalog.md#competing-ids)
 
@@ -592,9 +592,9 @@ A device MUST NOT write a synced record that a note or block is gone unless the 
 
 #### REQ-IDN-19: A recorded revision restores its IDs
 
-For a note with block IDs, the catalog MUST record each saved revision: a hash of the exact text, the records it came from, how it was made, and for each ID its block position, any anchor and an excerpt of at most 120 characters. A note whose text equals a recorded revision MUST get exactly those bindings, after a rebuild, an undo or a sync.
+For a note with block IDs, the catalog MUST record each saved revision: a hash of the exact text, the records it came from, how it was made, and for each ID its block position, any anchor and an excerpt of at most 120 characters. A note whose text equals a recorded revision MUST get exactly those bindings, after a rebuild, an undo or a sync. A checkpoint MAY drop all but the newest 20 records of a note.
 
-- **Done when:** Tests to write edit a note outside the app, restore the old text, and rebuild the index, and find the same IDs each time.
+- **Done when:** `a_note_put_back_to_a_recorded_text_gets_its_ids_again`, `a_text_put_back_while_the_app_was_closed_gets_its_ids_again`, `an_index_rebuild_finds_the_recorded_ids`, `a_saved_text_is_recorded_once_with_a_short_excerpt` pass.
 - **Approval:** approved
 - **Basis:** INV-IDX-01
 - **Detail:** [Identity and catalog](spec/identity-and-catalog.md#revision-records)
@@ -637,7 +637,7 @@ A copied, restored or torn device state MUST NOT let two writers issue one ID or
 
 A handle for a block with no stored ID MUST be tied to the revision it was read from, refused once that revision is gone, and never stored as an alias or a durable key.
 
-- **Done when:** A test to write reads a handle, edits the note, and sees a write through the handle refused.
+- **Done when:** `a_temporary_handle_is_refused_once_its_note_changes` passes.
 - **Approval:** approved
 - **Basis:** INV-ANCHOR-01
 - **Detail:** [Identity and catalog](spec/identity-and-catalog.md#temporary-handles)
