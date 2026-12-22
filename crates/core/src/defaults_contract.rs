@@ -104,3 +104,12 @@ fn the_revision_record_and_matching_limits_match_the_contract() {
         crate::index::SHORT_LINE_CHARS as i64
     );
 }
+
+#[test]
+fn the_scope_inheritance_depth_matches_the_contract() {
+    let d = defaults();
+    assert_eq!(
+        int(&d, "scope_ancestry", "max_depth"),
+        i64::from(crate::metadata::SCOPE_MAX_DEPTH)
+    );
+}

@@ -7238,16 +7238,16 @@ fn effective_property_scope_limit_does_not_return_a_partial_merge() {
         )
         .unwrap();
 
-    for depth in (1..=256).rev() {
+    for depth in (1..=128).rev() {
         let block_id = format!("scope-{depth}");
-        let parent_id = (depth < 256).then(|| format!("scope-{}", depth + 1));
+        let parent_id = (depth < 128).then(|| format!("scope-{}", depth + 1));
         index
             .conn
             .execute(
                 "INSERT INTO blocks(block_id,file_id,parent_id,ordinal,kind,task_status,
                        line_start,line_end,byte_start,byte_end,authored_anchor,anchor_status,heading_path)
                      VALUES(?1,?2,?3,?4,'paragraph',NULL,1,1,0,0,NULL,NULL,NULL)",
-                params![block_id, file_id, parent_id, max_ordinal + 258 - depth],
+                params![block_id, file_id, parent_id, max_ordinal + 130 - depth],
             )
             .unwrap();
     }
@@ -7263,7 +7263,7 @@ fn effective_property_scope_limit_does_not_return_a_partial_merge() {
         .execute(
             "INSERT INTO properties(file_id,scope_id,key,origin,value_type,value_text,
                    value_num,value_json,byte_start,byte_end,conflict)
-                 VALUES(?1,'scope-256','entry','line','list',NULL,NULL,'[\"far\"]',NULL,NULL,0)",
+                 VALUES(?1,'scope-128','entry','line','list',NULL,NULL,'[\"far\"]',NULL,NULL,0)",
             [&file_id],
         )
         .unwrap();
@@ -7311,9 +7311,9 @@ fn effective_property_scope_limit_does_not_return_a_partial_merge() {
         };
         assert!(value.is_none(), "{table} must not expose a partial union");
         assert!(limit_exceeded, "{table} must report the ancestry limit");
-        assert_eq!(source.as_deref(), Some("scope-256"), "{table} source");
+        assert_eq!(source.as_deref(), Some("scope-128"), "{table} source");
         assert_eq!(origin, "line", "{table} origin");
-        assert_eq!(depth, 256, "{table} depth");
+        assert_eq!(depth, 128, "{table} depth");
     }
     let entry = resolved
         .into_iter()
@@ -7321,13 +7321,13 @@ fn effective_property_scope_limit_does_not_return_a_partial_merge() {
         .expect("Rust resolver must keep the depth-limited property row");
     assert!(entry.value.is_none());
     assert!(!entry.conflicted);
-    assert_eq!(entry.source_block_id.as_deref(), Some("scope-256"));
+    assert_eq!(entry.source_block_id.as_deref(), Some("scope-128"));
     assert_eq!(entry.origin, PropertyOrigin::Line);
-    assert_eq!(entry.inheritance_depth, 256);
+    assert_eq!(entry.inheritance_depth, 128);
     assert!(entry.diagnostics.iter().any(|diagnostic| {
         diagnostic.code == "scope_depth_limit"
             && diagnostic.severity == Some(DiagnosticSeverity::Info)
-            && diagnostic.message.contains("256")
+            && diagnostic.message.contains("128")
     }));
 }
 
@@ -8196,16 +8196,16 @@ fn effective_merge_views_cache_and_resolver_match_d103() {
             |row| row.get(0),
         )
         .unwrap();
-    for depth in (1..=256).rev() {
+    for depth in (1..=128).rev() {
         let block_id = format!("boundary-{depth}");
-        let parent_id = (depth < 256).then(|| format!("boundary-{}", depth + 1));
+        let parent_id = (depth < 128).then(|| format!("boundary-{}", depth + 1));
         index
             .conn
             .execute(
                 "INSERT INTO blocks(block_id,file_id,parent_id,ordinal,kind,task_status,
                        line_start,line_end,byte_start,byte_end,authored_anchor,anchor_status,heading_path)
                      VALUES(?1,?2,?3,?4,'paragraph',NULL,1,1,0,0,NULL,NULL,NULL)",
-                params![block_id, file_id, parent_id, max_ordinal + 257 - depth],
+                params![block_id, file_id, parent_id, max_ordinal + 129 - depth],
             )
             .unwrap();
     }
@@ -8221,7 +8221,7 @@ fn effective_merge_views_cache_and_resolver_match_d103() {
             .execute(
                 "INSERT INTO properties(file_id,scope_id,key,origin,value_type,value_text,
                    value_num,value_json,byte_start,byte_end,conflict)
-                 VALUES(?1,'boundary-256','field_union','line','list',NULL,NULL,'[\"far\"]',NULL,NULL,0)",
+                 VALUES(?1,'boundary-128','field_union','line','list',NULL,NULL,'[\"far\"]',NULL,NULL,0)",
                 [&file_id],
             )
             .unwrap();
@@ -8265,7 +8265,7 @@ fn effective_merge_views_cache_and_resolver_match_d103() {
     );
     assert_eq!(
         view_depth_row,
-        (None, true, Some("boundary-256".into()), "line".into(), 256),
+        (None, true, Some("boundary-128".into()), "line".into(), 128),
         "the SQL view keeps a diagnostic row without a partial value"
     );
     let boundary_union = index
@@ -8304,12 +8304,12 @@ fn depth_limited_provenance_matches_views_cache_and_resolver_in_every_mode() {
     const MODES: [&str; 5] = ["override", "union", "intersect", "min", "max"];
     // (name, [(scope, number)]); an empty scope is the file root.
     let placements: [(&str, &[(&str, i64)]); 7] = [
-        ("boundary", &[("scope-256", 1)]),
+        ("boundary", &[("scope-128", 1)]),
         ("root", &[("", 1)]),
-        ("boundary_low", &[("scope-256", 1), ("", 5)]),
-        ("boundary_high", &[("scope-256", 5), ("", 1)]),
-        ("tie", &[("scope-256", 1), ("", 1)]),
-        ("near", &[("scope-10", 3), ("scope-256", 1), ("", 5)]),
+        ("boundary_low", &[("scope-128", 1), ("", 5)]),
+        ("boundary_high", &[("scope-128", 5), ("", 1)]),
+        ("tie", &[("scope-128", 1), ("", 1)]),
+        ("near", &[("scope-10", 3), ("scope-128", 1), ("", 5)]),
         ("near_root", &[("scope-10", 3), ("", 1)]),
     ];
     let vault_dir = tempfile::tempdir().unwrap();
@@ -8351,7 +8351,7 @@ fn depth_limited_provenance_matches_views_cache_and_resolver_in_every_mode() {
             |row| row.get(0),
         )
         .unwrap();
-    for depth in (1..=256).rev() {
+    for depth in (1..=128).rev() {
         index
             .conn
             .execute(
@@ -8361,7 +8361,7 @@ fn depth_limited_provenance_matches_views_cache_and_resolver_in_every_mode() {
                 params![
                     format!("scope-{depth}"),
                     file_id,
-                    (depth < 256).then(|| format!("scope-{}", depth + 1)),
+                    (depth < 128).then(|| format!("scope-{}", depth + 1)),
                     1000 - depth
                 ],
             )
