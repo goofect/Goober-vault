@@ -294,9 +294,11 @@ pub(crate) async fn workspace_problems(
     let active = state.active_vault()?;
     let session = active.session.clone();
     let extensions = extensions::Extensions::new(active.session, active.extension_log);
+    let refused_css = state.free_form.refused();
     Ok(spawn_blocking(move || {
         let mut problems = session.workspace_problems(&today)?;
         problems.extend(extensions.problems());
+        problems.extend(crate::free_form_css::problems(&session, &refused_css));
         Ok::<_, notes_core::Error>(problems)
     })
     .await??)

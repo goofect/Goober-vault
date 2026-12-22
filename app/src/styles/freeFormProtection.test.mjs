@@ -1,0 +1,40 @@
+// What a person's own CSS cannot override, even with !important (REQ-WRK-21).
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+
+const index = readFileSync("src/styles/index.css", "utf8");
+const css = readFileSync("src/styles/protected.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, selector, body]) => ({
+  selector: selector.trim(),
+  declarations: body.split(";").map((part) => part.trim()).filter(Boolean),
+}));
+const propertiesFor = (part) => rules
+  .filter(({ selector }) => selector.includes(part))
+  .flatMap(({ declarations }) => declarations.map((declaration) => declaration.split(":")[0]));
+
+describe("protected rules", () => {
+  it("sit in an earlier layer than the user's, where !important wins", () => {
+    const layers = index.match(/@layer ([^;]+);/)[1].split(",").map((name) => name.trim());
+    expect(index).toContain('@import "./protected.css" layer(tokens);');
+    expect(layers.at(-1)).toBe("user-override");
+    expect(layers.indexOf("tokens")).toBeLessThan(layers.indexOf("shell"));
+    expect(rules.length).toBeGreaterThan(5);
+    for (const { declarations } of rules) {
+      for (const declaration of declarations) expect(declaration).toMatch(/ !important$/);
+    }
+  });
+
+  it.each([":root", "body", '[data-part="workbench"]', '[data-part="palette"][open]'])("keep %s visible and usable", (part) => {
+    expect(propertiesFor(part)).toEqual(expect.arrayContaining(
+      ["display", "visibility", "opacity", "pointer-events", "filter", "clip-path", "transform"],
+    ));
+  });
+
+  it("fix the metrics of a note's lines, with a token for every height", () => {
+    expect(propertiesFor(".cm-line")).toEqual(expect.arrayContaining(
+      ["height", "min-height", "max-height", "margin-block", "padding-block", "line-height"],
+    ));
+    const tokens = readFileSync("src/styles/tokens.css", "utf8");
+    for (const [, token] of css.matchAll(/var\((--editor-[a-z0-9-]+)\)/g)) expect(tokens).toMatch(new RegExp(`${token}: [\\d.]+px;`));
+  });
+});

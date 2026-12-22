@@ -104,6 +104,7 @@ mod identity_review_commands {
     }
 }
 mod commands;
+mod free_form_css;
 mod navigation;
 mod shell_theme;
 mod workspace_state;
@@ -374,6 +375,8 @@ pub struct AppState {
     frame_changed: std::sync::mpsc::Sender<()>,
     /// The Encyclopedia Library, opened on first use (W8). One per app, not per vault.
     library: Mutex<Option<Arc<notes_library::Library>>>,
+    /// This start of the app, as the vault's own CSS sees it (REQ-WRK-21).
+    free_form: free_form_css::Start,
 }
 
 impl AppState {
@@ -527,6 +530,7 @@ pub fn run(started: Instant) {
             frame_restored_for: AtomicU64::new(0),
             frame_changed,
             library: Mutex::new(None),
+            free_form: free_form_css::Start::new(std::env::args_os().skip(1)),
         })
         .invoke_handler(tauri::generate_handler![
             commands::vault::vault_open,
@@ -572,6 +576,9 @@ pub fn run(started: Instant) {
             commands::views::workspace_state_read,
             commands::views::workspace_state_write,
             shell_theme::theme_active,
+            free_form_css::free_form_css_load,
+            free_form_css::free_form_css_set_enabled,
+            free_form_css::free_form_css_ready,
             shell_theme::window_material_refresh,
             commands::views::layouts_list,
             commands::views::keymap_read,

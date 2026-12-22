@@ -1,0 +1,37 @@
+// @vitest-environment jsdom
+// The named parts a person's own CSS may rely on (REQ-WRK-22). Panes, docks and tabs are
+// checked where they are drawn: Workspace.test.tsx and DockArea.test.tsx.
+import { render } from "solid-js/web";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+vi.mock("./features/workspace/Workspace", () => ({ Workspace: () => <div class="workspace" /> }));
+
+import { App } from "./App";
+import { Sidebar } from "./features/sidebar/Sidebar";
+import { Editor } from "./features/editor/Editor";
+import { setState } from "./state/vault";
+
+let root: HTMLElement;
+let dispose: (() => void) | undefined;
+beforeEach(() => {
+  root = document.body.appendChild(document.createElement("div"));
+  setState({ info: { name: "Alpha", root: "/a", note_count: 0, scan_ms: 0 } as never });
+});
+afterEach(() => {
+  dispose?.();
+  document.body.replaceChildren();
+  setState({ info: null });
+});
+
+it.each([
+  ["workbench", ".app", () => <App />],
+  ["statusbar", ".status-bar", () => <App />],
+  ["palette", "dialog.command-palette", () => <App />],
+  ["sidebar", "nav.sidebar", () => <Sidebar />],
+  ["editor", ".editor", () => <Editor path="Alpha.md" backend={{} as never} vaultKey="alpha" scope="/a" />],
+  ["titlebar", ".editor-bar", () => <Editor path="Alpha.md" backend={{} as never} vaultKey="alpha" scope="/a" />],
+] as const)("names the %s", (part, selector, view) => {
+  dispose = render(view, root);
+  expect(root.querySelectorAll(`[data-part="${part}"]`)).toHaveLength(1);
+  expect(root.querySelector(selector)!.getAttribute("data-part")).toBe(part);
+});

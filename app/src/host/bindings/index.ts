@@ -63,6 +63,7 @@ export type * from "./FormulaDiagnostic";
 export type * from "./FormulaResult";
 export type * from "./FormulaSeverity";
 export type * from "./FormulaValue";
+export type * from "./FreeFormCssLoad";
 export type * from "./GraphCanvas";
 export type * from "./HeadingAnchor";
 export type * from "./Hit";

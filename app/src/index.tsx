@@ -8,7 +8,7 @@ import { guardFileDrops } from "./features/editor/imageInsert";
 import { loadSplitCheck } from "./features/editor/splitCheck";
 import { loadActiveTheme } from "./features/theme/apply";
 import { setVaultLifecycle } from "./state/lifecycle";
-import { handleVaultEvent, reopenLastFolder, setState } from "./state/vault";
+import { handleVaultEvent, reopenLastFolder, setState, state } from "./state/vault";
 import "./styles/index.css";
 
 // Switching folders: editors finish saving first; afterwards, text kept from conflicts in
@@ -24,12 +24,17 @@ setVaultLifecycle({
       loadDrafts(root),
       loadCatalog(),
       loadActiveTheme(true),
+      import("./features/theme/freeFormCss").then((css) => css.loadFreeFormCss(true)),
     ]);
   },
 });
 
 installKeys();
 guardFileDrops(window);
+// `notes css` changes the switch outside the vault, where no vault event reports it.
+window.addEventListener("focus", () => {
+  if (state.info) void import("./features/theme/freeFormCss").then((css) => css.loadFreeFormCss());
+});
 // Window materials load apart from the startup bundle; most windows never show one.
 void import("./features/theme/material").then((m) => m.watchWindowMaterial());
 const root = document.getElementById("root")!;

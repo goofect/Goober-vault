@@ -1,0 +1,33 @@
+/* What a person's own CSS cannot change (REQ-WRK-21). For `!important`, the earlier layer
+   wins, so these rules sit in the tokens layer and the user's layer comes last.
+   `freeFormProtection.test.mjs` checks the list. */
+
+/* The way in: the window, the workbench, and the command palette while it is open. */
+:is(:root, body, [data-part="palette"][open]) { display: block !important; }
+[data-part="workbench"] { display: grid !important; }
+:is(:root, body, [data-part="workbench"], [data-part="palette"][open]) {
+  visibility: visible !important;
+  opacity: 1 !important;
+  pointer-events: auto !important;
+  filter: none !important;
+  clip-path: none !important;
+  transform: none !important;
+}
+
+/* A note's lines keep one height wherever the cursor is. The tokens set that height. */
+.cm-editor .cm-line {
+  height: auto !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  margin-block: 0 !important;
+  padding-block: 0 !important;
+  line-height: var(--editor-line-height) !important;
+}
+.cm-editor .cm-line.cm-lp-heading { padding-block: calc(3 * var(--space)) 0 !important; }
+.cm-editor .cm-line.cm-lp-h1 { line-height: var(--editor-h1-line-height) !important; }
+.cm-editor .cm-line.cm-lp-h2 { line-height: var(--editor-h2-line-height) !important; }
+.cm-editor .cm-line.cm-lp-h3 { line-height: var(--editor-h3-line-height) !important; }
+.cm-editor .cm-line.cm-lp-h4 { line-height: var(--editor-h4-line-height) !important; }
+.cm-editor .cm-line.cm-lp-h5 { line-height: var(--editor-h5-line-height) !important; }
+.cm-editor .cm-line.cm-lp-h6 { line-height: var(--editor-h6-line-height) !important; }
+.cm-editor .cm-line span[class*="tok-"]:not(.cm-lp-footnote, .cm-lp-html-sup, .cm-lp-html-sub, .cm-lp-math *) { line-height: 1 !important; }
