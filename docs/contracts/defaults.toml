@@ -45,6 +45,8 @@ checkpoint_events = 1000
 checkpoint_mib = 16
 excerpt_chars = 120
 records_per_note = 20
+# old times new blocks that matching aligns after an outside edit; beyond it, they are reviews
+alignment_cells_max = 4000000
 
 [ui]
 inspector_collapse_inherited_over = 5
