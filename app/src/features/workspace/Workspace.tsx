@@ -32,6 +32,10 @@ import { frameTask } from "./frameTask";
 import { acceptsPanelDrop, createPanelGroupDragGhost, draggedPanelId, setPanelDragPayload } from "./workspaceDnd";
 import { FALLBACK_LAYOUT_KEY, FALLBACK_PANEL_IDS, fallbackLayoutDocument } from "./fallbackLayout";
 import { findPanel, findProblems, PROBLEMS_DOCK, PROBLEMS_PANEL, withoutProblems, withProblems } from "./problemsDock";
+import { nameTabs } from "./tabHooks";
+
+// The free-form CSS loader checks a stylesheet with the editor this chunk holds.
+export { lineHeightsMove } from "../theme/heightCheck";
 
 // `migration.run` only dispatches this event: the migration sheet and its client load from
 // here on first use, so they add nothing to the entry bundle.
@@ -166,6 +170,7 @@ function panelContent(
 ) {
   const element = document.createElement("div");
   element.className = "workspace-panel-content";
+  element.dataset.part = "pane";
   // The keymap's `panel` variable is the declared kind (D31), not the component name.
   if (name !== "layout-placeholder") {
     element.dataset.panelKind = name === FILE_TREE_COMPONENT ? "file_tree" : name === NOTE_COMPONENT ? "editor" : name;
@@ -1438,6 +1443,7 @@ export function Workspace() {
     applyInitialSize();
 
     const updateWidth = (event: { reasons: ReadonlySet<string> }) => {
+      nameTabs(root);
       if (!event.reasons.has("geometry")) return;
       if (state.activeLayoutId === null) return;
       scheduleLayoutWrite(dock);

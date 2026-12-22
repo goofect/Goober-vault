@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const hostMock = vi.hoisted(() => ({ windowZoom: vi.fn(), noteBlocks: vi.fn(), blockMakePortable: vi.fn() }));
+const hostMock = vi.hoisted(() => ({ freeFormCssSetEnabled: vi.fn(), windowZoom: vi.fn(), noteBlocks: vi.fn(), blockMakePortable: vi.fn() }));
 const registryMock = vi.hoisted(() => ({ editorSessionFor: vi.fn() }));
 vi.mock("./features/editor/registry", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./features/editor/registry")>()),
@@ -605,5 +605,19 @@ describe("layout maker commands", () => {
     const ids = new Set(commands.map((command) => command.id));
     expect(ids.has("layout.maker.open")).toBe(true);
     for (const action of LAYOUT_MAKER_ACTIONS) expect(ids.has(action.id)).toBe(true);
+  });
+});
+
+describe("free-form CSS commands", () => {
+  it("lists turning it on and off, and each switches this device and says so", async () => {
+    Object.defineProperty(document, "adoptedStyleSheets", { value: [], writable: true, configurable: true });
+    setState({ info: { name: "Alpha" } as never, notice: null });
+    hostMock.freeFormCssSetEnabled.mockResolvedValue({ enabled: false, safe_start: false, css: "", hash: "", keep_previous: false });
+    for (const [title, enabled, notice] of [["Turn on free-form CSS", true, /is on/], ["Turn off free-form CSS", false, /is off/]] as const) {
+      commandsForCurrentWorkspace().find((command) => command.title === title)!.run();
+      await vi.waitFor(() => expect(state.notice).toMatch(notice));
+      expect(hostMock.freeFormCssSetEnabled).toHaveBeenLastCalledWith(enabled);
+    }
+    setState({ info: null, notice: null });
   });
 });

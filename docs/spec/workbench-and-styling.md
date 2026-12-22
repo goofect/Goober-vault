@@ -88,7 +88,15 @@ Three things change how the app looks, from broad to narrow:
 2. **Visual rules.** `[[style]]` entries in `rules/*.toml` choose which items look different by setting `--rule-*` tokens and a `style_tag` (`REQ-WRK-15`, `REQ-WRK-16`).
 3. **CSS.** `themes/free-form.css` decides how things are drawn. It never decides which notes a rule matches.
 
-The full contract for CSS, its makers, limits, diagnostics, and tests is [free-form-css.md](../free-form-css.md). The core can parse and filter the file and write style maker blocks (`REQ-WRK-19`, `REQ-WRK-23`), but the app does not load the file or offer a style maker yet. Turning it on, protected rules, hooks, and recovery are not built (`REQ-WRK-20`, `REQ-WRK-21`, `REQ-WRK-22`). Layout maker actions are commands (`REQ-WRK-24`).
+The full contract for CSS, its makers, limits, diagnostics, and tests is [free-form-css.md](../free-form-css.md). In short:
+
+- "Turn on free-form CSS" and "Turn off free-form CSS" in the palette switch it for this device only (`REQ-WRK-20`). Saving the file shows the change at once.
+- The core filters the file, and the page adopts the result as its last cascade layer (`REQ-WRK-19`).
+- The window, the workbench, the open palette and the height of a note's lines are protected. A version that still makes a line change height with the cursor is not applied, and the diagnostics panel says so (`REQ-WRK-21`).
+- `notes-app --safe`, `notes css disable`, and a guard that notices a start which never finished each lead back to a usable app (`REQ-WRK-21`).
+- Parts carry `data-part` and panels `data-panel-kind`, so a rule can name them (`REQ-WRK-22`).
+
+The core can also write style maker blocks (`REQ-WRK-23`), but the app does not offer a style maker yet. Layout maker actions are commands (`REQ-WRK-24`).
 
 Styles for view blocks and canvas cards are scoped by `data-scope-id`, with `@scope` where the webview has it (`REQ-WRK-17`).
 

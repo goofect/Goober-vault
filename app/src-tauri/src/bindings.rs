@@ -11,6 +11,7 @@ use notes_core::constructors::ConstructorSelection;
 use notes_core::context::{ContextFormat, ContextPacket, ContextRequest};
 use notes_core::derivations::RuleFailureSummary;
 use notes_core::formula::{FormulaDiagnostic, FormulaResult, FormulaSeverity, FormulaValue};
+use notes_core::free_form::FreeFormCssLoad;
 use notes_core::graph::{
     CanvasCardMove, CanvasEdge, CanvasNode, CanvasNodeKind, CanvasPosition, GraphCanvas,
 };
@@ -149,6 +150,7 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         GraphCanvas,
         CloseRequest,
         CloseRequestKind,
+        FreeFormCssLoad,
         ConstructorSelection,
         ContextFormat,
         ContextPacket,

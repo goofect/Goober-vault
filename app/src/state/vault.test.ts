@@ -7,6 +7,7 @@ const host = vi.hoisted(() => ({
   layoutsList: vi.fn(),
   keymapRead: vi.fn(),
   themeActive: vi.fn(),
+  freeFormCssLoad: vi.fn(),
   pickFolder: vi.fn(),
   indexLocationSet: vi.fn(),
   askCopyOrMove: vi.fn(),
@@ -260,7 +261,10 @@ describe("theme refresh", () => {
     const { handleVaultEvent, openFolder } = await load();
 
     await openFolder("/vaults/Alpha");
+    host.freeFormCssLoad.mockResolvedValue({ enabled: false, safe_start: false, css: "", hash: "", keep_previous: false });
     await handleVaultEvent({ type: "themes_changed" });
+    // The vault's own stylesheet is in the same folder.
+    expect(host.freeFormCssLoad).toHaveBeenCalledOnce();
 
     expect(host.themeActive).toHaveBeenCalledTimes(1);
     expect(document.documentElement.getAttribute("data-active-theme")).toBe("paper");

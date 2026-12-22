@@ -94,10 +94,9 @@ const semanticEditorTheme = EditorView.theme({
   ".cm-scroller": {
     fontFamily: "var(--font-text)",
     overflow: "visible",
-    // A fixed length, not a theme token: a theme's --text-size or --font-text never moves
-    // a Live Preview line (D23, D102). It is the default 14px text at 1.6; headings are
-    // fixed in editor.css.
-    lineHeight: "22.4px",
+    // A fixed length: a theme's --text-size or --font-text never moves a Live Preview line
+    // (D23, D102). Themes cannot set the token; a person's own CSS can, for every state at once.
+    lineHeight: "var(--editor-line-height)",
   },
   ".cm-content": { padding: "0", caretColor: "var(--text-primary)" },
   // CodeMirror draws a 1em image beside hidden syntax. In a fixed line box it can stand
