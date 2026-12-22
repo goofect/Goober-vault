@@ -1,5 +1,5 @@
 import { createResource, createSignal, createUniqueId, For, Match, Show, Suspense, Switch } from "solid-js";
-import { host, type TagCount } from "../../host";
+import { errorText, host, type TagCount } from "../../host";
 import { pickAndOpenFolder, runSearch, setState, state } from "../../state/vault";
 import { FileTree } from "../file-tree/FileTree";
 import { SearchField, SearchResults } from "../search/Search";
@@ -38,13 +38,15 @@ export function restoreSidebarState(restoredWidth: number, restoredHidden: boole
 function TagList() {
   const [tags] = createResource(
     () => state.indexVersion + (state.info ? 1 : 0),
-    () => host.tagList().catch(() => [] as TagCount[]),
-    { initialValue: null as TagCount[] | null },
+    () => host.tagList().catch((error: unknown) => `Could not load: ${errorText(error)}`),
+    // A string says why the list could not be read.
+    { initialValue: null as TagCount[] | string | null },
   );
+  const list = () => (typeof tags.latest === "string" ? undefined : tags.latest);
   return (
     <div class="tag-list" role="group" aria-label="Tags">
-      <Show when={tags.latest?.length} fallback={<Show when={tags.latest}><p class="empty">No tags in this folder.</p></Show>}>
-        <For each={tags.latest}>
+      <Show when={list()?.length} fallback={<Show when={tags.latest}><p class="empty" role="status">{list() ? "No tags in this folder." : String(tags.latest)}</p></Show>}>
+        <For each={list()}>
           {(t) => (
             <button class="tag-row" title={`#${t.name} (${t.notes})`} style={{ "--depth": String(t.name.split("/").length - 1) }} onClick={() => void runSearch(`#${t.name}`)}>
               <TagIcon aria-hidden="true" />
