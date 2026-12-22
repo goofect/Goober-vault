@@ -46,6 +46,7 @@ pub(super) fn compact_checkpoint_state(events: &[CatalogEvent]) -> Result<Vec<Ca
     let mut state = Vec::new();
     if !entries.is_empty() {
         state.push(CatalogEvent {
+            event_id: None,
             format_version: FORMAT_VERSION,
             device_id: "checkpoint".into(),
             sequence: 0,
@@ -84,6 +85,7 @@ pub(super) fn compact_checkpoint_state(events: &[CatalogEvent]) -> Result<Vec<Ca
         }
         for head in property_heads_from_events(events, &entity, &key) {
             let id = format!("{}:{}", head.device_id, head.sequence);
+            let head_key = head.key();
             let mut ancestors = BTreeSet::<&str>::new();
             let mut pending = vec![id.as_str()];
             while let Some(next) = pending.pop() {
@@ -94,7 +96,7 @@ pub(super) fn compact_checkpoint_state(events: &[CatalogEvent]) -> Result<Vec<Ca
                 }
             }
             let cited = serde_json::json!(ancestors);
-            let head = heads.entry(id).or_insert(head);
+            let head = heads.entry(head_key).or_insert(head);
             if let Some(property) = property_payload_for_mut(head, &key) {
                 property["parents"] = cited;
             }
@@ -105,7 +107,7 @@ pub(super) fn compact_checkpoint_state(events: &[CatalogEvent]) -> Result<Vec<Ca
     let (ordered_transitions, _) = identity_transitions_in_causal_order(events);
     let applied_transitions = ordered_transitions
         .iter()
-        .map(|event| (event.device_id.as_str(), event.sequence))
+        .map(|event| event.key())
         .collect::<BTreeSet<_>>();
     // Keep clock cycles so later opens can report them instead of losing the diagnostic.
     state.extend(
@@ -113,8 +115,7 @@ pub(super) fn compact_checkpoint_state(events: &[CatalogEvent]) -> Result<Vec<Ca
             .iter()
             .filter(|event| {
                 if event.kind == "identity.transition" {
-                    return !applied_transitions
-                        .contains(&(event.device_id.as_str(), event.sequence));
+                    return !applied_transitions.contains(&event.key());
                 }
                 !matches!(
                     event.kind.as_str(),
@@ -129,14 +130,7 @@ pub(super) fn compact_checkpoint_state(events: &[CatalogEvent]) -> Result<Vec<Ca
     );
 
     let mut seen = BTreeSet::new();
-    state.retain(|event| {
-        let id = if event.sequence == 0 {
-            format!("{}:{}:{}", event.device_id, event.kind, event.entity)
-        } else {
-            format!("{}:{}", event.device_id, event.sequence)
-        };
-        seen.insert(id)
-    });
+    state.retain(|event| seen.insert(event.key()));
     state.sort_by(|a, b| {
         a.lamport
             .cmp(&b.lamport)

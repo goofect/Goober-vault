@@ -48,13 +48,13 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-IDN-02 | verified | `a_broken_identity_file_is_preserved_and_writable_identity_is_refused`, `backup_and_recreate_preserves_the_invalid_file_before_writing_a_new_id`, `a_writable_open_with_an_invalid_identity_falls_back_to_read_only_and_offers_recovery` (CI) |
 | REQ-IDN-03 | verified | `portable_anchor_placement_matches_block_kinds`, `anchors_list_headings_and_block_ids` (CI) |
 | REQ-IDN-04 | not built | Outside note and anchor moves are suggested (`external_note_move_keeps_values_orphaned_until_unique_relink_confirmation` and two more, CI); confirming a rename does not restore block IDs |
-| REQ-IDN-05 | not built | IDs are `device:counter` and are found again by path, text and position, so identical blocks can swap them |
-| REQ-IDN-06 | not built | Generated IDs hold no `\|`, and nothing refuses one that does |
+| REQ-IDN-05 | not built | New note and block IDs are random (`a_new_id_is_random_and_names_no_device`, CI); event IDs are random too, and blocks are still found again by path, text and position, so identical blocks can swap IDs |
+| REQ-IDN-06 | verified | `an_id_holding_a_pipe_is_refused_from_a_write_and_from_sync` (CI) |
 | REQ-IDN-07 | not built | Aliases resolve (`block_ids_survive_reopen_and_aliases_resolve_transitively`), but can start from a temporary handle |
 | REQ-IDN-08 | verified | `a_vault_inside_a_declared_sync_root_keeps_one_file_per_event`, `segment_writer_appends_hashed_lines_and_rolls_over_every_500_events`, `segment_writer_rolls_over_before_a_line_would_pass_one_mebibyte` (CI) |
 | REQ-IDN-09 | verified | `a_device_checkpoints_after_a_thousand_events_or_sixteen_mebibytes`, `incomparable_checkpoints_merge_their_resolved_state` (CI) |
 | REQ-IDN-10 | verified | `catalog_reader_stops_at_a_bad_or_unterminated_segment_line`, `sequence_gaps_hold_later_events_and_pause_local_writes_until_repaired` (CI) |
-| REQ-IDN-11 | not built | Repeats are dropped by device and sequence, not by event ID |
+| REQ-IDN-11 | verified | `a_duplicated_event_file_applies_once`, `two_events_with_one_sequence_both_apply_and_are_reported`, `a_fork_no_checkpoint_covers_is_still_read_and_kept` (CI) |
 | REQ-IDN-12 | not built | A recreated note gets a new identity (CI); a note wholly replaced while closed keeps its old one |
 | REQ-IDN-13 | verified | `block_app_property_mints_identity_and_stays_with_it_after_reinsert`, `racing_block_app_property_writes_mint_once_and_conflict_on_the_second_write` (CI) |
 | REQ-IDN-14 | not built | Reviews persist (CI); they show no excerpt, and same-note candidates are not offered |
@@ -65,8 +65,8 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-IDN-19 | not built | No revision records |
 | REQ-IDN-20 | not built | Blocks are matched by path, heading, text and rank |
 | REQ-IDN-21 | not built | Both forms of a name open as two notes (`files_that_differ_only_by_unicode_form_open_and_stay_two_notes`); a rename between the forms is not covered |
-| REQ-IDN-22 | not built | Competing block IDs, twin file names and a reused path no longer stop the open (`a_vault_opens_after_two_devices_named_one_block`, `a_reused_path_does_not_collide_with_the_note_renamed_from_it`); a torn `device.json` still does |
-| REQ-IDN-23 | not built | A copied `device.json` issues the same IDs twice |
+| REQ-IDN-22 | verified | `a_vault_opens_after_two_devices_named_one_block`, `files_that_differ_only_by_unicode_form_open_and_stay_two_notes`, `a_reused_path_does_not_collide_with_the_note_renamed_from_it`, `a_torn_device_state_is_set_aside_and_loses_no_event`, `a_duplicated_event_file_applies_once` (CI) |
+| REQ-IDN-23 | verified | `a_copied_device_folder_takes_a_new_id`, `a_device_state_restored_from_a_backup_starts_a_new_device_and_asks_before_retiring`, `a_torn_device_state_is_set_aside_and_loses_no_event`, `a_device_that_finds_its_own_events_forked_takes_a_new_id` (CI) |
 | REQ-IDN-24 | not built | Temporary handles depend on path and text only, and can be stored as aliases |
 
 ## RET: Device retirement
@@ -82,7 +82,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-RET-07 | verified | `checkpoints_compact_state_and_wait_for_each_active_device_before_pruning`, `pruning_keeps_events_covered_by_an_incomparable_rejected_checkpoint` (CI) |
 | REQ-RET-08 | verified | `a_retired_device_that_returns_reports_what_it_never_published` (CI) |
 | REQ-RET-09 | verified | `retired_device_reemits_anchored_identity_and_alias_history_to_local_report`, `retired_device_aliases_reemitted_identity_to_an_existing_identity`, `retired_device_reconciles_anchored_history_after_a_note_rename` (CI) |
-| REQ-RET-10 | not built | A restore starts a new device and retires the old one without asking |
+| REQ-RET-10 | verified | `a_device_state_restored_from_a_backup_starts_a_new_device_and_asks_before_retiring` (CI) |
 
 ## PAT: Patching and moves
 

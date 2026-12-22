@@ -8,15 +8,23 @@ fn fingerprint(body: &str) -> BlockFingerprint {
     BlockFingerprint::new("A.md", &["Heading".into()], "paragraph", body, 0)
 }
 
+/// The file of a device's event: the one it wrote, or the name a test will write.
 fn event_path(vault: &Path, device: &str, sequence: u64) -> PathBuf {
-    vault
-        .join(CATALOG_DIR)
-        .join(device)
-        .join(format!("{sequence:020}.json"))
+    let folder = vault.join(CATALOG_DIR).join(device);
+    let written = fs::read_dir(&folder).ok().and_then(|entries| {
+        entries.flatten().map(|entry| entry.path()).find(|path| {
+            path.file_name().is_some_and(|name| {
+                name.to_string_lossy()
+                    .starts_with(&format!("{sequence:020}-"))
+            })
+        })
+    });
+    written.unwrap_or_else(|| folder.join(format!("{sequence:020}.json")))
 }
 
 fn test_event(device_id: &str, sequence: u64) -> CatalogEvent {
     CatalogEvent {
+        event_id: None,
         format_version: FORMAT_VERSION,
         device_id: device_id.to_string(),
         sequence,
@@ -35,6 +43,7 @@ fn test_event(device_id: &str, sequence: u64) -> CatalogEvent {
 
 fn identity_snapshot(entries: &[(&BlockFingerprint, &str)]) -> CatalogEvent {
     CatalogEvent {
+        event_id: None,
         format_version: FORMAT_VERSION,
         device_id: "checkpoint".into(),
         sequence: 0,
@@ -72,6 +81,7 @@ fn identity_transition_event(
         payload["vector_clock"] = serde_json::to_value(vector_clock).unwrap();
     }
     CatalogEvent {
+        event_id: None,
         format_version: FORMAT_VERSION,
         device_id: device_id.into(),
         sequence,
@@ -90,6 +100,7 @@ fn identity_mint_event(
     fingerprint: &BlockFingerprint,
 ) -> CatalogEvent {
     CatalogEvent {
+        event_id: None,
         format_version: FORMAT_VERSION,
         device_id: device_id.into(),
         sequence,
@@ -109,6 +120,7 @@ fn write_test_checkpoint(
     state: Vec<CatalogEvent>,
 ) {
     let checkpoint = CatalogCheckpoint {
+        covered: Default::default(),
         format_version: FORMAT_VERSION,
         vector_clock,
         lamport: 0,
@@ -840,6 +852,7 @@ fn racing_block_app_property_writes_mint_once_and_conflict_on_the_second_write()
 #[test]
 fn property_reader_accepts_legacy_parents_events() {
     let event = |sequence, parents| CatalogEvent {
+        event_id: None,
         format_version: FORMAT_VERSION,
         device_id: "device-a".into(),
         sequence,
@@ -1837,6 +1850,7 @@ fn empty_identity_transition_input_has_no_order_or_diagnostic() {
 #[test]
 fn identity_transition_merge_honors_causality_and_unicode_device_ties() {
     let event = |device_id: &str, vector_clock: BTreeMap<String, u64>| CatalogEvent {
+        event_id: None,
         format_version: FORMAT_VERSION,
         device_id: device_id.into(),
         sequence: 1,
@@ -1880,6 +1894,7 @@ fn identity_transition_merge_honors_causality_and_unicode_device_ties() {
 fn identity_transition_cycle_does_not_discard_later_noncyclic_events() {
     let event =
         |device_id: &str, sequence: u64, vector_clock: BTreeMap<String, u64>| CatalogEvent {
+            event_id: None,
             format_version: FORMAT_VERSION,
             device_id: device_id.into(),
             sequence,
@@ -1930,6 +1945,7 @@ fn identity_transition_cycle_does_not_discard_later_noncyclic_events() {
 #[test]
 fn identity_transitions_in_causal_order_scales_to_two_long_device_sequences() {
     let event = |device_id: &str, sequence: u64| CatalogEvent {
+        event_id: None,
         format_version: FORMAT_VERSION,
         device_id: device_id.into(),
         sequence,
@@ -2080,7 +2096,7 @@ fn a_device_checkpoints_after_a_thousand_events_or_sixteen_mebibytes() {
 }
 
 #[test]
-fn restoring_device_state_from_a_backup_starts_a_new_device_and_retires_the_old_one() {
+fn a_device_state_restored_from_a_backup_starts_a_new_device_and_asks_before_retiring() {
     let vault = tempfile::tempdir().unwrap();
     let local = tempfile::tempdir().unwrap();
     let state_path = local.path().join("device.json");
@@ -2103,9 +2119,10 @@ fn restoring_device_state_from_a_backup_starts_a_new_device_and_retires_the_old_
     let restored = Catalog::open(vault.path(), &state_path).unwrap();
     let new = restored.device_id();
     assert_ne!(new, old);
+    // the original machine may still be in use, so only the person retires it
     let devices = restored.devices();
-    assert!(devices.iter().any(|d| d.device_id == old && d.retired));
-    assert!(devices.iter().any(|d| d.device_id == new && !d.retired));
+    assert!(devices.iter().all(|d| !d.retired));
+    assert!(devices.iter().any(|d| d.device_id == new));
     assert_eq!(
         restored.app_property("note", "three").value,
         Some(Value::from(3)),
@@ -2115,12 +2132,22 @@ fn restoring_device_state_from_a_backup_starts_a_new_device_and_retires_the_old_
     assert_eq!(reports.len(), 1);
     assert_eq!(reports[0].len(), 2, "the events the backup did not know");
 
+    restored.retire_device(&old, true).unwrap();
+    assert!(
+        restored
+            .devices()
+            .iter()
+            .any(|d| d.device_id == old && d.retired)
+    );
+
     // Sequence numbers under the old ID are never reused.
     restored
         .set_app_property("note", "four", 4.into(), &[])
         .unwrap();
     assert!(!event_path(vault.path(), &old, 5).exists());
-    assert!(event_path(vault.path(), &new, 3).exists());
+    assert!(
+        event_path(vault.path(), &new, 3).exists() || event_path(vault.path(), &new, 4).exists()
+    );
 }
 
 #[test]
@@ -2414,6 +2441,7 @@ fn write_mutual_retirements(vault: &Path) -> [&'static str; 2] {
             a_id,
             vec![
                 CatalogEvent {
+                    event_id: None,
                     format_version: FORMAT_VERSION,
                     device_id: a_id.into(),
                     sequence: 1,
@@ -2431,6 +2459,7 @@ fn write_mutual_retirements(vault: &Path) -> [&'static str; 2] {
             b_id,
             vec![
                 CatalogEvent {
+                    event_id: None,
                     format_version: FORMAT_VERSION,
                     device_id: b_id.into(),
                     sequence: 1,
@@ -2550,6 +2579,7 @@ fn rejected_checkpoint_gaps_allow_local_writes_without_loading_snapshot_content(
     let [a_id, b_id, c_id] = ["device-a", "device-b", "device-c"];
     let event =
         |device_id: &str, sequence: u64, kind: &str, entity: &str, payload: Value| CatalogEvent {
+            event_id: None,
             format_version: FORMAT_VERSION,
             device_id: device_id.into(),
             sequence,
@@ -2573,6 +2603,7 @@ fn rejected_checkpoint_gaps_allow_local_writes_without_loading_snapshot_content(
         serde_json::json!({"last_sequence":0}),
     );
     let checkpoint = CatalogCheckpoint {
+        covered: Default::default(),
         format_version: FORMAT_VERSION,
         vector_clock: BTreeMap::from([(a_id.into(), 1), (b_id.into(), 2), (c_id.into(), 1)]),
         lamport: 2,
@@ -2635,7 +2666,6 @@ fn rejected_checkpoint_gaps_allow_local_writes_without_loading_snapshot_content(
         serde_json::to_vec(&DeviceState {
             device_id: a_id.into(),
             last_sequence: 1,
-            local_counter: 0,
         })
         .unwrap(),
     )
@@ -2930,6 +2960,7 @@ fn crlf_retirement_rejects_a_stale_checkpoint_and_preserves_unicode_value() {
     let [a_id, b_id, c_id] = ["device-a", "device-b", "device-c"];
     let event =
         |device_id: &str, sequence: u64, kind: &str, entity: &str, payload: Value| CatalogEvent {
+            event_id: None,
             format_version: FORMAT_VERSION,
             device_id: device_id.to_string(),
             sequence,
@@ -2968,6 +2999,7 @@ fn crlf_retirement_rejects_a_stale_checkpoint_and_preserves_unicode_value() {
         (c_id.to_string(), c_register.sequence),
     ]);
     let checkpoint = CatalogCheckpoint {
+        covered: Default::default(),
         format_version: FORMAT_VERSION,
         vector_clock: vector_clock.clone(),
         lamport: unpublished_value.lamport,
@@ -3093,6 +3125,7 @@ fn rejected_incomparable_checkpoint_is_not_recovered_with_an_accepted_checkpoint
     let [a_id, b_id, c_id, d_id] = ["device-a", "device-b", "device-c", "device-d"];
     let event =
         |device_id: &str, sequence: u64, kind: &str, entity: &str, payload: Value| CatalogEvent {
+            event_id: None,
             format_version: FORMAT_VERSION,
             device_id: device_id.to_string(),
             sequence,
@@ -3132,6 +3165,7 @@ fn rejected_incomparable_checkpoint_is_not_recovered_with_an_accepted_checkpoint
     let accepted_hash = checkpoint_hash(&accepted_clock).unwrap();
     let rejected_hash = checkpoint_hash(&rejected_clock).unwrap();
     let accepted_checkpoint = CatalogCheckpoint {
+        covered: Default::default(),
         format_version: FORMAT_VERSION,
         vector_clock: accepted_clock,
         lamport: 2,
@@ -3140,6 +3174,7 @@ fn rejected_incomparable_checkpoint_is_not_recovered_with_an_accepted_checkpoint
             .unwrap(),
     };
     let rejected_checkpoint = CatalogCheckpoint {
+        covered: Default::default(),
         format_version: FORMAT_VERSION,
         vector_clock: rejected_clock,
         lamport: 2,
@@ -3183,6 +3218,7 @@ fn accepted_checkpoint_ignores_a_conflicting_rejected_same_clock_variant() {
     let vault = tempfile::tempdir().unwrap();
     let [a_id, b_id, c_id, d_id] = ["device-a", "device-b", "device-c", "device-d"];
     let retirement = CatalogEvent {
+        event_id: None,
         format_version: FORMAT_VERSION,
         device_id: a_id.into(),
         sequence: 1,
@@ -3192,6 +3228,7 @@ fn accepted_checkpoint_ignores_a_conflicting_rejected_same_clock_variant() {
         payload: serde_json::json!({"last_sequence":0}),
     };
     let value = |value| CatalogEvent {
+        event_id: None,
         format_version: FORMAT_VERSION,
         device_id: b_id.into(),
         sequence: 1,
@@ -3207,6 +3244,7 @@ fn accepted_checkpoint_ignores_a_conflicting_rejected_same_clock_variant() {
         (c_id, BTreeMap::new(), 2),
     ] {
         let checkpoint = CatalogCheckpoint {
+            covered: Default::default(),
             format_version: FORMAT_VERSION,
             vector_clock: clock.clone(),
             lamport: 1,
@@ -3239,6 +3277,7 @@ fn incomparable_checkpoints_keep_covered_events_until_a_common_checkpoint_exists
     let [a_id, b_id] = ["device-a", "device-b"];
     let event =
         |device_id: &str, sequence: u64, kind: &str, entity: &str, payload: Value| CatalogEvent {
+            event_id: None,
             format_version: FORMAT_VERSION,
             device_id: device_id.to_string(),
             sequence,
@@ -3282,6 +3321,7 @@ fn incomparable_checkpoints_keep_covered_events_until_a_common_checkpoint_exists
         ),
     ] {
         let checkpoint = CatalogCheckpoint {
+            covered: Default::default(),
             format_version: FORMAT_VERSION,
             vector_clock: clock,
             lamport: 2,
@@ -3349,7 +3389,6 @@ fn incomparable_checkpoints_keep_covered_events_until_a_common_checkpoint_exists
         serde_json::to_vec(&DeviceState {
             device_id: a_id.into(),
             last_sequence: 4,
-            local_counter: 0,
         })
         .unwrap(),
     )
@@ -3370,6 +3409,7 @@ fn pruning_keeps_events_covered_by_an_incomparable_rejected_checkpoint() {
     let [a_id, b_id, c_id] = ["device-a", "device-b", "device-c"];
     let event =
         |device_id: &str, sequence: u64, kind: &str, entity: &str, payload: Value| CatalogEvent {
+            event_id: None,
             format_version: FORMAT_VERSION,
             device_id: device_id.to_string(),
             sequence,
@@ -3422,6 +3462,7 @@ fn pruning_keeps_events_covered_by_an_incomparable_rejected_checkpoint() {
         serde_json::json!({"checkpoint":accepted_hash}),
     );
     let accepted = CatalogCheckpoint {
+        covered: Default::default(),
         format_version: FORMAT_VERSION,
         vector_clock: accepted_clock,
         lamport: 2,
@@ -3436,6 +3477,7 @@ fn pruning_keeps_events_covered_by_an_incomparable_rejected_checkpoint() {
         .unwrap(),
     };
     let stale = CatalogCheckpoint {
+        covered: Default::default(),
         format_version: FORMAT_VERSION,
         vector_clock: stale_clock,
         lamport: 3,
@@ -3484,7 +3526,6 @@ fn pruning_keeps_events_covered_by_an_incomparable_rejected_checkpoint() {
         DeviceState {
             device_id: a_id.into(),
             last_sequence: 3,
-            local_counter: 0,
         },
         read,
         CatalogOperationLock {
@@ -3608,6 +3649,7 @@ fn same_clock_checkpoint_with_retirement_rejects_stale_variant() {
     vector_clock.insert(c_id.to_string(), 1);
     let event =
         |device_id: &str, sequence: u64, kind: &str, entity: &str, payload: Value| CatalogEvent {
+            event_id: None,
             format_version: FORMAT_VERSION,
             device_id: device_id.to_string(),
             sequence,
@@ -3654,6 +3696,7 @@ fn same_clock_checkpoint_with_retirement_rejects_stale_variant() {
         compact_checkpoint_state(&[a_register, b_register, old_value, c_register, retirement])
             .unwrap();
     let stale_checkpoint = CatalogCheckpoint {
+        covered: Default::default(),
         format_version: FORMAT_VERSION,
         vector_clock: vector_clock.clone(),
         lamport: 2,
@@ -3661,6 +3704,7 @@ fn same_clock_checkpoint_with_retirement_rejects_stale_variant() {
         state: old_state,
     };
     let aware_checkpoint = CatalogCheckpoint {
+        covered: Default::default(),
         format_version: FORMAT_VERSION,
         vector_clock: vector_clock.clone(),
         lamport: 3,
@@ -3708,6 +3752,7 @@ fn retirement_record_covered_by_checkpoint_clock_rejects_stale_checkpoint() {
     let [a_id, b_id, c_id] = ["device-a", "device-b", "device-c"];
     let event =
         |device_id: &str, sequence: u64, kind: &str, entity: &str, payload: Value| CatalogEvent {
+            event_id: None,
             format_version: FORMAT_VERSION,
             device_id: device_id.to_string(),
             sequence,
@@ -3762,6 +3807,7 @@ fn retirement_record_covered_by_checkpoint_clock_rejects_stale_checkpoint() {
         (c_id.to_string(), c_register.sequence),
     ]);
     let checkpoint = CatalogCheckpoint {
+        covered: Default::default(),
         format_version: FORMAT_VERSION,
         vector_clock: vector_clock.clone(),
         lamport: post_retirement_value.lamport,
@@ -3816,6 +3862,7 @@ fn conflicting_checkpoints_missing_a_retirement_are_ignored_and_events_replayed(
     let [a_id, b_id, c_id] = ["device-a", "device-b", "device-c"];
     let event =
         |device_id: &str, sequence: u64, kind: &str, entity: &str, payload: Value| CatalogEvent {
+            event_id: None,
             format_version: FORMAT_VERSION,
             device_id: device_id.to_string(),
             sequence,
@@ -3877,6 +3924,7 @@ fn conflicting_checkpoints_missing_a_retirement_are_ignored_and_events_replayed(
         compact_checkpoint_state(&[a_register, b_register, post_retirement_value, c_register])
             .unwrap();
     let stale = CatalogCheckpoint {
+        covered: Default::default(),
         format_version: FORMAT_VERSION,
         vector_clock: vector_clock.clone(),
         lamport: 2,
@@ -3884,6 +3932,7 @@ fn conflicting_checkpoints_missing_a_retirement_are_ignored_and_events_replayed(
         state: stale_state,
     };
     let differing_stale = CatalogCheckpoint {
+        covered: Default::default(),
         format_version: FORMAT_VERSION,
         vector_clock: vector_clock.clone(),
         lamport: 3,
@@ -4555,8 +4604,12 @@ fn switching_layouts_keeps_one_contiguous_sequence() {
     append_events(&catalog, 2, 0);
     let device = catalog.device_id();
 
+    // a one-event file is named by its sequence and then its random ID
+    let mut names = event_files(vault.path(), &device);
+    assert!(event_id_in_name(Path::new(&names[1])).is_some());
+    names[1] = format!("{}.json", &names[1][..20]);
     assert_eq!(
-        event_files(vault.path(), &device),
+        names,
         [
             "00000000000000000001.ndjson",
             "00000000000000000004.json",
@@ -4659,5 +4712,270 @@ fn an_old_orphan_record_removes_no_binding_and_only_decides_between_two() {
     assert_eq!(
         catalog.identity_for(&fingerprint).unwrap(),
         Some("other:1".to_string())
+    );
+}
+
+#[test]
+fn a_new_id_is_random_and_names_no_device() {
+    let vault = tempfile::tempdir().unwrap();
+    let local = tempfile::tempdir().unwrap();
+    let state = local.path().join("device.json");
+    let catalog = Catalog::open(vault.path(), &state).unwrap();
+    let source = "entry\n";
+    let fingerprint =
+        crate::metadata::block_fingerprints("A.md", source, &crate::markdown::analyze(source))[0]
+            .clone();
+    let block = catalog.mint_identity(&fingerprint).unwrap();
+    let note = catalog.ensure_note_identity("A.md").unwrap();
+    let batch = catalog.ensure_note_identities(&["B.md".into()]).unwrap();
+    for id in [&block, &note, &batch["B.md"]] {
+        assert_eq!(
+            uuid::Uuid::parse_str(id).map(|id| id.get_version_num()),
+            Ok(4),
+            "{id}"
+        );
+    }
+}
+
+/// Two writers that share one device ID, as after a copied state file, each append the
+/// same sequence. Returns the vault holding both files, the device and the two entities.
+fn forked_vault() -> (tempfile::TempDir, String) {
+    let one = tempfile::tempdir().unwrap();
+    let two = tempfile::tempdir().unwrap();
+    let first = open(&one);
+    first
+        .set_app_property("base", "mark", "base".into(), &[])
+        .unwrap();
+    let device = first.device_id();
+    drop(first);
+    let events = |dir: &tempfile::TempDir| dir.path().join(CATALOG_DIR).join(&device);
+    fs::create_dir_all(events(&two)).unwrap();
+    fs::create_dir_all(two.path().join("local")).unwrap();
+    for file in fs::read_dir(events(&one)).unwrap().map(|e| e.unwrap()) {
+        fs::copy(file.path(), events(&two).join(file.file_name())).unwrap();
+    }
+    fs::copy(
+        one.path().join("local/device.json"),
+        two.path().join("local/device.json"),
+    )
+    .unwrap();
+    for (dir, entity) in [(&one, "left"), (&two, "right")] {
+        open(dir)
+            .set_app_property(entity, "mark", entity.into(), &[])
+            .unwrap();
+    }
+    for file in fs::read_dir(events(&two)).unwrap().map(|e| e.unwrap()) {
+        let to = events(&one).join(file.file_name());
+        if !to.exists() {
+            fs::copy(file.path(), to).unwrap();
+        }
+    }
+    (one, device)
+}
+
+#[test]
+fn two_events_with_one_sequence_both_apply_and_are_reported() {
+    let (vault, device) = forked_vault();
+    let local = tempfile::tempdir().unwrap();
+    let reader = Catalog::open(vault.path(), &local.path().join("device.json")).unwrap();
+    for entity in ["left", "right"] {
+        assert_eq!(
+            reader.app_property(entity, "mark").value,
+            Some(entity.into())
+        );
+    }
+    let state = reader.sync_state();
+    assert!(state.incomplete_devices.is_empty(), "{state:?}");
+    assert!(
+        state
+            .diagnostics
+            .unwrap()
+            .iter()
+            .any(|diagnostic| diagnostic.contains(&device) && diagnostic.contains("sequence")),
+    );
+}
+
+#[test]
+fn a_duplicated_event_file_applies_once() {
+    let vault = tempfile::tempdir().unwrap();
+    let catalog = open(&vault);
+    catalog
+        .set_app_property("item", "mark", "one".into(), &[])
+        .unwrap();
+    let folder = vault.path().join(CATALOG_DIR).join(catalog.device_id());
+    for file in fs::read_dir(&folder).unwrap().map(|e| e.unwrap()) {
+        let name = file.file_name().to_string_lossy().into_owned();
+        let copy = name.replace(".json", "-copy.json");
+        fs::copy(file.path(), folder.join(copy)).unwrap();
+    }
+    drop(catalog);
+    let catalog = open(&vault);
+    assert_eq!(catalog.app_property("item", "mark").heads.len(), 1);
+    assert!(catalog.sync_state().incomplete_devices.is_empty());
+    let diagnostics = catalog.sync_state().diagnostics.unwrap();
+    assert!(
+        diagnostics.iter().all(|line| line.contains("stored twice")) && !diagnostics.is_empty(),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
+fn a_fork_no_checkpoint_covers_is_still_read_and_kept() {
+    let (vault, device) = forked_vault();
+    let folder = vault.path().join(CATALOG_DIR).join(&device);
+    let late: Vec<_> = fs::read_dir(&folder)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|path| fs::read_to_string(path).unwrap().contains("\"right\""))
+        .collect();
+    assert_eq!(late.len(), 1);
+    let held = tempfile::tempdir().unwrap();
+    let held_file = held.path().join("late.json");
+    fs::rename(&late[0], &held_file).unwrap();
+
+    // a checkpoint covers the sequence before the second file of it arrives
+    let local = tempfile::tempdir().unwrap();
+    let state = local.path().join("device.json");
+    let mut reader = Catalog::open(vault.path(), &state).unwrap();
+    reader.checkpoint_limits = (1, u64::MAX);
+    reader
+        .set_app_property("other", "mark", "x".into(), &[])
+        .unwrap();
+    drop(reader);
+    fs::rename(&held_file, &late[0]).unwrap();
+
+    let reader = Catalog::open(vault.path(), &state).unwrap();
+    for entity in ["left", "right"] {
+        assert_eq!(
+            reader.app_property(entity, "mark").value,
+            Some(entity.into())
+        );
+    }
+    assert!(late[0].exists(), "an uncovered event is not pruned");
+}
+
+#[test]
+fn a_torn_device_state_is_set_aside_and_loses_no_event() {
+    let vault = tempfile::tempdir().unwrap();
+    let local = tempfile::tempdir().unwrap();
+    let state = local.path().join("device.json");
+    let catalog = Catalog::open(vault.path(), &state).unwrap();
+    catalog
+        .set_app_property("item", "mark", "kept".into(), &[])
+        .unwrap();
+    let old = catalog.device_id();
+    drop(catalog);
+    fs::write(&state, b"{\"device_id\":\"").unwrap();
+
+    let catalog = Catalog::open(vault.path(), &state).unwrap();
+    assert_ne!(catalog.device_id(), old);
+    assert_eq!(
+        catalog.app_property("item", "mark").value,
+        Some("kept".into())
+    );
+    assert!(
+        fs::read_dir(local.path())
+            .unwrap()
+            .flatten()
+            .any(|entry| entry.file_name().to_string_lossy().contains(".torn-")),
+        "the torn file is kept beside the new one"
+    );
+    let diagnostics = catalog.sync_state().diagnostics.unwrap();
+    assert!(
+        diagnostics.iter().any(|line| line.contains("state file")),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
+fn a_copied_device_folder_takes_a_new_id() {
+    let vault = tempfile::tempdir().unwrap();
+    let local = tempfile::tempdir().unwrap();
+    let copy = tempfile::tempdir().unwrap();
+    let state = local.path().join("device.json");
+    let catalog = Catalog::open(vault.path(), &state).unwrap();
+    catalog
+        .set_app_property("item", "mark", "kept".into(), &[])
+        .unwrap();
+    let original = catalog.device_id();
+    drop(catalog);
+    for file in fs::read_dir(local.path()).unwrap().flatten() {
+        fs::copy(file.path(), copy.path().join(file.file_name())).unwrap();
+    }
+
+    let copied = Catalog::open(vault.path(), &copy.path().join("device.json")).unwrap();
+    assert_ne!(copied.device_id(), original);
+    assert!(copied.devices().iter().all(|device| !device.retired));
+    let copied_id = copied.device_id();
+    drop(copied);
+    let again = Catalog::open(vault.path(), &copy.path().join("device.json")).unwrap();
+    assert_eq!(again.device_id(), copied_id);
+    drop(again);
+    let kept = Catalog::open(vault.path(), &state).unwrap();
+    assert_eq!(kept.device_id(), original);
+}
+
+#[test]
+fn a_device_that_finds_its_own_events_forked_takes_a_new_id() {
+    let (vault, device) = forked_vault();
+    let local = tempfile::tempdir().unwrap();
+    let state = local.path().join("device.json");
+    fs::write(
+        &state,
+        serde_json::to_vec(&serde_json::json!({"device_id":device,"last_sequence":99})).unwrap(),
+    )
+    .unwrap();
+    let catalog = Catalog::open(vault.path(), &state).unwrap();
+    assert_ne!(catalog.device_id(), device);
+    assert!(catalog.devices().iter().all(|device| !device.retired));
+}
+
+#[test]
+fn an_id_holding_a_pipe_is_refused_from_a_write_and_from_sync() {
+    let vault = tempfile::tempdir().unwrap();
+    let catalog = open(&vault);
+    assert!(
+        catalog
+            .set_app_property("a|b", "mark", "x".into(), &[])
+            .is_err()
+    );
+    assert!(catalog.add_alias("a|b", "canonical").is_err());
+    assert!(catalog.add_alias("alias", "a|b").is_err());
+
+    // the same from another device's files; a path may hold a pipe
+    let fingerprint = fingerprint("entry");
+    let value: Value = serde_json::from_str(&fingerprint.key().unwrap()).unwrap();
+    write_device_event(
+        vault.path(),
+        CatalogEvent {
+            kind: "identity.mint".into(),
+            entity: "blocks".into(),
+            payload: serde_json::json!({"identities":[{"block_id":"x|y","fingerprint":value}]}),
+            ..test_event("other", 1)
+        },
+    );
+    write_device_event(
+        vault.path(),
+        CatalogEvent {
+            kind: "note.identity.mint".into(),
+            entity: "A|B.md".into(),
+            payload: serde_json::json!({"note_id":"note-1"}),
+            ..test_event("other", 2)
+        },
+    );
+    catalog.refresh().unwrap();
+    assert_eq!(catalog.identity_for(&fingerprint).unwrap(), None);
+    assert_eq!(
+        catalog.note_identity_for_path("A|B.md").unwrap().id,
+        "note-1"
+    );
+    let state = catalog.sync_state();
+    assert!(state.incomplete_devices.is_empty(), "{state:?}");
+    assert!(
+        state
+            .diagnostics
+            .unwrap()
+            .iter()
+            .any(|line| line.contains('|'))
     );
 }
