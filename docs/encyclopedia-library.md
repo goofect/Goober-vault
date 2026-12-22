@@ -161,10 +161,10 @@ index_meta(source_hash, index_version, passes_done)
 ## 9. Architecture and interfaces
 
 - **Core crate `library`:** importers, per-work index writers, the query and ranking engine, and article retrieval.
-- **Typed commands and events:** `library.add_work`, `library.list`, `library.set_enabled`, `library.remove_work`, `library.search`, `library.suggest(context)`, `library.get_article`, and progress events. The renderer never sends SQL.
+- **Typed commands and events:** `library_add_work`, `library_list`, `library_set_enabled`, `library_remove_work`, `library_search`, `library_suggest`, `library_article`, and progress events (`LibraryEvent`). The renderer never sends SQL.
 - **Reader:** article HTML is sanitized in the core and displayed in a sandboxed view (no scripts, strict CSP, no remote loads). Archive images are served through a library-scoped custom protocol.
 - **Plugins (W4):** a default-deny `library.read` capability (search and article read only).
-- **CLI (W5):** `notes ref search <terms>` and `notes ref suggest <note>`.
+- **CLI (W5):** `notes ref add`, `notes ref works`, `notes ref search <terms>` and `notes ref suggest <note>`.
 - **Panel and popovers:** built on the W1 slot, popover, and virtualized-list infrastructure. Result lists use bounded DOM rows.
 - **Performance:** no numeric targets until representative hardware and a benchmark fixture exist, as in the roadmap. The requirement for now is behavioral: suggestions never block typing, and search works during indexing.
 
@@ -243,3 +243,4 @@ Where the build fills a gap the sections above leave open. Each is reported, not
 * **Reference links (E10).** A `ref:` link is an external link to the vault index, so it never reaches `backlink_count` or `in_degree_distinct`. The separate `reference_links` table is not built yet.
 * **ZIM.** Not built until the reader spike in `docs/spikes/w8-zim-readers.md` recommends a reader and the owner accepts it.
 * **Semantic layer.** Not built (E5, L4).
+* **Also not built.** The `library.read` plugin capability (section 9), and a "Related reference" section on a note (section 4); suggestions are in the Reference panel.
