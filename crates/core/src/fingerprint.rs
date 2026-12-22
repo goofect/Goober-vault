@@ -90,6 +90,33 @@ fn normalize_fingerprint_text(text: &str) -> String {
     }
 }
 
+/// A block's text as identity sees it: without a trailing `^anchor`, and with the state
+/// of a checkbox blanked.
+pub(crate) fn identity_text(block: &crate::markdown::Block, raw: &str) -> String {
+    let without_anchor = raw
+        .rsplit_once('^')
+        .filter(|(prefix, id)| {
+            prefix.chars().last().is_some_and(char::is_whitespace)
+                && !id.is_empty()
+                && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        })
+        .map(|(prefix, _)| prefix.trim_end())
+        .unwrap_or(raw);
+    let mut identity_text = without_anchor.to_string();
+    if block.task_status.is_some()
+        && let Some((start, _)) = identity_text.match_indices('[').next()
+    {
+        let status_start = start + 1;
+        if let Some(status) = identity_text[status_start..].chars().next() {
+            let status_end = status_start + status.len_utf8();
+            if identity_text.as_bytes().get(status_end) == Some(&b']') {
+                identity_text.replace_range(status_start..status_end, " ");
+            }
+        }
+    }
+    identity_text
+}
+
 pub(crate) fn block_fingerprints(
     path: &str,
     source: &str,
@@ -103,27 +130,7 @@ pub(crate) fn block_fingerprints(
             let start = (block.byte_start as usize).min(source.len());
             let end = (block.byte_end as usize).min(source.len());
             let raw = source.get(start..end).unwrap_or("");
-            let without_anchor = raw
-                .rsplit_once('^')
-                .filter(|(prefix, id)| {
-                    prefix.chars().last().is_some_and(char::is_whitespace)
-                        && !id.is_empty()
-                        && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
-                })
-                .map(|(prefix, _)| prefix.trim_end())
-                .unwrap_or(raw);
-            let mut identity_text = without_anchor.to_string();
-            if block.task_status.is_some()
-                && let Some((start, _)) = identity_text.match_indices('[').next()
-            {
-                let status_start = start + 1;
-                if let Some(status) = identity_text[status_start..].chars().next() {
-                    let status_end = status_start + status.len_utf8();
-                    if identity_text.as_bytes().get(status_end) == Some(&b']') {
-                        identity_text.replace_range(status_start..status_end, " ");
-                    }
-                }
-            }
+            let identity_text = identity_text(block, raw);
             let headings = block.enclosing_headings.to_vec();
             let base_fingerprint = BlockFingerprint::new(
                 path,

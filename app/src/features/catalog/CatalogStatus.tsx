@@ -1,4 +1,4 @@
-import { createSignal, For, Show } from "solid-js";
+import { createSignal, For, Show, lazy, Suspense } from "solid-js";
 import {
   catalog,
   dismiss,
@@ -11,6 +11,9 @@ import {
   showTransfer,
 } from "./catalog";
 import type { BlockMoveChangedNote, IdentityReview, IncompleteBlockMove, NoteIdentityReview } from "../../host";
+
+const BlockCandidates = lazy(() => import("./BlockCandidates"));
+const JoinedIds = lazy(() => import("./JoinedIds"));
 
 const short = (id: string) => id.slice(0, 8);
 
@@ -25,15 +28,14 @@ function ReviewItem(props: { review: IdentityReview }) {
         <Show when={r().candidates.length === 0}> Nothing in the vault matches it exactly.</Show>
         <Show when={r().probable_move}> It looks like it moved.</Show>
       </span>
+      <Suspense>
+        <BlockCandidates
+          review={r()}
+          action={(c) => `Same block as in ${c.path}`}
+          onPick={(id) => void relink(r(), id)}
+        />
+      </Suspense>
       <div class="review-actions">
-        <For each={r().candidates}>
-          {(c) => (
-            <button class="link-button" onClick={() => void relink(r(), c.block_id)}>
-              Same block as in {c.path}
-              {c.matched_by === "authored_anchor" ? " (same ^id)" : " (same text)"}
-            </button>
-          )}
-        </For>
         <button class="link-button" onClick={() => void dismiss(r())}>
           {r().candidates.length > 0 ? "Not the same block" : "Dismiss"}
         </button>
@@ -141,6 +143,9 @@ export function CatalogStatus() {
           {problems()} {problems() === 1 ? "block has" : "blocks have"} two identities
         </span>
       </Show>
+      <Suspense>
+        <JoinedIds />
+      </Suspense>
       <Show when={diagnostics().length > 0}>
         <details class="status-diagnostics">
           <summary>{diagnostics().length} catalog sync {diagnostics().length === 1 ? "diagnostic" : "diagnostics"}</summary>

@@ -51,24 +51,24 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-IDN-01 | verified | `first_open_mints_an_id_and_later_opens_read_it`, `a_moved_vault_keeps_its_id_without_asking`, `a_moved_vault_reuses_its_index_and_stores` (CI) |
 | REQ-IDN-02 | verified | `a_broken_identity_file_is_preserved_and_writable_identity_is_refused`, `backup_and_recreate_preserves_the_invalid_file_before_writing_a_new_id`, `a_writable_open_with_an_invalid_identity_falls_back_to_read_only_and_offers_recovery` (CI) |
 | REQ-IDN-03 | verified | `portable_anchor_placement_matches_block_kinds`, `anchors_list_headings_and_block_ids` (CI) |
-| REQ-IDN-04 | not built | Outside note and anchor moves are suggested (`external_note_move_keeps_values_orphaned_until_unique_relink_confirmation` and two more, CI); confirming a rename does not restore block IDs |
-| REQ-IDN-05 | not built | New note and block IDs are random (`a_new_id_is_random_and_names_no_device`, CI); event IDs are random too, and blocks are still found again by path, text and position, so identical blocks can swap IDs |
+| REQ-IDN-04 | verified | `external_note_move_keeps_values_orphaned_until_unique_relink_confirmation`, `external_anchor_move_is_suggested_then_keeps_id_after_confirmation`, `pinned_note_identity_follows_in_app_rename_and_does_not_guess_external_moves`, `confirming_a_note_rename_restores_every_block_id`, `a_renamed_and_edited_note_is_offered_by_its_recorded_blocks`, `a_file_put_where_a_renamed_note_was_takes_nothing`, `swapped_file_names_offer_each_note_where_its_text_went`, `a_canvas_card_follows_a_confirmed_note_rename` (CI). A new file that reads exactly like the note that left its path cannot be told apart |
+| REQ-IDN-05 | verified | `block_ids_survive_reopen_and_aliases_resolve_transitively`, `app_edits_keep_generated_ids_for_the_changed_block`, `block_identity_path_tracks_an_in_app_note_rename`, `ids_minted_as_device_and_counter_are_read_beside_new_ones` (CI) |
 | REQ-IDN-06 | verified | `an_id_holding_a_pipe_is_refused_from_a_write_and_from_sync` (CI) |
 | REQ-IDN-07 | verified | `a_chain_of_aliases_is_listed_in_one_step`, `an_alias_never_starts_from_a_temporary_handle` (CI) |
 | REQ-IDN-08 | verified | `a_vault_inside_a_declared_sync_root_keeps_one_file_per_event`, `segment_writer_appends_hashed_lines_and_rolls_over_every_500_events`, `segment_writer_rolls_over_before_a_line_would_pass_one_mebibyte` (CI) |
 | REQ-IDN-09 | verified | `a_device_checkpoints_after_a_thousand_events_or_sixteen_mebibytes`, `incomparable_checkpoints_merge_their_resolved_state` (CI) |
 | REQ-IDN-10 | verified | `catalog_reader_stops_at_a_bad_or_unterminated_segment_line`, `sequence_gaps_hold_later_events_and_pause_local_writes_until_repaired` (CI) |
 | REQ-IDN-11 | verified | `a_duplicated_event_file_applies_once`, `two_events_with_one_sequence_both_apply_and_are_reported`, `a_fork_no_checkpoint_covers_is_still_read_and_kept` (CI) |
-| REQ-IDN-12 | not built | A recreated note gets a new identity (CI); a note wholly replaced while closed keeps its old one |
+| REQ-IDN-12 | verified | `recreated_note_at_same_path_gets_new_identity_and_keeps_old_values_for_review`, `recreated_note_is_a_review_candidate_even_when_its_content_changed`, `a_note_wholly_replaced_while_closed_is_a_new_note`, `an_edited_note_is_still_itself_after_a_restart` (CI) |
 | REQ-IDN-13 | verified | `block_app_property_mints_identity_and_stays_with_it_after_reinsert`, `racing_block_app_property_writes_mint_once_and_conflict_on_the_second_write` (CI) |
-| REQ-IDN-14 | not built | Reviews persist (CI); they show no excerpt, and same-note candidates are not offered |
+| REQ-IDN-14 | verified | `block_identity_reviews_survive_restart_and_dismissal_tracks_candidates`, `note_identity_reviews_survive_restart_and_match_dismissed_candidate_sets`, `a_rewritten_block_shows_its_old_text_and_can_be_relinked`, `candidates_in_the_same_note_come_first`, `a_block_that_carries_nothing_raises_no_review`, `a_block_that_only_a_canvas_card_holds_raises_a_review`, `a_short_common_line_is_not_offered_as_moved_to_another_note`, `a_dismissed_review_stays_dismissed_after_an_unrelated_edit` (CI) |
 | REQ-IDN-15 | verified | `a_rename_finished_at_open_moves_identities_like_one_finished_in_session` (CI) |
-| REQ-IDN-16 | built | `undoing_an_app_value_appends_a_restore_and_a_later_write_makes_it_stale` covers undo, not the first write |
-| REQ-IDN-17 | not built | A block move no longer links two IDs (`a_block_moved_in_front_of_an_identical_one_takes_nothing_from_it`, CI); competing IDs open the vault but are not yet linked or shown |
+| REQ-IDN-16 | verified | `undoing_the_first_write_of_an_app_value_records_a_removal` (CI) |
+| REQ-IDN-17 | verified | `two_ids_for_one_block_are_joined_and_every_device_shows_the_smaller`, `different_values_under_joined_ids_surface_as_a_conflict`, `a_join_can_be_undone_and_is_not_made_again`, `a_join_undone_after_compaction_still_has_both_values`, `a_block_moved_in_front_of_an_identical_one_takes_nothing_from_it` (CI). Joining happens when the vault opens |
 | REQ-IDN-18 | verified | `a_catalog_that_arrives_before_its_note_loses_nothing`, `a_catalog_that_arrives_before_an_edit_keeps_the_block_bound`, `a_value_set_on_retyped_text_reaches_the_other_device` (CI) |
-| REQ-IDN-19 | verified | `a_note_put_back_to_a_recorded_text_gets_its_ids_again`, `a_text_put_back_while_the_app_was_closed_gets_its_ids_again`, `an_index_rebuild_finds_the_recorded_ids`, `a_saved_text_is_recorded_once_with_a_short_excerpt` (CI). Every record is marked as observed until app edits and confirmations write their own |
-| REQ-IDN-20 | not built | Blocks are matched by path, heading, text and rank |
-| REQ-IDN-21 | not built | Both forms of a name open as two notes (`files_that_differ_only_by_unicode_form_open_and_stay_two_notes`); a rename between the forms is not covered |
+| REQ-IDN-19 | verified | `a_note_put_back_to_a_recorded_text_gets_its_ids_again`, `a_text_put_back_while_the_app_was_closed_gets_its_ids_again`, `an_index_rebuild_finds_the_recorded_ids`, `a_saved_text_is_recorded_once_with_a_short_excerpt`, `an_edit_made_in_the_app_is_recorded_as_made_by_it` (CI). Records are marked as observed, made by the app, or confirmed by a person |
+| REQ-IDN-20 | verified | `one_longest_alignment_keeps_its_pairs`, `identical_blocks_ask_when_the_answer_could_be_either`, `a_whole_unique_section_or_item_keeps_its_ids_wherever_it_went`, `an_authored_anchor_keeps_its_block_through_a_rewrite_or_a_move`, `rewritten_split_merged_and_swapped_text_asks`, `a_value_follows_the_one_block_it_can_have_been`, `a_value_waits_for_a_person_when_two_blocks_could_hold_it`, `an_edit_typed_in_the_app_keeps_the_ids_of_the_text_it_left`, `a_save_without_editor_ranges_keeps_only_what_the_text_decides`, `a_checkbox_or_property_edit_keeps_every_id_of_the_note` (CI). After an index rebuild there is no earlier version to match, so path, heading, text and rank still decide |
+| REQ-IDN-21 | verified | `files_that_differ_only_by_unicode_form_open_and_stay_two_notes`, `a_block_of_a_decomposed_file_name_takes_an_app_value`, `a_rename_between_unicode_forms_keeps_the_note` (CI) |
 | REQ-IDN-22 | verified | `a_vault_opens_after_two_devices_named_one_block`, `files_that_differ_only_by_unicode_form_open_and_stay_two_notes`, `a_reused_path_does_not_collide_with_the_note_renamed_from_it`, `a_torn_device_state_is_set_aside_and_loses_no_event`, `a_duplicated_event_file_applies_once` (CI) |
 | REQ-IDN-23 | verified | `a_copied_device_folder_takes_a_new_id`, `a_device_state_restored_from_a_backup_starts_a_new_device_and_asks_before_retiring`, `a_torn_device_state_is_set_aside_and_loses_no_event`, `a_device_that_finds_its_own_events_forked_takes_a_new_id` (CI) |
 | REQ-IDN-24 | verified | `a_temporary_handle_is_refused_once_its_note_changes` (CI) |
@@ -92,7 +92,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 
 | ID | State | Evidence |
 | --- | --- | --- |
-| REQ-PAT-01 | verified | `maps_mixed_line_endings_and_preserves_untouched_bytes`, `bom_round_trips_and_normalization_is_explicit`, `rejects_offsets_inside_utf8_characters_surrogates_and_crlf` (CI) |
+| REQ-PAT-01 | verified | `maps_mixed_line_endings_and_preserves_untouched_bytes`, `bom_round_trips_and_normalization_is_explicit`, `rejects_offsets_inside_utf8_characters_surrogates_and_crlf`, `an_edit_beside_a_lone_cr_never_joins_two_line_breaks_into_one`, `every_small_edit_keeps_the_editor_text_and_the_untouched_bytes` (CI) |
 | REQ-PAT-02 | verified | `invalid_utf8_note_is_read_only_to_the_patch_command`, `link_slot_patch_refuses_a_non_utf8_note_without_changing_its_bytes` (CI) |
 | REQ-PAT-03 | built | The named tests check `property.value` and `task.toggle` (CI). `an_added_property_goes_before_the_blocks_anchor` and `patch_removes_a_property_through_the_revision_checked_core_path` check `property.add` and `property.remove`, but the rule does not name them and neither uses a BOM |
 | REQ-PAT-04 | verified | `saving_unchanged_text_does_not_touch_the_file`, the write every property patch goes through; `frontmatter_span_patching_preserves_the_d46_lossless_yaml_corpus` shows that a no-op patch yields the same bytes (CI) |
@@ -104,6 +104,14 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-PAT-10 | verified | `parses_declared_templates_without_expanding_them`, `keeps_unicode_constructor_templates_literal`, `template_values_that_look_like_templates_are_inserted_as_written` (CI) |
 | REQ-PAT-11 | not built | The shared syntax spec has a block `$$` case only |
 | REQ-PAT-12 | waiting | The spike has not been run |
+| REQ-PAT-13 | verified | `moving_a_tab_nested_item_keeps_its_sibling`, `extracting_a_nested_item_keeps_the_list_around_it`, `a_move_that_would_change_a_remaining_block_is_refused`, `recovery_leaves_a_block_whose_removal_would_now_change_others` (CI) |
+| REQ-PAT-14 | verified | `moving_a_nested_item_with_children_completes`, `a_destination_ending_in_an_unclosed_fence_or_comment_is_refused`, `a_change_inside_a_list_item_is_refused` (CI) |
+| REQ-PAT-15 | verified | `removing_the_last_item_of_an_unindented_list_keeps_the_front_matter_valid`, `a_front_matter_patch_that_breaks_the_yaml_or_changes_another_property_is_refused` (CI) |
+| REQ-PAT-16 | verified | `an_empty_front_matter_block_does_not_swallow_the_body`, `removing_the_only_property_leaves_the_body_readable`, `a_property_line_after_an_empty_front_matter_block_belongs_to_its_block` (CI) |
+| REQ-PAT-17 | verified | `an_inline_value_that_would_not_read_back_is_refused`, `an_inline_value_that_reaches_past_its_own_text_is_refused`, `inline_values_that_read_back_are_written`, `a_refused_property_edit_leaves_the_file_and_the_draft_unchanged`, `spaces_around_an_inline_value_are_trimmed_not_refused` (CI) |
+| REQ-PAT-18 | verified | `setting_an_empty_list_item_keeps_its_comment_apart` (CI) |
+| REQ-PAT-19 | verified | `a_new_name_that_links_cannot_spell_is_refused_and_writes_nothing`, `existing_names_that_links_cannot_spell_can_still_be_moved_and_renamed`, `markdown_links_encode_hash_and_percent`, `a_markdown_link_naming_a_file_with_a_hash_follows_that_file`, `a_wikilink_is_never_rewritten_into_a_folder_it_cannot_spell` (CI) |
+| REQ-PAT-20 | verified | `a_rename_right_after_a_save_rewrites_the_saved_link`, `a_rename_rewrites_a_link_saved_while_it_waited_for_the_index` (CI) |
 
 ## PRP: Properties and schemas
 

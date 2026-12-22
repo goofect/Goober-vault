@@ -43,6 +43,55 @@ pub(super) fn patch_source(
         return Ok(current);
     }
 
+    // File-scope edits land in the front matter, unless the property is a line in the body.
+    let in_front_matter = matches!(target, PropertyTarget::File)
+        && metadata
+            .properties
+            .iter()
+            .filter(|p| p.block_id.is_none() && p.key.eq_ignore_ascii_case(key))
+            .all(|p| p.origin == PropertyOrigin::Frontmatter);
+    // An inline value cannot hold the spaces around it, so they are not written.
+    let trimmed = |value: &Value| match value {
+        Value::String(text) if !in_front_matter => {
+            Value::String(text.trim_matches([' ', '\t']).into())
+        }
+        other => other.clone(),
+    };
+    let patch = &match patch {
+        PropertyPatch::Set(value) => PropertyPatch::Set(trimmed(value)),
+        PropertyPatch::Add(value) => PropertyPatch::Add(trimmed(value)),
+        other => other.clone(),
+    };
+    let write = |patch: &PropertyPatch| {
+        write_patch(source, analysis, block_ids, metadata, target, key, patch)
+    };
+    let patched = write(patch)?;
+    if patched == source {
+        return Ok(patched);
+    }
+    if in_front_matter {
+        check_front_matter_patch(source, &patched, key)?;
+    }
+    let after = extract_properties(&patched, &analyze(&patched), block_ids);
+    check_read_back(metadata, &after, target, key, patch)?;
+    // A value written into the body is Markdown there, so the rest of the note is compared
+    // with the same edit writing a value that cannot mean anything.
+    if !in_front_matter && let Some(neutral) = neutral_patch(patch) {
+        check_body_value(&write(&neutral)?, &patched, block_ids, target, key)?;
+    }
+    Ok(patched)
+}
+
+/// Makes the edit a single (non-batch) patch asks for; `patch_source` checks the result.
+fn write_patch(
+    source: &str,
+    analysis: &Analysis,
+    block_ids: &[String],
+    metadata: &Metadata,
+    target: &PropertyTarget,
+    key: &str,
+    patch: &PropertyPatch,
+) -> Result<String> {
     let offsets = SourceOffsetMap::new(source.as_bytes())
         .map_err(|error| Error::UnsafePatch(format!("source cannot be mapped safely: {error}")))?;
     let matches: Vec<_> = metadata
@@ -127,6 +176,10 @@ pub(super) fn patch_source(
             let mut serialized = serialize_list_item(&item.value);
             if range.start > 0 && source.as_bytes().get(range.start - 1) == Some(&b'-') {
                 serialized.insert(0, ' ');
+            }
+            // An empty item's span ends where its comment starts, and `#` needs the space.
+            if range.is_empty() && source.as_bytes().get(range.end) == Some(&b'#') {
+                serialized.push(' ');
             }
             replace_source_span(&offsets, range.clone(), &serialized)
         }
@@ -420,11 +473,17 @@ pub fn make_block_portable(
         .ok_or_else(|| Error::UnsafePatch("the target block fingerprint is missing".into()))?;
     let anchor = unique_portable_anchor(fingerprint, &analysis, ordinal)?;
     let edited = portable_anchor_edit(source, &offsets, &analysis, block, &anchor)?;
+    let before = snapshot_block_identities(catalog, path, source);
     let outcome = vault.save_note(path, &edited, base)?;
     match outcome {
         SaveOutcome::Saved { revision } => {
+            let carry = AppEdit {
+                kept: None,
+                target: Some(ordinal),
+            };
             let identity_warning = catalog
                 .mint_identity(fingerprint)
+                .and_then(|_| carry_app_edit(catalog, &before, path, &edited, carry))
                 .err()
                 .map(|error| error.to_string());
             Ok(PortableEdit::Saved {
@@ -464,19 +523,15 @@ pub fn patch_property(
     catalog.refresh()?;
     let prepared =
         prepare_property_patch_source(vault.root(), catalog, path, source, &target, key, &patch)?;
+    let before = snapshot_block_identities(catalog, path, source);
     let outcome = vault.save_note(path, &prepared.text, base)?;
     let mut identity_error = None;
-    if let (SaveOutcome::Saved { .. }, Some((block_id, ordinal, old))) =
-        (&outcome, prepared.identity)
-    {
-        let new_analysis = analyze(&prepared.text);
-        if let Some(new) = catalog
-            .fingerprints(path, &prepared.text, &new_analysis)
-            .get(ordinal)
-            && *new != old
-        {
-            identity_error = catalog.transition_identity(&block_id, &old, new).err();
-        }
+    if matches!(outcome, SaveOutcome::Saved { .. }) {
+        let edit = AppEdit {
+            kept: None,
+            target: prepared.identity.map(|(_, ordinal, _)| ordinal),
+        };
+        identity_error = carry_app_edit(catalog, &before, path, &prepared.text, edit).err();
     }
     Ok(Edit {
         outcome,
@@ -800,24 +855,15 @@ pub fn toggle_task(
         status_at..status_at + current.len_utf8(),
         &replacement.to_string(),
     )?;
+    let before = snapshot_block_identities(catalog, path, source);
     let outcome = vault.save_note(path, &edited, base)?;
     let mut identity_error = None;
     if matches!(outcome, SaveOutcome::Saved { .. }) {
-        let changed = analyze(&edited);
-        if let (Some(old), Some(new)) = (
-            fingerprints.get(ordinal),
-            catalog.fingerprints(path, &edited, &changed).get(ordinal),
-        ) && old != new
-        {
-            // A task that was never minted has no durable identity to carry across.
-            identity_error = catalog
-                .identity_for(old)
-                .and_then(|id| match id {
-                    Some(id) => catalog.transition_identity(&id, old, new),
-                    None => Ok(()),
-                })
-                .err();
-        }
+        let edit = AppEdit {
+            kept: None,
+            target: Some(ordinal),
+        };
+        identity_error = carry_app_edit(catalog, &before, path, &edited, edit).err();
     }
     Ok(Edit {
         outcome,

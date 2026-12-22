@@ -28,6 +28,7 @@ pub mod layouts;
 pub mod live;
 mod lock;
 pub mod markdown;
+mod matching;
 pub mod metadata;
 pub mod migrate;
 pub mod note;

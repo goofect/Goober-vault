@@ -21,6 +21,16 @@ impl VaultSession {
     /// then queues that version for indexing directly: the watcher is not relied on to
     /// notice the app's own writes.
     pub fn save_note(&self, path: &str, text: &str, base: &Revision) -> Result<SaveOutcome> {
+        self.save_note_keeping(path, text, base, None)
+    }
+
+    fn save_note_keeping(
+        &self,
+        path: &str,
+        text: &str,
+        base: &Revision,
+        kept: Option<&[crate::source_offset::Kept]>,
+    ) -> Result<SaveOutcome> {
         self.writable()?;
         let _save = self.shared.save_lock.lock().unwrap();
         let vault = self.vault();
@@ -43,11 +53,18 @@ impl VaultSession {
                 self.mark_live_saved(path, text);
                 let identity_result = if let Some(old_source) = old_source {
                     self.shared.catalog.refresh().and_then(|_| {
-                        crate::metadata::preserve_app_edit_identities(
+                        let before = crate::metadata::snapshot_block_identities(
                             &self.shared.catalog,
                             path,
                             &old_source,
+                        );
+                        let edit = crate::metadata::AppEdit { kept, target: None };
+                        crate::metadata::carry_app_edit(
+                            &self.shared.catalog,
+                            &before,
+                            path,
                             text,
+                            edit,
                         )
                     })
                 } else {
@@ -446,11 +463,13 @@ impl VaultSession {
             .text()
             .ok_or_else(|| Error::InvalidEncoding(path.to_string()))?
             .to_string();
-        let source =
-            crate::source_offset::apply_editor_batches(&source, batches).map_err(|error| {
-                Error::UnsafePatch(format!("editor changes cannot be mapped safely: {error}"))
-            })?;
-        self.save_note(path, &source, base)
+        let unmapped =
+            |error| Error::UnsafePatch(format!("editor changes cannot be mapped safely: {error}"));
+        let edited =
+            crate::source_offset::apply_editor_batches(&source, batches).map_err(unmapped)?;
+        let kept =
+            crate::source_offset::kept_by_editor_batches(&source, batches).map_err(unmapped)?;
+        self.save_note_keeping(path, &edited, base, Some(&kept))
     }
 
     pub(super) fn report_identity_failure(&self, path: &str, error: impl std::fmt::Display) {

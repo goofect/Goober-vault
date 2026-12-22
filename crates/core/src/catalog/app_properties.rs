@@ -4,8 +4,14 @@ use super::*;
 
 impl Catalog {
     pub(super) fn property_heads(&self, entity: &str, key: &str) -> Vec<CatalogEvent> {
+        let aliases = self.aliases_now();
         let events = self.events.lock().unwrap();
-        property_heads_from_events(&events, entity, key)
+        let wanted = canonical_alias(&aliases, entity);
+        property_heads_among(
+            &events,
+            |written| canonical_alias(&aliases, written) == wanted,
+            key,
+        )
     }
 
     pub(super) fn resolve_app_property_entity_locked(
@@ -13,7 +19,7 @@ impl Catalog {
         entity: &str,
     ) -> Result<(String, Option<BlockFingerprint>)> {
         if !entity.starts_with(PROVISIONAL_PREFIX) {
-            return Ok((entity.to_string(), None));
+            return Ok((canonical_alias(&self.aliases_now(), entity), None));
         }
         let fingerprint = self.current_provisional_fingerprint(entity)?;
         let Some(fingerprint) = fingerprint else {
@@ -71,51 +77,33 @@ impl Catalog {
         let entity = self
             .app_property_entity_locked(entity, false)
             .unwrap_or_else(|_| entity.to_string());
-        let mut heads = self.property_heads(&entity, key);
-        heads.sort_by(|a, b| {
-            a.lamport
-                .cmp(&b.lamport)
-                .then_with(|| a.device_id.cmp(&b.device_id))
-        });
-        let value = heads
-            .last()
-            .and_then(|event| property_payload_for(event, key))
-            .and_then(property_value);
-        let ids = heads
-            .iter()
-            .map(|e| format!("{}:{}", e.device_id, e.sequence))
-            .collect::<Vec<_>>();
-        AppPropertyState {
-            present: value.is_some(),
-            value,
-            conflicted: ids.len() > 1,
-            heads: ids,
-        }
+        state_of(self.property_heads(&entity, key), key)
     }
 
     /// Current app-only values in deterministic entity/key order, including unresolved
     /// concurrent heads so the derived index can expose conflicts.
     pub fn all_app_properties(&self) -> Vec<AppPropertyEntry> {
-        let keys: BTreeSet<(String, String)> = self
-            .events
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|event| {
-                matches!(
-                    event.kind.as_str(),
-                    "property.set" | "property.resolve" | "property.retire"
-                )
-            })
-            .flat_map(|event| {
-                property_keys_in_event(event)
-                    .into_iter()
-                    .map(|key| (event.entity.clone(), key.to_string()))
-            })
-            .collect();
-        keys.into_iter()
-            .map(|(entity, key)| AppPropertyEntry {
-                state: self.app_property(&entity, &key),
+        let aliases = self.aliases_now();
+        // Grouped once, so that listing does not search the whole log for every value.
+        let mut written = BTreeMap::<(String, String), Vec<CatalogEvent>>::new();
+        for event in self.events.lock().unwrap().iter().filter(|event| {
+            matches!(
+                event.kind.as_str(),
+                "property.set" | "property.resolve" | "property.retire"
+            )
+        }) {
+            let entity = canonical_alias(&aliases, &event.entity);
+            for key in property_keys_in_event(event) {
+                written
+                    .entry((entity.clone(), key.to_string()))
+                    .or_default()
+                    .push(event.clone());
+            }
+        }
+        written
+            .into_iter()
+            .map(|((entity, key), events)| AppPropertyEntry {
+                state: state_of(property_heads_among(&events, |_| true, &key), &key),
                 entity,
                 key,
             })
@@ -321,5 +309,36 @@ impl Catalog {
             .iter()
             .map(|restore| self.app_property(&entity, &restore.key))
             .collect())
+    }
+}
+
+/// One value as its heads say it stands.
+fn state_of(mut heads: Vec<CatalogEvent>, key: &str) -> AppPropertyState {
+    heads.sort_by(|a, b| {
+        a.lamport
+            .cmp(&b.lamport)
+            .then_with(|| a.device_id.cmp(&b.device_id))
+    });
+    let value_of = |event: &CatalogEvent| property_payload_for(event, key).and_then(property_value);
+    let value = heads.last().and_then(value_of);
+    let ids = heads
+        .iter()
+        .map(|e| format!("{}:{}", e.device_id, e.sequence))
+        .collect::<Vec<_>>();
+    // Joined IDs that say the same thing do not disagree.
+    let agreeing = heads
+        .windows(2)
+        .all(|pair| value_of(&pair[0]) == value_of(&pair[1]))
+        && heads
+            .iter()
+            .map(|head| &head.entity)
+            .collect::<BTreeSet<_>>()
+            .len()
+            == heads.len();
+    AppPropertyState {
+        present: value.is_some(),
+        value,
+        conflicted: ids.len() > 1 && !agreeing,
+        heads: ids,
     }
 }

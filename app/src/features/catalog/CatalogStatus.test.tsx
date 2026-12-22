@@ -15,6 +15,8 @@ const host = vi.hoisted(() => ({
   catalogDevices: vi.fn(),
   catalogDeviceRetire: vi.fn(),
 }));
+const links = vi.hoisted(() => ({ list: vi.fn(), set: vi.fn() }));
+vi.mock("../../host/api/identityLinks", () => ({ identityLinksApi: links }));
 vi.mock("../../host", () => ({ host, errorText: String }));
 vi.mock("../../state/vault", () => ({ setState: vi.fn(), state: {}, openFolder: vi.fn() }));
 
@@ -36,6 +38,7 @@ const find = (root: HTMLElement, text: string) => buttons(root).find((b) => b.te
 beforeEach(() => {
   vi.clearAllMocks();
   host.blockMovesIncomplete.mockResolvedValue([]);
+  links.list.mockResolvedValue([]);
   resetCatalog();
 });
 
@@ -218,22 +221,67 @@ describe("CatalogStatus", () => {
     dispose();
   });
 
-  it("offers each exact candidate and Not the same block, and never relinks by itself", () => {
+  it("offers each exact candidate and Not the same block, and never relinks by itself", async () => {
     handleCatalogEvent({
       type: "identity_review_updated",
       reviews: [{
         block_id: "x:1", from_path: "A.md", anchor: "move-me", fingerprint, probable_move: true,
-        candidates: [{ block_id: "b:1", path: "B.md", matched_by: "authored_anchor" }],
+        excerpt: null,
+        candidates: [{ block_id: "b:1", path: "B.md", matched_by: "authored_anchor", line: 1, excerpt: "moved ^move-me" }],
       }],
     } as never);
     const { root, dispose } = mount();
     expect(root.textContent).toContain("1 block needs a look");
     expect(root.textContent).toContain("^move-me is gone from this note.");
     expect(host.blockIdentityRelink).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(find(root, "Same block as in B.md")).toBeDefined());
     find(root, "Same block as in B.md")!.click();
     expect(host.blockIdentityRelink).toHaveBeenCalledWith("x:1", "b:1");
     find(root, "Not the same block")!.click();
     expect(host.blockIdentityDismiss).toHaveBeenCalledWith("x:1", ["b:1"]);
+    dispose();
+  });
+
+  it("shows the old text and each candidate's line, and relinks only the one picked", async () => {
+    handleCatalogEvent({
+      type: "identity_review_updated",
+      reviews: [{
+        block_id: "x:2", from_path: "A.md", anchor: null, fingerprint, probable_move: false,
+        excerpt: "buy milk today",
+        candidates: [
+          { block_id: "p:1", path: "A.md", matched_by: "similar_text", line: 5, excerpt: "buy oat milk" },
+          { block_id: "p:2", path: "A.md", matched_by: "similar_text", line: 9, excerpt: "buy more milk" },
+        ],
+      }],
+    } as never);
+    const { root, dispose } = mount();
+    await vi.waitFor(() => expect(root.textContent).toContain("It read: “buy milk today”"));
+    expect(root.textContent).toContain("Line 5: “buy oat milk”");
+    expect(root.textContent).toContain("Line 9: “buy more milk”");
+    buttons(root).filter((button) => button.textContent?.includes("Same block as in A.md"))[1]!.click();
+    expect(host.blockIdentityRelink).toHaveBeenCalledWith("x:2", "p:2");
+    dispose();
+  });
+
+  it("lists joined block IDs, and undoes or remakes a join only when asked", async () => {
+    const link = { ids: ["a", "b"], linked: true, path: "A.md", excerpt: "shared block" };
+    links.list
+      .mockResolvedValueOnce([link])
+      .mockResolvedValueOnce([{ ...link, linked: false }])
+      .mockResolvedValue([link]);
+    links.set.mockResolvedValue(undefined);
+    const { root, dispose } = mount();
+    await vi.waitFor(() => expect(root.textContent).toContain("1 block had two IDs"));
+    expect(root.textContent).toContain("A.md: “shared block”");
+    expect(links.set).not.toHaveBeenCalled();
+
+    find(root, "Undo join")!.click();
+    expect(links.set).toHaveBeenLastCalledWith("a", "b", false);
+    await vi.waitFor(() => expect(find(root, "Join again")).toBeDefined());
+
+    find(root, "Join again")!.click();
+    expect(links.set).toHaveBeenLastCalledWith("a", "b", true);
+    await vi.waitFor(() => expect(find(root, "Undo join")).toBeDefined());
     dispose();
   });
 

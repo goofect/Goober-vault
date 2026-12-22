@@ -1,13 +1,15 @@
-import { For, onCleanup, onMount, Show } from "solid-js";
+import { For, lazy, onCleanup, onMount, Show, Suspense } from "solid-js";
 import { cursorPosition, parkedPaths } from "../editor";
 import { unknownCommandDiagnostics } from "../../commands";
 import { currentThemeWarnings } from "../theme/apply";
-import { CatalogStatus } from "../catalog";
 import { UndoIcon } from "../icons";
 import { lastRename, undoRename } from "../file-tree/actions";
 import { backupAndRecreateVaultIdentity, chooseDataFolder, openUnsaved, refreshMetrics, refreshReadOnly, setState, state } from "../../state/vault";
 import type { Diagnostic, KeymapDiagnostic, LayoutDiagnostic, LayoutRegistry } from "../../host";
 import { ActiveLayoutSelect } from "../workspace/ActiveLayoutSelect";
+
+// The sync and identity status is not needed for first paint.
+const CatalogStatus = lazy(() => import("../catalog/CatalogStatus").then(({ CatalogStatus: component }) => ({ default: component })));
 
 const ms = (n: number) => `${n < 10 ? n.toFixed(1) : Math.round(n)} ms`;
 const mb = (bytes: number) => `${(bytes / 1048576).toFixed(1)} MB`;
@@ -141,7 +143,9 @@ export function StatusBar() {
           </For>
         </span>
       </Show>
-      <CatalogStatus />
+      <Suspense>
+        <CatalogStatus />
+      </Suspense>
       <Show when={state.info}>
         {(i) => (
           <span title={metricsText(i().note_count, i().scan_ms)}>

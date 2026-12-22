@@ -137,7 +137,7 @@ impl Index {
 
     /// A rebuild, ready to commit.
     pub fn prepare_rebuild(&mut self, vault: &Vault) -> Result<PendingSync<'_>> {
-        let mut pending = self.prepare(vault, SyncScope::Full, true, None)?;
+        let mut pending = self.prepare(vault, SyncScope::Full, true, None, false)?;
         pending.report.rebuilt = Some("rebuild requested".into());
         Ok(pending)
     }
@@ -147,7 +147,7 @@ impl Index {
         vault: &Vault,
         catalog: &'a Catalog,
     ) -> Result<PendingSync<'a>> {
-        let mut pending = self.prepare(vault, SyncScope::Full, true, Some(catalog))?;
+        let mut pending = self.prepare(vault, SyncScope::Full, true, Some(catalog), false)?;
         pending.report.rebuilt = Some("rebuild requested".into());
         Ok(pending)
     }
@@ -158,7 +158,8 @@ impl Index {
     }
 
     pub fn sync_with_catalog(&mut self, vault: &Vault, catalog: &Catalog) -> Result<SyncReport> {
-        self.prepare(vault, SyncScope::Full, false, Some(catalog))?
+        // Used when a vault opens: what changed then changed while the app was closed.
+        self.prepare(vault, SyncScope::Full, false, Some(catalog), true)?
             .commit()
     }
 
@@ -166,7 +167,7 @@ impl Index {
     /// scope says; bodies are loaded and parsed only when the hash changes, in bounded
     /// batches.
     pub fn sync_scoped(&mut self, vault: &Vault, scope: SyncScope<'_>) -> Result<SyncReport> {
-        self.prepare(vault, scope, false, None)?.commit()
+        self.prepare(vault, scope, false, None, false)?.commit()
     }
 
     /// A sync, written but not committed: readers keep seeing the index as it was until
@@ -178,7 +179,7 @@ impl Index {
         scope: SyncScope<'_>,
         catalog: &'a Catalog,
     ) -> Result<PendingSync<'a>> {
-        self.prepare(vault, scope, false, Some(catalog))
+        self.prepare(vault, scope, false, Some(catalog), false)
     }
 
     pub(super) fn prepare<'a>(
@@ -187,6 +188,7 @@ impl Index {
         scope: SyncScope<'_>,
         clear: bool,
         catalog: Option<&'a Catalog>,
+        opening: bool,
     ) -> Result<PendingSync<'a>> {
         let sync_lock = if self.memory {
             None
@@ -267,6 +269,9 @@ impl Index {
                 DiagnosticKind::InvalidTaskStatuses,
                 message.clone(),
             );
+        }
+        if let Some(catalog) = catalog {
+            release_displaced_notes(&self.conn, vault, catalog, opening)?;
         }
         let note_paths_by_id = if let Some(catalog) = catalog {
             let note_paths = vault
@@ -597,6 +602,15 @@ impl Index {
         // a destination note that sorts earlier in `pending`; release all rows being
         // replaced before inserting either side so row order cannot cause a transient
         // UNIQUE violation inside this transaction.
+        // What the changed notes held, read before their rows are replaced.
+        let mut before_change = HashMap::new();
+        if catalog.is_some() {
+            for row in pending.iter().filter_map(|(_, row)| row.as_ref()) {
+                if let Some(blocks) = indexed_blocks(&tx, &row.id)? {
+                    before_change.insert(row.id.clone(), blocks);
+                }
+            }
+        }
         for (_, row) in &pending {
             if let Some(row) = row {
                 delete_query_caches_for_file(&tx, &row.id)?;
@@ -651,11 +665,8 @@ impl Index {
                         })
                     })
                     .collect();
-                handles
-                    .into_iter()
-                    .flat_map(|h| h.join().unwrap_or_default())
-                    .collect()
-            });
+                join_readers(vault.root(), handles)
+            })?;
 
             let (fingerprint_groups, texts): (Vec<_>, Vec<_>) = chunk
                 .iter()
@@ -699,6 +710,21 @@ impl Index {
                             &file.revision.hash,
                             fingerprints,
                         )?;
+                        // A text never seen before is matched against what was here.
+                        let text = file.revision.hash.clone();
+                        if !records.contains_key(&(note_id.clone(), text))
+                            && let Some(row) = row
+                            && let Some((pieces, before)) = before_change.get(&row.id)
+                            && let Ok((_, analysis, false)) = result.as_ref()
+                            && let Some(source) = texts[index].as_deref()
+                        {
+                            let pairs = crate::matching::match_blocks(
+                                pieces,
+                                &crate::matching::outline(source, analysis),
+                            );
+                            let before = at_path(before, fingerprints);
+                            catalog.carry_matched(&before, &pairs, fingerprints, false)?;
+                        }
                     }
                 }
             }
@@ -815,6 +841,7 @@ impl Index {
                                 schemas: &schemas,
                                 task_statuses: &task_statuses,
                                 lossy,
+                                fingerprints: fingerprint_groups[index].as_deref().unwrap_or(&[]),
                                 catalog_file_ids: &catalog_file_ids,
                             },
                         )?;
@@ -835,6 +862,7 @@ impl Index {
                                 schemas: &schemas,
                                 task_statuses: &task_statuses,
                                 lossy,
+                                fingerprints: fingerprint_groups[index].as_deref().unwrap_or(&[]),
                                 catalog_file_ids: &catalog_file_ids,
                             },
                         )?;
@@ -877,6 +905,9 @@ impl Index {
                                     schemas: &schemas,
                                     task_statuses: &task_statuses,
                                     lossy,
+                                    fingerprints: fingerprint_groups[index]
+                                        .as_deref()
+                                        .unwrap_or(&[]),
                                     catalog_file_ids: &catalog_file_ids,
                                 },
                             )?;
@@ -895,6 +926,9 @@ impl Index {
                                     schemas: &schemas,
                                     task_statuses: &task_statuses,
                                     lossy,
+                                    fingerprints: fingerprint_groups[index]
+                                        .as_deref()
+                                        .unwrap_or(&[]),
                                     catalog_file_ids: &catalog_file_ids,
                                 },
                             )?;
@@ -956,14 +990,16 @@ impl Index {
                     .map(|previous| (previous.block_id.clone(), previous.fingerprint.clone())),
             );
             for previous in orphaned {
-                let (candidates, _matched_by, source_evidence) =
-                    identity_candidates(&evidence, &previous);
-                let probable_move = candidates.len() == 1 && !source_evidence;
+                let excerpt =
+                    catalog.and_then(|catalog| catalog.recorded_excerpt(&previous.block_id));
+                let (candidates, probable_move) =
+                    identity_candidates(&evidence, &previous, excerpt.as_deref());
                 report.identity_reviews.push(IdentityReview {
                     block_id: previous.block_id.clone(),
                     from_path: previous.path.clone(),
                     anchor: previous.anchor.clone(),
                     fingerprint: previous.fingerprint.clone(),
+                    excerpt,
                     candidates,
                     probable_move,
                 });
@@ -1045,11 +1081,9 @@ impl PendingSync<'_> {
             seen_notes,
         } = self;
         if let Some(catalog) = catalog {
-            for (id, fingerprint) in unbound_identities {
-                catalog.unbind_identity(&id, &fingerprint)?;
-            }
+            catalog.unbind_identities(&unbound_identities)?;
             catalog.release_note_paths(&vanished_notes)?;
-            catalog.record_revisions(&seen_notes)?;
+            catalog.record_revisions(&seen_notes, Made::Observed)?;
         }
         tx.commit()?;
         let mut report = report;
@@ -1058,34 +1092,48 @@ impl PendingSync<'_> {
     }
 }
 
-/// The blocks of a text that have stored IDs, as a revision record keeps them.
-fn recorded_blocks(
-    analysis: &crate::markdown::Analysis,
-    fingerprints: &[crate::catalog::BlockFingerprint],
-    block_ids: &[String],
-    text: &str,
-) -> Vec<RecordedBlock> {
-    analysis
-        .blocks
+/// The note's blocks as the index holds them, if any of them had a stored ID.
+fn indexed_blocks(
+    tx: &Transaction<'_>,
+    file_id: &str,
+) -> Result<Option<(Vec<crate::matching::Piece>, Vec<Before>)>> {
+    let mut stmt = tx.prepare_cached(
+        "SELECT block_id, match_own, anchor, match_span, identity_key
+         FROM blocks WHERE file_id=?1 ORDER BY ordinal",
+    )?;
+    let mut rows = stmt.query([file_id])?;
+    let (mut pieces, mut before) = (Vec::new(), Vec::new());
+    while let Some(row) = rows.next()? {
+        let id: String = row.get(0)?;
+        pieces.push(crate::matching::Piece {
+            own: row.get(1)?,
+            anchor: row.get(2)?,
+            span: row.get::<_, i64>(3)? as usize,
+        });
+        let key: Option<String> = row.get(4)?;
+        before.push(
+            key.filter(|_| {
+                !id.starts_with(crate::catalog::PROVISIONAL_PREFIX) && !id.starts_with("legacy:")
+            })
+            .and_then(|key| serde_json::from_str(&key).ok())
+            .map(|fingerprint| (id, fingerprint)),
+        );
+    }
+    Ok(before
         .iter()
-        .zip(fingerprints)
-        .zip(block_ids)
-        .enumerate()
-        .filter(|(_, (_, id))| !id.starts_with(crate::catalog::PROVISIONAL_PREFIX))
-        .map(|(ordinal, ((block, fingerprint), id))| RecordedBlock {
-            block_id: id.clone(),
-            fingerprint: fingerprint.clone(),
-            ordinal: ordinal as u32,
-            anchor: block.anchor.clone(),
-            excerpt: text
-                .get(block.byte_start as usize..block.byte_end as usize)
-                .unwrap_or_default()
-                .trim_end()
-                .chars()
-                .take(EXCERPT_CHARS)
-                .collect(),
-        })
-        .collect()
+        .any(Option::is_some)
+        .then_some((pieces, before)))
+}
+
+/// The old fingerprints under the path the note has now.
+fn at_path(before: &[Before], fingerprints: &[crate::catalog::BlockFingerprint]) -> Vec<Before> {
+    let mut before = before.to_vec();
+    if let Some(now) = fingerprints.first() {
+        for (_, was) in before.iter_mut().flatten() {
+            was.path.clone_from(&now.path);
+        }
+    }
+    before
 }
 
 /// Removes a note's row, its search text and, by cascade, everything scoped to it.
@@ -1098,4 +1146,35 @@ fn delete_note_row(tx: &Transaction<'_>, file_id: &str) -> rusqlite::Result<()> 
     tx.execute("DELETE FROM note_fts WHERE rowid=?1", [fts_rowid])?;
     tx.execute("DELETE FROM files WHERE file_id=?1", [file_id])?;
     Ok(())
+}
+
+/// The reader threads' results, in chunk order. A thread that panicked returns nothing, and
+/// the shorter list would put later results on earlier notes, so the pass fails instead.
+fn join_readers<T>(
+    root: &std::path::Path,
+    handles: Vec<std::thread::ScopedJoinHandle<'_, Vec<T>>>,
+) -> Result<Vec<T>> {
+    let mut read = Vec::new();
+    for handle in handles {
+        read.extend(handle.join().map_err(|_| crate::Error::Io {
+            path: root.to_path_buf(),
+            source: std::io::Error::other("an indexing thread failed"),
+        })?);
+    }
+    Ok(read)
+}
+
+#[cfg(test)]
+mod reader_tests {
+    #[test]
+    fn a_reader_thread_that_panics_fails_the_pass() {
+        std::thread::scope(|s| {
+            let handles = vec![
+                s.spawn(|| vec![1]),
+                s.spawn(|| panic!("reader failed")),
+                s.spawn(|| vec![3]),
+            ];
+            assert!(super::join_readers(std::path::Path::new("vault"), handles).is_err());
+        });
+    }
 }

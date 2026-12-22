@@ -28,6 +28,22 @@ impl Catalog {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(io_error(&self.state_path, error)),
         }
+        // Listed before reading, so a file that arrives meanwhile is seen next time.
+        let listing = list_catalog(&self.vault_root);
+        if listing.is_some() && *self.listed.lock().unwrap() == listing {
+            let unbound = read_unbound(&self.state_path);
+            let moved = unbound != *self.unbound.lock().unwrap();
+            if self.rebind.swap(false, std::sync::atomic::Ordering::SeqCst) || moved {
+                let events = self.events.lock().unwrap().clone();
+                *self.unbound.lock().unwrap() = unbound;
+                self.publish_identities(&events);
+                self.sync_state.lock().unwrap().ambiguous_fingerprints =
+                    ambiguous_identity_keys(&events).into_iter().collect();
+            }
+            return Ok(self.sync_state.lock().unwrap().clone());
+        }
+        #[cfg(test)]
+        self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let read = read_catalog(&self.vault_root)?;
         let local = self.device_id();
         if !read.retirements.contains_key(&local)
@@ -44,12 +60,15 @@ impl Catalog {
         }
         self.publish_identities(&read.events);
         *self.events.lock().unwrap() = read.events;
+        self.events_changed();
         *self.sync_state.lock().unwrap() = read.sync_state;
         *self.vector_clock.lock().unwrap() = read.vector_clock;
         *self.checkpoints.lock().unwrap() = read.checkpoints;
         *self.retirements.lock().unwrap() = read.retirements;
         *self.checkpoint_clocks.lock().unwrap() = read.checkpoint_clocks;
         *self.tail_stats.lock().unwrap() = read.tail_stats;
+        // A file still on its way can finish arriving without changing its size or time.
+        *self.listed.lock().unwrap() = listing.filter(|_| sync_complete);
 
         let device_id = self.device_id();
         // A retired device's acknowledgement would be one more event it never publishes.
@@ -186,11 +205,15 @@ impl Catalog {
                     let event_id = event.key();
                     let path = dir.join(format!("{sequence:020}-{event_id}.json"));
                     write_new_atomic(&path, &bytes).map_err(|e| io_error(&path, e))?;
+                    self.wrote(&path);
                 }
                 EventLayout::Segments => {
                     let mut active = self.active_segment.lock().unwrap();
                     append_line(&dir, &mut active, sequence, &bytes)
                         .map_err(|e| io_error(&dir, e))?;
+                    if let Some(segment) = active.as_ref() {
+                        self.wrote(segment.path());
+                    }
                 }
             }
         }
@@ -203,6 +226,16 @@ impl Catalog {
         }
         drop(state);
         self.events.lock().unwrap().push(event.clone());
+        self.events_changed();
+        if is_identity_replay_event(&event)
+            || matches!(event.kind.as_str(), LINK_EVENT | UNLINK_EVENT)
+        {
+            self.rebind.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        // Device records change what a read would keep, so the next refresh reads.
+        if event.kind.starts_with("device.") {
+            *self.listed.lock().unwrap() = None;
+        }
         *self.lamport.lock().unwrap() = event.lamport;
         self.vector_clock
             .lock()

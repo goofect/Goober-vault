@@ -5,7 +5,7 @@ use super::*;
 
 const UNBOUND_FILE: &str = "unbound-identities.json";
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct Unbound {
     pub(super) block_id: String,
     /// The fingerprint key the block had when it vanished.
@@ -75,24 +75,46 @@ impl Catalog {
     /// Stops a block this device saw vanish from being picked up by its old fingerprint
     /// here. The synced binding stays, so another device can still find the block.
     pub fn unbind_identity(&self, id: &str, fingerprint: &BlockFingerprint) -> Result<()> {
-        let _operation = self.operation.lock()?;
-        self.refresh_locked()?;
-        let key = fingerprint.key()?;
-        let events = self.events.lock().unwrap().clone();
-        let id = canonical_alias(&alias_map_from_events(&events), id);
-        let mut unbound = self.unbound.lock().unwrap().clone();
-        if !bound_identity_candidates(&events, &unbound)
-            .get(&key)
-            .is_some_and(|candidates| candidates.contains(&id))
-        {
+        self.unbind_identities(&[(id.to_string(), fingerprint.clone())])
+    }
+
+    /// The same for many blocks, reading and writing once.
+    pub(crate) fn unbind_identities(&self, gone: &[(String, BlockFingerprint)]) -> Result<()> {
+        if gone.is_empty() {
             return Ok(());
         }
-        unbound.retain(|mark| mark.block_id != id || mark.fingerprint != key);
-        unbound.push(Unbound {
-            block_id: id,
-            fingerprint: key,
-            seen: self.vector_clock.lock().unwrap().clone(),
-        });
+        let _operation = self.operation.lock()?;
+        self.refresh_locked()?;
+        let aliases = self.aliases_now();
+        let events = self.events.lock().unwrap().clone();
+        let mut unbound = self.unbound.lock().unwrap().clone();
+        let mut bound = bound_identity_candidates(&events, &unbound);
+        let seen = self.vector_clock.lock().unwrap().clone();
+        let mut marks = Vec::new();
+        for (id, fingerprint) in gone {
+            let key = fingerprint.key()?;
+            let id = canonical_alias(&aliases, id);
+            if bound
+                .get_mut(&key)
+                .is_some_and(|candidates| candidates.remove(&id))
+            {
+                marks.push(Unbound {
+                    block_id: id,
+                    fingerprint: key,
+                    seen: seen.clone(),
+                });
+            }
+        }
+        if marks.is_empty() {
+            return Ok(());
+        }
+        let replaced = marks
+            .iter()
+            .map(|mark| (mark.block_id.clone(), mark.fingerprint.clone()))
+            .collect::<HashSet<_>>();
+        unbound
+            .retain(|mark| !replaced.contains(&(mark.block_id.clone(), mark.fingerprint.clone())));
+        unbound.extend(marks);
         if !self.read_only {
             write_unbound(&self.state_path, &unbound)?;
         }
