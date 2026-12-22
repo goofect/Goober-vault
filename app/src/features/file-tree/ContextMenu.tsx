@@ -31,7 +31,7 @@ interface Open {
 const [menu, setMenu] = createSignal<Open | null>(null);
 
 export function openMenu(x: number, y: number, items: MenuItem[], returnTo: HTMLElement | null = null) {
-  setMenu({ x, y, items, returnTo });
+  if (items.length) setMenu({ x, y, items, returnTo });
 }
 
 function close(restore = true) {

@@ -218,12 +218,12 @@ export const commands: Command[] = [
 ];
 
 /** Commands that only write a declaration; a read-only vault does not offer them. */
-const DECLARING_COMMANDS = new Set(["relation.define", "type.define"]);
+const WRITING_COMMANDS = new Set(["relation.define", "type.define", "new-note", "new-folder", "rename", "trash"]);
 
 export function commandsForCurrentWorkspace(target?: Element | null): Command[] {
   const layoutId = state.activeLayoutId;
   const document = state.layoutRegistry?.layouts.find((layout) => layout.spec.id === layoutId);
-  const baseCommands = state.readOnly ? commands.filter((command) => !DECLARING_COMMANDS.has(command.id)) : commands;
+  const baseCommands = state.readOnly ? commands.filter((command) => !WRITING_COMMANDS.has(command.id)) : commands;
   const dockCommands: Command[] = (layoutId ? document?.spec.docks ?? [] : []).map((dock) => ({
     id: `dock.toggle.${dock.id}`,
     title: `Toggle dock: ${dock.id}`,

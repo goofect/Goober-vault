@@ -80,6 +80,13 @@ describe("Editor line endings", () => {
   });
 });
 
+describe("Editor title", () => {
+  it("is read-only where renaming is not offered", async () => {
+    await open("Alpha.md", "a");
+    expect(document.querySelector<HTMLInputElement>(".editor-title")!.readOnly).toBe(true);
+  });
+});
+
 describe("Editor constructor triggers", () => {
   it("follows a pointer-activated preview link once with the UTF-16 target position", async () => {
     const onFollowLink = vi.fn();
