@@ -2709,3 +2709,34 @@ fn a_refused_property_edit_leaves_the_file_and_the_draft_unchanged() {
         source
     );
 }
+
+#[test]
+fn setting_an_empty_list_item_keeps_its_comment_apart() {
+    for newline in ["\n", "\r\n"] {
+        for bom in ["", "\u{feff}"] {
+            for (value, written) in [
+                (Value::String("a".into()), "a"),
+                (Value::String("br]acket".into()), "\"br]acket\""),
+                (Value::from(5), "5"),
+                (Value::Bool(true), "true"),
+            ] {
+                for (before, after) in [
+                    ("-  # fill in", "-  VALUE # fill in"),
+                    ("  - # fill in", "  - VALUE # fill in"),
+                ] {
+                    let note = |item: &str| {
+                        let text = format!("---\nlist:\n{item}\nowner: me\n---\nbody\n");
+                        format!("{bom}{}", text.replace('\n', newline))
+                    };
+                    let item = ListItemPatch {
+                        index: 0,
+                        value: value.clone(),
+                    };
+                    let output = patched(&note(before), "list", PropertyPatch::SetListItem(item))
+                        .unwrap_or_else(|e| panic!("{before:?} {value:?}: {e}"));
+                    assert_eq!(output, note(&after.replace("VALUE", written)));
+                }
+            }
+        }
+    }
+}

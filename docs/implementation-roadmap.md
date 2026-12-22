@@ -865,6 +865,14 @@ After a property patch the key MUST read back as the requested value, with other
 - **Basis:** INV-SAFE-01
 - **Detail:** [Patching and moves](spec/patching-and-moves.md#the-patcher)
 
+#### REQ-PAT-18: A list edit keeps its comment
+
+Setting a list item MUST leave a comment on its line as a comment.
+
+- **Done when:** `setting_an_empty_list_item_keeps_its_comment_apart` pass.
+- **Approval:** approved
+- **Detail:** [Patching and moves](spec/patching-and-moves.md#the-patcher)
+
 ### PRP: Properties and schemas
 
 #### REQ-PRP-01: Add any property from the inspector

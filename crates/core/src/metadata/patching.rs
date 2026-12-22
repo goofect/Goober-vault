@@ -177,6 +177,10 @@ fn write_patch(
             if range.start > 0 && source.as_bytes().get(range.start - 1) == Some(&b'-') {
                 serialized.insert(0, ' ');
             }
+            // An empty item's span ends where its comment starts, and `#` needs the space.
+            if range.is_empty() && source.as_bytes().get(range.end) == Some(&b'#') {
+                serialized.push(' ');
+            }
             replace_source_span(&offsets, range.clone(), &serialized)
         }
         (PropertyPatch::RemoveListItem(_), None) => Err(Error::UnsafePatch(format!(
