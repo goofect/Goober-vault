@@ -392,21 +392,19 @@ pub(super) fn write_note(
             let merge_type = merge_field
                 .and_then(|field| field.value_type)
                 .unwrap_or(property_type);
-            // An integer beyond 2^53 is stored exactly in value_int and not in value_num, whose
-            // f64 would round it (the table forbids both for a number).
             let value_int = (property_type == PropertyType::Number)
-                .then(|| p.value.as_i64())
-                .flatten()
-                .filter(|value| value.unsigned_abs() > (1u64 << 53));
-            let value_num = p
-                .value
-                .as_f64()
-                .filter(|_| value_int.is_none())
-                .or_else(|| {
+                .then(|| integer_beyond_double(&p.value))
+                .flatten();
+            // The table forbids both number columns at once.
+            let value_num = if value_int.is_some() {
+                None
+            } else {
+                p.value.as_f64().or_else(|| {
                     merge_field
                         .filter(|field| matches!(field.merge.as_str(), "min" | "max"))
                         .and_then(|_| indexed_value_number(merge_type, &p.value))
-                });
+                })
+            };
             let catalog_unset = p.origin == PropertyOrigin::Catalog
                 && options
                     .app_properties
