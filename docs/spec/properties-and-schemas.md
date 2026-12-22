@@ -30,7 +30,8 @@ A field's `x-notes.merge` says how values along the axis combine: `override` (de
 | --- | --- | --- |
 | Two values for a key in one scope | No effective value; ancestors are not used (`REQ-PRP-05`) | The scope adds nothing (`REQ-PRP-09`) |
 | The two stores disagree about a value | Same as above | The scope adds nothing |
-| A value of the wrong type for the mode | The value is what it is, and validation reports it | No value, status `invalid_type` (`REQ-PRP-07`) |
+| A value of the wrong type for the mode | The value is what it is, and validation reports it | No value, status `invalid_type` (`REQ-PRP-07`). An empty value is not wrong: the scope adds nothing |
+| `min` or `max` reaching both numbers and dates | Not combined | No value, status `type_conflict` (`REQ-PRP-10`) |
 
 The legacy decision `D103` said a wrong-typed scope was ignored with an information diagnostic. `REQ-PRP-07` replaces that. How values are compared is `REQ-PRP-10`.
 
@@ -40,7 +41,7 @@ Integers beyond 2^53 are kept in `properties.value_int` and cross to the UI as s
 
 ## Which schemas match
 
-`x-notes.match` holds `property`, `tag`, `folder`, and `all` selectors, which can be combined. Precedence is in `REQ-PRP-12`: property selectors are sorted by key, value, and schema ID; tag selectors by normalized tag and schema ID; folder globs by most literal segments, then fewest wildcards, then schema ID. A schema declares whether it applies to notes, blocks, or both with `applies_to` (`REQ-PRP-16`).
+`x-notes.match` holds `property`, `tag`, `folder`, and `all` selectors, which can be combined. Precedence is in `REQ-PRP-12`: property selectors are sorted by key, value, and schema ID; tag selectors by normalized tag and schema ID; folder globs by most literal segments, then fewest wildcards, then schema ID. A schema declares whether it applies to notes, blocks, or both with `applies_to` (`REQ-PRP-16`, not built yet: the app does not read it).
 
 ## Schema keywords
 
