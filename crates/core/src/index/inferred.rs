@@ -1,6 +1,6 @@
 //! `cache_inferred_edges`: edges implied by the declared inference rules (REQ-ONT-26). Nothing here names a predicate; the rules come from `predicate_rules` (filled
 //! from `.notes-app/predicates.json` and schema mirrors), from the algebra fields on the same
-//! predicate declarations (`sub_property_of`, `property_chain`, `propagate_qualifiers`), and
+//! predicate declarations (`sub_property_of`, `propagate_qualifiers`), and
 //! from `[[derive_edge]]` entries in `.notes-app/rules/*.toml`. See `docs/adr/A002` and `A003`.
 //!
 //! Inferred rows are keyed by entity id, never counted in link metrics, and never include a
@@ -27,7 +27,6 @@ pub(super) struct Rule {
     pub transitive: bool,
     pub max_depth: i64,
     pub sub_property_of: Vec<String>,
-    pub chains: Vec<Vec<Step>>,
     pub propagate: Vec<String>,
 }
 
@@ -112,7 +111,7 @@ impl Collector<'_> {
             return;
         }
         let depth = match kind {
-            "chain" | "derived_rule" | "transitive" => premises.len() as i64,
+            "derived_rule" | "transitive" => premises.len() as i64,
             _ => 1,
         };
         let propagated = propagated_json(self.quals, premises, propagate);
@@ -246,13 +245,7 @@ fn walk_chain(steps: &[Step], adjacency: &Adjacency<'_>) -> Vec<(String, String,
     out
 }
 
-fn chain_trace(
-    rule: &str,
-    predicate: &str,
-    id: &str,
-    steps: &[Step],
-    premises: &[Edge],
-) -> serde_json::Value {
+fn chain_trace(predicate: &str, id: &str, steps: &[Step], premises: &[Edge]) -> serde_json::Value {
     let mut path: Vec<&str> = Vec::new();
     // The node sequence along the walk: each premise's far end from the previous node.
     if let Some(first) = premises.first() {
@@ -263,7 +256,7 @@ fn chain_trace(
         path.push(if step.reverse { &premise.1 } else { &premise.2 });
     }
     serde_json::json!({
-        "rule": rule,
+        "rule": "derived_rule",
         "id": id,
         "predicate": predicate,
         "chain": steps.iter().map(Step::text).collect::<Vec<_>>(),
@@ -342,22 +335,6 @@ pub(super) fn derive(
         if rule.transitive {
             derive_transitive(rule, &adjacency, &mut collector);
         }
-        for (index, steps) in rule.chains.iter().enumerate() {
-            let id = format!("{}#{}", rule.name, index + 1);
-            for (s, o, premises) in walk_chain(steps, &adjacency) {
-                let trace = chain_trace("chain", &rule.name, &id, steps, &premises);
-                collector.add(
-                    &rule.name,
-                    &s,
-                    &o,
-                    "chain",
-                    &id,
-                    trace,
-                    &premises,
-                    &rule.propagate,
-                );
-            }
-        }
     }
     for rule in edge_rules {
         if collector.overflow {
@@ -371,13 +348,7 @@ pub(super) fn derive(
             {
                 continue;
             }
-            let trace = chain_trace(
-                "derived_rule",
-                &rule.predicate,
-                &rule.id,
-                &rule.steps,
-                &premises,
-            );
+            let trace = chain_trace(&rule.predicate, &rule.id, &rule.steps, &premises);
             collector.add(
                 &rule.predicate,
                 &s,
@@ -496,7 +467,6 @@ fn load_rules(
         .map(|mut rule| {
             if let Some(declared) = predicates.definitions.get(&rule.name) {
                 rule.sub_property_of = declared.sub_property_of.clone();
-                rule.chains = declared.property_chain.clone();
                 rule.propagate = declared.propagate_qualifiers.clone();
             }
             rule
@@ -703,7 +673,7 @@ mod tests {
         "a":{"sub_property_of":"link_to"},
         "rel":{"sub_property_of":["a"]},
         "b":{},
-        "c":{"property_chain":[["a","^b"],["b","b","part"]],"propagate_qualifiers":["note","extra"]}
+        "c":{}
     }"#;
     const RULES: &str = r#"
 [[derive_edge]]
@@ -716,6 +686,18 @@ propagate_qualifiers = ["note"]
 id = "copy"
 predicate = "copy"
 chain = ["part"]
+
+[[derive_edge]]
+id = "c1"
+predicate = "c"
+chain = ["a", "^b"]
+propagate_qualifiers = ["note", "extra"]
+
+[[derive_edge]]
+id = "c2"
+predicate = "c"
+chain = ["b", "b", "part"]
+propagate_qualifiers = ["note", "extra"]
 "#;
 
     fn name(i: usize) -> String {
@@ -861,10 +843,10 @@ chain = ["part"]
             layer = next;
         }
         for (s, o) in chain_pairs(stored, &["a", "^b"]) {
-            put("c", &s, &o, "chain", "c#1", 2);
+            put("c", &s, &o, "derived_rule", "c1", 2);
         }
         for (s, o) in chain_pairs(stored, &["b", "b", "part"]) {
-            put("c", &s, &o, "chain", "c#2", 3);
+            put("c", &s, &o, "derived_rule", "c2", 3);
         }
         for (s, o) in chain_pairs(stored, &["^up", "up"]) {
             put("sib", &s, &o, "derived_rule", "sib", 2);
@@ -953,7 +935,7 @@ chain = ["part"]
             ("sub_property", "link_to") | ("transitive", "part") | ("derived_rule", "sib") => {
                 &["note"]
             }
-            ("chain", "c#1" | "c#2") => &["note", "extra"],
+            ("derived_rule", "c1" | "c2") => &["note", "extra"],
             _ => &[],
         }
     }
@@ -996,7 +978,7 @@ chain = ["part"]
                         .map(|w| (row.rule.clone(), w[0].clone(), w[1].clone()))
                         .collect()
                 }
-                "chain" | "derived_rule" => {
+                "derived_rule" => {
                     let path: Vec<String> = walk_node(&row.trace, "path")
                         .into_iter()
                         .map(path_of)
@@ -1159,8 +1141,7 @@ chain = ["part"]
             ("transitive", 2),
             ("transitive", 3),
             ("sub_property", 1),
-            ("chain", 2),
-            ("chain", 3),
+            ("derived_rule", 3),
             ("derived_rule", 1),
             ("derived_rule", 2),
         ] {
