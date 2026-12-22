@@ -20,11 +20,13 @@ The Comrak cases that need fixtures are autocompleted table cell `sourcepos`, a 
 
 ## Block moves
 
-Rules: REQ-PAT-08, REQ-PAT-09 and REQ-PAT-13.
+Rules: REQ-PAT-08, REQ-PAT-09, REQ-PAT-13 and REQ-PAT-14.
 
 A move is journaled in six steps with a commit point. Before the commit point, Dismiss drops only the journal. After it, Dismiss keeps both copies and moves the identity. Finish writes nothing to a note that changed until the change is confirmed, and recovery never removes a block that was edited after the commit.
 
 A move cuts from the start of the block's first line, so its indentation leaves with it, and the moved text is dedented and unquoted. An extracted list item leaves `- ![[Name]]`. A block that starts on its parent's marker line is refused. A plan journaled by an earlier version that has not written the destination is dropped, to be planned again.
+
+The destination is parsed as planned, including what the reading view draws inside list items. A note that leaves a code fence or `%%` comment open cannot take a block at its end. A list item whose content ends in a code fence cannot take a new anchor, so it is refused.
 
 ## Constructors
 

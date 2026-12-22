@@ -350,3 +350,81 @@ fn moving_a_child_into_a_destination_that_ends_inside_a_list_completes() {
         "- one\n  - two\n\n- child ^{a}\n",
     );
 }
+
+#[test]
+fn a_destination_ending_in_an_unclosed_fence_or_comment_is_refused() {
+    for destination in [
+        "Target\n\n```\ncode\n",
+        "Target\r\n\r\n~~~\r\ncode",
+        "Target\n\n%% note\n",
+        "Target\n\n<!-- note\n",
+    ] {
+        for source in ["Moved\n\nStays\n", "- Moved\n- stays\n", "> Moved\n"] {
+            assert_move_refused(source, destination, "Moved");
+        }
+    }
+    // The moved fence would close the destination's.
+    assert_move_refused("```\nMoved\n```\n", "```\ncode\n", "```");
+}
+
+#[test]
+fn an_indented_code_block_is_not_moved_into_a_list() {
+    assert_move_refused("    code\n", "- one\n", "code");
+}
+
+#[test]
+fn a_move_after_an_item_that_would_renest_its_siblings_is_refused() {
+    let notes = Notes::new("- moved\n", "- a\n  - b\n  - c\n");
+    let after = notes.block("dst.md", "- b");
+    let result = notes.try_move("moved", BlockMovePosition::After(after));
+    assert_refused(&notes, result);
+    assert_eq!(notes.read("src.md"), "- moved\n");
+    assert_eq!(notes.read("dst.md"), "- a\n  - b\n  - c\n");
+}
+
+#[test]
+fn a_move_after_an_item_and_under_a_heading_inside_a_list_completes() {
+    let notes = Notes::new("- moved\n", "- a\r\n- b\r\n");
+    let after = notes.block("dst.md", "- a");
+    let anchor = notes
+        .try_move("moved", BlockMovePosition::After(after))
+        .unwrap();
+    assert_eq!(
+        notes.read("dst.md"),
+        format!("- a\r\n\r\n- moved ^{anchor}\r\n\r\n- b\r\n")
+    );
+
+    let notes = Notes::new("- moved\n", "# Head\n\n- a\n  - b\n\n# Next\n");
+    let anchor = notes
+        .try_move("moved", BlockMovePosition::UnderHeading("Head".into()))
+        .unwrap();
+    assert_eq!(
+        notes.read("dst.md"),
+        format!("# Head\n\n- a\n  - b\n\n- moved ^{anchor}\n\n# Next\n")
+    );
+}
+
+#[test]
+fn a_block_that_cannot_take_an_anchor_is_refused() {
+    // The anchor would go after the closing fence and leave the fence open.
+    assert_move_refused("- ```\n  code\n  ```\n- stays\n", "Target\n", "```");
+}
+
+#[test]
+fn a_change_inside_a_list_item_is_refused() {
+    // Removing the child would turn "Para" above the rule into a heading.
+    assert_move_refused("- p\n  Para\n  - child\n  ---\n", "Target\n", "child");
+    // With the tab after the marker, dedenting would turn the item's code into a heading.
+    assert_move_refused("  -\tmoved\n\n\t\t# code\n", "Target\n", "moved");
+}
+
+#[test]
+fn a_moved_item_keeps_the_code_and_quote_inside_it() {
+    assert_moves(
+        "- p\n  - child\n\n    ```\n    a > b <tag>\n    ```\n\n    > quoted\n  - sib\n",
+        "Target\n",
+        "child",
+        "- p\n  - sib\n",
+        "Target\n\n- child\n\n  ```\n  a > b <tag>\n  ```\n\n  > quoted ^{a}\n",
+    );
+}

@@ -2049,3 +2049,27 @@ fn recovery_keeps_the_source_of_an_extraction_an_earlier_version_planned() {
     );
     assert_eq!(note(&fixture, "Source.md"), source);
 }
+
+#[test]
+fn an_extraction_into_a_constructor_that_leaves_a_fence_open_is_refused() {
+    let fixture = nested_fixture();
+    let source = note(&fixture, "Source.md");
+    let error = plan_block_extract(
+        &fixture.vault,
+        &fixture.catalog,
+        &fixture.index.reader().unwrap(),
+        BlockExtractRequest {
+            source: fixture.source.clone(),
+            destination: "Fresh.md".into(),
+            title: "Fresh".into(),
+            skeleton: "```\nopen\n".into(),
+            expected_source: fixture.source_revision.clone(),
+            carry_over: Vec::new(),
+        },
+    )
+    .unwrap_err();
+
+    assert!(matches!(error, Error::UnsafePatch(_)), "{error:?}");
+    assert_eq!(note(&fixture, "Source.md"), source);
+    assert!(!fixture.vault.root().join("Fresh.md").exists());
+}
