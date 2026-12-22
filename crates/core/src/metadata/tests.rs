@@ -297,6 +297,36 @@ fn set_replaces_the_whole_multi_line_value() {
 }
 
 #[test]
+fn removing_the_only_property_leaves_the_body_readable() {
+    for newline in ["\n", "\r\n"] {
+        for bom in ["", "\u{feff}"] {
+            let note = |text: &str| format!("{bom}{}", text.replace('\n', newline));
+            let body = "first part #topic\n\n---\n\nsecond part\n";
+            let source = note(&format!("---\nowner: me\n---\n{body}"));
+            let output = patched(&source, "owner", PropertyPatch::Remove).unwrap();
+            assert_eq!(output, note(&format!("---\n---\n{body}")));
+            let analysis = analyze(&output);
+            assert_eq!(analysis.tags.len(), 1, "{output:?}");
+            assert_eq!(analysis.blocks[0].kind, "paragraph");
+            // The empty block still takes a property.
+            let value = PropertyPatch::Add(Value::String("me".into()));
+            assert_eq!(patched(&output, "owner", value).unwrap(), source);
+        }
+    }
+}
+
+#[test]
+fn a_property_line_after_an_empty_front_matter_block_belongs_to_its_block() {
+    let source = "---\n---\nstatus:: open\n\n---\n";
+    let analysis = analyze(source);
+    let ids = (0..analysis.blocks.len())
+        .map(|i| format!("b{i}"))
+        .collect::<Vec<_>>();
+    let metadata = extract_properties(source, &analysis, &ids);
+    assert_eq!(metadata.properties[0].block_id.as_deref(), Some("b0"));
+}
+
+#[test]
 fn remove_takes_every_line_of_the_value() {
     let cases = [
         "---\ntags:\n  - a\n  - b\nother: 1\n---\nbody\n",

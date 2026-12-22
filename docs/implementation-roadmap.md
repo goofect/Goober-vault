@@ -848,6 +848,14 @@ A property patch MUST leave front matter that parsed before still parsing, with 
 - **Basis:** INV-SAFE-01
 - **Detail:** [Patching and moves](spec/patching-and-moves.md#the-patcher)
 
+#### REQ-PAT-16: An empty front matter block is empty
+
+When the first two lines of a note are both `---`, they MUST be read as empty front matter and everything after them as body.
+
+- **Done when:** `an_empty_front_matter_block_does_not_swallow_the_body`, `removing_the_only_property_leaves_the_body_readable`, `a_property_line_after_an_empty_front_matter_block_belongs_to_its_block` pass.
+- **Approval:** approved
+- **Detail:** [Patching and moves](spec/patching-and-moves.md#parser-notes)
+
 ### PRP: Properties and schemas
 
 #### REQ-PRP-01: Add any property from the inspector

@@ -123,6 +123,44 @@ fn frontmatter_keeps_lists_and_nesting() {
 }
 
 #[test]
+fn an_empty_front_matter_block_does_not_swallow_the_body() {
+    let body = "first part #topic [[Alpha]]\n\n---\n\nsecond part\n";
+    let source = format!("---\n---\n{body}");
+    for newline in ["\n", "\r\n", "\r"] {
+        for bom in ["", "\u{feff}"] {
+            let source = format!("{bom}{}", source.replace('\n', newline));
+            let a = analyze(&source);
+            let fm = a.frontmatter.as_ref().unwrap();
+            assert_eq!(
+                (fm.raw.as_str(), fm.value.as_ref()),
+                ("", Some(&Value::Null))
+            );
+            assert_eq!(a.tags.len(), 1, "{source:?}");
+            assert_eq!(a.links.len(), 1, "{source:?}");
+            assert!(a.text.contains("first part"), "{source:?} {:?}", a.text);
+            let first = &a.blocks[0];
+            assert_eq!(
+                (first.kind, first.line_start),
+                ("paragraph", 3),
+                "{source:?}"
+            );
+            let text = &source[first.byte_start as usize..first.byte_end as usize];
+            assert!(text.starts_with("first part"), "{text:?}");
+            assert!(render_markdown(&source).html.contains("first part"));
+            let link = &link_spans(&source)[0];
+            assert_eq!(&source[link.start..link.end], "[[Alpha]]");
+        }
+    }
+    // Nothing follows, or a third fence: still an empty block and then the body.
+    for source in ["---\n---", "---\n---\n"] {
+        let a = analyze(source);
+        assert!(a.frontmatter.is_some() && a.blocks.is_empty(), "{source:?}");
+    }
+    let a = analyze("---\n---\n---\nkey: value\n---\n");
+    assert_eq!(a.frontmatter.unwrap().raw, "");
+}
+
+#[test]
 fn invalid_frontmatter_keeps_raw_and_reports() {
     let a = analyze("---\ntags: [a, b\n---\nbody\n");
     let fm = a.frontmatter.unwrap();
