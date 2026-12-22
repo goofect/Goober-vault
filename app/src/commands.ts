@@ -2,7 +2,7 @@
 
 import { lastRename, newFolder, newNote, selected, setRenaming, trash, undoRename } from "./features/file-tree/actions";
 import { backupWorkspace, exportObsidian, importVault, restoreDrafts } from "./features/catalog";
-import { setSidebarHidden, toggleSidebar } from "./features/sidebar/Sidebar";
+import { setSidebarHidden, toggleSidebar } from "./features/sidebar/sidebarState";
 import { openCommandPalette } from "./features/commands/paletteState";
 import { openLibrary, toggleLibrary } from "./features/library/state";
 import { openConstructorCreation } from "./features/constructors/actions";

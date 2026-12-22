@@ -3,7 +3,7 @@ import { App } from "./App";
 import { installKeys } from "./commands";
 import { errorText, host } from "./host";
 import { handleCatalogEvent, loadCatalog, resetCatalog } from "./features/catalog";
-import { dispatchToEditors, flushEditors, loadDrafts } from "./features/editor";
+import { dispatchToEditors, flushEditors, loadDrafts } from "./features/editor/registry";
 import { guardFileDrops } from "./features/editor/imageInsert";
 import { loadSplitCheck } from "./features/editor/splitCheck";
 import { loadActiveTheme } from "./features/theme/apply";
