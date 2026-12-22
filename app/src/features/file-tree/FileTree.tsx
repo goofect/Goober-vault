@@ -5,6 +5,7 @@ import { openNote, setExpanded, setState, state } from "../../state/vault";
 import { onAppearanceChange } from "../../state/appearance";
 import { commitRename, moveTo, newFolder, newNote, renaming, setRenaming, trash } from "./actions";
 import { openMenu, type MenuItem } from "./ContextMenu";
+import { composing } from "../../ime";
 import { FileIcon, FolderIcon, FolderOpenIcon, ImageIcon, NewFolderIcon, NewNoteIcon, NoteIcon, RenameIcon, TrashIcon } from "../icons";
 
 /** What can be done to a row, in the order the menu lists it. */
@@ -88,6 +89,7 @@ function RenameField(props: { entry: TreeEntry }) {
       onClick={(ev) => ev.stopPropagation()}
       onKeyDown={(ev) => {
         ev.stopPropagation();
+        if (composing(ev)) return;
         if (ev.key === "Enter") finish(false);
         else if (ev.key === "Escape") finish(true);
       }}
