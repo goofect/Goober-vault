@@ -562,7 +562,6 @@ where
         {
             let mut stmt = self.conn.prepare_cached(
                 "SELECT t.path,
-                        COUNT(DISTINCT e.predicate || char(0) || e.source_file_id),
                         COUNT(DISTINCT CASE WHEN e.source_file_id <> t.file_id
                                             THEN e.predicate || char(0) || e.source_file_id END),
                         COUNT(CASE WHEN e.source_file_id <> t.file_id THEN 1 END)
@@ -574,12 +573,10 @@ where
                     row.get::<_, String>(0)?,
                     row.get::<_, i64>(1)?,
                     row.get::<_, i64>(2)?,
-                    row.get::<_, i64>(3)?,
                 ))
             })?;
             for row in rows {
-                let (path, degree, distinct, edge_count) = row?;
-                result.in_degree.insert(path.clone(), degree as usize);
+                let (path, distinct, edge_count) = row?;
                 if distinct > 0 {
                     result
                         .in_degree_distinct
@@ -906,18 +903,6 @@ where
                 FormulaValue::Number(counts.get(note).copied().unwrap_or(0) as f64),
             );
         }
-        data.metrics.insert(
-            "in_degree".into(),
-            FormulaValue::Number(
-                context
-                    .metrics
-                    .relations
-                    .in_degree
-                    .get(note)
-                    .copied()
-                    .unwrap_or(0) as f64,
-            ),
-        );
         let diagnostic_count: i64 = self.conn.query_row(
             "SELECT
                (SELECT COUNT(*) FROM diagnostics

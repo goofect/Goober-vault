@@ -1,6 +1,6 @@
 # A003: Predicate algebra, derive_edge rules and qualifier propagation
 
-Status: accepted (agent-chosen; roadmap revision 3 names these and gives no format, flagged for review)
+Status: accepted (agent-chosen; roadmap revision 3 names these and gives no format, flagged for review). A017 removes `property_chain` and the `chain` rule kind.
 
 ## Context
 

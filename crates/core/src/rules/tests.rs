@@ -171,7 +171,7 @@ set = { accent = "blue" }
 
 [[style]] # second
 id = "b"
-when = 'in_degree > 15'
+when = 'in_degree_distinct > 15'
 target = "node"
 set = { opacity = 0.5 }
 "#,
@@ -221,7 +221,7 @@ fn filename_order_is_byte_order_of_the_name() {
             "9-b.toml",
             r#"[[style]]
 id = "nine"
-when = 'in_degree > 1'
+when = 'in_degree_distinct > 1'
 target = "note"
 set = { accent = "blue" }
 "#,
@@ -230,7 +230,7 @@ set = { accent = "blue" }
             "10-a.toml",
             r#"[[style]]
 id = "ten"
-when = 'in_degree > 1'
+when = 'in_degree_distinct > 1'
 target = "note"
 set = { accent = "red" }
 "#,
@@ -253,7 +253,7 @@ fn derive_and_morph_entries_are_left_to_their_own_loaders() {
         "mixed.toml",
         r#"[[derive]]
 id = "d"
-when = 'in_degree > 1'
+when = 'in_degree_distinct > 1'
 set = { group = "Alpha" }
 
 [[morph]]
@@ -263,7 +263,7 @@ morph = "columns"
 
 [[style]]
 id = "s"
-when = 'in_degree > 1'
+when = 'in_degree_distinct > 1'
 target = "row"
 set = { surface = "var(--surface)" }
 "#,
@@ -311,7 +311,7 @@ fn a_broken_file_is_reported_once_and_other_files_still_load() {
             "20-good.toml",
             r#"[[style]]
 id = "good"
-when = 'in_degree > 1'
+when = 'in_degree_distinct > 1'
 target = "block"
 set = { border = "red" }
 "#,

@@ -12,7 +12,7 @@ set = { surface = "var(--surface-raised)", ink = "var(--ink)" }
 
 [[style]]
 id = "hub"
-when = 'in_degree > 15'
+when = 'in_degree_distinct > 15'
 target = "node"
 set = { badge_icon = "hub", border = "var(--accent)" }
 

@@ -2,7 +2,7 @@
 //!
 //! Two files can declare them, and neither names a predicate in code:
 //!
-//! - `.notes-app/predicates.json`: per predicate, `sub_property_of`, `property_chain` and
+//! - `.notes-app/predicates.json`: per predicate, `sub_property_of` and
 //!   `propagate_qualifiers` (read by `predicates.rs`, which calls [`parse_chain`] here).
 //! - `.notes-app/rules/*.toml`: `[[derive_edge]]` entries, loaded by [`InferenceRules`].
 //!
@@ -13,8 +13,8 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 pub use crate::predicates::{
-    MAX_CHAIN_STEPS, MAX_CHAINS_PER_PREDICATE, MAX_PROPAGATED_KEYS, Step, check_propagated_keys,
-    parse_chain, valid_predicate_name,
+    MAX_CHAIN_STEPS, MAX_PROPAGATED_KEYS, Step, check_propagated_keys, parse_chain,
+    valid_predicate_name,
 };
 
 /// Most `[[derive_edge]]` rules in a vault.
@@ -154,7 +154,7 @@ fn parse_entry(entry: &toml::Value, path: &str, line: u32) -> Result<DeriveEdge,
     }
     let items = string_array(table.get("chain"), "chain")?
         .ok_or("needs a \"chain\" array of predicate names")?;
-    let steps = parse_chain(&items, 1)?;
+    let steps = parse_chain(&items)?;
     let propagate_qualifiers = propagated_keys(table.get("propagate_qualifiers"))?;
     let when = match table.get("when") {
         None => None,
@@ -230,7 +230,7 @@ mod tests {
 
     #[test]
     fn chain_steps_read_a_caret_as_backward() {
-        let steps = parse_chain(&["^a".into(), "b".into()], 1).unwrap();
+        let steps = parse_chain(&["^a".into(), "b".into()]).unwrap();
         assert_eq!(
             steps[0],
             Step {
@@ -239,11 +239,10 @@ mod tests {
             }
         );
         assert_eq!(steps[1].text(), "b");
-        assert!(parse_chain(&[], 1).is_err());
-        assert!(parse_chain(&["a".into()], 2).is_err());
-        assert!(parse_chain(&vec!["a".to_string(); 5], 1).is_err());
-        assert!(parse_chain(&["^".into()], 1).is_err());
-        assert!(parse_chain(&["^^a".into()], 1).is_err());
+        assert!(parse_chain(&[]).is_err());
+        assert!(parse_chain(&vec!["a".to_string(); 5]).is_err());
+        assert!(parse_chain(&["^".into()]).is_err());
+        assert!(parse_chain(&["^^a".into()]).is_err());
     }
 
     #[test]

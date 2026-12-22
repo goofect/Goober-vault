@@ -229,7 +229,7 @@ pub struct PropertyKey {
 }
 
 /// Bump when the schema changes; an index with another version is rebuilt.
-const SCHEMA_VERSION: i64 = 44;
+const SCHEMA_VERSION: i64 = 45;
 /// Notes read and parsed in parallel per step, so only this many bodies are in memory.
 const CHUNK: usize = 16;
 const STATEMENT_CACHE_CAPACITY: usize = 128;
@@ -354,8 +354,6 @@ struct RelationDiagnostic {
 
 #[derive(Default)]
 struct RelationMetrics {
-    /// Legacy `in_degree`: distinct (predicate, source) pairs, self-edges included.
-    in_degree: HashMap<String, usize>,
     /// REQ-ONT-11 `in_degree_distinct`: distinct (predicate, source) pairs from other
     /// notes on stored edges.
     in_degree_distinct: HashMap<String, usize>,

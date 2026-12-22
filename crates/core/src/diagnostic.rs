@@ -62,7 +62,7 @@ pub enum DiagnosticKind {
     /// A file under `.notes-app/schemes/` or `.notes-app/concepts/` could not be read or did
     /// not match its declared shape, or a concept redirect could not be applied.
     InvalidConceptDeclaration,
-    /// A `sub_property_of`, `property_chain` or `propagate_qualifiers` declaration in
+    /// A `sub_property_of` or `propagate_qualifiers` declaration in
     /// `.notes-app/predicates.json`, or a `[[derive_edge]]` rule, that could not be applied.
     InvalidInferenceRule,
 }
