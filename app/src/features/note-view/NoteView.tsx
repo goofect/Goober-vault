@@ -157,7 +157,7 @@ export function NoteView(props: { path?: string } = {}) {
                 onAttachmentError={(message) => setState("notice", message)}
                 suggest={suggest}
                 sanitize={host.htmlSanitize}
-                onRename={renameFromTitle}
+                onRename={state.readOnly ? undefined : renameFromTitle}
                 focusTitle={!props.path && titleFocus() === path()}
                 footer={<Backlinks path={path()} />}
               />
