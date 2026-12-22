@@ -125,7 +125,10 @@ function NoteIdentityReviewRow(props: { review: NoteIdentityReview }) {
 export function ProblemsPanel() {
   let scroller!: HTMLDivElement;
   const [problems, setProblems] = createSignal<WorkspaceProblem[]>([]);
-  const [loading, setLoading] = createSignal(false);
+  /** The vault whose first reply, good or not, has arrived. */
+  const [answered, setAnswered] = createSignal<string | null>(null);
+  // Only the first read is announced: a later one keeps what is on screen.
+  const loading = () => Boolean(state.vaultKey) && answered() !== state.vaultKey;
   const [error, setError] = createSignal<string | null>(null);
   let requestSequence = 0;
   const [filter, setFilter] = createSignal<ProblemFilter>("all");
@@ -139,19 +142,20 @@ export function ProblemsPanel() {
     const request = ++requestSequence;
     if (!vaultKey) {
       setProblems([]);
-      setLoading(false);
+      setAnswered(null);
       setError(null);
       return;
     }
 
-    setLoading(true);
-    setError(null);
     void host.workspaceProblems().then((next) => {
-      if (request === requestSequence && state.vaultKey === vaultKey) setProblems(next);
+      if (request !== requestSequence || state.vaultKey !== vaultKey) return;
+      setProblems(next);
+      setError(null);
+      setAnswered(vaultKey);
     }).catch((cause: unknown) => {
-      if (request === requestSequence && state.vaultKey === vaultKey) setError(errorText(cause));
-    }).finally(() => {
-      if (request === requestSequence && state.vaultKey === vaultKey) setLoading(false);
+      if (request !== requestSequence || state.vaultKey !== vaultKey) return;
+      setError(errorText(cause));
+      setAnswered(vaultKey);
     });
   });
 
@@ -207,7 +211,7 @@ export function ProblemsPanel() {
           </ul>
         </section>
       </Show>
-      <Show when={filter() === "all" && error()}>
+      <Show when={filter() === "all" && !loading() && error()}>
         {(message) => <p class="problems-panel-error" role="alert">Could not refresh problems: {message()}</p>}
       </Show>
       <Show when={filter() === "all" && loading()}>

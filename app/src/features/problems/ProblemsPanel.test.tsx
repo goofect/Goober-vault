@@ -197,6 +197,30 @@ describe("ProblemsPanel", () => {
     expect(root.textContent).toContain("entries/entry-1.md");
   });
 
+  it("announces loading only until the first reply, not on each update", async () => {
+    hostMock.workspaceProblems.mockRejectedValueOnce({ message: "The index is busy." });
+    dispose = render(() => <ProblemsPanel />, root);
+    const status = () => root.querySelector(".problems-panel > .problems-panel-status");
+    expect(status()!.textContent).toBe("Loading problems…");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const failure = root.querySelector(".problems-panel-error");
+    expect(failure!.textContent).toContain("The index is busy.");
+
+    // A retry that is still on its way keeps the failure on screen, and says nothing new.
+    hostMock.workspaceProblems.mockReturnValueOnce(new Promise(() => {}));
+    setState("problemsVersion", 1);
+    expect(status()).toBeNull();
+    expect(root.querySelector(".problems-panel-error")).toBe(failure);
+
+    setState("problemsVersion", 2);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(root.querySelector(".problems-panel-error")).toBeNull();
+    const none = status();
+    expect(none!.textContent).toBe("No problems found.");
+    setState("problemsVersion", 3);
+    expect(status()).toBe(none);
+  });
+
   it("keeps the newest result when workspace problem requests race", async () => {
     const resolve: Array<(problems: WorkspaceProblem[]) => void> = [];
     hostMock.workspaceProblems.mockImplementation(() => new Promise((done) => resolve.push(done)));
