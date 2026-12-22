@@ -1,4 +1,4 @@
-import { createResource, createSignal, For, Match, Show, Switch } from "solid-js";
+import { createResource, createSignal, For, Match, Show, Suspense, Switch } from "solid-js";
 import { host, type TagCount } from "../../host";
 import { pickAndOpenFolder, runSearch, setState, state } from "../../state/vault";
 import { FileTree } from "../file-tree/FileTree";
@@ -39,11 +39,12 @@ function TagList() {
   const [tags] = createResource(
     () => state.indexVersion + (state.info ? 1 : 0),
     () => host.tagList().catch(() => [] as TagCount[]),
+    { initialValue: null as TagCount[] | null },
   );
   return (
     <div class="tag-list" role="group" aria-label="Tags">
-      <Show when={(tags() ?? []).length > 0} fallback={<p class="empty">No tags in this folder.</p>}>
-        <For each={tags()}>
+      <Show when={tags.latest?.length} fallback={<Show when={tags.latest}><p class="empty">No tags in this folder.</p></Show>}>
+        <For each={tags.latest}>
           {(t) => (
             <button class="tag-row" title={`#${t.name} (${t.notes})`} style={{ "--depth": String(t.name.split("/").length - 1) }} onClick={() => void runSearch(`#${t.name}`)}>
               <TagIcon aria-hidden="true" />
@@ -103,7 +104,7 @@ export function Sidebar() {
               </div>
               <Switch fallback={<FileTree />}>
                 <Match when={state.sidebarView === "tags"}><TagList /></Match>
-                <Match when={state.sidebarView === "outline"}><Outline /></Match>
+                <Match when={state.sidebarView === "outline"}><Suspense><Outline /></Suspense></Match>
               </Switch>
             </>
           }

@@ -1,4 +1,4 @@
-import { createEffect, createResource, createSignal, For, on, Show } from "solid-js";
+import { createEffect, createMemo, createResource, createSignal, For, on, Show } from "solid-js";
 import { errorText, host, type AppPropertyState, type EffectiveProperty, type LinkSuggestion, type PropertyInspector as PropertyInspectorData, type PropertyMoveOutcome, type PropertyMoveRequest, type PropertyPatch, type PropertyPatchEntry, type PropertyTarget } from "../../host";
 import { collectPaneDiagnostics, diagnosticSeverityLabel, type PaneDiagnostic } from "./paneDiagnostics";
 import { AddPropertyForm } from "./AddPropertyForm";
@@ -176,7 +176,10 @@ function NoteLinkPicker(props: NoteLinkPickerProps) {
         ? host.linkSuggestForProperty(path, field, search, props.suggestionLimit ?? 12)
         : host.linkSuggestForNote(path, field, search, props.suggestionLimit ?? 12)).catch(() => [] as LinkSuggestion[])
       : Promise.resolve([] as LinkSuggestion[]),
+    { initialValue: [] as LinkSuggestion[] },
   );
+  // `.latest` never suspends; reading the resource itself would take the workspace off the page.
+  const matches = () => suggestions.latest;
   const listId = `property-link-options-${props.inputId}`;
 
   function wikilink(suggestion: LinkSuggestion, matches: LinkSuggestion[]): string {
@@ -188,8 +191,7 @@ function NoteLinkPicker(props: NoteLinkPickerProps) {
 
   async function choose(suggestion: LinkSuggestion) {
     if (props.disabled || choosing()) return;
-    const matches = suggestions() ?? [];
-    const link = wikilink(suggestion, matches);
+    const link = wikilink(suggestion, matches());
     setSelected(link);
     setQuery(null);
     setChoosing(true);
@@ -209,7 +211,7 @@ function NoteLinkPicker(props: NoteLinkPickerProps) {
         role="combobox"
         aria-label={props.label}
         aria-autocomplete="list"
-        aria-expanded={(suggestions()?.length ?? 0) > 0}
+        aria-expanded={matches().length > 0}
         aria-controls={listId}
         data-empty-slot={props.openOnEmpty ? "true" : undefined}
         value={query() ?? selected() ?? props.value}
@@ -225,17 +227,17 @@ function NoteLinkPicker(props: NoteLinkPickerProps) {
           if (event.key === "ArrowDown") {
             event.preventDefault();
             document.getElementById(listId)?.querySelector<HTMLButtonElement>("button")?.focus();
-          } else if (event.key === "Enter" && suggestions()?.[0]) {
+          } else if (event.key === "Enter" && !suggestions.loading && matches()[0]) {
             event.preventDefault();
-            choose(suggestions()![0]);
+            choose(matches()[0]);
           } else if (event.key === "Escape") {
             setQuery(null);
           }
         }}
       />
-      <Show when={(suggestions()?.length ?? 0) > 0}>
+      <Show when={matches().length > 0}>
         <ul class="property-inspector-link-options" id={listId} role="listbox" aria-label={`${props.label} suggestions`}>
-          <For each={suggestions()}>{(suggestion) => (
+          <For each={matches()}>{(suggestion) => (
             <li>
               <button
                 type="button"
@@ -306,14 +308,20 @@ export function PropertyInspector(props: Props) {
     setListDraftValues({});
   }));
 
-  const [data] = createResource(
+  type Loaded = { path: string; snapshot: PropertyInspectorData | null };
+  const [loaded] = createResource(
     () => [props.path, props.line, props.indexVersion, selectedTarget()] as const,
-    ([path, line, _version, target]) => host.propertyInspector(path, line ?? undefined, target)
+    ([path, line, _version, target]): Promise<Loaded> => host.propertyInspector(path, line ?? undefined, target)
+      .then((snapshot) => ({ path, snapshot }))
       .catch((error: unknown) => {
         setMessage(errorText(error));
-        return null;
+        return { path, snapshot: null };
       }),
+    { initialValue: null as Loaded | null },
   );
+  // `.latest` keeps the rows on screen, and focus with them, while the same note is read
+  // again. Another note's rows are dropped: an edit made in them would go to this note.
+  const data = createMemo(() => loaded.latest?.path === props.path ? loaded.latest.snapshot : undefined);
 
   createEffect(on(data, (snapshot) => {
     if (!snapshot) return;
@@ -742,7 +750,8 @@ export function PropertyInspector(props: Props) {
     target: PropertyTarget,
     revision: PropertyInspectorData["revision"],
   ): Promise<boolean> {
-    if (props.disabled() || busy()) return false;
+    // No snapshot means the note changed and this field is on its way out.
+    if (!data() || props.disabled() || busy()) return false;
     setBusy(true);
     setMessage("");
     try {
@@ -908,7 +917,8 @@ export function PropertyInspector(props: Props) {
       setMessage("This value does not match the declared list item type.");
       return false;
     }
-    if (props.disabled() || busy()) return false;
+    // No snapshot means the note changed and this field is on its way out.
+    if (!data() || props.disabled() || busy()) return false;
     setBusy(true);
     setMessage("");
     try {
@@ -944,7 +954,8 @@ export function PropertyInspector(props: Props) {
     target: PropertyTarget,
     revision: PropertyInspectorData["revision"],
   ): Promise<boolean> {
-    if (props.disabled() || busy()) return false;
+    // No snapshot means the note changed and this field is on its way out.
+    if (!data() || props.disabled() || busy()) return false;
     setBusy(true);
     setMessage("");
     try {
@@ -1461,7 +1472,7 @@ export function PropertyInspector(props: Props) {
       <header class="property-inspector-head">
         <h2>Properties</h2>
         <nav aria-label="Property scope">
-          <Show when={data()} fallback={<span class="property-inspector-muted">{data.loading ? "Loading…" : "Unavailable"}</span>}>
+          <Show when={data()} fallback={<span class="property-inspector-muted">{loaded.loading ? "Loading…" : "Unavailable"}</span>}>
             {(snapshot) => (
               <For each={snapshot().breadcrumb}>{(crumb, index) => (
                 <>
