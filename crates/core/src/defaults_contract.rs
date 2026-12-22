@@ -99,4 +99,8 @@ fn the_revision_record_and_matching_limits_match_the_contract() {
         int(&d, "catalog", "alignment_cells_max"),
         crate::matching::ALIGNMENT_CELLS_MAX as i64
     );
+    assert_eq!(
+        int(&d, "catalog", "short_line_chars"),
+        crate::index::SHORT_LINE_CHARS as i64
+    );
 }

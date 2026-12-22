@@ -988,14 +988,16 @@ impl Index {
                     .map(|previous| (previous.block_id.clone(), previous.fingerprint.clone())),
             );
             for previous in orphaned {
-                let (candidates, _matched_by, source_evidence) =
-                    identity_candidates(&evidence, &previous);
-                let probable_move = candidates.len() == 1 && !source_evidence;
+                let excerpt =
+                    catalog.and_then(|catalog| catalog.recorded_excerpt(&previous.block_id));
+                let (candidates, probable_move) =
+                    identity_candidates(&evidence, &previous, excerpt.as_deref());
                 report.identity_reviews.push(IdentityReview {
                     block_id: previous.block_id.clone(),
                     from_path: previous.path.clone(),
                     anchor: previous.anchor.clone(),
                     fingerprint: previous.fingerprint.clone(),
+                    excerpt,
                     candidates,
                     probable_move,
                 });

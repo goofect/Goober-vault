@@ -2286,6 +2286,10 @@ fn block_identity_reviews_survive_restart_and_dismissal_tracks_candidates() {
         .catalog
         .mint_identity(&old_fingerprint)
         .unwrap();
+    // Only an ID that carries something raises a review.
+    session
+        .set_app_property(&old_id, "mark", "x".into(), &[])
+        .unwrap();
     session.reconcile();
     session.wait_for_index_barrier().unwrap();
 
@@ -2367,6 +2371,10 @@ fn block_review_dismissal_rechecks_candidates_after_pending_reconciliation() {
     let (_index_dir, session, _events) = open(&dir);
     let fingerprint = block_fingerprints("Alpha.md", source, &analyze(source))[0].clone();
     let old_id = session.shared.catalog.mint_identity(&fingerprint).unwrap();
+    // Only an ID that carries something raises a review.
+    session
+        .set_app_property(&old_id, "mark", "x".into(), &[])
+        .unwrap();
     session.reconcile();
     session.wait_for_index_barrier().unwrap();
 
@@ -9136,15 +9144,15 @@ fn a_vault_opens_after_two_devices_named_one_block() {
     session.wait_for_index_barrier().unwrap();
 
     assert_eq!(session.blocks("A.md").unwrap().blocks.len(), 1);
-    assert_eq!(
+    assert!(
         session
             .shared
             .catalog
             .sync_state()
             .ambiguous_fingerprints
-            .len(),
-        1
+            .is_empty()
     );
+    assert_eq!(session.identity_links().len(), 1);
 }
 
 /// A device of a two-device vault: its copy of the files and its own local data.
@@ -9422,6 +9430,11 @@ fn a_block_moved_in_front_of_an_identical_one_takes_nothing_from_it() {
     assert_eq!(mark_of(&session, &moved), Some("moved".into()));
     assert_eq!(mark_of(&session, &there), Some("there".into()));
     assert!(session.shared.catalog.aliases().unwrap().is_empty());
+    drop(session);
+    let session = device.open();
+    assert!(session.identity_links().is_empty());
+    assert_eq!(mark_of(&session, &moved), Some("moved".into()));
+    assert_eq!(mark_of(&session, &there), Some("there".into()));
 }
 
 const COMPOSED: &str = "Caf\u{e9}.md";
@@ -10005,4 +10018,291 @@ fn an_edit_made_in_the_app_is_recorded_as_made_by_it() {
     let last = records.last().unwrap();
     assert_eq!(last.payload["made"], "app");
     assert_eq!(last.payload["blocks"][0]["excerpt"], "alpha bravo");
+}
+
+/// Each waiting review: the old excerpt, and the line of each candidate in its note.
+fn waiting(session: &VaultSession) -> Vec<(Option<String>, Vec<(String, u32)>)> {
+    let mut found = session
+        .identity_reviews()
+        .into_iter()
+        .map(|review| {
+            let candidates = review
+                .candidates
+                .iter()
+                .map(|candidate| (candidate.path.clone(), candidate.line))
+                .collect();
+            (review.excerpt, candidates)
+        })
+        .collect::<Vec<_>>();
+    found.sort();
+    found
+}
+
+fn relink(session: &VaultSession, excerpt: &str, line: u32) {
+    let review = session
+        .identity_reviews()
+        .into_iter()
+        .find(|review| review.excerpt.as_deref() == Some(excerpt))
+        .unwrap();
+    let candidate = review.candidates.iter().find(|c| c.line == line).unwrap();
+    session
+        .confirm_identity_relink(&review.block_id, &candidate.block_id)
+        .unwrap();
+    rescan(session);
+}
+
+#[test]
+fn a_rewritten_block_shows_its_old_text_and_can_be_relinked() {
+    let (device, session) = marked_then_changed(
+        "alpha\n\nbuy milk today\n",
+        &[(3, "a")],
+        "alpha\n\nwalk the dog\n\n> buy oat milk\n",
+    );
+    let excerpt = "buy milk today";
+    assert_eq!(
+        waiting(&session),
+        [(Some(excerpt.into()), vec![("A.md".into(), 5)])]
+    );
+
+    relink(&session, excerpt, 5);
+
+    assert_eq!(marks(&session), expected(&[(5, "a")]));
+    assert!(session.identity_reviews().is_empty());
+    assert_eq!(
+        records(&session).last().unwrap().payload["made"],
+        "confirmed"
+    );
+    drop(session);
+    let session = device.open();
+    assert_eq!(marks(&session), expected(&[(5, "a")]));
+    assert!(session.identity_reviews().is_empty());
+}
+
+#[test]
+fn either_of_two_copies_can_be_picked_and_the_pick_holds() {
+    let (device, session) =
+        marked_then_changed("call back\n", &[(1, "a")], "call back\n\ncall back\n");
+    let both = vec![("A.md".to_string(), 1), ("A.md".to_string(), 3)];
+    assert_eq!(waiting(&session), [(Some("call back".into()), both)]);
+
+    relink(&session, "call back", 3);
+
+    assert_eq!(marks(&session), expected(&[(3, "a")]));
+    assert!(session.identity_reviews().is_empty());
+    drop(session);
+    assert_eq!(marks(&device.open()), expected(&[(3, "a")]));
+}
+
+#[test]
+fn a_block_that_carries_nothing_raises_no_review() {
+    let device = Device::new(&[("A.md", "alpha\n\nbravo\n")]);
+    let session = device.open();
+    let block = block_on_line(&session, "A.md", 3);
+    let _ = session.shared.catalog.pin_handle(&block).unwrap();
+    rescan(&session);
+    device.write("A.md", "alpha\n\ncharlie delta\n");
+    rescan(&session);
+    assert!(session.identity_reviews().is_empty());
+}
+
+#[test]
+fn a_short_common_line_is_not_offered_as_moved_to_another_note() {
+    let (device, session) = marked("todo\n", &[(1, "a")]);
+    device.write("B.md", "todo\n");
+    device.write("C.md", "todo\n");
+    rescan(&session);
+    device.write("A.md", "something else entirely\n");
+    rescan(&session);
+    assert_eq!(waiting(&session), [(Some("todo".into()), Vec::new())]);
+}
+
+#[test]
+fn a_dismissed_review_stays_dismissed_after_an_unrelated_edit() {
+    let (device, session) = marked_then_changed(
+        "alpha\n\nbuy milk today\n",
+        &[(3, "a")],
+        "alpha\n\nwalk the dog\n\n> buy oat milk\n",
+    );
+    let review = session.identity_reviews().remove(0);
+    let shown = vec![review.candidates[0].block_id.clone()];
+    session
+        .dismiss_identity_review_for_candidates(&review.block_id, &shown)
+        .unwrap();
+    assert!(session.identity_reviews().is_empty());
+
+    device.write("A.md", "alpha changed\n\nwalk the dog\n\n> buy oat milk\n");
+    rescan(&session);
+
+    assert!(session.identity_reviews().is_empty());
+}
+
+#[test]
+fn candidates_in_the_same_note_come_first() {
+    let (device, session) = marked_then_changed(
+        "alpha\n\nbuy milk today\n",
+        &[(3, "a")],
+        "alpha\n\n> buy oat milk\n",
+    );
+    device.write("B.md", "buy milk today\n");
+    rescan(&session);
+
+    assert_eq!(
+        waiting(&session),
+        [(
+            Some("buy milk today".into()),
+            vec![("A.md".into(), 3), ("B.md".into(), 1)]
+        )]
+    );
+}
+
+#[test]
+fn a_block_that_only_a_canvas_card_holds_raises_a_review() {
+    let device = Device::new(&[("A.md", "alpha\n\nbravo\n")]);
+    let session = device.open();
+    let source = "alpha\n\nbravo\n";
+    let fingerprint = block_fingerprints("A.md", source, &analyze(source))[1].clone();
+    let block = session.shared.catalog.mint_identity(&fingerprint).unwrap();
+    write_canvas_view(
+        &device.dir,
+        &format!(
+            "[{{ \"id\": \"one\", \"type\": \"file\", \"file\": \"A.md\", \"canonical_id\": \"{block}\", \"x\": 0, \"y\": 0, \"width\": 10, \"height\": 10 }}]"
+        ),
+    );
+    rescan(&session);
+    device.write("A.md", "alpha\n");
+    rescan(&session);
+
+    assert_eq!(waiting(&session).len(), 1);
+}
+
+/// Two devices that each named the one block of `A.md` before they synced.
+fn named_twice(one: &str, two: &str) -> (Device, Device) {
+    let devices = [one, two].map(|mark| {
+        let device = Device::new(&[("A.md", "shared block\n")]);
+        let session = device.open();
+        let block = block_on_line(&session, "A.md", 1);
+        session
+            .set_app_property(&block, "mark", mark.into(), &[])
+            .unwrap();
+        device
+    });
+    let [first, second] = devices;
+    sync_catalog(second.dir.path(), first.dir.path());
+    (first, second)
+}
+
+fn links(session: &VaultSession) -> Vec<([String; 2], bool)> {
+    session
+        .identity_links()
+        .into_iter()
+        .map(|link| (link.ids, link.linked))
+        .collect()
+}
+
+#[test]
+fn two_ids_for_one_block_are_joined_and_every_device_shows_the_smaller() {
+    let (first, second) = named_twice("same", "same");
+    let session = first.open();
+
+    let joined = links(&session);
+    assert_eq!(joined.len(), 1);
+    let ([smaller, larger], linked) = joined[0].clone();
+    assert!(linked && smaller < larger);
+    assert_eq!(block_on_line(&session, "A.md", 1), smaller);
+    let value = session.shared.catalog.app_property(&smaller, "mark");
+    assert_eq!(value.value, Some("same".into()));
+    assert!(!value.conflicted);
+    let excerpt = session.identity_links().remove(0).excerpt;
+    assert_eq!(excerpt.as_deref(), Some("shared block"));
+    drop(session);
+
+    sync_catalog(first.dir.path(), second.dir.path());
+    let session = second.open();
+    assert_eq!(block_on_line(&session, "A.md", 1), smaller);
+    assert_eq!(links(&session), joined);
+}
+
+#[test]
+fn different_values_under_joined_ids_surface_as_a_conflict() {
+    let (first, _second) = named_twice("a", "b");
+    let session = first.open();
+    let block = block_on_line(&session, "A.md", 1);
+
+    let value = session.shared.catalog.app_property(&block, "mark");
+    assert!(value.conflicted);
+    assert_eq!(value.heads.len(), 2);
+
+    session
+        .set_app_property(&block, "mark", "settled".into(), &value.heads)
+        .unwrap();
+    let value = session.shared.catalog.app_property(&block, "mark");
+    assert_eq!(value.value, Some("settled".into()));
+    assert!(!value.conflicted);
+}
+
+#[test]
+fn a_join_can_be_undone_and_is_not_made_again() {
+    let (first, _second) = named_twice("a", "b");
+    let session = first.open();
+    let ([smaller, larger], _) = links(&session)[0].clone();
+    let before = [&smaller, &larger].map(|id| {
+        let events = session.shared.catalog.events();
+        let written = events
+            .iter()
+            .find(|event| event.kind == "property.set" && event.entity == **id)
+            .unwrap();
+        written.payload["properties"][0]["value"].clone()
+    });
+
+    session.set_identity_link(&smaller, &larger, false).unwrap();
+    rescan(&session);
+
+    assert_eq!(
+        links(&session),
+        [([smaller.clone(), larger.clone()], false)]
+    );
+    assert_eq!(block_on_line(&session, "A.md", 1), smaller);
+    for (id, value) in [&smaller, &larger].into_iter().zip(&before) {
+        let state = session.shared.catalog.app_property(id, "mark");
+        assert_eq!(state.value.as_ref(), Some(value));
+        assert!(!state.conflicted);
+    }
+    drop(session);
+    let session = first.open();
+    assert_eq!(
+        links(&session),
+        [([smaller.clone(), larger.clone()], false)]
+    );
+    assert_eq!(block_on_line(&session, "A.md", 1), smaller);
+
+    session.set_identity_link(&smaller, &larger, true).unwrap();
+    rescan(&session);
+    assert!(
+        session
+            .shared
+            .catalog
+            .app_property(&smaller, "mark")
+            .conflicted
+    );
+}
+
+#[test]
+fn a_join_undone_after_compaction_still_has_both_values() {
+    let (first, _second) = named_twice("a", "b");
+    let session = first.open();
+    let ([smaller, larger], _) = links(&session)[0].clone();
+    session.shared.catalog.checkpoint_now().unwrap();
+    drop(session);
+    let session = first.open();
+
+    session.set_identity_link(&smaller, &larger, false).unwrap();
+
+    let values = [&smaller, &larger].map(|id| {
+        let state = session.shared.catalog.app_property(id, "mark");
+        assert!(!state.conflicted);
+        state.value.unwrap().as_str().unwrap().to_string()
+    });
+    let mut values = values.to_vec();
+    values.sort();
+    assert_eq!(values, ["a", "b"]);
 }

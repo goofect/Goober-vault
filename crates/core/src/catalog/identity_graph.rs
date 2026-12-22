@@ -53,6 +53,7 @@ pub(super) fn identity_candidates_from_events(
             _ => {}
         }
     }
+    let aliases = alias_map_from_events(events);
     let (transitions, _) = identity_transitions_in_causal_order(events);
     for event in transitions {
         if let Some(items) = event.payload.get("transitions").and_then(Value::as_array) {
@@ -62,7 +63,7 @@ pub(super) fn identity_candidates_from_events(
                     transition.get("to"),
                     transition.get("block_id").and_then(Value::as_str),
                 ) {
-                    remove_identity_id(&mut identities, id);
+                    remove_identity_id(&mut identities, &aliases, id);
                     identities
                         .entry(to.to_string())
                         .or_default()
@@ -70,14 +71,13 @@ pub(super) fn identity_candidates_from_events(
                 }
             }
         } else if let Some(to) = event.payload.get("to") {
-            remove_identity_id(&mut identities, &event.entity);
+            remove_identity_id(&mut identities, &aliases, &event.entity);
             identities
                 .entry(to.to_string())
                 .or_default()
                 .insert(event.entity.clone());
         }
     }
-    let aliases = alias_map_from_events(events);
     remove_superseded(&mut identities, events, &aliases);
     identities
         .into_iter()
@@ -306,12 +306,15 @@ pub(super) fn identity_transitions_by_graph(
     (ordered, diagnostics)
 }
 
+/// Removes an ID, and every ID joined to it, from all the places it is bound.
 pub(super) fn remove_identity_id(
     identities: &mut HashMap<String, BTreeSet<String>>,
+    aliases: &HashMap<String, String>,
     block_id: &str,
 ) {
+    let id = canonical_alias(aliases, block_id);
     identities.retain(|_, candidates| {
-        candidates.remove(block_id);
+        candidates.retain(|candidate| canonical_alias(aliases, candidate) != id);
         !candidates.is_empty()
     });
 }
@@ -347,6 +350,8 @@ pub(super) fn alias_map_from_events(events: &[CatalogEvent]) -> HashMap<String, 
         }
     }
     aliases.retain(|alias, _| !contested.contains(alias));
+    // Joined IDs read as the smallest of their set (REQ-IDN-17).
+    aliases.extend(joined_ids(events));
     aliases
 }
 
@@ -552,6 +557,21 @@ pub(super) fn active_identity_candidates_from_events(
             && candidates.len() > 1
         {
             candidates.remove(&id);
+        }
+    }
+    // A block whose join was undone stays with the smaller ID.
+    for ((smaller, larger), linked) in link_states(events) {
+        if linked {
+            continue;
+        }
+        let (smaller, larger) = (
+            canonical_alias(&aliases, &smaller),
+            canonical_alias(&aliases, &larger),
+        );
+        for candidates in identities.values_mut() {
+            if smaller != larger && candidates.contains(&smaller) {
+                candidates.remove(&larger);
+            }
         }
     }
     identities

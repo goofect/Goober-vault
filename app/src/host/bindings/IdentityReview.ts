@@ -2,7 +2,11 @@
 import type { BlockFingerprint } from "./BlockFingerprint";
 import type { IdentityCandidate } from "./IdentityCandidate";
 
-export type IdentityReview = { block_id: string, from_path: string, anchor: string | null, fingerprint: BlockFingerprint, candidates: Array<IdentityCandidate>,
+export type IdentityReview = { block_id: string, from_path: string, anchor: string | null, fingerprint: BlockFingerprint,
+/**
+ * The start of the block as it last read.
+ */
+excerpt: string | null, candidates: Array<IdentityCandidate>,
 /**
  * True only when one exact anchor/content candidate exists elsewhere and the
  * same evidence is gone from the source note.

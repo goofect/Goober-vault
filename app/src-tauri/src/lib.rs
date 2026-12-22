@@ -613,6 +613,8 @@ pub fn run(started: Instant) {
             commands::catalog::block_identity_relink,
             commands::catalog::block_identity_dismiss,
             identity_review_commands::block_identity_dismiss_review,
+            commands::catalog::identity_links,
+            commands::catalog::identity_set_link,
             commands::catalog::catalog_sync_status,
             commands::catalog::catalog_devices,
             commands::catalog::catalog_device_retire,
