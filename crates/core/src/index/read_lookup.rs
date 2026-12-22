@@ -6,6 +6,26 @@ impl<C> IndexReader<C>
 where
     C: Deref<Target = Connection>,
 {
+    /// Every indexed block's note path and content hash.
+    pub(crate) fn block_contents(&self) -> Result<Vec<(String, String)>> {
+        let mut statement = self.conn.prepare(
+            "SELECT f.path, b.identity_key FROM blocks b JOIN files f ON f.file_id=b.file_id
+             WHERE b.identity_key IS NOT NULL",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        let mut found = Vec::new();
+        for row in rows {
+            let (path, key) = row?;
+            if let Ok(fingerprint) = serde_json::from_str::<crate::catalog::BlockFingerprint>(&key)
+            {
+                found.push((path, fingerprint.content_hash));
+            }
+        }
+        Ok(found)
+    }
+
     /// Notes matching every word (as a prefix), best first. Paths only: the caller reads
     /// the files for snippets.
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<String>> {

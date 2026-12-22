@@ -137,7 +137,7 @@ impl Index {
 
     /// A rebuild, ready to commit.
     pub fn prepare_rebuild(&mut self, vault: &Vault) -> Result<PendingSync<'_>> {
-        let mut pending = self.prepare(vault, SyncScope::Full, true, None)?;
+        let mut pending = self.prepare(vault, SyncScope::Full, true, None, false)?;
         pending.report.rebuilt = Some("rebuild requested".into());
         Ok(pending)
     }
@@ -147,7 +147,7 @@ impl Index {
         vault: &Vault,
         catalog: &'a Catalog,
     ) -> Result<PendingSync<'a>> {
-        let mut pending = self.prepare(vault, SyncScope::Full, true, Some(catalog))?;
+        let mut pending = self.prepare(vault, SyncScope::Full, true, Some(catalog), false)?;
         pending.report.rebuilt = Some("rebuild requested".into());
         Ok(pending)
     }
@@ -158,7 +158,8 @@ impl Index {
     }
 
     pub fn sync_with_catalog(&mut self, vault: &Vault, catalog: &Catalog) -> Result<SyncReport> {
-        self.prepare(vault, SyncScope::Full, false, Some(catalog))?
+        // Used when a vault opens: what changed then changed while the app was closed.
+        self.prepare(vault, SyncScope::Full, false, Some(catalog), true)?
             .commit()
     }
 
@@ -166,7 +167,7 @@ impl Index {
     /// scope says; bodies are loaded and parsed only when the hash changes, in bounded
     /// batches.
     pub fn sync_scoped(&mut self, vault: &Vault, scope: SyncScope<'_>) -> Result<SyncReport> {
-        self.prepare(vault, scope, false, None)?.commit()
+        self.prepare(vault, scope, false, None, false)?.commit()
     }
 
     /// A sync, written but not committed: readers keep seeing the index as it was until
@@ -178,7 +179,7 @@ impl Index {
         scope: SyncScope<'_>,
         catalog: &'a Catalog,
     ) -> Result<PendingSync<'a>> {
-        self.prepare(vault, scope, false, Some(catalog))
+        self.prepare(vault, scope, false, Some(catalog), false)
     }
 
     pub(super) fn prepare<'a>(
@@ -187,6 +188,7 @@ impl Index {
         scope: SyncScope<'_>,
         clear: bool,
         catalog: Option<&'a Catalog>,
+        opening: bool,
     ) -> Result<PendingSync<'a>> {
         let sync_lock = if self.memory {
             None
@@ -267,6 +269,9 @@ impl Index {
                 DiagnosticKind::InvalidTaskStatuses,
                 message.clone(),
             );
+        }
+        if let Some(catalog) = catalog {
+            release_displaced_notes(&self.conn, vault, catalog, opening)?;
         }
         let note_paths_by_id = if let Some(catalog) = catalog {
             let note_paths = vault

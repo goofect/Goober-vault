@@ -115,6 +115,40 @@ impl Catalog {
         Ok(())
     }
 
+    /// Releases a path that now holds another note (REQ-IDN-12).
+    pub(crate) fn release_note(&self, note_id: &str, path: &str) -> Result<()> {
+        let _operation = self.operation.lock()?;
+        self.refresh_locked()?;
+        self.append(
+            "note.identity.orphan",
+            note_id,
+            serde_json::json!({"note_id":note_id,"path":path}),
+        )?;
+        Ok(())
+    }
+
+    /// The notes that hold something a person would miss: a value of their own, or one on a
+    /// block their newest record names.
+    pub(crate) fn carrying_note_ids(&self) -> HashSet<String> {
+        let valued = self
+            .all_app_properties()
+            .into_iter()
+            .filter(|entry| entry.state.present || entry.state.conflicted)
+            .map(|entry| entry.entity)
+            .collect::<HashSet<_>>();
+        self.note_identity_records()
+            .into_iter()
+            .map(|identity| identity.id)
+            .filter(|id| {
+                valued.contains(id)
+                    || self.recorded_note_blocks(id).iter().any(|block| {
+                        self.resolve_identity(&block.block_id)
+                            .is_ok_and(|block| valued.contains(&block))
+                    })
+            })
+            .collect()
+    }
+
     /// Persists the latest content hash for external-move review. Repeated scans with the
     /// same hash add no catalog event.
     pub fn update_note_identity_hash(&self, path: &str, content_hash: &str) -> Result<()> {

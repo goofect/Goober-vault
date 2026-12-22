@@ -10306,3 +10306,206 @@ fn a_join_undone_after_compaction_still_has_both_values() {
     values.sort();
     assert_eq!(values, ["a", "b"]);
 }
+
+fn note_mark(session: &VaultSession, path: &str) -> Option<String> {
+    let entity = session.shared.catalog.resolve_note_entity(path);
+    let value = session.shared.catalog.app_property(&entity, "mark").value?;
+    value.as_str().map(str::to_string)
+}
+
+fn block_marks(session: &VaultSession, path: &str) -> Vec<(u32, String)> {
+    let blocks = session.blocks(path).unwrap().blocks;
+    blocks
+        .iter()
+        .filter_map(|block| {
+            let mark = mark_of(session, &block.block.block_id)?;
+            Some((block.line, mark.as_str().unwrap_or_default().to_string()))
+        })
+        .collect()
+}
+
+/// A device whose notes each carry a note mark and a mark on each of the given lines.
+fn marked_notes(notes: &[(&str, &str, &[u32])]) -> (Device, VaultSession) {
+    let files = notes
+        .iter()
+        .map(|(path, text, _)| (*path, *text))
+        .collect::<Vec<_>>();
+    let device = Device::new(&files);
+    let session = device.open();
+    for (path, _, lines) in notes {
+        session
+            .set_app_property(path, "mark", format!("note {path}").into(), &[])
+            .unwrap();
+        rescan(&session);
+        for line in *lines {
+            let block = block_on_line(&session, path, *line);
+            session
+                .set_app_property(&block, "mark", format!("line {line}").into(), &[])
+                .unwrap();
+            rescan(&session);
+        }
+    }
+    (device, session)
+}
+
+fn rename(device: &Device, from: &str, to: &str) {
+    fs::rename(device.dir.path().join(from), device.dir.path().join(to)).unwrap();
+}
+
+#[test]
+fn confirming_a_note_rename_restores_every_block_id() {
+    let (device, session) = marked_notes(&[("A.md", "alpha\n\nbravo\n", &[1, 3])]);
+    let ids = [1, 3].map(|line| block_on_line(&session, "A.md", line));
+    rename(&device, "A.md", "B.md");
+    rescan(&session);
+    assert!(block_marks(&session, "B.md").is_empty());
+
+    session.relink_note_identity("A.md", "B.md").unwrap();
+    rescan(&session);
+
+    assert_eq!(note_mark(&session, "B.md"), Some("note A.md".into()));
+    assert_eq!(
+        [1, 3].map(|line| block_on_line(&session, "B.md", line)),
+        ids
+    );
+    assert_eq!(
+        block_marks(&session, "B.md"),
+        [(1, "line 1".into()), (3, "line 3".into())]
+    );
+    assert!(session.identity_reviews().is_empty());
+}
+
+#[test]
+fn a_renamed_and_edited_note_is_offered_by_its_recorded_blocks() {
+    let (device, session) = marked_notes(&[("A.md", "alpha\n\nbravo\n\ncharlie\n", &[1, 3])]);
+    let id = block_on_line(&session, "A.md", 1);
+    rename(&device, "A.md", "B.md");
+    device.write("B.md", "alpha\n\nbravo\n\ncharlie edited\n");
+    rescan(&session);
+
+    let reviews = session.note_identity_reviews().unwrap();
+    assert_eq!(reviews[0].candidate_paths, ["B.md"]);
+    session.relink_note_identity("A.md", "B.md").unwrap();
+    rescan(&session);
+
+    assert_eq!(block_on_line(&session, "B.md", 1), id);
+    assert_eq!(
+        block_marks(&session, "B.md"),
+        [(1, "line 1".into()), (3, "line 3".into())]
+    );
+}
+
+#[test]
+fn a_file_put_where_a_renamed_note_was_takes_nothing() {
+    let (device, session) = marked_notes(&[("Inbox.md", "- [ ] triage\n\nplans\n", &[3])]);
+    let id = block_on_line(&session, "Inbox.md", 3);
+    rename(&device, "Inbox.md", "Archive.md");
+    device.write("Inbox.md", "- [ ] fresh\n");
+    rescan(&session);
+
+    assert_eq!(note_mark(&session, "Inbox.md"), None);
+    assert!(block_marks(&session, "Inbox.md").is_empty());
+    let reviews = session.note_identity_reviews().unwrap();
+    assert_eq!(reviews[0].from_path, "Inbox.md");
+    assert_eq!(reviews[0].candidate_paths, ["Archive.md"]);
+
+    session
+        .relink_note_identity("Inbox.md", "Archive.md")
+        .unwrap();
+    rescan(&session);
+    assert_eq!(
+        note_mark(&session, "Archive.md"),
+        Some("note Inbox.md".into())
+    );
+    assert_eq!(block_on_line(&session, "Archive.md", 3), id);
+}
+
+#[test]
+fn swapped_file_names_offer_each_note_where_its_text_went() {
+    let (device, session) = marked_notes(&[
+        ("A.md", "first body\n", &[]),
+        ("B.md", "second body\n", &[]),
+    ]);
+    rename(&device, "A.md", "T.md");
+    rename(&device, "B.md", "A.md");
+    rename(&device, "T.md", "B.md");
+    rescan(&session);
+
+    assert_eq!(note_mark(&session, "A.md"), None);
+    assert_eq!(note_mark(&session, "B.md"), None);
+    let offered = session
+        .note_identity_reviews()
+        .unwrap()
+        .into_iter()
+        .map(|review| (review.from_path, review.candidate_paths))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        offered,
+        [
+            ("A.md".to_string(), vec!["B.md".to_string()]),
+            ("B.md".to_string(), vec!["A.md".to_string()]),
+        ]
+    );
+
+    session.relink_note_identity("A.md", "B.md").unwrap();
+    rescan(&session);
+    session.relink_note_identity("B.md", "A.md").unwrap();
+    rescan(&session);
+    assert_eq!(note_mark(&session, "B.md"), Some("note A.md".into()));
+    assert_eq!(note_mark(&session, "A.md"), Some("note B.md".into()));
+}
+
+#[test]
+fn a_note_wholly_replaced_while_closed_is_a_new_note() {
+    let (device, session) = marked_notes(&[("A.md", "Entry.\n", &[])]);
+    drop(session);
+    device.write("A.md", "Completely unrelated.\n");
+    let session = device.open();
+
+    assert_eq!(note_mark(&session, "A.md"), None);
+    let reviews = session.note_identity_reviews().unwrap();
+    assert_eq!(reviews[0].from_path, "A.md");
+    assert_eq!(reviews[0].candidate_paths, ["A.md"]);
+
+    session.relink_note_identity("A.md", "A.md").unwrap();
+    rescan(&session);
+    assert_eq!(note_mark(&session, "A.md"), Some("note A.md".into()));
+}
+
+#[test]
+fn an_edited_note_is_still_itself_after_a_restart() {
+    let (device, session) = marked_notes(&[("A.md", "Entry.\n\nmore\n", &[1])]);
+    drop(session);
+    device.write("A.md", "Entry.\n\nrewritten\n");
+    let session = device.open();
+
+    assert_eq!(note_mark(&session, "A.md"), Some("note A.md".into()));
+    assert!(session.note_identity_reviews().unwrap().is_empty());
+}
+
+#[test]
+fn a_rename_between_unicode_forms_keeps_the_note() {
+    let (device, session) = marked_notes(&[("Caf\u{e9}.md", "body two\n", &[1])]);
+    rename(&device, "Caf\u{e9}.md", "Cafe\u{301}.md");
+    rescan(&session);
+
+    let now = "Cafe\u{301}.md";
+    assert_eq!(note_mark(&session, now), Some("note Caf\u{e9}.md".into()));
+    assert_eq!(block_marks(&session, now), [(1, "line 1".into())]);
+}
+
+#[test]
+fn a_canvas_card_follows_a_confirmed_note_rename() {
+    let (device, session) = marked_notes(&[("A.md", "alpha\n", &[])]);
+    let card = session.note_identity_id("A.md").unwrap().unwrap();
+    rename(&device, "A.md", "B.md");
+    rescan(&session);
+
+    session.relink_note_identity("A.md", "B.md").unwrap();
+    rescan(&session);
+
+    assert_eq!(
+        session.note_identity_path(&card).unwrap().as_deref(),
+        Some("B.md")
+    );
+}
