@@ -1,17 +1,14 @@
 //! Release gate 2 (docs/implementation-roadmap.md): property-based fuzzing of the SQLite oracles
-//! against independent Rust models, both for the schema the app creates its index from and for the
-//! reference schema in `docs/contracts/schema.sql`.
+//! against independent Rust models, on the schema in `docs/contracts/schema.sql`, which is the one
+//! the app creates its index from.
 //!
 //! The model below is deliberately written from the roadmap's rules, not from the SQL, so a
-//! disagreement means one of them is wrong. Covered: duplicate/storage conflicts, malformed JSON,
-//! mixed JSON item types, `NULL` lists, number/date mixing, integers above 2^53, `!unset` stops,
+//! disagreement means one of them is wrong. Covered: duplicate/storage conflicts, malformed and
+//! `NULL` lists, mixed JSON item types, number/date mixing, integers above 2^53, `!unset` stops,
 //! cross-file `parent_id`, parent cycles, self-edges, and sibling reordering above relations.
 
 use proptest::prelude::*;
 use rusqlite::{Connection, params};
-use std::cmp::Ordering;
-
-const SCHEMA: &str = include_str!("../../../docs/contracts/schema.sql");
 
 /// `PROPTEST_CASES` raises the case count in CI; otherwise each test uses its own default.
 fn config(default_cases: u32) -> ProptestConfig {
@@ -25,534 +22,10 @@ fn config(default_cases: u32) -> ProptestConfig {
 
 fn db() -> Connection {
     let conn = Connection::open_in_memory().unwrap();
-    conn.execute_batch(SCHEMA).unwrap();
+    conn.execute_batch(notes_core::index::live_index_schema())
+        .unwrap();
     conn.pragma_update(None, "foreign_keys", "ON").unwrap();
     conn
-}
-
-// ---------------------------------------------------------------------------------------------
-// Effective-property oracle
-// ---------------------------------------------------------------------------------------------
-
-#[derive(Clone, Debug)]
-struct Entry {
-    origin: &'static str,
-    vtype: &'static str,
-    text: Option<String>,
-    num: Option<f64>,
-    int: Option<i64>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct Effective {
-    status: String,
-    text: Option<String>,
-    num: Option<f64>,
-    int: Option<i64>,
-    vtype: Option<String>,
-    source: Option<String>,
-    origin: Option<String>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum ScopeStatus {
-    Valid,
-    Unset,
-    Storage,
-    Duplicate,
-    Malformed,
-}
-
-impl ScopeStatus {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Valid => "valid",
-            Self::Unset => "unset",
-            Self::Storage => "storage_conflict",
-            Self::Duplicate => "duplicate_conflict",
-            Self::Malformed => "malformed_value",
-        }
-    }
-}
-
-fn is_json_array(text: &Option<String>) -> bool {
-    text.as_deref()
-        .and_then(|t| serde_json::from_str::<serde_json::Value>(t).ok())
-        .is_some_and(|v| v.is_array())
-}
-
-fn scope_status(entries: &[Entry]) -> ScopeStatus {
-    let catalog = entries.iter().filter(|e| e.origin == "catalog").count();
-    let markdown = entries.len() - catalog;
-    if entries.len() > 1 && catalog > 0 && markdown > 0 {
-        ScopeStatus::Storage
-    } else if entries.len() > 1 {
-        ScopeStatus::Duplicate
-    } else if entries[0].vtype == "unset" {
-        ScopeStatus::Unset
-    } else if entries[0].vtype == "list" && !is_json_array(&entries[0].text) {
-        ScopeStatus::Malformed
-    } else {
-        ScopeStatus::Valid
-    }
-}
-
-/// One row of the combining walk: a scope at `depth` (0 = the leaf being resolved).
-struct Row<'a> {
-    depth: usize,
-    scope: String,
-    status: ScopeStatus,
-    entry: Option<&'a Entry>,
-}
-
-fn walk<'a>(chain: &'a [Vec<Entry>], ids: &[String]) -> Vec<Row<'a>> {
-    let mut rows: Vec<Row> = Vec::new();
-    for (depth, entries) in chain.iter().enumerate() {
-        if entries.is_empty() {
-            continue;
-        }
-        let status = scope_status(entries);
-        rows.push(Row {
-            depth,
-            scope: ids[depth].clone(),
-            status,
-            entry: (status == ScopeStatus::Valid).then(|| &entries[0]),
-        });
-    }
-    // `!unset` stops the walk: only strictly nearer scopes count.
-    let stop = rows
-        .iter()
-        .filter(|r| r.status == ScopeStatus::Unset)
-        .map(|r| r.depth)
-        .min();
-    rows.retain(|r| stop.is_none_or(|s| r.depth < s));
-    rows
-}
-
-fn has_malformed(rows: &[Row]) -> bool {
-    rows.iter().any(|r| r.status == ScopeStatus::Malformed)
-}
-
-/// What a combining mode gives when no scope has anything to combine. A conflicted scope adds
-/// nothing (REQ-PRP-09), so `!unset` above it wins (no row), and only then does the nearest
-/// conflict name the status.
-fn nothing_to_combine(chain: &[Vec<Entry>], rows: &[Row]) -> Option<Effective> {
-    let unset = chain
-        .iter()
-        .any(|entries| !entries.is_empty() && scope_status(entries) == ScopeStatus::Unset);
-    if unset {
-        return None;
-    }
-    let conflict = rows
-        .iter()
-        .find(|r| matches!(r.status, ScopeStatus::Storage | ScopeStatus::Duplicate));
-    Some(none(conflict.map_or("valid", |r| r.status.name())))
-}
-
-fn none(status: &str) -> Effective {
-    Effective {
-        status: status.to_string(),
-        text: None,
-        num: None,
-        int: None,
-        vtype: None,
-        source: None,
-        origin: None,
-    }
-}
-
-fn model_override(chain: &[Vec<Entry>], ids: &[String]) -> Option<Effective> {
-    let depth = chain.iter().position(|e| !e.is_empty())?;
-    let status = scope_status(&chain[depth]);
-    match status {
-        ScopeStatus::Unset => None,
-        ScopeStatus::Valid => {
-            let e = &chain[depth][0];
-            Some(Effective {
-                status: "valid".into(),
-                text: e.text.clone(),
-                num: e.num,
-                int: e.int,
-                vtype: Some(e.vtype.into()),
-                source: Some(ids[depth].clone()),
-                origin: Some(e.origin.into()),
-            })
-        }
-        // A conflict keeps pointing at the scope that holds it, so the UI can open it.
-        other => Some(Effective {
-            source: Some(ids[depth].clone()),
-            ..none(other.name())
-        }),
-    }
-}
-
-/// Canonical (JSON type, JSON text) of a list item, matching the schema's typed-item rules.
-fn item_key(v: &serde_json::Value) -> (&'static str, String) {
-    use serde_json::Value::*;
-    match v {
-        Null => ("null", "null".into()),
-        Bool(true) => ("true", "true".into()),
-        Bool(false) => ("false", "false".into()),
-        String(s) => ("text", serde_json::to_string(s).unwrap()),
-        Number(n) if n.is_i64() || n.is_u64() => ("integer", n.to_string()),
-        Number(n) => {
-            let t = n.as_f64().unwrap().to_string();
-            ("real", if t.contains('.') { t } else { format!("{t}.0") })
-        }
-        other => ("object", other.to_string()),
-    }
-}
-
-/// The list modes always report the `list` type, even when a conflict leaves no value.
-fn model_list(chain: &[Vec<Entry>], ids: &[String], union: bool) -> Option<Effective> {
-    model_list_inner(chain, ids, union).map(|e| Effective {
-        vtype: Some("list".into()),
-        ..e
-    })
-}
-
-fn model_list_inner(chain: &[Vec<Entry>], ids: &[String], union: bool) -> Option<Effective> {
-    let rows = walk(chain, ids);
-    if rows.is_empty() {
-        return None;
-    }
-    let list_rows: Vec<&Row> = rows
-        .iter()
-        .filter(|r| r.entry.is_some_and(|e| e.vtype == "list"))
-        .collect();
-    let bad_type = rows
-        .iter()
-        .filter(|r| r.entry.is_some_and(|e| e.vtype != "list"))
-        .count();
-    if has_malformed(&rows) {
-        return Some(none("malformed_value"));
-    }
-    // One wrong-typed scope is reported, never hidden behind `valid`, even beside good lists.
-    if bad_type > 0 {
-        return Some(none("invalid_type"));
-    }
-    if list_rows.is_empty() {
-        return nothing_to_combine(chain, &rows);
-    }
-    let scopes = list_rows.len();
-    let mut counts: std::collections::BTreeMap<(&'static str, String), usize> = Default::default();
-    for r in &list_rows {
-        let parsed: serde_json::Value =
-            serde_json::from_str(r.entry.unwrap().text.as_deref().unwrap()).unwrap();
-        let mut seen = std::collections::BTreeSet::new();
-        for item in parsed.as_array().unwrap() {
-            seen.insert(item_key(item));
-        }
-        for k in seen {
-            *counts.entry(k).or_default() += 1;
-        }
-    }
-    let items: Vec<String> = counts
-        .into_iter()
-        .filter(|(_, n)| union || *n == scopes)
-        .map(|((_, json), _)| json)
-        .collect();
-    let single = scopes == 1;
-    Some(Effective {
-        status: "valid".into(),
-        text: Some(format!("[{}]", items.join(","))),
-        num: None,
-        int: None,
-        vtype: Some("list".into()),
-        source: single.then(|| list_rows[0].scope.clone()),
-        origin: single.then(|| list_rows[0].entry.unwrap().origin.to_string()),
-    })
-}
-
-fn magnitude(e: &Entry) -> f64 {
-    e.int.map(|i| i as f64).or(e.num).unwrap()
-}
-
-fn cmp_value(a: &Entry, b: &Entry) -> Ordering {
-    match (a.int, b.int) {
-        (Some(x), Some(y)) => x.cmp(&y),
-        _ => magnitude(a).partial_cmp(&magnitude(b)).unwrap(),
-    }
-}
-
-fn model_extreme(chain: &[Vec<Entry>], ids: &[String], max: bool) -> Option<Effective> {
-    let rows = walk(chain, ids);
-    if rows.is_empty() {
-        return None;
-    }
-    let numeric = |e: &Entry| e.num.is_some() || e.int.is_some();
-    let counted = |kinds: &[&str]| {
-        rows.iter()
-            .filter(|r| {
-                r.entry
-                    .is_some_and(|e| kinds.contains(&e.vtype) && numeric(e))
-            })
-            .count()
-    };
-    let num_cnt = counted(&["number"]);
-    let temporal_cnt = counted(&["date", "datetime"]);
-    let bad_type = rows
-        .iter()
-        .filter(|r| {
-            r.entry
-                .is_some_and(|e| !["number", "date", "datetime"].contains(&e.vtype) || !numeric(e))
-        })
-        .count();
-    if has_malformed(&rows) {
-        return Some(none("malformed_value"));
-    }
-    if num_cnt > 0 && temporal_cnt > 0 {
-        return Some(none("type_conflict"));
-    }
-    // One wrong-typed scope is reported, never hidden behind `valid`, even beside good values.
-    if bad_type > 0 {
-        return Some(none("invalid_type"));
-    }
-    if num_cnt + temporal_cnt == 0 {
-        return nothing_to_combine(chain, &rows);
-    }
-    let mut cands: Vec<&Row> = rows
-        .iter()
-        .filter(|r| {
-            r.entry
-                .is_some_and(|e| ["number", "date", "datetime"].contains(&e.vtype) && numeric(e))
-        })
-        .collect();
-    cands.sort_by(|a, b| {
-        let (ea, eb) = (a.entry.unwrap(), b.entry.unwrap());
-        let by_value = cmp_value(ea, eb);
-        let by_value = if max { by_value.reverse() } else { by_value };
-        by_value
-            .then(a.depth.cmp(&b.depth))
-            .then(a.scope.cmp(&b.scope))
-            .then(ea.origin.cmp(eb.origin))
-            .then(
-                ea.text
-                    .as_deref()
-                    .unwrap_or("")
-                    .cmp(eb.text.as_deref().unwrap_or("")),
-            )
-    });
-    let w = cands[0];
-    let e = w.entry.unwrap();
-    Some(Effective {
-        status: "valid".into(),
-        text: e.text.clone(),
-        num: e.num,
-        int: e.int,
-        vtype: Some(e.vtype.into()),
-        source: Some(w.scope.clone()),
-        origin: Some(e.origin.into()),
-    })
-}
-
-fn model(mode: &str, chain: &[Vec<Entry>], ids: &[String]) -> Option<Effective> {
-    match mode {
-        "override" => model_override(chain, ids),
-        "union" => model_list(chain, ids, true),
-        "intersect" => model_list(chain, ids, false),
-        "min" => model_extreme(chain, ids, false),
-        _ => model_extreme(chain, ids, true),
-    }
-}
-
-fn arb_entry() -> impl Strategy<Value = Entry> {
-    let origin = prop::sample::select(vec!["frontmatter", "line", "span", "catalog"]);
-    let list_text = prop::sample::select(vec![
-        "[]",
-        "[1]",
-        "[1.0]",
-        "[true]",
-        "[\"1\"]",
-        "[null]",
-        "[1,\"1\",true,null]",
-        "[\"a\",\"b\"]",
-        "[\"b\",\"c\",\"a\"]",
-        "[1,1,2]",
-        "{\"a\":1}",
-        "\"x\"",
-        "1",
-        "not json",
-        "[1,",
-    ]);
-    let huge = prop::sample::select(vec![
-        9_007_199_254_740_993_i64,
-        9_007_199_254_740_992,
-        9_007_199_254_740_994,
-        i64::MAX,
-        i64::MIN,
-        -9_007_199_254_740_993,
-        0,
-        7,
-        -3,
-    ]);
-    let real = prop::sample::select(vec![-2.5_f64, 0.0, 1.0, 1.5, 7.0, 100.5]);
-    let kind = 0..9u8;
-    (origin, kind, list_text, huge, real, prop::bool::ANY).prop_map(
-        |(origin, kind, list_text, huge, real, as_int)| match kind {
-            0 => Entry {
-                origin,
-                vtype: "unset",
-                text: None,
-                num: None,
-                int: None,
-            },
-            1 | 2 => Entry {
-                origin,
-                vtype: "number",
-                text: None,
-                num: (!as_int).then_some(real),
-                int: as_int.then_some(huge),
-            },
-            3 => Entry {
-                origin,
-                vtype: "date",
-                text: Some("2026-01-02".into()),
-                num: (!as_int).then_some(real),
-                int: as_int.then_some(huge),
-            },
-            4 => Entry {
-                origin,
-                vtype: "datetime",
-                text: Some("2026-01-02T03:04:05Z".into()),
-                num: None,
-                int: Some(huge),
-            },
-            5 | 6 => Entry {
-                origin,
-                vtype: "list",
-                text: Some(list_text.to_string()),
-                num: None,
-                int: None,
-            },
-            7 => Entry {
-                origin,
-                vtype: "list",
-                text: None, // a NULL list
-                num: None,
-                int: None,
-            },
-            _ => Entry {
-                origin,
-                vtype: "text",
-                text: Some("1".into()),
-                num: None,
-                int: None,
-            },
-        },
-    )
-}
-
-fn arb_chain() -> impl Strategy<Value = Vec<Vec<Entry>>> {
-    // Index 0 is the leaf scope, the last index is the file. Each scope has 0..=2 entries.
-    prop::collection::vec(prop::collection::vec(arb_entry(), 0..=2), 1..=4)
-}
-
-fn build_chain(c: &Connection, depth_count: usize) -> Vec<String> {
-    c.execute(
-        "INSERT INTO files(file_id, path, title, content_hash, revision, line_ending) VALUES ('f','f.md','f','h',1,'lf')",
-        [],
-    )
-    .unwrap();
-    // Scope ids from leaf (index 0) to the file (last).
-    let mut ids: Vec<String> = (0..depth_count - 1).map(|i| format!("b{i}")).collect();
-    ids.push("f".into());
-    for i in (0..depth_count - 1).rev() {
-        let parent = (i + 1 < depth_count - 1).then(|| ids[i + 1].clone());
-        c.execute(
-            "INSERT INTO blocks(block_id, file_id, parent_id, kind, heading_path, byte_start, byte_end, ordinal) VALUES (?1,'f',?2,'paragraph','',0,1,0)",
-            params![ids[i], parent],
-        )
-        .unwrap();
-    }
-    ids
-}
-
-fn read_effective(c: &Connection, leaf: &str, key: &str) -> Option<Effective> {
-    c.query_row(
-        "SELECT status, value_text, value_num, value_int, value_type, source_scope_id, origin
-         FROM effective_properties WHERE scope_id = ?1 AND key = ?2",
-        params![leaf, key],
-        |r| {
-            Ok(Effective {
-                status: r.get(0)?,
-                text: r.get(1)?,
-                num: r.get(2)?,
-                int: r.get(3)?,
-                vtype: r.get(4)?,
-                source: r.get(5)?,
-                origin: r.get(6)?,
-            })
-        },
-    )
-    .ok()
-}
-
-fn insert_chain(c: &Connection, chain: &[Vec<Entry>], ids: &[String]) {
-    for (i, entries) in chain.iter().enumerate() {
-        for e in entries {
-            c.execute(
-                "INSERT INTO properties(file_id, scope_id, key, value_text, value_num, value_int, value_type, origin) VALUES ('f',?1,'k',?2,?3,?4,?5,?6)",
-                params![ids[i], e.text, e.num, e.int, e.vtype, e.origin],
-            )
-            .unwrap();
-        }
-    }
-}
-
-proptest! {
-    #![proptest_config(config(512))]
-
-    #[test]
-    fn effective_properties_match_the_rust_model(
-        mode in prop::sample::select(vec!["override", "union", "intersect", "min", "max"]),
-        chain in arb_chain(),
-    ) {
-        let c = db();
-        let ids = build_chain(&c, chain.len());
-        c.execute("INSERT INTO field_rules(file_id, key, merge_mode) VALUES ('f','k',?1)", params![mode]).unwrap();
-        insert_chain(&c, &chain, &ids);
-        let want = model(mode, &chain, &ids);
-        let got = read_effective(&c, &ids[0], "k");
-        prop_assert_eq!(&got, &want, "mode {} chain {:?}", mode, chain);
-        // Honesty: a non-valid status never carries a value.
-        if let Some(g) = got.filter(|g| g.status != "valid") {
-            prop_assert!(g.text.is_none() && g.num.is_none() && g.int.is_none());
-        }
-    }
-
-    /// Union and intersect never depend on the order scopes or items were inserted.
-    #[test]
-    fn list_results_ignore_insertion_order(chain in arb_chain(), seed in any::<u64>()) {
-        let forward = {
-            let c = db();
-            let ids = build_chain(&c, chain.len());
-            c.execute("INSERT INTO field_rules(file_id, key, merge_mode) VALUES ('f','k','union')", []).unwrap();
-            insert_chain(&c, &chain, &ids);
-            read_effective(&c, &ids[0], "k")
-        };
-        let shuffled = {
-            let c = db();
-            let ids = build_chain(&c, chain.len());
-            c.execute("INSERT INTO field_rules(file_id, key, merge_mode) VALUES ('f','k','union')", []).unwrap();
-            let mut order: Vec<usize> = (0..chain.len()).collect();
-            let mut s = seed;
-            for i in (1..order.len()).rev() {
-                s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-                order.swap(i, (s >> 33) as usize % (i + 1));
-            }
-            for i in order {
-                for e in &chain[i] {
-                    c.execute(
-                        "INSERT INTO properties(file_id, scope_id, key, value_text, value_num, value_int, value_type, origin) VALUES ('f',?1,'k',?2,?3,?4,?5,?6)",
-                        params![ids[i], e.text, e.num, e.int, e.vtype, e.origin],
-                    ).unwrap();
-                }
-            }
-            read_effective(&c, &ids[0], "k")
-        };
-        prop_assert_eq!(forward, shuffled);
-    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -596,16 +69,16 @@ proptest! {
     fn parent_links_never_form_cycles_or_cross_files(ops in arb_ops()) {
         let c = db();
         for (id, path) in [("fa", "a.md"), ("fb", "b.md")] {
-            c.execute("INSERT INTO files(file_id, path, title, content_hash, revision, line_ending) VALUES (?1,?2,?1,'h',1,'lf')", params![id, path]).unwrap();
+            c.execute("INSERT INTO files(file_id, path, size, content_hash, title, title_key, revision, line_ending) VALUES (?1,?2,1,'h',?1,?1,1,'lf')", params![id, path]).unwrap();
         }
         let name = |i: usize| format!("blk{i}");
         let file = |i: usize| if i == 0 { "fa" } else { "fb" };
-        for op in ops {
+        for (ordinal, op) in ops.into_iter().enumerate() {
             // Errors are the expected refusal; a partial write is what must never happen.
             let _ = match op {
                 Op::Insert { block, file: f, parent } => c.execute(
-                    "INSERT INTO blocks(block_id, file_id, parent_id, kind, heading_path, byte_start, byte_end, ordinal) VALUES (?1,?2,?3,'paragraph','',0,1,0)",
-                    params![name(block), file(f), parent.map(name)],
+                    "INSERT INTO blocks(block_id, file_id, parent_id, kind, line_start, line_end, byte_start, byte_end, ordinal) VALUES (?1,?2,?3,'paragraph',1,1,0,1,?4)",
+                    params![name(block), file(f), parent.map(name), ordinal as i64],
                 ),
                 Op::Reparent { block, parent } => c.execute(
                     "UPDATE blocks SET parent_id = ?2 WHERE block_id = ?1",
@@ -632,7 +105,7 @@ proptest! {
             }
             prop_assert!(by_id[&cur].1.is_none(), "cycle through {}", block);
         }
-        let max_depth: Option<i64> = c.query_row("SELECT MAX(depth) FROM scope_ancestry", [], |r| r.get(0)).unwrap();
+        let max_depth: Option<i64> = c.query_row("SELECT MAX(depth) FROM block_ancestry", [], |r| r.get(0)).unwrap();
         prop_assert!(max_depth.unwrap_or(0) <= by_id.len() as i64);
     }
 
@@ -644,7 +117,7 @@ proptest! {
         let c = db();
         let files = ["fa", "fb", "fc"];
         for (i, f) in files.iter().enumerate() {
-            c.execute("INSERT INTO files(file_id, path, title, content_hash, revision, line_ending) VALUES (?1,?2,?1,'h',1,'lf')", params![f, format!("{i}.md")]).unwrap();
+            c.execute("INSERT INTO files(file_id, path, size, content_hash, title, title_key, revision, line_ending) VALUES (?1,?2,1,'h',?1,?1,1,'lf')", params![f, format!("{i}.md")]).unwrap();
         }
         let preds = ["p", "q"];
         for (n, (s, t, p, origin)) in edges.iter().enumerate() {
@@ -669,10 +142,10 @@ proptest! {
     #[test]
     fn reordering_blocks_keeps_assertions_anchored(perm in Just((0..5usize).collect::<Vec<_>>()).prop_shuffle()) {
         let c = db();
-        c.execute("INSERT INTO files(file_id, path, title, content_hash, revision, line_ending) VALUES ('fa','a.md','a','h',1,'lf')", []).unwrap();
+        c.execute("INSERT INTO files(file_id, path, size, content_hash, title, title_key, revision, line_ending) VALUES ('fa','a.md',1,'h','a','a',1,'lf')", []).unwrap();
         for i in 0..5 {
             c.execute(
-                "INSERT INTO blocks(block_id, file_id, parent_id, kind, heading_path, byte_start, byte_end, ordinal) VALUES (?1,'fa',NULL,'list_item','',0,1,?2)",
+                "INSERT INTO blocks(block_id, file_id, parent_id, kind, line_start, line_end, byte_start, byte_end, ordinal) VALUES (?1,'fa',NULL,'list_item',1,1,0,1,?2)",
                 params![format!("b{i}"), i as i64],
             ).unwrap();
             c.execute(
@@ -684,6 +157,8 @@ proptest! {
                 params![format!("anchor-{i}"), format!("v{i}")],
             ).unwrap();
         }
+        // Out of the way first: sibling ordinals are unique.
+        c.execute("UPDATE blocks SET ordinal = ordinal + 100", []).unwrap();
         for (i, ord) in perm.iter().enumerate() {
             c.execute("UPDATE blocks SET ordinal = ?2 WHERE block_id = ?1", params![format!("b{i}"), *ord as i64]).unwrap();
         }
@@ -701,16 +176,30 @@ proptest! {
 }
 
 // ---------------------------------------------------------------------------------------------
-// The live index: the same rules against the schema the app runs
+// Effective-property oracle
 // ---------------------------------------------------------------------------------------------
 
-/// The model of the live effective views, written from REQ-PRP-05 to PRP-11. It differs from the
-/// contract model where the approved rules differ from the reference SQL: an empty value adds
-/// nothing, and a value in the store the field does not declare is a conflict even when it is
-/// alone.
+/// The model of the effective views, written from REQ-PRP-05 to PRP-11 and INV-CONFLICT-01.
 mod live {
     use super::*;
     use std::collections::BTreeSet;
+
+    /// Canonical (JSON type, JSON text) of a list item, matching the schema's typed-item rules.
+    fn item_key(v: &serde_json::Value) -> (&'static str, String) {
+        use serde_json::Value::*;
+        match v {
+            Null => ("null", "null".into()),
+            Bool(true) => ("true", "true".into()),
+            Bool(false) => ("false", "false".into()),
+            String(s) => ("text", serde_json::to_string(s).unwrap()),
+            Number(n) if n.is_i64() || n.is_u64() => ("integer", n.to_string()),
+            Number(n) => {
+                let t = n.as_f64().unwrap().to_string();
+                ("real", if t.contains('.') { t } else { format!("{t}.0") })
+            }
+            other => ("object", other.to_string()),
+        }
+    }
 
     #[derive(Clone, Debug)]
     pub struct Value {
@@ -776,7 +265,13 @@ mod live {
     enum Scope<'a> {
         Conflicted(&'static str),
         Unset,
+        Malformed,
         Value(&'a Value),
+    }
+
+    /// A list row that holds no JSON array.
+    fn is_malformed(value: &Value) -> bool {
+        value.vtype == "list" && !value.json.is_some_and(|json| json.starts_with('['))
     }
 
     fn scope<'a>(field: Field, values: &'a [Value]) -> Scope<'a> {
@@ -789,6 +284,8 @@ mod live {
             Scope::Conflicted("duplicate_conflict")
         } else if is_unset(&values[0]) {
             Scope::Unset
+        } else if is_malformed(&values[0]) {
+            Scope::Malformed
         } else {
             Scope::Value(&values[0])
         }
@@ -834,6 +331,7 @@ mod live {
             return Some(match nearest {
                 Scope::Conflicted(status) => row(status, at(*depth), true),
                 Scope::Unset => row("unset", at(*depth), false),
+                Scope::Malformed => row("malformed_value", at(*depth), true),
                 Scope::Value(value) => Row {
                     num: value.num,
                     int: value.int,
@@ -848,6 +346,14 @@ mod live {
             .iter()
             .find(|(_, scope)| matches!(scope, Scope::Unset))
             .map(|(depth, _)| *depth);
+        // A malformed list is reported before anything else the merge reaches.
+        let malformed = scopes
+            .iter()
+            .filter(|(depth, _)| unset.is_none_or(|unset| *depth < unset))
+            .find(|(_, scope)| matches!(scope, Scope::Malformed));
+        if let Some((depth, _)) = malformed {
+            return Some(row("malformed_value", at(*depth), true));
+        }
         let reached: Vec<(usize, &Value)> = scopes
             .iter()
             .filter(|(depth, _)| unset.is_none_or(|unset| *depth < unset))
@@ -957,7 +463,7 @@ mod live {
             (_, Some("datetime")) => vec![5],
             _ => vec![1, 2, 3, 4, 5],
         };
-        let kinds = prop_oneof![3 => prop::sample::select(fitting), 1 => 0..10u8];
+        let kinds = prop_oneof![3 => prop::sample::select(fitting), 1 => 0..11u8];
         let list = prop::sample::select(vec![
             "[]",
             "[1]",
@@ -1014,6 +520,7 @@ mod live {
                     }
                     6 | 7 => (value.vtype, value.json) = ("list", Some(list)),
                     8 => value.text = Some("oops".into()),
+                    9 => value.vtype = "list", // a NULL list
                     _ => {}
                 }
                 value
@@ -1053,12 +560,21 @@ mod live {
 
     /// Blocks `b0` (the leaf) upwards, under a note `f` whose scope is the last in the chain.
     pub fn build(field: Field, chain: &[Vec<Value>]) -> (Connection, Vec<String>) {
+        build_in_order(field, chain, &(0..chain.len()).collect::<Vec<_>>())
+    }
+
+    /// `build`, with the scopes' rows inserted in `order`.
+    pub fn build_in_order(
+        field: Field,
+        chain: &[Vec<Value>],
+        order: &[usize],
+    ) -> (Connection, Vec<String>) {
         let c = Connection::open_in_memory().unwrap();
         c.execute_batch(notes_core::index::live_index_schema())
             .unwrap();
         c.pragma_update(None, "foreign_keys", "ON").unwrap();
         c.execute(
-            "INSERT INTO files(file_id,path,size,hash,title,title_key) VALUES('f','f.md',1,'h','f','f')",
+            "INSERT INTO files(file_id,path,size,content_hash,title,title_key,revision,line_ending) VALUES('f','f.md',1,'h','f','f',1,'lf')",
             [],
         )
         .unwrap();
@@ -1084,13 +600,13 @@ mod live {
             ],
         )
         .unwrap();
-        for (depth, values) in chain.iter().enumerate() {
-            for value in values {
+        for &depth in order {
+            for value in &chain[depth] {
                 c.execute(
-                    "INSERT INTO properties(file_id,block_id,key,origin,value_type,value_text,value_num,value_int,value_json)
+                    "INSERT INTO properties(file_id,scope_id,key,origin,value_type,value_text,value_num,value_int,value_json)
                      VALUES('f',?1,'k',?2,?3,?4,?5,?6,?7)",
                     params![
-                        (depth < blocks).then(|| ids[depth].clone()),
+                        ids[depth].clone(),
                         value.origin,
                         value.vtype,
                         value.text,
@@ -1108,8 +624,8 @@ mod live {
 
     pub fn read(c: &Connection, field: Field, leaf: &str) -> Option<Row> {
         c.query_row(
-            "SELECT status,value_num,value_int,value_text,value_json,source_block_id,has_conflict
-               FROM effective_properties WHERE target_id=?1 AND key='k'",
+            "SELECT status,value_num,value_int,value_text,value_json,source_scope_id,has_conflict
+               FROM effective_properties WHERE scope_id=?1 AND key='k'",
             [leaf],
             |r| {
                 let status: String = r.get(0)?;
@@ -1120,7 +636,7 @@ mod live {
                     // A combining result is its number or its items; the text is the winner's.
                     text: r.get(3)?,
                     items: json.filter(|j| j.starts_with('[')).map(|j| items(&j)),
-                    source: r.get::<_, Option<String>>(5)?.or_else(|| Some("f".into())),
+                    source: r.get(5)?,
                     conflicted: r.get(6)?,
                     status,
                 })
@@ -1150,5 +666,22 @@ proptest! {
         if let Some(row) = got.filter(|row| row.status != "valid") {
             prop_assert!(row.num.is_none() && row.int.is_none() && row.items.is_none());
         }
+    }
+    /// Union and intersect give the same items whatever order scopes were inserted in.
+    #[test]
+    fn list_results_ignore_insertion_order((field, chain) in live::arb_case(), seed in any::<u64>()) {
+        let field = live::Field { mode: "union", ..field };
+        let mut order: Vec<usize> = (0..chain.len()).collect();
+        let mut s = seed;
+        for i in (1..order.len()).rev() {
+            s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            order.swap(i, (s >> 33) as usize % (i + 1));
+        }
+        let (forward, ids) = live::build(field, &chain);
+        let (shuffled, _) = live::build_in_order(field, &chain, &order);
+        prop_assert_eq!(
+            live::read(&forward, field, &ids[0]),
+            live::read(&shuffled, field, &ids[0])
+        );
     }
 }

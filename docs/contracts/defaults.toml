@@ -24,7 +24,7 @@ max_depth = 16
 max_nested_filters = 4
 max_scan_rows = 10000
 
-[scope_ancestry]
+[block_ancestry]
 max_depth = 128
 
 [collaboration_backoff]

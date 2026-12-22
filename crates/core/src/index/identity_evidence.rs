@@ -57,9 +57,9 @@ pub(super) fn previous_block_identities(
         return Ok(Vec::new());
     }
     let sql = if all {
-        "SELECT f.path,b.block_id,b.anchor FROM blocks b JOIN files f ON f.file_id=b.file_id ORDER BY f.path,b.ordinal"
+        "SELECT f.path,b.block_id,b.authored_anchor FROM blocks b JOIN files f ON f.file_id=b.file_id ORDER BY f.path,b.ordinal"
     } else {
-        "SELECT f.path,b.block_id,b.anchor FROM blocks b JOIN files f ON f.file_id=b.file_id WHERE f.path=?1 ORDER BY b.ordinal"
+        "SELECT f.path,b.block_id,b.authored_anchor FROM blocks b JOIN files f ON f.file_id=b.file_id WHERE f.path=?1 ORDER BY b.ordinal"
     };
     let mut stmt = conn.prepare(sql)?;
     let mut previous_rows = Vec::new();
@@ -130,7 +130,7 @@ pub(super) fn current_identity_evidence(
         .map(|identity| identity.path.as_str())
         .collect::<HashSet<_>>();
     let mut stmt = tx.prepare(
-        "SELECT b.block_id,b.anchor FROM blocks b JOIN files f ON f.file_id=b.file_id
+        "SELECT b.block_id,b.authored_anchor FROM blocks b JOIN files f ON f.file_id=b.file_id
          WHERE f.path=?1 ORDER BY b.ordinal",
     )?;
     let mut evidence = Vec::new();

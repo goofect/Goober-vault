@@ -32,7 +32,7 @@ pub(super) fn release_displaced_notes(
         // Only a change this device sees: a record may arrive before its text (REQ-IDN-18).
         let indexed: Option<String> = conn
             .query_row(
-                "SELECT hash FROM files WHERE path=?1",
+                "SELECT content_hash FROM files WHERE path=?1",
                 [&identity.path],
                 |row| row.get(0),
             )

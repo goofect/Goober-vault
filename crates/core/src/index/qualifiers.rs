@@ -55,7 +55,7 @@ pub(super) fn refresh_qualifiers(tx: &Transaction<'_>, vault: &Vault) -> rusqlit
     let edges = {
         let mut stmt = tx.prepare_cached(
             "SELECT e.edge_id, e.predicate, e.source_file_id,
-                    COALESCE(e.target_file_id, e.target_raw), b.anchor, e.byte_start, e.byte_end
+                    COALESCE(e.target_file_id, e.target_raw), b.authored_anchor, e.byte_start, e.byte_end
                FROM relation_edges e
                JOIN blocks b ON b.block_id = e.source_scope_id
               WHERE e.origin IN ('authored', 'both')
@@ -78,16 +78,16 @@ pub(super) fn refresh_qualifiers(tx: &Transaction<'_>, vault: &Vault) -> rusqlit
     let mut by_edge: BTreeMap<i64, Vec<Qualifier>> = BTreeMap::new();
     {
         let mut stmt = tx.prepare_cached(
-            "SELECT e.edge_id, 'child_block', p.key, p.value_type, p.value_text, p.value_num, p.value_int, p.byte_start, p.byte_end, p.property_id, p.value_json
+            "SELECT e.edge_id, 'child_block', p.key, p.value_type, p.value_text, p.value_num, p.value_int, p.byte_start, p.byte_end, p.prop_id, p.value_json
                FROM relation_edges e
                JOIN blocks c ON c.parent_id = e.source_scope_id
-               JOIN properties p ON p.block_id = c.block_id
+               JOIN properties p ON p.scope_id = c.block_id
               WHERE e.origin IN ('authored', 'both') AND e.source_scope_id <> e.source_file_id
                 AND p.origin IN ('line', 'span') AND p.conflict = 0
              UNION ALL
-             SELECT e.edge_id, 'span', p.key, p.value_type, p.value_text, p.value_num, p.value_int, p.byte_start, p.byte_end, p.property_id, p.value_json
+             SELECT e.edge_id, 'span', p.key, p.value_type, p.value_text, p.value_num, p.value_int, p.byte_start, p.byte_end, p.prop_id, p.value_json
                FROM relation_edges e
-               JOIN properties p ON p.block_id = e.source_scope_id
+               JOIN properties p ON p.scope_id = e.source_scope_id
               WHERE e.origin IN ('authored', 'both') AND e.source_scope_id <> e.source_file_id
                 AND p.origin = 'span' AND p.conflict = 0
                 AND p.key NOT IN (SELECT r.predicate FROM relation_edges r WHERE r.source_scope_id = e.source_scope_id)
@@ -236,7 +236,7 @@ impl<'a> LinkResolver<'a> {
                 let block: Option<String> = self
                     .tx
                     .query_row(
-                        "SELECT block_id FROM blocks WHERE file_id = ?1 AND anchor = ?2 COLLATE NOCASE
+                        "SELECT block_id FROM blocks WHERE file_id = ?1 AND authored_anchor = ?2 COLLATE NOCASE
                           ORDER BY byte_start LIMIT 1",
                         params![file_id, anchor],
                         |row| row.get(0),
@@ -281,7 +281,7 @@ fn assign_remaining_keys(
         let mut stmt = tx.prepare_cached(
             "SELECT e.edge_id, e.source_file_id, e.predicate, COALESCE(e.target_file_id, e.target_raw),
                     CASE WHEN e.source_scope_id <> e.source_file_id THEN e.source_scope_id END,
-                    b.anchor, e.origin
+                    b.authored_anchor, e.origin
                FROM relation_edges e
                LEFT JOIN blocks b ON b.block_id = e.source_scope_id
               ORDER BY e.source_file_id, e.byte_start, e.edge_id",
@@ -634,9 +634,11 @@ mod tests {
         ]);
         let block: String = index
             .conn
-            .query_row("SELECT block_id FROM blocks WHERE anchor = 'k1'", [], |r| {
-                r.get(0)
-            })
+            .query_row(
+                "SELECT block_id FROM blocks WHERE authored_anchor = 'k1'",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         // An anchor that does not exist falls back to the note; an existing one names the block.
         assert_eq!(

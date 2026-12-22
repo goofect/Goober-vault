@@ -414,6 +414,9 @@ pub struct Block {
     pub anchor_status: Option<AnchorStatus>,
     /// For headings: the generated location Obsidian links use, e.g. "Intro#Details".
     pub heading_path: Option<String>,
+    /// For headings: the level, 1 to 6.
+    #[serde(skip)]
+    pub heading_level: Option<u8>,
     /// The headings this block sits under, outermost first (a heading includes itself).
     /// Kept as separate texts because a heading may itself contain a `#`.
     #[serde(skip)]
@@ -868,6 +871,10 @@ pub fn analyze(source: &str) -> Analysis {
             } else {
                 None
             };
+            let heading_level = match &data.value {
+                NodeValue::Heading(h) => Some(h.level),
+                _ => None,
+            };
             let ordinal = a.blocks.len();
             block_index.insert(node as *const _, ordinal);
             a.blocks.push(Block {
@@ -898,6 +905,7 @@ pub fn analyze(source: &str) -> Analysis {
                 anchor: None,
                 anchor_status: None,
                 heading_path,
+                heading_level,
                 enclosing_headings: enclosing.clone(),
             });
             a.text.push('\n');
