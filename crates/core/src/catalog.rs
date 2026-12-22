@@ -310,6 +310,8 @@ struct CatalogCheckpoint {
 }
 
 struct CatalogRead {
+    /// Devices with two different events at one sequence.
+    forked: BTreeSet<String>,
     events: Vec<CatalogEvent>,
     tail_events: Vec<CatalogEvent>,
     /// Events a retired device wrote after the point where it was retired. They are never
@@ -335,6 +337,8 @@ pub struct Catalog {
     ambiguous_identities: Mutex<BTreeSet<String>>,
     /// Bindings this device saw vanish (REQ-IDN-18). Never synced.
     unbound: Mutex<Vec<Unbound>>,
+    /// What opening had to do to this device's own state, for diagnostics.
+    state_notice: Option<String>,
     pending_identities: Mutex<Vec<Value>>,
     sync_state: Mutex<CatalogSyncState>,
     retirements: Mutex<BTreeMap<String, u64>>,

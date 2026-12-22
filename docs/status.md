@@ -65,8 +65,8 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-IDN-19 | not built | No revision records |
 | REQ-IDN-20 | not built | Blocks are matched by path, heading, text and rank |
 | REQ-IDN-21 | not built | Both forms of a name open as two notes (`files_that_differ_only_by_unicode_form_open_and_stay_two_notes`); a rename between the forms is not covered |
-| REQ-IDN-22 | not built | Competing block IDs, twin file names and a reused path no longer stop the open (`a_vault_opens_after_two_devices_named_one_block`, `a_reused_path_does_not_collide_with_the_note_renamed_from_it`); a torn `device.json` still does |
-| REQ-IDN-23 | not built | A copied `device.json` issues the same IDs twice |
+| REQ-IDN-22 | verified | `a_vault_opens_after_two_devices_named_one_block`, `files_that_differ_only_by_unicode_form_open_and_stay_two_notes`, `a_reused_path_does_not_collide_with_the_note_renamed_from_it`, `a_torn_device_state_is_set_aside_and_loses_no_event`, `a_duplicated_event_file_applies_once` (CI) |
+| REQ-IDN-23 | verified | `a_copied_device_folder_takes_a_new_id`, `a_device_state_restored_from_a_backup_starts_a_new_device_and_asks_before_retiring`, `a_torn_device_state_is_set_aside_and_loses_no_event`, `a_device_that_finds_its_own_events_forked_takes_a_new_id` (CI) |
 | REQ-IDN-24 | not built | Temporary handles depend on path and text only, and can be stored as aliases |
 
 ## RET: Device retirement
@@ -82,7 +82,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-RET-07 | verified | `checkpoints_compact_state_and_wait_for_each_active_device_before_pruning`, `pruning_keeps_events_covered_by_an_incomparable_rejected_checkpoint` (CI) |
 | REQ-RET-08 | verified | `a_retired_device_that_returns_reports_what_it_never_published` (CI) |
 | REQ-RET-09 | verified | `retired_device_reemits_anchored_identity_and_alias_history_to_local_report`, `retired_device_aliases_reemitted_identity_to_an_existing_identity`, `retired_device_reconciles_anchored_history_after_a_note_rename` (CI) |
-| REQ-RET-10 | not built | A restore starts a new device and retires the old one without asking |
+| REQ-RET-10 | verified | `a_device_state_restored_from_a_backup_starts_a_new_device_and_asks_before_retiring` (CI) |
 
 ## PAT: Patching and moves
 

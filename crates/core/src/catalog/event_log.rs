@@ -30,7 +30,9 @@ impl Catalog {
         }
         let read = read_catalog(&self.vault_root)?;
         let local = self.device_id();
-        if !read.retirements.contains_key(&local) && read.has_rejected_gap(&local) {
+        if !read.retirements.contains_key(&local)
+            && (read.forked.contains(&local) || read.has_rejected_gap(&local))
+        {
             *self.state.lock().unwrap() = new_device_state(&self.state_path, &self.operation)?;
         }
         let maximal = maximal_checkpoint_hashes(&read.checkpoints);

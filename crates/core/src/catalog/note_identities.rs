@@ -262,7 +262,14 @@ impl Catalog {
     }
 
     pub fn sync_state(&self) -> CatalogSyncState {
-        self.sync_state.lock().unwrap().clone()
+        let mut state = self.sync_state.lock().unwrap().clone();
+        if let Some(notice) = &self.state_notice {
+            state
+                .diagnostics
+                .get_or_insert_default()
+                .push(notice.clone());
+        }
+        state
     }
 
     /// Stable digest used by the rebuildable index to notice identity transitions and
