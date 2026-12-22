@@ -15,7 +15,7 @@ vi.mock("./host", async (importOriginal) => ({
 import { createRoot } from "solid-js";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { commands, installKeys, keyLabelsForCommand, unknownCommandDiagnostics } from "./commands";
+import { commands, commandsForCurrentWorkspace, installKeys, keyLabelsForCommand, unknownCommandDiagnostics } from "./commands";
 import type { LayoutDocument } from "./host";
 import { onAppearanceChange } from "./state/appearance";
 import { setState, state } from "./state/vault";
@@ -546,6 +546,19 @@ describe("block context menu", () => {
     expect(host.querySelector("[role='menu']")).toBeNull();
     dispose();
     uninstall();
+  });
+});
+
+describe("a read-only vault", () => {
+  afterEach(() => setState("readOnly", false));
+
+  it("lists no command that writes to the folder", () => {
+    setState("readOnly", true);
+    const ids = commandsForCurrentWorkspace().map((command) => command.id);
+    for (const id of ["new-note", "new-folder", "rename", "trash", "type.define", "relation.define"]) {
+      expect(ids).not.toContain(id);
+    }
+    expect(ids).toContain("note.open");
   });
 });
 
