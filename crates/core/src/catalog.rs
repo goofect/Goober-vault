@@ -131,6 +131,9 @@ fn operation_lock(state_path: &Path) -> CatalogOperationLock {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CatalogEvent {
     pub format_version: u32,
+    /// Random, so two writers can never name one event alike. Older events have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event_id: Option<String>,
     pub device_id: String,
     pub sequence: u64,
     pub lamport: u64,
@@ -279,6 +282,19 @@ pub struct CatalogDeviceState {
     pub acknowledged_checkpoints: Vec<String>,
 }
 
+impl CatalogEvent {
+    /// What tells a second record of one event from a second event.
+    pub(crate) fn key(&self) -> String {
+        match &self.event_id {
+            Some(id) => id.clone(),
+            None if self.sequence == 0 => {
+                format!("{}:{}:{}", self.device_id, self.kind, self.entity)
+            }
+            None => format!("{}:{}", self.device_id, self.sequence),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct CatalogCheckpoint {
     format_version: u32,
@@ -286,6 +302,10 @@ struct CatalogCheckpoint {
     lamport: u64,
     #[serde(default)]
     retirements: BTreeMap<String, u64>,
+    /// The IDs of the events this checkpoint holds the result of. A second event at a
+    /// covered sequence is told apart by not being listed.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    covered: BTreeSet<String>,
     state: Vec<CatalogEvent>,
 }
 

@@ -5573,12 +5573,17 @@ fn a_catalog_failure_after_a_save_is_reported_and_does_not_hide_the_save() {
         .find(|device_state| device_state.device_id == device)
         .unwrap()
         .last_sequence;
-    let gap = dir
-        .path()
-        .join(".notes-app/catalog")
-        .join(&device)
-        .join(format!("{:020}.json", last_sequence.saturating_sub(1)));
-    assert!(gap.is_file());
+    let prefix = format!("{:020}-", last_sequence.saturating_sub(1));
+    let gap = fs::read_dir(dir.path().join(".notes-app/catalog").join(&device))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with(&prefix)
+        })
+        .unwrap();
     fs::remove_file(gap).unwrap();
     session.shared.catalog.refresh().unwrap();
     assert!(
