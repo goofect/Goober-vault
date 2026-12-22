@@ -151,10 +151,8 @@ fn a_big_integer_in_a_min_or_max_field_is_merged_exactly() {
 /// REQ-PRP-11: a large integer compares exactly against a decimal.
 #[test]
 fn a_big_integer_compares_exactly_with_a_decimal() {
-    for (mode, file, heading) in [("max", "9007199254740993", "9007199254740992.0")] {
-        let opened = open_vault(&total(mode), &scopes(file, heading));
-        assert_exact(&opened, BIG);
-    }
+    let alpha = scopes("9007199254740993", "9007199254740992.0");
+    assert_exact(&open_vault(&total("max"), &alpha), BIG);
 }
 
 /// REQ-PRP-11: a note whose only value is large, in the file or in a heading, opens.
@@ -179,4 +177,162 @@ fn an_inherited_big_integer_stays_exact_under_override() {
         "---\ntotal: 9007199254740993\n---\n## Item\ntext\n",
     );
     assert_exact(&opened, BIG);
+}
+
+/// The live view's `(status, value is absent, has_conflict)` for one key on the heading.
+fn view_row(opened: &Opened, key: &str) -> (String, bool, bool) {
+    opened
+        .index()
+        .query_row(
+            "SELECT status,value_text IS NULL AND value_num IS NULL AND value_int IS NULL
+                    AND value_json IS NULL,has_conflict
+               FROM effective_properties WHERE target_id=?1 AND key=?2",
+            [opened.heading().as_str(), key],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap()
+}
+
+/// The view, the cache and the Host all report `status` and give no value.
+fn assert_no_value(opened: &Opened, key: &str, status: &str) {
+    let property = opened.property(key);
+    assert_eq!(property.value, None, "Host value");
+    assert!(property.conflicted, "Host conflicted");
+    assert_eq!(property.conflict_kind.as_deref(), Some(status), "Host kind");
+    assert_eq!(view_row(opened, key), (status.into(), true, true), "view");
+    let cached: (bool, bool) = opened
+        .index()
+        .query_row(
+            "SELECT value_text IS NULL AND value_num IS NULL AND value_int IS NULL
+                    AND value_json IS NULL,has_conflict
+               FROM cache_effective_properties WHERE target_id=?1 AND key=?2",
+            [opened.heading().as_str(), key],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(cached, (true, true), "cache");
+}
+
+fn field(declaration: &str, mode: &str) -> String {
+    format!(r#"{{"total":{{{declaration}"x-notes":{{"merge":"{mode}"}}}}}}"#)
+}
+
+/// REQ-PRP-07: one wrong-typed scope gives `invalid_type` and no value in every combining mode,
+/// wherever it sits.
+#[test]
+fn a_wrong_typed_scope_is_an_invalid_type_in_the_live_app() {
+    for (declaration, mode, good, bad) in [
+        (r#""type":"array","#, "union", "[Alpha]", "oops"),
+        (r#""type":"array","#, "intersect", "[Alpha]", "oops"),
+        (r#""type":"number","#, "min", "3", "oops"),
+        (r#""type":"number","#, "max", "3", "oops"),
+        ("", "max", "3", "oops"),
+        (
+            r#""type":"string","format":"date","#,
+            "min",
+            "2024-01-01",
+            "7",
+        ),
+    ] {
+        for (file, heading) in [(good, bad), (bad, good)] {
+            eprintln!("{mode}: file {file}, heading {heading}");
+            let opened = open_vault(&field(declaration, mode), &scopes(file, heading));
+            assert_no_value(&opened, "total", "invalid_type");
+        }
+    }
+}
+
+/// REQ-PRP-07: a single wrong-typed value is reported too, and a default does not fill in.
+#[test]
+fn a_lone_wrong_typed_value_is_an_invalid_type() {
+    for declaration in [r#""type":"number","#, r#""type":"number","default":1,"#] {
+        let opened = open_vault(&field(declaration, "max"), "## Item\ntotal:: oops\n");
+        assert_no_value(&opened, "total", "invalid_type");
+    }
+}
+
+/// REQ-PRP-07: `!unset` ends the walk, so a wrong value beyond it is not reached.
+#[test]
+fn a_wrong_typed_value_beyond_unset_is_not_reached() {
+    let opened = open_vault(
+        &field(r#""type":"number","#, "max"),
+        &scopes("oops", "!unset"),
+    );
+    assert_eq!(view_row(&opened, "total"), ("unset".into(), true, false));
+    assert!(!opened.property("total").conflicted);
+}
+
+/// REQ-PRP-10: `min` and `max` over mixed numbers and dates is a type conflict.
+#[test]
+fn mixed_numbers_and_dates_are_a_type_conflict_in_the_live_app() {
+    for mode in ["min", "max"] {
+        for (file, heading) in [("5", "2024-01-01"), ("2024-01-01", "5")] {
+            let opened = open_vault(&field("", mode), &scopes(file, heading));
+            assert_no_value(&opened, "total", "type_conflict");
+        }
+    }
+}
+
+/// REQ-PRP-09: a conflicted scope still adds nothing and the rest combine.
+#[test]
+fn a_conflicted_scope_is_skipped_and_the_rest_combine() {
+    let opened = open_vault(
+        &field(r#""type":"number","#, "max"),
+        "---\ntotal: 3\n---\n## Item\ntotal:: 5\ntotal:: 9\n",
+    );
+    assert_eq!(view_row(&opened, "total"), ("valid".into(), false, false));
+    assert!(!opened.property("total").conflicted);
+}
+
+/// An empty value is not a value of the wrong type: the scope adds nothing and the rest combine,
+/// as `docs/spec/properties-and-schemas.md` says of `null` and empty values.
+#[test]
+fn an_empty_value_adds_nothing_to_a_merge() {
+    for (declaration, mode, good) in [
+        (r#""type":"array","#, "union", "[Alpha]"),
+        (r#""type":"number","#, "max", "3"),
+    ] {
+        for empty in ["null", "\"\""] {
+            let opened = open_vault(&field(declaration, mode), &scopes(good, empty));
+            assert_eq!(view_row(&opened, "total"), ("valid".into(), false, false));
+            assert!(!opened.property("total").conflicted, "{mode} {empty}");
+        }
+    }
+}
+
+/// REQ-PRP-10: a type conflict points at a scope that holds one of the values, not at a nearer
+/// empty one, and the view and the Host agree on it.
+#[test]
+fn a_type_conflict_does_not_point_at_an_empty_scope() {
+    let opened = open_vault(
+        &field("", "min"),
+        "---\ntotal: 5\n---\n## Item\ntotal:: 2024-01-01\n### Part\ntotal:: null\n",
+    );
+    let part = opened
+        .session
+        .blocks("Alpha.md")
+        .unwrap()
+        .blocks
+        .into_iter()
+        .find(|block| block.heading_path.as_deref() == Some("Item#Part"))
+        .expect("the nested heading is indexed")
+        .block
+        .block_id;
+    let view: Option<String> = opened
+        .index()
+        .query_row(
+            "SELECT source_block_id FROM effective_properties WHERE target_id=?1 AND key='total'",
+            [part.as_str()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let sent = opened
+        .session
+        .effective_properties(&part, TODAY)
+        .unwrap()
+        .into_iter()
+        .find(|property| property.key == "total")
+        .unwrap();
+    assert_eq!(view, Some(opened.heading()), "view");
+    assert_eq!(sent.source_block_id, Some(opened.heading()), "Host");
 }
