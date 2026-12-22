@@ -62,8 +62,8 @@ export interface PreviewHooks {
    *  map it. `changed` asks the editor to measure again. Returns a disposer. */
   viewBlock?(from: () => number, body: string, container: HTMLElement, changed: () => void): () => void;
   /** Draws a fenced `view` block read-only from the saved file of `path`, by the source
-   *  line where its fence opens, with at most `rowLimit` rows (D99). Returns a disposer. */
-  staticViewBlock?(path: string, line: number, body: string, container: HTMLElement, rowLimit: number): () => void;
+   *  line where its fence opens (REQ-VUE-12). Returns a disposer. */
+  staticViewBlock?(path: string, line: number, body: string, container: HTMLElement): () => void;
 }
 
 /** What an embed shows, so a block of an ancestor note is not mistaken for that note. */
@@ -73,16 +73,12 @@ function embedKey({ path, anchor, blockId, headingPath }: EmbedContent): string 
   return path + fragment.toLowerCase();
 }
 
-/** Rows a static mirror's view block shows (D99). */
-export const STATIC_VIEW_ROWS = 50;
-
 /** Replaces each `view` code block in rendered note HTML with a static view block (D99).
  *  The rendered `<pre>` carries the fence's source line in `data-sourcepos`. */
 export function drawStaticViewBlocks(
   root: HTMLElement,
   path: string,
   draw: NonNullable<PreviewHooks["staticViewBlock"]>,
-  rowLimit: number,
 ): () => void {
   const disposers: (() => void)[] = [];
   for (const code of [...root.querySelectorAll<HTMLElement>("pre > code.language-view")]) {
@@ -96,7 +92,7 @@ export function drawStaticViewBlocks(
     content.className = "cm-lp-view-block-content";
     box.append(content);
     pre.replaceWith(box);
-    disposers.push(draw(path, line, code.textContent ?? "", content, rowLimit));
+    disposers.push(draw(path, line, code.textContent ?? "", content));
   }
   return () => disposers.splice(0).forEach((dispose) => dispose());
 }
@@ -345,7 +341,7 @@ class EmbedWidget extends WidgetType {
             showSection(staticView, content.html, content.line, content);
             if (hooks.staticViewBlock) {
               this.disposeViews?.();
-              this.disposeViews = drawStaticViewBlocks(staticView, content.path, hooks.staticViewBlock, STATIC_VIEW_ROWS);
+              this.disposeViews = drawStaticViewBlocks(staticView, content.path, hooks.staticViewBlock);
             }
             body.replaceChildren(staticView);
 
