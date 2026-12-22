@@ -473,11 +473,17 @@ pub fn make_block_portable(
         .ok_or_else(|| Error::UnsafePatch("the target block fingerprint is missing".into()))?;
     let anchor = unique_portable_anchor(fingerprint, &analysis, ordinal)?;
     let edited = portable_anchor_edit(source, &offsets, &analysis, block, &anchor)?;
+    let before = snapshot_block_identities(catalog, path, source);
     let outcome = vault.save_note(path, &edited, base)?;
     match outcome {
         SaveOutcome::Saved { revision } => {
+            let carry = AppEdit {
+                kept: None,
+                target: Some(ordinal),
+            };
             let identity_warning = catalog
                 .mint_identity(fingerprint)
+                .and_then(|_| carry_app_edit(catalog, &before, path, &edited, carry))
                 .err()
                 .map(|error| error.to_string());
             Ok(PortableEdit::Saved {
@@ -517,19 +523,15 @@ pub fn patch_property(
     catalog.refresh()?;
     let prepared =
         prepare_property_patch_source(vault.root(), catalog, path, source, &target, key, &patch)?;
+    let before = snapshot_block_identities(catalog, path, source);
     let outcome = vault.save_note(path, &prepared.text, base)?;
     let mut identity_error = None;
-    if let (SaveOutcome::Saved { .. }, Some((block_id, ordinal, old))) =
-        (&outcome, prepared.identity)
-    {
-        let new_analysis = analyze(&prepared.text);
-        if let Some(new) = catalog
-            .fingerprints(path, &prepared.text, &new_analysis)
-            .get(ordinal)
-            && *new != old
-        {
-            identity_error = catalog.transition_identity(&block_id, &old, new).err();
-        }
+    if matches!(outcome, SaveOutcome::Saved { .. }) {
+        let edit = AppEdit {
+            kept: None,
+            target: prepared.identity.map(|(_, ordinal, _)| ordinal),
+        };
+        identity_error = carry_app_edit(catalog, &before, path, &prepared.text, edit).err();
     }
     Ok(Edit {
         outcome,
@@ -853,24 +855,15 @@ pub fn toggle_task(
         status_at..status_at + current.len_utf8(),
         &replacement.to_string(),
     )?;
+    let before = snapshot_block_identities(catalog, path, source);
     let outcome = vault.save_note(path, &edited, base)?;
     let mut identity_error = None;
     if matches!(outcome, SaveOutcome::Saved { .. }) {
-        let changed = analyze(&edited);
-        if let (Some(old), Some(new)) = (
-            fingerprints.get(ordinal),
-            catalog.fingerprints(path, &edited, &changed).get(ordinal),
-        ) && old != new
-        {
-            // A task that was never minted has no durable identity to carry across.
-            identity_error = catalog
-                .identity_for(old)
-                .and_then(|id| match id {
-                    Some(id) => catalog.transition_identity(&id, old, new),
-                    None => Ok(()),
-                })
-                .err();
-        }
+        let edit = AppEdit {
+            kept: None,
+            target: Some(ordinal),
+        };
+        identity_error = carry_app_edit(catalog, &before, path, &edited, edit).err();
     }
     Ok(Edit {
         outcome,

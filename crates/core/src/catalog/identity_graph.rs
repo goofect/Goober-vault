@@ -53,6 +53,8 @@ pub(super) fn identity_candidates_from_events(
             _ => {}
         }
     }
+    let aliases = alias_map_from_events(events);
+    let mut places = Places::new(&identities, &aliases);
     let (transitions, _) = identity_transitions_in_causal_order(events);
     for event in transitions {
         if let Some(items) = event.payload.get("transitions").and_then(Value::as_array) {
@@ -62,22 +64,13 @@ pub(super) fn identity_candidates_from_events(
                     transition.get("to"),
                     transition.get("block_id").and_then(Value::as_str),
                 ) {
-                    remove_identity_id(&mut identities, id);
-                    identities
-                        .entry(to.to_string())
-                        .or_default()
-                        .insert(id.to_string());
+                    places.move_to(&mut identities, id, to.to_string());
                 }
             }
         } else if let Some(to) = event.payload.get("to") {
-            remove_identity_id(&mut identities, &event.entity);
-            identities
-                .entry(to.to_string())
-                .or_default()
-                .insert(event.entity.clone());
+            places.move_to(&mut identities, &event.entity, to.to_string());
         }
     }
-    let aliases = alias_map_from_events(events);
     remove_superseded(&mut identities, events, &aliases);
     identities
         .into_iter()
@@ -306,14 +299,52 @@ pub(super) fn identity_transitions_by_graph(
     (ordered, diagnostics)
 }
 
-pub(super) fn remove_identity_id(
-    identities: &mut HashMap<String, BTreeSet<String>>,
-    block_id: &str,
-) {
-    identities.retain(|_, candidates| {
-        candidates.remove(block_id);
-        !candidates.is_empty()
-    });
+/// Where each ID is bound, so a move does not search every text. Joined IDs move as one.
+struct Places<'a> {
+    aliases: &'a HashMap<String, String>,
+    held: HashMap<String, BTreeSet<(String, String)>>,
+}
+
+impl<'a> Places<'a> {
+    fn new(
+        identities: &HashMap<String, BTreeSet<String>>,
+        aliases: &'a HashMap<String, String>,
+    ) -> Self {
+        let mut held = HashMap::<String, BTreeSet<(String, String)>>::new();
+        for (fingerprint, ids) in identities {
+            for id in ids {
+                held.entry(canonical_alias(aliases, id))
+                    .or_default()
+                    .insert((fingerprint.clone(), id.clone()));
+            }
+        }
+        Self { aliases, held }
+    }
+
+    fn move_to(
+        &mut self,
+        identities: &mut HashMap<String, BTreeSet<String>>,
+        id: &str,
+        to: String,
+    ) {
+        let root = canonical_alias(self.aliases, id);
+        for (fingerprint, bound) in self.held.remove(&root).unwrap_or_default() {
+            if let Some(candidates) = identities.get_mut(&fingerprint) {
+                candidates.remove(&bound);
+                if candidates.is_empty() {
+                    identities.remove(&fingerprint);
+                }
+            }
+        }
+        identities
+            .entry(to.clone())
+            .or_default()
+            .insert(id.to_string());
+        self.held
+            .entry(root)
+            .or_default()
+            .insert((to, id.to_string()));
+    }
 }
 
 pub(super) fn alias_map_from_events(events: &[CatalogEvent]) -> HashMap<String, String> {
@@ -347,6 +378,8 @@ pub(super) fn alias_map_from_events(events: &[CatalogEvent]) -> HashMap<String, 
         }
     }
     aliases.retain(|alias, _| !contested.contains(alias));
+    // Joined IDs read as the smallest of their set (REQ-IDN-17).
+    aliases.extend(joined_ids(events));
     aliases
 }
 
@@ -552,6 +585,21 @@ pub(super) fn active_identity_candidates_from_events(
             && candidates.len() > 1
         {
             candidates.remove(&id);
+        }
+    }
+    // A block whose join was undone stays with the smaller ID.
+    for ((smaller, larger), linked) in link_states(events) {
+        if linked {
+            continue;
+        }
+        let (smaller, larger) = (
+            canonical_alias(&aliases, &smaller),
+            canonical_alias(&aliases, &larger),
+        );
+        for candidates in identities.values_mut() {
+            if smaller != larger && candidates.contains(&smaller) {
+                candidates.remove(&larger);
+            }
         }
     }
     identities

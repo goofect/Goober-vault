@@ -793,6 +793,8 @@ pub(super) fn holds_piped_id(event: &CatalogEvent) -> bool {
             | "property.retire"
             | "alias.add"
             | "identity.orphan"
+            | "identity.link"
+            | "identity.unlink"
             | "note.identity.orphan"
             | "revision.record"
     );

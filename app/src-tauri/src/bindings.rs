@@ -4,6 +4,7 @@ use std::path::Path;
 
 use notes_core::catalog::{
     AppPropertyRestore, AppPropertyState, AppPropertyWrite, CatalogDeviceState, CatalogSyncState,
+    IdentityLink,
 };
 use notes_core::collab::{CollabState, CollabSync};
 use notes_core::constructors::ConstructorSelection;
@@ -173,6 +174,7 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         Hit,
         HitKind,
         IdentityCandidate,
+        IdentityLink,
         IdentityMatch,
         IdentityReview,
         ImportReport,

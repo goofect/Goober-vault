@@ -4978,3 +4978,79 @@ fn an_id_holding_a_pipe_is_refused_from_a_write_and_from_sync() {
             .any(|line| line.contains('|'))
     );
 }
+
+#[test]
+fn the_catalog_is_read_again_only_when_its_files_change() {
+    let vault = tempfile::tempdir().unwrap();
+    let one = tempfile::tempdir().unwrap();
+    let two = tempfile::tempdir().unwrap();
+    let here = Catalog::open(vault.path(), &one.path().join("device.json")).unwrap();
+    for layout in [EventLayout::PerEvent, EventLayout::Segments] {
+        here.set_event_layout(layout);
+        here.ensure_note_identity("a.md").unwrap();
+        here.refresh().unwrap();
+        let read = here.reads();
+        let id = here.ensure_note_identity("a.md").unwrap();
+        here.ensure_note_identity(&format!("{layout:?}.md"))
+            .unwrap();
+        here.set_app_property(&id, "mark", "x".into(), &[]).ok();
+        here.refresh().unwrap();
+        assert_eq!(here.reads(), read, "its own writes need no reread");
+
+        let there = Catalog::open(vault.path(), &two.path().join("device.json")).unwrap();
+        there.set_event_layout(layout);
+        let other = there
+            .ensure_note_identity(&format!("there-{layout:?}.md"))
+            .unwrap();
+        here.refresh().unwrap();
+        assert_eq!(here.reads(), read + 1);
+        assert_eq!(
+            here.note_identity_for_path(&format!("there-{layout:?}.md"))
+                .unwrap()
+                .id,
+            other
+        );
+    }
+}
+
+#[test]
+fn ids_minted_as_device_and_counter_are_read_beside_new_ones() {
+    let dir = tempfile::tempdir().unwrap();
+    let earlier = fingerprint("alpha");
+    let catalog = open(&dir);
+    {
+        let _writer = catalog.operation.lock().unwrap();
+        catalog
+            .append(
+                "identity.mint",
+                "blocks",
+                serde_json::json!({"identities":[{"block_id":"desk:12","fingerprint":earlier}]}),
+            )
+            .unwrap();
+    }
+    drop(catalog);
+
+    // A rebuilt index asks for a block by path, heading, text and rank.
+    let catalog = open(&dir);
+    assert_eq!(catalog.mint_identity(&earlier).unwrap(), "desk:12");
+    let new = catalog.mint_identity(&fingerprint("bravo")).unwrap();
+    assert_eq!(uuid::Uuid::parse_str(&new).unwrap().get_version_num(), 4);
+    catalog
+        .set_app_property("desk:12", "status", Value::from("ready"), &[])
+        .unwrap();
+    drop(catalog);
+
+    let catalog = open(&dir);
+    assert_eq!(
+        catalog.identity_for(&earlier).unwrap().as_deref(),
+        Some("desk:12")
+    );
+    assert_eq!(
+        catalog.identity_for(&fingerprint("bravo")).unwrap(),
+        Some(new)
+    );
+    assert_eq!(
+        catalog.app_property("desk:12", "status").value,
+        Some(Value::from("ready"))
+    );
+}

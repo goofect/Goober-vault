@@ -52,6 +52,12 @@ pub(super) struct ActiveSegment {
     hasher: blake3::Hasher,
 }
 
+impl ActiveSegment {
+    pub(super) fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
 /// One event as a segment line: the event's JSON with `line_hash`, the BLAKE3 of the
 /// other fields, added last, then a newline.
 pub(super) fn hashed_line(event: &CatalogEvent) -> Result<Vec<u8>> {

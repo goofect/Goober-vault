@@ -40,7 +40,8 @@ const review = (id: string): IdentityReview => ({
   from_path: "A.md",
   anchor: "move-me",
   fingerprint,
-  candidates: [{ block_id: "b:1", path: "B.md", matched_by: "authored_anchor" }],
+  candidates: [{ block_id: "b:1", path: "B.md", matched_by: "authored_anchor", line: 1, excerpt: "moved" }],
+  excerpt: null,
   probable_move: true,
 });
 const device = (id: string, over = {}) => ({ device_id: id, retired: false, is_local: false, last_sequence: 3, acknowledged_checkpoints: [], ...over });

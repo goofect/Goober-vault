@@ -502,7 +502,7 @@ The app MUST NOT write a `^block-id` anchor onto a heading. A heading is address
 
 A rename, or a move to another note, made outside the app MUST NOT be healed silently. The app proposes candidates for the person to confirm, and confirming a note rename restores all its block IDs. Changes inside one note follow REQ-IDN-20.
 
-- **Done when:** `external_note_move_keeps_values_orphaned_until_unique_relink_confirmation`, `external_anchor_move_is_suggested_then_keeps_id_after_confirmation`, `pinned_note_identity_follows_in_app_rename_and_does_not_guess_external_moves` pass, and a test to write confirms a note rename and finds every block ID restored.
+- **Done when:** `external_note_move_keeps_values_orphaned_until_unique_relink_confirmation`, `external_anchor_move_is_suggested_then_keeps_id_after_confirmation`, `pinned_note_identity_follows_in_app_rename_and_does_not_guess_external_moves`, `confirming_a_note_rename_restores_every_block_id`, `a_renamed_and_edited_note_is_offered_by_its_recorded_blocks`, `a_file_put_where_a_renamed_note_was_takes_nothing`, `swapped_file_names_offer_each_note_where_its_text_went`, `a_canvas_card_follows_a_confirmed_note_rename` pass.
 - **Approval:** approved
 - **Basis:** INV-SAFE-01
 - **Detail:** [Identity and catalog](spec/identity-and-catalog.md#reviews)
@@ -511,7 +511,7 @@ A rename, or a move to another note, made outside the app MUST NOT be healed sil
 
 Every new note ID, block ID and catalog event ID MUST be a random UUIDv4, which says nothing about a device, path or content. A block ID MUST be carried from one recorded revision of a note to the next, through edits in the app, edits outside it that REQ-IDN-20 decides, and index rebuilds. IDs minted earlier MUST stay valid as opaque strings.
 
-- **Done when:** `block_ids_survive_reopen_and_aliases_resolve_transitively`, `app_edits_keep_generated_ids_for_the_changed_block`, `block_identity_path_tracks_an_in_app_note_rename` pass, and a test to write reads a catalog of `device:counter` IDs beside new UUIDs.
+- **Done when:** `block_ids_survive_reopen_and_aliases_resolve_transitively`, `app_edits_keep_generated_ids_for_the_changed_block`, `block_identity_path_tracks_an_in_app_note_rename`, `ids_minted_as_device_and_counter_are_read_beside_new_ones` pass.
 - **Approval:** approved
 - **Basis:** INV-ANCHOR-01
 - **Detail:** [Identity and catalog](spec/identity-and-catalog.md#identifiers)
@@ -567,7 +567,7 @@ A catalog event that is ingested again MUST be applied once, told apart by its e
 
 A note the app deleted or watched disappear, and later recreated at the same path, MUST get a new identity, and the old app-only values MUST be kept, orphaned, for review. A note with app data in which no recorded block remains, changed while the app was closed, MUST also be treated as new, with the old identity offered for relinking.
 
-- **Done when:** `recreated_note_at_same_path_gets_new_identity_and_keeps_old_values_for_review`, `recreated_note_is_a_review_candidate_even_when_its_content_changed` pass, and a test to write replaces a whole note while the app is closed.
+- **Done when:** `recreated_note_at_same_path_gets_new_identity_and_keeps_old_values_for_review`, `recreated_note_is_a_review_candidate_even_when_its_content_changed`, `a_note_wholly_replaced_while_closed_is_a_new_note`, `an_edited_note_is_still_itself_after_a_restart` pass.
 - **Approval:** approved
 - **Detail:** [Identity and catalog](spec/identity-and-catalog.md#reviews)
 
@@ -582,7 +582,7 @@ Writing an app-only value on a block MUST mint a catalog ID for it first.
 
 Orphaned blocks and unmatched notes MUST show as reviews in `diagnostics`, computed on each device, and dismissals MUST persist across restarts. A review MUST be raised only for an ID that carries something, such as an app value or a canvas card, and MUST show the old excerpt and the candidates, those in the same note first.
 
-- **Done when:** `block_identity_reviews_survive_restart_and_dismissal_tracks_candidates`, `note_identity_reviews_survive_restart_and_match_dismissed_candidate_sets` pass, and a test to write rewrites a block that has a value and reads its excerpt and candidates.
+- **Done when:** `block_identity_reviews_survive_restart_and_dismissal_tracks_candidates`, `note_identity_reviews_survive_restart_and_match_dismissed_candidate_sets`, `a_rewritten_block_shows_its_old_text_and_can_be_relinked`, `candidates_in_the_same_note_come_first`, `a_block_that_carries_nothing_raises_no_review`, `a_block_that_only_a_canvas_card_holds_raises_a_review`, `a_short_common_line_is_not_offered_as_moved_to_another_note`, `a_dismissed_review_stays_dismissed_after_an_unrelated_edit` pass.
 - **Approval:** approved
 - **Detail:** [Identity and catalog](spec/identity-and-catalog.md#reviews)
 
@@ -597,14 +597,14 @@ A rename finished when the vault opens MUST move identities exactly as one finis
 
 Undoing the first write of an app value MUST record `remove`, not an empty value.
 
-- **Done when:** A test to write undoes a first write and reads the `remove` event.
+- **Done when:** `undoing_the_first_write_of_an_app_value_records_a_removal` passes.
 - **Approval:** approved
 
 #### REQ-IDN-17: Competing identities are linked, visibly
 
 Two IDs that claim one block of one revision MUST be linked by a reversible `same_as` record that the person can see and undo. Values under both MUST be kept, and two different values for one key MUST surface as a conflict. A block move MUST NOT link two IDs.
 
-- **Done when:** Tests to write merge two catalogs that each named one block, with agreeing and with clashing values, undo a link, and move a block onto an identical one.
+- **Done when:** `two_ids_for_one_block_are_joined_and_every_device_shows_the_smaller`, `different_values_under_joined_ids_surface_as_a_conflict`, `a_join_can_be_undone_and_is_not_made_again`, `a_join_undone_after_compaction_still_has_both_values`, `a_block_moved_in_front_of_an_identical_one_takes_nothing_from_it` pass.
 - **Approval:** approved
 - **Basis:** INV-SAFE-01
 - **Detail:** [Identity and catalog](spec/identity-and-catalog.md#competing-ids)
@@ -631,7 +631,7 @@ For a note with block IDs, the catalog MUST record each saved revision: a hash o
 
 Without asking, the app MUST re-attach a block ID only when the text equals a recorded revision, an authored `^anchor` unique in the note matches, a whole section or list item with children is unchanged and unique before and after, every longest alignment of the old and new blocks pairs the same two, or an edit made in the app left part of the block's text. Anything else, including rewritten text, splits, merges, interchangeable twins and moves to another note outside the app, MUST be a review.
 
-- **Done when:** Tests to write cover each case above, and see identical blocks ask when one of them is removed.
+- **Done when:** `one_longest_alignment_keeps_its_pairs`, `identical_blocks_ask_when_the_answer_could_be_either`, `a_whole_unique_section_or_item_keeps_its_ids_wherever_it_went`, `an_authored_anchor_keeps_its_block_through_a_rewrite_or_a_move`, `rewritten_split_merged_and_swapped_text_asks`, `a_value_follows_the_one_block_it_can_have_been`, `a_value_waits_for_a_person_when_two_blocks_could_hold_it`, `an_edit_typed_in_the_app_keeps_the_ids_of_the_text_it_left`, `a_save_without_editor_ranges_keeps_only_what_the_text_decides` pass.
 - **Approval:** approved
 - **Basis:** INV-SAFE-01
 - **Detail:** [Identity and catalog](spec/identity-and-catalog.md#matching)
@@ -640,7 +640,7 @@ Without asking, the app MUST re-attach a block ID only when the text equals a re
 
 Every identity lookup MUST compare paths in one Unicode form. Two files on disk whose names differ only in that form MUST stay two notes.
 
-- **Done when:** `files_that_differ_only_by_unicode_form_open_and_stay_two_notes`, `a_block_of_a_decomposed_file_name_takes_an_app_value` pass, and a test to write renames a file between the forms.
+- **Done when:** `files_that_differ_only_by_unicode_form_open_and_stay_two_notes`, `a_block_of_a_decomposed_file_name_takes_an_app_value`, `a_rename_between_unicode_forms_keeps_the_note` pass.
 - **Approval:** approved
 - **Detail:** [Identity and catalog](spec/identity-and-catalog.md#paths)
 
