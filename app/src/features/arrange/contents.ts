@@ -8,6 +8,10 @@ const LABELS: Readonly<Record<string, string>> = {
   editor: "Note",
   file_tree: "Files",
   record: "Properties",
+  search: "Search",
+  tags: "Tags",
+  outline: "Outline",
+  links: "Links",
   diagnostics: "Problems",
   list: "List",
   table: "Table",
@@ -26,6 +30,7 @@ export const PANEL_CHOICES: readonly Choice[] = [
   { key: "editor", label: LABELS.editor, panel: { kind: "editor" } },
   { key: "file_tree", label: LABELS.file_tree, panel: { kind: "file_tree" } },
   { key: "record", label: LABELS.record, panel: { kind: "record", follow_focus: true } },
+  ...["search", "tags", "outline", "links"].map((kind) => ({ key: kind, label: LABELS[kind], panel: { kind } })),
   { key: "diagnostics", label: LABELS.diagnostics, panel: { kind: "diagnostics" } },
 ];
 

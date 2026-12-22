@@ -1,36 +1,12 @@
-import { createResource, createUniqueId, For, Match, Show, Suspense, Switch } from "solid-js";
-import { errorText, host, type TagCount } from "../../host";
-import { pickAndOpenFolder, runSearch, setState, state } from "../../state/vault";
+import { createUniqueId, For, Match, Show, Suspense, Switch } from "solid-js";
+import { pickAndOpenFolder, setState, state } from "../../state/vault";
 import { FileTree } from "../file-tree/FileTree";
 import { SearchField, SearchResults } from "../search/Search";
 import { FilesIcon, OutlineIcon, TagIcon, VaultIcon } from "../icons";
+import { markPanelOnScreen, panelOnScreen } from "../workspace/panelsOnScreen";
 import { Outline } from "./Outline";
 import { sidebarHidden } from "./sidebarState";
-
-function TagList() {
-  const [tags] = createResource(
-    () => state.indexVersion + (state.info ? 1 : 0),
-    () => host.tagList().catch((error: unknown) => `Could not load: ${errorText(error)}`),
-    // A string says why the list could not be read.
-    { initialValue: null as TagCount[] | string | null },
-  );
-  const list = () => (typeof tags.latest === "string" ? undefined : tags.latest);
-  return (
-    <div class="tag-list" role="group" aria-label="Tags">
-      <Show when={list()?.length} fallback={<Show when={tags.latest}><p class="empty" role="status">{list() ? "No tags in this folder." : String(tags.latest)}</p></Show>}>
-        <For each={list()}>
-          {(t) => (
-            <button class="tag-row" title={`#${t.name} (${t.notes})`} style={{ "--depth": String(t.name.split("/").length - 1) }} onClick={() => void runSearch(`#${t.name}`)}>
-              <TagIcon aria-hidden="true" />
-              <span class="tag-name">{t.name.split("/").pop()}</span>
-              <span class="tag-count">{t.notes}</span>
-            </button>
-          )}
-        </For>
-      </Show>
-    </div>
-  );
-}
+import { TagList } from "./TagList";
 
 const VIEWS = [
   { id: "files", label: "Notes", Icon: FilesIcon },
@@ -38,21 +14,27 @@ const VIEWS = [
   { id: "outline", label: "Outline", Icon: OutlineIcon },
 ] as const;
 
+/** A list with a panel of its own is left out here. */
+const views = () => VIEWS.filter((view) => view.id === "files" || !panelOnScreen(view.id));
+const chosen = () => views().find((view) => view.id === state.sidebarView)?.id ?? "files";
+
 /** Arrow keys move between the views, as in any tab list; only the chosen tab is a Tab stop. */
 function onTabsKeyDown(event: KeyboardEvent & { currentTarget: HTMLElement }) {
-  const at = VIEWS.findIndex((view) => view.id === state.sidebarView);
-  const next = event.key === "ArrowRight" ? (at + 1) % VIEWS.length
-    : event.key === "ArrowLeft" ? (at + VIEWS.length - 1) % VIEWS.length
-    : event.key === "Home" ? 0 : event.key === "End" ? VIEWS.length - 1 : null;
+  const shown = views();
+  const at = shown.findIndex((view) => view.id === chosen());
+  const next = event.key === "ArrowRight" ? (at + 1) % shown.length
+    : event.key === "ArrowLeft" ? (at + shown.length - 1) % shown.length
+    : event.key === "Home" ? 0 : event.key === "End" ? shown.length - 1 : null;
   if (next === null) return;
   event.preventDefault();
-  setState("sidebarView", VIEWS[next]!.id);
+  setState("sidebarView", shown[next]!.id);
   event.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]')[next]?.focus();
 }
 
 /** The folder's name (click to open another), the search field, and files, tags or outline. */
 export function Sidebar() {
   const id = createUniqueId();
+  markPanelOnScreen("file_tree");
   return (
     <nav class="sidebar" aria-label={state.info?.name ?? "Folder"} hidden={sidebarHidden() || !state.info}>
       <header class="sidebar-head">
@@ -62,25 +44,27 @@ export function Sidebar() {
         </button>
       </header>
       <Show when={state.info}>
-        <SearchField />
+        <Show when={!panelOnScreen("search")}><SearchField /></Show>
         <Show
-          when={state.query.trim()}
+          when={!panelOnScreen("search") && state.query.trim()}
           fallback={
             <>
-              <div class="sidebar-views" role="tablist" aria-label="List" onKeyDown={onTabsKeyDown}>
-                <For each={VIEWS}>
-                  {(view) => (
-                    <button role="tab" id={`${id}-${view.id}`} aria-controls={id} class="sidebar-view" tabIndex={state.sidebarView === view.id ? 0 : -1} aria-selected={state.sidebarView === view.id} onClick={() => setState("sidebarView", view.id)}>
-                      <view.Icon aria-hidden="true" />
-                      {view.label}
-                    </button>
-                  )}
-                </For>
-              </div>
-              <div id={id} class="sidebar-panel" role="tabpanel" aria-labelledby={`${id}-${state.sidebarView}`}>
+              <Show when={views().length > 1}>
+                <div class="sidebar-views" role="tablist" aria-label="List" onKeyDown={onTabsKeyDown}>
+                  <For each={views()}>
+                    {(view) => (
+                      <button role="tab" id={`${id}-${view.id}`} aria-controls={id} class="sidebar-view" tabIndex={chosen() === view.id ? 0 : -1} aria-selected={chosen() === view.id} onClick={() => setState("sidebarView", view.id)}>
+                        <view.Icon aria-hidden="true" />
+                        {view.label}
+                      </button>
+                    )}
+                  </For>
+                </div>
+              </Show>
+              <div id={id} class="sidebar-panel" role={views().length > 1 ? "tabpanel" : undefined} aria-labelledby={views().length > 1 ? `${id}-${chosen()}` : undefined}>
                 <Switch fallback={<FileTree />}>
-                  <Match when={state.sidebarView === "tags"}><TagList /></Match>
-                  <Match when={state.sidebarView === "outline"}><Suspense><Outline /></Suspense></Match>
+                  <Match when={chosen() === "tags"}><TagList /></Match>
+                  <Match when={chosen() === "outline"}><Suspense><Outline /></Suspense></Match>
                 </Switch>
               </div>
             </>

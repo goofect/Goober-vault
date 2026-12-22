@@ -2099,6 +2099,24 @@ describe("fallback workspace", () => {
   });
 });
 
+describe("bringing a panel forward (REQ-WRK-27)", () => {
+  it("opens the folded dock that holds it, and says when there is none", () => {
+    mount(1200, 800);
+    const setActive = vi.fn();
+    for (const { api } of dock.areaApis) {
+      api.getPanel.mockImplementation((id: string) => api.fromJSON.mock.calls.at(-1)?.[0].panels[id]
+        ? { api: { setActive: () => setActive(id) } }
+        : undefined);
+    }
+    const ask = (kind: string) => !window.dispatchEvent(new CustomEvent("panel:show", { cancelable: true, detail: { kind } }));
+    root.querySelector<HTMLButtonElement>('[aria-label="Fold dock right"]')!.click();
+    expect(ask("record")).toBe(true);
+    expect(setActive).toHaveBeenCalledWith("fallback-record");
+    expect(root.querySelector('[aria-label="Fold dock right"]')).not.toBeNull();
+    expect(ask("tags")).toBe(false);
+  });
+});
+
 describe("Show problems (REQ-WRK-07)", () => {
   const showProblems = () => commandsForCurrentWorkspace().find((command) => command.id === "show-problems")!.run();
   const PANEL = "show-problems";

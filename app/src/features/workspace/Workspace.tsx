@@ -8,6 +8,7 @@ import type { LayoutDock, LayoutNode, PanelViewState, SavedViewTree, WorkspaceSt
 import { DockArea } from "./DockArea";
 import { setState, state } from "../../state/vault";
 import { Sidebar } from "../sidebar/Sidebar";
+import { LinksPanel, OutlinePanel, SearchPanel, TagsPanel } from "../sidebar/StandalonePanels";
 import { restoreSidebarState, setSidebarHidden, sidebarHidden, sidebarWidth, storeSidebarWidth } from "../sidebar/sidebarState";
 import { NoteView } from "../note-view/NoteView";
 import { RecordPanel } from "../record/RecordPanel";
@@ -26,7 +27,7 @@ import { attachWorkspaceTransitionRoot, runWorkspaceTransition, skipWorkspaceTra
 import { frameTask } from "./frameTask";
 import { acceptsPanelDrop, createPanelGroupDragGhost, draggedPanelId, setPanelDragPayload } from "./workspaceDnd";
 import { FALLBACK_LAYOUT_KEY, FALLBACK_PANEL_IDS, fallbackLayoutDocument } from "./fallbackLayout";
-import { findProblems, PROBLEMS_DOCK, PROBLEMS_PANEL, withoutProblems, withProblems } from "./problemsDock";
+import { findPanel, findProblems, PROBLEMS_DOCK, PROBLEMS_PANEL, withoutProblems, withProblems } from "./problemsDock";
 
 // `migration.run` only dispatches this event: the migration sheet and its client load from
 // here on first use, so they add nothing to the entry bundle.
@@ -191,6 +192,10 @@ function panelContent(
             : <RecordPanel />;
         }
         if (name === "diagnostics") return <ProblemsPanel />;
+        if (name === "search") return <SearchPanel />;
+        if (name === "tags") return <TagsPanel />;
+        if (name === "outline") return <OutlinePanel />;
+        if (name === "links") return <LinksPanel />;
         if (name === "layout-placeholder") {
           const message = typeof params?.message === "string"
             ? params.message
@@ -1049,10 +1054,27 @@ export function Workspace() {
   });
 
   /** "Show problems": the panel the layout already has, or one added to the right dock. */
+  const holding = (panelId: string | undefined) => panelId
+    ? Object.entries(areaApis()).find(([, areaApi]) => areaApi.getPanel(panelId))
+    : undefined;
+  const bringForward = ([areaId, areaApi]: NonNullable<ReturnType<typeof holding>>, panelId: string) => {
+    if (areaId !== "root") setDockFolded(state.activeLayoutId ?? FALLBACK_LAYOUT_KEY, areaId, false);
+    areaApi.getPanel(panelId)?.api.setActive();
+  };
+  /** Brings a panel the layout holds to the front. The asker learns that there was one. */
+  const onShowPanel = (event: Event) => {
+    const kind = (event as CustomEvent<{ kind?: string }>).detail?.kind;
+    if (!kind) return;
+    for (const layout of [activeLayoutProjection, ...declaredDockAreas().map((area) => area.layout)]) {
+      const panelId = findPanel(layout, kind);
+      const found = holding(panelId);
+      if (!found) continue;
+      bringForward(found, panelId!);
+      event.preventDefault();
+      return;
+    }
+  };
   const showProblems = () => {
-    const holding = (panelId: string | undefined) => panelId
-      ? Object.entries(areaApis()).find(([, areaApi]) => areaApi.getPanel(panelId))
-      : undefined;
     let panelId = findProblems(activeLayoutProjection)
       ?? declaredDockAreas().map(({ layout }) => findProblems(layout)).find(Boolean);
     let found = holding(panelId);
@@ -1068,9 +1090,7 @@ export function Workspace() {
       }
     }
     if (!found) return;
-    const [areaId, areaApi] = found;
-    if (areaId !== "root") setDockFolded(state.activeLayoutId ?? FALLBACK_LAYOUT_KEY, areaId, false);
-    areaApi.getPanel(panelId!)?.api.setActive();
+    bringForward(found, panelId!);
     if (panelId === PROBLEMS_PANEL) problemsInFront = true;
     shell.querySelector<HTMLElement>(".problems-panel-filters [aria-pressed=true]")?.focus();
   };
@@ -1102,6 +1122,7 @@ export function Workspace() {
     window.addEventListener("workspace:toggle-dock", onToggleDock);
     window.addEventListener("workspace:forget-sizes", onForgetSizes);
     window.addEventListener("problems:show", showProblems);
+    window.addEventListener("panel:show", onShowPanel);
     const dock = createDockview(root, {
       proportionalLayout: true,
       theme,
@@ -1251,6 +1272,7 @@ export function Workspace() {
       window.removeEventListener("workspace:toggle-dock", onToggleDock);
       window.removeEventListener("workspace:forget-sizes", onForgetSizes);
       window.removeEventListener("problems:show", showProblems);
+      window.removeEventListener("panel:show", onShowPanel);
       cancelLayoutWrite();
       registerAreaApi("root", null);
       root.removeEventListener("keydown", onTabKeyDown, true);
