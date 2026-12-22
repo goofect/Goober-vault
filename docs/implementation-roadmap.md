@@ -873,6 +873,15 @@ Setting a list item MUST leave a comment on its line as a comment.
 - **Approval:** approved
 - **Detail:** [Patching and moves](spec/patching-and-moves.md#the-patcher)
 
+#### REQ-PAT-19: New names can be linked
+
+Creating or renaming MUST refuse a new name holding `#`, `^`, `[` or `]` before anything is written. Names that already exist keep working and can be renamed. Rewritten Markdown links MUST encode `#` and `%`.
+
+- **Done when:** `a_new_name_that_links_cannot_spell_is_refused_and_writes_nothing`, `existing_names_that_links_cannot_spell_can_still_be_moved_and_renamed`, `markdown_links_encode_hash_and_percent`, `a_markdown_link_naming_a_file_with_a_hash_follows_that_file`, `a_wikilink_is_never_rewritten_into_a_folder_it_cannot_spell` pass.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Patching and moves](spec/patching-and-moves.md#renames)
+
 ### PRP: Properties and schemas
 
 #### REQ-PRP-01: Add any property from the inspector
