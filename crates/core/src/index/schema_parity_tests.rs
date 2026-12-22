@@ -63,10 +63,10 @@ const KNOWN: &str = "\
 block_resolution: contract-only [\"query_id\", \"canonical_id\", \"file_path\", \"byte_start\", \"byte_end\"], live-only [\"ref_id\", \"block_id\"]
 blocks: contract-only [\"heading_level\", \"authored_anchor\", \"task_counts\"], live-only [\"line_start\", \"line_end\", \"anchor\", \"anchor_status\"]
 combining_scope_diagnostics: absent from the live index
-effective_extreme_properties: contract-only [\"file_id\", \"scope_id\", \"merge_mode\", \"value_int\", \"source_scope_id\", \"depth\", \"status\"], live-only [\"target_id\", \"value_json\", \"source_block_id\", \"inheritance_depth\", \"has_conflict\"]
-effective_list_properties: contract-only [\"file_id\", \"scope_id\", \"merge_mode\", \"source_scope_id\", \"depth\", \"status\"], live-only [\"target_id\", \"value_type\", \"value_num\", \"value_json\", \"source_block_id\", \"inheritance_depth\", \"has_conflict\"]
-effective_properties: contract-only [\"file_id\", \"scope_id\", \"value_int\", \"source_scope_id\", \"depth\", \"axis\", \"status\"], live-only [\"target_id\", \"value_json\", \"source_block_id\", \"inheritance_depth\", \"has_conflict\", \"limit_exceeded\"]
-effective_properties_override: contract-only [\"file_id\", \"scope_id\", \"value_int\", \"source_scope_id\", \"depth\", \"axis\", \"status\"], live-only [\"target_id\", \"value_json\", \"source_block_id\", \"inheritance_depth\", \"has_conflict\"]
+effective_extreme_properties: contract-only [\"file_id\", \"scope_id\", \"merge_mode\", \"source_scope_id\", \"depth\", \"status\"], live-only [\"target_id\", \"value_json\", \"source_block_id\", \"inheritance_depth\", \"has_conflict\"]
+effective_list_properties: contract-only [\"file_id\", \"scope_id\", \"merge_mode\", \"source_scope_id\", \"depth\", \"status\"], live-only [\"target_id\", \"value_type\", \"value_num\", \"value_int\", \"value_json\", \"source_block_id\", \"inheritance_depth\", \"has_conflict\"]
+effective_properties: contract-only [\"file_id\", \"scope_id\", \"source_scope_id\", \"depth\", \"axis\", \"status\"], live-only [\"target_id\", \"value_json\", \"source_block_id\", \"inheritance_depth\", \"has_conflict\", \"limit_exceeded\"]
+effective_properties_override: contract-only [\"file_id\", \"scope_id\", \"source_scope_id\", \"depth\", \"axis\", \"status\"], live-only [\"target_id\", \"value_json\", \"source_block_id\", \"inheritance_depth\", \"has_conflict\"]
 file_effective_properties: absent from the live index
 files: contract-only [\"content_hash\", \"revision\", \"line_ending\"], live-only [\"fts_rowid\", \"size\", \"hash\", \"title_key\", \"lossy\", \"frontmatter_raw\", \"frontmatter_json\"]
 links: contract-only [\"target_file_id\", \"target_anchor\", \"is_embed\"], live-only [\"kind\", \"line\", \"wiki\"]

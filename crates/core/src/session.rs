@@ -2922,4 +2922,6 @@ impl Drop for VaultSession {
 }
 
 #[cfg(test)]
+mod merge_tests;
+#[cfg(test)]
 mod tests;
