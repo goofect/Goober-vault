@@ -78,10 +78,10 @@ describe("live preview views", () => {
     const disposeView = vi.fn();
     const draw = vi.fn(() => disposeView);
 
-    const dispose = drawStaticViewBlocks(root, "item.md", draw, 20);
+    const dispose = drawStaticViewBlocks(root, "item.md", draw);
     try {
       expect(root.querySelector<HTMLElement>(".cm-lp-view-block")?.dataset.scopeId).toBe("view-block");
-      expect(draw).toHaveBeenCalledWith("item.md", 2, "item-view", expect.any(HTMLElement), 20);
+      expect(draw).toHaveBeenCalledWith("item.md", 2, "item-view", expect.any(HTMLElement));
     } finally {
       dispose();
     }
