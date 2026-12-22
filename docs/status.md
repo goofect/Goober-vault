@@ -64,8 +64,8 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-IDN-18 | not built | A block or note that is not found is recorded as gone, and that syncs |
 | REQ-IDN-19 | not built | No revision records |
 | REQ-IDN-20 | not built | Blocks are matched by path, heading, text and rank |
-| REQ-IDN-21 | not built | Some layers normalize paths and others do not |
-| REQ-IDN-22 | not built | Competing block IDs abort indexing |
+| REQ-IDN-21 | not built | Both forms of a name open as two notes (`files_that_differ_only_by_unicode_form_open_and_stay_two_notes`); a rename between the forms is not covered |
+| REQ-IDN-22 | not built | Competing block IDs, twin file names and a reused path no longer stop the open (`a_vault_opens_after_two_devices_named_one_block`, `a_reused_path_does_not_collide_with_the_note_renamed_from_it`); a torn `device.json` still does |
 | REQ-IDN-23 | not built | A copied `device.json` issues the same IDs twice |
 | REQ-IDN-24 | not built | Temporary handles depend on path and text only, and can be stored as aliases |
 
