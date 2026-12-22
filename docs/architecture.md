@@ -27,7 +27,8 @@ file and parallel work rarely meets in the same file.
 - **`VaultSession` by feature.** `session.rs` keeps opening, the index writer thread,
   the watcher and shared state. Its public methods live in `impl VaultSession` blocks in
   `session/`: `workspace`, `reading`, `live`, `lookup`, `views`, `schemas`, `properties`,
-  `edits`, `catalog` and `files`. Methods stay on `VaultSession`, so callers do not
+  `edits`, `catalog`, `files`, `definitions`, `migrations`, `canvas`, `collab`,
+  `move_reports` and `query_subscriptions`. Methods stay on `VaultSession`, so callers do not
   change. A method that only sibling modules call is `pub(super)`.
 - **Stores and features by topic.** `index.rs`, `catalog.rs` and `metadata.rs` keep their
   types and constants; their functions and impl blocks live in `index/`, `catalog/` and
@@ -36,20 +37,25 @@ file and parallel work rarely meets in the same file.
   public items, so `crate::index::...` paths do not change.
 - **Host commands by feature.** Command bodies live in `app/src-tauri/src/commands/`, one
   file per feature (`vault`, `editor`, `properties`, `views`, `catalog`, `drafts`,
-  `lookup`, `files`, `blocks`, `schemas`, `shell`). The `generate_handler!` list stays in
+  `lookup`, `files`, `blocks`, `schemas`, `definitions`, `migrations`, `overlay`,
+  `collab`, `library`, `shell`). The `generate_handler!` list stays in
   `lib.rs`, because the command registry tests read it from there.
 - **Host client by feature.** `app/src/host/transport.ts` holds `invoke`, the vault
   generation and shared helpers; `app/src/host/api/<feature>.ts` holds the methods, one
-  file per Rust command module. `app/src/host/index.ts` spreads them into the single
+  file per Rust command module, plus a few for single surfaces (`canvas`, `context`,
+  `extensions`, `identityLinks`). `app/src/host/index.ts` spreads them into the single
   `host` object that screens use.
-- **Layers in the core.** The top-level modules form a DAG, from bottom to top:
-  - *Domain*: pure logic with no files, SQLite or threads (`markdown`, `source_offset`,
-    `formula`, `predicates`, `rules`, `fingerprint`, `value_type`, `diagnostic`, `error`,
-    `platform`, and a few more). They use only each other.
-  - *Store*: vault files, the SQLite index, the catalog, storage locations, locks and
-    drafts (`vault`, `note`, `storage`, `catalog`, `index`, `drafts`, ...).
-  - *Features*: `metadata`, `query`, `views`, `block_ops`, `ops`, `search`, `migrate`,
-    `context`, ...
+- **Layers in the core.** The top-level modules form a DAG with one enforced layer at each
+  end:
+  - *Domain*: pure logic with no files, SQLite or threads (`constructors`, `css`,
+    `diagnostic`, `error`, `fingerprint`, `formula`, `graph`, `inference_rules`,
+    `index_keys`, `keymap`, `markdown`, `platform`, `predicates`, `rules`,
+    `source_offset`, `value_type`). They use only each other.
+  - *Everything else*: stores (vault files, the SQLite index, the catalog, storage
+    locations, locks, drafts) and features (`metadata`, `query`, `views`, `block_ops`,
+    `ops`, `search`, `migrate`, `context`, ...). These are not strict layers: the index
+    uses `metadata`, `query` and `views`, for example. What holds is that no two modules
+    depend on each other in a circle.
   - *Session*: `VaultSession`, the one front door that owns the writer thread and the
     watcher. Only `lib.rs` names it.
 
@@ -68,8 +74,8 @@ trade-offs or microservices. One process serves one person's vault.
 | Principle | Where it lives in this app |
 | --- | --- |
 | Architectural style | A modular monolith: one Rust core, one host, one renderer, layered as above. Splitting into services would add IPC and failure modes with no scaling gain. |
-| Modularity and interfaces (LLD) | One module per feature on each side of the Host API (`session/`, `commands/`, `host/api/`), with matching names. The Host API is the only interface between renderer and core. |
-| SOLID: dependency direction | Layers depend downward only; `tests/architecture.rs` enforces it. `VaultSession` is a facade: callers see one type, features live in their own files. |
+| Modularity and interfaces (LLD) | Modules split by feature on each side of the Host API (`session/`, `commands/`, `host/api/`), mostly with matching names. The Host API is the only interface between renderer and core. |
+| SOLID: dependency direction | No dependency cycles, and the domain modules depend only on each other; `tests/architecture.rs` enforces both. `VaultSession` is a facade: callers see one type, features live in their own files. |
 | API gateway | The Tauri host: it validates inputs, checks the vault generation, and is the only path from the renderer to the core. The renderer never sends SQL or formulas. |
 | Message queue | The bounded queue into the single index-writer thread. A full queue or missed watcher event schedules a full reconciliation instead of dropping work. |
 | Event-driven architecture | Typed `VaultEvent`s over Tauri channels, tagged with a generation so stale events are dropped. Catalog state is an append-only event log per device. |
@@ -146,7 +152,8 @@ named methods over another `Mutex` field on `Shared`.
   an index that does not match the file list.
 - The core emits typed events such as `file_changed`, `file_renamed`, `index_updated`,
   `diagnostics_changed`, and `index_failed`. The host forwards them through Tauri channels.
-  There are no frontend SQL strings or live-query subscriptions.
+  The renderer sends no SQL. A live view subscribes to a saved or declared query
+  (`query_subscribe`), and the session sends it only the rows that changed.
 - Every `vault_open` gets a higher generation. Events travel as `{ generation, event }`,
   and the host client drops those from older generations; reads whose answer arrives after
   another folder opened are refused with `vault_changed`. Steps that must see one vault
@@ -160,8 +167,8 @@ named methods over another `Mutex` field on `Shared`.
 
 Authored block anchors are identities only while their source text preserves them. A
 heading path, ordinal, line, or byte range is a location in one indexed revision, not a
-durable block identity. Source ranges are stored with the file hash and must be checked
-against the current revision before any future source edit. Front matter is stored as its
+durable block identity. Source ranges are stored with the file hash and are checked
+against the current revision before a source edit. Front matter is stored as its
 raw YAML text plus a JSON tree when parsing succeeds, preserving nested values and lists.
 
 Lookups read derived tables, never note bodies:
@@ -178,8 +185,9 @@ which the core and the editor are both tested against (`docs/obsidian-syntax.md`
 
 ## Catalog and transfer
 
-Generated block IDs live in `.notes-app/catalog`, not in Markdown or SQLite. The per-user
-device ID, sequence and identity counter live beside the index. Fingerprints use the
+Generated block IDs live in `.notes-app/catalog`, not in Markdown or SQLite. They are random
+UUIDs (older `device:counter` IDs are still read). The per-user device ID and last event
+sequence live beside the index. Fingerprints use the
 vault-relative note path, normalized heading path, Comrak node kind, NFC/LF content hash,
 and occurrence rank; authored anchors are not part of that fingerprint. A vault read uses
 provisional IDs and does not mint catalog identities. Explicit edits mint an ID, and app
@@ -252,9 +260,9 @@ it knowingly:
     the rows in view plus overscan in the page (more than 15, fewer than 100), while its
     spacer still has the full height.
 
-## Planned parts and where they attach
+## Extensions, caches and context slices
 
-These are specified in `docs/implementation-roadmap.md`.
+These are specified in `docs/implementation-roadmap.md`, and are built.
 
 - **Extensions (W4, D123, D128).** Built in `crates/ext` (see the package boundary
   above); the host forwards `extension.invoke` and the enable list. An extension is a
@@ -264,7 +272,7 @@ These are specified in `docs/implementation-roadmap.md`.
   save path after the person confirms them. The enabled list is device-local, beside the
   index, never inside the vault.
 - **Caches (D42, D126).** Materialized caches that come with typed queries are named
-  `cache_<name>`. Each is checked in CI against an Appendix A view or a named code oracle
+  `cache_<name>`. Each is checked in CI against a reference view or a named code oracle
   (D104). The derived tables above (`tags`, `aliases`, `blocks`) are not caches.
 - **Context slices (W5, D127).** `notes context <context-id> <note-path>` prints a bounded,
   read-only text packet about a note and its neighbors, built by the core. The Host API
@@ -293,7 +301,7 @@ Off unless `.notes-app/collab.json` shares the note's folder or the whole vault
   writing. Only the holder writes the `.md`, through the ordinary revision-checked save
   (so with a write token). Others only check the file. Nothing reads the `.md` back into
   Yrs, so a write cannot start a loop, and two holders at once write identical bytes.
-- **External edits (7.6).** Bytes no materialization wrote pause writing for every
+- **External edits.** Bytes no materialization wrote pause writing for every
   device; the editor shows its conflict banner and three-way compare, and the confirmed
   text becomes one shared edit that is written over the version compared.
 - **Sync loop (D118).** A watcher event on `yrs/`, `materializations/` or `collab.json`
@@ -309,11 +317,9 @@ Off unless `.notes-app/collab.json` shares the note's folder or the whole vault
 ## Current limits
 
 - The host keeps one active vault session per app process.
-- Watcher notifications currently trigger a vault reconciliation rather than a path-only
-  incremental update. This favors correctness and simple recovery; large-vault scan cost
-  still needs measurement.
+- A watcher notification still walks the whole folder again, although only new, changed or
+  reported notes are hashed. This favors correctness and simple recovery.
 - The revision check narrows stale-save risk but cannot provide a portable filesystem
   compare-and-swap against an unrelated process that writes at exactly the same time.
-- Block-property writes, extensions, and typed live queries are not implemented (roadmap
-  W4 and Stage 3; the UI will never send SQL). Renames do not re-point links whose
-  resolution changes because a new name now collides with theirs.
+- Renames do not re-point links whose resolution changes because a new name now collides
+  with theirs.
