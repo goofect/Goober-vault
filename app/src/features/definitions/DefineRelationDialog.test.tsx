@@ -3,7 +3,7 @@ import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { hostMock } = vi.hoisted(() => ({
-  hostMock: { relationDefinition: vi.fn(), relationDefine: vi.fn() },
+  hostMock: { relationDefinition: vi.fn(), relationDefine: vi.fn(), vaultGeneration: vi.fn() },
 }));
 vi.mock("../../host", () => ({
   host: hostMock,
@@ -27,6 +27,7 @@ let dispose: (() => void) | undefined;
 beforeEach(() => {
   stubDialog();
   hostMock.relationDefinition.mockReset().mockResolvedValue(answers("linked"));
+  hostMock.vaultGeneration.mockReset().mockReturnValue(1);
   hostMock.relationDefine.mockReset().mockResolvedValue(answers("linked", {}, "saved"));
   root = document.createElement("div");
   document.body.append(root);
@@ -54,6 +55,8 @@ const save = async () => {
   root.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
   await flush();
 };
+const description = (element: Element) => (element.getAttribute("aria-describedby") ?? "")
+  .split(" ").map((id) => (id ? root.querySelector(`#${id}`)?.textContent : "")).join(" ").trim();
 async function open(name?: string) {
   openDefineRelation(name);
   await flush();
@@ -72,13 +75,33 @@ describe("Define a relation", () => {
     expect(dialog().textContent).toContain("If Alpha links to Bravo and Bravo links to Charlie, Alpha also links to Charlie.");
   });
 
+  it("saves into the folder it was opened in, never one opened meanwhile", async () => {
+    await open("linked");
+    hostMock.vaultGeneration.mockReturnValue(2);
+    await save();
+    expect(hostMock.relationDefine.mock.calls[0][3]).toBe(1);
+  });
+
+  it("is not closed by the answer to a save that an earlier request sent", async () => {
+    let finish!: (value: unknown) => void;
+    hostMock.relationDefine.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    await open("linked");
+    await save();
+    setDefineRelationRequest(null);
+    await open("linked");
+    finish(answers("linked", {}, "saved"));
+    await flush();
+    expect(dialog().hasAttribute("open")).toBe(true);
+    expect(defineRelationRequest()).toEqual({ name: "linked" });
+  });
+
   it("saves the answers against the revision it read, then closes", async () => {
     hostMock.relationDefinition.mockResolvedValue(answers("linked", {}, "read"));
     await open("linked");
     type(inverse(), " linked_from ");
     transitive().click();
     await save();
-    expect(hostMock.relationDefine).toHaveBeenCalledWith("linked", { ...empty, inverse: "linked_from", transitive: true }, "read");
+    expect(hostMock.relationDefine).toHaveBeenCalledWith("linked", { ...empty, inverse: "linked_from", transitive: true }, "read", 1);
     expect(dialog().hasAttribute("open")).toBe(false);
     expect(defineRelationRequest()).toBeNull();
   });
@@ -90,7 +113,7 @@ describe("Define a relation", () => {
     expect(inverse().value).toBe("");
     expect(inverse().disabled).toBe(true);
     await save();
-    expect(hostMock.relationDefine).toHaveBeenCalledWith("linked", { ...empty, symmetric: true }, null);
+    expect(hostMock.relationDefine).toHaveBeenCalledWith("linked", { ...empty, symmetric: true }, null, 1);
   });
 
   it("keeps the answers when the file changed meanwhile, and saves over only after another try", async () => {
@@ -109,7 +132,7 @@ describe("Define a relation", () => {
     expect(inverse().value).toBe("");
     expect(single().checked).toBe(true);
     await save();
-    expect(hostMock.relationDefine).toHaveBeenLastCalledWith("linked", { ...empty, single: true }, "edited");
+    expect(hostMock.relationDefine).toHaveBeenLastCalledWith("linked", { ...empty, single: true }, "edited", 1);
   });
 
   it("explains a file it cannot read and offers no save", async () => {
@@ -122,11 +145,45 @@ describe("Define a relation", () => {
   });
 
   it("shows why answers were refused, in interface words", async () => {
-    hostMock.relationDefine.mockRejectedValue({ code: "invalid_query", message: "invalid query: Predicate 'linked' is both symmetric and asymmetric." });
+    hostMock.relationDefine.mockRejectedValue({ code: "invalid_query", message: "invalid query: Relation 'Predicate' is both symmetric and asymmetric." });
     await open("linked");
     symmetric().click();
     await save();
-    expect(root.querySelector('[role="alert"]')!.textContent).toBe("Relation 'linked' is both symmetric and asymmetric.");
+    expect(root.querySelector('[role="alert"]')!.textContent).toBe("Relation 'Predicate' is both symmetric and asymmetric.");
+  });
+
+  it("ties the example to its question, and the reason to the box it disables", async () => {
+    await open("linked");
+    expect(description(transitive())).toBe("If Alpha links to Bravo and Bravo links to Charlie, Alpha also links to Charlie.");
+    expect(description(inverse())).toBe("");
+    symmetric().click();
+    expect(inverse().disabled).toBe(true);
+    expect(description(inverse())).toBe("Not needed when it means the same in both directions.");
+    symmetric().click();
+    expect(description(inverse())).toBe("");
+  });
+
+  it("ties a refusal to the other name when that is at fault, and otherwise to Save", async () => {
+    const save_ = () => root.querySelector<HTMLButtonElement>(".definition-actions button[type=submit]")!;
+    const refuse = (message: string) => hostMock.relationDefine.mockRejectedValueOnce({ code: "invalid_query", message: `invalid query: ${message}` });
+    await open("linked");
+    type(inverse(), "linked");
+    refuse("The name from the other note must differ. If it means the same in both directions, say so instead.");
+    await save();
+    expect(description(inverse())).toContain("must differ");
+    expect(inverse().getAttribute("aria-invalid")).toBe("true");
+    expect(description(save_())).toBe("");
+
+    type(inverse(), "a:b");
+    refuse("A relation name cannot contain a colon, square brackets, or a line break.");
+    await save();
+    expect(description(inverse())).toContain("cannot contain a colon");
+
+    refuse("Predicate 'linked' is both symmetric and asymmetric.");
+    await save();
+    expect(description(inverse())).toBe("");
+    expect(inverse().hasAttribute("aria-invalid")).toBe(false);
+    expect(description(save_())).toContain("both symmetric and asymmetric");
   });
 
   it("asks which relation when opened without a name", async () => {
