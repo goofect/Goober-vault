@@ -2,7 +2,7 @@
 
 import { lastRename, newFolder, newNote, selected, setRenaming, trash, undoRename } from "./features/file-tree/actions";
 import { backupWorkspace, exportObsidian, importVault, restoreDrafts } from "./features/catalog";
-import { toggleSidebar } from "./features/sidebar/Sidebar";
+import { setSidebarHidden, toggleSidebar } from "./features/sidebar/Sidebar";
 import { openCommandPalette } from "./features/commands/paletteState";
 import { openLibrary, toggleLibrary } from "./features/library/state";
 import { openConstructorCreation } from "./features/constructors/actions";
@@ -32,6 +32,15 @@ const isMac = navigator.platform.toLowerCase().includes("mac");
 
 function focus(selector: string) {
   document.querySelector<HTMLElement>(selector)?.focus();
+}
+
+function showSidebarView(sidebarView: "tags" | "outline") {
+  setState({ sidebarView, query: "", hits: [] });
+  setSidebarHidden(false);
+  // A declared layout folds its docks on its own flag, not on the sidebar's.
+  document.querySelector(".sidebar")?.closest(".workspace-dock-folded")
+    ?.querySelector<HTMLElement>(".workspace-dock-fold")?.click();
+  focus('.sidebar-view[aria-selected="true"]');
 }
 
 function toggleTheme() {
@@ -145,8 +154,8 @@ export const commands: Command[] = [
   { id: "focus-files", title: "Go to files", keys: "Mod+Shift+E", run: () => focus(".tree") },
   { id: "focus-note", title: "Focus the open note", keys: "Mod+Shift+N", run: () => focus(".cm-content") },
   { id: "toggle-sidebar", title: "Show or hide the sidebar", keys: "Mod+\\", run: toggleSidebar },
-  { id: "show-tags", title: "Show tags", run: () => setState({ sidebarView: "tags", query: "", hits: [] }) },
-  { id: "show-outline", title: "Show outline", run: () => setState({ sidebarView: "outline", query: "", hits: [] }) },
+  { id: "show-tags", title: "Show tags", run: () => showSidebarView("tags") },
+  { id: "show-outline", title: "Show outline", run: () => showSidebarView("outline") },
   { id: "toggle-theme", title: "Switch light and dark", keys: "Mod+Shift+L", run: toggleTheme },
   { id: "toggle-density", title: "Toggle compact density", run: toggleDensity },
   { id: "zoom-in", title: "Zoom in", keys: "Mod+=", run: () => zoom("in") },
