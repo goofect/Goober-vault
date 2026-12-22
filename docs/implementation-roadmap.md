@@ -511,7 +511,7 @@ A rename, or a move to another note, made outside the app MUST NOT be healed sil
 
 Every new note ID, block ID and catalog event ID MUST be a random UUIDv4, which says nothing about a device, path or content. A block ID MUST be carried from one recorded revision of a note to the next, through edits in the app, edits outside it that REQ-IDN-20 decides, and index rebuilds. IDs minted earlier MUST stay valid as opaque strings.
 
-- **Done when:** `block_ids_survive_reopen_and_aliases_resolve_transitively`, `app_edits_keep_generated_ids_for_the_changed_block`, `block_identity_path_tracks_an_in_app_note_rename` pass, and a test to write reads a catalog of `device:counter` IDs beside new UUIDs.
+- **Done when:** `block_ids_survive_reopen_and_aliases_resolve_transitively`, `app_edits_keep_generated_ids_for_the_changed_block`, `block_identity_path_tracks_an_in_app_note_rename`, `ids_minted_as_device_and_counter_are_read_beside_new_ones` pass.
 - **Approval:** approved
 - **Basis:** INV-ANCHOR-01
 - **Detail:** [Identity and catalog](spec/identity-and-catalog.md#identifiers)
@@ -597,7 +597,7 @@ A rename finished when the vault opens MUST move identities exactly as one finis
 
 Undoing the first write of an app value MUST record `remove`, not an empty value.
 
-- **Done when:** A test to write undoes a first write and reads the `remove` event.
+- **Done when:** `undoing_the_first_write_of_an_app_value_records_a_removal` passes.
 - **Approval:** approved
 
 #### REQ-IDN-17: Competing identities are linked, visibly

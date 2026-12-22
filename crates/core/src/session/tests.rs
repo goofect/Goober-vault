@@ -10509,3 +10509,37 @@ fn a_canvas_card_follows_a_confirmed_note_rename() {
         Some("B.md")
     );
 }
+
+#[test]
+fn undoing_the_first_write_of_an_app_value_records_a_removal() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("Alpha.md"), "Entry.\n").unwrap();
+    let (_index_dir, session, _events) = open(&dir);
+    let absent = session.app_property("Alpha.md", "status").unwrap();
+    let written = session
+        .set_app_property("Alpha.md", "status", "ready".into(), &absent.heads)
+        .unwrap();
+
+    session
+        .restore_app_properties(
+            "Alpha.md",
+            &[crate::catalog::AppPropertyRestore {
+                key: "status".into(),
+                value: Value::Null,
+                retire: true,
+                expected_heads: written.heads,
+            }],
+        )
+        .unwrap();
+
+    let record = session
+        .shared
+        .catalog
+        .events()
+        .into_iter()
+        .rfind(|event| event.kind == "property.set")
+        .unwrap();
+    let property = &record.payload["properties"][0];
+    assert_eq!(property["remove"], true);
+    assert!(property.get("value").is_none(), "{property}");
+}
