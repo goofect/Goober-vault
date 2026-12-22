@@ -445,6 +445,27 @@ Every difference between the live index schema and `docs/contracts/schema.sql` M
 - **Done when:** `the_live_schema_differs_from_the_contract_only_where_a014_says` passes.
 - **Approval:** approved
 
+#### REQ-STO-26: Rename and undo stay inside the vault
+
+A rename or move, and its undo, MUST refuse a source or destination that goes through a symlinked folder, changing nothing, and no link rewrite MUST be written through one.
+
+- **Done when:** `a_rename_into_a_linked_folder_is_refused_and_changes_nothing`, `a_rename_out_of_a_folder_that_became_a_link_is_refused`, `undo_is_refused_when_the_old_folder_became_a_link`, `undo_is_refused_when_what_moved_is_now_behind_a_link`, `finishing_or_undoing_a_rename_never_rewrites_through_a_linked_folder` pass.
+- **Approval:** approved
+
+#### REQ-STO-27: Deleted files stay in the vault
+
+When `.trash` is a symbolic link, deleting MUST be refused with nothing moved.
+
+- **Done when:** `trash_refuses_a_linked_trash_folder_and_deletes_nothing` passes.
+- **Approval:** approved
+
+#### REQ-STO-28: A linked app folder is never written
+
+When `.notes-app` is a symbolic link, opening the vault to write and recreating its identity MUST be refused before anything is written through the link.
+
+- **Done when:** `a_linked_app_folder_is_refused_before_anything_is_written_through_it` passes.
+- **Approval:** approved
+
 #### REQ-STO-29: A read-only file is never rewritten
 
 A file whose permissions do not allow this user to change it, or whose read-only attribute is set, MUST NOT be rewritten. A read-only note MUST open read-only, and an operation that would change one MUST be refused, or MUST skip that note and report it.
