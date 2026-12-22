@@ -228,34 +228,6 @@ impl Catalog {
         Ok(ids)
     }
 
-    /// Stops an externally disappeared block from being rediscovered by its old fingerprint.
-    pub fn orphan_identity(&self, id: &str, fingerprint: &BlockFingerprint) -> Result<()> {
-        let _operation = self.operation.lock()?;
-        self.refresh_locked()?;
-        let key = fingerprint.key()?;
-        let events = self.events.lock().unwrap().clone();
-        let aliases = alias_map_from_events(&events);
-        let id = canonical_alias(&aliases, id);
-        let active = active_identity_candidates_from_events(&events);
-        if !active
-            .get(&key)
-            .is_some_and(|candidates| candidates.contains(&id))
-        {
-            return Ok(());
-        }
-        let fingerprint_value: Value =
-            serde_json::from_str(&key).map_err(|error| Error::Catalog(error.to_string()))?;
-        self.append(
-            "identity.orphan",
-            &id,
-            serde_json::json!({"fingerprint":fingerprint_value}),
-        )?;
-        let events = self.events.lock().unwrap().clone();
-        *self.identities.lock().unwrap() = identity_map_from_events(&events);
-        *self.ambiguous_identities.lock().unwrap() = ambiguous_identity_keys(&events);
-        Ok(())
-    }
-
     /// Reserves IDs during an index pass; `flush_identity_mints` persists all chunks in one
     /// immutable event once the pass has completed. The SQLite transaction remains open
     /// until that event is durable.
@@ -300,7 +272,12 @@ impl Catalog {
             let value: Value =
                 serde_json::from_str(&key).map_err(|e| Error::Catalog(e.to_string()))?;
             identities.insert(value.to_string(), id.clone());
-            new.push(serde_json::json!({"counter":counter,"block_id":id,"fingerprint":value}));
+            let mut item = serde_json::json!({"counter":counter,"block_id":id,"fingerprint":value});
+            let superseded = self.superseded_by_mint(&key);
+            if !superseded.is_empty() {
+                item["supersedes"] = Value::Array(superseded);
+            }
+            new.push(item);
             ids.push(id);
         }
         drop(state);
@@ -370,8 +347,7 @@ impl Catalog {
             serde_json::json!({"transitions":transition_values}),
         )?;
         let events = self.events.lock().unwrap().clone();
-        *self.identities.lock().unwrap() = identity_map_from_events(&events);
-        *self.ambiguous_identities.lock().unwrap() = ambiguous_identity_keys(&events);
+        self.publish_identities(&events);
         Ok(())
     }
 
@@ -381,8 +357,7 @@ impl Catalog {
         self.refresh_locked()?;
         self.append_alias_locked(alias_id, canonical_id)?;
         let events = self.events.lock().unwrap().clone();
-        *self.identities.lock().unwrap() = identity_map_from_events(&events);
-        *self.ambiguous_identities.lock().unwrap() = ambiguous_identity_keys(&events);
+        self.publish_identities(&events);
         Ok(())
     }
 
@@ -482,7 +457,7 @@ impl Catalog {
         }
         let events = self.events.lock().unwrap().clone();
         let historical = identity_candidates_from_events(&events);
-        let active = active_identity_candidates_from_events(&events);
+        let active = bound_identity_candidates(&events, &self.unbound.lock().unwrap());
         let active_source_ids = active.get(&from_key).cloned().unwrap_or_default();
         let orphaned_source_ids = historical
             .get(&from_key)
@@ -526,8 +501,7 @@ impl Catalog {
             }),
         )?;
         let events = self.events.lock().unwrap().clone();
-        *self.identities.lock().unwrap() = identity_map_from_events(&events);
-        *self.ambiguous_identities.lock().unwrap() = ambiguous_identity_keys(&events);
+        self.publish_identities(&events);
         Ok(identity)
     }
 }
