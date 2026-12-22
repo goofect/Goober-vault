@@ -308,20 +308,19 @@ export function PropertyInspector(props: Props) {
     setListDraftValues({});
   }));
 
-  type Loaded = { path: string; snapshot: PropertyInspectorData | null };
+  type Loaded = { path: string; snapshot: PropertyInspectorData | null; error?: string };
   const [loaded] = createResource(
     () => [props.path, props.line, props.indexVersion, selectedTarget()] as const,
     ([path, line, _version, target]): Promise<Loaded> => host.propertyInspector(path, line ?? undefined, target)
       .then((snapshot) => ({ path, snapshot }))
-      .catch((error: unknown) => {
-        setMessage(errorText(error));
-        return { path, snapshot: null };
-      }),
+      // Kept with the reply, not in `message`: the next good load then clears it.
+      .catch((error: unknown) => ({ path, snapshot: null, error: errorText(error) })),
     { initialValue: null as Loaded | null },
   );
   // `.latest` keeps the rows on screen, and focus with them, while the same note is read
   // again. Another note's rows are dropped: an edit made in them would go to this note.
-  const data = createMemo(() => loaded.latest?.path === props.path ? loaded.latest.snapshot : undefined);
+  const reply = () => loaded.latest?.path === props.path ? loaded.latest : undefined;
+  const data = createMemo(() => reply()?.snapshot);
 
   createEffect(on(data, (snapshot) => {
     if (!snapshot) return;
@@ -1640,7 +1639,7 @@ export function PropertyInspector(props: Props) {
           </>
         )}
       </Show>
-      <Show when={message()}><p class="property-inspector-message" role="status">{message()}</p></Show>
+      <Show when={reply()?.error || message()}>{(text) => <p class="property-inspector-message" role="status">{text()}</p>}</Show>
     </section>
   );
 }

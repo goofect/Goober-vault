@@ -11,6 +11,7 @@ The `record` panel follows the active note or block.
 - Array controls follow the schema's `items`: `type`, `enum`, `format`, `minimum`, `maximum`, `x-notes.widget`, and `x-notes.kind` (`REQ-EDT-06`).
 - A link slot's picker ranks and labels like `[[` completion and stays inside the predicate's `range` (`REQ-EDT-07`).
 - A muted default has "Set value". A field with no default has no such action (`REQ-EDT-08`).
+- A failed load says why. The message goes when a later load succeeds.
 
 ## Sessions and mirrors
 

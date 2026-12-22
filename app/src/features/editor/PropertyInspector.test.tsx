@@ -367,6 +367,21 @@ describe("PropertyInspector", () => {
     expect(root.querySelector(".property-inspector-message")!.textContent).toBe("This value cannot be patched.");
   });
 
+  it("drops a load error once a later load succeeds", async () => {
+    host.propertyInspector.mockRejectedValueOnce({ code: "busy", message: "The index is busy." });
+    const [version, setVersion] = createSignal(1);
+    root = document.createElement("div");
+    document.body.append(root);
+    dispose = render(() => <PropertyInspector path="A.md" line={8} indexVersion={version()} disabled={() => false} applyMarkdownPatch={applyMarkdownPatch} />, root);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(root.querySelector(".property-inspector-message")!.textContent).toBe("The index is busy.");
+
+    setVersion(2);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(root.querySelector(".property-inspector-list")).not.toBeNull();
+    expect(root.querySelector(".property-inspector-message")).toBeNull();
+  });
+
   it("routes edits while the open note is dirty through its session callback", async () => {
     await mount(false);
     const add = root.querySelector<HTMLSelectElement>('[aria-label="Add property"]')!;
