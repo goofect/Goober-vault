@@ -13,6 +13,8 @@ use std::fs;
 use std::path::Path;
 
 use serde_json::Value;
+use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::char::is_combining_mark;
 
 /// Largest accepted concepts file.
 pub const MAX_CONCEPTS_FILE_BYTES: u64 = 16 * 1024 * 1024;
@@ -22,6 +24,57 @@ pub const MAX_CONCEPTS_PER_FILE: usize = 200_000;
 pub const MAX_LABELS_PER_CONCEPT: usize = 64;
 /// Largest accepted scheme file.
 pub const MAX_SCHEME_FILE_BYTES: u64 = 1024 * 1024;
+
+/// The longest ID the app suggests or accepts for a new concept or scheme.
+pub const MAX_NEW_ID_CHARS: usize = 64;
+
+fn id_char(c: char) -> bool {
+    c.is_alphanumeric() || is_combining_mark(c)
+}
+
+/// The ID suggested for a new concept or scheme (REQ-ONT-33): the name in lower case, each
+/// run of other characters as one hyphen. Empty when the name has nothing to make one from.
+pub fn suggested_id(name: &str) -> String {
+    let mut id = String::new();
+    for c in name.nfc().flat_map(char::to_lowercase) {
+        if id_char(c) {
+            id.push(c);
+        } else if !id.is_empty() && !id.ends_with('-') {
+            id.push('-');
+        }
+    }
+    let id: String = id.chars().take(MAX_NEW_ID_CHARS).collect();
+    id.trim_end_matches('-').to_string()
+}
+
+/// Whether an ID typed for a new concept or scheme may be written.
+pub(crate) fn valid_new_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.chars().count() <= MAX_NEW_ID_CHARS
+        && id.chars().all(|c| id_char(c) || c == '-')
+}
+
+/// One concepts file's concepts, or why the loader would skip the file.
+pub(crate) fn parse_concepts_file(
+    scheme_id: &str,
+    bytes: &[u8],
+) -> Result<Vec<ConceptDecl>, String> {
+    if bytes.len() as u64 > MAX_CONCEPTS_FILE_BYTES {
+        return Err(format!(
+            "concepts/{scheme_id}.ndjson would be larger than {MAX_CONCEPTS_FILE_BYTES} bytes"
+        ));
+    }
+    let mut registry = ConceptRegistry::default();
+    registry.read_concepts(
+        scheme_id,
+        &format!(".notes-app/concepts/{scheme_id}.ndjson"),
+        bytes,
+    );
+    match registry.diagnostics.pop() {
+        Some(problem) => Err(problem.message),
+        None => Ok(registry.concepts),
+    }
+}
 
 const LABEL_KINDS: [&str; 5] = ["pref", "alt", "notation", "symbol", "hidden"];
 const REDIRECT_KINDS: [&str; 3] = ["merged_into", "split_into", "replaced_by"];

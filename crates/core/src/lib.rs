@@ -87,8 +87,9 @@ pub use query::{
 };
 pub use search::{Hit, HitKind};
 pub use session::{
-    EventSink, LinkTarget, NoteIdentityReview, NoteState, RelationDefinition, RelationDraft,
-    SessionStorage, TypeDraft, TypeField, TypeMatch, VaultEvent, VaultSession,
+    ConceptCheck, ConceptQuery, EventSink, ExistingConcept, LinkTarget, NewConcept,
+    NoteIdentityReview, NoteState, RelationDefinition, RelationDraft, SchemeOption, SessionStorage,
+    TypeDraft, TypeField, TypeMatch, VaultEvent, VaultSession,
 };
 pub use source_offset::{LineTerminator, OffsetMapError, SourceEdit, SourceOffsetMap};
 pub use vault::{Diagnostic, DiagnosticKind, EntryKind, TreeEntry, Vault, VaultInfo};
