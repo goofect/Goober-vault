@@ -1831,7 +1831,7 @@ A layout write MUST keep unknown members and key order, refuse a stale revision,
 
 #### REQ-WRK-09: Resizing stays on the device
 
-Resizing a pane MUST change device-local sizes, not the layout file.
+Resizing a pane in the workbench MUST change device-local sizes, not the layout file. Only the layout maker's "Save current sizes to the layout" and Arrange (`REQ-WRK-26`) write sizes to the file.
 
 - **Done when:** The test "stores resized split weights in device-local workspace state" passes.
 - **Approval:** approved
@@ -1970,6 +1970,15 @@ Interface text MUST say "relation", "type", and "property", and MUST NOT say "pr
 - **Done when:** `wording.test.mjs` and `has no separate command for the JSON editor: the layout maker opens it` pass.
 - **Approval:** approved
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#layouts)
+
+#### REQ-WRK-26: A layout can be drawn
+
+The app MUST let you build a whole layout by drawing on the window: divide it anywhere with no grid, fill each space with panels or saved views, and move, swap, or rub out what is there. Each change MUST save itself as one layout edit under `REQ-WRK-08` and MUST be undoable. A change made outside Arrange MUST NOT be overwritten. Everything drawing does MUST also have a way that needs no dragging.
+
+- **Done when:** `Arrange.test.tsx`, `arrangeTree.test.ts`, and `drawing.test.ts` pass, as do `arranging_moves_panels_with_their_ids_and_keeps_unknown_members`, `an_arrangement_that_copies_or_invents_a_part_changes_nothing`, and `an_arrangement_of_a_file_that_changed_is_a_conflict`.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01, INV-SAFE-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#arrange)
 
 ### EXT: Extensions and CLI
 

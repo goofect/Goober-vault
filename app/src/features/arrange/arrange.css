@@ -1,0 +1,112 @@
+/* Arrange: the window as a plan. Loaded with the view, so none of it is in the startup CSS. */
+@layer shell {
+  .arrange {
+    grid-area: workspace;
+    z-index: 5;
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    min-width: 0;
+    min-height: 0;
+    padding: 0 calc(3 * var(--space));
+    background: var(--surface-elevated);
+    color: var(--text-primary);
+    font-size: var(--text-size);
+    outline: none;
+  }
+  .arrange button:not(.link-button) {
+    min-height: var(--button-height);
+    padding: 0 calc(2.5 * var(--space));
+    border: 0;
+    border-radius: var(--radius);
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+  }
+  .arrange button:not(.link-button, .arrange-name):hover:not(:disabled) { background: var(--selection); }
+  .arrange button:disabled { color: var(--text-secondary); opacity: 0.6; cursor: default; }
+  .arrange :is(button, input, .arrange-line):focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+
+  .arrange-bar { display: flex; align-items: center; gap: var(--space); padding: calc(1.5 * var(--space)) 0; }
+  .arrange-names { display: flex; flex: 1; gap: var(--space); min-width: 0; overflow-x: auto; }
+  .arrange-names button { flex: none; max-width: 20ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .arrange .arrange-names button[aria-pressed="true"] { background: var(--surface-overlay); box-shadow: inset 0 0 0 1px var(--border-control); font-weight: 600; }
+  .arrange .arrange-bar .arrange-done, .arrange .arrange-bar .arrange-done:hover { background: var(--accent); color: var(--accent-contrast); font-weight: 600; }
+
+  .arrange-board { position: relative; overflow: hidden; background: var(--surface-base); touch-action: none; user-select: none; -webkit-user-select: none; }
+  .arrange-space { position: absolute; display: grid; place-items: center; box-sizing: border-box; padding: 10px; background: var(--surface-base); cursor: crosshair; }
+  .arrange-space[data-full] { background: var(--surface-elevated); }
+  .arrange-space[data-chosen] { box-shadow: inset 0 0 0 3px var(--accent); }
+  .arrange-space[data-going] { background: var(--danger-bg); }
+  .arrange .arrange-name { max-width: 100%; height: auto; padding: 4px 10px; overflow-wrap: anywhere; line-height: 1.15; text-align: center; }
+  .arrange-space:not([data-full]) .arrange-name { color: var(--text-secondary); }
+  .arrange-space[data-full] .arrange-name { cursor: grab; }
+
+  /* The part to grab is wider than the line drawn in it. */
+  .arrange-line { position: absolute; z-index: 2; display: grid; place-items: center; }
+  .arrange-line[data-dir="row"] { width: 20px; margin-inline-start: -10px; cursor: col-resize; }
+  .arrange-line[data-dir="column"] { height: 20px; margin-block-start: -10px; cursor: row-resize; }
+  .arrange-line::before { content: ""; background: var(--border-control); }
+  .arrange-line[data-dir="row"]::before { width: 3px; height: 100%; }
+  .arrange-line[data-dir="column"]::before { width: 100%; height: 3px; }
+  .arrange-line:is(:hover, [data-held], [data-level])::before { background: var(--accent); }
+  .arrange-line[data-rub]::before { background: repeating-linear-gradient(135deg, var(--danger) 0 4px, transparent 4px 8px); }
+  .arrange-board[data-drawing] :is(.arrange-line, .arrange-space) { cursor: crosshair; }
+
+  .arrange-new { position: absolute; z-index: 3; background: var(--accent); pointer-events: none; }
+  .arrange-new[data-dir="row"] { width: 4px; margin-inline-start: -2px; }
+  .arrange-new[data-dir="column"] { height: 4px; margin-block-start: -2px; }
+  .arrange-box { position: absolute; z-index: 3; background: var(--accent); opacity: 0.16; pointer-events: none; }
+  .arrange-ink { position: absolute; inset: 0; z-index: 4; width: 100%; height: 100%; pointer-events: none; }
+  .arrange-ink polyline { fill: none; stroke: var(--accent); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; opacity: 0.5; }
+  .arrange-tag, .arrange-ghost { z-index: 5; padding: 2px 9px; border-radius: 99px; background: var(--accent); color: var(--accent-contrast); font-size: var(--label-size); font-weight: 600; white-space: nowrap; pointer-events: none; }
+  .arrange-tag, .arrange-ghost { position: absolute; }
+  .arrange-tag { font-variant-numeric: tabular-nums; }
+  .arrange-ghost { translate: 12px 12px; }
+
+  .arrange-first { position: absolute; inset: 0; display: grid; align-content: center; justify-items: start; padding: 0 12%; pointer-events: none; }
+  .arrange-first h2 { margin: 0 0 calc(2 * var(--space)); font-size: clamp(28px, 5vw, 56px); line-height: 1.05; letter-spacing: -0.02em; }
+  .arrange-first p { max-width: 44ch; margin: 0; color: var(--text-secondary); font-size: 1.1em; }
+
+  .arrange-panel {
+    position: absolute;
+    z-index: 6;
+    display: grid;
+    gap: calc(2 * var(--space));
+    align-content: start;
+    box-sizing: border-box;
+    width: 300px;
+    max-width: calc(100% - 16px);
+    padding: calc(3 * var(--space));
+    overflow: auto;
+    border: 1px solid var(--border-control);
+    border-radius: calc(2 * var(--radius));
+    background: var(--surface-overlay);
+    box-shadow: var(--shadow);
+    outline: none;
+    touch-action: auto;
+  }
+  .arrange-panel h2 { margin: 0; font-size: 1.1em; overflow-wrap: anywhere; }
+  .arrange-panel p { margin: 0; color: var(--text-secondary); }
+  .arrange-panel fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+  .arrange-panel legend { padding: 0 0 var(--space); color: var(--text-secondary); font-size: var(--label-size); }
+  .arrange-check { display: flex; align-items: center; gap: calc(2 * var(--space)); min-height: 30px; padding: 0 var(--space); border-radius: var(--radius); cursor: pointer; }
+  .arrange-check:hover { background: var(--selection); }
+  .arrange-check span { min-width: 0; overflow-wrap: anywhere; }
+  .arrange-check input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+  .arrange-parts { display: grid; grid-template-columns: 1fr repeat(3, 40px); gap: var(--space); align-items: center; padding-inline-start: var(--space); }
+  .arrange .arrange-parts button { padding: 0; box-shadow: inset 0 0 0 1px var(--border-control); }
+  .arrange-actions { display: grid; }
+  .arrange .arrange-actions button { padding: 0 var(--space); text-align: start; }
+  .arrange .arrange-actions .arrange-danger { color: var(--danger); }
+  .arrange-field { display: grid; gap: var(--space); }
+
+  .arrange-hint { display: flex; gap: calc(2 * var(--space)); margin: 0; padding: calc(2 * var(--space)) 0; color: var(--text-secondary); min-height: 1.6em; }
+  .arrange-problem { margin: calc(4 * var(--space)); color: var(--danger); }
+
+  @media (pointer: coarse) {
+    .arrange button:not(.link-button, .arrange-name), .arrange-check { min-height: 44px; }
+    .arrange-line[data-dir="row"] { width: 32px; margin-inline-start: -16px; }
+    .arrange-line[data-dir="column"] { height: 32px; margin-block-start: -16px; }
+  }
+}
