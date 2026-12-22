@@ -83,3 +83,16 @@ fn the_sqlite_floor_matches_the_contract() {
     assert_eq!(d["sqlite"]["minimum"].as_str(), Some("3.54.1"));
     assert!(rusqlite::version_number() >= 3_054_001);
 }
+
+#[test]
+fn the_revision_record_limits_match_the_contract() {
+    let d = defaults();
+    assert_eq!(
+        int(&d, "catalog", "excerpt_chars"),
+        crate::catalog::EXCERPT_CHARS as i64
+    );
+    assert_eq!(
+        int(&d, "catalog", "records_per_note"),
+        crate::catalog::RECORDS_PER_NOTE as i64
+    );
+}
