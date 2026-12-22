@@ -97,7 +97,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-PAT-07 | verified | `portable_anchor_format_and_collision_derivation_are_stable`, `move_makes_generated_block_portable_with_deterministic_anchor` (CI) |
 | REQ-PAT-08 | verified | `dismiss_before_the_commit_point_drops_only_the_journal`, `extract_recovery_rolls_forward_after_the_create_only_commit_point`, `dismiss_after_the_commit_point_keeps_both_copies_and_moves_the_identity`, `recovery_never_removes_a_block_edited_after_the_commit` (CI) |
 | REQ-PAT-09 | verified | `extract_heading_to_new_note_shifts_headings_heals_links_and_keeps_block_ids`, `extracting_a_heading_makes_a_note_beside_the_source_and_leaves_an_embed` (CI) |
-| REQ-PAT-10 | verified | `parses_declared_templates_without_expanding_them`, `keeps_unicode_constructor_templates_literal` (CI) |
+| REQ-PAT-10 | verified | `parses_declared_templates_without_expanding_them`, `keeps_unicode_constructor_templates_literal`, `template_values_that_look_like_templates_are_inserted_as_written` (CI) |
 | REQ-PAT-11 | not built | The shared syntax spec has a block `$$` case only |
 | REQ-PAT-12 | waiting | The spike has not been run |
 
