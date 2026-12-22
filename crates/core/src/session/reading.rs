@@ -34,7 +34,7 @@ impl VaultSession {
         let block_ids = self
             .shared
             .catalog
-            .identities_or_provisional(&fingerprints)?;
+            .identities_or_provisional(&fingerprints, source)?;
         let metadata = crate::metadata::extract_properties(source, &analysis, &block_ids);
         let body_tags = analysis
             .tags
@@ -51,7 +51,7 @@ impl VaultSession {
         let target_block = match target {
             crate::metadata::PropertyTarget::File => None,
             crate::metadata::PropertyTarget::Block(block_id) => {
-                Some(self.shared.catalog.resolve_identity(block_id)?)
+                Some(self.shared.catalog.resolve_handle(block_id)?)
             }
         };
         let mut matches = metadata.properties.into_iter().filter(|property| {
@@ -118,7 +118,7 @@ impl VaultSession {
     pub fn block_identity_path(&self, block_id: &str) -> Result<Option<String>> {
         let _published = self.shared.published.read().unwrap();
         self.shared.catalog.refresh()?;
-        let canonical_id = self.shared.catalog.resolve_identity(block_id)?;
+        let canonical_id = self.shared.catalog.resolve_handle(block_id)?;
         let location = self
             .shared
             .reader
