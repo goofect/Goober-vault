@@ -9060,7 +9060,9 @@ fn sync_catalog(from: &std::path::Path, into: &std::path::Path) {
         fs::create_dir_all(&target).unwrap();
         for event in fs::read_dir(device.path()).unwrap().map(|e| e.unwrap()) {
             let to = target.join(event.file_name());
-            if !to.exists() {
+            // A segment grows after it first arrives; the longer copy is the newer one.
+            let held = fs::metadata(&to).map_or(0, |metadata| metadata.len());
+            if event.metadata().unwrap().len() > held {
                 fs::copy(event.path(), to).unwrap();
             }
         }
@@ -9096,6 +9098,162 @@ fn a_vault_opens_after_two_devices_named_one_block() {
             .len(),
         1
     );
+}
+
+/// A device of a two-device vault: its copy of the files and its own local data.
+struct Device {
+    dir: tempfile::TempDir,
+    data: tempfile::TempDir,
+}
+
+impl Device {
+    fn new(files: &[(&str, &str)]) -> Self {
+        let device = Device {
+            dir: tempfile::tempdir().unwrap(),
+            data: tempfile::tempdir().unwrap(),
+        };
+        for (name, text) in files {
+            device.write(name, text);
+        }
+        device
+    }
+
+    fn write(&self, name: &str, text: &str) {
+        fs::write(self.dir.path().join(name), text).unwrap();
+    }
+
+    fn open(&self) -> VaultSession {
+        let session = VaultSession::open(self.dir.path(), self.data.path(), |_| {}).unwrap();
+        session.wait_for_index_barrier().unwrap();
+        session
+    }
+}
+
+fn rescan(session: &VaultSession) {
+    session.reconcile();
+    session.wait_for_index_barrier().unwrap();
+}
+
+fn first_block(session: &VaultSession, path: &str) -> String {
+    session.blocks(path).unwrap().blocks[0]
+        .block
+        .block_id
+        .clone()
+}
+
+fn last_block(session: &VaultSession, path: &str) -> String {
+    let blocks = session.blocks(path).unwrap().blocks;
+    blocks.last().unwrap().block.block_id.clone()
+}
+
+fn mark_of(session: &VaultSession, entity: &str) -> Option<serde_json::Value> {
+    session.app_property(entity, "mark").unwrap().value
+}
+
+#[test]
+fn a_catalog_that_arrives_before_its_note_loses_nothing() {
+    let one = Device::new(&[("Old.md", "x\n")]);
+    let first = one.open();
+    let two = Device::new(&[("Old.md", "x\n")]);
+    sync_catalog(one.dir.path(), two.dir.path());
+    let second = two.open();
+
+    one.write("New.md", "entry\n");
+    rescan(&first);
+    first
+        .set_app_property("New.md", "mark", "NOTE".into(), &[])
+        .unwrap();
+    first
+        .set_app_property(&first_block(&first, "New.md"), "mark", "BLOCK".into(), &[])
+        .unwrap();
+    rescan(&first);
+    let note = first.note_identity_id("New.md").unwrap();
+    let block = first_block(&first, "New.md");
+
+    // the small catalog files reach the second device before the note does
+    sync_catalog(one.dir.path(), two.dir.path());
+    rescan(&second);
+    two.write("New.md", "entry\n");
+    rescan(&second);
+    sync_catalog(two.dir.path(), one.dir.path());
+    rescan(&first);
+
+    for session in [&first, &second] {
+        assert_eq!(session.note_identity_id("New.md").unwrap(), note);
+        assert_eq!(first_block(session, "New.md"), block);
+        assert_eq!(mark_of(session, "New.md"), Some("NOTE".into()));
+        assert_eq!(mark_of(session, &block), Some("BLOCK".into()));
+    }
+}
+
+#[test]
+fn a_catalog_that_arrives_before_an_edit_keeps_the_block_bound() {
+    let one = Device::new(&[("A.md", "draft\n")]);
+    let first = one.open();
+    first
+        .set_app_property(&first_block(&first, "A.md"), "mark", "kept".into(), &[])
+        .unwrap();
+    rescan(&first);
+    let block = first_block(&first, "A.md");
+    let two = Device::new(&[("A.md", "draft\n")]);
+    sync_catalog(one.dir.path(), two.dir.path());
+    let second = two.open();
+    assert_eq!(first_block(&second, "A.md"), block);
+
+    let text = |source: &str| block_fingerprints("A.md", source, &crate::markdown::analyze(source));
+    one.write("A.md", "final\n");
+    first
+        .shared
+        .catalog
+        .transition_identity(&block, &text("draft\n")[0], &text("final\n")[0])
+        .unwrap();
+    rescan(&first);
+
+    sync_catalog(one.dir.path(), two.dir.path());
+    rescan(&second);
+    two.write("A.md", "final\n");
+    rescan(&second);
+    sync_catalog(two.dir.path(), one.dir.path());
+    rescan(&first);
+
+    for session in [&first, &second] {
+        assert_eq!(first_block(session, "A.md"), block);
+        assert_eq!(mark_of(session, &block), Some("kept".into()));
+    }
+}
+
+#[test]
+fn a_value_set_on_retyped_text_reaches_the_other_device() {
+    let text = "keep\n\nentry\n";
+    let one = Device::new(&[("A.md", text)]);
+    let first = one.open();
+    first
+        .set_app_property(&last_block(&first, "A.md"), "mark", "old".into(), &[])
+        .unwrap();
+    rescan(&first);
+    let old = last_block(&first, "A.md");
+    let two = Device::new(&[("A.md", text)]);
+    sync_catalog(one.dir.path(), two.dir.path());
+    let second = two.open();
+
+    one.write("A.md", "keep\n");
+    rescan(&first);
+    two.write("A.md", "keep\n");
+    rescan(&second);
+    one.write("A.md", text);
+    rescan(&first);
+    assert_ne!(last_block(&first, "A.md"), old);
+    first
+        .set_app_property(&last_block(&first, "A.md"), "mark", "new".into(), &[])
+        .unwrap();
+    rescan(&first);
+    let new = last_block(&first, "A.md");
+
+    sync_catalog(one.dir.path(), two.dir.path());
+    two.write("A.md", text);
+    rescan(&second);
+    assert_eq!(last_block(&second, "A.md"), new);
+    assert_eq!(mark_of(&second, &new), Some("new".into()));
 }
 
 const COMPOSED: &str = "Caf\u{e9}.md";
