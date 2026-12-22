@@ -1,6 +1,7 @@
 import { For, onCleanup, onMount, Show } from "solid-js";
 import { cursorPosition, parkedPaths } from "../editor";
 import { unknownCommandDiagnostics } from "../../commands";
+import { currentThemeWarnings } from "../theme/apply";
 import { CatalogStatus } from "../catalog";
 import { UndoIcon } from "../icons";
 import { lastRename, undoRename } from "../file-tree/actions";
@@ -159,6 +160,9 @@ export function StatusBar() {
         {(c) => <span>Line {c().line}, column {c().column}</span>}
       </Show>
       <span class="status-spacer" />
+      <Show when={currentThemeWarnings().length}>
+        {(count) => <span role="status">{count()} theme {count() === 1 ? "warning" : "warnings"}</span>}
+      </Show>
       <Show when={state.diagnostics.length > 0}>
         <details class="status-diagnostics">
           <summary>{diagnosticsSummary(state.diagnostics)}</summary>

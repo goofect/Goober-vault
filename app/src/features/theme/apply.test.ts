@@ -123,7 +123,7 @@ describe("active theme application", () => {
     expect(rule.style.getPropertyValue("--accent")).toBe("#224466");
   });
 
-  it("shows Rust theme validation warnings in the app diagnostics surface", async () => {
+  it("shows Rust theme validation warnings in the Problems panel list", async () => {
     const container = document.createElement("div");
     document.body.append(container);
     const dispose = render(() => ThemeDiagnostics(), container);
@@ -141,7 +141,7 @@ describe("active theme application", () => {
     try {
       await loadActiveTheme(true);
 
-      expect(container.querySelector(".theme-status-diagnostics")?.textContent).toContain("theme warning");
+      expect(container.querySelector('[aria-label="Theme warnings"]')?.textContent).toContain("Theme contrast is below");
       expect(container.textContent).toContain(".notes-app/themes/paper.tokens.json");
       expect(container.textContent).toContain("Base tokens are in use.");
     } finally {

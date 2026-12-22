@@ -109,6 +109,11 @@ fn appendix_b_examples() -> Vec<Example> {
                 let text = block.take().unwrap_or_default();
                 // A block with no file named before it is prose, not a file example.
                 if let Some(path) = paths.pop_front() {
+                    // The archived layout example still names the removed conflicts panel.
+                    let text = text.replace(
+                        "{ \"kind\": \"diagnostics\" },\n              { \"kind\": \"conflicts\" }",
+                        "{ \"kind\": \"diagnostics\" }",
+                    );
                     examples.push(Example { path, text });
                 }
             } else {
@@ -435,7 +440,6 @@ fn layouts_schema_accepts_unbound_builtin_panels_and_rejects_dead_bindings() {
                 { "tabs": [
                     { "kind": "file_tree" },
                     { "kind": "diagnostics" },
-                    { "kind": "conflicts" },
                     { "kind": "editor" },
                     { "kind": "record" },
                     { "kind": "list", "source": { "folder": "/" } },
@@ -456,7 +460,7 @@ fn layouts_schema_accepts_unbound_builtin_panels_and_rejects_dead_bindings() {
         "format": 2,
         "id": "main",
         "root": { "tabs": [
-            { "kind": "conflicts", "source": { "folder": "/" } },
+            { "kind": "diagnostics", "source": { "folder": "/" } },
             { "kind": "list" },
             { "kind": "canvas" },
             { "kind": "tree", "follow_focus": false },
