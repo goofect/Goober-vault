@@ -17,4 +17,13 @@ describe("link target source positions", () => {
     expect(span?.target).toBe("Alpha");
     expect(span?.targetFrom).toBe(line.indexOf("(Alpha") + 1);
   });
+
+  it("takes a whole destination written in angle brackets", () => {
+    const line = 'Read [x](<My note (old).md> "Title")';
+    const span = linkSpanAt(line, line.indexOf("["));
+
+    expect(span?.target).toBe("My note (old).md");
+    expect(span?.targetFrom).toBe(line.indexOf("My"));
+    expect(span?.to).toBe(line.length);
+  });
 });
