@@ -1585,7 +1585,7 @@ fn dismiss_after_the_commit_point_keeps_both_copies_and_moves_the_identity() {
         .unwrap();
     let before = ["Source.md", "Destination.md", "Referrer.md"].map(|n| note(&fixture, n));
     // Harder still: something minted the destination copy its own identity meanwhile.
-    let moved = moved_fingerprints(vault.root(), &journal).unwrap();
+    let moved = moved_fingerprints(&fixture.catalog, vault.root(), &journal).unwrap();
     fixture.catalog.mint_identity(&moved[0].2).unwrap();
 
     dismiss_block_move(

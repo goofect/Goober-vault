@@ -46,7 +46,7 @@ use crate::markdown::{Analysis, AnchorStatus, LinkKind, analyze, link_name};
 use crate::metadata::{
     DiagnosticSeverity, EffectiveProperty, ExtractedProperty, FieldSchema, Metadata,
     MetadataDiagnostic, PropertyOrigin, PropertyType, ResolvedSchema, SchemaRegistry,
-    WorkspaceProblem, block_fingerprints, extract_properties, resolve_effective_properties,
+    WorkspaceProblem, extract_properties, resolve_effective_properties,
 };
 use crate::note::{NoteFile, Revision};
 use crate::query::{QueryFilter, QueryOperator, QueryPage, QueryRequest, QueryRow, QueryScope};
