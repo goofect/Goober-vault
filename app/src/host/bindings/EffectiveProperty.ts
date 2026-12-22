@@ -23,7 +23,9 @@ source_block_id: string | null, origin: PropertyOrigin,
 axis: string | null, inheritance_depth: number, conflicted: boolean,
 /**
  * Why the value is conflicted: `duplicate` (the scope holds the key twice), `storage`
- * (markdown and catalog both hold it) or `catalog_heads` (the catalog has diverging
- * heads). `None` when not conflicted or when the source is not an indexed row.
+ * (markdown and catalog both hold it), `catalog_heads` (the catalog has diverging
+ * heads), `invalid_type` (a combining merge reached a value of the wrong type) or
+ * `type_conflict` (`min` or `max` reached both numbers and dates). `None` when not
+ * conflicted or when the source is not an indexed row.
  */
 conflict_kind?: string, diagnostics: Array<MetadataDiagnostic>, };

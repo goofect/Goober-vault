@@ -8,9 +8,14 @@ import type { RelationDefinition, RelationDraft, TypeDraft } from "../types";
 export const definitionsApi = {
   /** One relation's answers as the definition file has them now. */
   relationDefinition: (name: string) => read<RelationDefinition>("relation_definition", { name }),
-  /** Saves a relation's answers. `expectedHash` is the revision that was read, or null. */
-  relationDefine: (name: string, draft: RelationDraft, expectedHash: string | null) =>
-    invoke<RelationDefinition>("relation_define", { name, draft, expectedHash, generation }),
-  /** Writes a new type file and returns its path. An existing type is never replaced. */
-  typeDefine: (draft: TypeDraft) => invoke<string>("type_define", { draft, generation }),
+  /** The open folder's generation. A dialog keeps the one it opened in and writes with it. */
+  vaultGeneration: () => generation,
+  /** Saves a relation's answers. `expectedHash` is the revision that was read, or null.
+   *  Refused if another folder was opened since `openedIn`. */
+  relationDefine: (name: string, draft: RelationDraft, expectedHash: string | null, openedIn: number) =>
+    invoke<RelationDefinition>("relation_define", { name, draft, expectedHash, generation: openedIn }),
+  /** Writes a new type file and returns its path. An existing type is never replaced.
+   *  Refused if another folder was opened since `openedIn`. */
+  typeDefine: (draft: TypeDraft, openedIn: number) =>
+    invoke<string>("type_define", { draft, generation: openedIn }),
 };

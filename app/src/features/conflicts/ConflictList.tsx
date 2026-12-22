@@ -15,7 +15,10 @@ function conflictLabel(conflict: WorkspaceConflict): string {
 /** Vault-wide conflict review for catalog heads, schema heads, sync copies, and open editors. */
 export function ConflictList() {
   const [conflicts, setConflicts] = createSignal<WorkspaceConflict[]>([]);
-  const [loading, setLoading] = createSignal(false);
+  /** The vault whose first reply, good or not, has arrived. */
+  const [answered, setAnswered] = createSignal<string | null>(null);
+  // Only the first read is announced: a later one keeps what is on screen.
+  const loading = () => Boolean(state.vaultKey) && answered() !== state.vaultKey;
   const [error, setError] = createSignal<string | null>(null);
   const [message, setMessage] = createSignal<string | null>(null);
   const [selectedEditor, setSelectedEditor] = createSignal<string | null>(null);
@@ -29,18 +32,19 @@ export function ConflictList() {
     const request = ++requestSequence;
     if (!vaultKey) {
       setConflicts([]);
-      setLoading(false);
+      setAnswered(null);
       setError(null);
       return;
     }
-    setLoading(true);
-    setError(null);
     void host.workspaceConflicts().then((next) => {
-      if (request === requestSequence && state.vaultKey === vaultKey) setConflicts(next);
+      if (request !== requestSequence || state.vaultKey !== vaultKey) return;
+      setConflicts(next);
+      setError(null);
+      setAnswered(vaultKey);
     }).catch((cause: unknown) => {
-      if (request === requestSequence && state.vaultKey === vaultKey) setError(errorText(cause));
-    }).finally(() => {
-      if (request === requestSequence && state.vaultKey === vaultKey) setLoading(false);
+      if (request !== requestSequence || state.vaultKey !== vaultKey) return;
+      setError(errorText(cause));
+      setAnswered(vaultKey);
     });
   });
 
@@ -88,9 +92,12 @@ export function ConflictList() {
         setMessage(null);
         const vaultKey = state.vaultKey;
         if (!vaultKey) return;
-        void host.workspaceConflicts().then(setConflicts).catch((cause: unknown) => setError(errorText(cause)));
+        void host.workspaceConflicts().then((next) => {
+          setConflicts(next);
+          setError(null);
+        }).catch((cause: unknown) => setError(errorText(cause)));
       }}>Refresh conflicts</button>
-      <Show when={error()}>{(text) => <p role="alert">Could not load conflicts: {text()}</p>}</Show>
+      <Show when={!loading() && error()}>{(text) => <p role="alert">Could not load conflicts: {text()}</p>}</Show>
       <Show when={message()}>{(text) => <p role="status">{text()}</p>}</Show>
       <Show when={loading()}><p role="status">Loading conflicts…</p></Show>
       <Show when={!loading() && conflicts().length === 0 && editors().length === 0 && !error()}>

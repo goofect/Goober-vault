@@ -116,7 +116,11 @@ where
                 ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        for property in properties.iter_mut().filter(|property| property.conflicted) {
+        // A merge with no value already says why.
+        for property in properties
+            .iter_mut()
+            .filter(|property| property.conflicted && property.conflict_kind.is_none())
+        {
             let key = property.key.to_lowercase();
             property.conflict_kind = rows
                 .iter()
