@@ -14,3 +14,11 @@ export const [defineTypeRequest, setDefineTypeRequest] = createSignal<{ path: st
 export function openDefineType(path: string): void {
   setDefineTypeRequest({ path });
 }
+
+export const [newConceptRequest, setNewConceptRequest] =
+  createSignal<{ name: string; done: (inner: string) => void } | null>(null);
+
+/** Opens "New concept" for a typed name. `done` gets what to write inside the link's brackets. */
+export function openNewConcept(name: string, done: (inner: string) => void): void {
+  setNewConceptRequest({ name, done });
+}

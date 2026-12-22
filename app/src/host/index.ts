@@ -3,8 +3,8 @@
 //
 // `host` is one object, assembled from one API per feature in `./api/` (matching the
 // Rust command modules in `app/src-tauri/src/commands/`). Screens keep calling
-// `host.<method>`; the split only decides which file a method lives in. Two exceptions:
-// `./api/canvas` and `./api/identityLinks` are not spread into `host`, so their calls stay
+// `host.<method>`; the split only decides which file a method lives in. Three exceptions:
+// `./api/canvas`, `./api/identityLinks` and `./api/concepts` are not spread into `host`, so their calls stay
 // out of the entry bundle; the lazily loaded screens import them directly.
 
 import { shellApi } from "./api/shell";
