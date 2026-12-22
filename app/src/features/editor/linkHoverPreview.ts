@@ -6,8 +6,6 @@ import { linkSpanAt } from "./linkTarget";
 const HOVER_DELAY_MS = 300;
 const MAX_HTML_CHARS = 32_768;
 const MAX_EXCERPT_CHARS = 280;
-/** Rows a view block shows in a hover preview (D99). */
-export const HOVER_VIEW_ROWS = 20;
 const VIEW_PRE = /<pre\b[^>]*>\s*<code class="language-view"[^>]*>[\s\S]*?<\/code>\s*<\/pre>/gi;
 
 /** The `view` blocks of a preview's HTML, by source line and body. The HTML is parsed in
@@ -196,7 +194,7 @@ class LinkHoverPreview {
         box.className = "cm-lp-view-block cm-lp-view-block-static";
         box.dataset.scopeId = VIEW_BLOCK_SCOPE_ID;
         this.popup.append(box);
-        this.disposeViews.push(draw(content.path, block.line, block.body, box, HOVER_VIEW_ROWS));
+        this.disposeViews.push(draw(content.path, block.line, block.body, box));
       }
     }
     this.popup.hidden = false;
