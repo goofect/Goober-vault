@@ -42,8 +42,7 @@ Code: `app/src/features/editor/`. The editor calls the host only through `Editor
 1. **Missing files use `not_found`. Implemented.** An underlying I/O
    `NotFound` maps to HostError code `not_found`; a path absent from the current vault
    snapshot remains `not_in_vault`. `check` continues to return its `missing` state.
-   The editor should treat both HostError codes as a removed note; its current
-   `NOT_FOUND_CODES` set needs to add `not_found`.
+   The editor treats both HostError codes as a removed note (`NOT_FOUND_CODES`).
 2. **`note_create(path, text) -> String`. Implemented (2026-12-06).** It accepts only a
    safe vault-relative Markdown path, requires the parent folder to exist, and never
    overwrites (`already_exists`). By the person's decision there is no save-as and no
@@ -146,7 +145,7 @@ UI behaviour this relies on:
 - After a clean import the imported folder is opened; any `mismatched` file stops that and
   is shown as an error. Reports stay in the status bar until closed.
 - There are no named or built-in workspace modes. Block-ID lookups
-  and schema resolution (`schema.resolve`) are in the Stage 2 proposal below.
+  and schema resolution are in the Stage 2 section below.
 
 ## Host implementation status
 
@@ -158,8 +157,7 @@ active vault. Switching vaults invalidates URLs from the previous vault.
 Index lookups are implemented (Claude, at the person's request, 2026-12-06):
 `linkSuggest(query)`, `noteAnchors(path)`, `tagList()`, `tagNotes(tag)`,
 `propertyNotes(key, value?)`, `propertyKeys()` and `propertyValues(key)`. The editor uses
-all but `propertyKeys`/`propertyValues` (property autocompletion in the properties panel
-is still to do).
+all but `propertyKeys`/`propertyValues` (no screen calls those two yet).
 
 File operations are implemented (same request): `noteCreate`, `folderCreate`,
 `pathRename` (with link rewriting, a recovery journal and `renameUndo`) and `pathTrash`,
@@ -188,8 +186,9 @@ and generated bindings are available; the UI can now build on these APIs.
 
 - `base` and every `expected…` revision are the note's **file** revision from
   `noteRead`/`noteSave`, never an index revision.
-- Before any write the UI saves every dirty open note and disables the action while a note
-  is dirty or saving (roadmap D22, "Save first"). The Host never patches under an open
+- Before a block or schema write the UI saves dirty open notes and disables the action while
+  a note is dirty or saving. A property edit on an open note goes through that note's editor
+  session instead (`propertyPatchPreview`, below). The Host never patches under an open
   buffer; a stale revision is the safety net.
 - A stale revision is a typed outcome (`conflict`), not an error, except where noted. Other
   refusals are `HostError` codes; the message is shown as written.
@@ -233,7 +232,7 @@ The flags are computed by the core so the UI never copies its kind rules:
 
 | Need | Host API | Result |
 | --- | --- | --- |
-| Leave a read-only mixed-line-ending note | `noteNormalizeLineEndings(path, base)` | `SaveOutcome`. Offered on the read-only banner; mixed endings stay read-only until Stage 4 (roadmap D13). |
+| Give a note one line ending | `noteNormalizeLineEndings(path, base)` | `SaveOutcome`. Only on request. Notes with mixed endings are editable without it, and no screen offers it yet. |
 | Give a block a portable anchor | `blockMakePortable(path, base, blockId)` | `PortableEdit` |
 | Review a block move | `blockMovePlan(source, destination, expectedSource, expectedDestination)` | `BlockMovePlanSummary`. Writes nothing. A new plan replaces the previous one. |
 | Commit the reviewed move | `blockMoveCommit(moveId)` | `BlockMoveReport` |
@@ -241,12 +240,14 @@ The flags are computed by the core so the UI never copies its kind rules:
 | Commit the reviewed extraction | `blockExtractCommit(moveId)` | `BlockMoveReport`; follows the same journal, recovery and `block_move_updated` event as a move. `stale_plan` when the source, a listed referrer, or the indexed set of linking notes changed since the plan. Status: `implemented`. |
 | Moves left unfinished | `blockMovesIncomplete()` | `IncompleteBlockMove[]` |
 | Retry an unfinished move | `blockMoveResume(moveId)` | `BlockMoveReport` |
+| Finish an unfinished move | `blockMoveFinish(moveId, confirmed)` | `BlockMoveFinish`: `finished` with a report, or `changed` listing notes that changed since the plan. `confirmed` names the changed revisions the person accepted. |
+| Dismiss an unfinished move | `blockMoveDismiss(moveId)` | Drops the journal without writing any note. |
 
 Refusal codes the UI handles: `block_gone`, `block_ambiguous`, `block_not_portable`,
 `duplicate_anchor` (make portable and plan); `stale_plan` (a plan or commit whose revisions
 no longer match: nothing is written, the UI says the notes changed and offers a fresh
 plan); `unknown_plan` (commit with a plan the Host no longer holds); `unknown_move`
-(resume of a move the Host has no journal for).
+(resume, finish or dismiss of a move the Host has no journal for).
 
 `blockMovePlan`, `blockMoveCommit` and `blockMoveResume` may take a moment while the Host
 waits for earlier saves to be indexed; the UI shows them as busy.
@@ -548,6 +549,6 @@ disk, as the CLI does, so a plan never comes from an index that trails an extern
 
 ### Later round
 
-Not needed by the UI yet: `blockMoveDiscard`. The consumer's rules: `base` is a file
+The consumer's rules: `base` is a file
 revision. Markdown property controls on an open note use its current session draft; catalog
 value edits and cross-store promote/demote still need a defined undo transaction rule.

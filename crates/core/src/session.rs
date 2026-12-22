@@ -957,6 +957,7 @@ pub struct SessionStorage {
 }
 
 pub use crate::drafts::note_has_unsaved_draft;
+pub use concepts::{ConceptCheck, ConceptQuery, ExistingConcept, NewConcept, SchemeOption};
 pub use definitions::{RelationDefinition, RelationDraft, TypeDraft, TypeField, TypeMatch};
 
 /// In a vault's store folder.
@@ -2293,6 +2294,7 @@ fn publish_move_report(shared: &Shared, report: BlockMoveReport) {
 mod canvas;
 mod catalog;
 mod collab;
+mod concepts;
 mod definitions;
 mod edits;
 mod files;

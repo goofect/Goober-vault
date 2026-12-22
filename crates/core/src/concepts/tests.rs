@@ -221,3 +221,26 @@ fn a_bad_concepts_file_in_a_pack_skips_that_file_only_and_names_the_pack() {
     assert_eq!(registry.diagnostics.len(), 1);
     assert_eq!(registry.diagnostics[0].path, "vocab/pk/concepts/bad.ndjson");
 }
+
+#[test]
+fn a_suggested_id_is_the_name_in_lower_case_with_hyphens() {
+    for (name, id) in [
+        ("Free Will", "free-will"),
+        ("  C++ / notes!  ", "c-notes"),
+        ("Area 51", "area-51"),
+        ("\u{c9}ternit\u{e9}", "\u{e9}ternit\u{e9}"),
+        ("E\u{301}ternite\u{301}", "\u{e9}ternit\u{e9}"),
+        (
+            "\u{939}\u{93f}\u{928}\u{94d}\u{926}\u{940}",
+            "\u{939}\u{93f}\u{928}\u{94d}\u{926}\u{940}",
+        ),
+        ("!!!", ""),
+    ] {
+        assert_eq!(suggested_id(name), id, "{name:?}");
+    }
+    // Long names are cut to 64 characters, never ending in a hyphen.
+    assert_eq!(
+        suggested_id(&format!("{} b", "a".repeat(63))),
+        "a".repeat(63)
+    );
+}

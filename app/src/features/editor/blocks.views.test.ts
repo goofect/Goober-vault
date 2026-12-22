@@ -6,7 +6,7 @@ import { EditorView, type Decoration } from "@codemirror/view";
 import { describe, expect, it, vi } from "vitest";
 import { blockDecorations, blockPreview, coreViewBlocksChanged } from "./blocks";
 import { drawStaticViewBlocks, focusEffect, focusedField, type PreviewHooks, previewHooks } from "./livePreview";
-import { HOVER_VIEW_ROWS, linkPreviewExcerpt, previewViewBlocks } from "./linkHoverPreview";
+import { linkPreviewExcerpt, previewViewBlocks } from "./linkHoverPreview";
 import { obsidianMarkdown } from "./markdownSyntax";
 
 function extensions(hooks: PreviewHooks) {
@@ -293,14 +293,13 @@ describe("fenced view blocks", () => {
     const root = document.createElement("div");
     root.innerHTML = html;
     const dispose = vi.fn();
-    const draw = vi.fn((_path: string, _line: number, _body: string, container: HTMLElement, _rowLimit: number) => {
+    const draw = vi.fn((_path: string, _line: number, _body: string, container: HTMLElement) => {
       container.textContent = "drawn";
       return dispose;
     });
-    const disposeAll = drawStaticViewBlocks(root, "Host.md", draw, 50);
+    const disposeAll = drawStaticViewBlocks(root, "Host.md", draw);
     expect(draw).toHaveBeenCalledOnce();
     expect(draw.mock.calls[0].slice(0, 3)).toEqual(["Host.md", 3, "entries\n"]);
-    expect(draw.mock.calls[0][4]).toBe(50);
     expect(root.querySelector(".cm-lp-view-block-static")?.textContent).toBe("drawn");
     expect(root.querySelector("code.language-js")).not.toBeNull();
     disposeAll();
@@ -315,7 +314,6 @@ describe("fenced view blocks", () => {
     } as unknown as Parameters<typeof previewViewBlocks>[0];
     expect(previewViewBlocks(content)).toEqual([{ line: 3, body: '{"kind":"list","source":"focus"}\n' }]);
     expect(linkPreviewExcerpt(content)).toBe("Intro After");
-    expect(HOVER_VIEW_ROWS).toBe(20);
     expect(document.body.innerHTML).not.toContain("language-view");
   });
 });

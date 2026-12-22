@@ -95,7 +95,7 @@ afterEach(() => {
 
 type Load = (cursor: string | null, sort: SavedViewSort[] | null) => Promise<ViewBlockResult>;
 
-function mount(load: Load, options: { body?: string; mode?: "live" | "static"; rowLimit?: number; save?: (sort: SavedViewSort[] | null) => Promise<SavedViewDocument>; path?: string } = {}) {
+function mount(load: Load, options: { body?: string; mode?: "live" | "static"; save?: (sort: SavedViewSort[] | null) => Promise<SavedViewDocument>; path?: string } = {}) {
   const container = document.createElement("div");
   document.body.append(container);
   const opened: string[] = [];
@@ -104,7 +104,6 @@ function mount(load: Load, options: { body?: string; mode?: "live" | "static"; r
     body: options.body ?? "entries",
     path: options.path ?? "Host.md",
     mode: options.mode ?? "live",
-    rowLimit: options.rowLimit,
     save: options.save,
     load,
     onOpenEntry: (entry) => opened.push(entry.note),
@@ -204,12 +203,12 @@ describe("view blocks", () => {
   it("renders static board groups read-only and marks the shown count as partial", async () => {
     const first = row("Alpha/One.md");
     const second = row("Alpha/Two.md");
-    const board = mount(() => Promise.resolve(ready("board", [first, second], {
+    const board = mount(() => Promise.resolve(ready("board", [first], {
       groupBy: "group",
       groups: [{ value: "Alpha", entity_ids: [first.entity_id, second.entity_id] }],
       next: "Alpha/Two.md",
       total: 5,
-    })), { mode: "static", rowLimit: 1 });
+    })), { mode: "static" });
     await settle();
 
     expect(board.container.querySelector(".workspace-board-heading")?.textContent).toContain("group: Alpha");
@@ -313,13 +312,13 @@ describe("view blocks", () => {
   });
 
   it("draws a static block read-only, capped at its row limit, and counts the rest", async () => {
-    const rows = Array.from({ length: 20 }, (_, index) => row(`Alpha/Entry ${index + 1}.md`));
+    const rows = Array.from({ length: 26 }, (_, index) => row(`Alpha/Entry ${index + 1}.md`));
     rows[0] = {
       ...rows[0],
       rules: { styles: [{ target: "row", set: { style_tag: ["static-row"] } }], diagnostics: [] },
     };
     const load = vi.fn<Load>(() => Promise.resolve(ready("table", rows, { total: 26 })));
-    const { container } = mount(load, { mode: "static", rowLimit: 20 });
+    const { container } = mount(load, { mode: "static" });
     await settle();
     expect(container.querySelectorAll(".view-block-static-table tbody tr")).toHaveLength(20);
     expect(container.querySelector<HTMLElement>(".view-block-static-table tbody tr")?.getAttribute("data-style")).toBe("static-row");
@@ -331,7 +330,7 @@ describe("view blocks", () => {
       ...row("Alpha/One.md"),
       rules: { styles: [{ target: "row", set: { style_tag: ["static-row"] } }], diagnostics: [] },
     };
-    const list = mount(() => Promise.resolve(ready("tree", [listRow], { total: 1 })), { mode: "static", rowLimit: 20 });
+    const list = mount(() => Promise.resolve(ready("tree", [listRow], { total: 1 })), { mode: "static" });
     await settle();
     expect(list.container.querySelector(".view-block-static-list")?.textContent).toBe("One");
     expect(list.container.querySelector<HTMLElement>(".view-block-static-list li")?.getAttribute("data-style")).toBe("static-row");
