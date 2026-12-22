@@ -19,6 +19,8 @@ vi.mock("../../host", () => ({
   errorText: (error: unknown) => String((error as { message?: unknown })?.message ?? error),
 }));
 
+const openNote = vi.hoisted(() => vi.fn());
+vi.mock("../../state/vault", async (original) => ({ ...await original<object>(), openNote }));
 vi.mock("../theme/apply", () => ({ currentThemeWarnings: () => themeMock.warnings }));
 vi.mock("../editor/registry", () => ({ conflictedEditorSessions: () => [] }));
 
@@ -211,6 +213,26 @@ describe("ProblemsPanel", () => {
 
     expect(root.textContent).toContain("entries/entry-2.md");
     expect(root.textContent).not.toContain("entries/entry-1.md");
+  });
+
+  it("opens a row's note, and offers nothing for a path that is not a note", async () => {
+    hostMock.workspaceProblems.mockResolvedValue([
+      problem(0),
+      { ...problem(1), path: ".notes-app/types/item.json" },
+      { ...problem(2), path: "" },
+    ]);
+    dispose = render(() => <ProblemsPanel />, root);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const rows = [...root.querySelectorAll<HTMLElement>(".problems-panel-item")];
+
+    rows[0].querySelector<HTMLButtonElement>("button")!.click();
+    rows[0].querySelector("p")!.click();
+    expect(openNote.mock.calls).toEqual([["entries/entry-0.md"], ["entries/entry-0.md"]]);
+    for (const row of rows.slice(1)) {
+      expect(row.querySelector("button")).toBeNull();
+      row.click();
+    }
+    expect(openNote).toHaveBeenCalledTimes(2);
   });
 
   it("reports an endpoint failure in the panel", async () => {

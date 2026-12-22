@@ -1,5 +1,5 @@
 import { createDockview, type DockviewApi, type DockviewTheme, type SerializedDockview } from "dockview";
-import { batch, createEffect, createSignal, For, onCleanup, onMount, Show, Suspense, untrack } from "solid-js";
+import { batch, createEffect, createSignal, For, on, onCleanup, onMount, Show, Suspense, untrack } from "solid-js";
 import { render } from "solid-js/web";
 import "../../styles/workspace.css";
 import "../../styles/workspace-vendor.css";
@@ -24,6 +24,7 @@ import { attachWorkspaceTransitionRoot, runWorkspaceTransition, skipWorkspaceTra
 import { frameTask } from "./frameTask";
 import { acceptsPanelDrop, createPanelGroupDragGhost, draggedPanelId, setPanelDragPayload } from "./workspaceDnd";
 import { FALLBACK_LAYOUT_KEY, FALLBACK_PANEL_IDS, fallbackLayoutDocument } from "./fallbackLayout";
+import { findProblems, PROBLEMS_DOCK, PROBLEMS_PANEL, withoutProblems, withProblems } from "./problemsDock";
 
 // `migration.run` only dispatches this event: the migration sheet and its client load from
 // here on first use, so they add nothing to the entry bundle.
@@ -171,7 +172,7 @@ function panelContent(
       const moveTargets = () => {
         const layoutId = state.activeLayoutId;
         const document = state.layoutRegistry?.layouts.find((layout) => layout.spec.id === layoutId);
-        return document && !document.read_only ? layoutMoveTargets(document, panelId) : [];
+        return document && !document.read_only && panelId !== PROBLEMS_PANEL ? layoutMoveTargets(document, panelId) : [];
       };
       const content = () => {
         if (name === FILE_TREE_COMPONENT) return <Sidebar />;
@@ -421,7 +422,16 @@ export function Workspace() {
   const [workspaceSized, setWorkspaceSized] = createSignal(false);
   const [shellDimensions, setShellDimensions] = createSignal({ width: 0, height: 0 });
   const [mainAreaVisible, setMainAreaVisible] = createSignal(true);
-  const [dockAreas, setDockAreas] = createSignal<DockAreaProjection[]>([]);
+  const [declaredDockAreas, setDockAreas] = createSignal<DockAreaProjection[]>([]);
+  const [problemsShown, setProblemsShown] = createSignal(false);
+  const [problemsDockSize, setProblemsDockSize] = createSignal(PROBLEMS_DOCK.dock.size);
+  // A window resize rebuilds the fallback docks; this keeps the chosen tab in front.
+  let problemsInFront = true;
+  createEffect(on(() => [state.vaultKey, state.activeLayoutId], () => setProblemsShown(false), { defer: true }));
+  /** The docks on screen: a layout without a right dock gets one while Problems is shown. */
+  const dockAreas = () => problemsShown() && !declaredDockAreas().some(({ dock }) => dock.side === "right")
+    ? [...declaredDockAreas(), PROBLEMS_DOCK]
+    : declaredDockAreas();
   const [areaApis, setAreaApis] = createSignal<Record<string, DockviewApi>>({});
   const [fallbackDockSizes, setFallbackDockSizes] = createSignal<Record<string, number>>({});
   const [fallbackFoldedDocks, setFallbackFoldedDocks] = createSignal<Record<string, boolean>>({});
@@ -592,6 +602,10 @@ export function Workspace() {
     panelContent(id, name, readPanelPreferences, writePanelPreferences, areaId, movePanelTo);
 
   const recordActiveTab = (layoutId: string, groupId: string, panelId: string) => {
+    if (panelId === PROBLEMS_PANEL || panelId === FALLBACK_PANEL_IDS.record) {
+      problemsInFront = panelId === PROBLEMS_PANEL;
+    }
+    if (panelId === PROBLEMS_PANEL) return;
     if (layoutId === FALLBACK_LAYOUT_KEY && state.activeLayoutId === null) return;
     setActiveTabsByLayout((current) => {
       const layoutTabs = current[layoutId] ?? {};
@@ -605,6 +619,15 @@ export function Workspace() {
     : foldedDocksByLayout()[layoutId]?.[dockId] ?? false;
 
   const setDockFolded = (layoutId: string, dockId: string, folded: boolean) => {
+    // The dock made for Problems closes instead of folding.
+    if (dockId === PROBLEMS_DOCK.dock.id) {
+      if (folded) {
+        setProblemsShown(false);
+        // Its button went with it; without this, focus falls to the page.
+        shell.querySelector<HTMLElement>(".workspace-main .dv-active-tab")?.focus();
+      }
+      return;
+    }
     if (layoutId === FALLBACK_LAYOUT_KEY && state.activeLayoutId === null) {
       if (dockId === "left") {
         setSidebarHidden(folded);
@@ -633,9 +656,13 @@ export function Workspace() {
     ? dock.side === "left" || dock.side === "right"
       ? fallbackDockTrackSizes()[dock.side]
       : dock.size
-    : dockSizesByLayout()[layoutId]?.[dock.id] ?? dock.size;
+    : dock === PROBLEMS_DOCK.dock ? problemsDockSize() : dockSizesByLayout()[layoutId]?.[dock.id] ?? dock.size;
 
   const setDockSize = (layoutId: string, dockId: string, size: number) => {
+    if (dockId === PROBLEMS_DOCK.dock.id) {
+      setProblemsDockSize(size);
+      return;
+    }
     setDockSizesByLayout((current) => ({
       ...current,
       [layoutId]: { ...(current[layoutId] ?? {}), [dockId]: size },
@@ -664,12 +691,12 @@ export function Workspace() {
         for (const [areaId, areaApi] of Object.entries(areaApis())) {
           const expected = areaId === "root"
             ? activeLayoutProjection
-            : dockAreas().find((area) => area.dock.id === areaId)?.layout ?? null;
+            : declaredDockAreas().find((area) => area.dock.id === areaId)?.layout ?? null;
           if (!expected) continue;
           const capture = captureLayoutWeights(
             document,
             expected,
-            areaApi.toJSON(),
+            withoutProblems(areaApi.toJSON()),
             areaId,
             untrack(splitWeightsByLayout)[layoutId] ?? {},
           );
@@ -687,9 +714,9 @@ export function Workspace() {
       const areaId = writeAreaId ?? "root";
       const expected = areaId === "root"
         ? activeLayoutProjection
-        : dockAreas().find((area) => area.dock.id === areaId)?.layout ?? null;
+        : declaredDockAreas().find((area) => area.dock.id === areaId)?.layout ?? null;
       if (!expected) return;
-      const snapshot = dock.toJSON();
+      const snapshot = withoutProblems(dock.toJSON());
       if (writeCause === "resize") {
         const capture = captureLayoutWeights(
           document,
@@ -1015,6 +1042,33 @@ export function Workspace() {
     }
   });
 
+  /** "Show problems": the panel the layout already has, or one added to the right dock. */
+  const showProblems = () => {
+    const holding = (panelId: string | undefined) => panelId
+      ? Object.entries(areaApis()).find(([, areaApi]) => areaApi.getPanel(panelId))
+      : undefined;
+    let panelId = findProblems(activeLayoutProjection)
+      ?? declaredDockAreas().map(({ layout }) => findProblems(layout)).find(Boolean);
+    let found = holding(panelId);
+    if (!found) {
+      panelId = PROBLEMS_PANEL;
+      found = holding(panelId);
+      if (!found) {
+        // Off first, so a tab the person closed is added again.
+        problemsInFront = true;
+        setProblemsShown(false);
+        setProblemsShown(true);
+        found = holding(panelId);
+      }
+    }
+    if (!found) return;
+    const [areaId, areaApi] = found;
+    if (areaId !== "root") setDockFolded(state.activeLayoutId ?? FALLBACK_LAYOUT_KEY, areaId, false);
+    areaApi.getPanel(panelId!)?.api.setActive();
+    if (panelId === PROBLEMS_PANEL) problemsInFront = true;
+    shell.querySelector<HTMLElement>(".problems-panel-filters [aria-pressed=true]")?.focus();
+  };
+
   onMount(() => {
     const detachTransitionRoot = attachWorkspaceTransitionRoot(shell);
     const onToggleDock = (event: Event) => {
@@ -1028,6 +1082,7 @@ export function Workspace() {
       setDockFolded(layoutId, dockId, !isDockFolded(layoutId, dockId));
     };
     window.addEventListener("workspace:toggle-dock", onToggleDock);
+    window.addEventListener("problems:show", showProblems);
     const dock = createDockview(root, {
       proportionalLayout: true,
       theme,
@@ -1175,6 +1230,7 @@ export function Workspace() {
       detachTransitionRoot();
       detachSplitKeyboardResize();
       window.removeEventListener("workspace:toggle-dock", onToggleDock);
+      window.removeEventListener("problems:show", showProblems);
       cancelLayoutWrite();
       registerAreaApi("root", null);
       root.removeEventListener("keydown", onTabKeyDown, true);
@@ -1204,7 +1260,7 @@ export function Workspace() {
     return (
       <DockArea
         dock={area.dock}
-        layout={area.layout}
+        layout={area.dock.side === "right" && problemsShown() ? withProblems(area.layout, problemsInFront) : area.layout}
         folded={isDockFolded(layoutId, area.dock.id)}
         size={effectiveDockSize(layoutId, area.dock)}
         maximumSize={maximumDockSize(layoutId, area.dock)}

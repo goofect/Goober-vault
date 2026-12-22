@@ -199,6 +199,7 @@ export const commands: Command[] = [
   { id: "type.define", title: "Make a type from this note", run: makeTypeFromNote },
   // The workspace chunk opens the sheet on this event, so the entry bundle stays at budget.
   { id: "migration.run", title: "Run a migration", run: () => { if (state.info) window.dispatchEvent(new Event("migrations:open")); } },
+  { id: "show-problems", title: "Show problems", run: () => window.dispatchEvent(new Event("problems:show")) },
   {
     id: "block.make_portable",
     title: "Make block portable",
