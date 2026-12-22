@@ -9563,7 +9563,10 @@ fn a_read_only_note_opens_read_only_and_refuses_every_write() {
     let task = session
         .shared
         .catalog
-        .identities_or_provisional(&block_fingerprints("Alpha.md", source, &analyze(source)))
+        .identities_or_provisional(
+            &block_fingerprints("Alpha.md", source, &analyze(source)),
+            source,
+        )
         .unwrap()[task]
         .clone();
 
