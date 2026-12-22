@@ -6,7 +6,7 @@ How the `PAT` rules of [the rulebook](../implementation-roadmap.md#pat-patching-
 
 Rules: REQ-PAT-01 and REQ-PAT-02.
 
-All conversions between UTF-16 (the editor) and UTF-8 (the files) go through `SourceOffsetMap` (INV-OFFSET-01). An offset inside a UTF-8 character, a surrogate pair or a CRLF is refused. A file with mixed line endings keeps each one, and a new line uses the ending of the line beside it.
+All conversions between UTF-16 (the editor) and UTF-8 (the files) go through `SourceOffsetMap` (INV-OFFSET-01). An offset inside a UTF-8 character, a surrogate pair or a CRLF is refused. A file with mixed line endings keeps each one, and a new line uses the ending of the line beside it. Where an edit would put a lone CR right before an LF, a new break after the CR is written as CR, and otherwise an LF is added between them, so the two never read as one CRLF.
 
 ## The patcher
 
