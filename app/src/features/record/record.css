@@ -64,6 +64,9 @@
   .property-inspector-inherited { @apply grid gap-1 text-fg-muted; }
   .property-inspector-inherited > summary { @apply cursor-pointer; }
   .property-inspector-inherited .property-inspector-row { @apply pl-3; grid-template-columns: minmax(6rem, 1fr) minmax(6rem, 2fr) auto auto; }
+  /* "Define" is a fourth item on a link row, so it gets a column, and the key and gaps give it room. */
+  .property-inspector-list .property-inspector-row:has(> .property-inspector-define) { @apply gap-2; grid-template-columns: minmax(3rem, 1fr) minmax(0, 3fr) auto auto; }
+  .property-inspector-list .property-inspector-define { grid-row: 1; grid-column: 4; }
   .property-inspector-value { @apply min-w-0 truncate text-fg; }
   /* An empty value says so, rather than leaving a blank cell. */
   .property-inspector-value:empty::before { content: "\2014"; @apply text-fg-muted; }
