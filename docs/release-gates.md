@@ -8,7 +8,7 @@ installer unless it passes. Gate 4 cannot run in CI.
 | Gate | What it checks | Where |
 | --- | --- | --- |
 | 1. SQLite version and Cargo audit | The bundled SQLite is at least 3.54.1 (not 3.54.0, not 3.52.x). `Cargo.lock` has one `libsqlite3-sys` (0.41.0 or later), one `rusqlite` (0.44.0 or later), and none of `sqlx-sqlite`, `matrix-sdk-sqlite`, `sqlcipher-src`. | `crates/core/tests/gate_sqlite_lockfile.rs` |
-| 2. Oracle fuzzing | `docs/contracts/schema.sql` effective-property views against an independent Rust model, for every merge mode, with duplicate and storage conflicts, malformed and NULL lists, mixed JSON item types, number/date mixing, integers above 2^53, and `!unset`. Also parent cycles, cross-file parents, self-edge metrics, and list reordering above relations. | `crates/core/tests/gate_oracle_fuzz.rs` |
+| 2. Oracle fuzzing | The effective-property views of the live index schema and of `docs/contracts/schema.sql`, each against an independent Rust model, for every merge mode, with duplicate and storage conflicts, malformed and NULL lists, mixed JSON item types, number/date mixing, integers above 2^53, and `!unset`. Also parent cycles, cross-file parents, self-edge metrics, and list reordering above relations. | `crates/core/tests/gate_oracle_fuzz.rs` |
 | 3. Sync and eviction fuzzing | Conflict copies, `ops-2.jsonl`, `.syncthing.*`, `~syncthing~`, 0-byte stubs and placeholder files injected into the vault and the catalog, in any subset: open never aborts, notes keep their bytes, catalog history is never rewritten or removed. | `crates/core/tests/gate_sync_resilience.rs` |
 | 4. Physical-device CJK IME | Manual. See below. | Release checklist |
 
