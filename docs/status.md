@@ -88,7 +88,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 
 | ID | State | Evidence |
 | --- | --- | --- |
-| REQ-PAT-01 | verified | `maps_mixed_line_endings_and_preserves_untouched_bytes`, `bom_round_trips_and_normalization_is_explicit`, `rejects_offsets_inside_utf8_characters_surrogates_and_crlf` (CI) |
+| REQ-PAT-01 | verified | `maps_mixed_line_endings_and_preserves_untouched_bytes`, `bom_round_trips_and_normalization_is_explicit`, `rejects_offsets_inside_utf8_characters_surrogates_and_crlf`, `an_edit_beside_a_lone_cr_never_joins_two_line_breaks_into_one`, `every_small_edit_keeps_the_editor_text_and_the_untouched_bytes` (CI) |
 | REQ-PAT-02 | verified | `invalid_utf8_note_is_read_only_to_the_patch_command`, `link_slot_patch_refuses_a_non_utf8_note_without_changing_its_bytes` (CI) |
 | REQ-PAT-03 | verified | `patch_preserves_bom_crlf_and_unicode_bytes`, `frontmatter_span_patching_preserves_the_d46_lossless_yaml_corpus`, `task_toggle_uses_the_declared_complete_character` (CI) |
 | REQ-PAT-04 | verified | `saving_unchanged_text_does_not_touch_the_file` (CI) |

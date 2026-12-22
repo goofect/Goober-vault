@@ -730,7 +730,7 @@ Restoring a device from a backup MUST start a new device. Retiring the old one M
 
 `SourceOffsetMap` MUST round-trip LF, CRLF, lone CR, mixed endings, emoji, and BOM, changing no byte it was not asked to change.
 
-- **Done when:** `maps_mixed_line_endings_and_preserves_untouched_bytes`, `bom_round_trips_and_normalization_is_explicit`, `rejects_offsets_inside_utf8_characters_surrogates_and_crlf` pass.
+- **Done when:** `maps_mixed_line_endings_and_preserves_untouched_bytes`, `bom_round_trips_and_normalization_is_explicit`, `rejects_offsets_inside_utf8_characters_surrogates_and_crlf`, `an_edit_beside_a_lone_cr_never_joins_two_line_breaks_into_one`, `every_small_edit_keeps_the_editor_text_and_the_untouched_bytes` pass.
 - **Approval:** approved
 - **Basis:** INV-OFFSET-01
 - **Detail:** [Patching and moves](spec/patching-and-moves.md#offsets)

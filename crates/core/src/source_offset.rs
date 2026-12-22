@@ -281,6 +281,7 @@ impl SourceOffsetMap {
 
     /// Applies an editor range while retaining every untouched source byte. New line
     /// breaks use the file's dominant terminator; ties and files without breaks use LF.
+    /// Beside a lone CR a break may be spelled otherwise, so that it stays a break.
     pub fn apply_editor_edit(
         &self,
         range: Range<usize>,
@@ -291,19 +292,11 @@ impl SourceOffsetMap {
         }
         let start = self.source_byte_from_editor_utf16(range.start)?;
         let end = self.source_byte_from_editor_utf16(range.end)?;
-        let normalized = inserted.replace("\r\n", "\n").replace('\r', "\n");
-        let replacement = normalized.replace('\n', self.dominant.text());
-        let mut output =
-            String::with_capacity(self.source.len() - (end - start) + replacement.len());
-        output.push_str(&self.source[..start]);
-        output.push_str(&replacement);
-        output.push_str(&self.source[end..]);
-        Ok(output)
+        Ok(self.splice(&[(start..end, inserted)]))
     }
 
     /// Applies one CodeMirror transaction. Its ranges are all expressed against this
-    /// immutable map's revision, so changes are checked together and written from right
-    /// to left to keep every earlier source offset stable.
+    /// immutable map's revision, so changes are checked together before any is written.
     pub fn apply_editor_edits(&self, edits: &[SourceEdit]) -> Result<String, OffsetMapError> {
         let mut ordered = edits.to_vec();
         ordered.sort_by_key(|edit| (edit.from, edit.to));
@@ -318,17 +311,35 @@ impl SourceOffsetMap {
                 return Err(OffsetMapError::ReversedRange);
             }
         }
-        ordered.reverse();
 
-        let mut output = self.source.clone();
-        for edit in ordered {
+        let mut changes = Vec::with_capacity(ordered.len());
+        for edit in &ordered {
             let start = self.source_byte_from_editor_utf16(edit.from as usize)?;
             let end = self.source_byte_from_editor_utf16(edit.to as usize)?;
-            let normalized = edit.insert.replace("\r\n", "\n").replace('\r', "\n");
-            let replacement = normalized.replace('\n', self.dominant.text());
-            output.replace_range(start..end, &replacement);
+            changes.push((start..end, edit.insert.as_str()));
         }
-        Ok(output)
+        Ok(self.splice(&changes))
+    }
+
+    /// Writes the changes, given as ascending source byte ranges that do not overlap, in
+    /// one pass from the start, so that every place where two pieces meet is checked.
+    fn splice(&self, changes: &[(Range<usize>, &str)]) -> String {
+        let mut output = String::with_capacity(self.source.len());
+        let mut at = 0;
+        for (range, inserted) in changes {
+            push_apart(&mut output, &self.source[at..range.start]);
+            let normalized = inserted.replace("\r\n", "\n").replace('\r', "\n");
+            let mut replacement = normalized.replace('\n', self.dominant.text());
+            // After a lone CR, new LFs are written as CRs: that keeps the old break as it is.
+            if output.ends_with('\r') {
+                let breaks = replacement.len() - replacement.trim_start_matches('\n').len();
+                replacement.replace_range(..breaks, &"\r".repeat(breaks));
+            }
+            output.push_str(&replacement);
+            at = range.end;
+        }
+        push_apart(&mut output, &self.source[at..]);
+        output
     }
 
     /// Applies an edit described by byte offsets into the exact source revision. Both
@@ -356,6 +367,16 @@ impl SourceOffsetMap {
         output.push_str(&self.editor_text);
         output
     }
+}
+
+/// Appends a stretch of untouched source. A CR before it and an LF at its start were two
+/// line breaks, or an edit has left them as two: an LF between them keeps them from being
+/// read as one CRLF, without touching either.
+fn push_apart(output: &mut String, untouched: &str) {
+    if output.ends_with('\r') && untouched.starts_with('\n') {
+        output.push('\n');
+    }
+    output.push_str(untouched);
 }
 
 fn dominant_ending(terminators: &[LineTerminator]) -> LineTerminator {
@@ -501,5 +522,69 @@ mod tests {
             }])
             .unwrap();
         assert_eq!(final_source, "\u{feff}ALPHA\r\nB\nB2\nCHARLIE\r");
+    }
+
+    #[test]
+    fn an_edit_beside_a_lone_cr_never_joins_two_line_breaks_into_one() {
+        let apply = |source: &str, edits: &[(u32, u32, &str)]| {
+            let edits: Vec<SourceEdit> = edits
+                .iter()
+                .map(|&(from, to, insert)| SourceEdit {
+                    from,
+                    to,
+                    insert: insert.into(),
+                })
+                .collect();
+            SourceOffsetMap::new(source.as_bytes())
+                .unwrap()
+                .apply_editor_edits(&edits)
+                .unwrap()
+        };
+        // A new break after a lone CR is written as a CR, so the two stay apart.
+        assert_eq!(apply("\n\r", &[(2, 2, "\nz")]), "\n\r\rz");
+        assert_eq!(apply("\u{feff}\n\r", &[(2, 2, "\n")]), "\u{feff}\n\r\r");
+        // Taking the text away from between a CR and an LF keeps both bytes.
+        assert_eq!(apply("a\rb\nc", &[(2, 3, "")]), "a\r\n\nc");
+        assert_eq!(apply("a\rb\nc", &[(2, 3, "\n")]), "a\r\r\n\nc");
+        // Also when the two sides of the join come from two edits of one transaction.
+        assert_eq!(apply("\rx\n", &[(0, 1, ""), (1, 2, "")]), "\n");
+        // A new CR before an LF that stays.
+        assert_eq!(apply("\r\rb\n", &[(2, 3, "x\n")]), "\r\rx\r\n\n");
+    }
+
+    #[test]
+    fn every_small_edit_keeps_the_editor_text_and_the_untouched_bytes() {
+        let lf = |text: &str| text.replace("\r\n", "\n").replace('\r', "\n");
+        let tokens = ["a", "\n", "\r", "\r\n"];
+        let mut sources = vec![String::new()];
+        let mut from = 0;
+        for _ in 0..5 {
+            let to = sources.len();
+            for at in from..to {
+                for token in tokens {
+                    let next = format!("{}{token}", sources[at]);
+                    sources.push(next);
+                }
+            }
+            from = to;
+        }
+        for source in &sources {
+            let map = SourceOffsetMap::new(source.as_bytes()).unwrap();
+            let shown = map.editor_text();
+            for start in 0..=shown.len() {
+                for end in start..=shown.len() {
+                    let head = map.source_byte_from_editor_utf16(start).unwrap();
+                    let tail = map.source_byte_from_editor_utf16(end).unwrap();
+                    for insert in ["", "z", "\n", "\nz", "z\n", "\n\n"] {
+                        let out = map.apply_editor_edit(start..end, insert).unwrap();
+                        let want = format!("{}{insert}{}", &shown[..start], &shown[end..]);
+                        let case = format!("{source:?} {start}..{end} {insert:?} -> {out:?}");
+                        assert_eq!(lf(&out), want, "{case}");
+                        assert!(out.starts_with(&source[..head]), "{case}");
+                        assert!(out.ends_with(&source[tail..]), "{case}");
+                    }
+                }
+            }
+        }
     }
 }
