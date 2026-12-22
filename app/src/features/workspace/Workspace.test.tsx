@@ -58,7 +58,7 @@ vi.mock("../canvas/CanvasPanel", () => ({
 
 import { Workspace } from "./Workspace";
 import { ActiveLayoutSelect } from "./ActiveLayoutSelect";
-import { filledSpace, toggleFill } from "./filledSpace";
+import { filledSpace, toggleFill, toggleFold } from "./filledSpace";
 import { restoreSidebarState, sidebarHidden, sidebarWidth, storeSidebarWidth, toggleSidebar } from "../sidebar/sidebarState";
 import { setState, state } from "../../state/vault";
 import { commandsForCurrentWorkspace } from "../../commands";
@@ -111,6 +111,8 @@ function makeDock() {
     getPanel: vi.fn((id: string) => panels.get(id)),
     getGroup: vi.fn((id: string) => id === group.id ? group : undefined),
     layout: vi.fn(),
+    onDidLayoutFromJSON: vi.fn(() => ({ dispose: vi.fn() })),
+    onDidRemoveGroup: vi.fn(() => ({ dispose: vi.fn() })),
     onDidLayoutChange: vi.fn((callback: (event: { reasons: ReadonlySet<string> }) => void) => {
       dock.layoutCallback = callback;
       return { dispose: vi.fn() };
@@ -155,6 +157,8 @@ function makeDock() {
       getPanel: vi.fn(() => undefined),
       getGroup: vi.fn(() => undefined),
       layout: vi.fn(),
+      onDidLayoutFromJSON: vi.fn(() => ({ dispose: vi.fn() })),
+      onDidRemoveGroup: vi.fn(() => ({ dispose: vi.fn() })),
       onDidLayoutChange: vi.fn(() => ({ dispose: vi.fn() })),
       onDidMovePanel: vi.fn(() => ({ dispose: vi.fn() })),
       onDidActivePanelChange: vi.fn(() => ({ dispose: vi.fn() })),
@@ -2134,6 +2138,47 @@ describe("room to read (REQ-WRK-28)", () => {
     expect(root.querySelector('[aria-label="Fold dock left"]')).not.toBeNull();
     root.querySelector<HTMLButtonElement>('[aria-label="Open dock right"]')!.click();
     expect(root.querySelector('[aria-label="Fold dock right"]')).not.toBeNull();
+  });
+});
+
+describe("folding a space (REQ-WRK-28)", () => {
+  it("remembers the strip on this device, and opens it when its name is chosen", async () => {
+    const document = tabbedLayout("Alpha");
+    const [first, second] = (document.spec.root as Extract<LayoutDocument["spec"]["root"], { node_type: "tabs" }>).panels;
+    document.spec.root = { node_type: "split", id: "row", direction: "row", children: [
+      { weight: 1, node: { node_type: "tabs", id: "one", panels: [first] } },
+      { weight: 1, node: { node_type: "tabs", id: "two", panels: [second] } },
+    ] };
+    setState({ vaultKey: "Alpha", readOnly: false, layoutRegistry: { layouts: [document], diagnostics: [] } });
+    hostMock.workspaceStateRead.mockResolvedValue({ format_version: 4, sidebar_width: 280, sidebar_hidden: false, active_layout_id: "alpha", active_tabs: {}, panel_views: {} });
+    mount(1000, 600);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const element = globalThis.document.createElement("div");
+    element.innerHTML = '<div class="dv-tabs-and-actions-container"><div class="dv-tab"></div></div>';
+    root.querySelector(".workspace-main")!.append(element);
+    const group = { id: "two", element, api: { setConstraints: vi.fn(), setHeaderPosition: vi.fn(), setSize: vi.fn() } };
+    const leaf = (id: string, view: string) => ({ type: "leaf", size: 500, data: { id, views: [view] } });
+    dock.api.toJSON.mockReturnValue({
+      grid: { root: { type: "branch", size: 600, data: [leaf("one", first.id!), leaf("two", second.id!)] }, width: 1000, height: 600, orientation: Orientation.HORIZONTAL },
+      panels: {},
+    });
+    dock.api.getPanel.mockImplementation((id: string) => id === second.id ? { id, group, api: { setActive: vi.fn() } } : undefined);
+    dock.api.getGroup.mockImplementation((id: string) => id === "two" ? group : undefined);
+    dock.api.groups = [group];
+
+    toggleFold(second.id!);
+    expect(group.api.setConstraints).toHaveBeenLastCalledWith(expect.objectContaining({ minimumWidth: 36, maximumWidth: 36 }));
+    expect(element.classList.contains("workspace-space-folded")).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(hostMock.workspaceStateWrite).toHaveBeenLastCalledWith("Alpha", expect.objectContaining({ folded_spaces: { alpha: { two: true } } }));
+    expect(hostMock.layoutSave).not.toHaveBeenCalled();
+
+    element.click();
+    expect(element.classList.contains("workspace-space-folded")).toBe(true);
+    element.querySelector<HTMLElement>(".dv-tab")!.click();
+    expect(element.classList.contains("workspace-space-folded")).toBe(false);
+    expect(group.api.setSize).toHaveBeenLastCalledWith({ width: 500 });
   });
 });
 

@@ -16,9 +16,10 @@ import { ProblemsPanel } from "../problems/ProblemsPanel";
 import { SavedViewPanel } from "../views/SavedViewPanel";
 import { CanvasPanel } from "../canvas/CanvasPanel";
 import { BoardPanel } from "./BoardPanel";
-import { FillIcon, GripVerticalIcon, UnfillIcon } from "../icons";
+import { FillIcon, FoldIcon, GripVerticalIcon, UnfillIcon } from "../icons";
 import { docksToFold } from "./dockRoom";
-import { filledSpace, setFilledSpace, toggleFill } from "./filledSpace";
+import { filledSpace, setFilledSpace, toggleFill, toggleFold } from "./filledSpace";
+import { FOLDED_CLASS, foldable, SpaceFolds } from "./foldedSpaces";
 import { panelStateHashes, projectLayoutAreas, type DockAreaProjection } from "./layoutProjection";
 import { captureLayoutWeights } from "./layoutWeights";
 import { publishDeviceDockSizes, publishDeviceSplitWeights } from "./deviceSplitWeights";
@@ -275,6 +276,13 @@ function panelContent(
             ><GripVerticalIcon class="icon" aria-hidden="true" /></button>
             <button
               type="button"
+              class="workspace-panel-fold"
+              aria-label={`Fold ${panelName} to a strip`}
+              title={`Fold ${panelName} to a strip`}
+              onClick={() => toggleFold(panelId)}
+            ><FoldIcon class="icon" aria-hidden="true" /></button>
+            <button
+              type="button"
               class="workspace-panel-fill"
               aria-label={filledSpace() ? "Show all spaces" : `Fill the window with ${panelName}`}
               title={filledSpace() ? "Show all spaces" : `Fill the window with ${panelName}`}
@@ -388,6 +396,27 @@ function pruneDockSizes(
   return changed ? next : current;
 }
 
+/** Drops folded spaces that no layout declares any more. */
+function pruneFoldedSpaces(
+  current: NonNullable<WorkspaceState["folded_spaces"]>,
+  registry: NonNullable<typeof state.layoutRegistry>,
+): NonNullable<WorkspaceState["folded_spaces"]> {
+  const next: NonNullable<WorkspaceState["folded_spaces"]> = {};
+  for (const { spec } of registry.layouts) {
+    const spaces = new Set<string>();
+    const visit = (node: LayoutNode) => {
+      if (node.node_type === "tabs") spaces.add(node.id);
+      else if (node.node_type === "split") node.children.forEach((child) => visit(child.node));
+    };
+    visit(spec.root);
+    spec.docks.forEach((dock) => visit(dock.root));
+    const kept = Object.entries(current[spec.id] ?? {}).filter(([id, folded]) => folded && spaces.has(id));
+    if (kept.length) next[spec.id] = Object.fromEntries(kept);
+  }
+  const count = (all: typeof next) => Object.values(all).reduce((sum, spaces) => sum + Object.keys(spaces).length, Object.keys(all).length);
+  return count(next) === count(current) ? current : next;
+}
+
 function pruneSplitWeights(
   current: NonNullable<WorkspaceState["split_weights"]>,
   registry: NonNullable<typeof state.layoutRegistry>,
@@ -429,6 +458,9 @@ function pruneSplitWeights(
   return changed ? next : current;
 }
 
+/** A strip in a column is as high as the names on it. */
+const STRIP_HEIGHT = 40;
+
 /** The code fallback workspace has a file tree dock, editor, and record dock. */
 export function Workspace() {
   let shell!: HTMLDivElement;
@@ -454,6 +486,7 @@ export function Workspace() {
   const [fallbackDockSizes, setFallbackDockSizes] = createSignal<Record<string, number>>({});
   const [fallbackFoldedDocks, setFallbackFoldedDocks] = createSignal<Record<string, boolean>>({});
   const [foldedDocksByLayout, setFoldedDocksByLayout] = createSignal<NonNullable<WorkspaceState["folded_docks"]>>({});
+  const [foldedSpacesByLayout, setFoldedSpacesByLayout] = createSignal<NonNullable<WorkspaceState["folded_spaces"]>>({});
   const [dockSizesByLayout, setDockSizesByLayout] = createSignal<NonNullable<WorkspaceState["dock_sizes"]>>({});
   const [splitWeightsByLayout, setSplitWeightsByLayout] = createSignal<NonNullable<WorkspaceState["split_weights"]>>({});
   createEffect(() => publishDeviceSplitWeights(splitWeightsByLayout()));
@@ -547,7 +580,36 @@ export function Workspace() {
     });
   };
 
+  /** Until when resizes are the spaces returning to their places, not somebody resizing them. */
+  let sizesSettleAt = 0;
+  /** What keeps each area's folded spaces as strips. */
+  const areaFolds = new Map<string, SpaceFolds>();
+  const foldedSpaces = () => Object.keys(state.activeLayoutId === null ? {} : foldedSpacesByLayout()[state.activeLayoutId] ?? {});
+  const applyFolds = (folds: SpaceFolds, rebuilt = false) => folds.apply(untrack(foldedSpaces), rebuilt);
+  const setSpaceFolded = (layoutId: string, groupId: string, folded: boolean) => setFoldedSpacesByLayout((current) => {
+    const { [groupId]: was = false, ...others } = current[layoutId] ?? {};
+    if (was === folded) return current;
+    const { [layoutId]: _before, ...rest } = current;
+    const spaces = folded ? { ...others, [groupId]: true } : others;
+    return Object.keys(spaces).length ? { ...rest, [layoutId]: spaces } : rest;
+  });
+  createEffect(() => {
+    foldedSpaces();
+    areaApis();
+    for (const folds of areaFolds.values()) applyFolds(folds);
+  });
+  /** An area's layout as declared and sized, with no strip and no added Problems panel. */
+  const areaPicture = (areaId: string, areaApi: DockviewApi) => withoutProblems(areaFolds.get(areaId)?.picture() ?? areaApi.toJSON());
+
   const registerAreaApi = (areaId: string, areaApi: DockviewApi | null) => {
+    areaFolds.delete(areaId);
+    if (areaApi) {
+      const folds = new SpaceFolds(areaApi, () => ({ width: stripWidth(), height: STRIP_HEIGHT }));
+      areaFolds.set(areaId, folds);
+      // Both end with the area itself, when it is disposed.
+      areaApi.onDidLayoutFromJSON(() => applyFolds(folds, true));
+      areaApi.onDidRemoveGroup(() => queueMicrotask(() => { if (areaFolds.get(areaId) === folds) applyFolds(folds); }));
+    }
     setAreaApis((current) => {
       const next = { ...current };
       if (areaApi) next[areaId] = areaApi;
@@ -750,7 +812,7 @@ export function Workspace() {
           const capture = captureLayoutWeights(
             document,
             expected,
-            withoutProblems(areaApi.toJSON()),
+            areaPicture(areaId, areaApi),
             areaId,
             untrack(splitWeightsByLayout)[layoutId] ?? {},
           );
@@ -770,7 +832,7 @@ export function Workspace() {
         ? activeLayoutProjection
         : declaredDockAreas().find((area) => area.dock.id === areaId)?.layout ?? null;
       if (!expected) return;
-      const snapshot = withoutProblems(dock.toJSON());
+      const snapshot = areaPicture(areaId, dock);
       if (writeCause === "resize") {
         const capture = captureLayoutWeights(
           document,
@@ -842,8 +904,6 @@ export function Workspace() {
     });
   };
 
-  /** Until when resizes are the spaces returning to their places, not somebody resizing them. */
-  let sizesSettleAt = 0;
   const scheduleLayoutWrite = (dock: DockviewApi, cause: "resize" | "move" = "resize", areaId = "root") => {
     const layoutId = state.activeLayoutId;
     const vaultKey = state.vaultKey;
@@ -884,6 +944,7 @@ export function Workspace() {
     setActiveTabsByLayout({});
     setPanelViewsByLayout({});
     setFoldedDocksByLayout({});
+    setFoldedSpacesByLayout({});
     setDockSizesByLayout({});
     setSplitWeightsByLayout({});
     setAreaApis({});
@@ -899,10 +960,11 @@ export function Workspace() {
         setActiveTabsByLayout(value.active_tabs);
         setPanelViewsByLayout(value.panel_views);
         setFoldedDocksByLayout(value.folded_docks ?? {});
+        setFoldedSpacesByLayout(value.folded_spaces ?? {});
         setDockSizesByLayout(value.dock_sizes ?? {});
         setSplitWeightsByLayout(value.split_weights ?? {});
         setState("activeLayoutId", value.active_layout_id);
-        lastSavedSignature = `${value.sidebar_width}:${value.sidebar_hidden ? 1 : 0}:${value.active_layout_id ?? ""}:${JSON.stringify(value.active_tabs)}:${JSON.stringify(value.panel_views)}:${JSON.stringify(value.folded_docks ?? {})}:${JSON.stringify(value.dock_sizes ?? {})}:${JSON.stringify(value.split_weights ?? {})}`;
+        lastSavedSignature = `${value.sidebar_width}:${value.sidebar_hidden ? 1 : 0}:${value.active_layout_id ?? ""}:${JSON.stringify(value.active_tabs)}:${JSON.stringify(value.panel_views)}:${JSON.stringify(value.folded_docks ?? {})}:${JSON.stringify(value.folded_spaces ?? {})}:${JSON.stringify(value.dock_sizes ?? {})}:${JSON.stringify(value.split_weights ?? {})}`;
         setPreferencesLoaded(vaultKey);
         setState("workspaceStateLoadedFor", vaultKey);
       });
@@ -920,6 +982,7 @@ export function Workspace() {
     const loadedFor = state.workspaceStateLoadedFor;
     const panelViews = panelViewsByLayout();
     const foldedDocks = foldedDocksByLayout();
+    const foldedSpaces = foldedSpacesByLayout();
     const dockSizes = dockSizesByLayout();
     const splitWeights = splitWeightsByLayout();
     if (!vaultKey || loadedFor !== vaultKey || registry === null) return;
@@ -927,6 +990,7 @@ export function Workspace() {
     if (pruned !== panelViews) setPanelViewsByLayout(pruned);
     const prunedDocks = pruneFoldedDocks(foldedDocks, registry);
     if (prunedDocks !== foldedDocks) setFoldedDocksByLayout(prunedDocks);
+    setFoldedSpacesByLayout(pruneFoldedSpaces(foldedSpaces, registry));
     const prunedDockSizes = pruneDockSizes(dockSizes, registry);
     if (prunedDockSizes !== dockSizes) setDockSizesByLayout(prunedDockSizes);
     const prunedSplitWeights = pruneSplitWeights(splitWeights, registry);
@@ -962,15 +1026,17 @@ export function Workspace() {
     const activeTabs = activeTabsByLayout();
     const panelViews = panelViewsByLayout();
     const foldedDocks = foldedDocksByLayout();
+    const foldedSpaces = foldedSpacesByLayout();
     const dockSizes = dockSizesByLayout();
     const splitWeights = splitWeightsByLayout();
     if (!vaultKey || preferencesLoaded() !== vaultKey || lastSavedSignature === null) return;
     const serializedActiveTabs = JSON.stringify(activeTabs);
     const serializedPanelViews = JSON.stringify(panelViews);
     const serializedFoldedDocks = JSON.stringify(foldedDocks);
+    const serializedFoldedSpaces = JSON.stringify(foldedSpaces);
     const serializedDockSizes = JSON.stringify(dockSizes);
     const serializedSplitWeights = JSON.stringify(splitWeights);
-    const signature = `${width}:${hidden ? 1 : 0}:${activeLayoutId ?? ""}:${serializedActiveTabs}:${serializedPanelViews}:${serializedFoldedDocks}:${serializedDockSizes}:${serializedSplitWeights}`;
+    const signature = `${width}:${hidden ? 1 : 0}:${activeLayoutId ?? ""}:${serializedActiveTabs}:${serializedPanelViews}:${serializedFoldedDocks}:${serializedFoldedSpaces}:${serializedDockSizes}:${serializedSplitWeights}`;
     if (signature === lastSavedSignature) return;
 
     const value = {
@@ -981,6 +1047,7 @@ export function Workspace() {
       active_tabs: activeTabs,
       panel_views: panelViews,
       ...(Object.keys(foldedDocks).length ? { folded_docks: foldedDocks } : {}),
+      ...(Object.keys(foldedSpaces).length ? { folded_spaces: foldedSpaces } : {}),
       ...(Object.keys(dockSizes).length ? { dock_sizes: dockSizes } : {}),
       ...(Object.keys(splitWeights).length ? { split_weights: splitWeights } : {}),
     };
@@ -1108,7 +1175,47 @@ export function Workspace() {
     const filled = filledSpace();
     if (filled && areaApi.getPanel(panelId)?.group.id !== filled.groupId) showAll();
     if (areaId !== "root") setDockFolded(state.activeLayoutId ?? FALLBACK_LAYOUT_KEY, areaId, false);
+    const layoutId = state.activeLayoutId;
+    const group = areaApi.getPanel(panelId)?.group;
+    if (layoutId && group) setSpaceFolded(layoutId, group.id, false);
     areaApi.getPanel(panelId)?.api.setActive();
+  };
+  /** The space a request is about: the one with this panel, or else the one used last. */
+  const askedSpace = (event: Event) => {
+    const asked = (event as CustomEvent<{ panelId?: string }>).detail?.panelId;
+    const found = asked ? holding(asked) : Object.entries(areaApis()).find(([areaId]) => areaId === lastFocusedArea);
+    const panel = asked ? found?.[1].getPanel(asked) : found?.[1].activePanel;
+    return found && panel ? { areaId: found[0], areaApi: found[1], panel } : null;
+  };
+  const onFold = (event: Event) => {
+    const space = askedSpace(event);
+    if (!space) return;
+    showAll();
+    const layoutId = state.activeLayoutId;
+    const { areaId, areaApi, panel } = space;
+    const folded = foldedSpaces();
+    if (layoutId && folded.includes(panel.group.id)) {
+      setSpaceFolded(layoutId, panel.group.id, false);
+    } else if (layoutId && foldable(areaApi.toJSON(), [...folded, panel.group.id]).includes(panel.group.id)) {
+      setSpaceFolded(layoutId, panel.group.id, true);
+      panel.group.element.querySelector<HTMLElement>(".dv-active-tab")?.focus();
+    } else if (areaId !== "root") {
+      setDockFolded(layoutId ?? FALLBACK_LAYOUT_KEY, areaId, true);
+    } else {
+      setState("notice", "This space stays open: nothing beside it could take its room.");
+    }
+  };
+  /** A strip opens when any name on it is chosen. */
+  const openStrip = (event: MouseEvent | KeyboardEvent) => {
+    if (event instanceof KeyboardEvent && event.key !== "Enter" && event.key !== " ") return;
+    // Only its names: the button that folded it is inside the same space.
+    const strip = (event.target as Element).closest(".dv-tabs-and-actions-container")?.closest(`.${FOLDED_CLASS}`);
+    const layoutId = state.activeLayoutId;
+    if (!strip || !layoutId) return;
+    for (const areaApi of Object.values(areaApis())) {
+      const group = areaApi.groups.find((candidate) => (candidate as unknown as { element: Element }).element === strip);
+      if (group) setSpaceFolded(layoutId, group.id, false);
+    }
   };
   /** Brings a panel the layout holds to the front. The asker learns that there was one. */
   const onShowPanel = (event: Event) => {
@@ -1129,21 +1236,25 @@ export function Workspace() {
     const filled = filledSpace();
     if (!filled) return;
     sizesSettleAt = performance.now() + 300;
-    areaApis()[filled.areaId]?.exitMaximizedGroup();
     setFilledSpace(null);
+    const areaApi = areaApis()[filled.areaId];
+    if (!areaApi) return;
+    // The area takes its usual size first, so the other spaces come back exactly as wide as they were.
+    const area = filled.areaId === "root" ? root : [...shell.querySelectorAll<HTMLElement>("[data-dock-id]")]
+      .find((dock) => dock.dataset.dockId === filled.areaId)?.querySelector(".workspace-dock-root");
+    if (area && area.clientWidth > 0 && area.clientHeight > 0) areaApi.layout(area.clientWidth, area.clientHeight);
+    areaApi.exitMaximizedGroup();
   };
   const onFill = (event: Event) => {
     if (filledSpace()) {
       showAll();
       return;
     }
-    const asked = (event as CustomEvent<{ panelId?: string }>).detail?.panelId;
-    const found = asked ? holding(asked) : Object.entries(areaApis()).find(([areaId]) => areaId === lastFocusedArea);
-    const panel = asked ? found?.[1].getPanel(asked) : found?.[1].activePanel;
-    if (!found || !panel) return;
-    if (found[0] !== "root") setDockFolded(state.activeLayoutId ?? FALLBACK_LAYOUT_KEY, found[0], false);
-    panel.api.maximize();
-    setFilledSpace({ areaId: found[0], groupId: panel.group.id });
+    const space = askedSpace(event);
+    if (!space) return;
+    bringForward([space.areaId, space.areaApi], space.panel.id);
+    space.panel.api.maximize();
+    setFilledSpace({ areaId: space.areaId, groupId: space.panel.group.id });
   };
   // Another layout, or a change to this one, starts with every space on screen.
   createEffect(on(
@@ -1196,12 +1307,15 @@ export function Workspace() {
       };
       setSplitWeightsByLayout(without);
       setDockSizesByLayout(without);
+      // A space is named by where it is, so a redrawn layout could fold another one.
+      setFoldedSpacesByLayout(without);
     };
     window.addEventListener("workspace:toggle-dock", onToggleDock);
     window.addEventListener("workspace:forget-sizes", onForgetSizes);
     window.addEventListener("problems:show", showProblems);
     window.addEventListener("panel:show", onShowPanel);
     window.addEventListener("workspace:fill", onFill);
+    window.addEventListener("workspace:fold", onFold);
     const dock = createDockview(root, {
       proportionalLayout: true,
       theme,
@@ -1353,6 +1467,7 @@ export function Workspace() {
       window.removeEventListener("problems:show", showProblems);
       window.removeEventListener("panel:show", onShowPanel);
       window.removeEventListener("workspace:fill", onFill);
+      window.removeEventListener("workspace:fold", onFold);
       setFilledSpace(null);
       cancelLayoutWrite();
       registerAreaApi("root", null);
@@ -1438,6 +1553,8 @@ export function Workspace() {
       data-fallback={fallbackProtected() ? "" : undefined}
       inert={arrangeOpen()}
       ref={shell}
+      onClick={openStrip}
+      onKeyDown={openStrip}
       onFocusIn={(event) => { lastFocusedArea = event.target.closest<HTMLElement>("[data-dock-id]")?.dataset.dockId ?? "root"; }}
       style={{
         "grid-template-columns": `${dockTrack("left")} minmax(0, 1fr) ${dockTrack("right")}`,
