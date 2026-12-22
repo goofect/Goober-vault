@@ -108,8 +108,7 @@ Input is the stored edges between notes (authored and promoted), without self ed
 | --- | --- | --- |
 | `symmetric`, `inverse`, `transitive` | `predicates.json` | Reverse edges and paths; transitive rows have depth 2 or more |
 | `sub_property_of` | `predicates.json` | An edge also holds under each named predicate, transitively |
-| `property_chain` | `predicates.json` | Up to 16 chains of 2 to 4 steps; `^name` walks a step backward |
-| `[[derive_edge]]` with `id`, `predicate`, `chain` | `rules/*.toml` | A chain of 1 to 4 steps (`REQ-ONT-28`) |
+| `[[derive_edge]]` with `id`, `predicate`, `chain` | `rules/*.toml` | A chain of 1 to 4 steps; `^name` walks a step backward (`REQ-ONT-28`) |
 
 `propagate_qualifiers` copies up to 16 qualifier keys from Markdown-origin qualifiers in the row's trace. `derivation_json` records the rule and path. See `REQ-ONT-27` and `REQ-ONT-29`.
 
