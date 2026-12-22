@@ -1616,6 +1616,13 @@ Block-replacement widgets MUST NOT be expanded until Pinyin and Hangul compositi
 - **Basis:** INV-PLAT-01
 - **Detail:** [Editor and inspector](spec/editor-and-inspector.md#live-preview)
 
+#### REQ-EDT-19: A link never replaces the app
+
+A click on a link in rendered note HTML MUST NOT navigate the app's window. A web or mail address (`http`, `https`, `mailto`) MUST open in the system's default app, no other scheme is opened, and the window itself MUST refuse to load any page but the app's own.
+
+- **Done when:** `linkGuard.test.ts` and `only_the_apps_own_page_may_load` pass, and in the running app a click on a web link in a canvas card opens the browser and leaves the app in place (INV-PLAT-01).
+- **Approval:** approved
+
 #### REQ-EDT-20: A note cannot take an app id
 
 Every id in note HTML MUST carry the prefix `user-content-`, as MUST every link and attribute that names one, and no app element's id may start with it. A wikilink's target names a note or heading, not an id, and stays as written.
