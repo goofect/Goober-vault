@@ -9,7 +9,7 @@ import {
   relinkNoteIdentity,
 } from "../catalog/catalog";
 import { onAppearanceChange } from "../../state/appearance";
-import { state } from "../../state/vault";
+import { openNote, state } from "../../state/vault";
 import { ConflictList } from "../conflicts/ConflictList";
 import { ThemeDiagnostics } from "../theme/ThemeDiagnostics";
 
@@ -228,6 +228,8 @@ export function ProblemsPanel() {
           <For each={rows()}>
             {(row) => {
               const problem = () => problems()[row.index];
+              // Declarations under .notes-app/ and vault-wide problems have no note to open.
+              const opens = () => /^(?!\.).*\.md$/i.test(problem().path);
               return (
                 <article
                   class="problems-panel-item"
@@ -238,12 +240,22 @@ export function ProblemsPanel() {
                   aria-setsize={problems().length}
                   aria-label={`${severityLabel(problem())}: ${problem().path || "Workspace"}: ${problem().message}`}
                   style={{ transform: `translateY(${row.start}px)` }}
+                  data-opens={opens() ? "" : undefined}
+                  onClick={(event) => {
+                    // A click that ends a text selection is for copying, not for opening.
+                    if (opens() && (event.detail === 0 || window.getSelection()?.isCollapsed !== false)) {
+                      void openNote(problem().path);
+                    }
+                  }}
                 >
                   <div class="problems-panel-item-heading">
                     <span class="problems-panel-severity" data-severity={severityLabel(problem())}>
                       {severityLabel(problem())}
                     </span>
-                    <strong>{problem().path || "Workspace"}</strong>
+                    <Show when={opens()} fallback={<strong>{problem().path || "Workspace"}</strong>}>
+                      {/* The click reaches the row, which opens the note. */}
+                      <button type="button" class="link-button"><strong>{problem().path}</strong></button>
+                    </Show>
                     <span>{codeLabel(problem().code)}</span>
                   </div>
                   <p>{problem().message}</p>
