@@ -1616,6 +1616,13 @@ Block-replacement widgets MUST NOT be expanded until Pinyin and Hangul compositi
 - **Basis:** INV-PLAT-01
 - **Detail:** [Editor and inspector](spec/editor-and-inspector.md#live-preview)
 
+#### REQ-EDT-21: Note styles stay inside the note
+
+Styles that a note sets on its own HTML MUST NOT paint outside the note that shows it.
+
+- **Done when:** `noteContainment.test.mjs` passes.
+- **Approval:** approved
+
 ### WRK: Workbench and styling
 
 #### REQ-WRK-01: Jump to a note from the keyboard

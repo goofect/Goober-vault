@@ -472,3 +472,7 @@
   .review-actions { @apply flex flex-wrap gap-3 pt-1; }
   .diagnostic-list strong { @apply block truncate font-normal text-fg; }
   .diagnostic-list span { @apply block text-fg-muted; overflow-wrap: anywhere; }
+
+/* A note's own `transform` and negative margins stay inside the note (REQ-EDT-21). */
+.cm-lp-embed-static,
+.cm-lp-html-block { contain: paint; }
