@@ -8,7 +8,8 @@ The installers are **not code-signed** yet, so each system warns you the first t
 **From GitHub Actions (no tools needed).** Open the repository's Actions tab, pick the
 `release` workflow, choose Run workflow, and download the `notes-<platform>` artifact
 when it finishes. Pushing a tag such as `v0.1.0` also attaches the installers to a draft
-GitHub release.
+GitHub release. Either way, the run first does every check in `checks.yml` on that commit and
+builds nothing if one fails.
 
 **Build it yourself.** Needs Rust (rustup.rs), Node 24 or newer, and
 `cargo install wasm-bindgen-cli --version 0.2.130 --locked`. Then, from the repository root:

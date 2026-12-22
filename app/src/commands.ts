@@ -2,7 +2,7 @@
 
 import { lastRename, newFolder, newNote, selected, setRenaming, trash, undoRename } from "./features/file-tree/actions";
 import { backupWorkspace, exportObsidian, importVault, restoreDrafts } from "./features/catalog";
-import { toggleSidebar } from "./features/sidebar/Sidebar";
+import { setSidebarHidden, toggleSidebar } from "./features/sidebar/Sidebar";
 import { openCommandPalette } from "./features/commands/paletteState";
 import { openLibrary, toggleLibrary } from "./features/library/state";
 import { openConstructorCreation } from "./features/constructors/actions";
@@ -18,6 +18,7 @@ import { openMenu } from "./features/file-tree/ContextMenu";
 import type { BlockMenuRequest } from "./features/editor/extensions";
 import { LAYOUT_MAKER_ACTIONS, openLayoutMaker, runLayoutMakerAction } from "./features/workspace/layoutMakerState";
 import { keymapSpecificity, matchesKeymapWhen, type KeymapFocusContext } from "./keymapWhen";
+import { composing } from "./ime";
 
 export interface Command {
   id: string;
@@ -31,6 +32,15 @@ const isMac = navigator.platform.toLowerCase().includes("mac");
 
 function focus(selector: string) {
   document.querySelector<HTMLElement>(selector)?.focus();
+}
+
+function showSidebarView(sidebarView: "tags" | "outline") {
+  setState({ sidebarView, query: "", hits: [] });
+  setSidebarHidden(false);
+  // A declared layout folds its docks on its own flag, not on the sidebar's.
+  document.querySelector(".sidebar")?.closest(".workspace-dock-folded")
+    ?.querySelector<HTMLElement>(".workspace-dock-fold")?.click();
+  focus('.sidebar-view[aria-selected="true"]');
 }
 
 function toggleTheme() {
@@ -144,9 +154,9 @@ export const commands: Command[] = [
   { id: "focus-files", title: "Go to files", keys: "Mod+Shift+E", run: () => focus(".tree") },
   { id: "focus-note", title: "Focus the open note", keys: "Mod+Shift+N", run: () => focus(".cm-content") },
   { id: "toggle-sidebar", title: "Show or hide the sidebar", keys: "Mod+\\", run: toggleSidebar },
-  { id: "show-tags", title: "Show tags", run: () => setState({ sidebarView: "tags", query: "", hits: [] }) },
-  { id: "show-outline", title: "Show outline", run: () => setState({ sidebarView: "outline", query: "", hits: [] }) },
-  { id: "toggle-theme", title: "Switch light and dark", keys: "Mod+Shift+L", run: toggleTheme },
+  { id: "show-tags", title: "Show tags", run: () => showSidebarView("tags") },
+  { id: "show-outline", title: "Show outline", run: () => showSidebarView("outline") },
+  { id: "toggle-theme", title: "Switch light and dark", keys: "Mod+Shift+H", run: toggleTheme },
   { id: "toggle-density", title: "Toggle compact density", run: toggleDensity },
   { id: "zoom-in", title: "Zoom in", keys: "Mod+=", run: () => zoom("in") },
   { id: "zoom-out", title: "Zoom out", keys: "Mod+-", run: () => zoom("out") },
@@ -198,6 +208,7 @@ export const commands: Command[] = [
   { id: "type.define", title: "Make a type from this note", run: makeTypeFromNote },
   // The workspace chunk opens the sheet on this event, so the entry bundle stays at budget.
   { id: "migration.run", title: "Run a migration", run: () => { if (state.info) window.dispatchEvent(new Event("migrations:open")); } },
+  { id: "show-problems", title: "Show problems", run: () => window.dispatchEvent(new Event("problems:show")) },
   {
     id: "block.make_portable",
     title: "Make block portable",
@@ -216,12 +227,12 @@ export const commands: Command[] = [
 ];
 
 /** Commands that only write a declaration; a read-only vault does not offer them. */
-const DECLARING_COMMANDS = new Set(["relation.define", "type.define"]);
+const WRITING_COMMANDS = new Set(["relation.define", "type.define", "new-note", "new-folder", "rename", "trash"]);
 
 export function commandsForCurrentWorkspace(target?: Element | null): Command[] {
   const layoutId = state.activeLayoutId;
   const document = state.layoutRegistry?.layouts.find((layout) => layout.spec.id === layoutId);
-  const baseCommands = state.readOnly ? commands.filter((command) => !DECLARING_COMMANDS.has(command.id)) : commands;
+  const baseCommands = state.readOnly ? commands.filter((command) => !WRITING_COMMANDS.has(command.id)) : commands;
   const dockCommands: Command[] = (layoutId ? document?.spec.docks ?? [] : []).map((dock) => ({
     id: `dock.toggle.${dock.id}`,
     title: `Toggle dock: ${dock.id}`,
@@ -373,6 +384,14 @@ function compareBindings(
     || left.order - right.order;
 }
 
+/** A modal dialog owns the keys: a shortcut must not act on what is behind it. */
+function behindModal(id: string): boolean {
+  const modal = document.querySelector("dialog[open]");
+  // Zoom only rescales the window; the palette switches between its own two lists.
+  return !!modal && !id.startsWith("zoom-")
+    && !((id === "palette.open" || id === "note.open") && modal.matches("[aria-labelledby=command-palette-title]"));
+}
+
 /** The menu on a note block: one entry, the same command as the palette's (REQ-WRK-12). */
 function openBlockMenu(request: BlockMenuRequest) {
   if (state.readOnly) return;
@@ -388,6 +407,7 @@ export function installKeys() {
   const onBlockMenu = (event: Event) => openBlockMenu((event as CustomEvent<BlockMenuRequest>).detail);
   window.addEventListener("editor:block-menu", onBlockMenu);
   const onKeyDown = (e: KeyboardEvent) => {
+    if (composing(e)) return;
     const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
     const target = e.target instanceof Element ? e.target : document.activeElement;
     const context = focusContextFor(target);
@@ -400,10 +420,11 @@ export function installKeys() {
       .filter((binding) => !typing || binding.when !== null || binding.chord.startsWith("mod+"))
       .sort(compareBindings);
     const cmd = candidates.at(-1)?.command;
-    if (cmd) {
-      e.preventDefault();
-      cmd.run();
-    }
+    if (!cmd) return;
+    const free = !behindModal(cmd.id);
+    // A blocked Mod chord is still claimed, so the webview does not print or open over the dialog.
+    if (free || e.ctrlKey || e.metaKey) e.preventDefault();
+    if (free) cmd.run();
   };
   window.addEventListener("keydown", onKeyDown);
   return () => {

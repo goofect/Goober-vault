@@ -43,6 +43,8 @@ payload_mib = 1
 [catalog]
 checkpoint_events = 1000
 checkpoint_mib = 16
+excerpt_chars = 120
+records_per_note = 20
 
 [ui]
 inspector_collapse_inherited_over = 5

@@ -1,8 +1,9 @@
 //! Pure helpers for the keys and values the hardened index schema stores (REQ-ONT-22).
 //!
 //! Nothing here touches SQLite, files or threads, so the live index, the catalog and the tests
-//! can share them. The index does not call them yet; they land first so the schema rekey can
-//! use proven code.
+//! can share them. The index calls only `assign_keys` (in `index/qualifiers.rs`). The
+//! canonical JSON, ID check, number column and temporal helpers have no caller outside this
+//! module.
 
 mod assertion_key;
 mod canonical_json;
