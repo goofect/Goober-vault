@@ -1411,7 +1411,7 @@ A pasted or dropped PNG, JPEG, GIF, or WebP MUST be saved in the note's folder a
 
 #### REQ-EDT-02: A note outline
 
-The sidebar MUST offer an outline of the open note's headings, in order and indented by nesting, and choosing one MUST open the note at that line. It MUST follow the open note and index updates.
+The sidebar MUST offer an outline of the open note's headings, in order and indented by nesting, and choosing one MUST open the note at that line and move focus to its text. The nesting, and the heading the cursor is under, MUST also be exposed to assistive technology. It MUST follow the open note and index updates.
 
 - **Done when:** `Outline.test.tsx` and the sidebar tab tests pass.
 - **Approval:** approved
