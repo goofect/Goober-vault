@@ -36,7 +36,7 @@ use crate::index::{
     SyncReport, SyncScope, TagCount,
 };
 use crate::markdown::analyze;
-use crate::metadata::{PropertyPatch, PropertyTarget, block_fingerprints};
+use crate::metadata::{PropertyPatch, PropertyTarget};
 use crate::note::{NoteSource, RenderedNote, Revision, SaveOutcome};
 use crate::ops::{self, RenameReport};
 use crate::query::{QueryDelta, QueryRequest, QueryRow, QuerySubscription};
@@ -1086,6 +1086,7 @@ fn is_theme_path(path: &str) -> bool {
 }
 
 fn note_identity_snapshots(
+    catalog: &Catalog,
     vault: &Vault,
     moved_prefix: Option<&str>,
 ) -> HashMap<String, crate::metadata::BlockIdentitySnapshot> {
@@ -1108,7 +1109,7 @@ fn note_identity_snapshots(
         };
         snapshots.insert(
             entry.path.clone(),
-            crate::metadata::snapshot_block_identities(&entry.path, source),
+            crate::metadata::snapshot_block_identities(catalog, &entry.path, source),
         );
     }
     snapshots
@@ -1163,12 +1164,12 @@ fn complete_recovered_rename(
         .iter()
         .filter_map(|(from, to)| {
             let source = fs::read_to_string(root.join(to)).ok()?;
-            let snapshot = crate::metadata::snapshot_block_identities(from, &source);
+            let snapshot = crate::metadata::snapshot_block_identities(catalog, from, &source);
             Some((from.clone(), snapshot))
         })
         .collect::<HashMap<_, _>>();
     for (path, before) in ops::pending_rewrites(journal_dir) {
-        let snapshot = crate::metadata::snapshot_block_identities(&path, &before);
+        let snapshot = crate::metadata::snapshot_block_identities(catalog, &path, &before);
         snapshots.insert(path, snapshot);
     }
     preserve_moved_note_ids(root, catalog, snapshots, &report.moved, &report.rewritten)

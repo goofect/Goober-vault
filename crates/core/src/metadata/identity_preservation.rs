@@ -12,10 +12,14 @@ pub(super) fn fingerprint_group_key(fingerprint: &BlockFingerprint) -> String {
     .to_string()
 }
 
-pub(crate) fn snapshot_block_identities(path: &str, source: &str) -> BlockIdentitySnapshot {
+pub(crate) fn snapshot_block_identities(
+    catalog: &Catalog,
+    path: &str,
+    source: &str,
+) -> BlockIdentitySnapshot {
     let analysis = analyze(source);
     BlockIdentitySnapshot {
-        fingerprints: block_fingerprints(path, source, &analysis),
+        fingerprints: catalog.fingerprints(path, source, &analysis),
         kinds: analysis
             .blocks
             .iter()
@@ -50,8 +54,8 @@ pub(crate) fn preserve_app_edit_identities(
     old_source: &str,
     new_source: &str,
 ) -> Result<()> {
-    let old = snapshot_block_identities(path, old_source);
-    let new = snapshot_block_identities(path, new_source);
+    let old = snapshot_block_identities(catalog, path, old_source);
+    let new = snapshot_block_identities(catalog, path, new_source);
     preserve_identity_snapshots(catalog, &old, &new)
 }
 
@@ -61,7 +65,7 @@ pub(crate) fn preserve_moved_note_identities(
     new_path: &str,
     new_source: &str,
 ) -> Result<()> {
-    let new = snapshot_block_identities(new_path, new_source);
+    let new = snapshot_block_identities(catalog, new_path, new_source);
     preserve_identity_snapshots(catalog, old, &new)
 }
 

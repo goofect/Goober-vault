@@ -13,7 +13,9 @@ use yaml_rust2::{Yaml, YamlLoader};
 
 use crate::catalog::{BlockFingerprint, Catalog};
 use crate::constructors::{ConstructorDefinition, ConstructorSelection, constructor_selection};
-pub(crate) use crate::fingerprint::{block_fingerprints, portable_anchor};
+#[cfg(test)]
+pub(crate) use crate::fingerprint::block_fingerprints;
+pub(crate) use crate::fingerprint::portable_anchor;
 use crate::formula::{FormulaData, FormulaEngine, FormulaValue};
 use crate::markdown::{Analysis, AnchorStatus, Block, analyze};
 use crate::note::{Revision, SaveOutcome};

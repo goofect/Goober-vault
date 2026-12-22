@@ -13,7 +13,7 @@ use crate::catalog::{AppPropertyEntry, AppPropertyState, BlockFingerprint, Catal
 use crate::markdown::analyze;
 use crate::metadata::{
     ExtractedProperty, PropertyOrigin, PropertyPatch, PropertyTarget, PropertyType, SchemaRegistry,
-    block_fingerprints, extract_properties,
+    extract_properties,
 };
 use crate::note::{Revision, write_atomic_in_root_bounded};
 use crate::storage::{FilesystemKind, SyncSettings};
@@ -1669,7 +1669,7 @@ fn build_journal(
             continue;
         };
         let analysis = analyze(source);
-        let fingerprints = block_fingerprints(&entry.path, source, &analysis);
+        let fingerprints = catalog.fingerprints(&entry.path, source, &analysis);
         let block_ids = catalog.identities_or_provisional(&fingerprints)?;
         let note_id = catalog
             .note_identity_for_path(&entry.path)
