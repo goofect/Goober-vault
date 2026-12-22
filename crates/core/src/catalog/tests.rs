@@ -595,7 +595,7 @@ fn block_app_property_mints_identity_and_stays_with_it_after_reinsert() {
     let old_fingerprint =
         crate::metadata::block_fingerprints("item.md", old_source, &old_analysis)[1].clone();
     let provisional = catalog
-        .identities_or_provisional(std::slice::from_ref(&old_fingerprint))
+        .identities_or_provisional(std::slice::from_ref(&old_fingerprint), old_source)
         .unwrap()[0]
         .clone();
     let unresolved = format!("{PROVISIONAL_PREFIX}unresolved");
@@ -656,7 +656,7 @@ fn block_app_property_mints_identity_and_stays_with_it_after_reinsert() {
     let later_fingerprint =
         crate::metadata::block_fingerprints("item.md", &later_source, &later_analysis)[1].clone();
     let later_id = catalog
-        .identities_or_provisional(std::slice::from_ref(&later_fingerprint))
+        .identities_or_provisional(std::slice::from_ref(&later_fingerprint), &later_source)
         .unwrap()[0]
         .clone();
     assert_ne!(later_id, block_id);
@@ -710,22 +710,17 @@ fn provisional_block_app_property_can_be_written_after_catalog_and_index_reopen(
         Some(Value::from("ready"))
     );
 
+    // A handle from an older index names text alone, so it no longer names anything.
     let legacy_analysis = crate::markdown::analyze(legacy_source);
     let legacy_fingerprint =
         crate::metadata::block_fingerprints("entry.md", legacy_source, &legacy_analysis)[0].clone();
-    catalog
-        .set_app_property(
-            &Catalog::legacy_provisional_id(&legacy_fingerprint),
-            "status",
-            Value::from("open"),
-            &[],
-        )
-        .unwrap();
-    let legacy_identity = catalog.identity_for(&legacy_fingerprint).unwrap().unwrap();
-    assert_eq!(
-        catalog.app_property(&legacy_identity, "status").value,
-        Some(Value::from("open"))
+    let legacy = format!("{PROVISIONAL_PREFIX}{}", "0".repeat(64));
+    assert!(
+        catalog
+            .set_app_property(&legacy, "status", Value::from("open"), &[])
+            .is_err()
     );
+    assert_eq!(catalog.identity_for(&legacy_fingerprint).unwrap(), None);
 }
 
 #[test]
@@ -739,7 +734,7 @@ fn deleted_block_reinserted_at_same_fingerprint_needs_new_identity() {
     let analysis = crate::markdown::analyze(source);
     let fingerprint = crate::metadata::block_fingerprints("item.md", source, &analysis)[1].clone();
     let provisional = catalog
-        .identities_or_provisional(std::slice::from_ref(&fingerprint))
+        .identities_or_provisional(std::slice::from_ref(&fingerprint), source)
         .unwrap()[0]
         .clone();
     catalog
@@ -752,11 +747,14 @@ fn deleted_block_reinserted_at_same_fingerprint_needs_new_identity() {
     fs::write(vault.path().join("item.md"), deleted_source).unwrap();
     let deleted_analysis = crate::markdown::analyze(deleted_source);
     catalog
-        .identities_or_provisional_groups(&[Some(crate::metadata::block_fingerprints(
-            "item.md",
-            deleted_source,
-            &deleted_analysis,
-        ))])
+        .identities_or_provisional_groups(
+            &[Some(crate::metadata::block_fingerprints(
+                "item.md",
+                deleted_source,
+                &deleted_analysis,
+            ))],
+            &[Some(deleted_source.into())],
+        )
         .unwrap();
     catalog.unbind_identity(&old_id, &fingerprint).unwrap();
     assert_eq!(catalog.identity_for(&fingerprint).unwrap(), None);
@@ -775,7 +773,10 @@ fn deleted_block_reinserted_at_same_fingerprint_needs_new_identity() {
     let catalog = Catalog::open(vault.path(), &state_path).unwrap();
     fs::write(vault.path().join("item.md"), source).unwrap();
     let later_id = catalog
-        .identities_or_provisional_groups(&[Some(vec![fingerprint.clone()])])
+        .identities_or_provisional_groups(
+            &[Some(vec![fingerprint.clone()])],
+            &[Some(source.into())],
+        )
         .unwrap()[0]
         .as_ref()
         .unwrap()[0]
@@ -808,7 +809,7 @@ fn racing_block_app_property_writes_mint_once_and_conflict_on_the_second_write()
     let analysis = crate::markdown::analyze(source);
     let fingerprint = crate::metadata::block_fingerprints("item.md", source, &analysis)[0].clone();
     let provisional = catalog
-        .identities_or_provisional(std::slice::from_ref(&fingerprint))
+        .identities_or_provisional(std::slice::from_ref(&fingerprint), source)
         .unwrap()[0]
         .clone();
     let start = std::sync::Arc::new(std::sync::Barrier::new(3));
@@ -2015,18 +2016,20 @@ fn fingerprint_key_is_canonical_and_provisional_ids_are_stable() {
     let previous_key = serde_json::to_value(&value).unwrap().to_string();
     assert_eq!(value.key().unwrap(), previous_key);
 
-    let expected = Catalog::provisional_id(&value).unwrap();
+    let expected = Catalog::provisional_id(&value, "plain ASCII block").unwrap();
     let vault = tempfile::tempdir().unwrap();
     let catalog = open(&vault);
     assert_eq!(
         catalog
-            .identities_or_provisional(std::slice::from_ref(&value))
+            .identities_or_provisional(std::slice::from_ref(&value), "plain ASCII block")
             .unwrap(),
         [expected]
     );
     let minted = catalog.mint_identity(&value).unwrap();
     assert_eq!(
-        catalog.identities_or_provisional(&[value]).unwrap(),
+        catalog
+            .identities_or_provisional(&[value], "plain ASCII block")
+            .unwrap(),
         [minted]
     );
 }
@@ -4115,11 +4118,7 @@ fn retired_device_anchor_case(reindexed_elsewhere: bool, renamed: bool) {
     )
     .unwrap();
     let existing_id = if reindexed_elsewhere {
-        let id = remote.mint_identity(&fingerprint).unwrap();
-        remote
-            .add_alias(&Catalog::provisional_id(&fingerprint).unwrap(), &id)
-            .unwrap();
-        Some(id)
+        Some(remote.mint_identity(&fingerprint).unwrap())
     } else {
         None
     };
@@ -4128,8 +4127,8 @@ fn retired_device_anchor_case(reindexed_elsewhere: bool, renamed: bool) {
     // The retired device wrote these events while offline. The remote view has only
     // its registration, retirement record, and (optionally) a competing identity.
     let old_identity = old.mint_identity(&fingerprint).unwrap();
-    let provisional = Catalog::provisional_id(&fingerprint).unwrap();
-    old.add_alias(&provisional, &old_identity).unwrap();
+    let earlier = "earlier-id";
+    old.add_alias(earlier, &old_identity).unwrap();
     let unanchored_source = "Bravo entry.\n";
     let unanchored_analysis = crate::markdown::analyze(unanchored_source);
     let unanchored_fingerprint =
@@ -4151,7 +4150,7 @@ fn retired_device_anchor_case(reindexed_elsewhere: bool, renamed: bool) {
         returned.identity_for(&fingerprint).unwrap().as_deref(),
         Some(expected)
     );
-    assert_eq!(returned.resolve_identity(&provisional).unwrap(), expected);
+    assert_eq!(returned.resolve_identity(earlier).unwrap(), expected);
     assert_ne!(
         returned.mint_identity(&unanchored_fingerprint).unwrap(),
         unanchored_identity,
