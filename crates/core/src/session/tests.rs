@@ -1686,7 +1686,7 @@ fn general_property_move_changes_note_scope_and_storage_safely() {
         session
             .shared
             .catalog
-            .identities_or_provisional(&destination_fingerprints)
+            .identities_or_provisional(&destination_fingerprints, &destination_text)
             .unwrap()[0],
         destination_block
     );
@@ -1720,7 +1720,7 @@ fn general_property_move_changes_note_scope_and_storage_safely() {
         session
             .shared
             .catalog
-            .resolve_identity(&destination_block)
+            .resolve_handle(&destination_block)
             .unwrap(),
         destination_block
     );
@@ -1741,11 +1741,22 @@ fn general_property_move_changes_note_scope_and_storage_safely() {
         .unwrap(),
         None
     );
+    // The move rewrote the note, so the block is now named by its stored ID.
+    let stored = session
+        .blocks("Alpha.md")
+        .unwrap()
+        .blocks
+        .into_iter()
+        .find(|block| block.kind == "paragraph")
+        .unwrap()
+        .block
+        .block_id;
+    assert!(!stored.starts_with("provisional:"));
     assert_eq!(
         indexed_property_value(
             &session.shared,
             "Alpha.md",
-            &PropertyTarget::Block(destination_block),
+            &PropertyTarget::Block(stored),
             "status",
             crate::metadata::PropertyStorage::Markdown,
         )
@@ -2763,7 +2774,7 @@ fn an_orphaned_identity_does_not_block_a_move_to_its_former_path() {
 }
 
 #[test]
-fn embed_resolution_follows_the_block_identity_alias_to_its_portable_anchor() {
+fn embed_resolution_follows_the_stored_block_id_to_its_portable_anchor() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("A.md"), "# Alpha\n\nPortable block.\n").unwrap();
     let (_index_dir, session, _events) = open(&dir);
@@ -2783,8 +2794,11 @@ fn embed_resolution_follows_the_block_identity_alias_to_its_portable_anchor() {
     };
     session.wait_for_index_barrier().unwrap();
 
+    // The handle went with the text it was read from; the block now has a stored ID.
+    let stored = block_on_line(&session, "A.md", 3);
+    assert_ne!(stored, old_id);
     let by_id = session
-        .embed_slice("A.md", &format!("^{old_id}"))
+        .embed_slice("A.md", &format!("^{stored}"))
         .unwrap()
         .unwrap();
     assert_eq!(by_id.anchor.as_deref(), Some(anchor.as_str()));
@@ -6473,7 +6487,10 @@ fn note_block_subscriptions_cover_every_page_and_keep_the_last_page_live() {
             break delta;
         }
     };
-    assert_eq!(delta.added.len(), 1);
+    // A block with no stored ID has a new handle after every save, so all of this
+    // note's rows come again, the appended one among them.
+    assert_eq!(delta.added.len(), 1002);
+    assert_eq!(delta.removed.len(), 1001);
     assert_eq!(delta.added[0].note, "item.md");
     assert_eq!(
         delta.added[0]
@@ -9245,6 +9262,9 @@ fn a_value_set_on_retyped_text_reaches_the_other_device() {
     rescan(&first);
     two.write("A.md", "keep\n");
     rescan(&second);
+    // Typed again in a note that has changed since: the same whole text would be the
+    // recorded revision, and would bring the old ID back.
+    let text = "keep\n\nfresh\n\nentry\n";
     one.write("A.md", text);
     rescan(&first);
     assert_ne!(last_block(&first, "A.md"), old);
@@ -9259,6 +9279,124 @@ fn a_value_set_on_retyped_text_reaches_the_other_device() {
     rescan(&second);
     assert_eq!(last_block(&second, "A.md"), new);
     assert_eq!(mark_of(&second, &new), Some("new".into()));
+}
+
+fn block_on_line(session: &VaultSession, path: &str, line: u32) -> String {
+    let blocks = session.blocks(path).unwrap().blocks;
+    let block = blocks.iter().find(|block| block.line == line).unwrap();
+    block.block.block_id.clone()
+}
+
+#[test]
+fn a_temporary_handle_is_refused_once_its_note_changes() {
+    let device = Device::new(&[("A.md", "call back\n\nabout invoices\n")]);
+    let session = device.open();
+    let held = block_on_line(&session, "A.md", 3);
+    assert!(held.starts_with("provisional:"));
+
+    device.write(
+        "A.md",
+        "call back\n\nabout the demo\n\ncall back\n\nabout invoices\n",
+    );
+    rescan(&session);
+
+    assert!(
+        session
+            .set_app_property(&held, "mark", "x".into(), &[])
+            .is_err()
+    );
+    let now = block_on_line(&session, "A.md", 7);
+    assert_ne!(now, held);
+    assert_eq!(mark_of(&session, &now), None);
+}
+
+#[test]
+fn property_previews_on_unsaved_text_keep_their_block() {
+    let device = Device::new(&[("A.md", "one\n\ntwo\n")]);
+    let session = device.open();
+    let (first, second) = (
+        block_on_line(&session, "A.md", 1),
+        block_on_line(&session, "A.md", 3),
+    );
+    let base = session.vault().read_note("A.md").unwrap().revision;
+    let mut draft = "one\n\ntwo\n\nunsaved\n".to_string();
+    for block in [second, first] {
+        let edits = session
+            .preview_property_patch(
+                "A.md",
+                &base,
+                &draft,
+                PropertyTarget::Block(block),
+                "mark",
+                crate::metadata::PropertyPatch::Add("x".into()),
+            )
+            .unwrap()
+            .unwrap();
+        draft = crate::source_offset::apply_editor_batches(&draft, &[edits]).unwrap();
+    }
+    assert_eq!(draft.matches("mark:: x").count(), 2, "{draft:?}");
+}
+
+#[test]
+fn an_alias_never_starts_from_a_temporary_handle() {
+    let device = Device::new(&[("A.md", "entry\n")]);
+    let session = device.open();
+    let held = first_block(&session, "A.md");
+    session
+        .set_app_property(&held, "mark", "x".into(), &[])
+        .unwrap();
+    rescan(&session);
+
+    assert!(session.shared.catalog.aliases().unwrap().is_empty());
+    assert!(
+        session
+            .shared
+            .catalog
+            .add_alias(&held, "canonical")
+            .is_err()
+    );
+    assert!(session.shared.catalog.add_alias("alias", &held).is_err());
+}
+
+#[test]
+fn a_block_moved_in_front_of_an_identical_one_takes_nothing_from_it() {
+    let device = Device::new(&[("S.md", "call back\n"), ("D.md", "intro\n\ncall back\n")]);
+    let session = device.open();
+    for (path, line, value) in [("S.md", 1, "moved"), ("D.md", 3, "there")] {
+        let block = block_on_line(&session, path, line);
+        session
+            .set_app_property(&block, "mark", value.into(), &[])
+            .unwrap();
+        rescan(&session);
+    }
+    let moved = block_on_line(&session, "S.md", 1);
+    let there = block_on_line(&session, "D.md", 3);
+
+    let plan = session
+        .plan_block_move(
+            &crate::index::BlockRef {
+                note: "S.md".into(),
+                block_id: moved.clone(),
+            },
+            crate::block_ops::BlockMoveDestination {
+                note: "D.md".into(),
+                position: crate::block_ops::BlockMovePosition::After(crate::index::BlockRef {
+                    note: "D.md".into(),
+                    block_id: block_on_line(&session, "D.md", 1),
+                }),
+            },
+            &session.vault().read_note("S.md").unwrap().revision,
+            &session.vault().read_note("D.md").unwrap().revision,
+        )
+        .unwrap();
+    session.commit_block_move(plan).unwrap();
+    rescan(&session);
+
+    assert_eq!(block_on_line(&session, "D.md", 3), moved);
+    assert_eq!(block_on_line(&session, "D.md", 5), there);
+    assert_eq!(mark_of(&session, &moved), Some("moved".into()));
+    assert_eq!(mark_of(&session, &there), Some("there".into()));
+    assert!(session.shared.catalog.aliases().unwrap().is_empty());
 }
 
 const COMPOSED: &str = "Caf\u{e9}.md";
@@ -9314,4 +9452,90 @@ fn a_block_of_a_decomposed_file_name_takes_an_app_value() {
     session
         .set_app_property(&block, "mark", "kept".into(), &[])
         .unwrap();
+}
+
+/// The value on the only block of a note, read through whatever ID that block has now.
+fn only_block(session: &VaultSession) -> (String, Option<Value>) {
+    let id = first_block(session, "A.md");
+    let mark = if id.starts_with("provisional:") {
+        None
+    } else {
+        mark_of(session, &id)
+    };
+    (id, mark)
+}
+
+/// A note with one marked block, and the ID it was given.
+fn marked_note(text: &str) -> (Device, VaultSession, String) {
+    let device = Device::new(&[("A.md", text)]);
+    let session = device.open();
+    let held = first_block(&session, "A.md");
+    session
+        .set_app_property(&held, "mark", "x".into(), &[])
+        .unwrap();
+    rescan(&session);
+    let id = first_block(&session, "A.md");
+    (device, session, id)
+}
+
+fn records(session: &VaultSession) -> Vec<crate::catalog::CatalogEvent> {
+    session
+        .shared
+        .catalog
+        .events()
+        .into_iter()
+        .filter(|event| event.kind == "revision.record")
+        .collect()
+}
+
+#[test]
+fn a_note_put_back_to_a_recorded_text_gets_its_ids_again() {
+    let (device, session, id) = marked_note("alpha\n");
+
+    device.write("A.md", "something else entirely\n");
+    rescan(&session);
+    assert_ne!(only_block(&session).0, id);
+
+    device.write("A.md", "alpha\n");
+    rescan(&session);
+    assert_eq!(only_block(&session), (id, Some("x".into())));
+}
+
+#[test]
+fn a_text_put_back_while_the_app_was_closed_gets_its_ids_again() {
+    let (device, session, id) = marked_note("alpha\n");
+    device.write("A.md", "something else entirely\n");
+    rescan(&session);
+    drop(session);
+
+    device.write("A.md", "alpha\n");
+    let session = device.open();
+
+    assert_eq!(only_block(&session), (id, Some("x".into())));
+}
+
+#[test]
+fn an_index_rebuild_finds_the_recorded_ids() {
+    let (mut device, session, id) = marked_note("alpha\n");
+    drop(session);
+    device.data = tempfile::tempdir().unwrap();
+
+    let session = device.open();
+
+    assert_eq!(only_block(&session), (id, Some("x".into())));
+}
+
+#[test]
+fn a_saved_text_is_recorded_once_with_a_short_excerpt() {
+    let long = format!("{}\n", "é".repeat(200));
+    let (_device, session, id) = marked_note(&long);
+    rescan(&session);
+
+    let records = records(&session);
+    assert_eq!(records.len(), 1);
+    let block = &records[0].payload["blocks"][0];
+    assert_eq!(block["block_id"], id.as_str());
+    assert_eq!(block["ordinal"], 0);
+    assert_eq!(block["excerpt"], "é".repeat(120));
+    assert_eq!(records[0].payload["made"], "observed");
 }
