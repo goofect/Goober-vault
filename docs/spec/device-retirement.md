@@ -35,7 +35,7 @@ Neither snapshot is trusted for block locations, because each saw only part of t
 
 Rules: REQ-RET-08 to REQ-RET-10.
 
-The device never resumes its retired ID. Anchored events are the exception to reporting instead of publishing, so that `^anchor`s already synced in Markdown do not lose their catalog history.
+The device never resumes its retired ID. A device restored from a backup registers a new ID too, and its old ID is retired only when the person confirms (REQ-RET-10), because the original machine may still be in use. Anchored events are the exception to reporting instead of publishing, so that `^anchor`s already synced in Markdown do not lose their catalog history.
 
 ## Tests
 

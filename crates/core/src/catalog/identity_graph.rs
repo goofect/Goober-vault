@@ -317,10 +317,16 @@ pub(super) fn remove_identity_id(
 
 pub(super) fn alias_map_from_events(events: &[CatalogEvent]) -> HashMap<String, String> {
     let mut aliases = HashMap::new();
+    // Temporary handles that two devices aliased to different IDs: neither wins.
+    let mut contested = BTreeSet::new();
     for event in events {
         if event.kind == "alias.add" {
-            if let Some(canonical) = event.payload.get("canonical_id").and_then(Value::as_str) {
-                aliases.insert(event.entity.clone(), canonical.to_string());
+            if let Some(canonical) = event.payload.get("canonical_id").and_then(Value::as_str)
+                && let Some(previous) = aliases.insert(event.entity.clone(), canonical.to_string())
+                && previous != canonical
+                && event.entity.starts_with(PROVISIONAL_PREFIX)
+            {
+                contested.insert(event.entity.clone());
             }
         } else if event.kind == "device.register"
             && let Some(items) = event
@@ -339,6 +345,7 @@ pub(super) fn alias_map_from_events(events: &[CatalogEvent]) -> HashMap<String, 
             }
         }
     }
+    aliases.retain(|alias, _| !contested.contains(alias));
     aliases
 }
 

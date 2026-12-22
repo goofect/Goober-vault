@@ -330,7 +330,7 @@ fn select_block(
     block_id: &str,
 ) -> Result<SelectedBlock> {
     let analysis = analyze(source);
-    let fingerprints = crate::metadata::block_fingerprints(path, source, &analysis);
+    let fingerprints = catalog.fingerprints(path, source, &analysis);
     let ids = catalog.identities_or_provisional(&fingerprints)?;
     let wanted = catalog.resolve_identity(block_id)?;
     let mut found = None;
@@ -1406,6 +1406,7 @@ fn report_for(vault: &Vault, journal: &MoveJournal) -> BlockMoveReport {
 
 /// Each moved block's ID with its fingerprint in the source and in the destination.
 fn moved_fingerprints(
+    catalog: &Catalog,
     root: &Path,
     journal: &MoveJournal,
 ) -> Result<Vec<(String, BlockFingerprint, BlockFingerprint)>> {
@@ -1440,7 +1441,7 @@ fn moved_fingerprints(
                 .is_none_or(|start| analysis.blocks[*ordinal].byte_start as usize >= start)
         })
         .collect::<Vec<_>>();
-    let fingerprints = crate::metadata::block_fingerprints(&journal.destination, text, &analysis);
+    let fingerprints = catalog.fingerprints(&journal.destination, text, &analysis);
     let fingerprint = |ordinal: usize| {
         fingerprints
             .get(ordinal)
@@ -1470,7 +1471,11 @@ fn moved_fingerprints(
 
 fn record_identity_transition(root: &Path, catalog: &Catalog, journal: &MoveJournal) -> Result<()> {
     catalog.refresh()?;
-    for (block_id, from, to) in moved_fingerprints(root, journal)? {
+    for (block_id, from, to) in moved_fingerprints(catalog, root, journal)? {
+        // A finished move must not fail on competing IDs: that would stop the vault opening.
+        if catalog.is_ambiguous(&from)? || catalog.is_ambiguous(&to)? {
+            continue;
+        }
         let source = match catalog.identity_for(&from)? {
             Some(id) => Some(catalog.resolve_identity(&id)?),
             None => None,
@@ -1507,7 +1512,7 @@ fn record_identity_transition(root: &Path, catalog: &Catalog, journal: &MoveJour
             catalog.add_alias(&block_id, &identity)?;
         }
     }
-    if journal.keep_source_heading {
+    if journal.keep_source_heading && !catalog.is_ambiguous(&journal.source_fingerprint)? {
         catalog.mint_identity(&journal.source_fingerprint)?;
     }
     Ok(())
@@ -2128,7 +2133,8 @@ fn refresh_source_steps(vault: &Vault, journal: &mut MoveJournal) -> Result<()> 
         return Ok(());
     }
     let analysis = analyze(source);
-    let fingerprints = crate::metadata::block_fingerprints(&journal.source, source, &analysis);
+    let fingerprints =
+        crate::fingerprint::block_fingerprints_in(vault.root(), &journal.source, source, &analysis);
     let candidates = analysis
         .blocks
         .iter()
@@ -3816,7 +3822,7 @@ fn carry_over_into_skeleton(
             PropertyPatchOperation::Set(value.clone()),
         ] {
             let analysis = analyze(&text);
-            let fingerprints = crate::metadata::block_fingerprints(destination, &text, &analysis);
+            let fingerprints = catalog.fingerprints(destination, &text, &analysis);
             let ids = catalog.identities_or_provisional(&fingerprints)?;
             let patch = PropertyPatch::Batch(vec![PropertyPatchEntry {
                 key: key.clone(),

@@ -136,7 +136,8 @@ pub(super) fn current_identity_evidence(
         };
         let text = file.text_lossy();
         let analysis = analyze(&text);
-        let fingerprints = block_fingerprints(&entry.path, &text, &analysis);
+        let fingerprints =
+            crate::fingerprint::block_fingerprints_in(vault.root(), &entry.path, &text, &analysis);
         let rows = stmt.query_map([&entry.path], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
         })?;

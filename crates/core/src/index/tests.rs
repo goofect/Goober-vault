@@ -1,4 +1,5 @@
 use super::*;
+use crate::metadata::block_fingerprints;
 use crate::vault::tests::sample;
 
 #[test]
@@ -8861,4 +8862,62 @@ fn the_first_and_last_undeclared_relation_come_and_go_incrementally() {
         })
         .unwrap();
     assert_eq!(cached, 0);
+}
+
+fn indexed_id(index: &Index, path: &str) -> String {
+    index
+        .conn
+        .query_row("SELECT file_id FROM files WHERE path=?1", [path], |row| {
+            row.get(0)
+        })
+        .unwrap()
+}
+
+#[test]
+fn a_reused_path_does_not_collide_with_the_note_renamed_from_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let device = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("A.md"), "first").unwrap();
+    let catalog = Catalog::open(dir.path(), &device.path().join("device.json")).unwrap();
+    let (_index_dir, mut index) = index_for(&dir);
+    index
+        .sync_with_catalog(&Vault::open(dir.path()).unwrap(), &catalog)
+        .unwrap();
+    let first = indexed_id(&index, "A.md");
+
+    // Another device renames the note and starts a new one under the old name.
+    catalog.transition_note_identity("A.md", "B.md").unwrap();
+    fs::rename(dir.path().join("A.md"), dir.path().join("B.md")).unwrap();
+    fs::write(dir.path().join("A.md"), "second").unwrap();
+    let vault = Vault::open(dir.path()).unwrap();
+    index.sync_with_catalog(&vault, &catalog).unwrap();
+
+    assert_eq!(indexed_id(&index, "B.md"), first);
+    let second = indexed_id(&index, "A.md");
+    assert_ne!(second, first);
+    index.rebuild_with_catalog(&vault, &catalog).unwrap();
+    assert_eq!(indexed_id(&index, "A.md"), second);
+}
+
+#[test]
+fn after_an_outside_rename_the_index_takes_the_catalog_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let device = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("A.md"), "same text").unwrap();
+    let catalog = Catalog::open(dir.path(), &device.path().join("device.json")).unwrap();
+    let (_index_dir, mut index) = index_for(&dir);
+    index
+        .sync_with_catalog(&Vault::open(dir.path()).unwrap(), &catalog)
+        .unwrap();
+
+    fs::rename(dir.path().join("A.md"), dir.path().join("B.md")).unwrap();
+    let report = index
+        .sync_with_catalog(&Vault::open(dir.path()).unwrap(), &catalog)
+        .unwrap();
+
+    assert_eq!(report.renamed, [("A.md".to_string(), "B.md".to_string())]);
+    assert_eq!(
+        indexed_id(&index, "B.md"),
+        catalog.note_identity_for_path("B.md").unwrap().id
+    );
 }
