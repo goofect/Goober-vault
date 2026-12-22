@@ -196,9 +196,11 @@ use property_events::*;
 
 pub(crate) use carry::Before;
 #[cfg(test)]
+pub(crate) use revisions::EXCERPT_CHARS;
+#[cfg(test)]
 pub(crate) use revisions::RECORDS_PER_NOTE;
 use revisions::*;
-pub(crate) use revisions::{EXCERPT_CHARS, RecordedBlock, SeenNote};
+pub(crate) use revisions::{Made, SeenNote, recorded_blocks};
 #[allow(unused_imports)]
 use schema_versions::*;
 pub use segments::EventLayout;

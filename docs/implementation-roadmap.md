@@ -631,7 +631,7 @@ For a note with block IDs, the catalog MUST record each saved revision: a hash o
 
 Without asking, the app MUST re-attach a block ID only when the text equals a recorded revision, an authored `^anchor` unique in the note matches, a whole section or list item with children is unchanged and unique before and after, every longest alignment of the old and new blocks pairs the same two, or an edit made in the app left part of the block's text. Anything else, including rewritten text, splits, merges, interchangeable twins and moves to another note outside the app, MUST be a review.
 
-- **Done when:** `one_longest_alignment_keeps_its_pairs`, `identical_blocks_ask_when_the_answer_could_be_either`, `a_whole_unique_section_or_item_keeps_its_ids_wherever_it_went`, `an_authored_anchor_keeps_its_block_through_a_rewrite_or_a_move`, `rewritten_split_merged_and_swapped_text_asks`, `a_value_follows_the_one_block_it_can_have_been`, `a_value_waits_for_a_person_when_two_blocks_could_hold_it` pass, and a test to write keeps the ID of a block an app edit left partly unchanged.
+- **Done when:** `one_longest_alignment_keeps_its_pairs`, `identical_blocks_ask_when_the_answer_could_be_either`, `a_whole_unique_section_or_item_keeps_its_ids_wherever_it_went`, `an_authored_anchor_keeps_its_block_through_a_rewrite_or_a_move`, `rewritten_split_merged_and_swapped_text_asks`, `a_value_follows_the_one_block_it_can_have_been`, `a_value_waits_for_a_person_when_two_blocks_could_hold_it`, `an_edit_typed_in_the_app_keeps_the_ids_of_the_text_it_left`, `a_save_without_editor_ranges_keeps_only_what_the_text_decides` pass.
 - **Approval:** approved
 - **Basis:** INV-SAFE-01
 - **Detail:** [Identity and catalog](spec/identity-and-catalog.md#matching)

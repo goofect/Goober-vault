@@ -1,10 +1,11 @@
 //! Which blocks of a changed note are the blocks it had before, where the evidence leaves
 //! one answer (REQ-IDN-20). Pure: no catalog and no files.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use crate::fingerprint::{BlockFingerprint, identity_text};
-use crate::markdown::Analysis;
+use crate::markdown::{Analysis, Block};
+use crate::source_offset::Kept;
 
 /// Beyond this many old times new blocks, what the other rules leave is all review
 /// (`docs/contracts/defaults.toml`).
@@ -22,41 +23,63 @@ pub(crate) struct Piece {
     pub span: usize,
 }
 
-pub(crate) fn outline(source: &str, analysis: &Analysis) -> Vec<Piece> {
+/// The byte ranges of each block that are its own: not those of its child blocks.
+fn own_ranges(source: &str, analysis: &Analysis) -> Vec<Vec<(usize, usize)>> {
     let blocks = &analysis.blocks;
     blocks
         .iter()
         .enumerate()
         .map(|(at, block)| {
-            let mut own = String::new();
+            let mut own = Vec::new();
             let mut taken = (block.byte_start as usize).min(source.len());
             let end = (block.byte_end as usize).min(source.len());
-            let mut descendants = 0;
             for child in blocks[at + 1..]
                 .iter()
                 .take_while(|child| child.byte_start < block.byte_end)
             {
                 let (start, stop) = (child.byte_start as usize, child.byte_end as usize);
                 if start >= taken {
-                    own.push_str(source.get(taken..start).unwrap_or_default());
+                    own.push((taken, start.min(end)));
                     taken = stop.min(end);
                 }
-                descendants += 1;
             }
-            own.push_str(source.get(taken..end).unwrap_or_default());
-            let span = match block.kind {
-                "heading" => {
-                    let depth = block.enclosing_headings.len();
-                    1 + blocks[at + 1..]
-                        .iter()
-                        .take_while(|next| {
-                            next.kind != "heading" || next.enclosing_headings.len() > depth
-                        })
-                        .count()
-                }
-                "list_item" => 1 + descendants,
-                _ => 1,
-            };
+            own.push((taken, end));
+            own
+        })
+        .collect()
+}
+
+/// How many blocks make up the section or list item that starts at `at`.
+fn span(blocks: &[Block], at: usize) -> usize {
+    let block = &blocks[at];
+    let rest = blocks[at + 1..].iter();
+    match block.kind {
+        "heading" => {
+            let depth = block.enclosing_headings.len();
+            1 + rest
+                .take_while(|next| next.kind != "heading" || next.enclosing_headings.len() > depth)
+                .count()
+        }
+        "list_item" => {
+            1 + rest
+                .take_while(|child| child.byte_start < block.byte_end)
+                .count()
+        }
+        _ => 1,
+    }
+}
+
+pub(crate) fn outline(source: &str, analysis: &Analysis) -> Vec<Piece> {
+    analysis
+        .blocks
+        .iter()
+        .zip(own_ranges(source, analysis))
+        .enumerate()
+        .map(|(at, (block, ranges))| {
+            let own = ranges
+                .iter()
+                .filter_map(|&(from, to)| source.get(from..to))
+                .collect::<String>();
             let kind = if block.task_status.is_some() {
                 "task"
             } else {
@@ -67,10 +90,270 @@ pub(crate) fn outline(source: &str, analysis: &Analysis) -> Vec<Piece> {
             Piece {
                 own: format!("{kind} {hash}"),
                 anchor: block.anchor.clone(),
-                span,
+                span: span(&analysis.blocks, at),
             }
         })
         .collect()
+}
+
+/// One version of a note, parsed.
+pub(crate) struct Version<'a> {
+    pub source: &'a str,
+    pub analysis: &'a Analysis,
+}
+
+/// As `match_blocks`, for an edit made in the app, which also says what text it left:
+/// `kept` from the editor, or else whatever the two texts alone decide.
+pub(crate) fn match_edit(
+    old: Version<'_>,
+    new: Version<'_>,
+    kept: Option<&[Kept]>,
+) -> Vec<Option<usize>> {
+    let before = outline(old.source, old.analysis);
+    let after = outline(new.source, new.analysis);
+    let mut pairs = Pairs {
+        of_new: vec![None; after.len()],
+        old_taken: vec![false; before.len()],
+    };
+    keep_anchored(&before, &after, &mut pairs);
+    match kept {
+        Some(kept) => keep_surviving(&old, &new, kept, false, &mut pairs),
+        None => {
+            let kept = unchanged_ends(old.source, new.source);
+            keep_surviving(&old, &new, &kept, true, &mut pairs);
+        }
+    }
+    keep_whole_parts(&before, &after, &mut pairs);
+    keep_unique(&before, &after, &mut pairs);
+    keep_aligned(&before, &after, &mut pairs);
+    if kept.is_none() {
+        keep_rewritten_in_place(&old, &new, &mut pairs);
+    }
+    pairs.of_new
+}
+
+/// What two texts share at both ends, leaving out what could belong to either.
+fn unchanged_ends(old: &str, new: &str) -> Vec<Kept> {
+    let (a, b) = (old.as_bytes(), new.as_bytes());
+    let shorter = a.len().min(b.len());
+    let same_start = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+    let same_end = a
+        .iter()
+        .rev()
+        .zip(b.iter().rev())
+        .take_while(|(x, y)| x == y)
+        .count();
+    let (head, tail) = if same_start + same_end <= shorter {
+        (same_start, same_end)
+    } else {
+        (shorter - same_end, shorter - same_start)
+    };
+    let head = (0..=head)
+        .rev()
+        .find(|&at| old.is_char_boundary(at))
+        .unwrap_or(0);
+    let tail = (0..=tail)
+        .rev()
+        .find(|&len| old.is_char_boundary(old.len() - len))
+        .unwrap_or(0);
+    vec![
+        Kept {
+            old: 0,
+            new: 0,
+            len: head,
+        },
+        Kept {
+            old: old.len() - tail,
+            new: new.len() - tail,
+            len: tail,
+        },
+    ]
+}
+
+/// The bytes where the line's Markdown marker ends: quote, list, task and heading marks.
+fn marker_len(line: &str) -> usize {
+    let mut rest = line.trim_start();
+    loop {
+        let after = rest
+            .strip_prefix('>')
+            .or_else(|| rest.strip_prefix("- "))
+            .or_else(|| rest.strip_prefix("* "))
+            .or_else(|| rest.strip_prefix("+ "))
+            .or_else(|| {
+                let digits = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+                (digits.len() < rest.len())
+                    .then(|| {
+                        digits
+                            .strip_prefix(". ")
+                            .or_else(|| digits.strip_prefix(") "))
+                    })
+                    .flatten()
+            })
+            .or_else(|| {
+                let mut chars = rest.strip_prefix('[')?.chars();
+                chars.next()?;
+                chars.as_str().strip_prefix(']')
+            })
+            .or_else(|| {
+                let text = rest.trim_start_matches('#');
+                (text.len() < rest.len() && text.starts_with(' ')).then_some(text)
+            });
+        match after {
+            Some(after) => rest = after.trim_start(),
+            None => return line.len() - rest.len(),
+        }
+    }
+}
+
+/// The text a person typed into a block, as (byte position, character): no markers, no
+/// anchor, and only letters and digits where it has any.
+fn typed_text(source: &str, ranges: &[(usize, usize)], anchor: Option<&str>) -> Vec<(usize, char)> {
+    let mut found = Vec::new();
+    for &(from, to) in ranges {
+        let mut at = from;
+        for line in source
+            .get(from..to)
+            .unwrap_or_default()
+            .split_inclusive('\n')
+        {
+            let mut text = &line[marker_len(line)..];
+            if let Some(anchor) = anchor
+                && let Some(before) = text.trim_end().strip_suffix(anchor)
+                && let Some(before) = before.strip_suffix('^')
+            {
+                text = before;
+            }
+            let start = at + marker_len(line);
+            found.extend(
+                text.char_indices()
+                    .filter(|(_, c)| !c.is_whitespace())
+                    .map(|(byte, c)| (start + byte, c)),
+            );
+            at += line.len();
+        }
+    }
+    if found.iter().any(|(_, c)| c.is_alphanumeric()) {
+        found.retain(|(_, c)| c.is_alphanumeric());
+    }
+    found
+}
+
+/// The runs of letters and digits in a text.
+fn words(text: &[(usize, char)]) -> impl Iterator<Item = &[(usize, char)]> {
+    text.chunk_by(|a, b| a.0 + a.1.len_utf8() == b.0)
+        .filter(|word| word.iter().all(|(_, c)| c.is_alphanumeric()))
+}
+
+/// Old text found in one new block, which holds old text from no other block.
+fn keep_surviving(
+    old: &Version<'_>,
+    new: &Version<'_>,
+    kept: &[Kept],
+    guessed: bool,
+    pairs: &mut Pairs,
+) {
+    let mut owners = own_ranges(new.source, new.analysis)
+        .into_iter()
+        .enumerate()
+        .flat_map(|(block, ranges)| ranges.into_iter().map(move |(from, to)| (from, to, block)))
+        .filter(|(from, to, _)| from < to)
+        .collect::<Vec<_>>();
+    owners.sort_unstable();
+    let owner = |at: usize| {
+        let after = owners.partition_point(|&(from, _, _)| from <= at);
+        let &(_, to, block) = owners.get(after.checked_sub(1)?)?;
+        (at < to).then_some(block)
+    };
+    let mut kept = kept.to_vec();
+    kept.sort_unstable_by_key(|run| run.old);
+    let moved = |at: usize| {
+        let after = kept.partition_point(|run| run.old <= at);
+        let run = kept.get(after.checked_sub(1)?)?;
+        (at < run.old + run.len).then(|| run.new + (at - run.old))
+    };
+    let mut went_to = vec![BTreeSet::new(); old.analysis.blocks.len()];
+    let mut came_from = vec![BTreeSet::new(); new.analysis.blocks.len()];
+    for (at, ranges) in own_ranges(old.source, old.analysis).iter().enumerate() {
+        let anchor = old.analysis.blocks[at].anchor.as_deref();
+        let text = typed_text(old.source, ranges, anchor);
+        // Text guessed from the two ends alone counts only when a whole word of it, or
+        // all of it, is left: a few shared letters are chance.
+        if guessed
+            && !text.iter().all(|&(byte, _)| moved(byte).is_some())
+            && !words(&text).any(|word| word.iter().all(|&(byte, _)| moved(byte).is_some()))
+        {
+            continue;
+        }
+        for &(byte, _) in &text {
+            if let Some(to) = moved(byte).and_then(owner) {
+                went_to[at].insert(to);
+                came_from[to].insert(at);
+            }
+        }
+    }
+    for (from, to) in went_to.iter().enumerate() {
+        if let (1, Some(&to)) = (to.len(), to.first())
+            && came_from[to].len() == 1
+        {
+            pairs.keep(from, to);
+        }
+    }
+}
+
+/// Text that is all still there, once, was moved by the edit rather than replaced.
+fn keep_unique(old: &[Piece], new: &[Piece], pairs: &mut Pairs) {
+    fn texts(pieces: &[Piece]) -> HashMap<&str, usize> {
+        once(
+            pieces
+                .iter()
+                .enumerate()
+                .map(|(at, piece)| (at, piece.own.as_str())),
+        )
+    }
+    let before = texts(old);
+    for (text, at) in texts(new) {
+        if let Some(&from) = before.get(text) {
+            pairs.keep(from, at);
+        }
+    }
+}
+
+/// One block left unmatched on each side of the same gap, still sharing a word.
+fn keep_rewritten_in_place(old: &Version<'_>, new: &Version<'_>, pairs: &mut Pairs) {
+    let shared = |from: usize, to: usize| {
+        let text = |version: &Version<'_>, at: usize| {
+            let ranges = &own_ranges(version.source, version.analysis)[at];
+            let anchor = version.analysis.blocks[at].anchor.as_deref();
+            words(&typed_text(version.source, ranges, anchor))
+                .map(|word| word.iter().map(|(_, c)| c).collect::<String>())
+                .collect::<BTreeSet<_>>()
+        };
+        old.analysis.blocks[from].kind == new.analysis.blocks[to].kind
+            && !text(old, from).is_disjoint(&text(new, to))
+    };
+    let mut start = 0;
+    let mut low = 0;
+    while start < pairs.of_new.len() {
+        let end = (start..pairs.of_new.len())
+            .find(|&at| pairs.of_new[at].is_some())
+            .unwrap_or(pairs.of_new.len());
+        let high = pairs
+            .of_new
+            .get(end)
+            .copied()
+            .flatten()
+            .unwrap_or(pairs.old_taken.len());
+        if end == start + 1 && low < high {
+            let mut free = (low..high).filter(|&at| !pairs.old_taken[at]);
+            if let (Some(from), None) = (free.next(), free.next())
+                && shared(from, start)
+            {
+                pairs.keep(from, start);
+            }
+        }
+        low = high + 1;
+        start = end + 1;
+    }
 }
 
 /// For each new block, the old block it keeps without asking.

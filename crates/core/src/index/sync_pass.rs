@@ -721,7 +721,7 @@ impl Index {
                                 &crate::matching::outline(source, analysis),
                             );
                             let before = at_path(before, fingerprints);
-                            catalog.carry_matched(&before, &pairs, fingerprints)?;
+                            catalog.carry_matched(&before, &pairs, fingerprints, false)?;
                         }
                     }
                 }
@@ -1081,43 +1081,13 @@ impl PendingSync<'_> {
                 catalog.unbind_identity(&id, &fingerprint)?;
             }
             catalog.release_note_paths(&vanished_notes)?;
-            catalog.record_revisions(&seen_notes)?;
+            catalog.record_revisions(&seen_notes, Made::Observed)?;
         }
         tx.commit()?;
         let mut report = report;
         report.ms = started.elapsed().as_secs_f64() * 1000.0;
         Ok(report)
     }
-}
-
-/// The blocks of a text that have stored IDs, as a revision record keeps them.
-fn recorded_blocks(
-    analysis: &crate::markdown::Analysis,
-    fingerprints: &[crate::catalog::BlockFingerprint],
-    block_ids: &[String],
-    text: &str,
-) -> Vec<RecordedBlock> {
-    analysis
-        .blocks
-        .iter()
-        .zip(fingerprints)
-        .zip(block_ids)
-        .enumerate()
-        .filter(|(_, (_, id))| !id.starts_with(crate::catalog::PROVISIONAL_PREFIX))
-        .map(|(ordinal, ((block, fingerprint), id))| RecordedBlock {
-            block_id: id.clone(),
-            fingerprint: fingerprint.clone(),
-            ordinal: ordinal as u32,
-            anchor: block.anchor.clone(),
-            excerpt: text
-                .get(block.byte_start as usize..block.byte_end as usize)
-                .unwrap_or_default()
-                .trim_end()
-                .chars()
-                .take(EXCERPT_CHARS)
-                .collect(),
-        })
-        .collect()
 }
 
 /// The note's blocks as the index holds them, if any of them had a stored ID.
