@@ -1,14 +1,15 @@
 import { render } from "solid-js/web";
 import { App } from "./App";
 import { installKeys } from "./commands";
-import { host } from "./host";
+import { errorText, host } from "./host";
 import { handleCatalogEvent, loadCatalog, resetCatalog } from "./features/catalog";
 import { dispatchToEditors, flushEditors, loadDrafts } from "./features/editor";
 import { guardFileDrops } from "./features/editor/imageInsert";
 import { loadSplitCheck } from "./features/editor/splitCheck";
 import { loadActiveTheme } from "./features/theme/apply";
 import { setVaultLifecycle } from "./state/lifecycle";
-import { handleVaultEvent, reopenLastFolder } from "./state/vault";
+import { handleVaultEvent, reopenLastFolder, setState } from "./state/vault";
+import { guardLinks } from "./linkGuard";
 import "./styles/index.css";
 
 // Switching folders: editors finish saving first; afterwards, text kept from conflicts in
@@ -30,6 +31,10 @@ setVaultLifecycle({
 
 installKeys();
 guardFileDrops(window);
+// Links in note HTML never move the window; web and mail addresses open in the system's browser.
+guardLinks(window, (url) => {
+  void host.openExternal(url).catch((error) => setState("notice", `Could not open the link: ${errorText(error)}`));
+});
 // Window materials load apart from the startup bundle; most windows never show one.
 void import("./features/theme/material").then((m) => m.watchWindowMaterial());
 const root = document.getElementById("root")!;

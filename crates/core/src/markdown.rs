@@ -221,6 +221,43 @@ const RESERVED_CLASSES: &[&str] = &[
     "workspace-drag-ghost",
 ];
 
+/// Goes in front of every id in note HTML (comrak's footnote and block ids included), so a
+/// note cannot take an id the app uses or wins a `getElementById` with. No app element's id
+/// may start with it.
+const ID_PREFIX: &str = "user-content-";
+
+/// Attributes that name ids, as a space-separated list.
+const ID_REFERENCES: &[&str] = &[
+    "aria-activedescendant",
+    "aria-controls",
+    "aria-describedby",
+    "aria-details",
+    "aria-errormessage",
+    "aria-flowto",
+    "aria-labelledby",
+    "aria-owns",
+    "for",
+    "headers",
+];
+
+/// Marks the `href` of a `[[#Heading]]` wikilink on its way through the sanitiser: it names
+/// a heading, not an element, so it keeps its value.
+const SELF_WIKILINK: &str = "#wikilink-self:";
+
+/// A link to an id in the same document, moved to the id's prefixed name.
+fn prefix_fragment(href: &str) -> Cow<'_, str> {
+    if let Some(target) = href.strip_prefix(SELF_WIKILINK) {
+        return format!("#{target}").into();
+    }
+    // A browser trims these before it reads the `#`.
+    match href.trim_matches(|c: char| c <= ' ').strip_prefix('#') {
+        Some(id) if !id.is_empty() && !id.starts_with(ID_PREFIX) => {
+            format!("#{ID_PREFIX}{id}").into()
+        }
+        _ => href.into(),
+    }
+}
+
 /// Shown where a note asks for an image from the web (REQ-EDT-22).
 const WEB_IMAGE_PLACEHOLDER: &str = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='32'%3E%3Crect width='100%25' height='100%25' fill='%23eee'/%3E%3Ctext x='8' y='21' font-family='sans-serif' font-size='13' fill='%23555'%3EWeb image not loaded%3C/text%3E%3C/svg%3E";
 
@@ -245,7 +282,8 @@ fn is_web_address(url: &str) -> bool {
 
 /// The one HTML sanitiser, for note HTML the editor draws and for rendered embeds. It
 /// keeps formatting, classes, `data-`/`aria-` attributes and inline `style` (filtered to
-/// `STYLE_PROPERTIES`; classes in `RESERVED_CLASSES` are dropped), and removes scripts, event handlers, `javascript:` URLs, frames,
+/// `STYLE_PROPERTIES`; classes in `RESERVED_CLASSES` are dropped), puts `ID_PREFIX` on ids and
+/// on what points at them, and removes scripts, event handlers, `javascript:` URLs, frames,
 /// objects, forms and `<style>` elements (which would restyle the whole app).
 fn sanitizer() -> ammonia::Builder<'static> {
     let mut b = ammonia::Builder::default();
@@ -271,20 +309,32 @@ fn sanitizer() -> ammonia::Builder<'static> {
         .add_tag_attributes("td", ["style", "bgcolor", "width"])
         .add_tag_attributes("th", ["style", "bgcolor", "width"])
         .filter_style_properties(STYLE_PROPERTIES.iter().copied().collect())
+        .id_prefix(Some(ID_PREFIX))
         .attribute_filter(|element, attribute, value| {
             let image = (element == "img" && attribute == "src")
                 || (element == "video" && attribute == "poster");
             if image && is_web_address(value) {
                 return Some(WEB_IMAGE_PLACEHOLDER.into());
             }
-            if attribute != "class" {
-                return Some(value.into());
-            }
-            let kept: Vec<&str> = value
-                .split_ascii_whitespace()
-                .filter(|class| !RESERVED_CLASSES.contains(class))
-                .collect();
-            Some(kept.join(" ").into())
+            Some(match attribute {
+                "class" => value
+                    .split_ascii_whitespace()
+                    .filter(|class| !RESERVED_CLASSES.contains(class))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .into(),
+                "href" => prefix_fragment(value),
+                name if ID_REFERENCES.contains(&name) => value
+                    .split_ascii_whitespace()
+                    .map(|id| match id.starts_with(ID_PREFIX) {
+                        true => id.to_string(),
+                        false => format!("{ID_PREFIX}{id}"),
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .into(),
+                _ => value.into(),
+            })
         })
         // Inputs are shown, never used: a checkbox in a task list, not a form.
         .set_tag_attribute_value("input", "disabled", "");
@@ -305,6 +355,13 @@ pub fn render_markdown(source: &str) -> Rendered {
     let started = Instant::now();
     let arena = Arena::new();
     let root = parse(&arena, source);
+    for node in root.descendants() {
+        if let NodeValue::WikiLink(link) = &mut node.data.borrow_mut().value
+            && let Some(heading) = link.url.strip_prefix('#')
+        {
+            link.url = format!("{SELF_WIKILINK}{heading}");
+        }
+    }
     let mut html = String::new();
     // Writing into a String cannot fail.
     let _ = format_html(root, &options(), &mut html);
