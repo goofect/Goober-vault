@@ -5,16 +5,53 @@ fn loads_valid_views_and_keeps_malformed_specs_as_diagnostics() {
     let root = tempfile::tempdir().unwrap();
     let directory = root.path().join(".notes-app/views");
     fs::create_dir_all(&directory).unwrap();
-    fs::write(
-            directory.join("example.json"),
-            r#"{"id":"example","name":"Example","kind":"table","source":{"schema":"fixture","where":"property(\"fixture_class\") == \"fixture_value\""},"fields":["fixture_class"]}"#,
-        )
-        .unwrap();
+    for (id, text) in [
+        (
+            "table-view",
+            r#"{"id":"table-view","name":"A table","kind":"table","source":{"schema":"fixture","where":"property(\"fixture_class\") == \"fixture_value\""},"fields":["fixture_class"]}"#,
+        ),
+        (
+            "list-view",
+            r#"{"id":"list-view","name":"B list","kind":"list","source":"notes"}"#,
+        ),
+        (
+            "board-view",
+            r#"{"id":"board-view","name":"C board","kind":"board","source":"notes","group_by":"group"}"#,
+        ),
+        (
+            "tree-view",
+            r#"{"id":"tree-view","name":"D tree","kind":"tree","source":"focus","tree":{"predicate":"relation_a"}}"#,
+        ),
+        (
+            "graph-view",
+            r#"{"id":"graph-view","name":"E graph","kind":"graph","source":"notes"}"#,
+        ),
+    ] {
+        fs::write(directory.join(format!("{id}.json")), text).unwrap();
+    }
+    // Sorts before every valid file, so a load that stopped here would find no view.
     fs::write(directory.join("bad.json"), "{").unwrap();
+
     let registry = SavedViewRegistry::load(root.path());
-    assert_eq!(registry.views.len(), 1);
+    let loaded = registry
+        .views
+        .iter()
+        .map(|view| (view.id.as_str(), view.kind))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        loaded,
+        [
+            ("table-view", SavedViewKind::Table),
+            ("list-view", SavedViewKind::List),
+            ("board-view", SavedViewKind::Board),
+            ("tree-view", SavedViewKind::Tree),
+            ("graph-view", SavedViewKind::Graph),
+        ]
+    );
     assert_eq!(registry.views[0].source_scope(), QueryScope::Notes);
     assert_eq!(registry.diagnostics.len(), 1);
+    assert_eq!(registry.diagnostics[0].path, ".notes-app/views/bad.json");
+    assert_eq!(registry.diagnostics[0].code, "view_invalid_json");
 }
 
 #[test]

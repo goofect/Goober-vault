@@ -278,12 +278,43 @@ pub(super) fn is_unset_value(value: &Value) -> bool {
 
 pub(super) fn compare_merge_values(left: &Value, right: &Value) -> Option<std::cmp::Ordering> {
     match (left, right) {
-        (Value::Number(left), Value::Number(right)) => left.as_f64()?.partial_cmp(&right.as_f64()?),
+        (Value::Number(left), Value::Number(right)) => compare_numbers(left, right),
         (Value::String(left), Value::String(right))
             if is_date(left) && is_date(right) || is_datetime(left) && is_datetime(right) =>
         {
             Some(left.cmp(right))
         }
         _ => None,
+    }
+}
+
+/// Orders two numbers without converting an integer to a double (REQ-PRP-11).
+fn compare_numbers(
+    left: &serde_json::Number,
+    right: &serde_json::Number,
+) -> Option<std::cmp::Ordering> {
+    let integer = |number: &serde_json::Number| {
+        number
+            .as_i64()
+            .map(i128::from)
+            .or_else(|| number.as_u64().map(i128::from))
+    };
+    match (integer(left), integer(right)) {
+        (Some(left), Some(right)) => Some(left.cmp(&right)),
+        (Some(left), None) => compare_integer_with_double(left, right.as_f64()?),
+        (None, Some(right)) => {
+            compare_integer_with_double(right, left.as_f64()?).map(std::cmp::Ordering::reverse)
+        }
+        (None, None) => left.as_f64()?.partial_cmp(&right.as_f64()?),
+    }
+}
+
+/// Compares whole parts as integers, then the double's fraction. A double outside `i128`
+/// saturates, which still orders it correctly against any `i64` or `u64`.
+fn compare_integer_with_double(integer: i128, double: f64) -> Option<std::cmp::Ordering> {
+    let whole = double.trunc();
+    match integer.cmp(&(whole as i128)) {
+        std::cmp::Ordering::Equal => 0.0_f64.partial_cmp(&(double - whole)),
+        ordering => Some(ordering),
     }
 }
