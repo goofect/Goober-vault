@@ -104,6 +104,7 @@ mod identity_review_commands {
     }
 }
 mod commands;
+mod navigation;
 mod shell_theme;
 mod workspace_state;
 
@@ -456,6 +457,13 @@ pub fn run(started: Instant) {
     let (frame_changed, frame_changes) = std::sync::mpsc::channel();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(navigation::plugin())
+        // Without the plugin's own click script: `src/linkGuard.ts` decides what opens.
+        .plugin(
+            tauri_plugin_opener::Builder::new()
+                .open_js_links_on_click(false)
+                .build(),
+        )
         .setup(move |app| {
             let handle = app.handle().clone();
             std::thread::Builder::new()

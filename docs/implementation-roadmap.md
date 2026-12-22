@@ -1714,6 +1714,27 @@ Block-replacement widgets MUST NOT be expanded until Pinyin and Hangul compositi
 - **Basis:** INV-PLAT-01
 - **Detail:** [Editor and inspector](spec/editor-and-inspector.md#live-preview)
 
+#### REQ-EDT-19: A link never replaces the app
+
+A click on a link in rendered note HTML MUST NOT navigate the app's window. A web or mail address (`http`, `https`, `mailto`) MUST open in the system's default app, no other scheme is opened, and the window itself MUST refuse to load any page but the app's own.
+
+- **Done when:** `linkGuard.test.ts` and `only_the_apps_own_page_may_load` pass, and in the running app a click on a web link in a canvas card opens the browser and leaves the app in place (INV-PLAT-01).
+- **Approval:** approved
+
+#### REQ-EDT-20: A note cannot take an app id
+
+Every id in note HTML MUST carry the prefix `user-content-`, as MUST every link and attribute that names one, and no app element's id may start with it. A wikilink's target names a note or heading, not an id, and stays as written.
+
+- **Done when:** `note_ids_are_prefixed`, `in_note_anchor_links_follow_the_prefixed_ids`, `attributes_that_name_an_id_are_prefixed_with_it`, `a_wikilink_to_a_heading_of_the_same_note_keeps_its_target` and `a_markdown_article_keeps_its_footnote_links` pass.
+- **Approval:** approved
+
+#### REQ-EDT-21: Note styles stay inside the note
+
+Styles that a note sets on its own HTML MUST NOT paint outside the note that shows it.
+
+- **Done when:** `noteContainment.test.mjs` passes.
+- **Approval:** approved
+
 ### WRK: Workbench and styling
 
 #### REQ-WRK-01: Jump to a note from the keyboard
