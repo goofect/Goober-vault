@@ -282,7 +282,8 @@ impl Catalog {
         let aliases = alias_map_from_events(&events)
             .into_iter()
             .collect::<BTreeMap<_, _>>();
-        let bytes = serde_json::to_vec(&(identities, aliases))
+        // The last part names how handles are made, so indexes holding old ones refresh.
+        let bytes = serde_json::to_vec(&(identities, aliases, PROVISIONAL_PATH_PREFIX))
             .map_err(|error| Error::Catalog(error.to_string()))?;
         Ok(blake3::hash(&bytes).to_hex().to_string())
     }

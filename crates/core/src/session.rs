@@ -437,15 +437,17 @@ fn indexed_property_value(
     storage: crate::metadata::PropertyStorage,
 ) -> Result<Option<Value>> {
     let _published = shared.published.read().unwrap();
-    let target = match target {
+    let resolved = match target {
         PropertyTarget::File => PropertyTarget::File,
-        PropertyTarget::Block(id) => PropertyTarget::Block(shared.catalog.resolve_identity(id)?),
+        PropertyTarget::Block(id) => PropertyTarget::Block(shared.catalog.resolve_handle(id)?),
     };
-    shared
-        .reader
-        .lock()
-        .unwrap()
-        .direct_property_value_with_storage(path, &target, key, Some(storage))
+    let reader = shared.reader.lock().unwrap();
+    let value = reader.direct_property_value_with_storage(path, &resolved, key, Some(storage))?;
+    // The index may still list the handle that has just been minted.
+    if value.is_none() && resolved != *target {
+        return reader.direct_property_value_with_storage(path, target, key, Some(storage));
+    }
+    Ok(value)
 }
 
 fn property_move_save_outcome(outcome: crate::metadata::PropertyMoveOutcome) -> SaveOutcome {
