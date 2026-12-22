@@ -4,6 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const noteBlocks = vi.hoisted(() => vi.fn());
 const openNote = vi.hoisted(() => vi.fn());
+const focusEditorForNote = vi.hoisted(() => vi.fn());
+vi.mock("../editor/registry", async (original) => ({
+  ...(await original<typeof import("../editor/registry")>()),
+  focusEditorForNote,
+}));
 vi.mock("../../host", async (original) => {
   const real = await original<typeof import("../../host")>();
   return { ...real, host: { ...real.host, noteBlocks } };
@@ -14,6 +19,7 @@ vi.mock("../../state/vault", async (original) => ({
 }));
 
 import { setState } from "../../state/vault";
+import { setCursorPosition } from "../editor/cursor";
 import { Outline } from "./Outline";
 
 const heading = (line: number, heading_path: string) => ({ kind: "heading", line, heading_path });
@@ -33,13 +39,15 @@ const mount = async () => {
 beforeEach(() => {
   noteBlocks.mockReset();
   openNote.mockReset();
+  focusEditorForNote.mockReset();
   setState({ current: "Alpha.md", indexVersion: 0 });
 });
 afterEach(() => {
   dispose?.();
   dispose = undefined;
   root.remove();
-  setState({ current: null, indexVersion: 0, scrollToLine: null });
+  setCursorPosition(null);
+  setState({ vaultKey: null, current: null, indexVersion: 0, scrollToLine: null });
 });
 
 describe("note outline", () => {
@@ -71,6 +79,41 @@ describe("note outline", () => {
     await settle();
     expect(openNote).toHaveBeenCalledWith("Alpha.md", 4);
     expect(seen).toEqual([null]);
+  });
+
+  it("nests each heading's list inside the heading above it", async () => {
+    noteBlocks.mockResolvedValue(listing(heading(1, "One"), heading(3, "One#Child"), heading(5, "One#Child#Grandchild"), heading(7, "Two")));
+    await mount();
+    const names = (list: Element) => [...list.children].map((item) => item.querySelector(":scope > button")!.textContent);
+    const under = (item: Element) => item.querySelector(":scope > ul");
+    const top = root.querySelector(".outline-list > ul")!;
+    expect(names(top)).toEqual(["One", "Two"]);
+    const child = under(top.children[0]!)!;
+    expect(names(child)).toEqual(["Child"]);
+    expect(names(under(child.children[0]!)!)).toEqual(["Grandchild"]);
+    expect(under(top.children[1]!)).toBeNull();
+  });
+
+  it("marks the heading the cursor is under as current", async () => {
+    noteBlocks.mockResolvedValue(listing(heading(3, "One"), heading(7, "One#Child")));
+    await mount();
+    const current = () => rows().filter((row) => row.getAttribute("aria-current") === "location").map((row) => row.textContent);
+    expect(current()).toEqual([]);
+    for (const [line, expected] of [[1, []], [3, ["One"]], [6, ["One"]], [9, ["Child"]]] as const) {
+      setCursorPosition({ path: "Alpha.md", line, column: 1 });
+      expect([line, current()]).toEqual([line, expected]);
+    }
+    setCursorPosition({ path: "Bravo.md", line: 9, column: 1 });
+    expect(current()).toEqual([]);
+  });
+
+  it("moves focus to the note's text after opening at the heading", async () => {
+    noteBlocks.mockResolvedValue(listing(heading(4, "One")));
+    setState("vaultKey", "key");
+    await mount();
+    rows()[0]!.click();
+    expect(focusEditorForNote).toHaveBeenCalledWith("key", "Alpha.md");
+    expect(openNote.mock.invocationCallOrder[0]!).toBeLessThan(focusEditorForNote.mock.invocationCallOrder[0]!);
   });
 
   it("reloads when the note or the index changes", async () => {
