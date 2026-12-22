@@ -315,7 +315,10 @@ pub(super) fn resolve_index_effective_properties(
     for property in &mut filtered {
         if temporal_keys.contains(&property.key.to_lowercase()) {
             let value_type = temporal_value_type(&property.key, property.value_type);
-            if let Some(value) = indexed_value_number(value_type, &property.value) {
+            // Only dates become numbers here: a number stays as written (REQ-PRP-11).
+            if matches!(value_type, PropertyType::Date | PropertyType::Datetime)
+                && let Some(value) = indexed_value_number(value_type, &property.value)
+            {
                 property.value = Value::from(value);
             }
         }
@@ -520,9 +523,9 @@ pub(super) fn refresh_note_query_caches(
         .collect::<HashMap<_, _>>();
     let mut insert_effective = tx.prepare_cached(
         "INSERT INTO cache_effective_properties(
-           target_id,key,value_type,value_text,value_num,value_json,source_block_id,
+           target_id,key,value_type,value_text,value_num,value_int,value_json,source_block_id,
            origin,inheritance_depth,has_conflict,limit_exceeded
-         ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+         ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
     )?;
     let mut by_scope = HashMap::<Option<&str>, Vec<usize>>::new();
     for (index, property) in properties.iter().enumerate() {
@@ -583,9 +586,15 @@ pub(super) fn refresh_note_query_caches(
                 .get(&property.key.to_lowercase())
                 .copied()
                 .unwrap_or("override");
+            let value_int = property
+                .value
+                .as_ref()
+                .filter(|_| property.value_type == PropertyType::Number)
+                .and_then(integer_beyond_double);
             let value_num = property
                 .value
                 .as_ref()
+                .filter(|_| value_int.is_none())
                 .and_then(|value| match property.value_type {
                     PropertyType::Number => value.as_f64(),
                     PropertyType::Date | PropertyType::Datetime
@@ -619,6 +628,7 @@ pub(super) fn refresh_note_query_caches(
                 value_type,
                 value_text,
                 value_num,
+                value_int,
                 value_json,
                 property.source_block_id,
                 origin,
