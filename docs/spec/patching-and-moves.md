@@ -10,13 +10,15 @@ All conversions between UTF-16 (the editor) and UTF-8 (the files) go through `So
 
 ## The patcher
 
-Rules: REQ-PAT-03, REQ-PAT-06, REQ-PAT-11 and REQ-PAT-12.
+Rules: REQ-PAT-03, REQ-PAT-06, REQ-PAT-11, REQ-PAT-12 and REQ-PAT-15.
 
 The patcher edits spans of the source instead of rewriting the file, so comments, quoting and order survive. It refuses cases it cannot edit safely, such as removing a list item that shares an anchor.
 
 The corpus for YAML edits covers colons, leading zeros and tabs; YAML 1.1 booleans (`yes`, `no`, `on`, `off`); multiple documents (`---`, `...`); custom tags (`!expr`); anchors and aliases, with a budget on alias expansion; non-string keys (`true: true`); flow and block lists; and wikilink lists in frontmatter. The library comparison is in [yaml-corpus.md](../spikes/yaml-corpus.md): the benchmark pair is `yamlpath` with `yamlpatch` (`1.32.0`) against `oneyaml` (`1.2.0`), with `yaml-edit`, `noyalib` and `yaml-rt-core` (`0.3.2`) as baselines. Archived `serde_yaml`, unmaintained `yaml-rust` (`RUSTSEC-2024-0320`) and the deprecated `serde_yml` shim are excluded.
 
 The Comrak cases that need fixtures are autocompleted table cell `sourcepos`, a same-line `$$...$$` breaking the wikilinks after it, and several frontmatter wikilinks, which need a YAML list.
+
+After a front matter edit the YAML is parsed again. Removing the last item of a list writes `[]` indented past its key.
 
 ## Block moves
 

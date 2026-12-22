@@ -43,6 +43,30 @@ pub(super) fn patch_source(
         return Ok(current);
     }
 
+    let patched = write_patch(source, analysis, block_ids, metadata, target, key, patch)?;
+    // File-scope edits land in the front matter, unless the property is a line in the body.
+    let in_front_matter = matches!(target, PropertyTarget::File)
+        && metadata
+            .properties
+            .iter()
+            .filter(|p| p.block_id.is_none() && p.key.eq_ignore_ascii_case(key))
+            .all(|p| p.origin == PropertyOrigin::Frontmatter);
+    if in_front_matter && patched != source {
+        check_front_matter_patch(source, &patched, key)?;
+    }
+    Ok(patched)
+}
+
+/// Makes the edit a single (non-batch) patch asks for; `patch_source` checks the result.
+fn write_patch(
+    source: &str,
+    analysis: &Analysis,
+    block_ids: &[String],
+    metadata: &Metadata,
+    target: &PropertyTarget,
+    key: &str,
+    patch: &PropertyPatch,
+) -> Result<String> {
     let offsets = SourceOffsetMap::new(source.as_bytes())
         .map_err(|error| Error::UnsafePatch(format!("source cannot be mapped safely: {error}")))?;
     let matches: Vec<_> = metadata

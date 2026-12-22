@@ -613,6 +613,83 @@ fn removing_the_last_block_item_keeps_an_empty_list_value() {
 }
 
 #[test]
+fn removing_the_last_item_of_an_unindented_list_keeps_the_front_matter_valid() {
+    for newline in ["\n", "\r\n"] {
+        for bom in ["", "\u{feff}"] {
+            for key in ["tags", "aliases", "group"] {
+                let source = format!("---\n{key}:\n- x\nowner: me\n---\nbody\n");
+                let source = format!("{bom}{}", source.replace('\n', newline));
+                let output = patched(&source, key, PropertyPatch::RemoveListItem(0)).unwrap();
+                let expected = format!("---\n{key}:\n  []\nowner: me\n---\nbody\n");
+                assert_eq!(output, format!("{bom}{}", expected.replace('\n', newline)));
+                let lf = output.trim_start_matches('\u{feff}').replace("\r\n", "\n");
+                assert_eq!(front_matter(&lf)["owner"].as_str(), Some("me"));
+                assert_eq!(front_matter(&lf)[key].as_vec().map(Vec::len), Some(0));
+                // The emptied list is still a list that takes items.
+                let item = ListItemPatch {
+                    index: 0,
+                    value: Value::String("y".into()),
+                };
+                let again = patched(&output, key, PropertyPatch::SetListItem(item)).unwrap();
+                let again = again.trim_start_matches('\u{feff}').replace("\r\n", "\n");
+                assert_eq!(front_matter(&again)[key][0].as_str(), Some("y"));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_front_matter_patch_that_breaks_the_yaml_or_changes_another_property_is_refused() {
+    let two = |value: &str| PropertyPatch::Set(Value::String(value.into()));
+    for (source, key, patch) in [
+        // The alias would be left without its anchor.
+        ("---\na: &n 1\nb: *n\n---\n", "a", PropertyPatch::Remove),
+        ("---\na: &n 1\nb: *n\n---\n", "a", two("2")),
+        // Still valid YAML, but `c` would silently take the other anchor.
+        (
+            "---\na: &n 1\nb: &n 2\nc: *n\n---\n",
+            "b",
+            PropertyPatch::Remove,
+        ),
+        // A sequence cannot take a key.
+        (
+            "---\n- a\n---\nbody\n",
+            "k",
+            PropertyPatch::Add(Value::Bool(true)),
+        ),
+    ] {
+        for source in [source.to_string(), source.replace('\n', "\r\n")] {
+            let result = patched(&source, key, patch.clone());
+            assert!(
+                matches!(result, Err(Error::UnsafePatch(_))),
+                "{source:?} {patch:?} gave {result:?}"
+            );
+        }
+    }
+    // Front matter that already does not parse can still be edited line by line.
+    let broken = "---\na: [\nb: 1\n---\n";
+    let output = patched(broken, "b", PropertyPatch::Set(Value::from(2))).unwrap();
+    assert_eq!(output, "---\na: [\nb: 2\n---\n");
+}
+
+#[test]
+fn a_front_matter_patch_is_accepted_when_the_body_holds_properties() {
+    let source = "---\nowner: me\n---\n# Alpha\n\nstatus:: open\n\n- [due:: x] item\n";
+    let analysis = analyze(source);
+    let ids = (0..analysis.blocks.len())
+        .map(|i| format!("b{i}"))
+        .collect::<Vec<_>>();
+    let metadata = extract_properties(source, &analysis, &ids);
+    for patch in [
+        PropertyPatch::Remove,
+        PropertyPatch::Set(Value::String("you".into())),
+    ] {
+        let target = PropertyTarget::File;
+        patch_source(source, &analysis, &ids, &metadata, &target, "owner", &patch).unwrap();
+    }
+}
+
+#[test]
 fn list_item_removal_refuses_flow_comments_and_anchored_items() {
     for (source, key) in [
         (

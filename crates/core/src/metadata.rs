@@ -28,6 +28,7 @@ use crate::{Error, Result};
 mod effective;
 mod extraction;
 mod identity_preservation;
+mod patch_check;
 mod patching;
 mod portable_anchors;
 mod schema_parse;
@@ -48,6 +49,7 @@ use identity_preservation::*;
 pub(crate) use identity_preservation::{
     preserve_app_edit_identities, preserve_moved_note_identities, snapshot_block_identities,
 };
+use patch_check::*;
 #[allow(unused_imports)]
 use patching::*;
 pub use patching::{
