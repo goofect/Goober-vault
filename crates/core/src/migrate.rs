@@ -1670,7 +1670,7 @@ fn build_journal(
         };
         let analysis = analyze(source);
         let fingerprints = catalog.fingerprints(&entry.path, source, &analysis);
-        let block_ids = catalog.identities_or_provisional(&fingerprints)?;
+        let block_ids = catalog.identities_or_provisional(&fingerprints, source)?;
         let note_id = catalog
             .note_identity_for_path(&entry.path)
             .map(|identity| identity.id);
@@ -2185,9 +2185,6 @@ fn migration_action_entity(catalog: &Catalog, action: &JournalCatalogAction) -> 
                         ));
                     }
                     return Ok(entity.clone());
-                }
-                if id.starts_with(crate::catalog::PROVISIONAL_PREFIX) && id != &minted {
-                    catalog.add_alias(id, &minted)?;
                 }
                 catalog.resolve_identity(&minted)
             } else {
