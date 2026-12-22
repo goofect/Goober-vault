@@ -882,6 +882,15 @@ Creating or renaming MUST refuse a new name holding `#`, `^`, `[` or `]` before 
 - **Basis:** INV-SAFE-01
 - **Detail:** [Patching and moves](spec/patching-and-moves.md#renames)
 
+#### REQ-PAT-20: A rename sees every save
+
+A rename MUST plan from an index that holds every save made before it. If saves keep arriving, it MUST be refused with no write.
+
+- **Done when:** `a_rename_right_after_a_save_rewrites_the_saved_link`, `a_rename_rewrites_a_link_saved_while_it_waited_for_the_index` pass.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Patching and moves](spec/patching-and-moves.md#renames)
+
 ### PRP: Properties and schemas
 
 #### REQ-PRP-01: Add any property from the inspector

@@ -36,9 +36,11 @@ The destination is parsed as planned, including what the reading view draws insi
 
 ## Renames
 
-Rules: REQ-PAT-19.
+Rules: REQ-PAT-19 and REQ-PAT-20.
 
 A `[[link]]` cannot spell a folder whose name holds `#`, `[` or `]`. A rename into such a folder writes the bare name where it is unique, and is refused where it is not.
+
+The rename waits for the index, then takes the save lock, and waits again if a save landed between the two.
 
 ## Constructors
 
