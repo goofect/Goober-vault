@@ -1,0 +1,53 @@
+# TEMP: reruns the smoke test on an earlier run's installers. Removed before this is merged.
+name: temp-smoke
+on:
+  push:
+    branches: [claude/project-thread-grg61y]
+    paths: [tools/smoke-installers.mjs, .github/workflows/temp-smoke.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x64
+            os: ubuntu-24.04
+          - name: windows-x64
+            os: windows-latest
+    name: temp smoke (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: notes-${{ matrix.name }}
+          path: installers
+          run-id: 51158732960
+          github-token: ${{ github.token }}
+      - name: Install the WebDriver tools
+        run: cargo install tauri-driver --version 2.2.0 --locked
+      - name: Install the virtual display and Linux WebDriver
+        if: runner.os == 'Linux'
+        run: |
+          grep -l packages.microsoft.com /etc/apt/sources.list.d/* | xargs -r sudo rm
+          sudo apt-get update
+          sudo apt-get install --yes xvfb webkit2gtk-driver
+      - if: runner.os == 'Linux'
+        run: xvfb-run --auto-servernum node tools/smoke-installers.mjs installers smoke
+      - if: runner.os != 'Linux'
+        run: node tools/smoke-installers.mjs installers smoke
+      - name: print the screenshots
+        if: always()
+        shell: bash
+        run: |
+          cd smoke || exit 0
+          shopt -s nullglob
+          for f in *.png; do
+            echo "SHOT-BEGIN $f"; base64 < "$f" | tr -d '\n' | fold -w 4000; echo; echo "SHOT-END"
+          done

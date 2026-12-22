@@ -151,6 +151,7 @@ jobs:
         shell: bash
         run: |
           cd smoke || exit 0
+          shopt -s nullglob
           for f in *.png; do
             if [ "$RUNNER_OS" = macOS ]; then sips -s format jpeg -s formatOptions 40 -Z 900 "$f" --out "$f.jpg" >/dev/null; f="$f.jpg"; fi
             echo "SHOT-BEGIN $f"; base64 < "$f" | tr -d '\n' | fold -w 4000; echo; echo "SHOT-END"
