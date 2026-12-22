@@ -155,7 +155,7 @@ index_meta(source_hash, index_version, passes_done)
 - **Excerpts** insert as a block quote with an attribution line and the work's license note, only on explicit request and never in bulk (E9).
 - **Pins and dismissals** are app-only data in the catalog by default, so notes are not cluttered (E4). A pin can be promoted to a citation explicitly.
 - **Resolution.** `ref:` links resolve by work and article ID, falling back to title. If the work is removed or unavailable, the link shows as unresolved. The note is never modified.
-- **Indexing citations.** Reference links are indexed in a separate `reference_links` table, so they do not change `backlink_count` or `in_degree` (E10). This allows queries like "notes that cite this work" and a possible `citation_count` formula.
+- **Indexing citations.** Reference links are indexed in a separate `reference_links` table, so they do not change `backlink_count` or `in_degree_distinct` (E10). This allows queries like "notes that cite this work" and a possible `citation_count` formula.
 - **Other tools.** Obsidian export keeps citations as ordinary links; `.notes-app/` data is omitted as usual.
 
 ## 9. Architecture and interfaces
@@ -209,7 +209,7 @@ Workstream **W8** in the roadmap. Dependencies: Stage 2 (properties, aliases), S
 - **E7** The reader shows sanitized static content in a sandbox; no scripts.
 - **E8** Suggestions default to the side panel, following the current heading, with an idle delay.
 - **E9** Excerpts require an explicit action and carry attribution.
-- **E10** Reference links are not counted in `backlink_count` or `in_degree`.
+- **E10** Reference links are not counted in `backlink_count` or `in_degree_distinct`.
 
 ## 14. Open questions
 
@@ -240,6 +240,6 @@ Where the build fills a gap the sections above leave open. Each is reported, not
 * **Redirects.** In a folder of HTML, a page whose only content is a `<meta http-equiv="refresh">` to another page becomes an alias of that page. Markdown files declare aliases with the `aliases` front matter key, which is one of the interop keys.
 * **Context.** `type` is left out of the context (invariant 10). Tags, aliases, the note title, the heading path, the selection or current block, and the link targets of the note are in it, capped at 4,000 characters.
 * **Pins and dismissals (E4).** Stored per vault and note in the device-local library database for now, not in the vault catalog, because a new catalog event kind changes the synced catalog format. Moving them into the catalog is an open question for the owner.
-* **Reference links (E10).** A `ref:` link is an external link to the vault index, so it never reaches `backlink_count` or `in_degree`. The separate `reference_links` table is not built yet.
+* **Reference links (E10).** A `ref:` link is an external link to the vault index, so it never reaches `backlink_count` or `in_degree_distinct`. The separate `reference_links` table is not built yet.
 * **ZIM.** Not built until the reader spike in `docs/spikes/w8-zim-readers.md` recommends a reader and the owner accepts it.
 * **Semantic layer.** Not built (E5, L4).

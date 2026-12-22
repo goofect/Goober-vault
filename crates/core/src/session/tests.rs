@@ -1398,7 +1398,7 @@ fn visual_rule_errors_join_the_rule_file_diagnostic_and_parse_errors_list_once()
     fs::create_dir_all(dir.path().join(".notes-app/rules")).unwrap();
     fs::write(
             dir.path().join(".notes-app/rules/10-visual.toml"),
-            "[[derive]]\nid = 'missing_relation'\nwhen = 'incoming_count(\"absent\") > 0'\nset = { field = 'value' }\n\n[[style]]\nid = 'unsafe'\nwhen = 'in_degree > 1'\ntarget = 'block'\nset = { accent = 'red; color: blue' }\n",
+            "[[derive]]\nid = 'missing_relation'\nwhen = 'incoming_count(\"absent\") > 0'\nset = { field = 'value' }\n\n[[style]]\nid = 'unsafe'\nwhen = 'in_degree_distinct > 1'\ntarget = 'block'\nset = { accent = 'red; color: blue' }\n",
         )
         .unwrap();
     fs::write(
