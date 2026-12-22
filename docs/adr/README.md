@@ -75,3 +75,4 @@ New decisions (not frozen legacy `D#`):
 - [A016](A016-undeclared-links-are-relations.md): An undeclared typed link is a relation
 - [A017](A017-derive-edge-replaces-property-chain.md): `[[derive_edge]]` replaces `property_chain`
 - [A018](A018-identity-carried-between-revisions.md): Identity is carried between revisions
+- [A019](A019-one-schema.md): One schema, built from `docs/contracts/schema.sql`

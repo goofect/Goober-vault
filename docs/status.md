@@ -38,7 +38,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-STO-22 | verified | `default_workspace_backup_covers_every_declared_app_data_area`, `draft_snapshot_is_off_by_default_listed_with_the_vault_and_verified`, `a_backup_that_fails_verification_is_an_error` (CI) |
 | REQ-STO-23 | not built | No such warning was found |
 | REQ-STO-24 | not built | The policy is not set; `SF_DATALESS` is checked before reading |
-| REQ-STO-25 | verified | `the_live_schema_differs_from_the_contract_only_where_a014_says` (CI) |
+| REQ-STO-25 | verified | `the_index_the_app_builds_is_the_contract_schema` (CI) |
 | REQ-STO-26 | verified | `a_rename_into_a_linked_folder_is_refused_and_changes_nothing`, `a_rename_out_of_a_folder_that_became_a_link_is_refused`, `undo_is_refused_when_the_old_folder_became_a_link`, `undo_is_refused_when_what_moved_is_now_behind_a_link`, `finishing_or_undoing_a_rename_never_rewrites_through_a_linked_folder` |
 | REQ-STO-27 | verified | `trash_refuses_a_linked_trash_folder_and_deletes_nothing` |
 | REQ-STO-28 | verified | `a_linked_app_folder_is_refused_before_anything_is_written_through_it` |
@@ -123,10 +123,10 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-PRP-04 | verified | `heading_property_paragraph_attachment_obeys_blank_and_block_boundaries` (CI) |
 | REQ-PRP-05 | verified | `extracts_typed_values_and_flags_duplicate_scope_keys`, `a_store_conflict_belongs_to_the_scope_that_holds_it` (CI) |
 | REQ-PRP-06 | verified | `seed_defaults_are_lowest_precedence_and_empty_or_null_are_not_unset`, `catalog_unset_stops_inheritance_and_remove_resumes_it_in_views_and_cache` (CI) |
-| REQ-PRP-07 | verified | `gate_oracle_fuzz`, `one_wrong_typed_scope_is_an_invalid_type_in_every_combining_mode`, `a_wrong_typed_scope_is_an_invalid_type_in_the_live_app`, on the live and reference schemas (CI) |
+| REQ-PRP-07 | verified | `gate_oracle_fuzz`, `one_wrong_typed_scope_is_an_invalid_type_in_every_combining_mode`, `a_wrong_typed_scope_is_an_invalid_type_in_the_live_app` (CI) |
 | REQ-PRP-08 | verified | `merge_strategies_and_unset_resolve_structural_scopes_without_mutation`, `effective_merge_views_cache_and_resolver_match_d103` (CI) |
-| REQ-PRP-09 | verified | `combining_modes_skip_a_conflicted_scope`, `conflicted_or_misstored_unset_does_not_stop_a_combining_merge`, and on the reference schema `a_conflicted_scope_adds_nothing_to_a_combining_merge_in_the_reference_schema`, `gate_oracle_fuzz` (CI) |
-| REQ-PRP-10 | verified | `union_and_intersect_keep_json_types_distinct`, `min_max_mixing_numbers_and_dates_is_a_type_conflict`, `datetime_min_merge_uses_epoch_millisecond_tie_order_across_oracles`, `mixed_numbers_and_dates_are_a_type_conflict_in_the_live_app`, on the live and reference schemas (CI) |
+| REQ-PRP-09 | verified | `combining_modes_skip_a_conflicted_scope`, `conflicted_or_misstored_unset_does_not_stop_a_combining_merge`, `a_conflicted_scope_adds_nothing_to_a_combining_merge_in_the_schema`, `gate_oracle_fuzz` (CI) |
+| REQ-PRP-10 | verified | `union_and_intersect_keep_json_types_distinct`, `min_max_mixing_numbers_and_dates_is_a_type_conflict`, `datetime_min_merge_uses_epoch_millisecond_tie_order_across_oracles`, `mixed_numbers_and_dates_are_a_type_conflict_in_the_live_app` (CI) |
 | REQ-PRP-11 | verified | `integers_beyond_two_to_the_53_are_stored_and_read_exactly`, `effective_property_json_sends_big_integers_as_strings`, `integers_above_two_to_the_53_stay_exact_in_max`, `a_big_integer_in_a_min_or_max_field_is_merged_exactly` (CI) |
 | REQ-PRP-12 | verified | `schema_match_precedence_and_validation_are_stable`, `schema_selector_ties_are_broken_by_id_within_each_class` (CI) |
 | REQ-PRP-13 | verified | `property_match_selectors_support_operators_composition_and_no_default_match`, `match_selectors_support_all_normalized_text_nested_tags_and_specificity` (CI) |
@@ -160,7 +160,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-ONT-13 | verified | `relational_collections_and_nearest_use_declared_predicates_and_schema_binding`, `nearest_skips_conflicted_file_roots_and_ignores_block_values` (CI) |
 | REQ-ONT-14 | verified | `nearest_reports_the_unreadable_notes_it_skipped` (CI) |
 | REQ-ONT-15 | verified | `constructor_hints_use_unresolved_edge_spans_and_join_ranges_in_registry_order` (CI) |
-| REQ-ONT-16 | built | The live `links` table has no target columns; no test names this behavior |
+| REQ-ONT-16 | built | Reads resolve targets; `stored_link_targets_follow_notes_that_appear_move_and_disappear` covers the stored copy; no test names the read path |
 | REQ-ONT-17 | verified | `declared_schemes_and_concepts_become_entities_labels_and_redirects`, `an_invalid_concepts_file_is_reported_and_leaves_no_rows`, `limits_skip_the_file_with_a_diagnostic` (CI) |
 | REQ-ONT-18 | verified | `a_vocabulary_pack_fills_the_same_tables_with_origin_pack_and_follows_its_files`, `the_vaults_own_scheme_wins_over_a_pack_and_the_clash_is_reported` (CI) |
 | REQ-ONT-19 | verified | `redirect_updates_are_cycle_guarded_and_kind_is_checked`, `redirects_to_unknown_concepts_or_that_close_a_cycle_are_dropped_with_a_diagnostic` (CI) |

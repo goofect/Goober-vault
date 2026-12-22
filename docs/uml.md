@@ -301,8 +301,7 @@ classDiagram
 ## 5. Class diagram: index tables for notes and properties
 
 `index.sqlite` is derived and always rebuildable. These are the main tables of the live
-schema in `crates/core/src/index/sqlite_setup.rs`, with their key columns only. The live
-schema differs from `docs/contracts/schema.sql` in the ways ADR A014 lists.
+schema in `docs/contracts/schema.sql`, with their key columns only.
 
 ```mermaid
 classDiagram
@@ -311,7 +310,7 @@ classDiagram
         «table»
         file_id
         path
-        hash
+        content_hash
         title
         frontmatter_json
     }
@@ -323,7 +322,7 @@ classDiagram
         kind
         byte_start
         byte_end
-        anchor
+        authored_anchor
     }
     class scopes {
         «table»
@@ -333,6 +332,7 @@ classDiagram
     }
     class properties {
         «table»
+        scope_id
         key
         origin
         value_type
@@ -359,6 +359,7 @@ classDiagram
         «table»
         source_file_id
         target_raw
+        target_file_id
         kind
     }
     class tags {

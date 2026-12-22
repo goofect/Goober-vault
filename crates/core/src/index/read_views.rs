@@ -57,9 +57,11 @@ where
     pub(crate) fn indexed_hash(&self, path: &str) -> Result<Option<String>> {
         Ok(self
             .conn
-            .query_row("SELECT content_hash FROM files WHERE path=?1", [path], |row| {
-                row.get(0)
-            })
+            .query_row(
+                "SELECT content_hash FROM files WHERE path=?1",
+                [path],
+                |row| row.get(0),
+            )
             .optional()?)
     }
 
