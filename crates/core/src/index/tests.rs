@@ -179,7 +179,7 @@ fn rebuilding_with_an_unavailable_note_keeps_its_effective_cache_and_block_ident
     let cached_value: f64 = index
         .conn
         .query_row(
-            "SELECT value_num FROM cache_effective_properties WHERE target_id=?1 AND key='entry'",
+            "SELECT value_num FROM cache_effective_properties WHERE scope_id=?1 AND key='entry'",
             [&block_id],
             |row| row.get(0),
         )
@@ -205,7 +205,7 @@ fn rebuilding_with_an_unavailable_note_keeps_its_effective_cache_and_block_ident
     let retained_value: f64 = index
         .conn
         .query_row(
-            "SELECT value_num FROM cache_effective_properties WHERE target_id=?1 AND key='entry'",
+            "SELECT value_num FROM cache_effective_properties WHERE scope_id=?1 AND key='entry'",
             [&block_id],
             |row| row.get(0),
         )
@@ -2597,19 +2597,19 @@ fn assert_query_caches_match_oracles(index: &Index) {
             ),
             (
                 "effective properties",
-                "SELECT EXISTS(SELECT target_id,key,value_type,value_text,value_num,value_json,
-                                      source_block_id,origin,inheritance_depth,has_conflict,limit_exceeded
+                "SELECT EXISTS(SELECT scope_id,key,value_type,value_text,value_num,value_json,
+                                      source_scope_id,origin,depth,has_conflict,limit_exceeded
                                  FROM effective_properties
                                 EXCEPT
-                               SELECT target_id,key,value_type,value_text,value_num,value_json,
-                                      source_block_id,origin,inheritance_depth,has_conflict,limit_exceeded
+                               SELECT scope_id,key,value_type,value_text,value_num,value_json,
+                                      source_scope_id,origin,depth,has_conflict,limit_exceeded
                                  FROM cache_effective_properties)
-                    OR EXISTS(SELECT target_id,key,value_type,value_text,value_num,value_json,
-                                      source_block_id,origin,inheritance_depth,has_conflict,limit_exceeded
+                    OR EXISTS(SELECT scope_id,key,value_type,value_text,value_num,value_json,
+                                      source_scope_id,origin,depth,has_conflict,limit_exceeded
                                  FROM cache_effective_properties
                                 EXCEPT
-                               SELECT target_id,key,value_type,value_text,value_num,value_json,
-                                      source_block_id,origin,inheritance_depth,has_conflict,limit_exceeded
+                               SELECT scope_id,key,value_type,value_text,value_num,value_json,
+                                      source_scope_id,origin,depth,has_conflict,limit_exceeded
                                  FROM effective_properties)",
             ),
             (
@@ -2617,9 +2617,9 @@ fn assert_query_caches_match_oracles(index: &Index) {
                 "SELECT EXISTS(SELECT predicate,origin_key,source_path,target_path,target_text,
                                       origin,block_id,byte_start,byte_end FROM relation_edges_expanded
                                 EXCEPT SELECT predicate,origin_key,source_path,target_path,target_text,
-                                      origin,block_id,byte_start,byte_end FROM cache_relation_edges)
+                                      origin,block_id,byte_start,byte_end FROM cached_relation_edges)
                     OR EXISTS(SELECT predicate,origin_key,source_path,target_path,target_text,
-                                      origin,block_id,byte_start,byte_end FROM cache_relation_edges
+                                      origin,block_id,byte_start,byte_end FROM cached_relation_edges
                                 EXCEPT SELECT predicate,origin_key,source_path,target_path,target_text,
                                       origin,block_id,byte_start,byte_end FROM relation_edges_expanded)",
             ),
@@ -2628,9 +2628,9 @@ fn assert_query_caches_match_oracles(index: &Index) {
                 "SELECT EXISTS(SELECT predicate,origin_key,source_path,target_path,target_text,
                                       origin,block_id,byte_start,byte_end FROM promoted_edges
                                 EXCEPT SELECT predicate,origin_key,source_path,target_path,target_text,
-                                      origin,block_id,byte_start,byte_end FROM cache_promoted_edges)
+                                      origin,block_id,byte_start,byte_end FROM cached_promoted_edges)
                     OR EXISTS(SELECT predicate,origin_key,source_path,target_path,target_text,
-                                      origin,block_id,byte_start,byte_end FROM cache_promoted_edges
+                                      origin,block_id,byte_start,byte_end FROM cached_promoted_edges
                                 EXCEPT SELECT predicate,origin_key,source_path,target_path,target_text,
                                       origin,block_id,byte_start,byte_end FROM promoted_edges)",
             ),
@@ -2638,8 +2638,8 @@ fn assert_query_caches_match_oracles(index: &Index) {
                 "relation closure",
                 "SELECT EXISTS(SELECT predicate,source_path,target_path,depth FROM relation_closure
                                 EXCEPT SELECT predicate,source_path,target_path,depth
-                                          FROM cache_relation_closure)
-                    OR EXISTS(SELECT predicate,source_path,target_path,depth FROM cache_relation_closure
+                                          FROM cached_relation_closure)
+                    OR EXISTS(SELECT predicate,source_path,target_path,depth FROM cached_relation_closure
                                 EXCEPT SELECT predicate,source_path,target_path,depth
                                           FROM relation_closure)",
             ),
@@ -2746,7 +2746,7 @@ fn assert_relation_closure_cache_matches_oracle(index: &Index) {
             .conn
             .prepare(
                 "SELECT predicate,source_path,target_path,depth
-                       FROM cache_relation_closure",
+                       FROM cached_relation_closure",
             )
             .unwrap();
         stmt.query_map([], |row| {
@@ -2824,7 +2824,7 @@ fn oracle_promoted_edges(index: &Index, vault: &Vault) -> BTreeSet<PromotedEdge>
                 .conn
                 .prepare(
                     "SELECT key,value_type,value_text,value_num,value_json,has_conflict
-                           FROM effective_properties WHERE target_id=?1",
+                           FROM effective_properties WHERE scope_id=?1",
                 )
                 .unwrap();
             let rows = stmt
@@ -2928,7 +2928,7 @@ fn assert_promoted_edges_cache_matches_oracle(index: &Index, vault: &Vault) {
             .prepare(
                 "SELECT predicate,origin_key,source_path,target_path,target_text,origin,
                             block_id,byte_start,byte_end
-                       FROM cache_promoted_edges",
+                       FROM cached_promoted_edges",
             )
             .unwrap();
         stmt.query_map([], |row| {
@@ -3077,27 +3077,27 @@ fn cache_parity_rows(index: &Index) -> Vec<String> {
                    JOIN files f ON f.file_id=b.file_id
                  UNION ALL
                  SELECT json_array('property',f.path,t.ordinal,c.key,c.value_type,c.value_text,
-                                   c.value_num,c.value_json,s.ordinal,c.origin,c.inheritance_depth,
+                                   c.value_num,c.value_json,s.ordinal,c.origin,c.depth,
                                    c.has_conflict)
                    FROM cache_effective_properties c
-                   JOIN blocks t ON t.block_id=c.target_id
+                   JOIN blocks t ON t.block_id=c.scope_id
                    JOIN files f ON f.file_id=t.file_id
-                   LEFT JOIN blocks s ON s.block_id=c.source_block_id
+                   LEFT JOIN blocks s ON s.block_id=c.source_scope_id
                  UNION ALL
                  SELECT json_array('edge',e.predicate,e.origin_key,e.source_path,e.target_path,
                                    e.target_text,e.origin,owner.path,b.ordinal,e.byte_start,e.byte_end)
-                   FROM cache_relation_edges e
+                   FROM cached_relation_edges e
                    LEFT JOIN blocks b ON b.block_id=e.block_id
                    LEFT JOIN files owner ON owner.file_id=b.file_id
                  UNION ALL
                  SELECT json_array('promoted',e.predicate,e.origin_key,e.source_path,e.target_path,
                                    e.target_text,e.origin,owner.path,b.ordinal,e.byte_start,e.byte_end)
-                   FROM cache_promoted_edges e
+                   FROM cached_promoted_edges e
                    LEFT JOIN blocks b ON b.block_id=e.block_id
                    LEFT JOIN files owner ON owner.file_id=b.file_id
                  UNION ALL
                  SELECT json_array('closure',predicate,source_path,target_path,depth)
-                   FROM cache_relation_closure
+                   FROM cached_relation_closure
                  ORDER BY 1",
             )
             .unwrap();
@@ -3135,7 +3135,7 @@ fn assert_file_effective_properties_match_view(index: &Index) {
         .execute_batch(
             "CREATE TEMP VIEW IF NOT EXISTS parity_effective_properties AS
                  SELECT p.file_id,
-                        CASE WHEN p.block_id IS NULL THEN p.file_id ELSE p.block_id END AS scope_id,
+                        p.scope_id,
                         p.key,p.value_text,p.value_num,p.value_type,p.origin,p.value_json,
                         CASE WHEN p.conflict=0 THEN 'valid' ELSE 'conflict' END AS status
                    FROM main.properties p;
@@ -3309,62 +3309,7 @@ fn assert_search_matches_oracle(index: &Index, vault: &Vault) {
 }
 
 fn assert_note_link_metrics_match_view(index: &Index, vault: &Vault) {
-    // Adapt the current path-based storage to the resolved edge rows in Appendix A.
-    index
-        .conn
-        .execute_batch(
-            "CREATE TEMP TABLE IF NOT EXISTS parity_note_links(
-                   source_path TEXT NOT NULL,
-                   target_path TEXT NOT NULL,
-                   PRIMARY KEY(source_path,target_path)
-                 ) WITHOUT ROWID;
-                 DELETE FROM parity_note_links;
-                 CREATE TEMP VIEW IF NOT EXISTS parity_links AS
-                 SELECT source.file_id AS source_file_id,target.file_id AS target_file_id
-                   FROM parity_note_links l
-                   JOIN main.files source ON source.path=l.source_path
-                   JOIN main.files target ON target.path=l.target_path;
-                 CREATE TEMP VIEW IF NOT EXISTS parity_relation_edges AS
-                 SELECT source.file_id AS source_file_id,target.file_id AS target_file_id,
-                        e.predicate,e.origin
-                   FROM main.relation_edges e
-                   JOIN main.files source ON source.file_id=e.source_file_id
-                   JOIN main.files target ON target.file_id=e.target_file_id;
-                 CREATE TEMP VIEW IF NOT EXISTS note_link_metrics AS
-                 SELECT f.file_id AS file_id,
-                        (SELECT COUNT(DISTINCT l.source_file_id)
-                           FROM parity_links l
-                          WHERE l.target_file_id=f.file_id AND l.source_file_id<>f.file_id) AS backlink_count,
-                        (SELECT COUNT(*) FROM (
-                           SELECT DISTINCT re.predicate,re.source_file_id,re.target_file_id
-                             FROM parity_relation_edges re
-                            WHERE re.target_file_id=f.file_id
-                              AND re.source_file_id<>f.file_id
-                              AND re.origin IN ('authored','promoted','both')
-                         )) AS in_degree_distinct
-                   FROM main.files f;",
-        )
-        .unwrap();
-
-    let reader = index.reader().unwrap();
-    let links = reader.links().unwrap();
-    drop(reader);
-    for (source, target, kind, _) in links {
-        if let Some(entry) = vault.resolve_link(&link_name(&target, kind))
-            && entry.kind == EntryKind::Note
-            && entry.path != source
-        {
-            index
-                .conn
-                .execute(
-                    "INSERT OR IGNORE INTO parity_note_links(source_path,target_path)
-                         VALUES(?1,?2)",
-                    params![source, entry.path],
-                )
-                .unwrap();
-        }
-    }
-
+    // The view counts the stored link targets; the query below resolves links when it reads.
     let expected = {
         let mut stmt = index
             .conn
@@ -3479,7 +3424,7 @@ fn assert_chain_depth_is_bounded(index: &Index) {
         .conn
         .query_row(
             "SELECT EXISTS(
-                   SELECT 1 FROM cache_relation_closure
+                   SELECT 1 FROM cached_relation_closure
                     WHERE predicate='chain'
                       AND source_path='Alpha.md'
                       AND target_path='Delta.md'
@@ -3496,7 +3441,7 @@ fn assert_chain_fixture_reaches_limit(index: &Index) {
         .conn
         .query_row(
             "SELECT EXISTS(
-                   SELECT 1 FROM cache_relation_closure
+                   SELECT 1 FROM cached_relation_closure
                     WHERE predicate='chain'
                       AND source_path='Alpha.md'
                       AND target_path='Charlie.md'
@@ -3833,7 +3778,7 @@ fn full_relation_refresh_clears_stale_rows_when_no_predicates_are_declared() {
             .conn
             .execute(
                 "INSERT INTO cache_relation_edges(
-                   predicate,origin_key,source_path,target_path,target_text,origin,
+                   predicate,origin_key,source_node,target_node,target_text,origin,
                    block_id,byte_start,byte_end
                  ) VALUES('predicate','field','item.md','entry.md','[[entry]]','authored',NULL,NULL,NULL)",
                 [],
@@ -3847,7 +3792,7 @@ fn full_relation_refresh_clears_stale_rows_when_no_predicates_are_declared() {
 
     let cached: i64 = index
         .conn
-        .query_row("SELECT COUNT(*) FROM cache_relation_edges", [], |row| {
+        .query_row("SELECT COUNT(*) FROM cached_relation_edges", [], |row| {
             row.get(0)
         })
         .unwrap();
@@ -3957,7 +3902,7 @@ fn ancestry_and_effective_property_caches_match_views_after_full_and_incremental
     let untouched_cached_edge: i64 = index
         .conn
         .query_row(
-            "SELECT cache_id FROM cache_relation_edges
+            "SELECT cache_id FROM cached_relation_edges
                   WHERE predicate='edge' AND source_path='D.md'",
             [],
             |row| row.get(0),
@@ -3967,7 +3912,7 @@ fn ancestry_and_effective_property_caches_match_views_after_full_and_incremental
         let mut stmt = index
             .conn
             .prepare(
-                "SELECT target_path,depth FROM cache_relation_closure
+                "SELECT target_path,depth FROM cached_relation_closure
                   WHERE predicate='edge' AND source_path='D.md' ORDER BY target_path",
             )
             .unwrap();
@@ -4004,7 +3949,7 @@ fn ancestry_and_effective_property_caches_match_views_after_full_and_incremental
         index
             .conn
             .query_row(
-                "SELECT cache_id FROM cache_relation_edges
+                "SELECT cache_id FROM cached_relation_edges
                       WHERE predicate='edge' AND source_path='D.md'",
                 [],
                 |row| row.get::<_, i64>(0),
@@ -4017,7 +3962,7 @@ fn ancestry_and_effective_property_caches_match_views_after_full_and_incremental
         let mut stmt = index
             .conn
             .prepare(
-                "SELECT target_path,depth FROM cache_relation_closure
+                "SELECT target_path,depth FROM cached_relation_closure
                   WHERE predicate='edge' AND source_path='D.md' ORDER BY target_path",
             )
             .unwrap();
@@ -4155,7 +4100,7 @@ fn dropping_a_scoped_edge_still_refreshes_the_notes_it_reached() {
         let mut stmt = index
             .conn
             .prepare(
-                "SELECT predicate,source_path,target_path FROM cache_relation_closure
+                "SELECT predicate,source_path,target_path FROM cached_relation_closure
                   ORDER BY predicate,source_path,target_path",
             )
             .unwrap();
@@ -5559,7 +5504,7 @@ fn catalog_unset_stops_inheritance_and_remove_resumes_it_in_views_and_cache() {
     assert!(!view_has_root_child(&index), "the view fell through unset");
     let sql_value = |index: &Index, table: &str| {
         let sql = format!(
-            "SELECT COALESCE(value_json,value_text) FROM {table} WHERE target_id=?1 AND key='field_value'"
+            "SELECT COALESCE(value_json,value_text) FROM {table} WHERE scope_id=?1 AND key='field_value'"
         );
         let value: Option<String> = index
             .conn
@@ -6948,7 +6893,7 @@ fn merge_type_mismatch_does_not_expose_seed_default_across_oracles() {
         .block_id;
 
     for table in ["effective_properties", "cache_effective_properties"] {
-        let sql = format!("SELECT value_json FROM {table} WHERE target_id=?1 AND key='entry'");
+        let sql = format!("SELECT value_json FROM {table} WHERE scope_id=?1 AND key='entry'");
         let value: Option<String> = index
             .conn
             .query_row(&sql, [&heading_id], |row| row.get(0))
@@ -7001,7 +6946,7 @@ fn a_sibling_scope_does_not_change_the_effective_key_spelling() {
         .block_id;
 
     for table in ["effective_properties", "cache_effective_properties"] {
-        let sql = format!("SELECT key FROM {table} WHERE target_id=?1");
+        let sql = format!("SELECT key FROM {table} WHERE scope_id=?1");
         let key: String = index
             .conn
             .query_row(&sql, [&heading_id], |row| row.get(0))
@@ -7063,7 +7008,7 @@ fn conflicted_or_misstored_unset_does_not_stop_a_combining_merge() {
         .block_id;
 
     let sql_values = |table: &str| {
-        let sql = format!("SELECT key,value_json,has_conflict FROM {table} WHERE target_id=?1");
+        let sql = format!("SELECT key,value_json,has_conflict FROM {table} WHERE scope_id=?1");
         let mut stmt = index.conn.prepare(&sql).unwrap();
         stmt.query_map([&heading_id], |row| {
             Ok((
@@ -7162,7 +7107,7 @@ fn case_insensitive_date_merge_matches_views_cache_and_resolver() {
         index
             .conn
             .query_row(
-                &format!("SELECT value_text FROM {table} WHERE target_id=?1 AND key='entry'"),
+                &format!("SELECT value_text FROM {table} WHERE scope_id=?1 AND key='entry'"),
                 [&heading_id],
                 |row| row.get::<_, String>(0),
             )
@@ -7230,7 +7175,7 @@ fn datetime_min_merge_uses_epoch_millisecond_tie_order_across_oracles() {
         let value: String = index
             .conn
             .query_row(
-                &format!("SELECT value_text FROM {table} WHERE target_id=?1 AND key='entry'"),
+                &format!("SELECT value_text FROM {table} WHERE scope_id=?1 AND key='entry'"),
                 [&heading_id],
                 |row| row.get(0),
             )
@@ -7293,16 +7238,16 @@ fn effective_property_scope_limit_does_not_return_a_partial_merge() {
         )
         .unwrap();
 
-    for depth in (1..=256).rev() {
+    for depth in (1..=128).rev() {
         let block_id = format!("scope-{depth}");
-        let parent_id = (depth < 256).then(|| format!("scope-{}", depth + 1));
+        let parent_id = (depth < 128).then(|| format!("scope-{}", depth + 1));
         index
             .conn
             .execute(
                 "INSERT INTO blocks(block_id,file_id,parent_id,ordinal,kind,task_status,
-                       line_start,line_end,byte_start,byte_end,anchor,anchor_status,heading_path)
+                       line_start,line_end,byte_start,byte_end,authored_anchor,anchor_status,heading_path)
                      VALUES(?1,?2,?3,?4,'paragraph',NULL,1,1,0,0,NULL,NULL,NULL)",
-                params![block_id, file_id, parent_id, max_ordinal + 258 - depth],
+                params![block_id, file_id, parent_id, max_ordinal + 130 - depth],
             )
             .unwrap();
     }
@@ -7316,9 +7261,9 @@ fn effective_property_scope_limit_does_not_return_a_partial_merge() {
     index
         .conn
         .execute(
-            "INSERT INTO properties(file_id,block_id,key,origin,value_type,value_text,
+            "INSERT INTO properties(file_id,scope_id,key,origin,value_type,value_text,
                    value_num,value_json,byte_start,byte_end,conflict)
-                 VALUES(?1,'scope-256','entry','line','list',NULL,NULL,'[\"far\"]',NULL,NULL,0)",
+                 VALUES(?1,'scope-128','entry','line','list',NULL,NULL,'[\"far\"]',NULL,NULL,0)",
             [&file_id],
         )
         .unwrap();
@@ -7344,9 +7289,9 @@ fn effective_property_scope_limit_does_not_return_a_partial_merge() {
     );
     for table in ["effective_properties", "cache_effective_properties"] {
         let sql = format!(
-            "SELECT value_json,limit_exceeded,source_block_id,origin,inheritance_depth
+            "SELECT value_json,limit_exceeded,source_scope_id,origin,depth
                    FROM {table}
-                  WHERE target_id=?1 AND key='entry'"
+                  WHERE scope_id=?1 AND key='entry'"
         );
         let row = index
             .conn
@@ -7366,9 +7311,9 @@ fn effective_property_scope_limit_does_not_return_a_partial_merge() {
         };
         assert!(value.is_none(), "{table} must not expose a partial union");
         assert!(limit_exceeded, "{table} must report the ancestry limit");
-        assert_eq!(source.as_deref(), Some("scope-256"), "{table} source");
+        assert_eq!(source.as_deref(), Some("scope-128"), "{table} source");
         assert_eq!(origin, "line", "{table} origin");
-        assert_eq!(depth, 256, "{table} depth");
+        assert_eq!(depth, 128, "{table} depth");
     }
     let entry = resolved
         .into_iter()
@@ -7376,13 +7321,13 @@ fn effective_property_scope_limit_does_not_return_a_partial_merge() {
         .expect("Rust resolver must keep the depth-limited property row");
     assert!(entry.value.is_none());
     assert!(!entry.conflicted);
-    assert_eq!(entry.source_block_id.as_deref(), Some("scope-256"));
+    assert_eq!(entry.source_block_id.as_deref(), Some("scope-128"));
     assert_eq!(entry.origin, PropertyOrigin::Line);
-    assert_eq!(entry.inheritance_depth, 256);
+    assert_eq!(entry.inheritance_depth, 128);
     assert!(entry.diagnostics.iter().any(|diagnostic| {
         diagnostic.code == "scope_depth_limit"
             && diagnostic.severity == Some(DiagnosticSeverity::Info)
-            && diagnostic.message.contains("256")
+            && diagnostic.message.contains("128")
     }));
 }
 
@@ -7431,7 +7376,7 @@ fn invalid_schema_and_empty_scopes_keep_effective_properties_consistent() {
         index
             .conn
             .query_row(
-                &format!("SELECT value_text FROM {table} WHERE target_id=?1 AND key='entry'"),
+                &format!("SELECT value_text FROM {table} WHERE scope_id=?1 AND key='entry'"),
                 [target],
                 |row| row.get::<_, Option<String>>(0),
             )
@@ -7696,9 +7641,9 @@ fn effective_merge_views_cache_and_resolver_match_d103() {
             ),
             (
                 "properties",
-                "SELECT block_id,key,origin,value_type,value_text,value_num,value_json,
+                "SELECT NULLIF(scope_id,file_id),key,origin,value_type,value_text,value_num,value_json,
                         byte_start,byte_end,conflict
-                   FROM properties WHERE file_id=?1 ORDER BY property_id",
+                   FROM properties WHERE file_id=?1 ORDER BY prop_id",
                 "properties_by_file_id",
             ),
             (
@@ -7740,7 +7685,7 @@ fn effective_merge_views_cache_and_resolver_match_d103() {
     let sql_values = |table: &str| {
         let sql = format!(
             "SELECT key,value_type,value_text,value_num,value_json,has_conflict
-                   FROM {table} WHERE target_id=?1"
+                   FROM {table} WHERE scope_id=?1"
         );
         let mut stmt = index.conn.prepare(&sql).unwrap();
         stmt.query_map([&heading_id], |row| {
@@ -7790,7 +7735,7 @@ fn effective_merge_views_cache_and_resolver_match_d103() {
         })
         .collect::<BTreeMap<_, _>>();
     let sql_depths = |table: &str| {
-        let sql = format!("SELECT key,inheritance_depth FROM {table} WHERE target_id=?1");
+        let sql = format!("SELECT key,depth FROM {table} WHERE scope_id=?1");
         let mut stmt = index.conn.prepare(&sql).unwrap();
         stmt.query_map([&heading_id], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, u32>(1)?))
@@ -7907,7 +7852,7 @@ fn effective_merge_views_cache_and_resolver_match_d103() {
         .conn
         .query_row(
             "SELECT COUNT(*) FROM scope_property_states
-                  WHERE target_id=?1 AND key='field_union'",
+                  WHERE scope_id=?1 AND key='field_union'",
             [&heading_id],
             |row| row.get(0),
         )
@@ -7920,7 +7865,7 @@ fn effective_merge_views_cache_and_resolver_match_d103() {
         .conn
         .query_row(
             "SELECT value_text,type_fits FROM scope_property_states
-                  WHERE target_id=?1 AND key='field_date_min' AND source_block_id=?1",
+                  WHERE scope_id=?1 AND key='field_date_min' AND source_scope_id=?1",
             [&heading_id],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
@@ -7940,7 +7885,7 @@ fn effective_merge_views_cache_and_resolver_match_d103() {
             .conn
             .query_row(
                 &format!(
-                    "SELECT value_json FROM {table} WHERE target_id=?1 AND key='field_min_ignored'"
+                    "SELECT value_json FROM {table} WHERE scope_id=?1 AND key='field_min_ignored'"
                 ),
                 [&heading_id],
                 |row| row.get(0),
@@ -7953,8 +7898,8 @@ fn effective_merge_views_cache_and_resolver_match_d103() {
             .conn
             .query_row(
                 &format!(
-                    "SELECT source_block_id,origin,inheritance_depth,has_conflict
-                           FROM {table} WHERE target_id=?1 AND key=?2"
+                    "SELECT source_scope_id,origin,depth,has_conflict
+                           FROM {table} WHERE scope_id=?1 AND key=?2"
                 ),
                 [&heading_id, key],
                 |row| {
@@ -8035,7 +7980,7 @@ fn effective_merge_views_cache_and_resolver_match_d103() {
             .conn
             .query_row(
                 &format!(
-                    "SELECT value_type FROM {table} WHERE target_id=?1 AND key='field_text_union'"
+                    "SELECT value_type FROM {table} WHERE scope_id=?1 AND key='field_text_union'"
                 ),
                 [&heading_id],
                 |row| row.get(0),
@@ -8073,7 +8018,7 @@ fn effective_merge_views_cache_and_resolver_match_d103() {
         ("field_datetime_lower_t_max", Some(lower_t_value)),
     ] {
         let read_sql_value = |table: &str| {
-            let sql = format!("SELECT value_text FROM {table} WHERE target_id=?1 AND key=?2");
+            let sql = format!("SELECT value_text FROM {table} WHERE scope_id=?1 AND key=?2");
             index
                 .conn
                 .query_row(&sql, [&offset_heading, key], |row| {
@@ -8129,8 +8074,8 @@ fn effective_merge_views_cache_and_resolver_match_d103() {
     let storage_source: (Option<String>, String) = index
         .conn
         .query_row(
-            "SELECT source_block_id,origin FROM effective_properties
-                  WHERE target_id=?1 AND key='field_store_override'",
+            "SELECT source_scope_id,origin FROM effective_properties
+                  WHERE scope_id=?1 AND key='field_store_override'",
             [&heading_id],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
@@ -8251,16 +8196,16 @@ fn effective_merge_views_cache_and_resolver_match_d103() {
             |row| row.get(0),
         )
         .unwrap();
-    for depth in (1..=256).rev() {
+    for depth in (1..=128).rev() {
         let block_id = format!("boundary-{depth}");
-        let parent_id = (depth < 256).then(|| format!("boundary-{}", depth + 1));
+        let parent_id = (depth < 128).then(|| format!("boundary-{}", depth + 1));
         index
             .conn
             .execute(
                 "INSERT INTO blocks(block_id,file_id,parent_id,ordinal,kind,task_status,
-                       line_start,line_end,byte_start,byte_end,anchor,anchor_status,heading_path)
+                       line_start,line_end,byte_start,byte_end,authored_anchor,anchor_status,heading_path)
                      VALUES(?1,?2,?3,?4,'paragraph',NULL,1,1,0,0,NULL,NULL,NULL)",
-                params![block_id, file_id, parent_id, max_ordinal + 257 - depth],
+                params![block_id, file_id, parent_id, max_ordinal + 129 - depth],
             )
             .unwrap();
     }
@@ -8274,9 +8219,9 @@ fn effective_merge_views_cache_and_resolver_match_d103() {
     index
             .conn
             .execute(
-                "INSERT INTO properties(file_id,block_id,key,origin,value_type,value_text,
+                "INSERT INTO properties(file_id,scope_id,key,origin,value_type,value_text,
                    value_num,value_json,byte_start,byte_end,conflict)
-                 VALUES(?1,'boundary-256','field_union','line','list',NULL,NULL,'[\"far\"]',NULL,NULL,0)",
+                 VALUES(?1,'boundary-128','field_union','line','list',NULL,NULL,'[\"far\"]',NULL,NULL,0)",
                 [&file_id],
             )
             .unwrap();
@@ -8293,9 +8238,9 @@ fn effective_merge_views_cache_and_resolver_match_d103() {
 
     let depth_row = |table: &str| {
         let sql = format!(
-            "SELECT value_json,limit_exceeded,source_block_id,origin,inheritance_depth
+            "SELECT value_json,limit_exceeded,source_scope_id,origin,depth
                    FROM {table}
-                  WHERE target_id=?1 AND key='field_union'"
+                  WHERE scope_id=?1 AND key='field_union'"
         );
         index
             .conn
@@ -8320,7 +8265,7 @@ fn effective_merge_views_cache_and_resolver_match_d103() {
     );
     assert_eq!(
         view_depth_row,
-        (None, true, Some("boundary-256".into()), "line".into(), 256),
+        (None, true, Some("boundary-128".into()), "line".into(), 128),
         "the SQL view keeps a diagnostic row without a partial value"
     );
     let boundary_union = index
@@ -8359,12 +8304,12 @@ fn depth_limited_provenance_matches_views_cache_and_resolver_in_every_mode() {
     const MODES: [&str; 5] = ["override", "union", "intersect", "min", "max"];
     // (name, [(scope, number)]); an empty scope is the file root.
     let placements: [(&str, &[(&str, i64)]); 7] = [
-        ("boundary", &[("scope-256", 1)]),
+        ("boundary", &[("scope-128", 1)]),
         ("root", &[("", 1)]),
-        ("boundary_low", &[("scope-256", 1), ("", 5)]),
-        ("boundary_high", &[("scope-256", 5), ("", 1)]),
-        ("tie", &[("scope-256", 1), ("", 1)]),
-        ("near", &[("scope-10", 3), ("scope-256", 1), ("", 5)]),
+        ("boundary_low", &[("scope-128", 1), ("", 5)]),
+        ("boundary_high", &[("scope-128", 5), ("", 1)]),
+        ("tie", &[("scope-128", 1), ("", 1)]),
+        ("near", &[("scope-10", 3), ("scope-128", 1), ("", 5)]),
         ("near_root", &[("scope-10", 3), ("", 1)]),
     ];
     let vault_dir = tempfile::tempdir().unwrap();
@@ -8406,17 +8351,17 @@ fn depth_limited_provenance_matches_views_cache_and_resolver_in_every_mode() {
             |row| row.get(0),
         )
         .unwrap();
-    for depth in (1..=256).rev() {
+    for depth in (1..=128).rev() {
         index
             .conn
             .execute(
                 "INSERT INTO blocks(block_id,file_id,parent_id,ordinal,kind,task_status,
-                       line_start,line_end,byte_start,byte_end,anchor,anchor_status,heading_path)
+                       line_start,line_end,byte_start,byte_end,authored_anchor,anchor_status,heading_path)
                      VALUES(?1,?2,?3,?4,'paragraph',NULL,1,1,0,0,NULL,NULL,NULL)",
                 params![
                     format!("scope-{depth}"),
                     file_id,
-                    (depth < 256).then(|| format!("scope-{}", depth + 1)),
+                    (depth < 128).then(|| format!("scope-{}", depth + 1)),
                     1000 - depth
                 ],
             )
@@ -8436,12 +8381,16 @@ fn depth_limited_provenance_matches_views_cache_and_resolver_in_every_mode() {
                 index
                     .conn
                     .execute(
-                        "INSERT INTO properties(file_id,block_id,key,origin,value_type,
+                        "INSERT INTO properties(file_id,scope_id,key,origin,value_type,
                                value_num,value_json,conflict)
                              VALUES(?1,?2,?3,'line',?4,?5,?6,0)",
                         params![
                             file_id,
-                            (!scope.is_empty()).then_some(*scope),
+                            if scope.is_empty() {
+                                file_id.as_str()
+                            } else {
+                                scope
+                            },
                             format!("{mode}_{name}"),
                             if list { "list" } else { "number" },
                             (!list).then_some(*number),
@@ -8466,8 +8415,9 @@ fn depth_limited_provenance_matches_views_cache_and_resolver_in_every_mode() {
     type Row = (String, bool, Option<String>, u32, bool);
     let rows = |table: &str| -> BTreeSet<Row> {
         let sql = format!(
-            "SELECT key,limit_exceeded,source_block_id,inheritance_depth,has_conflict
-                   FROM {table} WHERE target_id=?1"
+            "SELECT key,limit_exceeded,
+                  CASE WHEN source_scope_id IN (SELECT file_id FROM files) THEN NULL ELSE source_scope_id END,depth,has_conflict
+                   FROM {table} WHERE scope_id=?1"
         );
         index
             .conn
@@ -8547,7 +8497,7 @@ fn block_keys_reject_cycles_and_id_collisions() {
     assert!(idx
         .conn
         .execute(
-            "INSERT INTO files(file_id,path,size,hash,title,title_key) VALUES('x:1','Z.md',0,'h','Z','z')",
+            "INSERT INTO files(file_id,path,size,content_hash,title,title_key,revision,line_ending) VALUES('x:1','Z.md',0,'h','Z','z',1,'lf')",
             []
         )
         .is_err());
@@ -8569,9 +8519,9 @@ fn scopes_follow_files_and_blocks_and_properties_reference_them() {
     );
     assert_eq!(
         count(
-            "SELECT COUNT(*) FROM properties p JOIN files f ON f.file_id=p.scope_id WHERE p.block_id IS NULL"
+            "SELECT COUNT(*) FROM properties p JOIN files f ON f.file_id=p.scope_id WHERE p.scope_id=p.file_id"
         ),
-        count("SELECT COUNT(*) FROM properties WHERE block_id IS NULL")
+        count("SELECT COUNT(*) FROM properties WHERE scope_id=file_id")
     );
     idx.conn.execute("DELETE FROM files", []).unwrap();
     assert_eq!(count("SELECT COUNT(*) FROM scopes"), 0);
@@ -8682,7 +8632,7 @@ fn conflicted_properties_record_why() {
     idx.sync(&Vault::open(dir.path()).unwrap()).unwrap();
     let kinds: Vec<(String, Option<String>, bool)> = idx
         .conn
-        .prepare("SELECT key,conflict_kind,conflict FROM properties ORDER BY key,property_id")
+        .prepare("SELECT key,conflict_kind,conflict FROM properties ORDER BY key,prop_id")
         .unwrap()
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
         .unwrap()
@@ -8863,7 +8813,7 @@ fn the_first_and_last_undeclared_relation_come_and_go_incrementally() {
     assert_eq!(stored_relations(&index).len(), 0);
     let cached: i64 = index
         .conn
-        .query_row("SELECT COUNT(*) FROM cache_relation_edges", [], |r| {
+        .query_row("SELECT COUNT(*) FROM cached_relation_edges", [], |r| {
             r.get(0)
         })
         .unwrap();
@@ -8957,5 +8907,168 @@ fn a_chain_of_aliases_is_listed_in_one_step() {
             ("first".to_string(), "third".to_string()),
             ("second".to_string(), "third".to_string())
         ]
+    );
+}
+
+#[test]
+fn files_and_blocks_carry_revision_line_ending_heading_level_and_task_counts() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Alpha.md");
+    fs::write(&path, "## Group\r\n\r\n- [x] item\r\n- [?] entry\r\n").unwrap();
+    let (_index_dir, mut index) = index_for(&dir);
+    index.sync(&Vault::open(dir.path()).unwrap()).unwrap();
+    let file = |index: &Index| -> (i64, String) {
+        index
+            .conn
+            .query_row("SELECT revision,line_ending FROM files", [], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .unwrap()
+    };
+    assert_eq!(file(&index), (1, "crlf".to_string()));
+    let blocks = |index: &Index| -> Vec<(String, Option<i64>, Option<String>)> {
+        let mut stmt = index
+            .conn
+            .prepare(
+                "SELECT kind,heading_level,task_counts FROM blocks
+                  WHERE kind IN ('heading','task') ORDER BY ordinal",
+            )
+            .unwrap();
+        stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    };
+    assert_eq!(
+        blocks(&index),
+        [
+            ("heading".to_string(), Some(2), None),
+            ("task".to_string(), None, Some("complete".to_string())),
+            ("task".to_string(), None, Some("open".to_string())),
+        ]
+    );
+    fs::write(&path, "## Group\n\r\nchanged\n").unwrap();
+    index.sync(&Vault::open(dir.path()).unwrap()).unwrap();
+    assert_eq!(file(&index), (2, "mixed".to_string()));
+}
+
+#[test]
+fn stored_link_targets_follow_notes_that_appear_move_and_disappear() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("Alpha.md"),
+        "[[Bravo#Part|shown]] ![[Bravo]] [entry](Bravo.md) [[Alpha]] [[Missing]]\n",
+    )
+    .unwrap();
+    let (_index_dir, mut index) = index_for(&dir);
+    let mut sync = || {
+        index.sync(&Vault::open(dir.path()).unwrap()).unwrap();
+        let mut stmt = index
+            .conn
+            .prepare(
+                "SELECT l.target_raw,t.path,l.target_anchor,l.is_embed
+                   FROM links l LEFT JOIN files t ON t.file_id=l.target_file_id
+                  ORDER BY l.byte_start",
+            )
+            .unwrap();
+        let links = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, bool>(3)?,
+                ))
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        links
+    };
+    let paths = |links: &[(String, Option<String>, Option<String>, bool)]| {
+        links.iter().map(|link| link.1.clone()).collect::<Vec<_>>()
+    };
+    let alpha = Some("Alpha.md".to_string());
+    let links = sync();
+    assert_eq!(paths(&links), [None, None, None, alpha.clone(), None]);
+    assert_eq!(links[0].2.as_deref(), Some("Part"));
+    assert_eq!(
+        links.iter().map(|link| link.3).collect::<Vec<_>>(),
+        [false, true, false, false, false]
+    );
+
+    fs::write(dir.path().join("Bravo.md"), "text\n").unwrap();
+    let bravo = Some("Bravo.md".to_string());
+    assert_eq!(
+        paths(&sync()),
+        [bravo.clone(), bravo.clone(), bravo, alpha.clone(), None]
+    );
+
+    fs::rename(dir.path().join("Bravo.md"), dir.path().join("Missing.md")).unwrap();
+    let missing = Some("Missing.md".to_string());
+    assert_eq!(paths(&sync()), [None, None, None, alpha.clone(), missing]);
+
+    fs::remove_file(dir.path().join("Missing.md")).unwrap();
+    assert_eq!(paths(&sync()), [None, None, None, alpha, None]);
+}
+
+#[test]
+fn relation_caches_hold_note_ids_and_read_back_current_paths() {
+    let (dir, _index_dir, mut index) = indexed(&[
+        ("Alpha.md", "---\npeer: \"[[Bravo]]\"\n---\n"),
+        ("Bravo.md", "text\n"),
+    ]);
+    let rows = |index: &Index| -> (bool, String, String) {
+        index
+            .conn
+            .query_row(
+                "SELECT c.source_node=f.file_id,v.source_path,v.target_path
+                   FROM cache_relation_edges c
+                   JOIN cached_relation_edges v ON v.cache_id=c.cache_id
+                   JOIN files f ON f.path=v.source_path",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap()
+    };
+    assert_eq!(rows(&index), (true, "Alpha.md".into(), "Bravo.md".into()));
+    fs::rename(dir.path().join("Alpha.md"), dir.path().join("Delta.md")).unwrap();
+    index.sync(&Vault::open(dir.path()).unwrap()).unwrap();
+    assert_eq!(rows(&index), (true, "Delta.md".into(), "Bravo.md".into()));
+    assert_query_caches_match_oracles(&index);
+}
+
+/// REQ-STO-25. The schema is one file, and nothing the app runs afterwards may change what it
+/// declares: a bulk rebuild drops two cache indexes and creates them again.
+#[test]
+fn the_index_the_app_builds_is_the_contract_schema() {
+    let objects = |conn: &Connection| -> BTreeSet<(String, String, String)> {
+        let mut stmt = conn
+            .prepare("SELECT type,name,sql FROM sqlite_master WHERE sql IS NOT NULL")
+            .unwrap();
+        stmt.query_map([], |row| {
+            let sql: String = row.get(2)?;
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                sql.split_whitespace().collect::<String>(),
+            ))
+        })
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap()
+    };
+    let contract = Connection::open_in_memory().unwrap();
+    contract
+        .execute_batch(include_str!("../../../../docs/contracts/schema.sql"))
+        .unwrap();
+    let dir = sample();
+    let (_index_dir, mut index) = index_for(&dir);
+    assert_eq!(objects(&index.conn), objects(&contract), "as created");
+    index.sync(&Vault::open(dir.path()).unwrap()).unwrap();
+    assert_eq!(
+        objects(&index.conn),
+        objects(&contract),
+        "after a bulk sync"
     );
 }

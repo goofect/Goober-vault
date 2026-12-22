@@ -71,10 +71,7 @@ Virtual inverse and symmetric rows are for traversal and display and are not cou
 
 ## Differences from the schema contract
 
-`docs/contracts/schema.sql` is the target shape. The live index differs on purpose:
-
-- `links` has no `target_file_id`, `target_anchor`, or `is_embed`. Targets resolve when read, and `kind = 'embed'` marks embeds ([A010](../adr/A010-links-resolve-at-read-time.md), `REQ-ONT-16`).
-- The other differences are grouped in [A014](../adr/A014-live-index-vs-contract.md) and pinned by the schema parity tests.
+The live index is created from `docs/contracts/schema.sql`, so the two do not differ ([A019](../adr/A019-one-schema.md)). One point is worth knowing: `links` carries `target_file_id`, `target_anchor` and `is_embed`, refreshed after every parse for `note_link_metrics`, but backlinks and relations still resolve a target when read ([A010](../adr/A010-links-resolve-at-read-time.md), `REQ-ONT-16`).
 
 ## Concept schemes
 

@@ -1,39 +1,27 @@
-//! Executable checks for the reference schema in `docs/contracts/schema.sql` (REQ-STO-25).
-//! They run against the reference file itself, so the contract is proven before the index adopts it.
-//! The tests that a REQ-PRP rule names also run against the schema the app creates its index from.
+//! Executable checks for the schema in `docs/contracts/schema.sql` (REQ-STO-25), which is the
+//! one the app creates its index from.
 
 use rusqlite::{Connection, params};
 
-const SCHEMA: &str = include_str!("../../../docs/contracts/schema.sql");
-
 fn db() -> Connection {
     let conn = Connection::open_in_memory().unwrap();
-    conn.execute_batch(SCHEMA).unwrap();
+    conn.execute_batch(notes_core::index::live_index_schema())
+        .unwrap();
     conn.pragma_update(None, "foreign_keys", "ON").unwrap();
     conn
 }
 
-/// The reference schema and the one the app creates its index from. Their `files` columns differ.
-fn both() -> [(&'static str, Connection); 2] {
-    let app = Connection::open_in_memory().unwrap();
-    app.execute_batch(notes_core::index::live_index_schema())
-        .unwrap();
-    app.pragma_update(None, "foreign_keys", "ON").unwrap();
-    [("contract", db()), ("live", app)]
-}
-
 fn file(conn: &Connection, id: &str, path: &str) {
-    let sql = if conn.prepare("SELECT content_hash FROM files").is_ok() {
-        "INSERT INTO files(file_id, path, title, content_hash, revision, line_ending) VALUES (?1, ?2, ?1, 'h', 1, 'lf')"
-    } else {
-        "INSERT INTO files(file_id, path, size, hash, title, title_key) VALUES (?1, ?2, 1, 'h', ?1, ?1)"
-    };
-    conn.execute(sql, params![id, path]).unwrap();
+    conn.execute(
+        "INSERT INTO files(file_id, path, size, content_hash, title, title_key, revision, line_ending) VALUES (?1, ?2, 1, 'h', ?1, ?1, 1, 'lf')",
+        params![id, path],
+    )
+    .unwrap();
 }
 
 fn block(conn: &Connection, id: &str, file: &str, parent: Option<&str>) -> rusqlite::Result<usize> {
     conn.execute(
-        "INSERT INTO blocks(block_id, file_id, parent_id, kind, heading_path, byte_start, byte_end, ordinal) VALUES (?1, ?2, ?3, 'paragraph', '', 0, 1, 0)",
+        "INSERT INTO blocks(block_id, file_id, parent_id, kind, line_start, line_end, byte_start, byte_end, ordinal) VALUES (?1, ?2, ?3, 'paragraph', 1, 1, 0, 1, (SELECT COUNT(*) FROM blocks))",
         params![id, file, parent],
     )
 }
@@ -78,7 +66,7 @@ fn foreign_keys_and_id_namespaces_are_enforced() {
     // The two id namespaces stay disjoint in both directions.
     assert!(block(&c, "fa", "fb", None).is_err());
     assert!(c
-        .execute("INSERT INTO files(file_id, path, title, content_hash, revision, line_ending) VALUES ('ba1','c.md','c','h',1,'lf')", [])
+        .execute("INSERT INTO files(file_id, path, size, content_hash, title, title_key, revision, line_ending) VALUES ('ba1','c.md',1,'h','c','c',1,'lf')", [])
         .is_err());
     // A parent in another file, a self parent and cycles are all refused.
     assert!(block(&c, "bb1", "fb", Some("ba1")).is_err());
@@ -139,7 +127,7 @@ fn live(mode: &str, declared: Option<&str>) -> Connection {
     c.execute_batch(notes_core::index::live_index_schema())
         .unwrap();
     c.pragma_update(None, "foreign_keys", "ON").unwrap();
-    c.execute("INSERT INTO files(file_id,path,size,hash,title,title_key) VALUES('fa','a.md',1,'h','a','a')", [])
+    c.execute("INSERT INTO files(file_id,path,size,content_hash,title,title_key,revision,line_ending) VALUES('fa','a.md',1,'h','a','a',1,'lf')", [])
         .unwrap();
     for (id, parent, ordinal) in [("p", None, 0), ("ch", Some("p"), 1)] {
         c.execute(
@@ -168,8 +156,8 @@ fn live_prop(
     json: Option<&str>,
 ) {
     c.execute(
-        "INSERT INTO properties(file_id,block_id,key,origin,value_type,value_text,value_num,value_int,value_json) VALUES('fa',?1,'k','line',?2,?3,?4,?5,?6)",
-        params![block, value_type, text, num, int, json],
+        "INSERT INTO properties(file_id,scope_id,key,origin,value_type,value_text,value_num,value_int,value_json) VALUES('fa',?1,'k','line',?2,?3,?4,?5,?6)",
+        params![block.unwrap_or("fa"), value_type, text, num, int, json],
     )
     .unwrap();
 }
@@ -187,7 +175,7 @@ struct Live {
 /// What the live index gives the child block.
 fn live_effective(c: &Connection) -> Live {
     c.query_row(
-        "SELECT status,value_num,value_int,value_text,value_json,has_conflict FROM effective_properties WHERE target_id='ch' AND key='k'",
+        "SELECT status,value_num,value_int,value_text,value_json,has_conflict FROM effective_properties WHERE scope_id='ch' AND key='k'",
         [],
         |r| {
             Ok(Live {
@@ -240,7 +228,7 @@ fn integers_above_two_to_the_53_stay_exact_in_max() {
     let c = db();
     file(&c, "fa", "a.md");
     c.execute(
-        "INSERT INTO field_rules(file_id, key, merge_mode) VALUES ('fa','n','max')",
+        "INSERT INTO field_rules(file_id, key, value_type, object_value, merge_mode) VALUES ('fa','n','text',1,'max')",
         [],
     )
     .unwrap();
@@ -280,7 +268,7 @@ fn override_reports_conflicts_instead_of_valid() {
 
 fn list(c: &Connection, scope: &str, text: Option<&str>) {
     c.execute(
-        "INSERT INTO properties(file_id, scope_id, key, value_text, value_type, origin) VALUES ('fa', ?1, 'l', ?2, 'list', 'line')",
+        "INSERT INTO properties(file_id, scope_id, key, value_json, value_type, origin) VALUES ('fa', ?1, 'l', ?2, 'list', 'line')",
         params![scope, text],
     )
     .unwrap();
@@ -290,7 +278,7 @@ fn combining_fixture(mode: &str, parent: Option<&str>, child: Option<&str>) -> C
     let c = db();
     file(&c, "fa", "a.md");
     c.execute(
-        "INSERT INTO field_rules(file_id, key, merge_mode) VALUES ('fa','l',?1)",
+        "INSERT INTO field_rules(file_id, key, value_type, object_value, merge_mode) VALUES ('fa','l','text',1,?1)",
         params![mode],
     )
     .unwrap();
@@ -303,7 +291,7 @@ fn combining_fixture(mode: &str, parent: Option<&str>, child: Option<&str>) -> C
 
 fn merged(c: &Connection) -> (Option<String>, Option<String>) {
     c.query_row(
-        "SELECT value_text, status FROM effective_properties WHERE scope_id = 'ch' AND key = 'l'",
+        "SELECT value_json, status FROM effective_properties WHERE scope_id = 'ch' AND key = 'l'",
         [],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )
@@ -327,20 +315,10 @@ fn union_and_intersect_keep_json_types_distinct() {
             length,
             "live {mode}: {items}"
         );
+        if mode == "intersect" {
+            assert_eq!(items, serde_json::json!(["1"]));
+        }
     }
-    let c = combining_fixture(
-        "union",
-        Some(r#"[1,"1",true]"#),
-        Some(r#"[1.0,null,{"a":1}]"#),
-    );
-    let (value, st) = merged(&c);
-    assert_eq!(st.as_deref(), Some("valid"));
-    let items: serde_json::Value = serde_json::from_str(&value.unwrap()).unwrap();
-    assert_eq!(items.as_array().unwrap().len(), 6, "{items}");
-    let c = combining_fixture("intersect", Some(r#"[1,"1",true]"#), Some(r#"["1",1.0]"#));
-    let (value, st) = merged(&c);
-    assert_eq!(st.as_deref(), Some("valid"));
-    assert_eq!(value.as_deref(), Some(r#"["1"]"#));
 }
 
 #[test]
@@ -350,11 +328,27 @@ fn empty_intersection_is_valid_and_null_or_malformed_lists_are_not() {
         (value.as_deref(), st.as_deref()),
         (Some("[]"), Some("valid"))
     );
-    for bad in [None, Some("not json"), Some("{}")] {
+    for bad in [None, Some("1"), Some("{}")] {
         let (value, st) = merged(&combining_fixture("union", Some("[1]"), bad));
         assert_eq!(value, None, "{bad:?}");
         assert_eq!(st.as_deref(), Some("malformed_value"), "{bad:?}");
     }
+}
+
+#[test]
+fn a_list_that_is_not_an_array_is_malformed_in_every_mode_and_never_stored_as_bad_json() {
+    for mode in ["override", "union", "intersect", "min", "max"] {
+        for bad in [None, Some("{}"), Some("1")] {
+            let app = live(mode, Some("list"));
+            live_prop(&app, Some("p"), "list", None, None, None, Some("[1]"));
+            live_prop(&app, Some("ch"), "list", None, None, None, bad);
+            assert_live_has_no_value(&app, "malformed_value", &format!("{mode} {bad:?}"));
+        }
+    }
+    let app = live("union", Some("list"));
+    assert!(app
+        .execute("INSERT INTO properties(file_id,scope_id,key,origin,value_type,value_json) VALUES('fa','ch','k','line','list','not json')", [])
+        .is_err());
 }
 
 #[test]
@@ -378,19 +372,6 @@ fn min_max_mixing_numbers_and_dates_is_a_type_conflict() {
         None,
     );
     assert_live_has_no_value(&app, "type_conflict", "live");
-
-    let c = db();
-    file(&c, "fa", "a.md");
-    c.execute(
-        "INSERT INTO field_rules(file_id, key, merge_mode) VALUES ('fa','d','min')",
-        [],
-    )
-    .unwrap();
-    block(&c, "p", "fa", None).unwrap();
-    block(&c, "ch", "fa", Some("p")).unwrap();
-    c.execute("INSERT INTO properties(file_id, scope_id, key, value_int, value_type, origin) VALUES ('fa','p','d',5,'number','line')", []).unwrap();
-    c.execute("INSERT INTO properties(file_id, scope_id, key, value_int, value_type, origin) VALUES ('fa','ch','d',1700000000000,'date','line')", []).unwrap();
-    assert_eq!(status(&c, "ch", "d").as_deref(), Some("type_conflict"));
 }
 
 /// One row of a combining field in a reference fixture: `fits` picks a value the mode counts.
@@ -402,7 +383,7 @@ fn reference_value(c: &Connection, scope: &str, mode: &str, origin: &str, fits: 
         (false, _) => ("text", Some("oops"), None),
     };
     c.execute(
-        "INSERT INTO properties(file_id, scope_id, key, value_text, value_int, value_type, origin) VALUES ('fa', ?1, 'k', ?2, ?3, ?4, ?5)",
+        "INSERT INTO properties(file_id, scope_id, key, value_text, value_int, value_type, origin, value_json) VALUES ('fa', ?1, 'k', iif(?4='list', NULL, ?2), ?3, ?4, ?5, iif(?4='list', ?2, NULL))",
         params![scope, text, int, value_type, origin],
     )
     .unwrap();
@@ -413,7 +394,7 @@ fn reference_chain(mode: &str) -> Connection {
     let c = db();
     file(&c, "fa", "a.md");
     c.execute(
-        "INSERT INTO field_rules(file_id, key, merge_mode) VALUES ('fa','k',?1)",
+        "INSERT INTO field_rules(file_id, key, value_type, object_value, merge_mode) VALUES ('fa','k','text',1,?1)",
         params![mode],
     )
     .unwrap();
@@ -426,17 +407,17 @@ fn reference_chain(mode: &str) -> Connection {
 /// The status and value the reference schema gives the leaf, or `None` for no row.
 fn reference_effective(c: &Connection) -> Option<(String, Option<String>, Option<i64>)> {
     c.query_row(
-        "SELECT status, value_text, value_int FROM effective_properties WHERE scope_id = 'leaf' AND key = 'k'",
+        "SELECT status, iif(value_json IS NULL, value_text, value_json), value_int FROM effective_properties WHERE scope_id = 'leaf' AND key = 'k'",
         [],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )
     .ok()
 }
 
-/// REQ-PRP-09 on the reference schema, as `combining_modes_skip_a_conflicted_scope` checks it in
+/// REQ-PRP-09 on the schema's views, as `combining_modes_skip_a_conflicted_scope` checks it in
 /// the resolver. The nearest conflict names the status only when nothing else is left to say.
 #[test]
-fn a_conflicted_scope_adds_nothing_to_a_combining_merge_in_the_reference_schema() {
+fn a_conflicted_scope_adds_nothing_to_a_combining_merge_in_the_schema() {
     for mode in ["union", "intersect", "min", "max"] {
         let list = matches!(mode, "union" | "intersect");
         let good = if list {
@@ -479,14 +460,14 @@ fn a_conflicted_scope_adds_nothing_to_a_combining_merge_in_the_reference_schema(
                 "{mode} {conflict} beside a wrong type"
             );
 
-            // An `!unset` above the conflict leaves the field unset, which is no row here.
+            // An `!unset` above the conflict leaves the field unset.
             let c = reference_chain(mode);
             conflicted("leaf", &c);
             prop(&c, "fa", "mid", "k", None, "unset", "line").unwrap();
             reference_value(&c, "top", mode, "line", true);
             assert_eq!(
                 reference_effective(&c),
-                None,
+                status("unset"),
                 "{mode} {conflict} under unset"
             );
         }
@@ -541,7 +522,7 @@ fn one_wrong_typed_scope_is_an_invalid_type_in_every_combining_mode() {
             let c = db();
             file(&c, "fa", "a.md");
             c.execute(
-                "INSERT INTO field_rules(file_id, key, merge_mode) VALUES ('fa','k',?1)",
+                "INSERT INTO field_rules(file_id, key, value_type, object_value, merge_mode) VALUES ('fa','k','text',1,?1)",
                 params![mode],
             )
             .unwrap();
@@ -553,7 +534,7 @@ fn one_wrong_typed_scope_is_an_invalid_type_in_every_combining_mode() {
                 ("b", "fa")
             };
             c.execute(
-                "INSERT INTO properties(file_id, scope_id, key, value_text, value_int, value_type, origin) VALUES ('fa', ?1, 'k', ?2, ?3, ?4, 'line')",
+                "INSERT INTO properties(file_id, scope_id, key, value_text, value_int, value_type, origin, value_json) VALUES ('fa', ?1, 'k', iif(?4='list', NULL, ?2), ?3, ?4, 'line', iif(?4='list', ?2, NULL))",
                 params![good_scope, good_text, good_int, good_type],
             )
             .unwrap();
@@ -573,8 +554,13 @@ fn one_wrong_typed_scope_is_an_invalid_type_in_every_combining_mode() {
             assert_eq!(row.4, "invalid_type", "{ctx}");
             assert_eq!(row.0, None, "{ctx}: value_text");
             assert_eq!(row.1, None, "{ctx}: value_int");
-            assert_eq!(row.2, None, "{ctx}: source_scope_id");
-            assert_eq!(row.3, None, "{ctx}: origin");
+            // The row points at the scope holding the wrong value, with no value of its own.
+            assert_eq!(
+                row.2.as_deref(),
+                Some(wrong_scope),
+                "{ctx}: source_scope_id"
+            );
+            assert_eq!(row.3.as_deref(), Some("line"), "{ctx}: origin");
         }
     }
 }
@@ -586,7 +572,7 @@ fn extreme_ties_break_the_same_way_whatever_the_insertion_order() {
         let c = db();
         file(&c, "fa", "a.md");
         c.execute(
-            "INSERT INTO field_rules(file_id, key, merge_mode) VALUES ('fa','n','min')",
+            "INSERT INTO field_rules(file_id, key, value_type, object_value, merge_mode) VALUES ('fa','n','text',1,'min')",
             [],
         )
         .unwrap();
@@ -618,8 +604,8 @@ fn link_metrics_exclude_self_edges_and_inferred_rows() {
         c.execute("INSERT INTO relation_edges(assertion_key, predicate, source_file_id, source_scope_id, target_raw, target_file_id, origin) VALUES ('k','p','fb','fb','a','fa','authored')", []).unwrap();
     }
     c.execute("INSERT INTO relation_edges(assertion_key, predicate, source_file_id, source_scope_id, target_raw, target_file_id, origin) VALUES ('s','p','fa','fa','a','fa','authored')", []).unwrap();
-    c.execute("INSERT INTO links(source_file_id, target_raw, target_file_id, byte_start, byte_end) VALUES ('fb','a','fa',0,1)", []).unwrap();
-    c.execute("INSERT INTO links(source_file_id, target_raw, target_file_id, byte_start, byte_end) VALUES ('fa','a','fa',0,1)", []).unwrap();
+    c.execute("INSERT INTO links(source_file_id, kind, target_raw, target_file_id, line, wiki, byte_start, byte_end) VALUES ('fb','wiki','a','fa',1,1,0,1)", []).unwrap();
+    c.execute("INSERT INTO links(source_file_id, kind, target_raw, target_file_id, line, wiki, byte_start, byte_end) VALUES ('fa','wiki','a','fa',1,1,0,1)", []).unwrap();
     let row: (i64, i64, i64) = c
         .query_row("SELECT backlink_count, in_degree_distinct, in_edge_count FROM note_link_metrics WHERE file_id='fa'", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
         .unwrap();
@@ -668,7 +654,7 @@ fn case_colliding_paths_index_and_aliases_resolve() {
     .unwrap();
     let id: String = c
         .query_row(
-            "SELECT canonical_id FROM block_resolution WHERE query_id = 'old'",
+            "SELECT block_id FROM block_resolution WHERE ref_id = 'old'",
             [],
             |r| r.get(0),
         )
@@ -699,12 +685,7 @@ fn qualifier(
 
 #[test]
 fn catalog_qualifiers_survive_an_edge_rebuild_and_markdown_ones_do_not() {
-    for (schema, c) in both() {
-        survives_an_edge_rebuild(&c, schema);
-    }
-}
-
-fn survives_an_edge_rebuild(c: &Connection, schema: &str) {
+    let c = &db();
     file(c, "fa", "a.md");
     let first = edge(c, "key1");
     qualifier(c, "key1", Some(first), "child_block").unwrap();
@@ -731,25 +712,24 @@ fn survives_an_edge_rebuild(c: &Connection, schema: &str) {
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(joined, 1, "{schema}");
+    assert_eq!(joined, 1);
 }
 
 #[test]
 fn qualifier_origin_decides_whether_an_edge_id_is_allowed() {
-    for (schema, c) in both() {
-        file(&c, "fa", "a.md");
-        let id = edge(&c, "key1");
-        for (edge_id, origin, allowed) in [
-            (Some(id), "catalog", false),
-            (Some(id), "pack", false),
-            (None, "span", false),
-            (None, "child_block", false),
-            (Some(id), "span", true),
-            (None, "pack", true),
-        ] {
-            let inserted = qualifier(&c, "key1", edge_id, origin).is_ok();
-            assert_eq!(inserted, allowed, "{schema}: {origin} {edge_id:?}");
-        }
+    let c = db();
+    file(&c, "fa", "a.md");
+    let id = edge(&c, "key1");
+    for (edge_id, origin, allowed) in [
+        (Some(id), "catalog", false),
+        (Some(id), "pack", false),
+        (None, "span", false),
+        (None, "child_block", false),
+        (Some(id), "span", true),
+        (None, "pack", true),
+    ] {
+        let inserted = qualifier(&c, "key1", edge_id, origin).is_ok();
+        assert_eq!(inserted, allowed, "{origin} {edge_id:?}");
     }
 }
 
@@ -780,7 +760,7 @@ fn field_rules_carry_the_declaration_columns_with_safe_defaults() {
     let c = db();
     file(&c, "fa", "a.md");
     c.execute(
-        "INSERT INTO field_rules(file_id, key) VALUES ('fa', 'k')",
+        "INSERT INTO field_rules(file_id, key, value_type) VALUES ('fa', 'k', 'text')",
         [],
     )
     .unwrap();

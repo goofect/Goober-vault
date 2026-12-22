@@ -1,6 +1,6 @@
-//! `scope_ancestry` tracks visited nodes as `'|' || id || '|'`, and the link metrics join a
-//! predicate and a file id with `char(0)`. An id holding either character would make those
-//! strings ambiguous, so it is refused before it reaches the index.
+//! The link metrics join a predicate and a file id with `char(0)`, so an id holding it would make
+//! those strings ambiguous. `|` is refused too: ids were promised never to hold it, so it stays free
+//! as a separator. Both are refused before an id reaches the index.
 
 use crate::{Error, Result};
 
