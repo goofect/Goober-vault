@@ -10543,3 +10543,288 @@ fn undoing_the_first_write_of_an_app_value_records_a_removal() {
     assert_eq!(property["remove"], true);
     assert!(property.get("value").is_none(), "{property}");
 }
+
+/// A vault with the given files under `.notes-app/`.
+fn declared(files: &[(&str, &str)]) -> (Device, VaultSession) {
+    let device = Device::new(&[("A.md", "Entry.\n")]);
+    for (path, text) in files {
+        let path = format!(".notes-app/{path}");
+        fs::create_dir_all(device.dir.path().join(&path).parent().unwrap()).unwrap();
+        device.write(&path, text);
+    }
+    let session = device.open();
+    (device, session)
+}
+
+fn held(device: &Device, path: &str) -> String {
+    fs::read_to_string(device.dir.path().join(".notes-app").join(path)).unwrap()
+}
+
+const TOPICS: (&str, &str) = ("schemes/topics.json", r#"{"title":"Topics"}"#);
+
+fn check(session: &VaultSession, name: &str, scheme: &str) -> ConceptCheck {
+    session
+        .concept_check(&ConceptQuery {
+            name: name.into(),
+            scheme: Some(scheme.into()),
+            ..ConceptQuery::default()
+        })
+        .unwrap()
+}
+
+fn new_concept(name: &str, scheme: &str, id: &str, hash: Option<String>) -> NewConcept {
+    NewConcept {
+        name: name.into(),
+        scheme: scheme.into(),
+        id: id.into(),
+        expected_hash: hash,
+        ..NewConcept::default()
+    }
+}
+
+#[test]
+fn a_concept_is_added_to_a_declared_scheme_and_completes_as_a_link() {
+    let (device, session) = declared(&[TOPICS]);
+    let found = check(&session, "Free Will", "topics");
+    assert_eq!(found.schemes.len(), 1);
+    assert_eq!(found.schemes[0].title, "Topics");
+    assert_eq!(
+        (found.id.as_str(), found.free_id.as_str()),
+        ("free-will", "free-will")
+    );
+    assert!(found.matches.is_empty());
+
+    let mut wanted = new_concept("Free Will", "topics", "free-will", found.file_hash);
+    wanted.scope_note = Some("the ability to choose".into());
+    assert_eq!(session.concept_add(&wanted).unwrap(), "topics:free-will");
+
+    assert_eq!(
+        held(&device, "concepts/topics.ndjson"),
+        "{\"id\":\"free-will\",\"labels\":[{\"label\":\"Free Will\",\"scope_note\":\"the ability to choose\"}]}\n"
+    );
+    session.wait_for_index_barrier().unwrap();
+    assert!(
+        session
+            .suggest_links("free", 10)
+            .unwrap()
+            .iter()
+            .any(|found| found.concept.as_deref() == Some("topics:free-will"))
+    );
+}
+
+#[test]
+fn a_concept_is_added_with_a_new_scheme_named_by_its_title() {
+    let (device, session) = declared(&[]);
+    let found = session
+        .concept_check(&ConceptQuery {
+            name: "Alpha".into(),
+            new_scheme: Some("My Topics".into()),
+            ..ConceptQuery::default()
+        })
+        .unwrap();
+    assert!(found.schemes.is_empty());
+    assert_eq!(found.scheme_id, "my-topics");
+    assert!(
+        !device.dir.path().join(".notes-app/schemes").exists(),
+        "a check writes nothing"
+    );
+
+    let mut wanted = new_concept("Alpha", "my-topics", "alpha", None);
+    wanted.new_scheme = Some("My Topics".into());
+    assert_eq!(session.concept_add(&wanted).unwrap(), "my-topics:alpha");
+
+    assert_eq!(
+        held(&device, "schemes/my-topics.json"),
+        "{\"title\":\"My Topics\"}\n"
+    );
+    assert_eq!(
+        held(&device, "concepts/my-topics.ndjson"),
+        "{\"id\":\"alpha\",\"labels\":[{\"label\":\"Alpha\"}]}\n"
+    );
+    // The name is taken now: a new scheme of the same title gets the next number.
+    assert_eq!(
+        session.concept_add(&wanted).unwrap_err().code(),
+        "stale_plan"
+    );
+    let again = session
+        .concept_check(&ConceptQuery {
+            name: "Beta".into(),
+            new_scheme: Some("My Topics".into()),
+            ..ConceptQuery::default()
+        })
+        .unwrap();
+    assert_eq!(again.scheme_id, "my-topics-2");
+}
+
+#[test]
+fn a_second_meaning_of_one_name_is_shown_and_takes_the_next_number() {
+    let line = r#"{"id":"field","labels":[{"label":"Field","scope_note":"in algebra"}]}"#;
+    let other = r#"{"id":"area","labels":[{"label":"Domain"},{"label":"field","kind":"alt"}]}"#;
+    let (_device, session) = declared(&[
+        TOPICS,
+        ("concepts/topics.ndjson", &format!("{line}\n{other}\n")),
+    ]);
+
+    let found = check(&session, "Field", "topics");
+    assert_eq!(
+        found
+            .matches
+            .iter()
+            .map(|concept| (concept.id.as_str(), concept.label.as_str()))
+            .collect::<Vec<_>>(),
+        [("field", "Field"), ("area", "Domain")]
+    );
+    assert_eq!(found.matches[0].scope_note.as_deref(), Some("in algebra"));
+    // A link shows the label that matched, as completion does.
+    assert_eq!(found.matches[1].shown, "field");
+    assert_eq!(
+        (found.id.as_str(), found.free_id.as_str()),
+        ("field", "field-2")
+    );
+
+    let taken = new_concept("Field", "topics", "field", found.file_hash.clone());
+    assert!(
+        session.concept_add(&taken).is_err(),
+        "an ID is never declared twice"
+    );
+    let separate = new_concept("Field", "topics", "field-2", found.file_hash);
+    assert_eq!(session.concept_add(&separate).unwrap(), "topics:field-2");
+}
+
+#[test]
+fn adding_a_concept_keeps_every_existing_byte() {
+    let one = r#"{"id":"one","extra":1}"#;
+    let line = "{\"id\":\"two\",\"labels\":[{\"label\":\"Two\"}]}";
+    for (before, after) in [
+        (format!("{one}\n"), format!("{one}\n{line}\n")),
+        (format!("{one}\r\n\r\n"), format!("{one}\r\n\r\n{line}\r\n")),
+        (format!("{one}"), format!("{one}\n{line}\n")),
+        (
+            format!("{one}\r\n{one_b}", one_b = r#"{"id":"b"}"#),
+            format!("{one}\r\n{{\"id\":\"b\"}}\r\n{line}\r\n"),
+        ),
+        (String::new(), format!("{line}\n")),
+    ] {
+        let (device, session) = declared(&[TOPICS, ("concepts/topics.ndjson", &before)]);
+        let hash = check(&session, "Two", "topics").file_hash;
+        session
+            .concept_add(&new_concept("Two", "topics", "two", hash))
+            .unwrap();
+        assert_eq!(held(&device, "concepts/topics.ndjson"), after, "{before:?}");
+    }
+}
+
+#[test]
+fn a_concept_is_refused_when_the_file_cannot_take_it_and_nothing_is_written() {
+    let good = "{\"id\":\"one\"}\n";
+    let refused = |session: &VaultSession, device: &Device, wanted: NewConcept| {
+        let before = tree_snapshot(&device.dir.path().join(".notes-app"));
+        assert!(session.concept_add(&wanted).is_err(), "{wanted:?}");
+        assert_eq!(tree_snapshot(&device.dir.path().join(".notes-app")), before);
+    };
+    let hash_of = |text: &str| Some(blake3::hash(text.as_bytes()).to_hex().to_string());
+
+    // Changed since it was read.
+    let (device, session) = declared(&[TOPICS, ("concepts/topics.ndjson", good)]);
+    refused(
+        &session,
+        &device,
+        new_concept("Two", "topics", "two", hash_of("older\n")),
+    );
+    refused(&session, &device, new_concept("Two", "topics", "two", None));
+    // A name or an ID that would break the link, or a scheme nobody declared.
+    refused(
+        &session,
+        &device,
+        new_concept("Two]]", "topics", "two", hash_of(good)),
+    );
+    refused(
+        &session,
+        &device,
+        new_concept("  ", "topics", "two", hash_of(good)),
+    );
+    refused(
+        &session,
+        &device,
+        new_concept("Two", "topics", "two words", hash_of(good)),
+    );
+    refused(
+        &session,
+        &device,
+        new_concept("Two", "topics", "", hash_of(good)),
+    );
+    refused(
+        &session,
+        &device,
+        new_concept("Two", "elsewhere", "two", None),
+    );
+    refused(
+        &session,
+        &device,
+        new_concept("Two", "../topics", "two", None),
+    );
+
+    // Read-only.
+    make_read_only(&device.dir.path().join(".notes-app/concepts/topics.ndjson"));
+    refused(
+        &session,
+        &device,
+        new_concept("Two", "topics", "two", hash_of(good)),
+    );
+
+    // Invalid: the whole file is skipped, so nothing is added to it.
+    let broken = "{\"id\":\"one\"}\nnot json\n";
+    let (device, session) = declared(&[TOPICS, ("concepts/topics.ndjson", broken)]);
+    assert!(
+        session
+            .concept_check(&ConceptQuery {
+                name: "Two".into(),
+                scheme: Some("topics".into()),
+                ..ConceptQuery::default()
+            })
+            .is_err()
+    );
+    refused(
+        &session,
+        &device,
+        new_concept("Two", "topics", "two", hash_of(broken)),
+    );
+
+    // Full: one more line would pass the size limit.
+    let room = 10;
+    let full = format!(
+        "{good}{}",
+        "\n".repeat(crate::concepts::MAX_CONCEPTS_FILE_BYTES as usize - good.len() - room)
+    );
+    let (device, session) = declared(&[TOPICS, ("concepts/topics.ndjson", &full)]);
+    refused(
+        &session,
+        &device,
+        new_concept("Two", "topics", "two", hash_of(&full)),
+    );
+}
+
+#[test]
+fn a_field_that_takes_only_notes_takes_no_concept() {
+    let (_device, session) = declared(&[("predicates.json", r#"{"owner":{"range":["item"]}}"#)]);
+    assert!(!session.field_takes_concepts("A.md", "owner").unwrap());
+    assert!(session.field_takes_concepts("A.md", "topic").unwrap());
+}
+
+#[test]
+fn a_new_scheme_does_not_take_the_id_of_a_vocabulary_pack_scheme() {
+    let device = Device::new(&[("A.md", "Entry.\n")]);
+    let pack = device.data.path().join("vocab/pk/schemes");
+    fs::create_dir_all(&pack).unwrap();
+    fs::write(pack.join("shared.json"), r#"{"title":"Shared"}"#).unwrap();
+    let session = device.open();
+    let found = session
+        .concept_check(&ConceptQuery {
+            name: "Alpha".into(),
+            new_scheme: Some("Shared".into()),
+            ..ConceptQuery::default()
+        })
+        .unwrap();
+    assert!(found.schemes.is_empty(), "a pack takes no new concept");
+    assert_eq!(found.scheme_id, "shared-2");
+}
