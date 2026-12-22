@@ -146,13 +146,13 @@ Other documents: fixture catalogs in `fixtures/` (executable Given/When/Then pro
 
 - **INV-SAFE-01: Never silently merge, overwrite, crash, or truncate.** Stale revisions conflict. Malformed property JSON produces `malformed_value` and never crashes a query. A breached limit yields a diagnostic and `null` (or a view error), never a partial result.
 - **INV-CONFLICT-01: Never mask conflicts behind `'valid'`.** Combining modes (`union`, `intersect`, `min`, `max`) and `override` must surface `storage_conflict`, `duplicate_conflict`, `malformed_value`, `type_conflict`, and `invalid_type` explicitly. They never return an ancestor value stamped `'valid'`.
-- **INV-ANCHOR-01: No ordinal-based durable keys.** Catalog qualifiers and external references never attach to hashes derived from bare sibling ordinals (`src|pred|tgt|ordinal`). Those keys break when an item is inserted above a relation.
+- **INV-ANCHOR-01: No ordinal-based durable keys.** Catalog qualifiers and external references never attach to hashes derived from bare sibling ordinals (`src|pred|tgt|ordinal`). Those keys break when an item is inserted above a relation. A rank among identical blocks is such an ordinal. A block position is a key only inside one exact, hashed text.
 
 ### Sync
 
 - **INV-SYNC-01: Synced and device-local data stay separate.**
   - *Synced:* vault `.md` files and `.notes-app/`.
-  - *Device-local:* `index.sqlite`, `drafts.sqlite`, `device.json`, `sync.json`, journals, `contexts-cache/`, `library/`, `vocab/`, `extensions-enabled.json`, `dismissed-reviews.json`, and `workspace-state.json`.
+  - *Device-local:* `index.sqlite`, `drafts.sqlite`, `device.json` and the marker that detects a copy of it, `sync.json`, journals, `contexts-cache/`, `library/`, `vocab/`, `extensions-enabled.json`, `dismissed-reviews.json`, and `workspace-state.json`.
 - **INV-SYNC-02: Eviction and conflict copies never delete or abort.**
   - Cloud-placeholder and dataless files hydrate on demand with bounded concurrency, and never trigger deletions.
   - Sync conflict copies (`conflicted copy`, `.sync-conflict-*`, `ops-2.jsonl`) are logged and surfaced. They never abort workspace open.
@@ -472,35 +472,36 @@ The app MUST NOT write a `^block-id` anchor onto a heading. A heading is address
 
 #### REQ-IDN-04: Moves made outside the app are confirmed
 
-An external move or rename MUST NOT be healed silently. The app proposes single-match candidates for the person to confirm.
+A rename, or a move to another note, made outside the app MUST NOT be healed silently. The app proposes candidates for the person to confirm, and confirming a note rename restores all its block IDs. Changes inside one note follow REQ-IDN-20.
 
-- **Done when:** `external_note_move_keeps_values_orphaned_until_unique_relink_confirmation`, `external_anchor_move_is_suggested_then_keeps_id_after_confirmation`, `pinned_note_identity_follows_in_app_rename_and_does_not_guess_external_moves` pass.
+- **Done when:** `external_note_move_keeps_values_orphaned_until_unique_relink_confirmation`, `external_anchor_move_is_suggested_then_keeps_id_after_confirmation`, `pinned_note_identity_follows_in_app_rename_and_does_not_guess_external_moves` pass, and a test to write confirms a note rename and finds every block ID restored.
 - **Approval:** approved
 - **Basis:** INV-SAFE-01
+- **Detail:** [Identity and catalog](spec/identity-and-catalog.md#reviews)
 
-#### REQ-IDN-05: Block IDs survive edits and rebuilds
+#### REQ-IDN-05: IDs are random and carried forward
 
-Blocks MUST be identified by position-independent fingerprints with internal `(device_id, local_counter)` IDs that survive edits, in-app renames, and index rebuilds.
+Every new note ID, block ID and catalog event ID MUST be a random UUIDv4, which says nothing about a device, path or content. A block ID MUST be carried from one recorded revision of a note to the next, through edits in the app, edits outside it that REQ-IDN-20 decides, and index rebuilds. IDs minted earlier MUST stay valid as opaque strings.
 
-- **Done when:** `block_ids_survive_reopen_and_aliases_resolve_transitively`, `fingerprint_normalizes_line_endings_and_unicode`, `app_edits_keep_generated_ids_for_the_changed_block`, `block_identity_path_tracks_an_in_app_note_rename` pass.
+- **Done when:** `block_ids_survive_reopen_and_aliases_resolve_transitively`, `app_edits_keep_generated_ids_for_the_changed_block`, `block_identity_path_tracks_an_in_app_note_rename` pass, and a test to write reads a catalog of `device:counter` IDs beside new UUIDs.
 - **Approval:** approved
 - **Basis:** INV-ANCHOR-01
-- **Detail:** [Identity and catalog](spec/identity-and-catalog.md#block-identity)
+- **Detail:** [Identity and catalog](spec/identity-and-catalog.md#identifiers)
 
 #### REQ-IDN-06: IDs never contain a pipe
 
-A `|` MUST NOT be accepted in a `file_id` or `block_id`.
+A `|` MUST NOT be accepted in a `file_id` or `block_id`, whether this device writes it or reads it from a synced event.
 
-- **Done when:** A test to write offers an ID containing `|` and sees it refused.
+- **Done when:** A test to write offers an ID containing `|`, to a write and in a synced event, and sees both refused.
 - **Approval:** approved
 
 #### REQ-IDN-07: Aliases resolve in one step
 
-On `alias.add`, block aliases MUST resolve to the canonical ID in one hop.
+On `alias.add`, block aliases MUST resolve to the canonical ID in one hop. An alias MUST join two stored IDs, never a temporary handle.
 
-- **Done when:** A test to write builds a chain of aliases and reads one-hop rows from `block_aliases`.
+- **Done when:** A test to write builds a chain of aliases and reads one-hop rows from `block_aliases`, and another sees an alias from a temporary handle refused.
 - **Approval:** approved
-- **Detail:** [Identity and catalog](spec/identity-and-catalog.md#block-identity)
+- **Detail:** [Identity and catalog](spec/identity-and-catalog.md#competing-ids)
 
 #### REQ-IDN-08: One event file per event in synced folders
 
@@ -528,17 +529,17 @@ A truncated segment or a gap in a device's sequence MUST stop at that point and 
 
 #### REQ-IDN-11: Repeated events apply once
 
-A catalog event that is ingested again MUST be applied once.
+A catalog event that is ingested again MUST be applied once, told apart by its event ID. Two different events with one device and sequence MUST both be applied and reported.
 
-- **Done when:** A test to write duplicates an event file and sees one effect.
+- **Done when:** A test to write duplicates an event file and sees one effect, and another gives two events one sequence and sees both effects and a diagnostic.
 - **Approval:** approved
 - **Detail:** [Identity and catalog](spec/identity-and-catalog.md#catalog-layout)
 
 #### REQ-IDN-12: A recreated note is a new note
 
-A note deleted and later recreated at the same path MUST get a new identity, and the old app-only values MUST be kept, orphaned, for review.
+A note the app deleted or watched disappear, and later recreated at the same path, MUST get a new identity, and the old app-only values MUST be kept, orphaned, for review. A note with app data in which no recorded block remains, changed while the app was closed, MUST also be treated as new, with the old identity offered for relinking.
 
-- **Done when:** `recreated_note_at_same_path_gets_new_identity_and_keeps_old_values_for_review`, `recreated_note_is_a_review_candidate_even_when_its_content_changed` pass.
+- **Done when:** `recreated_note_at_same_path_gets_new_identity_and_keeps_old_values_for_review`, `recreated_note_is_a_review_candidate_even_when_its_content_changed` pass, and a test to write replaces a whole note while the app is closed.
 - **Approval:** approved
 - **Detail:** [Identity and catalog](spec/identity-and-catalog.md#reviews)
 
@@ -551,9 +552,9 @@ Writing an app-only value on a block MUST mint a catalog ID for it first.
 
 #### REQ-IDN-14: Orphans are reviews that persist
 
-Orphaned blocks and unmatched notes MUST show as reviews in `diagnostics`, and dismissals MUST persist across restarts.
+Orphaned blocks and unmatched notes MUST show as reviews in `diagnostics`, computed on each device, and dismissals MUST persist across restarts. A review MUST be raised only for an ID that carries something, such as an app value or a canvas card, and MUST show the old excerpt and the candidates, those in the same note first.
 
-- **Done when:** `block_identity_reviews_survive_restart_and_dismissal_tracks_candidates`, `note_identity_reviews_survive_restart_and_match_dismissed_candidate_sets` pass.
+- **Done when:** `block_identity_reviews_survive_restart_and_dismissal_tracks_candidates`, `note_identity_reviews_survive_restart_and_match_dismissed_candidate_sets` pass, and a test to write rewrites a block that has a value and reads its excerpt and candidates.
 - **Approval:** approved
 - **Detail:** [Identity and catalog](spec/identity-and-catalog.md#reviews)
 
@@ -571,13 +572,75 @@ Undoing the first write of an app value MUST record `remove`, not an empty value
 - **Done when:** A test to write undoes a first write and reads the `remove` event.
 - **Approval:** approved
 
-#### REQ-IDN-17: Competing identities are not merged
+#### REQ-IDN-17: Competing identities are linked, visibly
 
-Two events that compete for one block fingerprint MUST NOT be merged silently.
+Two IDs that claim one block of one revision MUST be linked by a reversible `same_as` record that the person can see and undo. Values under both MUST be kept, and two different values for one key MUST surface as a conflict. A block move MUST NOT link two IDs.
 
-- **Done when:** `competing_fingerprint_ids_are_not_silently_merged` passes.
+- **Done when:** Tests to write merge two catalogs that each named one block, with agreeing and with clashing values, undo a link, and move a block onto an identical one.
 - **Approval:** approved
 - **Basis:** INV-SAFE-01
+- **Detail:** [Identity and catalog](spec/identity-and-catalog.md#competing-ids)
+
+#### REQ-IDN-18: Not finding something is not deleting it
+
+A device MUST NOT write a synced record that a note or block is gone unless the app deleted it or watched a file it had indexed disappear. A block the app cannot find is unbound on that device only, and no absence removes a recorded binding.
+
+- **Done when:** A test to write syncs the catalog before the Markdown to a second device, syncs back, and finds every ID and value on both.
+- **Approval:** approved
+- **Basis:** INV-SYNC-02
+- **Detail:** [Identity and catalog](spec/identity-and-catalog.md#absence)
+
+#### REQ-IDN-19: A recorded revision restores its IDs
+
+For a note with block IDs, the catalog MUST record each saved revision: a hash of the exact text, the records it came from, how it was made, and for each ID its block position, any anchor and an excerpt of at most 120 characters. A note whose text equals a recorded revision MUST get exactly those bindings, after a rebuild, an undo or a sync.
+
+- **Done when:** Tests to write edit a note outside the app, restore the old text, and rebuild the index, and find the same IDs each time.
+- **Approval:** approved
+- **Basis:** INV-IDX-01
+- **Detail:** [Identity and catalog](spec/identity-and-catalog.md#revision-records)
+
+#### REQ-IDN-20: Only a forced match happens without asking
+
+Without asking, the app MUST re-attach a block ID only when the text equals a recorded revision, an authored `^anchor` unique in the note matches, a whole section or list item with children is unchanged and unique before and after, every longest alignment of the old and new blocks pairs the same two, or an edit made in the app left part of the block's text. Anything else, including rewritten text, splits, merges, interchangeable twins and moves to another note outside the app, MUST be a review.
+
+- **Done when:** Tests to write cover each case above, and see identical blocks ask when one of them is removed.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Identity and catalog](spec/identity-and-catalog.md#matching)
+
+#### REQ-IDN-21: One path comparison form
+
+Every identity lookup MUST compare paths in one Unicode form. Two files on disk whose names differ only in that form MUST stay two notes.
+
+- **Done when:** A test to write opens a vault holding both forms of one name with identical lines, and another renames a file between the forms.
+- **Approval:** approved
+- **Detail:** [Identity and catalog](spec/identity-and-catalog.md#paths)
+
+#### REQ-IDN-22: Identity data never blocks opening
+
+Competing, duplicated or damaged identity records MUST NOT stop a vault from opening. They MUST be reported as diagnostics.
+
+- **Done when:** Tests to write open a vault after two devices ran "Make portable" on one block, and one holding both forms of one file name.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Identity and catalog](spec/identity-and-catalog.md#competing-ids)
+
+#### REQ-IDN-23: A copied device cannot repeat an ID
+
+A copied, restored or torn device state MUST NOT let two writers issue one ID or lose events. Event files MUST be named so that two different events never share a name. A device that finds its state copied MUST take a new device ID, and MUST set a torn state file aside.
+
+- **Done when:** Tests to write copy the device state to a second folder, roll it back, and truncate it, and lose no event.
+- **Approval:** approved
+- **Detail:** [Identity and catalog](spec/identity-and-catalog.md#device-state)
+
+#### REQ-IDN-24: Temporary handles expire
+
+A handle for a block with no stored ID MUST be tied to the revision it was read from, refused once that revision is gone, and never stored as an alias or a durable key.
+
+- **Done when:** A test to write reads a handle, edits the note, and sees a write through the handle refused.
+- **Approval:** approved
+- **Basis:** INV-ANCHOR-01
+- **Detail:** [Identity and catalog](spec/identity-and-catalog.md#temporary-handles)
 
 ### RET: Device retirement
 
@@ -655,9 +718,9 @@ A returning device MUST re-emit, as one reconciliation batch under its new ID, t
 
 #### REQ-RET-10: A restored backup is a new device
 
-Restoring a device from a backup MUST start a new device and retire the old one.
+Restoring a device from a backup MUST start a new device. Retiring the old one MUST need a yes, as in REQ-RET-01.
 
-- **Done when:** `restoring_device_state_from_a_backup_starts_a_new_device_and_retires_the_old_one` passes.
+- **Done when:** A test to write restores device state from a backup, sees a new device, and sees no retirement until the person confirms.
 - **Approval:** approved
 - **Detail:** [Device retirement](spec/device-retirement.md#a-returning-retired-device)
 
