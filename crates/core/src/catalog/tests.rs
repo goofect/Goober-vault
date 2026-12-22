@@ -746,7 +746,7 @@ fn deleted_block_reinserted_at_same_fingerprint_needs_new_identity() {
             &deleted_analysis,
         ))])
         .unwrap();
-    catalog.orphan_identity(&old_id, &fingerprint).unwrap();
+    catalog.unbind_identity(&old_id, &fingerprint).unwrap();
     assert_eq!(catalog.identity_for(&fingerprint).unwrap(), None);
     assert!(
         catalog.identity_ids().contains(&old_id),
@@ -4621,4 +4621,43 @@ fn a_vault_inside_a_declared_sync_root_keeps_one_file_per_event() {
             EventLayout::Segments
         );
     }
+}
+
+#[test]
+fn an_old_orphan_record_removes_no_binding_and_only_decides_between_two() {
+    let vault = tempfile::tempdir().unwrap();
+    let local = tempfile::tempdir().unwrap();
+    let catalog = Catalog::open(vault.path(), &local.path().join("device.json")).unwrap();
+    let source = "entry\n";
+    let fingerprint =
+        crate::metadata::block_fingerprints("A.md", source, &crate::markdown::analyze(source))[0]
+            .clone();
+    let old = catalog.mint_identity(&fingerprint).unwrap();
+    let value: Value = serde_json::from_str(&fingerprint.key().unwrap()).unwrap();
+    let append = |kind: &str, entity: &str, payload: Value| {
+        let _writer = catalog.operation.lock().unwrap();
+        catalog.append(kind, entity, payload).unwrap();
+    };
+    append(
+        "identity.orphan",
+        &old,
+        serde_json::json!({ "fingerprint": value }),
+    );
+    catalog.refresh().unwrap();
+    assert_eq!(
+        catalog.identity_for(&fingerprint).unwrap(),
+        Some(old.clone())
+    );
+
+    // With a second ID on the same text, the record still says which one is stale.
+    append(
+        "identity.mint",
+        "blocks",
+        serde_json::json!({"identities":[{"block_id":"other:1","fingerprint":value}]}),
+    );
+    catalog.refresh().unwrap();
+    assert_eq!(
+        catalog.identity_for(&fingerprint).unwrap(),
+        Some("other:1".to_string())
+    );
 }

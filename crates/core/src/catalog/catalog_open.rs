@@ -10,8 +10,10 @@ impl Catalog {
         read: CatalogRead,
         operation: CatalogOperationLock,
     ) -> Self {
-        let identities = identity_map_from_events(&read.events);
-        let ambiguous_identities = ambiguous_identity_keys(&read.events);
+        let unbound = read_unbound(state_path);
+        let candidates = bound_identity_candidates(&read.events, &unbound);
+        let identities = single_bindings(&candidates);
+        let ambiguous_identities = contested_keys(&candidates);
         let lamport = read.lamport;
         Self {
             vault_root: vault_root.to_path_buf(),
@@ -20,6 +22,7 @@ impl Catalog {
             events: Mutex::new(read.events),
             identities: Mutex::new(identities),
             ambiguous_identities: Mutex::new(ambiguous_identities),
+            unbound: Mutex::new(unbound),
             pending_identities: Mutex::new(Vec::new()),
             sync_state: Mutex::new(read.sync_state),
             retirements: Mutex::new(read.retirements),
@@ -228,8 +231,7 @@ impl Catalog {
                     }),
                 )?;
                 let events = catalog.events.lock().unwrap().clone();
-                *catalog.identities.lock().unwrap() = identity_map_from_events(&events);
-                *catalog.ambiguous_identities.lock().unwrap() = ambiguous_identity_keys(&events);
+                catalog.publish_identities(&events);
                 return Ok(catalog);
             }
         }

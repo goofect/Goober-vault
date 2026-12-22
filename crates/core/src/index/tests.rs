@@ -5687,12 +5687,15 @@ fn block_app_value_stays_orphaned_after_catalog_append_failure_and_identical_pas
             .any(|block| block.block.block_id == old_id)
     );
 
-    catalog.fail_next_append_for_test();
+    // A folder where the device's list belongs makes recording the loss fail.
+    let unbound = local.path().join("unbound-identities.json");
+    fs::create_dir(&unbound).unwrap();
     assert!(
         index
             .sync_with_catalog(&Vault::open(vault_dir.path()).unwrap(), &catalog)
             .is_err()
     );
+    fs::remove_dir(&unbound).unwrap();
     let block_remained_after_append_failure = index
         .reader()
         .unwrap()
