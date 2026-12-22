@@ -612,7 +612,7 @@ Without asking, the app MUST re-attach a block ID only when the text equals a re
 
 Every identity lookup MUST compare paths in one Unicode form. Two files on disk whose names differ only in that form MUST stay two notes.
 
-- **Done when:** A test to write opens a vault holding both forms of one name with identical lines, and another renames a file between the forms.
+- **Done when:** `files_that_differ_only_by_unicode_form_open_and_stay_two_notes`, `a_block_of_a_decomposed_file_name_takes_an_app_value` pass, and a test to write renames a file between the forms.
 - **Approval:** approved
 - **Detail:** [Identity and catalog](spec/identity-and-catalog.md#paths)
 
@@ -620,7 +620,7 @@ Every identity lookup MUST compare paths in one Unicode form. Two files on disk 
 
 Competing, duplicated or damaged identity records MUST NOT stop a vault from opening. They MUST be reported as diagnostics.
 
-- **Done when:** Tests to write open a vault after two devices ran "Make portable" on one block, and one holding both forms of one file name.
+- **Done when:** `a_vault_opens_after_two_devices_named_one_block`, `files_that_differ_only_by_unicode_form_open_and_stay_two_notes`, `a_reused_path_does_not_collide_with_the_note_renamed_from_it` pass, and tests to write open a vault with a torn `device.json` and with a duplicated event file.
 - **Approval:** approved
 - **Basis:** INV-SAFE-01
 - **Detail:** [Identity and catalog](spec/identity-and-catalog.md#competing-ids)

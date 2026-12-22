@@ -132,7 +132,7 @@ impl VaultSession {
             }
         }
         let analysis = crate::markdown::analyze(&source);
-        let fingerprints = crate::metadata::block_fingerprints(path, &source, &analysis);
+        let fingerprints = self.shared.catalog.fingerprints(path, &source, &analysis);
         let identities = self
             .shared
             .catalog
