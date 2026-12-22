@@ -95,7 +95,8 @@ fn check_new_path(path: &str) -> Result<()> {
     Ok(())
 }
 
-/// The vault scan skips links, so nothing is created through a linked folder.
+/// The vault scan skips links, so nothing is created, moved or rewritten through a linked
+/// folder.
 fn check_no_linked_folder(root: &Path, path: &str) -> Result<()> {
     let mut folder = root.to_path_buf();
     for name in Path::new(path).components() {
@@ -439,6 +440,9 @@ fn plan(vault: &Vault, reader: &IndexReader, from: &str, to: &str) -> Result<Jou
     if to == from || to.starts_with(&format!("{from}/")) {
         return Err(invalid(to, "cannot move into itself"));
     }
+    // `from` too: its folder may have become a link since the vault was scanned.
+    check_no_linked_folder(vault.root(), from)?;
+    check_no_linked_folder(vault.root(), to)?;
     if occupied(vault.root(), from, to) {
         return Err(Error::AlreadyExists(to.to_string()));
     }
@@ -578,6 +582,10 @@ fn apply_notes(root: &Path, j: &Journal, forward: bool, report: &mut RenameRepor
             (&n.before_path, &n.after_hash, &n.before_hash, &n.before)
         };
         let abs = root.join(path);
+        if check_no_linked_folder(root, path).is_err() {
+            report.skipped.push(path.clone());
+            continue;
+        }
         match current_hash(&abs) {
             Some(h) if &h == done => report.rewritten.push(path.clone()),
             Some(h) if &h == expect => match write_atomic(&abs, text.as_bytes(), expect) {
@@ -681,6 +689,9 @@ pub fn undo_last_rename(root: &Path, journal_dir: &Path) -> Result<RenameReport>
     if !exists(&root.join(&j.to)) {
         return Err(Error::NothingToUndo);
     }
+    // A folder on either side may have become a link since the rename.
+    check_no_linked_folder(root, &j.to)?;
+    check_no_linked_folder(root, &j.from)?;
     if occupied(root, &j.to, &j.from) {
         return Err(Error::AlreadyExists(j.from.clone()));
     }
