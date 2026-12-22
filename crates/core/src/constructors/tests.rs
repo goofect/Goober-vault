@@ -56,6 +56,43 @@ fn keeps_unicode_constructor_templates_literal() {
 }
 
 #[test]
+fn template_values_that_look_like_templates_are_inserted_as_written() {
+    let schema = json!({
+        "$id": "Alpha",
+        "properties": {
+            "note": {"type": "string", "default": "{{ 1 + 1 }} ${owner} <% status %>"}
+        },
+        "x-notes": {
+            "constructor": {
+                "path": "Entry/{{slug}}.md",
+                "properties": {"group": "{{title}}"},
+                "body": "# {{title}}\n{{group}}\n{{note}}\n{{missing}} {{"
+            }
+        }
+    });
+    let definition = ConstructorDefinition::parse("fallback", &schema).unwrap();
+
+    let (path, text) = definition
+        .render_note("Alpha {{title}} {{slug}} {{group}}")
+        .unwrap();
+
+    assert_eq!(path, "Entry/alpha-title-slug-group.md");
+    assert_eq!(
+        text,
+        concat!(
+            "---\n",
+            "\"group\": \"Alpha {{title}} {{slug}} {{group}}\"\n",
+            "\"note\": \"{{ 1 + 1 }} ${owner} <% status %>\"\n",
+            "---\n",
+            "# Alpha {{title}} {{slug}} {{group}}\n",
+            "Alpha {{title}} {{slug}} {{group}}\n",
+            "{{ 1 + 1 }} ${owner} <% status %>\n",
+            "{{missing}} {{",
+        )
+    );
+}
+
+#[test]
 fn ignores_absent_or_malformed_constructor_recipes() {
     assert!(ConstructorDefinition::parse("Alpha", &json!({"x-notes": {}})).is_none());
     assert!(

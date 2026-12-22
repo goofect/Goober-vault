@@ -78,6 +78,14 @@ const COUNT = {
   'ui tests': (out) => (/^\s*Tests\s+(\d+) passed/m.exec(out) || [])[0]?.replace(/\s+/g, ' ').toLowerCase().replace('tests ', 'ui tests ').replace(' passed', ' passed') || 'ui tests',
 };
 
+/** What a passing step says in the summary line. */
+export function summary(name, out) {
+  if (COUNT[name]) return COUNT[name](out);
+  // By pattern (app/scripts/budget.mjs prints it): bundler warnings follow it in the output.
+  if (name === 'budget') return cut((/^entry JS .+ gzipped.*$/m.exec(out) || [])[0] || 'budget ok', 80);
+  return { spec: 'spec ok', clippy: 'clippy clean', typecheck: 'types ok' }[name] || `${name} ok`;
+}
+
 function failures(step, out) {
   const lines = out.split('\n');
   const found = (PARSE[step] ? PARSE[step](lines) : []).map((f) => cut(f));
@@ -149,9 +157,7 @@ function check(flags) {
       console.log(`failed: ${name}: ${f.slice(0, 5).join('\n  ')}${f.length > 5 ? `\n  and ${f.length - 5} more` : ''}\nmore: target/check.txt`);
       return false;
     }
-    if (COUNT[name]) said.push(COUNT[name](r.out));
-    else if (name !== 'budget') said.push({ spec: 'spec ok', clippy: 'clippy clean', typecheck: 'types ok' }[name] || `${name} ok`);
-    if (name === 'budget') said.push(cut(r.out.trim().split('\n').filter(Boolean).at(-1) || 'budget ok', 80));
+    said.push(summary(name, r.out));
   }
   save();
   console.log(`pass: ${said.join(', ') || 'nothing to check'}${skipped.length ? `; skipped ${skipped.join(', ')}` : ''} (${Math.round((Date.now() - started) / 1000)}s)`);

@@ -16,4 +16,8 @@ lossy: boolean,
 /**
  * True when the whole vault is open read-only (D66); the note cannot be edited.
  */
-vault_read_only: boolean, };
+vault_read_only: boolean,
+/**
+ * True when the file's permissions do not allow changing this note (REQ-STO-29).
+ */
+file_read_only?: boolean, };
