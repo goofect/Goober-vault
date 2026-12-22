@@ -61,7 +61,7 @@ fn differences() -> Vec<String> {
 /// Every difference left, and why (docs/adr/A014). Closing one means deleting its line.
 const KNOWN: &str = "\
 block_resolution: contract-only [\"query_id\", \"canonical_id\", \"file_path\", \"byte_start\", \"byte_end\"], live-only [\"ref_id\", \"block_id\"]
-blocks: contract-only [\"heading_level\", \"authored_anchor\", \"task_counts\"], live-only [\"line_start\", \"line_end\", \"anchor\", \"anchor_status\"]
+blocks: contract-only [\"heading_level\", \"authored_anchor\", \"task_counts\"], live-only [\"line_start\", \"line_end\", \"anchor\", \"anchor_status\", \"match_own\", \"match_span\", \"identity_key\"]
 combining_scope_diagnostics: absent from the live index
 effective_extreme_properties: contract-only [\"file_id\", \"scope_id\", \"merge_mode\", \"value_int\", \"source_scope_id\", \"depth\", \"status\"], live-only [\"target_id\", \"value_json\", \"source_block_id\", \"inheritance_depth\", \"has_conflict\"]
 effective_list_properties: contract-only [\"file_id\", \"scope_id\", \"merge_mode\", \"source_scope_id\", \"depth\", \"status\"], live-only [\"target_id\", \"value_type\", \"value_num\", \"value_json\", \"source_block_id\", \"inheritance_depth\", \"has_conflict\"]
