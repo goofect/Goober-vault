@@ -389,7 +389,7 @@ fn diagnostics_panel_is_a_supported_builtin_panel_kind() {
     assert!(matches!(
         &panels[0],
         LayoutPanelEntry::Diagnostics { id, name, .. }
-            if id == "main:/root/tabs/0:diagnostics" && name == "Diagnostics"
+            if id == "main:/root/tabs/0:diagnostics" && name == "Problems"
     ));
     assert!(document.diagnostics.is_empty());
 }
@@ -422,7 +422,7 @@ fn optional_panel_defaults_and_kind_specific_bindings_are_stable() {
     assert!(matches!(
         &panels[0],
         LayoutPanelEntry::FileTree { id, name, .. }
-            if id == "main:/root/tabs/0:file_tree" && name == "File Tree"
+            if id == "main:/root/tabs/0:file_tree" && name == "Files"
     ));
     assert!(matches!(&panels[1], LayoutPanelEntry::Placeholder { .. }));
     assert!(matches!(

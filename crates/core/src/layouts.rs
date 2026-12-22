@@ -3835,14 +3835,14 @@ fn parse_panel(
 
 fn panel_label(kind: &str) -> Option<&'static str> {
     match kind {
-        "editor" => Some("Editor"),
-        "file_tree" => Some("File Tree"),
-        "record" => Some("Inspector"),
+        "editor" => Some("Note"),
+        "file_tree" => Some("Files"),
+        "record" => Some("Properties"),
         "list" => Some("List"),
         "table" => Some("Table"),
         "board" => Some("Board"),
         "tree" => Some("Tree"),
-        "diagnostics" => Some("Diagnostics"),
+        "diagnostics" => Some("Problems"),
         "canvas" => Some("Canvas"),
         _ => None,
     }

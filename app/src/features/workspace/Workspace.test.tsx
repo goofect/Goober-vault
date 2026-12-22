@@ -488,7 +488,7 @@ describe("fallback workspace", () => {
     setState({ layoutRegistry: { layouts: [], diagnostics: [] }, activeLayoutId: null });
     mount(1000, 600);
 
-    for (const [dockId, panelName] of [["left", "Files"], ["right", "Record"]] as const) {
+    for (const [dockId, panelName] of [["left", "Files"], ["right", "Properties"]] as const) {
       const dockRegion = root.querySelector<HTMLElement>(`[data-dock-id="${dockId}"]`)!;
       const foldButton = dockRegion.querySelector<HTMLButtonElement>(".workspace-dock-fold")!;
       foldButton.click();
