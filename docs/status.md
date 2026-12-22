@@ -214,6 +214,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-EDT-16 | verified | `threeWay.test.ts` (CI) |
 | REQ-EDT-17 | verified | `session.undo.test.ts` (CI) |
 | REQ-EDT-18 | waiting | No recorded pass on physical devices |
+| REQ-EDT-20 | verified | The `markdown` tests in `notes-core` and `a_markdown_article_keeps_its_footnote_links` in `notes-library` |
 
 ## WRK: Workbench and styling
 

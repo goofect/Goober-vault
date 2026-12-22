@@ -171,4 +171,14 @@ mod tests {
         assert!(!html.contains("escape.png"));
         assert!(!html.contains("notes.txt"));
     }
+
+    #[test]
+    fn a_markdown_article_keeps_its_footnote_links() {
+        let note = notes_core::render_markdown("Alpha[^1].\n\n[^1]: one\n").html;
+        let html = reader_html(&note, &place());
+        for id in ["user-content-fnref-1", "user-content-fn-1"] {
+            assert!(html.contains(&format!(r#"id="{id}""#)), "{html}");
+            assert!(html.contains(&format!("href=\"#{id}\"")), "{html}");
+        }
+    }
 }

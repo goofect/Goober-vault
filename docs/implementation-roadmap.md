@@ -1616,6 +1616,13 @@ Block-replacement widgets MUST NOT be expanded until Pinyin and Hangul compositi
 - **Basis:** INV-PLAT-01
 - **Detail:** [Editor and inspector](spec/editor-and-inspector.md#live-preview)
 
+#### REQ-EDT-20: A note cannot take an app id
+
+Every id in note HTML MUST carry the prefix `user-content-`, as MUST every link and attribute that names one, and no app element's id may start with it. A wikilink's target names a note or heading, not an id, and stays as written.
+
+- **Done when:** `note_ids_are_prefixed`, `in_note_anchor_links_follow_the_prefixed_ids`, `attributes_that_name_an_id_are_prefixed_with_it`, `a_wikilink_to_a_heading_of_the_same_note_keeps_its_target` and `a_markdown_article_keeps_its_footnote_links` pass.
+- **Approval:** approved
+
 ### WRK: Workbench and styling
 
 #### REQ-WRK-01: Jump to a note from the keyboard
