@@ -67,6 +67,25 @@ pub(super) fn hashed_line(event: &CatalogEvent) -> Result<Vec<u8>> {
     Ok(line)
 }
 
+/// The sequence in the name of a one-event file: `<sequence>-<event-id>.json`, or
+/// `<sequence>.json` as older versions wrote it.
+pub(super) fn event_file_sequence(name: &str) -> Option<u64> {
+    let stem = name.strip_suffix(".json")?;
+    let sequence = stem.split_once('-').map_or(stem, |(sequence, _)| sequence);
+    sequence
+        .parse::<u64>()
+        .ok()
+        .filter(|sequence| *sequence > 0)
+}
+
+/// The event ID in the name of a one-event file, when it has one.
+pub(super) fn event_id_in_name(path: &Path) -> Option<String> {
+    let stem = path.file_name()?.to_str()?.strip_suffix(".json")?;
+    let (_, id) = stem.split_once('-')?;
+    // A copy a sync tool made may carry words after the ID.
+    Some(id.get(..36).unwrap_or(id).to_string())
+}
+
 pub(super) fn segment_first_sequence(name: &str) -> Option<u64> {
     name.strip_suffix(".ndjson")?
         .parse::<u64>()
