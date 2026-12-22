@@ -26,7 +26,8 @@ vi.mock("../../host", () => ({
 vi.mock("../../host/api/library", () => ({ libraryApi: libraryMock, LIBRARY_EVENT: "library://event" }));
 
 import { followLink, setState } from "../../state/vault";
-import { closeLibrary, libraryOpen, libraryTab, openReference, toggleLibrary } from "./state";
+import { closeLibrary, libraryOpen, libraryTab, openLibrary, openReference, toggleLibrary } from "./state";
+import { LibraryDrawer } from "./LibraryDrawer";
 import { parseRef, refHref } from "./refs";
 import { insertIntoEditor } from "./editorBridge";
 import { ReferencePanel } from "./ReferencePanel";
@@ -218,5 +219,23 @@ describe("library manager", () => {
 
     [...root.querySelectorAll("button")].find((button) => button.textContent === "Add light")!.click();
     await vi.waitFor(() => expect(libraryMock.libraryAddWork).toHaveBeenCalledWith("/elsewhere/reference", true));
+  });
+});
+
+describe("library drawer keys", () => {
+  it("stays open on an Escape that belongs to an input method", () => {
+    const root = document.createElement("div");
+    document.body.append(root);
+    libraryMock.libraryList.mockResolvedValue([]);
+    libraryMock.onLibraryEvent.mockResolvedValue(() => {});
+    openLibrary("search");
+    const dispose = render(() => <LibraryDrawer />, root);
+    const drawer = root.querySelector(".library-drawer")!;
+    drawer.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, isComposing: true }));
+    expect(libraryOpen()).toBe(true);
+    drawer.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(libraryOpen()).toBe(false);
+    dispose();
+    root.remove();
   });
 });

@@ -38,7 +38,7 @@ pub(super) fn effective_property_values_for_block(
 ) -> rusqlite::Result<BTreeMap<String, FormulaValue>> {
     let mut values = BTreeMap::new();
     let mut stmt = conn.prepare_cached(
-        "SELECT key,value_type,value_text,value_num,value_json,has_conflict
+        "SELECT key,value_type,value_text,COALESCE(value_num,value_int),value_json,has_conflict
            FROM effective_properties WHERE target_id=?1",
     )?;
     let rows = stmt.query_map([block_id], |row| {
@@ -46,7 +46,7 @@ pub(super) fn effective_property_values_for_block(
             row.get::<_, String>(0)?,
             row.get::<_, String>(1)?,
             row.get::<_, Option<String>>(2)?,
-            row.get::<_, Option<f64>>(3)?,
+            get_number(row, 3)?,
             row.get::<_, Option<String>>(4)?,
             row.get::<_, bool>(5)?,
         ))

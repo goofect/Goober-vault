@@ -51,6 +51,17 @@ afterEach(() => {
 });
 
 describe("opening a vault", () => {
+  it("closes the definition dialogs, which belong to the folder they were opened in", async () => {
+    const { openFolder } = await load();
+    const dialogs = await import("../features/definitions/dialogState");
+    host.vaultOpen.mockResolvedValue(opened);
+    dialogs.openDefineType("Items/Alpha.md");
+    dialogs.openDefineRelation("linked");
+    await openFolder("/vaults/Bravo");
+    expect(dialogs.defineTypeRequest()).toBeNull();
+    expect(dialogs.defineRelationRequest()).toBeNull();
+  });
+
   it("offers a local folder when the default cannot be used, remembers it, and retries", async () => {
     const { openFolder, state } = await load();
     host.vaultOpen.mockRejectedValueOnce(needsFolder()).mockResolvedValueOnce(opened);
