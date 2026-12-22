@@ -86,7 +86,7 @@ function reportMove(r: RenameReport, verb: string) {
   setLastRename(r);
   const n = r.rewritten.length;
   const links = n ? ` Links updated in ${n} ${n === 1 ? "note" : "notes"}.` : "";
-  const skipped = r.skipped.length ? ` Not updated, edited meanwhile: ${r.skipped.join(", ")}.` : "";
+  const skipped = r.skipped.length ? ` Not updated, edited meanwhile or read-only: ${r.skipped.join(", ")}.` : "";
   setState({ notice: `${verb}.${links}${skipped}`, error: null });
 }
 
