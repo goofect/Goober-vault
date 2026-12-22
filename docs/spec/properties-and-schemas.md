@@ -16,7 +16,7 @@ A paragraph made only of `key:: value` lines right after a heading, with no blan
 
 ## Making a type
 
-"Make a type from this note" writes `.notes-app/schemas/<id>.schema.json` with the note's own properties in order, each optional unless ticked as required. The type matches notes where a text property has a value, or notes in a folder. Editing a type afterwards means editing its file. See `REQ-PRP-02`.
+"Make a type from this note" writes `.notes-app/schemas/<id>.schema.json` with the note's own properties in order, each optional unless ticked as required. The type matches notes where a text property has a value, or notes in a folder. Editing a type afterwards means editing its file. The dialog writes with the vault generation it opened in, so the host refuses a save made after another folder opened; opening a folder also closes it. See `REQ-PRP-02`.
 
 ## Inheritance
 

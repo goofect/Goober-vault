@@ -3,7 +3,7 @@ import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { hostMock } = vi.hoisted(() => ({
-  hostMock: { relationDefinition: vi.fn(), relationDefine: vi.fn() },
+  hostMock: { relationDefinition: vi.fn(), relationDefine: vi.fn(), vaultGeneration: vi.fn() },
 }));
 vi.mock("../../host", () => ({
   host: hostMock,
@@ -27,6 +27,7 @@ let dispose: (() => void) | undefined;
 beforeEach(() => {
   stubDialog();
   hostMock.relationDefinition.mockReset().mockResolvedValue(answers("linked"));
+  hostMock.vaultGeneration.mockReset().mockReturnValue(1);
   hostMock.relationDefine.mockReset().mockResolvedValue(answers("linked", {}, "saved"));
   root = document.createElement("div");
   document.body.append(root);
@@ -72,13 +73,33 @@ describe("Define a relation", () => {
     expect(dialog().textContent).toContain("If Alpha links to Bravo and Bravo links to Charlie, Alpha also links to Charlie.");
   });
 
+  it("saves into the folder it was opened in, never one opened meanwhile", async () => {
+    await open("linked");
+    hostMock.vaultGeneration.mockReturnValue(2);
+    await save();
+    expect(hostMock.relationDefine.mock.calls[0][3]).toBe(1);
+  });
+
+  it("is not closed by the answer to a save that an earlier request sent", async () => {
+    let finish!: (value: unknown) => void;
+    hostMock.relationDefine.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    await open("linked");
+    await save();
+    setDefineRelationRequest(null);
+    await open("linked");
+    finish(answers("linked", {}, "saved"));
+    await flush();
+    expect(dialog().hasAttribute("open")).toBe(true);
+    expect(defineRelationRequest()).toEqual({ name: "linked" });
+  });
+
   it("saves the answers against the revision it read, then closes", async () => {
     hostMock.relationDefinition.mockResolvedValue(answers("linked", {}, "read"));
     await open("linked");
     type(inverse(), " linked_from ");
     transitive().click();
     await save();
-    expect(hostMock.relationDefine).toHaveBeenCalledWith("linked", { ...empty, inverse: "linked_from", transitive: true }, "read");
+    expect(hostMock.relationDefine).toHaveBeenCalledWith("linked", { ...empty, inverse: "linked_from", transitive: true }, "read", 1);
     expect(dialog().hasAttribute("open")).toBe(false);
     expect(defineRelationRequest()).toBeNull();
   });
@@ -90,7 +111,7 @@ describe("Define a relation", () => {
     expect(inverse().value).toBe("");
     expect(inverse().disabled).toBe(true);
     await save();
-    expect(hostMock.relationDefine).toHaveBeenCalledWith("linked", { ...empty, symmetric: true }, null);
+    expect(hostMock.relationDefine).toHaveBeenCalledWith("linked", { ...empty, symmetric: true }, null, 1);
   });
 
   it("keeps the answers when the file changed meanwhile, and saves over only after another try", async () => {
@@ -109,7 +130,7 @@ describe("Define a relation", () => {
     expect(inverse().value).toBe("");
     expect(single().checked).toBe(true);
     await save();
-    expect(hostMock.relationDefine).toHaveBeenLastCalledWith("linked", { ...empty, single: true }, "edited");
+    expect(hostMock.relationDefine).toHaveBeenLastCalledWith("linked", { ...empty, single: true }, "edited", 1);
   });
 
   it("explains a file it cannot read and offers no save", async () => {

@@ -30,6 +30,7 @@ export function DefineTypeDialog() {
   let dialog!: HTMLDialogElement;
   let opener: HTMLElement | null = null;
   let loadVersion = 0;
+  let openedIn = 0;
   const [properties, setProperties] = createSignal<EffectiveProperty[] | null>(null);
   const [typeName, setTypeName] = createSignal("");
   const [required, setRequired] = createSignal<ReadonlySet<string>>(new Set<string>());
@@ -66,6 +67,7 @@ export function DefineTypeDialog() {
   createEffect(on(defineTypeRequest, (request) => {
     if (!request) return;
     loadVersion += 1;
+    openedIn = host.vaultGeneration();
     setProperties(null);
     setTypeName("");
     setRequired(new Set<string>());
@@ -107,6 +109,7 @@ export function DefineTypeDialog() {
     }
     setSaving(true);
     setError("");
+    const version = loadVersion;
     try {
       await host.typeDefine({
         id,
@@ -116,12 +119,14 @@ export function DefineTypeDialog() {
           value_type: property.value_type,
           required: required().has(property.key),
         })),
-      });
+      }, openedIn);
       setState("notice", `Saved the type “${id}”.`);
+      // A newer request owns the dialog now; this answer must not close it.
+      if (version !== loadVersion) return;
       setSaving(false);
       close();
     } catch (cause) {
-      setError(dialogError(cause));
+      if (version === loadVersion) setError(dialogError(cause));
     } finally {
       setSaving(false);
     }
