@@ -9,6 +9,7 @@ export function ActiveLayoutSelect(props: {
   activeId: string | null;
   onChange: (id: string | null) => void;
 }) {
+  let select!: HTMLSelectElement;
   let latestSelection = 0;
   let current = true;
   let inputModality: "keyboard" | "pointer" = "pointer";
@@ -25,6 +26,12 @@ export function ActiveLayoutSelect(props: {
     }
   });
 
+  // Replaced options leave the browser on the first one, so the choice is set again after them.
+  createEffect(() => {
+    void props.layouts;
+    select.value = props.activeId ?? "";
+  });
+
   onCleanup(() => {
     current = false;
     latestSelection += 1;
@@ -35,8 +42,8 @@ export function ActiveLayoutSelect(props: {
       <label class="status-layout-select" onPointerDown={() => { inputModality = "pointer"; }}>
         <span>Layout</span>
         <select
+          ref={select}
           aria-label="Workspace layout"
-          value={props.activeId ?? ""}
           onKeyDown={() => { inputModality = "keyboard"; }}
           onChange={(event) => {
             const layoutId = event.currentTarget.value || null;
