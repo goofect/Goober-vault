@@ -7,6 +7,7 @@ import { UndoIcon } from "../icons";
 import { lastRename, undoRename } from "../file-tree/actions";
 import { backupAndRecreateVaultIdentity, chooseDataFolder, openUnsaved, refreshMetrics, refreshReadOnly, setState, state } from "../../state/vault";
 import type { Diagnostic, KeymapDiagnostic, LayoutDiagnostic, LayoutRegistry } from "../../host";
+import { arrangeOpen, toggleArrange } from "../arrange/arrangeState";
 import { ActiveLayoutSelect } from "../workspace/ActiveLayoutSelect";
 
 // The sync and identity status is not needed for first paint.
@@ -160,6 +161,9 @@ export function StatusBar() {
           activeId={state.activeLayoutId}
           onChange={(id) => setState("activeLayoutId", id)}
         />
+      </Show>
+      <Show when={state.vaultKey && state.workspaceStateLoadedFor === state.vaultKey && !state.readOnly && !arrangeOpen()}>
+        <button class="link-button" data-arrange-button onClick={toggleArrange}>Arrange</button>
       </Show>
       <Show when={state.current ? cursorPosition() : null}>
         {(c) => <span>Line {c().line}, column {c().column}</span>}

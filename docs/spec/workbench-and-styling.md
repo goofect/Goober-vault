@@ -23,9 +23,37 @@ The `diagnostics` panel is the Problems panel. **All** lists vault diagnostics, 
 
 For screen readers, the workspace's centre is the page's one main landmark and holds its level-one heading, the folder's name. A note pane is a named group, not a landmark, because there can be several.
 
-`id` and `name` are optional and default to `<layout-id>:<tree-path>:<kind>` (`REQ-WRK-05`). `follow_focus: true` tracks the last focused editor (`REQ-WRK-06`). Without a usable layout the app opens its fallback of file tree, editor, and record (`REQ-WRK-04`). The layout maker is described in [free-form-css.md](../free-form-css.md#4-layout-maker) (`REQ-WRK-08`, `REQ-WRK-09`).
+`id` and `name` are optional. `id` defaults to `<layout-id>:<tree-path>:<kind>` and `name` to a word for the kind, such as "Note", "Files", "Properties" or "Problems" (`REQ-WRK-05`). `follow_focus: true` tracks the last focused editor (`REQ-WRK-06`). Without a usable layout the app opens its fallback of file tree, editor, and record (`REQ-WRK-04`). The layout maker is described in [free-form-css.md](../free-form-css.md#4-layout-maker) (`REQ-WRK-08`, `REQ-WRK-09`).
 
 A list that cannot be read, such as the tags or the notes in "Go to note", says why instead of looking empty. The Problems panel announces loading only before a list's first reply.
+
+A dock may carry `size`, its share of the window from 0.02 to 0.9. Without one it is 0.2. A value outside that range is reported as `layout_dock_size_invalid` and 0.2 is used. A size this device has set by dragging still wins (`REQ-WRK-09`).
+
+## Arrange
+
+Arrange shows the window as a plan and lets you draw the layout (`REQ-WRK-26`). It opens from "Arrange" in the status bar or the command `layout.arrange`, and takes the workbench's place until "Done".
+
+| Do this | And this happens |
+| --- | --- |
+| Draw a line across a space | It divides there. A line that runs through several spaces divides each one it covers by at least 60% |
+| Draw a box, or a corner that ends at a wall | It becomes a space of that size |
+| Scribble over a line | The line goes, and what was on both sides shares one space as tabs |
+| Drag a line | Only the spaces that touch it change size. Pushed all the way over, it removes a space |
+| Drag a name onto another space | The two swap |
+| Click a space | Choose its panels and saved views, divide it into 2, 3 or 4, swap it or remove it |
+| Click a line | Even out both sides, or rub it out |
+
+Nothing snaps. While Shift is held, a line goes to halves, thirds, quarters and other lines within 16 pixels. A space is at least 100 pixels each way.
+
+With the keyboard, Tab reaches every name and line. Enter opens what a click opens. Arrow keys move a line by 1 pixel, or 20 with Shift. Delete removes a space or rubs out a line.
+
+**Saving.** Each change is one `arrange` edit that names every part of the new tree by where it is in the file now. The core moves those parts whole, so panel IDs, unknown members and key order stay. It refuses an edit that uses a part twice or names one that is not there. If the file changed since it was read, Arrange reads it again, says so, and writes nothing. Undo puts back the exact earlier text.
+
+**Sizes.** Arrange starts from the sizes on screen. A change writes all of them to the file, and this device's own sizes for that layout are dropped.
+
+**Docks.** A dock shows as a space at its edge and stays a dock while that space is whole. Once divided or moved from the edge it is an ordinary space. A hidden dock is not shown and not changed.
+
+**Layouts.** The names along the top switch between layouts. "New" makes one that is a single empty space. A new or emptied layout is used once it holds a panel, and an empty space is left out of the workbench. The first change made on the fallback creates a layout file.
 
 ## Commands and keys
 
