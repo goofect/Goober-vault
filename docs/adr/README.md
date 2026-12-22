@@ -59,5 +59,19 @@ New decisions (not frozen legacy `D#`):
 
 - [A001](A001-ontology-sources.md): Scheme and concept declaration formats
 - [A002](A002-inference-and-qualifiers.md): Inferred edges and Markdown qualifiers in the live index
+- [A003](A003-inference-rules.md): Predicate algebra, derive_edge rules and qualifier propagation (partly superseded by A017)
+- [A004](A004-link-valued-qualifiers.md): Link-valued qualifiers resolve to `target_entity_id`
+- [A005](A005-predicate-validation.md): Predicate validation (asymmetric, irreflexive, disjoint_with, cycle_policy)
+- [A006](A006-derive-edge-guard.md): The `when` guard on `[[derive_edge]]`
+- [A007](A007-concept-completion.md): Declared concepts in `[[` completion
+- [A008](A008-inferred-edges-in-graph-views.md): Inferred edges in graph views (partly superseded by A015)
+- [A009](A009-index-rebuild-swap-and-path-fold.md): Atomic index rebuild and `files.path_fold`
 - [A010](A010-links-resolve-at-read-time.md): Link targets resolve at read time; the contract's stored `target_file_id` is not built
 - [A011](A011-in-degree-is-a-deprecated-alias.md): `in_degree` as a deprecated alias (superseded: it is removed)
+- [A012](A012-ontology-host-operations.md): Read-only ontology host operations
+- [A013](A013-graph-export.md): Optional graph export and the SKOS label lint
+- [A014](A014-live-index-vs-contract.md): How the live index differs from `docs/contracts/schema.sql`
+- [A015](A015-lens-and-relation-caches.md): Lens fields and the `cache_relation_*` keys
+- [A016](A016-undeclared-links-are-relations.md): An undeclared typed link is a relation
+- [A017](A017-derive-edge-replaces-property-chain.md): `[[derive_edge]]` replaces `property_chain`
+- [A018](A018-identity-carried-between-revisions.md): Identity is carried between revisions
