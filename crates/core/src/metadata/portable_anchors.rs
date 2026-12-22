@@ -71,10 +71,7 @@ pub(crate) fn recover_portable_identities(
         if catalog.is_ambiguous(fingerprint)? {
             continue;
         }
-        let provisional = Catalog::provisional_id(fingerprint)?;
-        let canonical = catalog.mint_identity(fingerprint)?;
-        catalog.add_alias(&provisional, &canonical)?;
-        *block_id = canonical;
+        *block_id = catalog.mint_identity(fingerprint)?;
     }
     Ok(())
 }

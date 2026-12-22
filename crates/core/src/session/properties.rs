@@ -172,6 +172,13 @@ impl VaultSession {
     ) -> Result<Option<Vec<crate::source_offset::SourceEdit>>> {
         self.writable()?;
         let _save = self.shared.save_lock.lock().unwrap();
+        // The text being patched may be ahead of the file, which is what a handle names.
+        let target = match target {
+            crate::metadata::PropertyTarget::Block(id) => {
+                crate::metadata::PropertyTarget::Block(self.shared.catalog.pin_handle(&id)?)
+            }
+            file => file,
+        };
         crate::metadata::preview_property_patch(
             &self.vault(),
             &self.shared.catalog,
@@ -320,7 +327,7 @@ impl VaultSession {
                     let PropertyTarget::Block(id) = target else {
                         continue;
                     };
-                    let id = self.shared.catalog.resolve_identity(id)?;
+                    let id = self.shared.catalog.resolve_handle(id)?;
                     if reader.contains_block_id(&id)?
                         && !reader
                             .blocks(&request.source_path)?
@@ -460,6 +467,13 @@ impl VaultSession {
             } else {
                 None
             };
+            // A handle dies with the text it was read from, and this move rewrites it.
+            let mut request = request;
+            for target in [&mut request.source_target, &mut request.destination_target] {
+                if let PropertyTarget::Block(id) = target {
+                    *id = self.shared.catalog.pin_handle(id)?;
+                }
+            }
             let journal = PropertyMoveJournal {
                 request,
                 value: source_value,
