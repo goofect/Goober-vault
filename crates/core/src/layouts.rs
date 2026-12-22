@@ -422,12 +422,6 @@ pub enum LayoutPanelEntry {
         #[ts(type = "unknown")]
         raw: Value,
     },
-    Conflicts {
-        id: String,
-        name: String,
-        #[ts(type = "unknown")]
-        raw: Value,
-    },
     Editor {
         id: String,
         name: String,
@@ -530,7 +524,6 @@ impl LayoutPanelEntry {
             Self::Placeholder { .. } => "placeholder",
             Self::FileTree { .. } => "file_tree",
             Self::Diagnostics { .. } => "diagnostics",
-            Self::Conflicts { .. } => "conflicts",
             Self::Editor { .. } => "editor",
             Self::Record { .. } => "record",
             Self::List { .. } => "list",
@@ -547,7 +540,6 @@ impl LayoutPanelEntry {
             Self::Placeholder { id, .. } => id.as_deref(),
             Self::FileTree { id, .. }
             | Self::Diagnostics { id, .. }
-            | Self::Conflicts { id, .. }
             | Self::Editor { id, .. }
             | Self::Record { id, .. }
             | Self::List { id, .. }
@@ -564,7 +556,6 @@ impl LayoutPanelEntry {
             Self::Placeholder { name, .. } => name.as_deref(),
             Self::FileTree { name, .. }
             | Self::Diagnostics { name, .. }
-            | Self::Conflicts { name, .. }
             | Self::Editor { name, .. }
             | Self::Record { name, .. }
             | Self::List { name, .. }
@@ -581,7 +572,6 @@ impl LayoutPanelEntry {
             Self::Placeholder { raw, .. }
             | Self::FileTree { raw, .. }
             | Self::Diagnostics { raw, .. }
-            | Self::Conflicts { raw, .. }
             | Self::Editor { raw, .. }
             | Self::Record { raw, .. }
             | Self::List { raw, .. }
@@ -620,7 +610,6 @@ impl LayoutPanelEntry {
             Self::Placeholder { name, .. } => *name = Some(next),
             Self::FileTree { name, .. }
             | Self::Diagnostics { name, .. }
-            | Self::Conflicts { name, .. }
             | Self::Editor { name, .. }
             | Self::Record { name, .. }
             | Self::List { name, .. }
@@ -3293,7 +3282,7 @@ fn parse_panel(
     let raw = raw.clone();
 
     match kind {
-        "file_tree" | "diagnostics" | "conflicts" => {
+        "file_tree" | "diagnostics" => {
             if ["source", "scope", "follow_focus", "target", "view"]
                 .iter()
                 .any(|field| object.contains_key(*field))
@@ -3303,7 +3292,6 @@ fn parse_panel(
             match kind {
                 "file_tree" => LayoutPanelEntry::FileTree { id, name, raw },
                 "diagnostics" => LayoutPanelEntry::Diagnostics { id, name, raw },
-                "conflicts" => LayoutPanelEntry::Conflicts { id, name, raw },
                 _ => unreachable!(),
             }
         }
@@ -3524,7 +3512,6 @@ fn panel_label(kind: &str) -> Option<&'static str> {
         "tree" => Some("Tree"),
         "graph" => Some("Graph"),
         "diagnostics" => Some("Diagnostics"),
-        "conflicts" => Some("Conflicts"),
         "canvas" => Some("Canvas"),
         _ => None,
     }

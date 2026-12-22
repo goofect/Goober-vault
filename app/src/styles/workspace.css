@@ -113,6 +113,12 @@
   .problems-panel-item p { @apply my-1 text-label text-fg; overflow-wrap: anywhere; }
   .problems-panel-key { @apply text-label text-fg-muted; }
   .problems-panel-error { @apply text-danger; }
+  .problems-panel-filters { @apply flex shrink-0 flex-wrap gap-2 border-b border-line px-3 py-2 text-label; }
+  .problems-panel-filters button[aria-pressed="true"] { @apply underline; }
+  .problems-panel-part { @apply min-h-0 overflow-auto border-t border-line; max-height: 40%; }
+  .problems-panel:is([data-filter="conflicts"], [data-filter="theme"]) .problems-panel-part { @apply flex-1; max-height: none; }
+  .problems-panel-section { @apply px-3 py-2 text-label; }
+  .problems-panel-section h3 { @apply mb-2 mt-0 text-label font-semibold; }
   .workspace-drag-ghost { @apply pointer-events-none fixed z-50 rounded-sm border border-line bg-bg-raised px-2 py-1 text-label text-fg shadow; left: 0; top: 0; transform: translateX(-200%); }
   .workspace-tab-drag-ghost { @apply pointer-events-none rounded-sm border border-line bg-bg-raised px-2 py-1 text-label text-fg shadow; }
   @supports (view-transition-scope: all) {

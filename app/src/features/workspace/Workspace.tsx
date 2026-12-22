@@ -11,7 +11,6 @@ import { restoreSidebarState, setSidebarHidden, Sidebar, sidebarHidden, sidebarW
 import { NoteView } from "../note-view/NoteView";
 import { RecordPanel } from "../record/RecordPanel";
 import { ProblemsPanel } from "../problems/ProblemsPanel";
-import { ConflictsPanel } from "../conflicts/ConflictsPanel";
 import { SavedViewPanel } from "../views/SavedViewPanel";
 import { CanvasPanel } from "../canvas/CanvasPanel";
 import { BoardPanel } from "./BoardPanel";
@@ -197,7 +196,6 @@ function panelContent(
             : <RecordPanel />;
         }
         if (name === "diagnostics") return <ProblemsPanel />;
-        if (name === "conflicts") return <ConflictsPanel />;
         if (name === "layout-placeholder") {
           const message = typeof params?.message === "string"
             ? params.message

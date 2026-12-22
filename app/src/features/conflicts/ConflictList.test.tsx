@@ -25,7 +25,7 @@ vi.mock("../editor/ThreeWayCompare", () => ({
 }));
 
 import { setState } from "../../state/vault";
-import { ConflictsPanel } from "./ConflictsPanel";
+import { ConflictList } from "./ConflictList";
 
 const waitForRender = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -50,7 +50,7 @@ afterEach(() => {
   setState({ vaultKey: null, problemsVersion: 0, current: null, readOnly: false });
 });
 
-describe("ConflictsPanel", () => {
+describe("ConflictList", () => {
   it("preserves absent and explicit-null app values when resolving conflicts", async () => {
     const conflicts: WorkspaceConflict[] = [
       {
@@ -71,7 +71,7 @@ describe("ConflictsPanel", () => {
       },
     ];
     hostMock.workspaceConflicts.mockResolvedValueOnce(conflicts);
-    dispose = render(() => <ConflictsPanel />, root);
+    dispose = render(() => <ConflictList />, root);
     await waitForRender();
 
     const keepButtons = () => [...root.querySelectorAll<HTMLButtonElement>("button")]
@@ -106,7 +106,7 @@ describe("ConflictsPanel", () => {
       { kind: "schema", schema_id: "entry", path: ".notes-app/schemas/entry.json", working_hash: null, heads: ["a", "b"] },
       { kind: "sync_copy", copy: "entries/entry-PC.md", original: "entries/entry.md", provider: "sync" },
     ] satisfies WorkspaceConflict[]);
-    dispose = render(() => <ConflictsPanel />, root);
+    dispose = render(() => <ConflictList />, root);
     await waitForRender();
 
     expect(root.textContent).toContain("Schema · entry");
@@ -118,7 +118,7 @@ describe("ConflictsPanel", () => {
 
   it("shows a three-way comparison for a dirty editor session", async () => {
     editorMock.sessions = [{ path: () => "entries/entry.md" }];
-    dispose = render(() => <ConflictsPanel />, root);
+    dispose = render(() => <ConflictList />, root);
     await waitForRender();
 
     expect(root.textContent).toContain("Open editor conflicts");

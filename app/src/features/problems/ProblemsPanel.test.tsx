@@ -10,12 +10,17 @@ const hostMock = vi.hoisted(() => ({
   noteIdentityReviews: vi.fn(),
   noteIdentityRelink: vi.fn(),
   noteIdentityDismiss: vi.fn(),
+  workspaceConflicts: vi.fn(),
 }));
+const themeMock = vi.hoisted(() => ({ warnings: [] as Array<{ path: string; message: string }> }));
 
 vi.mock("../../host", () => ({
   host: hostMock,
   errorText: (error: unknown) => String((error as { message?: unknown })?.message ?? error),
 }));
+
+vi.mock("../theme/apply", () => ({ currentThemeWarnings: () => themeMock.warnings }));
+vi.mock("../editor/registry", () => ({ conflictedEditorSessions: () => [] }));
 
 import { setState } from "../../state/vault";
 import { notifyAppearanceChanged } from "../../state/appearance";
@@ -48,6 +53,8 @@ beforeEach(() => {
   hostMock.blockIdentityDismiss.mockResolvedValue(undefined);
   hostMock.noteIdentityRelink.mockResolvedValue("note:1");
   hostMock.noteIdentityDismiss.mockResolvedValue(undefined);
+  hostMock.workspaceConflicts.mockResolvedValue([]);
+  themeMock.warnings = [];
   resetCatalog();
   const rect = {
     x: 0, y: 0, top: 0, left: 0, right: 720, bottom: 240, width: 720, height: 240,
@@ -325,5 +332,55 @@ describe("ProblemsPanel", () => {
 
     finishRelink("block:1");
     await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
+  const shownText = () => {
+    const copy = root.cloneNode(true) as HTMLElement;
+    copy.querySelectorAll("[hidden]").forEach((element) => element.remove());
+    return copy.textContent ?? "";
+  };
+  const choose = (label: string) => [...root.querySelectorAll<HTMLButtonElement>(".problems-panel-filters button")]
+    .find((button) => button.textContent === label)!.click();
+
+  function seedEveryList() {
+    hostMock.workspaceConflicts.mockResolvedValue([
+      { kind: "sync_copy", copy: "entries/copy.md", original: "entries/entry.md", provider: "sync" },
+    ]);
+    themeMock.warnings = [{ path: ".notes-app/themes/alpha.json", message: "Contrast is low." }];
+    setCatalog("noteIdentityReviews", [{ from_path: "entries/moved.md", candidate_paths: ["entries/new.md"] } as never]);
+  }
+
+  it("shows every list under All and only its own under each filter", async () => {
+    hostMock.workspaceProblems.mockResolvedValue([problem(1)]);
+    seedEveryList();
+    dispose = render(() => <ProblemsPanel />, root);
+    await settle();
+    const marks = {
+      problem: "Entry 1 has an invalid value.",
+      conflict: "Sync copy · entries/copy.md",
+      review: "entries/moved.md",
+      theme: "Contrast is low.",
+    };
+    for (const mark of Object.values(marks)) expect(shownText()).toContain(mark);
+
+    for (const [label, own] of [["Conflicts", "conflict"], ["Reviews", "review"], ["Theme", "theme"]] as const) {
+      choose(label);
+      for (const [name, mark] of Object.entries(marks)) {
+        if (name === own) expect(shownText()).toContain(mark);
+        else expect(shownText()).not.toContain(mark);
+      }
+    }
+  });
+
+  it("keeps the other lists when one request fails", async () => {
+    seedEveryList();
+    hostMock.workspaceProblems.mockRejectedValue(new Error("problems unavailable"));
+    dispose = render(() => <ProblemsPanel />, root);
+    await settle();
+
+    expect(shownText()).toContain("problems unavailable");
+    expect(shownText()).toContain("Sync copy · entries/copy.md");
+    expect(shownText()).toContain("Contrast is low.");
   });
 });

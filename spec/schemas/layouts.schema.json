@@ -87,7 +87,7 @@
       },
       "oneOf": [
         {
-          "properties": { "kind": { "enum": ["file_tree", "diagnostics", "conflicts"] } },
+          "properties": { "kind": { "enum": ["file_tree", "diagnostics"] } },
           "required": ["kind"],
           "not": { "anyOf": [{ "required": ["source"] }, { "required": ["scope"] }, { "required": ["follow_focus"] }, { "required": ["target"] }, { "required": ["view"] }] }
         },

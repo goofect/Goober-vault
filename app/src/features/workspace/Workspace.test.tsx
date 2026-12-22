@@ -627,7 +627,6 @@ describe("fallback workspace", () => {
     expect(table.element.dataset.panelKind).toBe("table");
     expect(board.element.dataset.panelKind).toBe("board");
     expect(diagnostics.element.dataset.panelKind).toBe("diagnostics");
-    expect(createComponent({ name: "conflicts" }).element.dataset.panelKind).toBe("conflicts");
     expect(unavailableLayout.element.dataset.panelKind).toBeUndefined();
     const content = document.createElement("div");
     root.append(content);
