@@ -34,6 +34,12 @@ A move cuts from the start of the block's first line, so its indentation leaves 
 
 The destination is parsed as planned, including what the reading view draws inside list items. A note that leaves a code fence or `%%` comment open cannot take a block at its end. A list item whose content ends in a code fence cannot take a new anchor, so it is refused.
 
+## Renames
+
+Rules: REQ-PAT-19.
+
+A `[[link]]` cannot spell a folder whose name holds `#`, `[` or `]`. A rename into such a folder writes the bare name where it is unique, and is refused where it is not.
+
 ## Constructors
 
 Rule: REQ-PAT-10.

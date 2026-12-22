@@ -106,6 +106,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-PAT-16 | verified | `an_empty_front_matter_block_does_not_swallow_the_body`, `removing_the_only_property_leaves_the_body_readable`, `a_property_line_after_an_empty_front_matter_block_belongs_to_its_block` (CI) |
 | REQ-PAT-17 | verified | `an_inline_value_that_would_not_read_back_is_refused`, `an_inline_value_that_reaches_past_its_own_text_is_refused`, `inline_values_that_read_back_are_written`, `a_refused_property_edit_leaves_the_file_and_the_draft_unchanged`, `spaces_around_an_inline_value_are_trimmed_not_refused` (CI) |
 | REQ-PAT-18 | verified | `setting_an_empty_list_item_keeps_its_comment_apart` (CI) |
+| REQ-PAT-19 | verified | `a_new_name_that_links_cannot_spell_is_refused_and_writes_nothing`, `existing_names_that_links_cannot_spell_can_still_be_moved_and_renamed`, `markdown_links_encode_hash_and_percent`, `a_markdown_link_naming_a_file_with_a_hash_follows_that_file`, `a_wikilink_is_never_rewritten_into_a_folder_it_cannot_spell` (CI) |
 
 ## PRP: Properties and schemas
 

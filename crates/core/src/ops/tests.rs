@@ -323,3 +323,153 @@ fn link_rewriting_keeps_fragments_aliases_and_labels() {
         "![a](<N w.png>)"
     );
 }
+
+#[test]
+fn a_new_name_that_links_cannot_spell_is_refused_and_writes_nothing() {
+    let uses = "see [[Entry]] and [md](Entry.md)\n";
+    let mut f = Fixture::new(&[("Entry.md", "body\n"), ("Uses.md", uses)]);
+    for to in [
+        "Meeting #3.md",
+        "a ^b.md",
+        "x]] y.md",
+        "Note [draft].md",
+        "Group #1/Entry.md",
+    ] {
+        match f.rename("Entry.md", to) {
+            Err(e @ Error::InvalidPath(_)) => {
+                assert!(e.to_string().contains("# ^ [ ]"), "{e}")
+            }
+            other => panic!("{to}: {other:?}"),
+        }
+        assert!(!f.journal().exists(), "{to}");
+        assert_eq!(f.read("Uses.md"), uses, "{to}");
+        assert_eq!(f.read("Entry.md"), "body\n", "{to}");
+    }
+    let root = f.vault_dir.path();
+    assert!(!root.join("Group #1").exists());
+    for name in [
+        "Meeting #3",
+        "a ^b",
+        "x]] y",
+        "Note [draft]",
+        "Group #1/Alpha",
+    ] {
+        assert!(
+            matches!(create_note(root, name, ""), Err(Error::InvalidPath(_))),
+            "{name}"
+        );
+        assert!(
+            matches!(create_folder(root, name), Err(Error::InvalidPath(_))),
+            "{name}"
+        );
+    }
+    assert_eq!(fs::read_dir(root).unwrap().count(), 2);
+}
+
+#[test]
+fn existing_names_that_links_cannot_spell_can_still_be_moved_and_renamed() {
+    let mut f = Fixture::new(&[
+        ("Old #1.md", "one"),
+        ("a ^b.md", "two"),
+        ("Note [draft].md", "three"),
+        ("C#/Entry.md", "four"),
+        ("Group/keep.md", ""),
+    ]);
+    // Moving keeps the name, so nothing new is named.
+    f.rename("Old #1.md", "Group/Old #1.md").unwrap();
+    f.rename("a ^b.md", "Group/a ^b.md").unwrap();
+    f.rename("Note [draft].md", "Group/Note [draft].md")
+        .unwrap();
+    f.rename("C#", "Group/C#").unwrap();
+    // A folder that already exists keeps its name.
+    f.rename("Group/C#/Entry.md", "Group/C#/Alpha.md").unwrap();
+    create_note(f.vault_dir.path(), "Group/C#/Beta", "").unwrap();
+    // And each can be given a name links can spell.
+    f.rename("Group/Old #1.md", "Group/Old 1.md").unwrap();
+    f.rename("Group/C#", "Group/Sharp").unwrap();
+    assert_eq!(f.read("Group/Old 1.md"), "one");
+    assert_eq!(f.read("Group/a ^b.md"), "two");
+    assert_eq!(f.read("Group/Note [draft].md"), "three");
+    assert_eq!(f.read("Group/Sharp/Alpha.md"), "four");
+    // Undo restores the old name, which the vault had before.
+    undo_last_rename(f.vault_dir.path(), &f.journal()).unwrap();
+    assert_eq!(f.read("Group/C#/Alpha.md"), "four");
+}
+
+#[test]
+fn markdown_links_encode_hash_and_percent() {
+    for name in ["C#.md", "50% (v2).md", "a%20b.md"] {
+        for angle in [false, true] {
+            let old = if angle {
+                "[l](<Old.md>)"
+            } else {
+                "[l](Old.md#x)"
+            };
+            let link = rewrite_link(old, false, name).unwrap();
+            let span = link_spans(&link).remove(0);
+            let file = span.target.split('#').next().unwrap();
+            assert_eq!(link_name(file, LinkKind::Markdown), name, "{link}");
+        }
+    }
+
+    let mut f = Fixture::new(&[
+        ("Entry.md", ""),
+        ("Uses.md", "[a](Entry.md#h) [b](<Entry.md>)"),
+    ]);
+    f.rename("Entry.md", "50% (v2).md").unwrap();
+    assert_eq!(
+        f.read("Uses.md"),
+        "[a](50%25%20%28v2%29.md#h) [b](<50%25 (v2).md>)"
+    );
+}
+
+#[test]
+fn a_markdown_link_naming_a_file_with_a_hash_follows_that_file() {
+    let mut f = Fixture::new(&[
+        ("C.md", ""),
+        ("A/C#.md", ""),
+        ("Uses.md", "[a](A/C%23.md) [b](A/C%23.md#h) [[C]]"),
+    ]);
+    f.rename("C.md", "Entry.md").unwrap();
+    assert_eq!(
+        f.read("Uses.md"),
+        "[a](A/C%23.md) [b](A/C%23.md#h) [[Entry]]"
+    );
+    f.rename("A/C#.md", "B/C#.md").unwrap();
+    assert_eq!(
+        f.read("Uses.md"),
+        "[a](B/C%23.md) [b](B/C%23.md#h) [[Entry]]"
+    );
+    f.rename("B/C#.md", "B/Sharp.md").unwrap();
+    assert_eq!(
+        f.read("Uses.md"),
+        "[a](B/Sharp.md) [b](B/Sharp.md#h) [[Entry]]"
+    );
+}
+
+#[test]
+fn a_wikilink_is_never_rewritten_into_a_folder_it_cannot_spell() {
+    // The bare name is enough where it is unique.
+    let mut f = Fixture::new(&[
+        ("A/Entry.md", ""),
+        ("C#/keep.md", ""),
+        ("Uses.md", "[[A/Entry]] [m](A/Entry.md)"),
+    ]);
+    f.rename("A/Entry.md", "C#/Entry.md").unwrap();
+    assert_eq!(f.read("Uses.md"), "[[Entry]] [m](C%23/Entry.md)");
+
+    // Where it is not, no link can say which note is meant: the move is refused.
+    let mut f = Fixture::new(&[
+        ("A/Entry.md", ""),
+        ("B/Entry.md", ""),
+        ("C#/keep.md", ""),
+        ("Uses.md", "[[A/Entry]]"),
+    ]);
+    assert!(matches!(
+        f.rename("A/Entry.md", "C#/Entry.md"),
+        Err(Error::InvalidPath(_))
+    ));
+    assert!(!f.journal().exists());
+    assert_eq!(f.read("Uses.md"), "[[A/Entry]]");
+    assert_eq!(f.read("A/Entry.md"), "");
+}
