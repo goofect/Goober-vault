@@ -11,6 +11,7 @@ export function DefineRelationDialog() {
   let dialog!: HTMLDialogElement;
   let opener: HTMLElement | null = null;
   let loadVersion = 0;
+  let openedIn = 0;
   const [name, setName] = createSignal<string | null>(null);
   const [typedName, setTypedName] = createSignal("");
   const [loaded, setLoaded] = createSignal<RelationDefinition | null>(null);
@@ -43,6 +44,7 @@ export function DefineRelationDialog() {
   createEffect(on(defineRelationRequest, (request) => {
     if (!request) return;
     loadVersion += 1;
+    openedIn = host.vaultGeneration();
     setName(null);
     setTypedName("");
     setLoaded(null);
@@ -82,7 +84,10 @@ export function DefineRelationDialog() {
         relation,
         { ...draft(), inverse: inverse().trim() || null },
         definition.file_hash,
+        openedIn,
       );
+      // A newer request owns the dialog now; this answer must not close it.
+      if (version !== loadVersion) return;
       setSaving(false);
       close();
     } catch (cause) {

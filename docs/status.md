@@ -99,7 +99,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | ID | State | Evidence |
 | --- | --- | --- |
 | REQ-PRP-01 | verified | `AddPropertyForm.test.tsx`, `PropertyInspector.test.tsx` |
-| REQ-PRP-02 | verified | the named tests in `crates/core/src/session/tests.rs`, `DefineTypeDialog.test.tsx` |
+| REQ-PRP-02 | verified | the named tests in `crates/core/src/session/tests.rs`, `DefineTypeDialog.test.tsx`, `vault.test.ts`, `generation.test.ts` |
 | REQ-PRP-03 | verified | `extracts_typed_values_and_flags_duplicate_scope_keys`, `inline_span_brackets_are_balanced`, `code_creates_no_properties` (CI) |
 | REQ-PRP-04 | verified | `heading_property_paragraph_attachment_obeys_blank_and_block_boundaries` (CI) |
 | REQ-PRP-05 | verified | `extracts_typed_values_and_flags_duplicate_scope_keys`, `a_store_conflict_belongs_to_the_scope_that_holds_it` (CI) |
@@ -128,7 +128,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | --- | --- | --- |
 | REQ-ONT-01 | verified | `undeclared_typed_links_are_relations_in_a_plain_vault` |
 | REQ-ONT-02 | verified | the three named tests in `crates/core/src/session/tests.rs` |
-| REQ-ONT-03 | verified | `DefineRelationDialog.test.tsx`, `PropertyInspector.test.tsx` |
+| REQ-ONT-03 | verified | `DefineRelationDialog.test.tsx`, `PropertyInspector.test.tsx`, `vault.test.ts`, `generation.test.ts` |
 | REQ-ONT-04 | verified | `declared_predicates_build_inverse_closure_and_non_blocking_diagnostics`, `reads_predicate_options_and_caps_transitive_depth` (CI) |
 | REQ-ONT-05 | verified | `invalid_predicate_documents_are_diagnostics_not_load_failures`, `bad_declarations_are_reported_and_never_stop_indexing`, `a_malformed_rule_is_reported_and_the_other_rules_still_apply` (CI) |
 | REQ-ONT-06 | verified | `declared_predicates_build_inverse_closure_and_non_blocking_diagnostics`, `property_link_suggestions_use_the_range_and_field_ranking` (CI) |
