@@ -1,7 +1,10 @@
 use std::collections::{HashMap, HashSet};
-use std::fs::{self, File, Metadata, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+
+#[cfg(unix)]
+use std::fs::Metadata;
 
 #[cfg(unix)]
 use rustix::fs::{AtFlags, Dir, Mode, OFlags, mkdirat, openat, statat, unlinkat};
@@ -465,8 +468,8 @@ struct ImportFileIdentity {
 #[cfg(windows)]
 #[derive(PartialEq)]
 struct ImportFileIdentity {
-    volume: Option<u32>,
-    index: Option<u64>,
+    volume: u32,
+    index: u64,
 }
 
 fn import_file_name(path: &str) -> &str {
@@ -722,8 +725,29 @@ fn import_parent_has_name(parent: &ImportDirectory, name: &str) -> io::Result<bo
     Ok(false)
 }
 
+#[cfg(unix)]
 fn import_file_identity(file: &File) -> io::Result<ImportFileIdentity> {
     import_metadata_identity(&file.metadata()?)
+}
+
+#[cfg(windows)]
+fn import_file_identity(file: &File) -> io::Result<ImportFileIdentity> {
+    let (volume, index) = notes_core::windows_file_id(file)?;
+    Ok(ImportFileIdentity { volume, index })
+}
+
+/// The identity of what `path` names now, without following a link.
+#[cfg(windows)]
+fn import_path_identity(path: &Path) -> io::Result<ImportFileIdentity> {
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+
+    // No access is asked for, so this opens beside the handle that wrote the file.
+    let handle = OpenOptions::new()
+        .access_mode(0)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    import_file_identity(&handle)
 }
 
 fn import_directory_identity(directory: &ImportDirectory) -> io::Result<ImportFileIdentity> {
@@ -750,14 +774,6 @@ fn import_metadata_identity(metadata: &Metadata) -> io::Result<ImportFileIdentit
     })
 }
 
-#[cfg(windows)]
-fn import_metadata_identity(metadata: &Metadata) -> io::Result<ImportFileIdentity> {
-    Ok(ImportFileIdentity {
-        volume: metadata.volume_serial_number(),
-        index: metadata.file_index(),
-    })
-}
-
 #[cfg(unix)]
 fn remove_created_file(file: &mut CreatedImport) {
     if imported_contents_match(file)
@@ -771,10 +787,7 @@ fn remove_created_file(file: &mut CreatedImport) {
 fn remove_created_file(file: &mut CreatedImport) {
     let path = file.parent.path.join(&file.name);
     if imported_contents_match(file)
-        && fs::symlink_metadata(&path)
-            .ok()
-            .and_then(|metadata| import_metadata_identity(&metadata).ok())
-            .is_some_and(|identity| same_import_identity(&identity, &file.identity))
+        && import_path_identity(&path).is_ok_and(|identity| identity == file.identity)
     {
         let _ = fs::remove_file(path);
     }
@@ -809,11 +822,7 @@ fn remove_created_directory(directory: &CreatedImportDirectory) {
 #[cfg(windows)]
 fn remove_created_directory(directory: &CreatedImportDirectory) {
     let path = directory.parent.path.join(&directory.name);
-    if fs::symlink_metadata(&path)
-        .ok()
-        .and_then(|metadata| import_metadata_identity(&metadata).ok())
-        .is_some_and(|identity| same_import_identity(&identity, &directory.identity))
-    {
+    if import_path_identity(&path).is_ok_and(|identity| identity == directory.identity) {
         let _ = fs::remove_dir(path);
     }
 }
@@ -829,11 +838,6 @@ fn entry_matches_identity(
     statat(&parent.handle, name, AtFlags::SYMLINK_NOFOLLOW).is_ok_and(|metadata| {
         metadata.st_dev as u64 == identity.device && metadata.st_ino == identity.inode
     })
-}
-
-#[cfg(windows)]
-fn same_import_identity(left: &ImportFileIdentity, right: &ImportFileIdentity) -> bool {
-    left.volume.is_some() && left.index.is_some() && left == right
 }
 
 /// Writes exporter files into the folder selected by the user and refuses any folder
