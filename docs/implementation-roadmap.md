@@ -1044,7 +1044,7 @@ A bare `[[Alias]]` MUST NOT resolve through a frontmatter alias. Completion MUST
 
 `backlink_count`, `in_degree_distinct`, and `in_edge_count` MUST exclude self-edges, and the last two MUST count only stored edges, never virtual or inferred ones.
 
-- **Done when:** `link_metrics_exclude_self_edges_and_inferred_rows`, `in_degree_distinct_and_in_edge_count_exclude_self_edges_and_count_occurrences`, `inferred_edges_never_count_in_link_metrics` pass.
+- **Done when:** `link_metrics_exclude_self_edges_and_inferred_rows`, `in_degree_distinct_and_in_edge_count_exclude_self_edges_and_count_occurrences`, `inferred_edges_never_count_in_link_metrics`, `in_degree_is_not_a_formula_name` pass.
 - **Approval:** approved
 - **Detail:** [Ontology and relations](spec/ontology-and-relations.md#link-metrics)
 
@@ -1173,11 +1173,11 @@ Inferred edges MUST come from stored edges only, carry a trace, never repeat a s
 - **Basis:** INV-CORE-01
 - **Detail:** [Ontology and relations](spec/ontology-and-relations.md#inferred-edges)
 
-#### REQ-ONT-27: Chains and sub-properties infer edges
+#### REQ-ONT-27: Sub-properties infer edges
 
-`sub_property_of` and `property_chain` MUST add inferred edges within their declared limits, and a cycle among them MUST terminate.
+`sub_property_of` MUST add inferred edges, and a cycle among declarations MUST terminate. A chain MUST be declared only as a `[[derive_edge]]` rule; `property_chain` MUST be reported with a diagnostic that names `[[derive_edge]]`.
 
-- **Done when:** `a_sub_property_hierarchy_cycle_terminates_and_never_infers_the_predicate_itself`, `chain_steps_read_a_caret_as_backward` pass.
+- **Done when:** `a_sub_property_hierarchy_cycle_terminates_and_never_infers_the_predicate_itself`, `property_chain_points_to_derive_edge` pass.
 - **Approval:** provisional
 - **Detail:** [Ontology and relations](spec/ontology-and-relations.md#inferred-edges)
 
@@ -1185,7 +1185,7 @@ Inferred edges MUST come from stored edges only, carry a trace, never repeat a s
 
 A `[[derive_edge]]` rule MUST add inferred edges along its chain, only for sources that pass its `when` guard.
 
-- **Done when:** `derive_edge_rules_load_in_file_order_and_a_bad_rule_skips_only_itself`, `a_when_guard_lets_a_derive_edge_fire_only_for_sources_it_accepts`, `a_when_guard_must_compile_and_read_only_the_source_notes_properties` pass.
+- **Done when:** `chain_steps_read_a_caret_as_backward`, `derive_edge_rules_load_in_file_order_and_a_bad_rule_skips_only_itself`, `a_when_guard_lets_a_derive_edge_fire_only_for_sources_it_accepts`, `a_when_guard_must_compile_and_read_only_the_source_notes_properties` pass.
 - **Approval:** provisional
 - **Detail:** [Ontology and relations](spec/ontology-and-relations.md#inferred-edges)
 

@@ -1,6 +1,6 @@
 # A011: `in_degree` is a deprecated alias
 
-Status: accepted (2026-12-21, Aidan).
+Status: superseded (2026-12-21, clean core plan). `in_degree` is removed: the app has not shipped, so no view file needs migrating. A formula that names it reports an unknown metric.
 
 ## Context
 
