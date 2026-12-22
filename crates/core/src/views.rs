@@ -500,7 +500,7 @@ impl SavedViewSpec {
                     .is_some_and(|dir| !["incoming", "outgoing"].contains(&dir))
                 || tree.depth.is_some_and(|depth| depth == 0 || depth > 32))
         {
-            return Err("tree views need a predicate, an incoming/outgoing direction, and depth from 1 to 32".into());
+            return Err("tree views need a relation, an incoming/outgoing direction, and depth from 1 to 32".into());
         }
         if self.kind == SavedViewKind::Tree && self.tree.is_none() {
             return Err("tree views need tree options".into());
@@ -534,7 +534,7 @@ impl SavedViewSpec {
                 .is_some_and(|predicate| predicate.trim().is_empty())
                 || (connect.predicate.is_none() && connect.prompt_predicates.is_empty()))
         {
-            return Err("on_connect needs a predicate or a non-empty predicate prompt".into());
+            return Err("on_connect needs a relation or a non-empty relation prompt".into());
         }
         if self.kind != SavedViewKind::Graph && !self.canvas.is_empty() {
             return Err("canvas layout data is only valid for graph views".into());

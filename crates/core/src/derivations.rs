@@ -263,7 +263,7 @@ impl DerivationRegistry {
                         Some(line),
                         "derive_unavailable_name",
                         format!(
-                            "Derivation '{id}' refers to undeclared predicate(s): {}.",
+                            "Derivation '{id}' refers to undeclared relation(s): {}.",
                             unavailable_predicates.join(", ")
                         ),
                         Some(id),

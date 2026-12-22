@@ -354,7 +354,7 @@ impl SchemaRegistry {
                     resolved.diagnostics.push(SchemaDiagnostic {
                         code: "schema_children_tie".into(),
                         message: format!(
-                            "Matched schemas bind relational_children to different predicates; '{predicate}' is ignored."
+                            "Matched schemas bind relational_children to different relations; '{predicate}' is ignored."
                         ),
                         schema_id: Some(doc.id.clone()),
                         key: None,

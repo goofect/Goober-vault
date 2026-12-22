@@ -221,7 +221,7 @@ pub fn load_rdf_maps(root: &Path) -> Result<BTreeMap<String, String>> {
         };
         let Some(entries) = entries.as_object() else {
             return Err(Error::Catalog(format!(
-                "{}: rdf_map must be an object from predicate name to IRI",
+                "{}: rdf_map must be an object from relation name to IRI",
                 path.display()
             )));
         };
@@ -246,7 +246,7 @@ pub fn load_rdf_maps(root: &Path) -> Result<BTreeMap<String, String>> {
                 && previous != iri
             {
                 return Err(Error::Catalog(format!(
-                    "predicate '{predicate}' is mapped to two different IRIs by the schemes"
+                    "relation '{predicate}' is mapped to two different IRIs by the schemes"
                 )));
             }
         }
