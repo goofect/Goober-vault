@@ -699,7 +699,7 @@ export function LayoutMaker() {
             </Show>
             <Show when={descriptor().tree}>
               <label>
-                <span>Predicate</span>
+                <span>Relation</span>
                 <input type="text" value={fields().predicate} onInput={(event) => setField("predicate", event.currentTarget.value)} />
               </label>
             </Show>

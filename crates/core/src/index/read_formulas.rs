@@ -616,7 +616,7 @@ where
                             &mut result,
                             edge,
                             "relation_unresolved",
-                            format!("Predicate '{predicate}' has an unresolved target."),
+                            format!("Relation '{predicate}' has an unresolved target."),
                         );
                     }
                     continue;
@@ -635,9 +635,7 @@ where
                         &mut result,
                         edge,
                         "relation_domain",
-                        format!(
-                            "Predicate '{predicate}' has a source outside its declared domain."
-                        ),
+                        format!("Relation '{predicate}' has a source outside its declared domain."),
                     );
                 }
                 if !definition.range.is_empty()
@@ -651,7 +649,7 @@ where
                         &mut result,
                         edge,
                         "relation_range",
-                        format!("Predicate '{predicate}' has a target outside its declared range."),
+                        format!("Relation '{predicate}' has a target outside its declared range."),
                     );
                 }
             }
@@ -675,7 +673,7 @@ where
                             &mut result,
                             edge,
                             "relation_cardinality",
-                            format!("Predicate '{predicate}' allows only one target."),
+                            format!("Relation '{predicate}' allows only one target."),
                         );
                     }
                 }
@@ -2088,7 +2086,7 @@ fn check_relation_shape(
                     result,
                     edge,
                     "relation_irreflexive",
-                    format!("Predicate '{predicate}' may not relate a note to itself."),
+                    format!("Relation '{predicate}' may not relate a note to itself."),
                 );
             }
         }
@@ -2106,7 +2104,7 @@ fn check_relation_shape(
                     result,
                     edge,
                     "relation_asymmetric",
-                    format!("Predicate '{predicate}' is asymmetric, but the reverse edge exists."),
+                    format!("Relation '{predicate}' is asymmetric, but the reverse edge exists."),
                 );
             }
         }
@@ -2136,7 +2134,7 @@ fn check_relation_shape(
                 result,
                 edge,
                 "relation_cycle",
-                format!("Predicate '{predicate}' contains a cycle."),
+                format!("Relation '{predicate}' contains a cycle."),
                 Some(severity),
             );
         }
@@ -2180,7 +2178,7 @@ fn check_disjoint_predicates(
                             edge,
                             "relation_disjoint",
                             format!(
-                                "Predicate '{own}' is disjoint with '{against_name}', which also relates these notes."
+                                "Relation '{own}' is disjoint with '{against_name}', which also relates these notes."
                             ),
                         );
                     }

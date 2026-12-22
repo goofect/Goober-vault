@@ -811,7 +811,7 @@ describe("CanvasPanel", () => {
 
     await vi.waitFor(() => expect(hostMock.savedViewWriteBack).toHaveBeenCalledTimes(1));
     expect(editorRegistryMock.editorSessionFor).toHaveBeenCalledWith("vault", "Alpha.md");
-    expect(root.querySelector('[aria-label="Predicate"]')).toBeNull();
+    expect(root.querySelector('[aria-label="Relation"]')).toBeNull();
     expect(hostMock.savedViewWriteBack).toHaveBeenCalledWith({
       action: "connect",
       view_id: "spatial",
@@ -880,7 +880,7 @@ describe("CanvasPanel", () => {
     root.querySelector<HTMLButtonElement>('button[aria-label="Connect from Alpha.md"]')!.click();
     root.querySelector<HTMLButtonElement>('button[aria-label="Connect to Bravo.md"]')!.click();
 
-    const select = root.querySelector<HTMLSelectElement>('[aria-label="Predicate"]')!;
+    const select = root.querySelector<HTMLSelectElement>('[aria-label="Relation"]')!;
     expect(Array.from(select.options).map((option) => option.value)).toEqual(["relation", "other_relation"]);
     select.value = "other_relation";
     select.dispatchEvent(new Event("change", { bubbles: true }));

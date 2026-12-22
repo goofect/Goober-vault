@@ -327,18 +327,18 @@ impl ContextSpec {
         }
         for hop in &self.hops {
             if hop.predicate.trim().is_empty() || hop.depth == 0 {
-                return Err(invalid("context hops need a predicate and positive depth"));
+                return Err(invalid("context hops need a relation and positive depth"));
             }
             let definition = predicates.definitions.get(&hop.predicate).ok_or_else(|| {
                 invalid(format!(
-                    "context predicate '{}' is not declared",
+                    "context relation '{}' is not declared",
                     hop.predicate
                 ))
             })?;
             let max_depth = definition.max_depth.unwrap_or(1);
             if hop.depth > max_depth {
                 return Err(invalid(format!(
-                    "context hop depth {} exceeds predicate '{}' max_depth {}",
+                    "context hop depth {} exceeds relation '{}' max_depth {}",
                     hop.depth, hop.predicate, max_depth
                 )));
             }

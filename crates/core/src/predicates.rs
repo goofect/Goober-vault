@@ -47,7 +47,7 @@ pub fn parse_chain(items: &[String]) -> Result<Vec<Step>, String> {
             };
             if name.trim().is_empty() || name.starts_with('^') {
                 Err(format!(
-                    "'{item}' is not a predicate name, optionally prefixed with ^"
+                    "'{item}' is not a relation name, optionally prefixed with ^"
                 ))
             } else {
                 Ok(Step {
@@ -191,7 +191,7 @@ impl PredicateRegistry {
             let Some(object) = value.as_object() else {
                 registry.diagnostics.push(PredicateDiagnostic {
                     code: "predicate_invalid_shape".into(),
-                    message: format!("Predicate '{name}' must contain an object."),
+                    message: format!("Relation '{name}' must contain an object."),
                     predicate: Some(name.clone()),
                 });
                 continue;
@@ -199,7 +199,7 @@ impl PredicateRegistry {
             if name.trim().is_empty() {
                 registry.diagnostics.push(PredicateDiagnostic {
                     code: "predicate_empty_name".into(),
-                    message: "A predicate declaration has an empty name.".into(),
+                    message: "A relation declaration has an empty name.".into(),
                     predicate: None,
                 });
                 continue;
@@ -215,7 +215,7 @@ impl PredicateRegistry {
                         registry.diagnostics.push(PredicateDiagnostic {
                             code: "predicate_invalid_cardinality".into(),
                             message: format!(
-                                "Predicate '{name}' cardinality must be 'one' or 'many'."
+                                "Relation '{name}' cardinality must be 'one' or 'many'."
                             ),
                             predicate: Some(name.clone()),
                         });
@@ -244,7 +244,7 @@ impl PredicateRegistry {
                 registry.diagnostics.push(PredicateDiagnostic {
                     code: "predicate_contradictory_declaration".into(),
                     message: format!(
-                        "Predicate '{name}' is both symmetric and asymmetric; asymmetric wins and every pair is reported."
+                        "Relation '{name}' is both symmetric and asymmetric; asymmetric wins and every pair is reported."
                     ),
                     predicate: Some(name.clone()),
                 });
@@ -253,7 +253,7 @@ impl PredicateRegistry {
                 registry.diagnostics.push(PredicateDiagnostic {
                     code: "inheritance_axis_deferred_info".into(),
                     message: format!(
-                        "Predicate '{name}' is marked for inheritance, but the second inheritance axis is deferred; the declaration is loaded and ignored."
+                        "Relation '{name}' is marked for inheritance, but the second inheritance axis is deferred; the declaration is loaded and ignored."
                     ),
                     predicate: Some(name.clone()),
                 });
@@ -266,16 +266,14 @@ impl PredicateRegistry {
                 if requested_depth == 0 {
                     registry.diagnostics.push(PredicateDiagnostic {
                         code: "predicate_invalid_depth".into(),
-                        message: format!("Predicate '{name}' max_depth must be positive."),
+                        message: format!("Relation '{name}' max_depth must be positive."),
                         predicate: Some(name.clone()),
                     });
                 }
                 if requested_depth > 32 {
                     registry.diagnostics.push(PredicateDiagnostic {
                         code: "predicate_depth_capped".into(),
-                        message: format!(
-                            "Predicate '{name}' max_depth exceeds the hard cap of 32."
-                        ),
+                        message: format!("Relation '{name}' max_depth exceeds the hard cap of 32."),
                         predicate: Some(name.clone()),
                     });
                 }
@@ -284,7 +282,7 @@ impl PredicateRegistry {
                 registry.diagnostics.push(PredicateDiagnostic {
                     code: "predicate_depth_without_transitive".into(),
                     message: format!(
-                        "Predicate '{name}' max_depth is ignored because transitive is false."
+                        "Relation '{name}' max_depth is ignored because transitive is false."
                     ),
                     predicate: Some(name.clone()),
                 });
@@ -356,7 +354,7 @@ impl PredicateRegistry {
             self.diagnostics.push(PredicateDiagnostic {
                 code: "predicate_mirror_conflict".into(),
                 message: format!(
-                    "Schema mirror for '{field}' conflicts with its predicate declaration."
+                    "Schema mirror for '{field}' conflicts with its relation declaration."
                 ),
                 predicate: Some(field.to_string()),
             });
@@ -380,7 +378,7 @@ fn optional_string(
             registry.diagnostics.push(PredicateDiagnostic {
                 code: "predicate_invalid_string".into(),
                 message: format!(
-                    "Predicate '{predicate}' field '{key}' must be a non-empty string."
+                    "Relation '{predicate}' field '{key}' must be a non-empty string."
                 ),
                 predicate: Some(predicate.to_string()),
             });
@@ -402,7 +400,7 @@ fn boolean(
         _ => {
             registry.diagnostics.push(PredicateDiagnostic {
                 code: "predicate_invalid_boolean".into(),
-                message: format!("Predicate '{predicate}' field '{key}' must be a boolean."),
+                message: format!("Relation '{predicate}' field '{key}' must be a boolean."),
                 predicate: Some(predicate.to_string()),
             });
             default
@@ -426,7 +424,7 @@ fn string_list(
             registry.diagnostics.push(PredicateDiagnostic {
                 code: "predicate_invalid_list".into(),
                 message: format!(
-                    "Predicate '{predicate}' field '{key}' must be a list of schema IDs."
+                    "Relation '{predicate}' field '{key}' must be a list of schema IDs."
                 ),
                 predicate: Some(predicate.to_string()),
             });
@@ -436,7 +434,7 @@ fn string_list(
             registry.diagnostics.push(PredicateDiagnostic {
                 code: "predicate_invalid_list".into(),
                 message: format!(
-                    "Predicate '{predicate}' field '{key}' must be a list of schema IDs."
+                    "Relation '{predicate}' field '{key}' must be a list of schema IDs."
                 ),
                 predicate: Some(predicate.to_string()),
             });
@@ -468,7 +466,7 @@ fn cycle_policy(
                 registry.diagnostics.push(PredicateDiagnostic {
                     code: "predicate_invalid_cycle_policy".into(),
                     message: format!(
-                        "Predicate '{predicate}' cycle_policy must be 'ignore', 'warn' or 'error'."
+                        "Relation '{predicate}' cycle_policy must be 'ignore', 'warn' or 'error'."
                     ),
                     predicate: Some(predicate.to_string()),
                 });
@@ -479,7 +477,7 @@ fn cycle_policy(
             registry.diagnostics.push(PredicateDiagnostic {
                 code: "predicate_invalid_cycle_policy".into(),
                 message: format!(
-                    "Predicate '{predicate}' cycle_policy must be 'ignore', 'warn' or 'error'."
+                    "Relation '{predicate}' cycle_policy must be 'ignore', 'warn' or 'error'."
                 ),
                 predicate: Some(predicate.to_string()),
             });
@@ -510,12 +508,12 @@ fn disjoint_predicates(
             Some(_) => invalid_rule(
                 registry,
                 predicate,
-                "disjoint_with names the predicate itself".into(),
+                "disjoint_with names the relation itself".into(),
             ),
             None => invalid_rule(
                 registry,
                 predicate,
-                "disjoint_with must be a predicate name or an array of names".into(),
+                "disjoint_with must be a relation name or an array of names".into(),
             ),
         }
     }
@@ -526,7 +524,7 @@ fn disjoint_predicates(
 fn invalid_rule(registry: &mut PredicateRegistry, predicate: &str, message: String) {
     registry.diagnostics.push(PredicateDiagnostic {
         code: "predicate_invalid_inference_rule".into(),
-        message: format!("Predicate '{predicate}': {message}; it was ignored."),
+        message: format!("Relation '{predicate}': {message}; it was ignored."),
         predicate: Some(predicate.to_string()),
     });
 }
@@ -552,12 +550,12 @@ fn sub_properties(
             Some(_) => invalid_rule(
                 registry,
                 predicate,
-                "sub_property_of names the predicate itself".into(),
+                "sub_property_of names the relation itself".into(),
             ),
             None => invalid_rule(
                 registry,
                 predicate,
-                "sub_property_of must be a predicate name or an array of names".into(),
+                "sub_property_of must be a relation name or an array of names".into(),
             ),
         }
     }
@@ -604,7 +602,7 @@ fn promotion_selectors(
                     registry.diagnostics.push(PredicateDiagnostic {
                         code: "predicate_invalid_promotion".into(),
                         message: format!(
-                            "Predicate '{predicate}' has an invalid promotion selector: {error}"
+                            "Relation '{predicate}' has an invalid promotion selector: {error}"
                         ),
                         predicate: Some(predicate.to_string()),
                     });
@@ -615,7 +613,7 @@ fn promotion_selectors(
         _ => {
             registry.diagnostics.push(PredicateDiagnostic {
                 code: "predicate_invalid_promotion".into(),
-                message: format!("Predicate '{predicate}' promote must be a list."),
+                message: format!("Relation '{predicate}' promote must be a list."),
                 predicate: Some(predicate.to_string()),
             });
             Vec::new()

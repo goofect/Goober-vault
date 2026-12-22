@@ -15,7 +15,7 @@ vi.mock("./host", async (importOriginal) => ({
 import { createRoot } from "solid-js";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { commands, commandsForCurrentWorkspace, installKeys, keyLabelsForCommand, unknownCommandDiagnostics } from "./commands";
+import { commands, installKeys, keyLabelsForCommand, unknownCommandDiagnostics } from "./commands";
 import type { LayoutDocument } from "./host";
 import { onAppearanceChange } from "./state/appearance";
 import { setState, state } from "./state/vault";
@@ -409,41 +409,9 @@ describe("layout editor command", () => {
     setState("layoutRegistry", null);
   });
 
-  it("appears for the active declared layout and opens that layout", () => {
-    const layout: LayoutDocument = {
-      spec: {
-        format: 1,
-        id: "layout-main",
-        name: null,
-        root: { node_type: "tabs", id: "root", panels: [] },
-        docks: [],
-      },
-      hash: "hash",
-      read_only: false,
-      diagnostics: [],
-      raw: {},
-    };
-    const onEdit = vi.fn();
-    window.addEventListener("workspace:layout-edit", onEdit);
-    expect(commandsForCurrentWorkspace().some((command) => command.id === "layout.edit")).toBe(true);
-    setState("layoutRegistry", { layouts: [layout], diagnostics: [] });
-    setState("activeLayoutId", "layout-main");
-    expect(commandsForCurrentWorkspace().some((command) => command.id === "layout.edit")).toBe(true);
-    commands.find((command) => command.id === "layout.edit")!.run();
-    expect(onEdit).toHaveBeenCalledOnce();
-    expect((onEdit.mock.calls[0][0] as CustomEvent).detail).toEqual({ layoutId: "layout-main" });
-    window.removeEventListener("workspace:layout-edit", onEdit);
-  });
-
-  it("opens the code fallback editor when no declared layout is selected", () => {
-    const onEdit = vi.fn();
-    window.addEventListener("workspace:layout-edit", onEdit);
-    expect(commandsForCurrentWorkspace().some((command) => command.id === "layout.edit")).toBe(true);
-    commands.find((command) => command.id === "layout.edit")!.run();
-    expect(onEdit).toHaveBeenCalledOnce();
-    expect((onEdit.mock.calls[0][0] as CustomEvent).detail).toEqual({ layoutId: null });
-    expect(state.activeLayoutId).toBeNull();
-    window.removeEventListener("workspace:layout-edit", onEdit);
+  it("has no separate command for the JSON editor: the layout maker opens it", () => {
+    expect(commands.some((command) => command.id === "layout.edit")).toBe(false);
+    expect(commands.some((command) => command.id === "layout.maker.show_json")).toBe(true);
   });
 });
 
@@ -586,7 +554,6 @@ describe("layout maker commands", () => {
     const { LAYOUT_MAKER_ACTIONS } = await import("./features/workspace/layoutMakerState");
     const ids = new Set(commands.map((command) => command.id));
     expect(ids.has("layout.maker.open")).toBe(true);
-    expect(ids.has("layout.edit")).toBe(true);
     for (const action of LAYOUT_MAKER_ACTIONS) expect(ids.has(action.id)).toBe(true);
   });
 });
