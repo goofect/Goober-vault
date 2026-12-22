@@ -13,7 +13,7 @@ function conflictLabel(conflict: WorkspaceConflict): string {
 }
 
 /** Vault-wide conflict review for catalog heads, schema heads, sync copies, and open editors. */
-export function ConflictsPanel() {
+export function ConflictList() {
   const [conflicts, setConflicts] = createSignal<WorkspaceConflict[]>([]);
   const [loading, setLoading] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
@@ -81,17 +81,15 @@ export function ConflictsPanel() {
   const selectedSession = () => editors().find((session) => session.path() === selectedEditor());
 
   return (
-    <section class="conflicts-panel" aria-label="Conflicts">
-      <header class="conflicts-panel-header">
-        <h2>Conflicts</h2>
-        <span aria-live="polite">{conflicts().length + editors().length} unresolved</span>
-        <button type="button" onClick={() => {
-          setMessage(null);
-          const vaultKey = state.vaultKey;
-          if (!vaultKey) return;
-          void host.workspaceConflicts().then(setConflicts).catch((cause: unknown) => setError(errorText(cause)));
-        }}>Refresh</button>
-      </header>
+    <section class="problems-panel-section" aria-label="Conflicts">
+      <h3>Conflicts</h3>
+      <span aria-live="polite">{conflicts().length + editors().length} unresolved</span>
+      <button type="button" onClick={() => {
+        setMessage(null);
+        const vaultKey = state.vaultKey;
+        if (!vaultKey) return;
+        void host.workspaceConflicts().then(setConflicts).catch((cause: unknown) => setError(errorText(cause)));
+      }}>Refresh conflicts</button>
       <Show when={error()}>{(text) => <p role="alert">Could not load conflicts: {text()}</p>}</Show>
       <Show when={message()}>{(text) => <p role="status">{text()}</p>}</Show>
       <Show when={loading()}><p role="status">Loading conflicts…</p></Show>
@@ -135,7 +133,7 @@ export function ConflictsPanel() {
       </Show>
       <Show when={editors().length > 0}>
         <section aria-label="Open editor conflicts">
-          <h3>Open editor conflicts</h3>
+          <h4>Open editor conflicts</h4>
           <label>
             Compare note
             <select value={selectedEditor() ?? ""} onChange={(event) => setSelectedEditor(event.currentTarget.value)}>

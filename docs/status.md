@@ -218,7 +218,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-WRK-04 | verified | `Workspace.test.tsx` (CI) |
 | REQ-WRK-05 | verified | `layout_panel_view_reads_expression_from_layout_file_and_rejects_unknown_ids`, `accepts_the_long_ids_the_layout_loader_generates` (CI) |
 | REQ-WRK-06 | built | No test names the behavior |
-| REQ-WRK-07 | verified | `diagnostics_panel_is_a_supported_builtin_panel_kind` (CI) |
+| REQ-WRK-07 | verified | `diagnostics_panel_is_a_supported_builtin_panel_kind`, `ProblemsPanel.test.tsx`, `ConflictList.test.tsx` (CI) |
 | REQ-WRK-08 | verified | `layout_saves_preserve_unknown_members_and_reject_stale_revisions`, `layout_edits_reject_new_reader_diagnostics_but_keep_existing_ones`, `layout_edit_noop_keeps_the_original_bytes` (CI) |
 | REQ-WRK-09 | verified | `Workspace.test.tsx` (CI) |
 | REQ-WRK-10 | verified | `commands.test.ts` (CI) |

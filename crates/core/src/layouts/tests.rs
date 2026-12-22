@@ -424,11 +424,7 @@ fn optional_panel_defaults_and_kind_specific_bindings_are_stable() {
         LayoutPanelEntry::FileTree { id, name, .. }
             if id == "main:/root/tabs/0:file_tree" && name == "File Tree"
     ));
-    assert!(matches!(
-        &panels[1],
-        LayoutPanelEntry::Conflicts { id, name, .. }
-            if id == "main:/root/tabs/1:conflicts" && name == "Conflicts"
-    ));
+    assert!(matches!(&panels[1], LayoutPanelEntry::Placeholder { .. }));
     assert!(matches!(
         &panels[2],
         LayoutPanelEntry::Editor {
@@ -485,7 +481,9 @@ fn optional_panel_defaults_and_kind_specific_bindings_are_stable() {
         LayoutPanelEntry::Canvas { view, name, .. }
             if view == "saved" && name == "Canvas"
     ));
-    assert!(document.diagnostics.is_empty());
+    // The removed conflicts panel is reported, and every other panel still loads.
+    assert_eq!(document.diagnostics.len(), 1);
+    assert_eq!(document.diagnostics[0].code, "layout_panel_kind_unknown");
 }
 
 #[test]

@@ -7,7 +7,7 @@ import type { LayoutDocument, LayoutEdit, LayoutNode } from "../../host";
 import { layoutOutline, type LayoutOutlineNode } from "./layoutTree";
 
 export const PANEL_KINDS = [
-  "editor", "file_tree", "record", "list", "table", "board", "tree", "graph", "diagnostics", "conflicts", "canvas",
+  "editor", "file_tree", "record", "list", "table", "board", "tree", "graph", "diagnostics", "canvas",
 ] as const;
 export type PanelKind = (typeof PANEL_KINDS)[number];
 
