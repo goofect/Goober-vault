@@ -13,7 +13,7 @@ The roadmap (revision 3) said the live `index.sqlite` should be created from `do
 1. **Decided earlier, so kept.** `links` has no `target_file_id`, `target_anchor` or `is_embed`, because links resolve at read time (A010). Because of that, `note_link_metrics` is not a view of the live index; the metrics are computed at read time and `in_degree` stays a deprecated alias of `in_degree_distinct` (A011).
 2. **Same data under another name.** `files.hash` is the contract's `content_hash`, `blocks.anchor` its `authored_anchor`, `properties.property_id` its `prop_id`, `properties.block_id` is the unscoped half of `scope_id`. These are renames only. They were not done here: each touches many SQL strings across the core and the Tauri crate, with no behaviour gained.
 3. **Live-only columns the readers need.** `files.size`, `lossy`, `frontmatter_*`, `title_key`, `fts_rowid`; `blocks.line_start`, `line_end`, `anchor_status`, `match_own`, `match_span`, `identity_key` (matching a changed note, REQ-IDN-20); `properties.value_json`, `conflict`, `conflict_kind`; `links.kind`, `line`, `wiki`. The contract is a subset here.
-4. **Not carried yet.** `files.revision` and `line_ending`, `blocks.heading_level` and `task_counts`. The `effective_*` views keep their legacy column shape (`target_id`, `has_conflict`, `limit_exceeded`) beside the contract's `status` and `value_int`, and the contract's versions are not in the live index. `tests/gate_oracle_fuzz.rs` fuzzes each schema's views against its own Rust model, `tests/schema_contract.rs` runs the checks a merge rule names on both, and `session/merge_tests.rs` checks that the live views, cache and Host response agree. The two models differ where the reference SQL does not follow the rulebook: the live views leave a conflicted scope out of a combining merge (REQ-PRP-09) and leave an empty value out. `scope_ancestry`, `scope_key_status`, `merge_walk`, `combining_scope_diagnostics` and `file_effective_properties` are therefore absent from the live schema.
+4. **Not carried yet.** `files.revision` and `line_ending`, `blocks.heading_level` and `task_counts`. The `effective_*` views keep their legacy column shape (`target_id`, `has_conflict`, `limit_exceeded`) beside the contract's `status` and `value_int`, and the contract's versions are not in the live index. `tests/gate_oracle_fuzz.rs` fuzzes each schema's views against its own Rust model, `tests/schema_contract.rs` runs the checks a merge rule names on both, and `session/merge_tests.rs` checks that the live views, cache and Host response agree. Both leave a conflicted scope out of a combining merge (REQ-PRP-09). The two models differ where the reference SQL does not follow the rulebook: the live views leave an empty value out. `scope_ancestry`, `scope_key_status`, `merge_walk`, `combining_scope_diagnostics` and `file_effective_properties` are therefore absent from the live schema.
 5. **Constraints, keys and indexes.** Comparing by column name did not show these. The live index does not enforce some contract CHECKs (`files.line_ending`; block `kind`, byte range, `heading_level` and `task_counts`; `links.is_embed`, which has no column), leaves `heading_path` and link byte ranges nullable, and has CHECKs, foreign keys and indexes of its own. They are recorded here, not fixed: adding a constraint needs the writers checked first.
 
 ## Consequences
@@ -147,7 +147,7 @@ view effective_extreme_properties: live-only column value_json
 view effective_extreme_properties: live-only column source_block_id
 view effective_extreme_properties: live-only column inheritance_depth
 view effective_extreme_properties: live-only column has_conflict
-view effective_extreme_properties: SQL differs (live 811ec568c81e, contract 9f9ecf572eb6)
+view effective_extreme_properties: SQL differs (live 811ec568c81e, contract c928a5fffb4c)
 view effective_list_properties: contract-only column file_id
 view effective_list_properties: contract-only column scope_id
 view effective_list_properties: contract-only column merge_mode
@@ -161,7 +161,7 @@ view effective_list_properties: live-only column value_json
 view effective_list_properties: live-only column source_block_id
 view effective_list_properties: live-only column inheritance_depth
 view effective_list_properties: live-only column has_conflict
-view effective_list_properties: SQL differs (live 081f7dda5149, contract ae07a302bcbf)
+view effective_list_properties: SQL differs (live 081f7dda5149, contract 3e44152e248d)
 view effective_merge_empty_properties: only in the live index
 view effective_properties: contract-only column file_id
 view effective_properties: contract-only column scope_id
