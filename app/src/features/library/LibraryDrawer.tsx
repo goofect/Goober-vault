@@ -4,6 +4,7 @@
 
 import { For, Match, Switch } from "solid-js";
 import { closeLibrary, libraryTab, setLibraryTab, type LibraryTab } from "./state";
+import { composing } from "../../ime";
 import { ReferencePanel } from "./ReferencePanel";
 import { SearchPanel } from "./SearchPanel";
 import { ReaderPanel } from "./ReaderPanel";
@@ -23,7 +24,7 @@ export function LibraryDrawer() {
       class="library-drawer"
       aria-label="Encyclopedia library"
       onKeyDown={(event) => {
-        if (event.key === "Escape" && !event.defaultPrevented) closeLibrary();
+        if (event.key === "Escape" && !event.defaultPrevented && !composing(event)) closeLibrary();
       }}
     >
       <div class="library-tabs" role="tablist" aria-label="Library views">
