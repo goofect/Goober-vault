@@ -2020,6 +2020,76 @@ fn arranging_moves_panels_with_their_ids_and_keeps_unknown_members() {
 }
 
 #[test]
+fn a_space_can_keep_its_size_and_an_unusable_one_is_reported() {
+    let document = parse_layout(
+        json!({
+            "format": 2, "id": "main",
+            "root": { "type": "row", "children": [
+                { "tabs": [{ "kind": "editor" }], "keep": { "width": 240, "height": "tall" } },
+                { "tabs": [{ "kind": "editor" }], "keep": 5 }
+            ] },
+            "docks": { "left": { "tabs": [{ "kind": "file_tree" }], "keep": { "width": 264.5 } } }
+        })
+        .to_string()
+        .as_bytes(),
+        "main",
+    )
+    .unwrap();
+    let LayoutNode::Split { children, .. } = &document.spec.root else {
+        panic!("expected a split");
+    };
+    let keeps = children
+        .iter()
+        .map(|child| match &child.node {
+            LayoutNode::Tabs { keep, .. } => keep.map(|keep| (keep.width, keep.height)),
+            _ => panic!("expected tabs"),
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(keeps, [Some((Some(240.0), None)), None]);
+    assert_eq!(document.spec.docks[0].keep.unwrap().width, Some(264.5));
+    let reported = document
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == "layout_keep_invalid")
+        .map(|diagnostic| diagnostic.path.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        reported,
+        ["/root/children/0/keep/height", "/root/children/1/keep"]
+    );
+}
+
+#[test]
+fn arranging_writes_the_sizes_spaces_keep_and_leaves_the_rest_of_keep_alone() {
+    let mut file = arranged_file();
+    file["docks"]["right"]["keep"] = json!({ "width": 240, "later": true });
+    let edit = |space: Value, dock: Value| {
+        json!({
+            "op": "arrange",
+            "root": { "node": "tabs", "from": null, "panels": [], "keep": space },
+            "docks": [{ "side": "right", "size": 0.2, "panels": [], "keep": dock }]
+        })
+    };
+    let edited = arrange(
+        &file,
+        edit(json!({ "height": 180.4 }), json!({ "width": 241 })),
+    )
+    .unwrap();
+    assert_eq!(edited["root"]["keep"], json!({ "height": 180 }));
+    assert_eq!(
+        edited["docks"]["right"]["keep"],
+        json!({ "width": 240, "later": true })
+    );
+    let edited = arrange(&file, edit(Value::Null, json!({ "width": 300 }))).unwrap();
+    assert!(edited["root"].get("keep").is_none());
+    assert_eq!(edited["docks"]["right"]["keep"]["width"], 300);
+    let edited = arrange(&file, edit(Value::Null, Value::Null)).unwrap();
+    assert_eq!(edited["docks"]["right"]["keep"], json!({ "later": true }));
+    let edited = arrange(&file, edit(json!({ "width": 3 }), Value::Null)).unwrap();
+    assert_eq!(edited, file);
+}
+
+#[test]
 fn arranging_can_turn_a_dock_into_an_ordinary_space() {
     let edited = arrange(
         &arranged_file(),
