@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { commandsForCurrentWorkspace, keyLabelsForCommand, type Command } from "../../commands";
-import { host, type LinkSuggestion } from "../../host";
+import { errorText, host, type LinkSuggestion } from "../../host";
 import { openNote } from "../../state/vault";
 import { registerPaletteOpener, type PaletteMode } from "./paletteState";
 
@@ -15,14 +15,18 @@ export function CommandPalette(props: CommandPaletteProps = {}) {
   const [query, setQuery] = createSignal("");
   const [activeIndex, setActiveIndex] = createSignal(0);
   const [mode, setMode] = createSignal<PaletteMode>("commands");
-  /** The notes found, and the text they were found for. */
-  const [found, setFound] = createSignal<{ term: string; notes: LinkSuggestion[] } | null>(null);
+  /** The notes found, the text they were found for, and why there are none if the read failed. */
+  const [found, setFound] = createSignal<{ term: string; notes: LinkSuggestion[]; failed: string } | null>(null);
   let asked = 0;
   const lookUp = async (term: string) => {
     const ask = ++asked;
-    const notes = await host.linkSuggest(term, 20).catch(() => [] as LinkSuggestion[]);
+    let failed = "";
+    const notes = await host.linkSuggest(term, 20).catch((error: unknown) => {
+      failed = `Could not load: ${errorText(error)}`;
+      return [] as LinkSuggestion[];
+    });
     // An answer for text that has since changed is dropped.
-    if (ask === asked) setFound({ term, notes: notes.filter((note) => !note.concept) });
+    if (ask === asked) setFound({ term, failed, notes: notes.filter((note) => !note.concept) });
   };
   const availableCommands = createMemo<readonly Command[]>(() => {
     if (props.commands) return props.commands;
@@ -52,7 +56,7 @@ export function CommandPalette(props: CommandPaletteProps = {}) {
   });
   /** While newer text is being looked up, the rows are for the older text. */
   const stale = () => mode() === "notes" && found()?.term !== query();
-  const emptyText = () => (mode() === "commands" ? "No matching commands." : "No matching notes.");
+  const emptyText = () => (mode() === "commands" ? "No matching commands." : found()?.failed || "No matching notes.");
   const title = () => (mode() === "commands" ? "Command palette" : "Go to note");
 
   // Arrow keys can move past the visible part of a long list: keep the active option in view.
