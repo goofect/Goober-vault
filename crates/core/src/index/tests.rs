@@ -7300,7 +7300,7 @@ fn effective_property_scope_limit_does_not_return_a_partial_merge() {
             .conn
             .execute(
                 "INSERT INTO blocks(block_id,file_id,parent_id,ordinal,kind,task_status,
-                       line_start,line_end,byte_start,byte_end,anchor,anchor_status,heading_path)
+                       line_start,line_end,byte_start,byte_end,authored_anchor,anchor_status,heading_path)
                      VALUES(?1,?2,?3,?4,'paragraph',NULL,1,1,0,0,NULL,NULL,NULL)",
                 params![block_id, file_id, parent_id, max_ordinal + 258 - depth],
             )
@@ -7698,7 +7698,7 @@ fn effective_merge_views_cache_and_resolver_match_d103() {
                 "properties",
                 "SELECT block_id,key,origin,value_type,value_text,value_num,value_json,
                         byte_start,byte_end,conflict
-                   FROM properties WHERE file_id=?1 ORDER BY property_id",
+                   FROM properties WHERE file_id=?1 ORDER BY prop_id",
                 "properties_by_file_id",
             ),
             (
@@ -8258,7 +8258,7 @@ fn effective_merge_views_cache_and_resolver_match_d103() {
             .conn
             .execute(
                 "INSERT INTO blocks(block_id,file_id,parent_id,ordinal,kind,task_status,
-                       line_start,line_end,byte_start,byte_end,anchor,anchor_status,heading_path)
+                       line_start,line_end,byte_start,byte_end,authored_anchor,anchor_status,heading_path)
                      VALUES(?1,?2,?3,?4,'paragraph',NULL,1,1,0,0,NULL,NULL,NULL)",
                 params![block_id, file_id, parent_id, max_ordinal + 257 - depth],
             )
@@ -8411,7 +8411,7 @@ fn depth_limited_provenance_matches_views_cache_and_resolver_in_every_mode() {
             .conn
             .execute(
                 "INSERT INTO blocks(block_id,file_id,parent_id,ordinal,kind,task_status,
-                       line_start,line_end,byte_start,byte_end,anchor,anchor_status,heading_path)
+                       line_start,line_end,byte_start,byte_end,authored_anchor,anchor_status,heading_path)
                      VALUES(?1,?2,?3,?4,'paragraph',NULL,1,1,0,0,NULL,NULL,NULL)",
                 params![
                     format!("scope-{depth}"),
@@ -8547,7 +8547,7 @@ fn block_keys_reject_cycles_and_id_collisions() {
     assert!(idx
         .conn
         .execute(
-            "INSERT INTO files(file_id,path,size,hash,title,title_key) VALUES('x:1','Z.md',0,'h','Z','z')",
+            "INSERT INTO files(file_id,path,size,content_hash,title,title_key) VALUES('x:1','Z.md',0,'h','Z','z')",
             []
         )
         .is_err());
@@ -8682,7 +8682,7 @@ fn conflicted_properties_record_why() {
     idx.sync(&Vault::open(dir.path()).unwrap()).unwrap();
     let kinds: Vec<(String, Option<String>, bool)> = idx
         .conn
-        .prepare("SELECT key,conflict_kind,conflict FROM properties ORDER BY key,property_id")
+        .prepare("SELECT key,conflict_kind,conflict FROM properties ORDER BY key,prop_id")
         .unwrap()
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
         .unwrap()

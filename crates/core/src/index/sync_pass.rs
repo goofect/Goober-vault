@@ -412,7 +412,7 @@ impl Index {
         let mut known: HashMap<String, Row> = HashMap::new();
         let mut stmt = self
             .conn
-            .prepare("SELECT file_id, path, hash, size, modified FROM files")?;
+            .prepare("SELECT file_id, path, content_hash, size, modified FROM files")?;
         let rows = stmt.query_map([], |r| {
             Ok((
                 r.get::<_, String>(1)?,
@@ -1098,7 +1098,7 @@ fn indexed_blocks(
     file_id: &str,
 ) -> Result<Option<(Vec<crate::matching::Piece>, Vec<Before>)>> {
     let mut stmt = tx.prepare_cached(
-        "SELECT block_id, match_own, anchor, match_span, identity_key
+        "SELECT block_id, match_own, authored_anchor, match_span, identity_key
          FROM blocks WHERE file_id=?1 ORDER BY ordinal",
     )?;
     let mut rows = stmt.query([file_id])?;

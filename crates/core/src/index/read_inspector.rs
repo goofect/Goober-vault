@@ -11,7 +11,7 @@ where
         let row = self
             .conn
             .query_row(
-                "SELECT f.path,b.ordinal,b.anchor,f.hash FROM blocks b
+                "SELECT f.path,b.ordinal,b.authored_anchor,f.content_hash FROM blocks b
                  JOIN files f ON f.file_id=b.file_id WHERE b.block_id=?1",
                 [block_id],
                 |row| {
@@ -105,7 +105,7 @@ where
         }
         let mut stmt = self.conn.prepare_cached(
             "SELECT block_id,lower(key),conflict_kind FROM properties
-             WHERE file_id=?1 AND conflict=1 ORDER BY property_id",
+             WHERE file_id=?1 AND conflict=1 ORDER BY prop_id",
         )?;
         let rows = stmt
             .query_map([file_id], |row| {
@@ -149,7 +149,7 @@ where
         let mut stmt = self.conn.prepare_cached(
             "SELECT block_id,key,origin,value_type,value_text,COALESCE(value_num,value_int),value_json,
                     byte_start,byte_end,conflict
-             FROM properties WHERE file_id=?1 ORDER BY property_id",
+             FROM properties WHERE file_id=?1 ORDER BY prop_id",
         )?;
         let mut property_json = HashMap::new();
         let rows = stmt.query_map([&file_id], |row| {
@@ -339,7 +339,7 @@ where
         let (file_id, revision) = self
             .conn
             .query_row(
-                "SELECT file_id,size,modified,hash FROM files WHERE path=?1",
+                "SELECT file_id,size,modified,content_hash FROM files WHERE path=?1",
                 [path],
                 |row| {
                     Ok((
@@ -861,7 +861,7 @@ where
                AND (?4 IS NULL OR
                     (?4=1 AND p.origin='catalog') OR
                     (?4=0 AND p.origin!='catalog'))
-             ORDER BY p.property_id",
+             ORDER BY p.prop_id",
         )?;
         let block_id = match target {
             crate::metadata::PropertyTarget::File => None,

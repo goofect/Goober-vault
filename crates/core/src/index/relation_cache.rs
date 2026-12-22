@@ -300,7 +300,7 @@ pub(super) fn refresh_relation_caches(
                     p.byte_start,p.byte_end,f.file_id
              FROM properties p JOIN files f ON f.file_id=p.file_id
              WHERE p.conflict=0 AND p.value_type IN ('link','list') {source_filter}
-             ORDER BY f.path,p.key,p.block_id,p.property_id"
+             ORDER BY f.path,p.key,p.block_id,p.prop_id"
         );
         let mut stmt = tx.prepare_cached(&query)?;
         let rows = stmt

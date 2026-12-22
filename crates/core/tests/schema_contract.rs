@@ -23,10 +23,10 @@ fn both() -> [(&'static str, Connection); 2] {
 }
 
 fn file(conn: &Connection, id: &str, path: &str) {
-    let sql = if conn.prepare("SELECT content_hash FROM files").is_ok() {
+    let sql = if conn.prepare("SELECT revision FROM files").is_ok() {
         "INSERT INTO files(file_id, path, title, content_hash, revision, line_ending) VALUES (?1, ?2, ?1, 'h', 1, 'lf')"
     } else {
-        "INSERT INTO files(file_id, path, size, hash, title, title_key) VALUES (?1, ?2, 1, 'h', ?1, ?1)"
+        "INSERT INTO files(file_id, path, size, content_hash, title, title_key) VALUES (?1, ?2, 1, 'h', ?1, ?1)"
     };
     conn.execute(sql, params![id, path]).unwrap();
 }
@@ -139,7 +139,7 @@ fn live(mode: &str, declared: Option<&str>) -> Connection {
     c.execute_batch(notes_core::index::live_index_schema())
         .unwrap();
     c.pragma_update(None, "foreign_keys", "ON").unwrap();
-    c.execute("INSERT INTO files(file_id,path,size,hash,title,title_key) VALUES('fa','a.md',1,'h','a','a')", [])
+    c.execute("INSERT INTO files(file_id,path,size,content_hash,title,title_key) VALUES('fa','a.md',1,'h','a','a')", [])
         .unwrap();
     for (id, parent, ordinal) in [("p", None, 0), ("ch", Some("p"), 1)] {
         c.execute(
