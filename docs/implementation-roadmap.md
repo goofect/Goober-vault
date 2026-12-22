@@ -1669,9 +1669,9 @@ A `follow_focus` panel MUST track the last focused editor's note without taking 
 
 #### REQ-WRK-07: Problems need no view file
 
-One Problems panel (`diagnostics`) MUST list diagnostics, conflicts, identity reviews and theme warnings, with a filter for each of the last three, and MUST work without a saved view. No other panel or popup lists them.
+One Problems panel (`diagnostics`) MUST list diagnostics, conflicts, identity reviews and theme warnings, with a filter for each of the last three, and MUST work without a saved view. No other panel or popup lists them. The command `show-problems` ("Show problems") MUST open it under any layout without writing a layout file, and a diagnostic row that names a note MUST open that note.
 
-- **Done when:** `diagnostics_panel_is_a_supported_builtin_panel_kind` passes, as do `ProblemsPanel.test.tsx` and `ConflictList.test.tsx`.
+- **Done when:** `diagnostics_panel_is_a_supported_builtin_panel_kind` passes, as do `ProblemsPanel.test.tsx`, `ConflictList.test.tsx` and the "Show problems" tests in `Workspace.test.tsx`.
 - **Approval:** approved
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#layouts)
 

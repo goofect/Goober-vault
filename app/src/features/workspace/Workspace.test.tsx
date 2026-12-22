@@ -2080,3 +2080,95 @@ describe("fallback workspace", () => {
     panel.dispose();
   });
 });
+
+describe("Show problems (REQ-WRK-07)", () => {
+  const showProblems = () => commandsForCurrentWorkspace().find((command) => command.id === "show-problems")!.run();
+  const PANEL = "show-problems";
+
+  /** Areas answer `getPanel` from the layout they were last given, as Dockview does. */
+  function followAreaLayouts() {
+    const setActive = vi.fn();
+    for (const { api } of dock.areaApis) {
+      api.getPanel.mockImplementation((id: string) => api.fromJSON.mock.calls.at(-1)?.[0].panels[id]
+        ? { api: { setActive: () => setActive(id) } }
+        : undefined);
+    }
+    return setActive;
+  }
+
+  it("adds the Problems panel to the right dock of the fallback and opens that dock", () => {
+    mount(1200, 800);
+    const setActive = followAreaLayouts();
+    root.querySelector<HTMLButtonElement>('[aria-label="Fold dock right"]')!.click();
+
+    showProblems();
+
+    expect(projectedDockPanel("right", PANEL)).toMatchObject({ contentComponent: "diagnostics", title: "Problems" });
+    expect(projectedDockPanel("right", "fallback-record")).toBeDefined();
+    expect(projectedDockPanel("left", PANEL)).toBeUndefined();
+    expect(setActive).toHaveBeenCalledWith(PANEL);
+    expect(root.querySelector('[aria-label="Fold dock right"]')).not.toBeNull();
+  });
+
+  it("keeps the panel when a window resize rebuilds the fallback docks", () => {
+    mount(1200, 800);
+    followAreaLayouts();
+    showProblems();
+    const before = dock.areaApis.length;
+
+    Object.defineProperty(dock.workspaceElement!, "clientWidth", { configurable: true, value: 900 });
+    dock.resizeCallback!([], {} as ResizeObserver);
+    return new Promise<void>((resolve) => requestAnimationFrame(() => {
+      expect(dock.areaApis.length).toBeGreaterThan(before);
+      const right = dock.areaApis.filter(({ element }) => element.isConnected
+        && element.closest("[data-dock-id]")?.getAttribute("data-dock-id") === "right").at(-1)!;
+      const applied = right.api.fromJSON.mock.calls.at(-1)![0];
+      expect(applied.panels[PANEL]).toBeDefined();
+      expect(applied.grid.root.data[0].data.activeView).toBe(PANEL);
+      resolve();
+    }));
+  });
+
+  it("does not report a move when applying the layout with the panel moves a tab", () => {
+    mount(1200, 800);
+    setState("notice", null);
+    followAreaLayouts();
+    for (const { api } of dock.areaApis) {
+      const moved = (api.onDidMovePanel.mock.calls as unknown[][])[0][0] as (event: unknown) => void;
+      api.fromJSON.mockImplementation(() => moved({ panel: { id: "fallback-record", title: "Record" }, to: { id: "group" } }));
+    }
+
+    showProblems();
+
+    expect(state.notice).toBeNull();
+  });
+
+  it("makes a right dock for a layout without one, which folding closes", () => {
+    mount(1200, 800);
+    setState({ layoutRegistry: { layouts: [declaredLayout("Alpha")], diagnostics: [] }, activeLayoutId: "alpha" });
+    followAreaLayouts();
+    showProblems();
+    followAreaLayouts();
+
+    expect(projectedDockPanel("problems", PANEL)).toMatchObject({ contentComponent: "diagnostics" });
+    root.querySelector<HTMLButtonElement>('[aria-label="Fold dock problems"]')!.click();
+    expect(root.querySelector('[data-dock-id="problems"]')).toBeNull();
+    expect(hostMock.layoutSave).not.toHaveBeenCalled();
+  });
+
+  it("brings a declared Problems panel forward instead of adding another", () => {
+    mount(1200, 800);
+    const layout = dockedLayout();
+    const [left] = layout.spec.docks;
+    layout.spec.docks = [{ ...left, root: { node_type: "tabs", id: "dock-tabs", panels: [
+      { id: "declared-problems", name: "Problems", kind: "diagnostics", raw: {} },
+    ] } }];
+    setState({ layoutRegistry: { layouts: [layout], diagnostics: [] }, activeLayoutId: "alpha" });
+    const setActive = followAreaLayouts();
+
+    showProblems();
+
+    expect(setActive).toHaveBeenCalledWith("declared-problems");
+    expect(root.querySelector('[data-dock-id="problems"]')).toBeNull();
+  });
+});
