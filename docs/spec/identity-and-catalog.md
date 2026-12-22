@@ -77,6 +77,10 @@ Rules: REQ-IDN-24.
 
 Indexing does not mint an ID for every block. A block without one gets a handle that is good only for the revision it was read from. An ID is minted when something durable needs one (REQ-IDN-13).
 
+A handle reads `provisional:v3:<note path in hex>:<hash>`, where the hash covers the note's text and the block. Any change to the note therefore expires every handle read from it, and views of that note's blocks receive them anew. Older handles, which did not depend on the text, are no longer accepted. Aliases recorded from them by earlier versions still resolve.
+
+A block moved in front of blocks that read the same keeps its own ID, and they keep theirs under their new places.
+
 ## Device state
 
 Rules: REQ-IDN-23.

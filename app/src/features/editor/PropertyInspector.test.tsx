@@ -120,6 +120,35 @@ afterEach(() => {
 });
 
 describe("PropertyInspector", () => {
+  it("follows the cursor again when a temporary block reference has expired", async () => {
+    const temporary = { scope: "block", block_id: "provisional:v3:41:00" } as const;
+    host.propertyInspector.mockResolvedValue({
+      ...snapshot,
+      breadcrumb: [{ target: temporary, label: "Heading" }, ...snapshot.breadcrumb],
+    });
+    root = document.createElement("div");
+    document.body.append(root);
+    const [version, setVersion] = createSignal(1);
+    dispose = render(() => <PropertyInspector path="A.md" line={8} indexVersion={version()} disabled={() => false} applyMarkdownPatch={applyMarkdownPatch} />, root);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const crumb = [...root.querySelectorAll('[aria-label="Property scope"] button')]
+      .find((button) => button.textContent === "Heading") as HTMLButtonElement;
+    crumb.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(host.propertyInspector).toHaveBeenLastCalledWith("A.md", 8, temporary);
+
+    // The note was saved, so the reference no longer names a block.
+    host.propertyInspector.mockImplementation((_path, _line, target) => target
+      ? Promise.reject(new Error("property scope is not in this note"))
+      : Promise.resolve(snapshot));
+    setVersion(2);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(host.propertyInspector).toHaveBeenLastCalledWith("A.md", 8, undefined);
+    expect(root.textContent).not.toContain("property scope is not in this note");
+  });
+
   it("shows a scope breadcrumb and an inherited value with a source pill", async () => {
     await mount();
     expect(host.propertyInspector).toHaveBeenCalledWith("A.md", 8, undefined);
