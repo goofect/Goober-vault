@@ -75,6 +75,7 @@ describe("New concept", () => {
     await open();
     expect(get("Name").value).toBe("Free Will");
     expect(get("ID").value).toBe("free-will");
+    expect([...root.querySelectorAll("option")].map((o) => o.textContent)).toEqual(["Topics", "New scheme…"]);
     expect(concepts.add).not.toHaveBeenCalled();
 
     await type("Scope note", "the ability to choose");
