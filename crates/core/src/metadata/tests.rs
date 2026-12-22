@@ -2103,7 +2103,10 @@ fn making_a_block_portable_is_revision_checked_and_idempotent() {
     let base = vault.read_note("A.md").unwrap();
     let analysis = analyze(base.text().unwrap());
     let fingerprint = block_fingerprints("A.md", base.text().unwrap(), &analysis)[0].clone();
-    let block_id = catalog.identities_or_provisional(&[fingerprint]).unwrap()[0].clone();
+    let block_id = catalog
+        .identities_or_provisional(std::slice::from_ref(&fingerprint), base.text().unwrap())
+        .unwrap()[0]
+        .clone();
 
     let first = make_block_portable(&vault, &catalog, "A.md", &base.revision, &block_id).unwrap();
     let PortableEdit::Saved {
@@ -2119,10 +2122,11 @@ fn making_a_block_portable_is_revision_checked_and_idempotent() {
         fs::read_to_string(dir.path().join("A.md")).unwrap(),
         format!("A paragraph. ^{anchor}\n")
     );
-    assert!(catalog.resolve_identity(&block_id).unwrap() != block_id);
-
     let after_first_events = catalog.events().len();
     let current = vault.read_note("A.md").unwrap();
+    // The handle was read from the text before the anchor was written.
+    assert!(make_block_portable(&vault, &catalog, "A.md", &current.revision, &block_id).is_err());
+    let block_id = catalog.identity_for(&fingerprint).unwrap().unwrap();
     let again =
         make_block_portable(&vault, &catalog, "A.md", &current.revision, &block_id).unwrap();
     assert!(matches!(
@@ -2145,7 +2149,7 @@ fn making_a_block_portable_is_revision_checked_and_idempotent() {
 }
 
 #[test]
-fn indexing_recovery_links_a_saved_deterministic_anchor_to_its_identity() {
+fn indexing_recovery_mints_the_identity_of_a_saved_deterministic_anchor() {
     let dir = tempfile::tempdir().unwrap();
     let local = tempfile::tempdir().unwrap();
     let catalog = Catalog::open(dir.path(), &local.path().join("device.json")).unwrap();
@@ -2157,13 +2161,15 @@ fn indexing_recovery_links_a_saved_deterministic_anchor_to_its_identity() {
     let analysis = analyze(&anchored);
     let fingerprints = block_fingerprints("A.md", &anchored, &analysis);
     assert_eq!(fingerprints[0], fingerprint);
-    let provisional = Catalog::provisional_id(&fingerprint).unwrap();
-    let mut ids = vec![provisional.clone()];
+    let mut ids = vec![Catalog::provisional_id(&fingerprint, &anchored).unwrap()];
 
     recover_portable_identities(&catalog, &analysis, &fingerprints, &mut ids).unwrap();
 
     assert!(!ids[0].starts_with(crate::catalog::PROVISIONAL_PREFIX));
-    assert_eq!(catalog.resolve_identity(&provisional).unwrap(), ids[0]);
+    assert_eq!(
+        catalog.identity_for(&fingerprint).unwrap().as_ref(),
+        Some(&ids[0])
+    );
 }
 
 #[test]
@@ -2391,7 +2397,9 @@ fn property_edits_mint_only_the_block_they_target() {
     let source = file.text().unwrap();
     let analysis = analyze(source);
     let fingerprints = block_fingerprints("A.md", source, &analysis);
-    let ids = catalog.identities_or_provisional(&fingerprints).unwrap();
+    let ids = catalog
+        .identities_or_provisional(&fingerprints, source)
+        .unwrap();
     assert!(ids.iter().all(|id| id.starts_with("provisional:")));
     let second = analysis
         .blocks
@@ -2409,13 +2417,11 @@ fn property_edits_mint_only_the_block_they_target() {
     )
     .unwrap();
     assert_eq!(minted(&catalog), 1, "only the targeted block is minted");
-    assert!(uuid::Uuid::parse_str(&catalog.resolve_identity(&ids[second]).unwrap()).is_ok());
-    assert!(
-        !catalog
-            .resolve_identity(&ids[second])
-            .unwrap()
-            .starts_with(crate::catalog::PROVISIONAL_PREFIX)
-    );
+    let stored = catalog
+        .identity_for(&fingerprints[second])
+        .unwrap()
+        .unwrap();
+    assert!(uuid::Uuid::parse_str(&stored).is_ok());
 }
 
 fn fingerprints_of(path: &str, source: &str) -> Vec<BlockFingerprint> {
@@ -2476,7 +2482,9 @@ fn deleting_one_of_two_identical_blocks_does_not_pass_its_identity_to_the_other(
 
     // Section A is deleted outside the app: B's block keeps B's identity.
     let remaining = fingerprints_of("N.md", "# B\n\nTODO\n");
-    let found = catalog.identities_or_provisional(&remaining).unwrap();
+    let found = catalog
+        .identities_or_provisional(&remaining, "# B\n\nTODO\n")
+        .unwrap();
     assert_eq!(found[1], in_b);
     assert_ne!(found[1], in_a);
 }
@@ -2682,7 +2690,10 @@ fn a_refused_property_edit_leaves_the_file_and_the_draft_unchanged() {
     let catalog = Catalog::open(dir.path(), &local.path().join("device.json")).unwrap();
     let analysis = analyze(source);
     let fingerprints = block_fingerprints("item.md", source, &analysis);
-    let id = catalog.identities_or_provisional(&fingerprints).unwrap()[0].clone();
+    let id = catalog
+        .identities_or_provisional(&fingerprints, source)
+        .unwrap()[0]
+        .clone();
     let target = PropertyTarget::Block(id);
     let patch = PropertyPatch::Set(Value::String("item #3".into()));
     let saved = patch_property(

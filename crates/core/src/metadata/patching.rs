@@ -428,8 +428,8 @@ pub fn make_block_portable(
     catalog.refresh()?;
     let analysis = analyze(source);
     let fingerprints = catalog.fingerprints(path, source, &analysis);
-    let raw_ids = catalog.identities_or_provisional(&fingerprints)?;
-    let wanted = catalog.resolve_identity(block_id)?;
+    let raw_ids = catalog.identities_or_provisional(&fingerprints, source)?;
+    let wanted = catalog.resolve_handle(block_id)?;
     let matches = raw_ids
         .iter()
         .enumerate()
@@ -478,7 +478,6 @@ pub fn make_block_portable(
         SaveOutcome::Saved { revision } => {
             let identity_warning = catalog
                 .mint_identity(fingerprint)
-                .and_then(|canonical| catalog.add_alias(&raw_ids[ordinal], &canonical))
                 .err()
                 .map(|error| error.to_string());
             Ok(PortableEdit::Saved {
@@ -613,11 +612,11 @@ pub(super) fn prepare_property_patch_source(
 
     let analysis = analyze(source);
     let fingerprints = catalog.fingerprints(path, source, &analysis);
-    let mut raw_ids = catalog.identities_or_provisional(&fingerprints)?;
+    let mut raw_ids = catalog.identities_or_provisional(&fingerprints, source)?;
     let target_ordinal = match &target {
         PropertyTarget::File => None,
         PropertyTarget::Block(id) => {
-            let wanted = catalog.resolve_identity(id)?;
+            let wanted = catalog.resolve_handle(id)?;
             Some(
                 raw_ids
                     .iter()
@@ -684,10 +683,7 @@ pub(super) fn prepare_property_patch_source(
     if let Some(ordinal) = target_ordinal
         && raw_ids[ordinal].starts_with(crate::catalog::PROVISIONAL_PREFIX)
     {
-        let provisional = raw_ids[ordinal].clone();
-        let canonical = catalog.mint_identity(&fingerprints[ordinal])?;
-        catalog.add_alias(&provisional, &canonical)?;
-        raw_ids[ordinal] = canonical;
+        raw_ids[ordinal] = catalog.mint_identity(&fingerprints[ordinal])?;
     }
     let block_ids = raw_ids
         .iter()
@@ -808,8 +804,8 @@ pub fn toggle_task(
     catalog.refresh()?;
     let analysis = analyze(source);
     let fingerprints = catalog.fingerprints(path, source, &analysis);
-    let ids = catalog.identities_or_provisional(&fingerprints)?;
-    let canonical = catalog.resolve_identity(block_id)?;
+    let ids = catalog.identities_or_provisional(&fingerprints, source)?;
+    let canonical = catalog.resolve_handle(block_id)?;
     let ordinal = ids
         .iter()
         .position(|id| catalog.resolve_identity(id).ok().as_deref() == Some(canonical.as_str()))

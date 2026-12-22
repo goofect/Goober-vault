@@ -271,6 +271,10 @@ struct MoveJournal {
     identity_error: Option<String>,
     #[serde(default)]
     identity_attempts: u32,
+    /// Blocks reading the same as a moved one, with the places the move renumbers them to.
+    /// Worked out before anything is written.
+    #[serde(default)]
+    twins: Vec<Renumbered>,
     referrers: Vec<NoteRewrite>,
     #[serde(default)]
     sweep_pending: bool,
@@ -283,9 +287,14 @@ struct MoveJournal {
     structure_checked: bool,
 }
 
+/// A stored ID with its place before and after a move.
+type Renumbered = (String, BlockFingerprint, BlockFingerprint);
+
 struct SelectedBlock {
     analysis: Analysis,
     fingerprints: Vec<BlockFingerprint>,
+    /// Stored IDs, or handles for the text the block was selected from.
+    ids: Vec<String>,
     ordinal: usize,
 }
 
@@ -338,8 +347,8 @@ fn select_block(
 ) -> Result<SelectedBlock> {
     let analysis = analyze(source);
     let fingerprints = catalog.fingerprints(path, source, &analysis);
-    let ids = catalog.identities_or_provisional(&fingerprints)?;
-    let wanted = catalog.resolve_identity(block_id)?;
+    let ids = catalog.identities_or_provisional(&fingerprints, source)?;
+    let wanted = catalog.resolve_handle(block_id)?;
     let mut found = None;
     for (ordinal, id) in ids.iter().enumerate() {
         if catalog.resolve_identity(id)? == wanted {
@@ -357,6 +366,7 @@ fn select_block(
     Ok(SelectedBlock {
         analysis,
         fingerprints,
+        ids,
         ordinal,
     })
 }
@@ -1463,13 +1473,9 @@ fn report_for(vault: &Vault, journal: &MoveJournal) -> BlockMoveReport {
 /// Each moved block's ID with its fingerprint in the source and in the destination.
 fn moved_fingerprints(
     catalog: &Catalog,
-    root: &Path,
     journal: &MoveJournal,
+    text: &str,
 ) -> Result<Vec<(String, BlockFingerprint, BlockFingerprint)>> {
-    let path = root.join(&journal.destination);
-    let bytes = fs::read(&path).map_err(|error| io_error(&path, error))?;
-    let text = std::str::from_utf8(&bytes)
-        .map_err(|_| Error::InvalidEncoding(journal.destination.clone()))?;
     let analysis = analyze(text);
     let anchored = |anchor: &str| {
         let matches = analysis
@@ -1525,21 +1531,87 @@ fn moved_fingerprints(
     Ok(moved)
 }
 
+/// Stored IDs of the blocks reading the same as a moved one, wherever the move renumbers
+/// them: those left in the source close the gap, and those in the destination make room.
+/// Reads both notes as they are before the move.
+fn renumbered_twins(
+    vault: &Vault,
+    catalog: &Catalog,
+    journal: &MoveJournal,
+) -> Result<Vec<Renumbered>> {
+    let moved = moved_fingerprints(catalog, journal, &journal.destination_after)?;
+    let same_text = |a: &BlockFingerprint, b: &BlockFingerprint| {
+        *a == BlockFingerprint {
+            occurrence_rank: a.occurrence_rank,
+            ..b.clone()
+        }
+    };
+    let mut twins = Vec::new();
+    for (path, leaving) in [(&journal.source, true), (&journal.destination, false)] {
+        // A note the move creates has no blocks yet.
+        if !leaving && journal.destination_create_only {
+            continue;
+        }
+        let file = vault.read_note(path)?;
+        let text = file.text_lossy();
+        let mut before = catalog.fingerprints(path, &text, &analyze(&text));
+        before.sort_by_key(|fingerprint| fingerprint.occurrence_rank);
+        // The places the moved blocks vacate here, or take up.
+        let places = moved
+            .iter()
+            .map(|(_, from, to)| if leaving { from } else { to })
+            .collect::<Vec<_>>();
+        for (index, place) in places.iter().enumerate() {
+            if places[..index].iter().any(|seen| same_text(seen, place)) {
+                continue;
+            }
+            let ranks = places
+                .iter()
+                .filter(|other| same_text(other, place))
+                .map(|other| other.occurrence_rank)
+                .collect::<std::collections::BTreeSet<_>>();
+            let staying = before.iter().filter(|block| {
+                same_text(block, place) && !(leaving && ranks.contains(&block.occurrence_rank))
+            });
+            let free = (0..).filter(|rank| leaving || !ranks.contains(rank));
+            for (block, rank) in staying.zip(free) {
+                if block.occurrence_rank == rank {
+                    continue;
+                }
+                if let Some(id) = catalog.identity_for(block)? {
+                    let after = BlockFingerprint {
+                        occurrence_rank: rank,
+                        ..block.clone()
+                    };
+                    twins.push((id, block.clone(), after));
+                }
+            }
+        }
+    }
+    Ok(twins)
+}
+
 fn record_identity_transition(root: &Path, catalog: &Catalog, journal: &MoveJournal) -> Result<()> {
     catalog.refresh()?;
-    for (block_id, from, to) in moved_fingerprints(catalog, root, journal)? {
+    let path = root.join(&journal.destination);
+    let bytes = fs::read(&path).map_err(|error| io_error(&path, error))?;
+    let text = std::str::from_utf8(&bytes)
+        .map_err(|_| Error::InvalidEncoding(journal.destination.clone()))?;
+    // An ID found at a moved block's old or new place may belong to an identical block
+    // that stays behind or was already there. Those are never merged with it.
+    let is_twin = |id: &String| journal.twins.iter().any(|(twin, ..)| twin == id);
+    let mut transitions = journal.twins.clone();
+    for (block_id, from, to) in moved_fingerprints(catalog, journal, text)? {
         // A finished move must not fail on competing IDs: that would stop the vault opening.
         if catalog.is_ambiguous(&from)? || catalog.is_ambiguous(&to)? {
             continue;
         }
-        let source = match catalog.identity_for(&from)? {
-            Some(id) => Some(catalog.resolve_identity(&id)?),
-            None => None,
-        };
-        let destination = match catalog.identity_for(&to)? {
-            Some(id) => Some(catalog.resolve_identity(&id)?),
-            None => None,
-        };
+        let source = catalog.identity_for(&from)?.filter(|id| !is_twin(id));
+        let source = source.map(|id| catalog.resolve_identity(&id)).transpose()?;
+        let destination = catalog.identity_for(&to)?.filter(|id| !is_twin(id));
+        let destination = destination
+            .map(|id| catalog.resolve_identity(&id))
+            .transpose()?;
         let canonical_block_id = catalog.resolve_identity(&block_id)?;
         if journal.keep_source_heading
             && block_id == journal.source_block_id
@@ -1560,14 +1632,19 @@ fn record_identity_transition(root: &Path, catalog: &Catalog, journal: &MoveJour
                     catalog.add_alias(&destination, &source)?;
                 }
                 // Always, so a source copy left behind (D131) no longer holds the identity.
-                catalog.transition_identity(&source, &from, &to)?;
+                transitions.push((source.clone(), from, to));
                 source
             }
         };
-        if catalog.resolve_identity(&block_id)? != identity {
+        // A temporary handle is never aliased (REQ-IDN-07).
+        if !block_id.starts_with(crate::catalog::PROVISIONAL_PREFIX)
+            && catalog.resolve_identity(&block_id)? != identity
+        {
             catalog.add_alias(&block_id, &identity)?;
         }
     }
+    // One event, so a failure records either the whole move or none of it.
+    catalog.transition_identities(&transitions)?;
     if journal.keep_source_heading && !catalog.is_ambiguous(&journal.source_fingerprint)? {
         catalog.mint_identity(&journal.source_fingerprint)?;
     }
@@ -1939,6 +2016,8 @@ pub fn commit_block_move(
     }
     let mut journal = plan.journal;
     validate_journal_paths(vault.root(), &journal)?;
+    catalog.refresh()?;
+    journal.twins = renumbered_twins(vault, catalog, &journal)?;
     save_journal(journal_dir, &journal)?;
     drive_journal(vault, journal_dir, catalog, &mut journal, None)
 }
@@ -3917,7 +3996,7 @@ fn carry_over_into_skeleton(
         ] {
             let analysis = analyze(&text);
             let fingerprints = catalog.fingerprints(destination, &text, &analysis);
-            let ids = catalog.identities_or_provisional(&fingerprints)?;
+            let ids = catalog.identities_or_provisional(&fingerprints, &text)?;
             let patch = PropertyPatch::Batch(vec![PropertyPatchEntry {
                 key: key.clone(),
                 operation,
@@ -4018,7 +4097,7 @@ pub fn plan_block_extract(
         selected.ordinal,
         &destination_analysis,
     )?);
-    let block_ids = catalog.identities_or_provisional(&selected.fingerprints)?;
+    let block_ids = &selected.ids;
     let children = nested_ordinals
         .iter()
         .map(|ordinal| MovedChild {
@@ -4262,6 +4341,7 @@ pub fn plan_block_extract(
         identity_transitioned: false,
         identity_error: None,
         identity_attempts: 0,
+        twins: Vec::new(),
         referrers,
         sweep_pending,
         sweep_error: None,
@@ -4315,6 +4395,8 @@ pub fn commit_block_extract(
     validate_new_note_path(vault.root(), &plan.summary.destination)?;
     let mut journal = plan.journal;
     validate_journal_paths(vault.root(), &journal)?;
+    catalog.refresh()?;
+    journal.twins = renumbered_twins(vault, catalog, &journal)?;
     save_journal(journal_dir, &journal)?;
     drive_journal(vault, journal_dir, catalog, &mut journal, None)
 }
@@ -4380,7 +4462,7 @@ pub fn plan_block_move(
     }
     require_own_line(source_text, block)?;
     let destination_analysis = analyze(destination_text);
-    let ids = catalog.identities_or_provisional(&selected.fingerprints)?;
+    let ids = &selected.ids;
     let children = descendants(&selected.analysis, selected.ordinal)
         .into_iter()
         .map(|ordinal| MovedChild {
@@ -4617,6 +4699,7 @@ pub fn plan_block_move(
         identity_transitioned: false,
         identity_error: None,
         identity_attempts: 0,
+        twins: Vec::new(),
         referrers,
         sweep_pending: !moved_anchors.is_empty(),
         sweep_error: None,

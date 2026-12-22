@@ -310,6 +310,11 @@ export function PropertyInspector(props: Props) {
     () => [props.path, props.line, props.indexVersion, selectedTarget()] as const,
     ([path, line, _version, target]) => host.propertyInspector(path, line ?? undefined, target)
       .catch((error: unknown) => {
+        // A temporary block reference expires when the note is saved: follow the cursor again.
+        if (target?.scope === "block" && target.block_id.startsWith("provisional:")) {
+          setSelectedTarget(undefined);
+          return null;
+        }
         setMessage(errorText(error));
         return null;
       }),
