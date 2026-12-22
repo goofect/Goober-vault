@@ -4929,3 +4929,53 @@ fn a_device_that_finds_its_own_events_forked_takes_a_new_id() {
     assert_ne!(catalog.device_id(), device);
     assert!(catalog.devices().iter().all(|device| !device.retired));
 }
+
+#[test]
+fn an_id_holding_a_pipe_is_refused_from_a_write_and_from_sync() {
+    let vault = tempfile::tempdir().unwrap();
+    let catalog = open(&vault);
+    assert!(
+        catalog
+            .set_app_property("a|b", "mark", "x".into(), &[])
+            .is_err()
+    );
+    assert!(catalog.add_alias("a|b", "canonical").is_err());
+    assert!(catalog.add_alias("alias", "a|b").is_err());
+
+    // the same from another device's files; a path may hold a pipe
+    let fingerprint = fingerprint("entry");
+    let value: Value = serde_json::from_str(&fingerprint.key().unwrap()).unwrap();
+    write_device_event(
+        vault.path(),
+        CatalogEvent {
+            kind: "identity.mint".into(),
+            entity: "blocks".into(),
+            payload: serde_json::json!({"identities":[{"block_id":"x|y","fingerprint":value}]}),
+            ..test_event("other", 1)
+        },
+    );
+    write_device_event(
+        vault.path(),
+        CatalogEvent {
+            kind: "note.identity.mint".into(),
+            entity: "A|B.md".into(),
+            payload: serde_json::json!({"note_id":"note-1"}),
+            ..test_event("other", 2)
+        },
+    );
+    catalog.refresh().unwrap();
+    assert_eq!(catalog.identity_for(&fingerprint).unwrap(), None);
+    assert_eq!(
+        catalog.note_identity_for_path("A|B.md").unwrap().id,
+        "note-1"
+    );
+    let state = catalog.sync_state();
+    assert!(state.incomplete_devices.is_empty(), "{state:?}");
+    assert!(
+        state
+            .diagnostics
+            .unwrap()
+            .iter()
+            .any(|line| line.contains('|'))
+    );
+}

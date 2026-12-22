@@ -466,6 +466,13 @@ pub(super) fn read_catalog_from(root: &Path, use_fallbacks: bool) -> Result<(Cat
         events.retain(|event| !after_retirement(event));
         tail_events.retain(|event| !after_retirement(event));
     }
+    let piped = drop_piped_ids(&mut events);
+    drop_piped_ids(&mut tail_events);
+    if piped > 0 {
+        diagnostics.push(format!(
+            "{piped} synced records name an ID holding `|` and were not applied."
+        ));
+    }
     let (_, identity_diagnostics) = identity_transitions_in_causal_order(&events);
     diagnostics.extend(identity_diagnostics);
     // The clock and Lamport time count only applied events, so that no checkpoint made
@@ -759,4 +766,57 @@ pub(super) fn retirement_events_from_files(
         }
     }
     retirements
+}
+
+/// Whether a payload names a note or block by an ID holding `|`. A property's value may.
+fn payload_holds_piped_id(value: &Value) -> bool {
+    match value {
+        Value::Object(map) => map.iter().any(|(key, value)| match key.as_str() {
+            "block_id" | "note_id" | "canonical_id" => {
+                value.as_str().is_some_and(|id| id.contains('|'))
+            }
+            "value" => false,
+            _ => payload_holds_piped_id(value),
+        }),
+        Value::Array(items) => items.iter().any(payload_holds_piped_id),
+        _ => false,
+    }
+}
+
+/// Whether an event names a note or block by an ID holding `|` (REQ-IDN-06). The entity
+/// of some events is a path, which may hold one.
+pub(super) fn holds_piped_id(event: &CatalogEvent) -> bool {
+    let entity_is_id = matches!(
+        event.kind.as_str(),
+        "property.set"
+            | "property.resolve"
+            | "property.retire"
+            | "alias.add"
+            | "identity.orphan"
+            | "note.identity.orphan"
+    );
+    (entity_is_id && event.entity.contains('|')) || payload_holds_piped_id(&event.payload)
+}
+
+/// Leaves out what names an ID holding `|`, and returns how many records that was.
+fn drop_piped_ids(events: &mut Vec<CatalogEvent>) -> usize {
+    let mut dropped = 0;
+    events.retain_mut(|event| {
+        // A checkpoint gathers many identities in one record: drop only the bad ones.
+        if event.kind == "checkpoint.identities"
+            && let Some(items) = event
+                .payload
+                .get_mut("identities")
+                .and_then(Value::as_array_mut)
+        {
+            let before = items.len();
+            items.retain(|item| !payload_holds_piped_id(item));
+            dropped += before - items.len();
+            return true;
+        }
+        let keep = !holds_piped_id(event);
+        dropped += usize::from(!keep);
+        keep
+    });
+    dropped
 }
