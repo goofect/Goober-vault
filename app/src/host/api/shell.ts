@@ -4,7 +4,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { ask, message, open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { read, adopt, generation, setEventChannel } from "../transport";
-import type { AppliedWindowMaterial, Metrics, ThemeLoad, VaultEnvelope, VaultEvent } from "../types";
+import type { AppliedWindowMaterial, FreeFormCssLoad, Metrics, ThemeLoad, VaultEnvelope, VaultEvent } from "../types";
 
 export const shellApi = {
   async pickFolder(title = "Open folder"): Promise<string | null> {
@@ -37,6 +37,13 @@ export const shellApi = {
   /** One zoom step; the host applies it and keeps it in workspace state (D31). */
   windowZoom: (change: import("../types").ZoomChange) => invoke<number>("window_zoom", { change }),
   themeActive: () => read<ThemeLoad>("theme_active"),
+  /** The vault's own stylesheet, filtered by the core, when this device's switch is on. */
+  freeFormCssLoad: () => read<FreeFormCssLoad>("free_form_css_load"),
+  freeFormCssSetEnabled: (enabled: boolean) =>
+    invoke<FreeFormCssLoad>("free_form_css_set_enabled", { enabled, generation }),
+  /** The workbench is up with this version, or did not keep it (`applied` false). */
+  freeFormCssReady: (hash: string, applied: boolean) =>
+    invoke<void>("free_form_css_ready", { hash, applied, generation }),
   /** The native material the window shows now, resolved again by the shell (D154). */
   windowMaterialRefresh: () => invoke<AppliedWindowMaterial>("window_material_refresh"),
   assetUrl: (path: string) => read<string>("asset_url", { path }),

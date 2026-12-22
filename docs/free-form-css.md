@@ -2,7 +2,7 @@
 
 Status: binding companion spec. The roadmap names it (D156): the CSS file and the style maker are step `W2c`, the layout maker is step `W1b`. If it disagrees with the roadmap, the roadmap wins and this file is what gets reported as wrong. Agents edit the roadmap only when the task is to update it.
 
-**What is built today** (the `WRK` rows in [status.md](status.md)): the layout maker, the core functions that read and write marked blocks, and the core filter for the CSS file. Not built: loading the file, the per-device switch, the protected rules and recovery paths, the `data-part` hooks, the style maker's sheet, the `notes css` commands and `notes-app --safe`. The text below about those parts is the design, not what the app does now.
+**What is built today** (the `WRK` rows in [status.md](status.md)): the layout maker, the core functions that read and write marked blocks, and all of Part B except pictures and fonts from `.notes-app/themes/free-form/`. Those pass the filter, but nothing serves them to the page yet, so use a `data:` URL or an installed font. Not built: the style maker's sheet. The text about it is the design, not what the app does now.
 
 ## 1. In plain words
 
@@ -171,6 +171,7 @@ Everything below describes the file itself. Part A depends on it, and it stands 
 { "version": 1, "enabled": true }
 ```
 
+* When the app is running, it looks at the switch again each time its window gets focus, so a change made by `notes css` shows then.
 * An unreadable file or an unknown `version` gives `css.state_invalid` and the CSS stays off.
 * Turn it on or off from the command palette, the `notes css` commands (section 19), or by editing this file.
 
@@ -191,15 +192,17 @@ Everything below describes the file itself. Part A depends on it, and it stands 
 
 The app declares its layers once, first: `@layer reset, tokens, shell, editor, plugin, user-override;`. Every app style is in a layer. The last layer wins for normal declarations, so the file beats the app with no `!important`.
 
-For `!important` declarations the order reverses: an earlier layer wins over a later one. The app uses that to keep a short list of protected rules in earlier layers. The file cannot override them, even with `!important`.
+For `!important` declarations the order reverses: an earlier layer wins over a later one. The app uses that to keep a short list of protected rules (`protected.css`) in an earlier layer. The file cannot override them, even with `!important`.
 
 Protected:
 
-* **Editor vertical metrics.** Line height, block padding, block margin, `height`, `min-height`, and `max-height` on editor lines and on inline syntax markers. The values come from the base tokens, so the file changes the editor's line height by setting the token on `:root`, which applies in every cursor state, and not by targeting one state (D23, D102).
+* **Editor vertical metrics.** Line height, block padding, block margin, `height`, `min-height`, and `max-height` on editor lines and on inline syntax markers. The values come from the base tokens, so the file changes the editor's line height by setting `--editor-line-height`, or `--editor-h1-line-height` to `--editor-h6-line-height` for headings, on `:root`, which applies in every cursor state, and not by targeting one state (D23, D102). Themes cannot set these tokens. Text larger than its line overlaps the next one, so raise both together.
 * **The way in.** `display`, `visibility`, `opacity`, `pointer-events`, `filter`, `clip-path`, and `transform` on `:root`, `body`, and the workbench root.
 * **The command palette while open.** The palette is a modal `<dialog>` opened with `showModal()`. It lives in the browser's top layer, so no `z-index` or overlay from the file can cover it. The same properties as above are protected on it while it is open.
 
 Everything else is free, including hiding a panel, recoloring any surface, and replacing fonts.
+
+CodeMirror puts its own styles in the page outside every layer, where they beat all normal layered rules. The few properties it sets on the note text, such as the font of `.cm-scroller`, therefore need `!important` in the file, or the token the app fills them with.
 
 Tokens set in the file beat the same tokens from the active theme, because its layer is later. `--window-material` has no CSS effect (D154), so the file cannot change it.
 
@@ -227,7 +230,7 @@ A rule that does not parse is dropped on its own and the rest of the file loads 
 
 ## 16. Self-check at load
 
-After each load, the `W2a` probe runs in a hidden editor with the file applied. It measures every line's height with the cursor in each of the probe's states. Any difference from the zero-delta rule refuses the new version, reports `css.height_check`, and keeps the previous version (at app start there is none, so nothing is applied). The protected rules in section 13 make this rare. The check exists for what the protected list missed.
+After each load of a new version, the app draws a short note out of sight with the file applied, and measures every line's height with the cursor in each line and with each line selected. It does so once without a style tag and once for each of the first 24 tags the file names. A line that changes height, and does not without the file, refuses the new version, reports `css.height_check`, and keeps the previous version (at app start there is none, so nothing is applied). The protected rules in section 13 make this rare. The check exists for what the protected list missed. It finishes before the page is painted, so a refused version is never seen.
 
 A platform result counts only for the OS and webview combinations actually tested (D107).
 
@@ -236,10 +239,10 @@ A platform result counts only for the OS and webview combinations actually teste
 Four independent ways back, so one failing does not strand the user:
 
 1. **Command palette.** "Turn off free-form CSS" is always listed, and the palette is protected (section 13).
-2. **Safe start.** `notes-app --safe` applies no CSS file and changes nothing on disk.
+2. **Safe start.** `notes-app --safe` applies no CSS file and changes no CSS state on disk.
 3. **CLI.** Works when the UI is unusable (section 19).
-4. **Boot guard.** At each start, before the window opens, the app writes `free-form-css-boot.json` in the per-vault app data: the file's content hash and `ready: false`. It sets `ready: true` when the workbench has mounted and the palette is registered, and records that hash as `last_good`. At the next start:
-   * If the last start did not reach `ready` and its hash differs from `last_good`, the app sets `enabled` to `false` in `free-form-css.json` and reports `css.boot_disabled`.
+4. **Boot guard.** Before it hands a new version of the file to the window, the app writes `free-form-css-boot.json` in the per-vault app data: the file's content hash, `ready: false`, and which start of the app this is. It sets `ready: true` when the workbench has been painted and the palette is there, and records that hash as `last_good` if the version was kept. At the next start:
+   * If the last start did not reach `ready` and its hash differs from `last_good`, the app sets `enabled` to `false` in `free-form-css.json` and reports `css.boot_disabled` until the CSS is turned on again.
    * If the hash equals `last_good`, the failure was unrelated and nothing changes.
 
 ## 18. Hooks contract
@@ -250,7 +253,9 @@ These attributes are the supported way to select app parts. The build provides t
 | ----- | ----- |
 | `data-part` | `workbench`, `titlebar`, `sidebar`, `dock`, `pane`, `tab`, `statusbar`, `palette`, `editor` |
 | `data-panel-kind` | The closed panel kinds: `editor`, `file_tree`, `record`, `list`, `table`, `board`, `tree`, `diagnostics`, `canvas`, `search`, `tags`, `outline`, `links` (D31) |
-| `data-theme`, `data-density` | The active theme id, and the density setting, both on `:root` |
+| `data-active-theme` | The active theme's id, on `:root`. Absent for the built-in look |
+| `data-theme` | `light` or `dark`, on `:root`, once a person has chosen one. Absent while the app follows the system |
+| `data-density` | `compact`, on `:root`. Absent for the normal density |
 | `data-scope-id` | The isolation attribute for view blocks, canvas cards, and extension widgets (D102) |
 | `data-style` | The space-separated style tags that visual rules put on an individual item (D155). Select with `[data-style~="name"]`. The attribute is absent when an item has no tags. |
 
@@ -258,11 +263,11 @@ Visual rules (`W3`) expose their tokens as `--rule-<token>` variables, which the
 
 ## 19. CLI
 
-Part of `W5`. These commands read and write only `free-form-css.json`, using a write to a temporary file followed by a rename. The desktop app watches it and reloads.
+Part of `W5`. These commands read and write only `free-form-css.json`, using a write to a temporary file followed by a rename. The desktop app reads it again when its window gets focus.
 
-* `notes css status [--json]`: whether it is on, the file's size, and its diagnostics.
-* `notes css enable` and `notes css disable`.
-* `notes css check`: the static checks of sections 14 and 15, without the height check (that needs a webview).
+* `notes css status <vault> --data-dir <DIR> [--json]`: whether it is on, the file's size, and its diagnostics. `--data-dir` is the app's per-user data folder, as for `notes patch`.
+* `notes css enable` and `notes css disable`, with the same arguments. A folder that holds no data for the vault is refused.
+* `notes css check <vault>`: the static checks of sections 14 and 15, without the height check (that needs a webview).
 
 Exit codes follow `W5`: `0` on success, `1` for a failed check or an I/O failure.
 
@@ -273,6 +278,7 @@ All appear in the `diagnostics` panel and the CLI output.
 | Code | Severity | Meaning |
 | ----- | ----- | ----- |
 | `css.state_invalid` | error | `free-form-css.json` cannot be used. The CSS stays off. |
+| `css.unreadable` | warning | The file is there but cannot be read now, or is not UTF-8. What is applied stays. |
 | `css.too_large` | warning | The file exceeds the limit and is skipped (section 15). |
 | `css.parse_error` | warning | One rule was dropped. The line is given. |
 | `css.blocked_at_rule`, `css.blocked_url` | warning | A rule or declaration was dropped (section 14). |

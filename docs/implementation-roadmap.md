@@ -1917,7 +1917,7 @@ Styles for view blocks and canvas cards MUST NOT leak between scopes, with or wi
 
 `free-form.css` MUST reach the renderer only as text the core has parsed and filtered, with every remote address removed, and a file over 256 KiB MUST be skipped whole.
 
-- **Done when:** `permits_data_and_theme_asset_urls_but_drops_other_addresses`, `decodes_escaped_url_functions_and_rejects_dynamic_addresses`, and `skips_an_oversized_stylesheet_whole` pass, and a test to write loads the file in the app.
+- **Done when:** `permits_data_and_theme_asset_urls_but_drops_other_addresses`, `decodes_escaped_url_functions_and_rejects_dynamic_addresses`, and `skips_an_oversized_stylesheet_whole` pass, as does "goes into the last layer, and a new version replaces it" in `freeFormCss.test.ts`.
 - **Approval:** approved
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#look)
 
@@ -1925,7 +1925,7 @@ Styles for view blocks and canvas cards MUST NOT leak between scopes, with or wi
 
 `free-form.css` MUST apply only when this device has enabled it outside the vault.
 
-- **Done when:** The "missing or off switch" test in the free-form CSS guide.
+- **Done when:** `a_missing_or_off_switch_applies_nothing_whatever_the_file_holds` and `an_invalid_switch_keeps_the_css_off_and_can_be_repaired` pass.
 - **Approval:** approved
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#look)
 
@@ -1933,7 +1933,7 @@ Styles for view blocks and canvas cards MUST NOT leak between scopes, with or wi
 
 Protected rules MUST keep the workbench and command palette visible and line metrics fixed, and safe start, the CLI, and a boot guard MUST each be able to turn custom CSS off.
 
-- **Done when:** The protected-rule and recovery tests in the free-form CSS guide.
+- **Done when:** `freeFormProtection.test.mjs` and `heightCheck.test.ts` pass, as do `a_safe_start_applies_nothing_and_writes_nothing`, `a_start_that_never_became_ready_turns_the_css_off`, `a_failed_start_with_a_version_that_worked_before_changes_nothing` and `css_commands_switch_the_device_and_check_the_file`.
 - **Approval:** approved
 - **Basis:** INV-SAFE-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#look)
@@ -1942,7 +1942,7 @@ Protected rules MUST keep the workbench and command palette visible and line met
 
 The app MUST put the `data-part` and `data-panel-kind` hooks on its parts.
 
-- **Done when:** A test to write finds each hook on its element.
+- **Done when:** `styleHooks.test.tsx` passes, as does "names the dock and each tab that Dockview draws, for a person's own CSS" in `DockArea.test.tsx`.
 - **Approval:** approved
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#look)
 

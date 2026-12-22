@@ -72,6 +72,18 @@ function toggleDensity() {
   notifyAppearanceChanged();
 }
 
+function switchFreeFormCss(enabled: boolean) {
+  if (!state.info) return;
+  import("./features/theme/freeFormCss").then((css) => css.setFreeFormCssEnabled(enabled)).then(
+    (loaded) => setState("notice", loaded.safe_start
+      ? "Free-form CSS applies after a normal start. This is a safe start."
+      : enabled
+        ? "Free-form CSS is on for this device. It comes from .notes-app/themes/free-form.css."
+        : "Free-form CSS is off for this device."),
+    (error: unknown) => setState("error", `Free-form CSS could not be turned ${enabled ? "on" : "off"}: ${errorText(error)}`),
+  );
+}
+
 function zoom(change: ZoomChange) {
   host.windowZoom(change).catch((error: unknown) => {
     setState("error", `Zoom could not be saved: ${errorText(error)}`);
@@ -171,6 +183,9 @@ export const commands: Command[] = [
   { id: "show-outline", title: "Show outline", run: () => showSidebarView("outline") },
   { id: "toggle-theme", title: "Switch light and dark", keys: "Mod+Shift+H", run: toggleTheme },
   { id: "toggle-density", title: "Toggle compact density", run: toggleDensity },
+  { id: "css.free_form.enable", title: "Turn on free-form CSS", run: () => switchFreeFormCss(true) },
+  // Always listed: it is the way back from a stylesheet that went wrong (REQ-WRK-21).
+  { id: "css.free_form.disable", title: "Turn off free-form CSS", run: () => switchFreeFormCss(false) },
   { id: "zoom-in", title: "Zoom in", keys: "Mod+=", run: () => zoom("in") },
   { id: "zoom-out", title: "Zoom out", keys: "Mod+-", run: () => zoom("out") },
   { id: "zoom-reset", title: "Reset zoom", keys: "Mod+0", run: () => zoom("reset") },

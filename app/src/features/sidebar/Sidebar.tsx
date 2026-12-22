@@ -36,7 +36,7 @@ export function Sidebar() {
   const id = createUniqueId();
   markPanelOnScreen("file_tree");
   return (
-    <nav class="sidebar" aria-label={state.info?.name ?? "Folder"} hidden={sidebarHidden() || !state.info}>
+    <nav class="sidebar" data-part="sidebar" aria-label={state.info?.name ?? "Folder"} hidden={sidebarHidden() || !state.info}>
       <header class="sidebar-head">
         <button class="vault-switch" title={state.info?.name ? `${state.info.name}\nOpen another folder (Mod+O)` : "Open another folder (Mod+O)"} onClick={() => void pickAndOpenFolder()}>
           <span class="vault-switch-name">{state.info?.name ?? "Open folder"}</span>
