@@ -122,6 +122,54 @@ impl Catalog {
             .map(|(_, place)| place)
     }
 
+    /// The blocks with IDs in the newest record of a note.
+    pub(crate) fn recorded_note_blocks(&self, note_id: &str) -> Vec<RecordedBlock> {
+        self.events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|event| event.kind == RECORD_EVENT && event.entity == note_id)
+            .filter_map(|event| {
+                let record = RevisionRecord::deserialize(&event.payload).ok()?;
+                Some(((event.lamport, event.key()), record.blocks))
+            })
+            .max_by(|a, b| a.0.cmp(&b.0))
+            .map_or_else(Vec::new, |(_, blocks)| blocks)
+    }
+
+    /// Binds the blocks a note had to the same blocks of its text at a confirmed path, and
+    /// returns their IDs. A block that is not there, or not alone there, stays a review.
+    pub(crate) fn rebind_note_blocks(
+        &self,
+        note_id: &str,
+        now: &[BlockFingerprint],
+    ) -> Result<Vec<String>> {
+        let blocks = self.recorded_note_blocks(note_id);
+        let mut taken = vec![false; now.len()];
+        let mut moves = Vec::new();
+        for block in &blocks {
+            let old = &block.fingerprint;
+            let alike = (0..now.len())
+                .filter(|&at| {
+                    !taken[at]
+                        && now[at].kind == old.kind
+                        && now[at].content_hash == old.content_hash
+                })
+                .collect::<Vec<_>>();
+            let same_place = alike.iter().copied().find(|&at| {
+                now[at].heading_path == old.heading_path
+                    && now[at].occurrence_rank == old.occurrence_rank
+            });
+            let only = (alike.len() == 1).then(|| alike[0]);
+            if let Some(at) = same_place.or(only) {
+                taken[at] = true;
+                moves.push((block.block_id.clone(), old.clone(), now[at].clone()));
+            }
+        }
+        self.transition_identities(&moves)?;
+        Ok(moves.into_iter().map(|(id, _, _)| id).collect())
+    }
+
     pub(crate) fn recorded_bindings(&self) -> RecordedBindings {
         recorded_bindings(&self.events.lock().unwrap())
     }

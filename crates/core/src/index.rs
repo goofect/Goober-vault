@@ -56,6 +56,7 @@ use crate::query::{QueryFilter, QueryOperator, QueryPage, QueryRequest, QueryRow
 use crate::vault::{Diagnostic, DiagnosticKind, EntryKind, TreeEntry, Vault};
 use crate::{Error, Result};
 
+mod displaced;
 mod effective_cache;
 mod identity_evidence;
 mod inferred;
@@ -87,8 +88,9 @@ mod sqlite_setup;
 mod sync_pass;
 mod view_rows;
 #[allow(unused_imports)]
-use effective_cache::*;
+use displaced::*;
 #[allow(unused_imports)]
+use effective_cache::*;
 use identity_evidence::*;
 #[allow(unused_imports)]
 use note_write::*;
