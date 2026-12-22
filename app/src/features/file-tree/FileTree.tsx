@@ -5,10 +5,12 @@ import { openNote, setExpanded, setState, state } from "../../state/vault";
 import { onAppearanceChange } from "../../state/appearance";
 import { commitRename, moveTo, newFolder, newNote, renaming, setRenaming, trash } from "./actions";
 import { openMenu, type MenuItem } from "./ContextMenu";
+import { composing } from "../../ime";
 import { FileIcon, FolderIcon, FolderOpenIcon, ImageIcon, NewFolderIcon, NewNoteIcon, NoteIcon, RenameIcon, TrashIcon } from "../icons";
 
 /** What can be done to a row, in the order the menu lists it. */
 export function rowActions(e: TreeEntry | undefined): MenuItem[] {
+  if (state.readOnly) return [];
   const folder = e ? (e.kind === "folder" ? e.path : e.path.split("/").slice(0, -1).join("/")) : "";
   const items: MenuItem[] = [
     { label: "New note", icon: NewNoteIcon, keys: "Mod+N", run: () => void newNote(folder) },
@@ -88,6 +90,7 @@ function RenameField(props: { entry: TreeEntry }) {
       onClick={(ev) => ev.stopPropagation()}
       onKeyDown={(ev) => {
         ev.stopPropagation();
+        if (composing(ev)) return;
         if (ev.key === "Enter") finish(false);
         else if (ev.key === "Escape") finish(true);
       }}
@@ -213,7 +216,7 @@ export function FileTree() {
       }}
     >
       <Show when={rows().length === 0 && !state.opening}>
-        <p class="empty tree-empty">This folder has no notes yet. Create one with New note.</p>
+        <p class="empty tree-empty">This folder has no notes yet.{state.readOnly ? "" : " Create one with New note."}</p>
       </Show>
       <div class="tree-canvas" style={{ height: `${virtual.getTotalSize()}px` }}>
         <For each={virtualItems()}>
@@ -241,7 +244,7 @@ export function FileTree() {
                   setState("cursor", e().path);
                   openMenu(ev.clientX, ev.clientY, rowActions(e()), scroller);
                 }}
-                draggable={renaming() !== e().path}
+                draggable={!state.readOnly && renaming() !== e().path}
                 onDragStart={(ev) => {
                   ev.dataTransfer?.setData(DRAG_TYPE, e().path);
                   if (ev.dataTransfer) ev.dataTransfer.effectAllowed = "move";

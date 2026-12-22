@@ -90,4 +90,18 @@ describe("vault generations", () => {
     await expect(reading).resolves.toEqual(result);
     expect(sent.find((call) => call.command === "keymap_read")?.args).toBeUndefined();
   });
+
+  it("writes a definition with the generation the dialog opened in, not the current one", async () => {
+    const opening = host.vaultOpen("/three");
+    await answer("vault_open", { info, vault_key: "vault-c", generation: 10 });
+    await opening;
+    const openedIn = host.vaultGeneration();
+    const reopening = host.vaultOpen("/four");
+    await answer("vault_open", { info, vault_key: "vault-d", generation: 11 });
+    await reopening;
+    void host.typeDefine({ id: "item", matches: { kind: "folder", value: "Items" }, fields: [] }, openedIn);
+    void host.relationDefine("linked", { inverse: null, symmetric: false, transitive: false, single: false }, null, openedIn);
+    expect(sent.filter((c) => c.command === "type_define" || c.command === "relation_define").map((c) => c.args?.generation))
+      .toEqual([10, 10]);
+  });
 });
