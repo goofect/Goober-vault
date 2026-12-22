@@ -56,21 +56,7 @@ impl Catalog {
         let identities_by_path = {
             let _operation = self.operation.lock()?;
             self.refresh_locked()?;
-            let events = self.events.lock().unwrap().clone();
-            let records = note_identity_records_from_events(&events);
             let requested_paths = paths.iter().cloned().collect::<HashSet<_>>();
-            for identity in records.values().filter(|identity| {
-                !identity.orphaned
-                    && !requested_paths.contains(&identity.path)
-                    && confirmed_note_identity_path_gone(&self.vault_root, &identity.path)
-            }) {
-                self.append(
-                    "note.identity.orphan",
-                    &identity.id,
-                    serde_json::json!({"note_id":identity.id,"path":identity.path}),
-                )?;
-            }
-
             let events = self.events.lock().unwrap().clone();
             let mut identities_by_path = BTreeMap::<String, String>::new();
             for identity in note_identity_records_from_events(&events)
@@ -132,6 +118,29 @@ impl Catalog {
         };
 
         Ok(identities_by_path)
+    }
+
+    /// Releases the path of each note the caller saw disappear: a file it had indexed or
+    /// one it deleted. A path this device never held is left alone (REQ-IDN-18).
+    pub(crate) fn release_note_paths(&self, paths: &[String]) -> Result<()> {
+        if paths.is_empty() {
+            return Ok(());
+        }
+        let _operation = self.operation.lock()?;
+        self.refresh_locked()?;
+        let records = note_identity_records_from_events(&self.events.lock().unwrap().clone());
+        for identity in records.values().filter(|identity| {
+            !identity.orphaned
+                && paths.contains(&identity.path)
+                && confirmed_note_identity_path_gone(&self.vault_root, &identity.path)
+        }) {
+            self.append(
+                "note.identity.orphan",
+                &identity.id,
+                serde_json::json!({"note_id":identity.id,"path":identity.path}),
+            )?;
+        }
+        Ok(())
     }
 
     /// Persists the latest content hash for external-move review. Repeated scans with the
@@ -288,7 +297,7 @@ impl Catalog {
     /// aliases even when note bytes did not change.
     pub fn identity_state_hash(&self) -> Result<String> {
         let events = self.events.lock().unwrap().clone();
-        let identities = active_identity_candidates_from_events(&events)
+        let identities = bound_identity_candidates(&events, &self.unbound.lock().unwrap())
             .into_iter()
             .collect::<BTreeMap<_, _>>();
         let aliases = alias_map_from_events(&events)

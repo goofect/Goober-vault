@@ -512,6 +512,12 @@ impl Index {
             })
             .collect();
         gone.sort_by(|a, b| a.0.cmp(&b.0));
+        // Files this device had indexed and watched disappear, and those it saw change.
+        let vanished = gone
+            .iter()
+            .map(|(path, _)| path.clone())
+            .collect::<Vec<_>>();
+        let mut rewritten = vanished.iter().cloned().collect::<HashSet<_>>();
         let bulk_rebuild_note_caches = !pending.is_empty() && pending.len() == vault_note_count;
         let relation_dirty_paths = pending
             .iter()
@@ -538,19 +544,20 @@ impl Index {
         } else {
             Vec::new()
         };
+        // Only a block this index held can be seen to vanish (REQ-IDN-18).
+        let held = previous_identities
+            .iter()
+            .map(|identity| identity.block_id.clone())
+            .collect::<HashSet<_>>();
         if matches!(scope, SyncScope::Full)
             && let Some(catalog) = catalog
         {
             // A disappeared block no longer has an index row after its first review pass.
             // On open and full reconciliation, recover its last catalog fingerprint so
             // the review can be derived again from the current files.
-            let already_seen = previous_identities
-                .iter()
-                .map(|identity| identity.block_id.clone())
-                .collect::<HashSet<_>>();
             let fingerprints = catalog.identity_fingerprints_by_id(&catalog.identity_ids())?;
             for (block_id, fingerprints) in fingerprints {
-                if already_seen.contains(&block_id) {
+                if held.contains(&block_id) {
                     continue;
                 }
                 if let Some(fingerprint) = fingerprints.into_iter().next() {
@@ -759,6 +766,7 @@ impl Index {
                         report.unchanged += 1;
                     }
                     Some(r) => {
+                        rewritten.insert(entry.path.clone());
                         let block_ids = identities_by_note[index].as_deref().unwrap_or(&[]);
                         write_note(
                             &tx,
@@ -780,6 +788,11 @@ impl Index {
                             .push((entry.path.clone(), file.revision.clone()));
                     }
                     None => {
+                        if stale.iter().any(|(path, row)| {
+                            *path == entry.path && row.hash != file.revision.hash
+                        }) {
+                            rewritten.insert(entry.path.clone());
+                        }
                         let block_ids = identities_by_note[index].as_deref().unwrap_or(&[]);
                         // The catalog keeps one id per note across renames, so a path whose
                         // id still names a vanished row is that row moved.
@@ -849,7 +862,7 @@ impl Index {
             delete_note_row(&tx, &row.id)?;
             report.removed.push(path);
         }
-        let mut orphaned_identities = Vec::new();
+        let mut unbound_identities = Vec::new();
         if catalog.is_some() {
             let mut seen = HashSet::new();
             let mut orphaned = Vec::new();
@@ -877,9 +890,14 @@ impl Index {
             } else {
                 current_identity_evidence(vault, &tx, &orphaned)?
             };
-            orphaned_identities.extend(
+            // A block whose note did not change was not deleted: the records have moved
+            // ahead of the file, and its binding must wait for it.
+            unbound_identities.extend(
                 orphaned
                     .iter()
+                    .filter(|previous| {
+                        held.contains(&previous.block_id) && rewritten.contains(&previous.path)
+                    })
                     .map(|previous| (previous.block_id.clone(), previous.fingerprint.clone())),
             );
             for previous in orphaned {
@@ -951,7 +969,8 @@ impl Index {
             started,
             _sync_lock: sync_lock,
             catalog,
-            orphaned_identities,
+            unbound_identities,
+            vanished_notes: vanished,
         })
     }
 }
@@ -965,12 +984,14 @@ impl PendingSync<'_> {
             started,
             _sync_lock,
             catalog,
-            orphaned_identities,
+            unbound_identities,
+            vanished_notes,
         } = self;
         if let Some(catalog) = catalog {
-            for (id, fingerprint) in orphaned_identities {
-                catalog.orphan_identity(&id, &fingerprint)?;
+            for (id, fingerprint) in unbound_identities {
+                catalog.unbind_identity(&id, &fingerprint)?;
             }
+            catalog.release_note_paths(&vanished_notes)?;
         }
         tx.commit()?;
         let mut report = report;

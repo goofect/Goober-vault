@@ -78,6 +78,7 @@ pub(super) fn identity_candidates_from_events(
         }
     }
     let aliases = alias_map_from_events(events);
+    remove_superseded(&mut identities, events, &aliases);
     identities
         .into_iter()
         .map(|(fingerprint, candidates)| {
@@ -504,19 +505,29 @@ pub(super) fn canonical_alias(aliases: &HashMap<String, String>, id: &str) -> St
 }
 
 pub(super) fn identity_map_from_events(events: &[CatalogEvent]) -> HashMap<String, String> {
-    active_identity_candidates_from_events(events)
-        .into_iter()
-        .filter_map(|(fingerprint, ids)| {
-            (ids.len() == 1).then(|| (fingerprint, ids.into_iter().next().unwrap()))
-        })
+    single_bindings(&active_identity_candidates_from_events(events))
+}
+
+pub(super) fn single_bindings(
+    candidates: &HashMap<String, BTreeSet<String>>,
+) -> HashMap<String, String> {
+    candidates
+        .iter()
+        .filter(|(_, ids)| ids.len() == 1)
+        .map(|(key, ids)| (key.clone(), ids.iter().next().unwrap().clone()))
+        .collect()
+}
+
+pub(super) fn contested_keys(candidates: &HashMap<String, BTreeSet<String>>) -> BTreeSet<String> {
+    candidates
+        .iter()
+        .filter(|(_, ids)| ids.len() > 1)
+        .map(|(key, _)| key.clone())
         .collect()
 }
 
 pub(super) fn ambiguous_identity_keys(events: &[CatalogEvent]) -> BTreeSet<String> {
-    active_identity_candidates_from_events(events)
-        .into_iter()
-        .filter_map(|(fingerprint, ids)| (ids.len() > 1).then_some(fingerprint))
-        .collect()
+    contested_keys(&active_identity_candidates_from_events(events))
 }
 
 pub(super) fn active_identity_candidates_from_events(
@@ -534,16 +545,84 @@ pub(super) fn active_identity_candidates_from_events(
         };
         let fingerprint = fingerprint_value.to_string();
         let id = canonical_alias(&aliases, &orphan.entity);
+        // Older versions recorded a block as gone when they only failed to find it, so
+        // such a record no longer removes a binding. It still decides between two.
         if !identity_orphan_reactivated(orphan, &transitions, &aliases)
             && let Some(candidates) = identities.get_mut(&fingerprint)
+            && candidates.len() > 1
         {
             candidates.remove(&id);
-            if candidates.is_empty() {
-                identities.remove(&fingerprint);
-            }
         }
     }
     identities
+}
+
+/// Drops the bindings a later mint replaced, unless the old ID has moved back since.
+fn remove_superseded(
+    identities: &mut HashMap<String, BTreeSet<String>>,
+    events: &[CatalogEvent],
+    aliases: &HashMap<String, String>,
+) {
+    let superseding = events
+        .iter()
+        .filter(|event| event.kind == "identity.mint")
+        .filter_map(|event| event.payload.get("identities").and_then(Value::as_array))
+        .flatten()
+        .filter_map(|item| {
+            Some((
+                item.get("fingerprint")?,
+                item.get("supersedes")?.as_array()?,
+            ))
+        })
+        .collect::<Vec<_>>();
+    if superseding.is_empty() {
+        return;
+    }
+    let transitions = identity_transitions_in_causal_order(events).0;
+    for (fingerprint, replaced) in superseding {
+        let key = fingerprint.to_string();
+        for old in replaced {
+            let Some(id) = old.get("block_id").and_then(Value::as_str) else {
+                continue;
+            };
+            let seen = old
+                .get("seen")
+                .and_then(|seen| serde_json::from_value(seen.clone()).ok())
+                .unwrap_or_default();
+            if !moved_back_since(&transitions, aliases, id, fingerprint, &seen)
+                && let Some(candidates) = identities.get_mut(&key)
+                && candidates.len() > 1
+            {
+                candidates.remove(id);
+            }
+        }
+    }
+}
+
+/// Whether a move onto this text was recorded after the records `seen` names.
+pub(super) fn moved_back_since(
+    transitions: &[CatalogEvent],
+    aliases: &HashMap<String, String>,
+    id: &str,
+    fingerprint: &Value,
+    seen: &BTreeMap<String, u64>,
+) -> bool {
+    let id = canonical_alias(aliases, id);
+    transitions.iter().any(|transition| {
+        transition.sequence > seen.get(&transition.device_id).copied().unwrap_or_default()
+            && transition
+                .payload
+                .get("transitions")
+                .and_then(Value::as_array)
+                .is_some_and(|items| {
+                    items.iter().any(|item| {
+                        item.get("block_id")
+                            .and_then(Value::as_str)
+                            .is_some_and(|moved| canonical_alias(aliases, moved) == id)
+                            && item.get("to") == Some(fingerprint)
+                    })
+                })
+    })
 }
 
 pub(super) fn identity_orphan_reactivated(
