@@ -1,0 +1,310 @@
+// Reads and writes the layout that Arrange edits. Every change is one core edit against the file as
+// it was last read, and saves itself. Undo puts exact earlier text back (REQ-WRK-08, REQ-WRK-26).
+
+import { batch, createEffect, createSignal, on, onCleanup, type Accessor } from "solid-js";
+import { errorText, host, type LayoutDocument } from "../../host";
+import { setState, state } from "../../state/vault";
+import { deviceDockSizes, deviceSplitWeights, forgetDeviceSizes } from "../workspace/deviceSplitWeights";
+import { FALLBACK_LAYOUT_KEY, fallbackLayoutRaw } from "../workspace/fallbackLayout";
+import { arrangeEdit, readTree, rebase, space, type Tree } from "./arrangeTree";
+
+const HISTORY_LIMIT = 80;
+/** Arrow keys repeat faster than a file should be written. */
+const NUDGE_DELAY = 250;
+
+interface Entry { before: string; after: string }
+
+const object = (value: unknown): Record<string, unknown> => value as Record<string, unknown>;
+
+const slug = (name: string) =>
+  name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48) || "layout";
+
+const showsSomething = (document: LayoutDocument): boolean => {
+  const shows = (node: LayoutDocument["spec"]["root"]): boolean =>
+    node.node_type === "split" ? node.children.some((child) => shows(child.node)) : node.node_type !== "tabs" || node.panels.length > 0;
+  return shows(document.spec.root) || document.spec.docks.some((dock) => !dock.hidden && shows(dock.root));
+};
+
+export type ArrangeSession = ReturnType<typeof createArrangeSession>;
+
+export function createArrangeSession(size: Accessor<{ w: number; h: number }>) {
+  /** Null while the arrangement the app falls back to is on screen. It has no file. */
+  const [editingId, setEditingId] = createSignal<string | null>(state.activeLayoutId);
+  const [base, setBase] = createSignal<{ text: string; hash: string } | null>(null);
+  const [tree, setTree] = createSignal<Tree>(space());
+  const [ready, setReady] = createSignal(false);
+  const [said, setSaid] = createSignal("");
+  const [problem, setProblem] = createSignal("");
+  const [undoStack, setUndoStack] = createSignal<Entry[]>([]);
+  const [redoStack, setRedoStack] = createSignal<Entry[]>([]);
+  const [deleted, setDeleted] = createSignal<{ id: string; name: string; deletedAs: string } | null>(null);
+  const vaultKey = state.vaultKey;
+  let loads = 0;
+  let dirty = false;
+  let running: Promise<void> | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  /** The layout as first shown, when this device's sizes differ from the file's. */
+  let asFound: Tree | null = null;
+
+  const current = () => state.vaultKey === vaultKey;
+  const layouts = () => state.layoutRegistry?.layouts ?? [];
+  const documentOf = (id: string | null) => layouts().find((layout) => layout.spec.id === id);
+  const nameOf = (id: string | null) => {
+    const document = documentOf(id);
+    return document ? document.spec.name || document.spec.id : "Fallback";
+  };
+  const canEdit = () => ready() && !state.readOnly && problem() === "";
+
+  const show = (text: string, layoutId: string, asOnDevice: boolean) => {
+    const { w, h } = size();
+    const device = { splits: deviceSplitWeights()[layoutId] ?? {}, docks: deviceDockSizes()[layoutId] ?? {} };
+    const next = readTree(JSON.parse(text), layoutId, w, h, asOnDevice ? device : undefined);
+    const differs = asOnDevice && (Object.keys(device.splits).length > 0 || Object.keys(device.docks).length > 0);
+    asFound = differs ? next : null;
+    setTree(next);
+  };
+
+  const load = async (note = "") => {
+    const id = editingId();
+    const seq = ++loads;
+    dirty = false;
+    try {
+      if (id === null) {
+        setBase(null);
+        show(JSON.stringify(fallbackLayoutRaw()), FALLBACK_LAYOUT_KEY, true);
+      } else {
+        const read = await host.layoutReadText(id);
+        if (seq !== loads || !current()) return;
+        setBase({ text: read.text, hash: read.hash });
+        show(read.text, id, true);
+      }
+      setProblem(documentOf(id)?.read_only ? "A newer version of the app made this layout, so it can't be changed here." : "");
+      setReady(true);
+      setSaid(note);
+    } catch (error: unknown) {
+      if (seq !== loads || !current()) return;
+      setTree(space());
+      setProblem(`This layout can't be read, so nothing will be written. ${errorText(error)}`);
+      setReady(true);
+    }
+  };
+
+  /** Puts a saved layout in the registry, and in use once it has something to show. */
+  const adopt = (document: LayoutDocument) => {
+    const id = document.spec.id;
+    // The workbench lays itself out when the file changes, from the sizes this device keeps.
+    forgetDeviceSizes(id);
+    const registry = state.layoutRegistry ?? { layouts: [], diagnostics: [] };
+    const known = registry.layouts.some((layout) => layout.spec.id === id);
+    batch(() => {
+      setState("layoutRegistry", {
+        ...registry,
+        layouts: known
+          ? registry.layouts.map((layout) => layout.spec.id === id ? document : layout)
+          : [...registry.layouts, document],
+      });
+      if (showsSomething(document)) setState("activeLayoutId", id);
+      else if (state.activeLayoutId === id) setState("activeLayoutId", null);
+    });
+  };
+
+  const freeName = () => {
+    const names = new Set(layouts().map((layout) => layout.spec.name || layout.spec.id));
+    let number = layouts().length + 1;
+    while (names.has(`Layout ${number}`)) number += 1;
+    return `Layout ${number}`;
+  };
+  const freeId = (name: string) => {
+    const ids = new Set(layouts().map((layout) => layout.spec.id.toLowerCase()));
+    const stem = slug(name);
+    let id = stem;
+    for (let number = 2; ids.has(id); number += 1) id = `${stem}-${number}`;
+    return id;
+  };
+
+  const create = async (raw: Record<string, unknown>) => {
+    const name = freeName();
+    const id = freeId(name);
+    const text = `${JSON.stringify({ format: 2, id, name, ...raw }, null, 2)}\n`;
+    const document = await host.layoutSaveText({ id, raw_json: text, expected_hash: null });
+    // The host may write the same JSON in its own form, so the next edit starts from the file.
+    const read = await host.layoutReadText(id);
+    if (!current()) return;
+    setBase({ text: read.text, hash: read.hash });
+    setEditingId(id);
+    adopt(document);
+  };
+
+  const save = async () => {
+    if (editingId() === null) {
+      const { root, docks } = object(fallbackLayoutRaw());
+      await create({ root, docks });
+    }
+    const found = asFound;
+    asFound = null;
+    // Undo then goes back to the sizes that were on screen, not to older ones in the file.
+    if (found) await write(found, false);
+    await write(tree(), true);
+  };
+
+  const write = async (sent: Tree, undoable: boolean) => {
+    const id = editingId();
+    const from = base();
+    if (id === null || !from || !current()) return;
+    const { edit, places } = arrangeEdit(sent, size().w, size().h);
+    const result = await host.layoutMakerEdit({ id, edit, expected_hash: from.hash, base_json: from.text });
+    if (!current() || editingId() !== id) return;
+    setBase({ text: result.text, hash: result.document.hash });
+    if (!result.changed) return;
+    setTree((now) => rebase(now, places, sent));
+    if (undoable) {
+      setUndoStack((stack) => [...stack, { before: result.previous_text, after: result.text }].slice(-HISTORY_LIMIT));
+      setRedoStack([]);
+    }
+    adopt(result.document);
+  };
+
+  /** Writes what is on screen. A change made while one is being written goes in the next. */
+  const flush = (): Promise<void> => {
+    clearTimeout(timer);
+    if (running) return running;
+    if (!dirty) return Promise.resolve();
+    running = (async () => {
+      try {
+        while (dirty) {
+          dirty = false;
+          await save();
+        }
+      } catch (error: unknown) {
+        if (current()) await load(errorText(error));
+      } finally {
+        running = null;
+      }
+    })();
+    return running;
+  };
+
+  const change = (next: Tree, message = "", later = false) => {
+    if (!canEdit() || next === tree()) return;
+    dirty = true;
+    setTree(next);
+    setSaid(message);
+    setDeleted(null);
+    clearTimeout(timer);
+    if (later) timer = setTimeout(() => void flush(), NUDGE_DELAY);
+    else void flush();
+  };
+
+  const step = async (direction: "undo" | "redo") => {
+    await flush();
+    const stack = direction === "undo" ? undoStack() : redoStack();
+    const entry = stack.at(-1);
+    const id = editingId();
+    const from = base();
+    if (!entry || id === null || !from || !canEdit()) return;
+    const text = direction === "undo" ? entry.before : entry.after;
+    try {
+      const document = await host.layoutRestoreText({ id, text, expected_hash: from.hash });
+      if (!current() || editingId() !== id) return;
+      setBase({ text, hash: document.hash });
+      show(text, id, false);
+      (direction === "undo" ? setUndoStack : setRedoStack)(stack.slice(0, -1));
+      (direction === "undo" ? setRedoStack : setUndoStack)((other) => [...other, entry]);
+      adopt(document);
+      setSaid(direction === "undo" ? "Undone." : "Redone.");
+    } catch (error: unknown) {
+      await load(errorText(error));
+    }
+  };
+
+  const goTo = async (id: string | null, note = "") => {
+    await flush();
+    setUndoStack([]);
+    setRedoStack([]);
+    setBase(null);
+    setEditingId(id);
+    const document = documentOf(id);
+    if (id === null || (document && showsSomething(document))) setState("activeLayoutId", id);
+    await load(note);
+  };
+
+  /** Runs a step on layout files, after anything still being written. */
+  const files = async (work: () => Promise<void>) => {
+    await flush();
+    if (state.readOnly || !current()) return;
+    try {
+      await work();
+    } catch (error: unknown) {
+      setSaid(errorText(error));
+    }
+  };
+
+  const add = () => files(async () => {
+    await create({ root: { tabs: [] } });
+    await goTo(editingId());
+  });
+  const duplicate = () => files(async () => {
+    const source = editingId();
+    if (source === null) return;
+    const name = `${nameOf(source)} copy`;
+    const id = freeId(name);
+    adopt(await host.layoutCopy({ source_id: source, new_id: id, name }));
+    await goTo(id, "Duplicated. You are now in the copy.");
+  });
+  const rename = (name: string) => files(async () => {
+    const id = editingId();
+    const from = base();
+    if (id === null || !from || !name.trim()) return;
+    const result = await host.layoutMakerEdit({
+      id, edit: { op: "set_layout_name", name: name.trim() }, expected_hash: from.hash, base_json: from.text,
+    });
+    setBase({ text: result.text, hash: result.document.hash });
+    if (!result.changed) return;
+    setUndoStack((stack) => [...stack, { before: result.previous_text, after: result.text }].slice(-HISTORY_LIMIT));
+    setRedoStack([]);
+    adopt(result.document);
+  });
+  const removeLayout = () => files(async () => {
+    const id = editingId();
+    const from = base();
+    if (id === null || !from) return;
+    const name = nameOf(id);
+    const { deleted_as: deletedAs } = await host.layoutDelete({ id, expected_hash: from.hash });
+    const left = layouts().filter((layout) => layout.spec.id !== id);
+    const next = left[0]?.spec.id ?? null;
+    if (state.activeLayoutId === id) setState("activeLayoutId", null);
+    if (state.layoutRegistry) setState("layoutRegistry", { ...state.layoutRegistry, layouts: left });
+    await goTo(next, `${name} deleted.`);
+    setDeleted({ id, name, deletedAs });
+  });
+  const bringBack = () => files(async () => {
+    const gone = deleted();
+    if (!gone) return;
+    adopt(await host.layoutUndelete({ id: gone.id, deleted_as: gone.deletedAs }));
+    setDeleted(null);
+    await goTo(gone.id, `${gone.name} is back.`);
+  });
+
+  // The first read waits until the window has been measured.
+  createEffect(on(() => size().w > 0 && size().h > 0, (measured) => {
+    if (measured && !ready()) void load();
+  }));
+  // Someone else changed the file: show it as it is now. An edit in flight is checked by the core.
+  createEffect(on(() => documentOf(editingId())?.hash, (hash) => {
+    const from = base();
+    if (hash && from && hash !== from.hash && !running && !dirty) {
+      setUndoStack([]);
+      setRedoStack([]);
+      void load("This layout changed outside Arrange, so it was read again.");
+    }
+  }, { defer: true }));
+  onCleanup(() => void flush());
+
+  return {
+    editingId, tree, ready, said, setSaid, problem, canEdit, deleted, layouts, nameOf,
+    canUndo: () => undoStack().length > 0,
+    canRedo: () => redoStack().length > 0,
+    change, flush, undo: () => step("undo"), redo: () => step("redo"),
+    goTo, add, duplicate, rename, removeLayout, bringBack,
+  };
+}

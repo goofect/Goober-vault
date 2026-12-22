@@ -18,7 +18,8 @@ import { BoardPanel } from "./BoardPanel";
 import { GripVerticalIcon } from "../icons";
 import { panelStateHashes, projectLayoutAreas, type DockAreaProjection } from "./layoutProjection";
 import { captureLayoutWeights } from "./layoutWeights";
-import { publishDeviceSplitWeights } from "./deviceSplitWeights";
+import { publishDeviceDockSizes, publishDeviceSplitWeights } from "./deviceSplitWeights";
+import { arrangeOpen } from "../arrange/arrangeState";
 import { captureLayoutPanelMoves, capturePanelMoveAcrossAreas, layoutMoveTargets } from "./layoutMovement";
 import { installSplitKeyboardResize } from "./splitKeyboardResize";
 import { attachWorkspaceTransitionRoot, runWorkspaceTransition, skipWorkspaceTransition } from "./workspaceTransition";
@@ -440,6 +441,10 @@ export function Workspace() {
   const [dockSizesByLayout, setDockSizesByLayout] = createSignal<NonNullable<WorkspaceState["dock_sizes"]>>({});
   const [splitWeightsByLayout, setSplitWeightsByLayout] = createSignal<NonNullable<WorkspaceState["split_weights"]>>({});
   createEffect(() => publishDeviceSplitWeights(splitWeightsByLayout()));
+  createEffect(() => publishDeviceDockSizes({
+    ...dockSizesByLayout(),
+    [FALLBACK_LAYOUT_KEY]: fallbackDockTrackSizes(),
+  }));
   const activePanelsByGroup = new Map<string, string>();
   const activePanelRevisionsByGroup = new Map<string, number>();
   const nextActivePanelRevision = (groupId: string) => {
@@ -1082,7 +1087,20 @@ export function Workspace() {
       skipWorkspaceTransition();
       setDockFolded(layoutId, dockId, !isDockFolded(layoutId, dockId));
     };
+    const onForgetSizes = (event: Event) => {
+      const layoutId = (event as CustomEvent<{ layoutId?: string }>).detail?.layoutId;
+      if (!layoutId) return;
+      cancelLayoutWrite();
+      const without = <T,>(current: Record<string, T>) => {
+        if (!(layoutId in current)) return current;
+        const { [layoutId]: _gone, ...rest } = current;
+        return rest;
+      };
+      setSplitWeightsByLayout(without);
+      setDockSizesByLayout(without);
+    };
     window.addEventListener("workspace:toggle-dock", onToggleDock);
+    window.addEventListener("workspace:forget-sizes", onForgetSizes);
     window.addEventListener("problems:show", showProblems);
     const dock = createDockview(root, {
       proportionalLayout: true,
@@ -1231,6 +1249,7 @@ export function Workspace() {
       detachTransitionRoot();
       detachSplitKeyboardResize();
       window.removeEventListener("workspace:toggle-dock", onToggleDock);
+      window.removeEventListener("workspace:forget-sizes", onForgetSizes);
       window.removeEventListener("problems:show", showProblems);
       cancelLayoutWrite();
       registerAreaApi("root", null);
@@ -1309,6 +1328,7 @@ export function Workspace() {
       class="workspace workspace-shell"
       aria-label="Workspace"
       data-fallback={fallbackProtected() ? "" : undefined}
+      inert={arrangeOpen()}
       ref={shell}
       style={{
         "grid-template-columns": `${dockTrack("left")} minmax(0, 1fr) ${dockTrack("right")}`,

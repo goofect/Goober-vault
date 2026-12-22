@@ -65,7 +65,7 @@ export function fallbackLayoutDocument(dockSize: number): LayoutDocument {
             id: "fallback-right-tabs",
             panels: [{
               id: FALLBACK_PANEL_IDS.record,
-              name: "Record",
+              name: "Properties",
               kind: "record",
               follow_focus: true,
               raw: { kind: "record", follow_focus: true },

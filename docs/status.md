@@ -262,6 +262,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-WRK-23 | built | The core functions and their tests exist; the app has no style maker |
 | REQ-WRK-24 | verified | "registers the sheet and every maker action in the command registry" in `commands.test.ts` (CI) |
 | REQ-WRK-25 | verified | `wording.test.mjs`, `has no separate command for the JSON editor: the layout maker opens it` (CI) |
+| REQ-WRK-26 | verified | `Arrange.test.tsx`, `arrangeTree.test.ts`, `drawing.test.ts`, `arranging_moves_panels_with_their_ids_and_keeps_unknown_members`, `an_arrangement_that_copies_or_invents_a_part_changes_nothing`, `an_arrangement_of_a_file_that_changed_is_a_conflict` (CI). Not tried with a screen reader |
 
 ## EXT: Extensions and CLI
 

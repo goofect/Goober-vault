@@ -1,0 +1,153 @@
+// The small panels of Arrange: what goes in a space, what to do with a line, and the layout's own menu.
+
+import { For, onMount, Show, type JSX } from "solid-js";
+import type { SavedViewSpec } from "../../host";
+import { composing } from "../../ime";
+import type { Direction, Space } from "./arrangeTree";
+import { choiceOf, labelOf, PANEL_CHOICES, titleOf, viewChoices, type Choice } from "./contents";
+
+function Panel(props: { label: string; byKey: boolean; style: JSX.CSSProperties; class?: string; children: JSX.Element }) {
+  let panel!: HTMLDivElement;
+  onMount(() => {
+    const first = props.byKey ? panel.querySelector<HTMLElement>("input, button") : null;
+    (first ?? panel).focus({ preventScroll: true });
+  });
+  return (
+    <div
+      ref={panel}
+      class="arrange-panel"
+      role="dialog"
+      aria-label={props.label}
+      tabIndex={-1}
+      style={props.style}
+      onPointerDown={(event) => event.stopPropagation()}
+    >
+      {props.children}
+    </div>
+  );
+}
+
+export function SpacePanel(props: {
+  space: Space;
+  views: readonly SavedViewSpec[];
+  alone: boolean;
+  byKey: boolean;
+  style: JSX.CSSProperties;
+  close: () => void;
+  /** Adds a choice, or takes out the panel that holds it. */
+  toggle: (choice: Choice, held: number | null) => void;
+  divide: (dir: Direction, count: number) => void;
+  swap: () => void;
+  remove: () => void;
+}) {
+  const heldBy = (key: string) => props.space.items.find((item) => choiceOf(item.panel) === key)?.uid ?? null;
+  const viewKeys = () => new Set(viewChoices(props.views).map((choice) => choice.key));
+  /** Panels set up by hand, or for a view that is gone. They can be taken out, not added. */
+  const others = () => props.space.items.filter((item) => {
+    const key = choiceOf(item.panel);
+    return key === null || (key.startsWith("view:") && !viewKeys().has(key));
+  });
+  const check = (choice: Choice) => (
+    <label class="arrange-check">
+      <input
+        type="checkbox"
+        checked={heldBy(choice.key) !== null}
+        onChange={() => props.toggle(choice, heldBy(choice.key))}
+        onKeyDown={(event) => {
+          if (event.key !== "Enter" || composing(event)) return;
+          event.preventDefault();
+          props.close();
+        }}
+      />
+      <span>{choice.label}</span>
+    </label>
+  );
+  return (
+    <Panel label={props.space.items.length ? titleOf(props.space) : "What goes here?"} byKey={props.byKey} style={props.style}>
+      <h2>{props.space.items.length || props.space.unknown ? titleOf(props.space) : "What goes here?"}</h2>
+      <Show when={!props.space.unknown} fallback={<p>This version of the app can't show or change this part. You can move it or take it out.</p>}>
+        <fieldset>
+          <legend>Tick more than one to get tabs</legend>
+          <For each={PANEL_CHOICES}>{check}</For>
+          <For each={others()}>
+            {(item) => (
+              <label class="arrange-check">
+                <input type="checkbox" checked onChange={() => props.toggle({ key: "", label: "", panel: item.panel }, item.uid)} />
+                <span>{labelOf(item)}</span>
+              </label>
+            )}
+          </For>
+        </fieldset>
+        <fieldset>
+          <legend>Your saved views</legend>
+          <For each={viewChoices(props.views)} fallback={<p>Views you save will be listed here.</p>}>{check}</For>
+        </fieldset>
+        <For each={[["row", "Side by side"], ["column", "Stacked"]] as const}>
+          {([dir, label]) => (
+            <div class="arrange-parts" role="group" aria-label={`Divide, ${label.toLowerCase()}`}>
+              <span>{label}</span>
+              <For each={[2, 3, 4]}>
+                {(count) => (
+                  <button type="button" aria-label={`Divide into ${count}, ${label.toLowerCase()}`} onClick={() => props.divide(dir, count)}>{count}</button>
+                )}
+              </For>
+            </div>
+          )}
+        </For>
+      </Show>
+      <div class="arrange-actions">
+        <Show when={!props.alone}>
+          <button type="button" onClick={() => props.swap()}>Swap with another space</button>
+          <button type="button" class="arrange-danger" onClick={() => props.remove()}>Remove this space</button>
+        </Show>
+      </div>
+    </Panel>
+  );
+}
+
+export function LinePanel(props: { byKey: boolean; style: JSX.CSSProperties; close: () => void; evenOut: () => void; rubOut: () => void }) {
+  return (
+    <Panel label="This line" byKey={props.byKey} style={props.style}>
+      <h2>This line</h2>
+      <div class="arrange-actions">
+        <button type="button" onClick={() => props.evenOut()}>Even out both sides</button>
+        <button type="button" class="arrange-danger" onClick={() => props.rubOut()}>Rub out</button>
+      </div>
+    </Panel>
+  );
+}
+
+export function LayoutMenu(props: {
+  name: string;
+  byKey: boolean;
+  style: JSX.CSSProperties;
+  readOnly: boolean;
+  close: () => void;
+  rename: (name: string) => void;
+  duplicate: () => void;
+  remove: () => void;
+}) {
+  return (
+    <Panel label="This layout" byKey={props.byKey} style={props.style}>
+      <label class="arrange-field">
+        <span>Name</span>
+        <input
+          type="text"
+          value={props.name}
+          disabled={props.readOnly}
+          onChange={(event) => props.rename(event.currentTarget.value)}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter" || composing(event)) return;
+            event.preventDefault();
+            event.currentTarget.blur();
+            props.close();
+          }}
+        />
+      </label>
+      <div class="arrange-actions">
+        <button type="button" disabled={props.readOnly} onClick={() => props.duplicate()}>Duplicate this layout</button>
+        <button type="button" disabled={props.readOnly} class="arrange-danger" onClick={() => props.remove()}>Delete this layout</button>
+      </div>
+    </Panel>
+  );
+}

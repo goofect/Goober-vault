@@ -1,0 +1,145 @@
+import { describe, expect, it } from "vitest";
+import {
+  arrangeEdit, carve, changeSpace, cut, divide, isSplit, join, LEAST, newItem, place, readTree, rebase, remove, slide, space, spacesOf, trade,
+  type Split, type Tree,
+} from "./arrangeTree";
+import { applyArrange } from "./testLayout";
+
+const W = 1200;
+const H = 800;
+const FILE = {
+  format: 2,
+  id: "alpha",
+  root: {
+    type: "row", weights: [1, 3], note: "kept",
+    children: [{ tabs: [{ kind: "list", name: "Alpha" }] }, { tabs: [{ kind: "editor" }], extra: 1 }],
+  },
+  docks: { left: { tabs: [{ kind: "file_tree" }], size: 0.25 }, bottom: { tabs: [{ kind: "diagnostics" }], hidden: true } },
+};
+const read = (file: unknown = FILE) => readTree(file, "alpha", W, H);
+const sizes = (tree: Tree) => place(tree, W, H).spaces.map(({ x, y, w, h }) => [x, y, w, h]);
+const kinds = (tree: Tree) => spacesOf(tree).map((part) => part.items.map((item) => item.panel.kind));
+const covers = (tree: Tree) => place(tree, W, H).spaces.reduce((area, part) => area + part.w * part.h, 0) === W * H;
+
+describe("reading a layout", () => {
+  it("shows docks as spaces, at their sizes, and leaves a hidden one out", () => {
+    const tree = read();
+    expect(kinds(tree)).toEqual([["file_tree"], ["list"], ["editor"]]);
+    expect(sizes(tree)).toEqual([[0, 0, 300, 800], [300, 0, 225, 800], [525, 0, 675, 800]]);
+  });
+
+  it("starts from the sizes this device shows", () => {
+    const tree = readTree(FILE, "alpha", W, H, {
+      splits: { "alpha:/root": { "alpha:/root/children/0": 1, "alpha:/root/children/1": 1 } },
+      docks: { left: 0.5 },
+    });
+    expect(sizes(tree).map(([, , w]) => w)).toEqual([600, 300, 300]);
+  });
+});
+
+describe("writing a layout", () => {
+  it("changes nothing when nothing was drawn", () => {
+    const written = applyArrange(FILE, arrangeEdit(read(), W, H).edit);
+    expect(written.docks).toEqual(FILE.docks);
+    expect(written.root).toEqual({ ...FILE.root, weights: [0.25, 0.75] });
+  });
+
+  it("keeps a dock while its space is whole, and makes it an ordinary space once divided", () => {
+    const tree = read();
+    const dock = spacesOf(tree)[0];
+    const divided = applyArrange(FILE, arrangeEdit(cut(tree, dock.id, "column", 500, H), W, H).edit);
+    expect(divided.docks).toEqual({ bottom: FILE.docks.bottom });
+    expect(divided.root).toMatchObject({ type: "row", children: [{ type: "column" }, { ...FILE.root, weights: [0.25, 0.75] }] });
+    expect(JSON.stringify(divided)).not.toContain("size");
+  });
+
+  it("points a tree edited during the save at the file as written", () => {
+    const tree = read();
+    const [dock, list, editor] = spacesOf(tree);
+    const sent = trade(cut(tree, dock.id, "column", 500, H), list.id, editor.id);
+    const { edit, places } = arrangeEdit(sent, W, H);
+    const file = applyArrange(FILE, edit);
+    const later = changeSpace(sent, list.id, (part) => ({ ...part, items: [...part.items, newItem({ kind: "record" })] }));
+    const next = applyArrange(file, arrangeEdit(rebase(later, places, sent), W, H).edit);
+    expect(kinds(readTree(next, "alpha", W, H))).toEqual([["file_tree"], [], ["editor", "record"], ["list"]]);
+    expect(sizes(readTree(next, "alpha", W, H))).toEqual(sizes(sent));
+  });
+
+  it("moves a node it does not know as it is", () => {
+    const file = { ...FILE, docks: {}, root: { type: "row", children: [{ type: "later", value: 1 }, { tabs: [] }] } };
+    const tree = read(file);
+    const [first, second] = spacesOf(tree);
+    expect(applyArrange(file, arrangeEdit(trade(tree, first.id, second.id), W, H).edit).root)
+      .toMatchObject({ children: [{ tabs: [] }, { type: "later", value: 1 }] });
+  });
+
+  it("stays whole and readable through many random edits", () => {
+    let seed = 7;
+    const random = (below: number) => (seed = (seed * 48271) % 2147483647) % below;
+    let file: Record<string, unknown> = FILE;
+    let tree = read();
+    for (let step = 0; step < 400; step += 1) {
+      const { spaces, lines } = place(tree, W, H);
+      const part = spaces[random(spaces.length)];
+      const line = lines[random(Math.max(1, lines.length))];
+      const action = random(7);
+      if (action === 0 && part.w >= 2 * LEAST) tree = cut(tree, part.space.id, "row", LEAST + random(part.w - 2 * LEAST + 1), part.w);
+      else if (action === 1 && part.h >= 2 * LEAST) tree = cut(tree, part.space.id, "column", LEAST + random(part.h - 2 * LEAST + 1), part.h);
+      else if (action === 2 && line) tree = slide(tree, line.split.id, random(W));
+      else if (action === 3 && spaces.length > 3) tree = remove(tree, part.space.id);
+      else if (action === 4 && line) tree = join(tree, line.split.id)?.tree ?? tree;
+      else if (action === 5) tree = trade(tree, part.space.id, spaces[random(spaces.length)].space.id);
+      else if (action === 6) tree = carve(tree, part.space.id, part.w, part.h, { l: 120, t: 120, r: part.w, b: part.h - 130 })?.tree ?? tree;
+      expect(covers(tree)).toBe(true);
+      expect(place(tree, W, H).spaces.every(({ w, h }) => w >= LEAST && h >= LEAST)).toBe(true);
+      const { edit, places } = arrangeEdit(tree, W, H);
+      file = applyArrange(file, edit);
+      tree = rebase(tree, places, tree);
+      expect(kinds(readTree(file, "alpha", W, H))).toEqual(kinds(tree));
+    }
+  });
+});
+
+describe("lines", () => {
+  it("resizes only the spaces that touch the line", () => {
+    const tree = divide(space(), 0, "row", 1, W);
+    const three = divide(tree, tree.id, "row", 3, W) as Split;
+    expect(sizes(slide(three, three.id, 500)).map(([, , w]) => w)).toEqual([500, 300, 400]);
+  });
+
+  it("stops at the least size", () => {
+    const start = space();
+    const two = cut(start, start.id, "row", 600, W);
+    expect(sizes(slide(two, two.id, 5000)).map(([, , w]) => w)).toEqual([W - LEAST, LEAST]);
+  });
+
+  it("joins what is on both sides as tabs", () => {
+    const tree = read({ ...FILE, docks: {} });
+    const joined = join(tree, tree.id)!;
+    expect(isSplit(joined.tree)).toBe(false);
+    expect(kinds(joined.tree)).toEqual([["editor", "list"]]);
+  });
+
+  it("does not join two divided sides", () => {
+    const start = space();
+    const two = cut(start, start.id, "row", 600, W) as Split;
+    const four = cut(cut(two, two.a.id, "column", 400, H), two.b.id, "column", 400, H);
+    expect(join(four, two.id)).toBeNull();
+  });
+});
+
+describe("boxes", () => {
+  it("cuts a space of exactly the drawn size and keeps the rest around it", () => {
+    const start = space([newItem({ kind: "editor" })]);
+    const made = carve(start, start.id, W, H, { l: 200, r: 600, t: 150, b: 500 })!;
+    expect(place(made.tree, W, H).spaces.find((part) => part.space.id === made.inner)).toMatchObject({ x: 200, y: 150, w: 400, h: 350 });
+    expect(covers(made.tree)).toBe(true);
+    expect(kinds(made.tree).flat()).toEqual(["editor"]);
+  });
+
+  it("is nothing when it is the whole space or too small", () => {
+    const start = space();
+    expect(carve(start, start.id, W, H, { l: 5, r: W - 5, t: 5, b: H - 5 })).toBeNull();
+    expect(carve(start, start.id, W, H, { l: 300, r: 360, t: 300, b: 700 })).toBeNull();
+  });
+});
