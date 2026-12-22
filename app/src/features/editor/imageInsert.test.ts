@@ -156,6 +156,20 @@ describe("imageInsert", () => {
   });
 });
 
+describe("imageInsert in a read-only note", () => {
+  it.each(["paste", "drop"] as const)("says why a %s image was not added", async (type) => {
+    const save = vi.fn(async () => "x");
+    const failed = vi.fn();
+    const view = viewOf("ab", { save, failed }, [EditorState.readOnly.of(true)]);
+    const event = send(view, type, transfer([file("a.png", "image/png")]));
+    await settle();
+    expect(event.defaultPrevented).toBe(true);
+    expect(save).not.toHaveBeenCalled();
+    expect(failed).toHaveBeenCalledWith("Read-only note: image not added.");
+    expect(view.state.doc.toString()).toBe("ab");
+  });
+});
+
 describe("guardFileDrops", () => {
   it("keeps a file dropped outside the editor from replacing the app", () => {
     const stop = guardFileDrops(window);
