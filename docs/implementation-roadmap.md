@@ -796,9 +796,9 @@ A patch made against a revision that is no longer current MUST be refused with n
 
 #### REQ-PAT-06: An anchor stays last
 
-A property added to a block that ends in `^id` MUST go before the anchor, which stays the block's last token.
+A property added to a block that ends in `^id` MUST go before the anchor, which stays the block's last token. Writing an anchor MUST give the block that anchor, or be refused with no write.
 
-- **Done when:** `an_added_property_goes_before_the_blocks_anchor` passes.
+- **Done when:** `an_added_property_goes_before_the_blocks_anchor`, `an_anchor_that_would_not_take_is_refused_not_written` pass.
 - **Approval:** approved
 - **Detail:** [Patching and moves](spec/patching-and-moves.md#the-patcher)
 
