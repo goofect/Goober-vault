@@ -501,7 +501,7 @@ where
             &self.conn,
             "SELECT predicate,origin_key,source_path,target_path,target_text,origin,
                     block_id,byte_start,byte_end
-               FROM cache_relation_edges
+               FROM cached_relation_edges
               ORDER BY predicate,source_path,target_text,cache_id",
         )?;
 
@@ -710,7 +710,7 @@ where
         }
 
         let mut stmt = self.conn.prepare_cached(
-            "SELECT predicate,source_path,target_path,depth FROM cache_relation_closure
+            "SELECT predicate,source_path,target_path,depth FROM cached_relation_closure
              ORDER BY predicate,source_path,target_path",
         )?;
         let rows = stmt.query_map([], |row| {
