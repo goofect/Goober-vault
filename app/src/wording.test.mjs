@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { parse } from "@babel/parser";
 import { describe, expect, it } from "vitest";
 
-// Interface text says "relation," "type," and "property" (REQ-WRK-26).
+// Interface text says "relation," "type," and "property" (REQ-WRK-25).
 const BANNED = /predicate|ontology|facet|assertion/i;
 const SPOKEN = new Set(["aria-label", "title", "placeholder"]);
 

@@ -7,18 +7,28 @@
 // What it checks (see docs/implementation-roadmap.md, "How to read a requirement"):
 //   - every `#### REQ-<TOPIC>-<NN>: <title>` heading is unique and has a rule that uses MUST,
 //     SHOULD or MAY, a "Done when" line and a valid "Approval" line; a "Detail" link must resolve;
+//     a heading that only looks like one is an error, and so is a rule of a few words;
+//   - tools/req-ids.json accounts for every ID ever issued, so a requirement cannot be deleted
+//     without being listed as retired, or a retired ID used again;
 //   - every requirement has exactly one row in docs/status.md and every row has a requirement;
-//   - topic specs cite only requirements that exist;
+//   - a `verified` row is for an approved or provisional rule; every `backticked` or "quoted" name
+//     in its evidence is a test that exists (see test-index.mjs), at least one of them backticked,
+//     and it names every test and release gate that the rule's "Done when" line names;
+//   - no doc or source file outside the archive cites a requirement that does not exist;
+//   - links in topic specs resolve;
 //   - docs/archive/legacy-id-map.md has one row for each of D1 to D157, with a target that exists;
 //   - no file outside the archive cites a roadmap section number.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { indexTests } from './test-index.mjs';
 
 export const ROADMAP = 'docs/implementation-roadmap.md';
 export const STATUS = 'docs/status.md';
 export const LEGACY_MAP = 'docs/archive/legacy-id-map.md';
+/** `{ "highest": { "<TOPIC>": <last number issued> }, "retired": ["REQ-..."] }` */
+export const REGISTRY = 'tools/req-ids.json';
 export const STATES = ['verified', 'built', 'not built', 'waiting'];
 export const LAST_LEGACY_ID = 157;
 
@@ -27,6 +37,9 @@ const REQ_ANY = /REQ-[A-Z]{3}-\d+/g;
 const APPROVAL = /^(approved|provisional|deferred|gated by \S.*)$/;
 /** Places that may cite section numbers: the archive keeps old text, and the plans are dated records. */
 const EXEMPT = [/^docs\/archive\//, /^docs\/superpowers\//, /^tools\/check-spec(\.test)?\.mjs$/];
+/** Places whose REQ citations are not checked: old text, this check's own fixtures, and the registry. */
+const UNCHECKED_CITES = [/^docs\/archive\//, /^tools\/check-spec(\.test)?\.mjs$/, /^tools\/req-ids\.json$/];
+const MIN_RULE_WORDS = 6;
 
 /** A GitHub-style anchor for a heading's text. */
 export function slug(text) {
@@ -77,7 +90,7 @@ function parseRequirements(rulebook, errors) {
     const h = /^(#{1,6})\s+(.*?)\s*$/.exec(line);
     if (h) {
       cur = null;
-      if (!/^REQ-/.test(h[2])) continue;
+      if (!/^\W*req[\s_-]*[a-z]{2,4}[\s_-]*\d/i.test(h[2])) continue;
       const m = /^(REQ-[A-Z]{3}-\d{2,}): (\S.*)$/.exec(h[2]);
       if (!m) {
         errors.push(`${ROADMAP}:${no}: malformed requirement heading "${h[2]}" (use "#### REQ-ABC-01: Title")`);
@@ -109,7 +122,9 @@ function tableRows(text, first) {
 
 function checkRequirement(req, errors, files) {
   const at = `${ROADMAP}:${req.line}: ${req.id}`;
-  if (!/\b(MUST|SHOULD|MAY)\b/.test(req.rule.join(' '))) errors.push(`${at}: the rule has no MUST, SHOULD, or MAY`);
+  const rule = req.rule.join(' ').trim();
+  if (!/\b(MUST|SHOULD|MAY)\b/.test(rule)) errors.push(`${at}: the rule has no MUST, SHOULD, or MAY`);
+  else if (rule.split(/\s+/).length < MIN_RULE_WORDS) errors.push(`${at}: the rule is too short to say anything (under ${MIN_RULE_WORDS} words)`);
   if (!req.fields['Done when']) errors.push(`${at}: no "Done when" line`);
   const approval = req.fields.Approval;
   if (approval === undefined) errors.push(`${at}: no "Approval" line`);
@@ -126,7 +141,7 @@ function checkRequirement(req, errors, files) {
   }
 }
 
-function checkStatus(status, ids, errors) {
+function checkStatus(status, reqs, tests, errors) {
   const seen = new Set();
   for (const { no, cells } of tableRows(status, /^REQ-/)) {
     const [id, state = '', evidence = ''] = cells;
@@ -136,17 +151,94 @@ function checkStatus(status, ids, errors) {
     seen.add(id);
     if (!STATES.includes(state)) errors.push(`${at}: state "${state}" is not one of ${STATES.join(', ')}`);
     if (!evidence) errors.push(`${at}: no evidence`);
-    if (!ids.has(id)) errors.push(`${at}: no requirement with this ID in ${ROADMAP}`);
+    const req = reqs.get(id);
+    if (!req) errors.push(`${at}: no requirement with this ID in ${ROADMAP}`);
+    else if (state === 'verified') checkProof(at, req, evidence, tests, errors);
   }
-  for (const id of ids) if (!seen.has(id)) errors.push(`${ROADMAP}: ${id} has no status row in ${STATUS}`);
+  for (const id of reqs.keys()) if (!seen.has(id)) errors.push(`${ROADMAP}: ${id} has no status row in ${STATUS}`);
 }
 
-function checkTopicSpecs(files, ids, errors) {
+/** The `backticked` and "quoted" names in a line, in order. A quote inside backticks is not split. */
+const namesIn = (text) => [...text.matchAll(/`([^`]+)`|"([^"]+)"/g)].map((m) => (m[1] === undefined ? { name: m[2], shown: `"${m[2]}"` } : { name: m[1], shown: `\`${m[1]}\``, ticked: true }));
+
+const sameTest = (a, b) => a === b || a.endsWith(`/${b}`) || b.endsWith(`/${a}`);
+
+/** What a `verified` row claims: the rule may be built, and the checks it names exist and are cited. */
+function checkProof(at, req, evidence, tests, errors) {
+  const approval = req.fields.Approval || '';
+  if (/^(deferred|gated)/.test(approval)) errors.push(`${at}: verified, but the rule is ${approval}`);
+  const doneWhen = req.fields['Done when'] || '';
+  if (/a test to write|not defined yet/i.test(doneWhen)) errors.push(`${at}: verified, but its "Done when" line still asks for a check to be written`);
+  const wanted = namesIn(doneWhen);
+  const cited = namesIn(evidence);
+  if (!cited.some((c) => c.ticked)) errors.push(`${at}: verified, but the evidence has no backticked test name`);
+  const verify = (where, { name, shown }) => {
+    const found = tests.find(name);
+    if (found === 'ok' || (tests.directory(name) && wanted.some((w) => w.name === name))) return;
+    errors.push(`${at}: ${where} ${shown} ${found === 'ignored' ? 'is an ignored test' : 'is not a test in the repository'}`);
+  };
+  for (const c of cited) verify('evidence', c);
+  for (const w of wanted) {
+    verify('"Done when" names', w);
+    if (!cited.some((c) => sameTest(c.name, w.name))) errors.push(`${at}: "Done when" names ${w.shown}, which is not in the evidence`);
+  }
+  for (const [gate] of doneWhen.matchAll(/release gate \d+/gi)) {
+    if (!evidence.toLowerCase().includes(gate.toLowerCase())) errors.push(`${at}: "Done when" names ${gate.toLowerCase()}, which is not in the evidence`);
+  }
+}
+
+/** Every number up to the highest issued in a topic is a requirement or a retired ID. */
+function checkRegistry(text, ids, errors) {
+  let highest, retired;
+  try {
+    ({ highest, retired } = JSON.parse(text));
+    if (!highest || !Array.isArray(retired)) throw new Error('it needs "highest" and "retired"');
+  } catch (e) {
+    errors.push(`${REGISTRY}: missing or unreadable (${text === undefined ? 'no such file' : e.message})`);
+    return new Set();
+  }
+  const gone = new Set(retired);
+  for (const id of ids) {
+    const [, topic, n] = id.split('-');
+    if (gone.has(id)) errors.push(`${REGISTRY}: ${id} is retired, so its ID cannot be used again`);
+    else if (!(Number(n) <= highest[topic])) errors.push(`${REGISTRY}: ${id} is new: raise "highest" for ${topic} to it`);
+  }
+  for (const [topic, last] of Object.entries(highest)) {
+    for (let n = 1; n <= last; n++) {
+      const id = `REQ-${topic}-${String(n).padStart(2, '0')}`;
+      if (!ids.has(id) && !gone.has(id)) errors.push(`${ROADMAP}: ${id} was deleted: list it in "retired" in ${REGISTRY}`);
+    }
+  }
+  return gone;
+}
+
+/** Every REQ citation in docs and source names a requirement. ADRs may also name retired ones. */
+function checkCitations(files, rulebook, ids, retired, errors) {
+  for (const [file, text] of Object.entries({ ...files, [ROADMAP]: rulebook })) {
+    if (UNCHECKED_CITES.some((re) => re.test(file)) || !text) continue;
+    const lines = file.endsWith('.md') ? proseLines(text) : text.split('\n').map((line, i) => [i + 1, line]);
+    for (const [no, line] of lines) {
+      for (const [id] of line.matchAll(REQ_ANY)) {
+        if (ids.has(id) || (retired.has(id) && file.startsWith('docs/adr/'))) continue;
+        errors.push(`${file}:${no}: cites ${id}, which is not in ${ROADMAP}`);
+      }
+    }
+  }
+}
+
+/** Relative links in topic specs point at a file or directory that exists, and at a real heading. */
+function checkTopicLinks(files, errors) {
   for (const [file, text] of Object.entries(files)) {
-    const topicSpec = (/^docs\/spec\/[^/]+\.md$/.test(file) && file !== 'docs/spec/README.md') || file === 'docs/encyclopedia-library.md';
-    if (!topicSpec) continue;
+    if (!/^docs\/spec\/[^/]+\.md$/.test(file) && file !== 'docs/encyclopedia-library.md') continue;
     for (const [no, line] of proseLines(text)) {
-      for (const m of line.matchAll(REQ_ANY)) if (!ids.has(m[0])) errors.push(`${file}:${no}: cites ${m[0]}, which is not in ${ROADMAP}`);
+      for (const [, link] of line.replace(/`[^`]*`/g, '').matchAll(/\]\(<?([^)\s>]+)>?[^)]*\)/g)) {
+        if (/^[a-z][a-z0-9+.-]*:/i.test(link)) continue;
+        const [target, anchor] = link.split('#');
+        const to = target ? path.posix.normalize(path.posix.join(path.posix.dirname(file), target)).replace(/\/$/, '') : file;
+        if (!(to in files)) {
+          if (!Object.keys(files).some((f) => f.startsWith(`${to}/`))) errors.push(`${file}:${no}: link ${link} points to ${to}, which does not exist`);
+        } else if (anchor && to.endsWith('.md') && !anchorsOf(files[to]).has(anchor)) errors.push(`${file}:${no}: link ${link} has no heading "#${anchor}" in ${to}`);
+      }
     }
   }
 }
@@ -181,6 +273,9 @@ const CITES = [
   /\broadmap\b[^\n]{0,80}?(?:\bsections?\b|§)\s*\d+/i,
   /(?:\bsections?\b|§)\s*\d+[^\n]{0,60}?\broadmap\b/i,
   /implementation-roadmap\.md#\d+-/,
+  // The rulebook by its other names. Other bare numbers belong to other documents' sections.
+  /(?:\bsections?\b|§)\s*\d+[^\n]{0,20}?\bof\s+(?:the\s+)?(?:master[- ]plan|plan|rulebook)\b/i,
+  /\b(?:master[- ]plan|rulebook)\b[^\n]{0,20}?(?:\bsections?\b|§)\s*\d+/i,
 ];
 // Inside the rulebook itself any "Section N" is a citation of its old numbering.
 const OWN_CITE = /\bsections?\s+\d+/i;
@@ -210,8 +305,10 @@ export function checkSpec({ rulebook, status, legacyMap, files = {}, strictSecti
     ids.add(r.id);
     checkRequirement(r, errors, files);
   }
-  checkStatus(status, ids, errors);
-  checkTopicSpecs(files, ids, errors);
+  const retired = checkRegistry(files[REGISTRY], ids, errors);
+  checkStatus(status, new Map(reqs.map((r) => [r.id, r])), indexTests(files), errors);
+  checkCitations(files, rulebook, ids, retired, errors);
+  checkTopicLinks(files, errors);
   checkLegacyMap(legacyMap, ids, files, errors);
   const sections = [];
   checkSections(files, rulebook, sections);
