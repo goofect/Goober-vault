@@ -97,7 +97,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-PAT-03 | built | The named tests check `property.value` and `task.toggle` (CI). `an_added_property_goes_before_the_blocks_anchor` and `patch_removes_a_property_through_the_revision_checked_core_path` check `property.add` and `property.remove`, but the rule does not name them and neither uses a BOM |
 | REQ-PAT-04 | verified | `saving_unchanged_text_does_not_touch_the_file`, the write every property patch goes through; `frontmatter_span_patching_preserves_the_d46_lossless_yaml_corpus` shows that a no-op patch yields the same bytes (CI) |
 | REQ-PAT-05 | verified | `stale_revision_conflicts_exit_two_for_remove_and_task_toggle`, `racing_patch_commands_with_one_revision_produce_one_save_and_one_conflict` (CI) |
-| REQ-PAT-06 | verified | `an_added_property_goes_before_the_blocks_anchor` (CI) |
+| REQ-PAT-06 | verified | `an_added_property_goes_before_the_blocks_anchor`, `an_anchor_that_would_not_take_is_refused_not_written` (CI) |
 | REQ-PAT-07 | verified | `portable_anchor_format_and_collision_derivation_are_stable`, `move_makes_generated_block_portable_with_deterministic_anchor` (CI) |
 | REQ-PAT-08 | verified | `dismiss_before_the_commit_point_drops_only_the_journal`, `extract_recovery_rolls_forward_after_the_create_only_commit_point`, `dismiss_after_the_commit_point_keeps_both_copies_and_moves_the_identity`, `recovery_never_removes_a_block_edited_after_the_commit` (CI) |
 | REQ-PAT-09 | verified | `extract_heading_to_new_note_shifts_headings_heals_links_and_keeps_block_ids`, `extracting_a_heading_makes_a_note_beside_the_source_and_leaves_an_embed` (CI) |
