@@ -382,6 +382,14 @@ function compareBindings(
     || left.order - right.order;
 }
 
+/** A modal dialog owns the keys: a shortcut must not act on what is behind it. */
+function behindModal(id: string): boolean {
+  const modal = document.querySelector("dialog[open]");
+  // Zoom only rescales the window; the palette switches between its own two lists.
+  return !!modal && !id.startsWith("zoom-")
+    && !((id === "palette.open" || id === "note.open") && modal.matches("[aria-labelledby=command-palette-title]"));
+}
+
 /** The menu on a note block: one entry, the same command as the palette's (REQ-WRK-12). */
 function openBlockMenu(request: BlockMenuRequest) {
   if (state.readOnly) return;
@@ -409,10 +417,11 @@ export function installKeys() {
       .filter((binding) => !typing || binding.when !== null || binding.chord.startsWith("mod+"))
       .sort(compareBindings);
     const cmd = candidates.at(-1)?.command;
-    if (cmd) {
-      e.preventDefault();
-      cmd.run();
-    }
+    if (!cmd) return;
+    const free = !behindModal(cmd.id);
+    // A blocked Mod chord is still claimed, so the webview does not print or open over the dialog.
+    if (free || e.ctrlKey || e.metaKey) e.preventDefault();
+    if (free) cmd.run();
   };
   window.addEventListener("keydown", onKeyDown);
   return () => {
