@@ -12,7 +12,7 @@ Rules: REQ-IDN-01 and REQ-IDN-02.
 
 `vaults.json`, in app data, holds only hints of each vault's last known path. A second folder carrying a known ID asks whether it is a copy (which gets its own identity, index and drafts) or a moved vault (which keeps them). "Back up and recreate" keeps the invalid file beside the new one.
 
-The sections below describe what the rules require. [status.md](../status.md) says which of them are built, and [A018](../adr/A018-identity-carried-between-revisions.md) says why. Until revision records exist, the code finds a block again by a fingerprint of its path, heading path, type, text and rank among identical blocks (`fingerprint.rs`).
+The sections below describe what the rules require. [status.md](../status.md) says which of them are built, and [A018](../adr/A018-identity-carried-between-revisions.md) says why. For a text with no revision record, the code finds a block again by a fingerprint of its path, heading path, type, text and rank among identical blocks (`fingerprint.rs`).
 
 ## Identifiers
 
@@ -25,6 +25,10 @@ A new ID is a random UUIDv4 with no meaning. IDs of the older `device:counter` f
 Rules: REQ-IDN-19 and REQ-IDN-05.
 
 A record is kept only for a note with block IDs. It says which IDs sat where in one exact text, so it stays true however late a sync delivers it. A block's position is a key only inside that text (INV-ANCHOR-01). When records disagree about the same text, a person's confirmation outranks an edit made in the app, which outranks an observation. Equal claims that disagree become a review.
+
+A record is a `revision.record` event. It names the note by its ID, so a new note created at a released path starts with none, and holds the path, the hash of the exact text, the records it followed, and each block's ID, fingerprint, position, anchor and excerpt.
+
+Bindings are restored when a device sees the file's text change, or reads a note it has not indexed. It does not happen when only the catalog changed, so two devices whose files differ never push IDs back and forth. A block that already holds an ID the record does not know keeps it. After a checkpoint only the newest 20 records of a note remain ([defaults.toml](../contracts/defaults.toml)).
 
 ## Matching
 
@@ -76,6 +80,10 @@ macOS and other systems can spell one accented file name in two Unicode forms. I
 Rules: REQ-IDN-24.
 
 Indexing does not mint an ID for every block. A block without one gets a handle that is good only for the revision it was read from. An ID is minted when something durable needs one (REQ-IDN-13).
+
+A handle reads `provisional:v3:<note path in hex>:<hash>`, where the hash covers the note's text and the block. Any change to the note therefore expires every handle read from it, and views of that note's blocks receive them anew. Older handles, which did not depend on the text, are no longer accepted. Aliases recorded from them by earlier versions still resolve.
+
+A block moved in front of blocks that read the same keeps its own ID, and they keep theirs under their new places.
 
 ## Device state
 
