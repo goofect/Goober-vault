@@ -2433,6 +2433,15 @@ fn run_journal(
                     reason: "revision_conflict".into(),
                 })
             }
+            Err(error)
+                if error.kind() == std::io::ErrorKind::PermissionDenied
+                    && crate::note::is_read_only(&path) =>
+            {
+                skipped.push(MigrationSkip {
+                    path: change.path.clone(),
+                    reason: "read_only_file".into(),
+                })
+            }
             Err(source) => return Err(io_error(&path, source)),
         }
     }
