@@ -39,6 +39,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-STO-23 | not built | No such warning was found |
 | REQ-STO-24 | not built | The policy is not set; `SF_DATALESS` is checked before reading |
 | REQ-STO-25 | verified | `the_live_schema_differs_from_the_contract_only_where_a014_says` (CI) |
+| REQ-STO-27 | verified | `trash_refuses_a_linked_trash_folder_and_deletes_nothing` |
 
 ## IDN: Identity and catalog
 

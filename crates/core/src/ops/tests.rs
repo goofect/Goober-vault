@@ -264,6 +264,26 @@ fn a_case_only_name_held_by_another_note_is_not_replaced() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn trash_refuses_a_linked_trash_folder_and_deletes_nothing() {
+    let f = Fixture::new(&[("Alpha.md", "alpha"), ("Group/Item.md", "item")]);
+    let outside = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink(outside.path(), f.vault_dir.path().join(".trash")).unwrap();
+    let v = f.vault();
+
+    for path in ["Alpha.md", "Group"] {
+        let result = trash(&v, path, |_| false);
+        assert!(
+            matches!(result, Err(Error::InvalidPath(_))),
+            "{path}: {result:?}"
+        );
+    }
+    assert_eq!(f.read("Alpha.md"), "alpha");
+    assert_eq!(f.read("Group/Item.md"), "item");
+    assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
+}
+
 #[test]
 fn create_and_trash() {
     let f = Fixture::new(&[("A.md", "")]);

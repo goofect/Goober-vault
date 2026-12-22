@@ -445,6 +445,13 @@ Every difference between the live index schema and `docs/contracts/schema.sql` M
 - **Done when:** `the_live_schema_differs_from_the_contract_only_where_a014_says` passes.
 - **Approval:** approved
 
+#### REQ-STO-27: Deleted files stay in the vault
+
+When `.trash` is a symbolic link, deleting MUST be refused with nothing moved.
+
+- **Done when:** `trash_refuses_a_linked_trash_folder_and_deletes_nothing` passes.
+- **Approval:** approved
+
 ### IDN: Identity and catalog
 
 #### REQ-IDN-01: A vault keeps its identity when moved

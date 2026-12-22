@@ -289,6 +289,14 @@ pub fn trash(vault: &Vault, path: &str, claimed: impl Fn(&str) -> bool) -> Resul
     let entry = vault.lookup(path)?;
     let root = vault.root();
     let bin = root.join(".trash");
+    // A linked `.trash` would take what is deleted out of the vault while reporting
+    // `.trash/name`.
+    if fs::symlink_metadata(&bin).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return Err(invalid(
+            path,
+            ".trash is a link to another folder, so nothing was deleted",
+        ));
+    }
     fs::create_dir_all(&bin).map_err(io_err(&bin))?;
     let name = free_name(&bin, &entry.name, |name| claimed(&format!(".trash/{name}")));
     let from = root.join(&entry.path);
