@@ -172,7 +172,7 @@ export function NewConceptDialog() {
                 })}
               >
                 <For each={found()?.schemes}>{(option) => <option value={option.id} selected={scheme() === option.id}>{option.title}</option>}</For>
-                <option value={NEW} selected={scheme() === NEW}>New scheme\u2026</option>
+                <option value={NEW} selected={scheme() === NEW}>New scheme…</option>
               </select>
             </label>
           </Show>
