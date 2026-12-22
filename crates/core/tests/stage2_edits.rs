@@ -54,6 +54,31 @@ fn task_toggle_uses_the_declared_complete_character() {
     };
     assert_eq!(text(&vault, "A.md"), "- [!] One item\n");
 
+    // The handle went with the text it was read from.
+    assert!(
+        session
+            .toggle_task("A.md", &completed_revision, &task.block.block_id)
+            .is_err()
+    );
+    // The index lists the new text shortly after the save.
+    let started = std::time::Instant::now();
+    let blocks = loop {
+        let blocks = session.blocks("A.md").unwrap();
+        if blocks.revision.hash == completed_revision.hash {
+            break blocks;
+        }
+        assert!(
+            started.elapsed().as_secs() < 60,
+            "the index never caught up"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
+    let task = blocks
+        .blocks
+        .iter()
+        .find(|block| block.kind == "task")
+        .unwrap();
+
     let reopened = session
         .toggle_task("A.md", &completed_revision, &task.block.block_id)
         .unwrap();
