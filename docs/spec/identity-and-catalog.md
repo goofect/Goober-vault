@@ -49,6 +49,8 @@ Rules: REQ-IDN-18.
 
 A sync tool may deliver catalog events before the Markdown they describe. A block that cannot be found is therefore only unbound on this device, and nothing about it syncs. A note counts as deleted when the app deletes it or watches an indexed file disappear. A deletion releases the path and keeps every recorded binding. An evicted or unreadable file is not missing.
 
+A device unbinds only a block its own index held, in a note it saw change or disappear. It lists those bindings in `unbound-identities.json`, outside the vault, and a later move back onto the same text ends the entry. A new ID minted on such text names the IDs it replaces, so other devices do not see two names for one block. An `identity.orphan` record from an older version removes nothing by itself and only decides between two IDs.
+
 ## Reviews
 
 Rules: REQ-IDN-12, REQ-IDN-14 and REQ-IDN-04.
