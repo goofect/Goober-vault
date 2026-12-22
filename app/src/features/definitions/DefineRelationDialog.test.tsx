@@ -122,11 +122,11 @@ describe("Define a relation", () => {
   });
 
   it("shows why answers were refused, in interface words", async () => {
-    hostMock.relationDefine.mockRejectedValue({ code: "invalid_query", message: "invalid query: Predicate 'linked' is both symmetric and asymmetric." });
+    hostMock.relationDefine.mockRejectedValue({ code: "invalid_query", message: "invalid query: Relation 'Predicate' is both symmetric and asymmetric." });
     await open("linked");
     symmetric().click();
     await save();
-    expect(root.querySelector('[role="alert"]')!.textContent).toBe("Relation 'linked' is both symmetric and asymmetric.");
+    expect(root.querySelector('[role="alert"]')!.textContent).toBe("Relation 'Predicate' is both symmetric and asymmetric.");
   });
 
   it("asks which relation when opened without a name", async () => {
