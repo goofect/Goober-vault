@@ -374,7 +374,7 @@ pub fn make_block_portable(
         .map_err(|error| Error::UnsafePatch(format!("source cannot be mapped safely: {error}")))?;
     catalog.refresh()?;
     let analysis = analyze(source);
-    let fingerprints = block_fingerprints(path, source, &analysis);
+    let fingerprints = catalog.fingerprints(path, source, &analysis);
     let raw_ids = catalog.identities_or_provisional(&fingerprints)?;
     let wanted = catalog.resolve_identity(block_id)?;
     let matches = raw_ids
@@ -471,7 +471,9 @@ pub fn patch_property(
         (&outcome, prepared.identity)
     {
         let new_analysis = analyze(&prepared.text);
-        if let Some(new) = block_fingerprints(path, &prepared.text, &new_analysis).get(ordinal)
+        if let Some(new) = catalog
+            .fingerprints(path, &prepared.text, &new_analysis)
+            .get(ordinal)
             && *new != old
         {
             identity_error = catalog.transition_identity(&block_id, &old, new).err();
@@ -557,7 +559,7 @@ pub(super) fn prepare_property_patch_source(
     }
 
     let analysis = analyze(source);
-    let fingerprints = block_fingerprints(path, source, &analysis);
+    let fingerprints = catalog.fingerprints(path, source, &analysis);
     let mut raw_ids = catalog.identities_or_provisional(&fingerprints)?;
     let target_ordinal = match &target {
         PropertyTarget::File => None,
@@ -752,7 +754,7 @@ pub fn toggle_task(
         .map_err(|error| Error::UnsafePatch(format!("source cannot be mapped safely: {error}")))?;
     catalog.refresh()?;
     let analysis = analyze(source);
-    let fingerprints = block_fingerprints(path, source, &analysis);
+    let fingerprints = catalog.fingerprints(path, source, &analysis);
     let ids = catalog.identities_or_provisional(&fingerprints)?;
     let canonical = catalog.resolve_identity(block_id)?;
     let ordinal = ids
@@ -808,7 +810,7 @@ pub fn toggle_task(
         let changed = analyze(&edited);
         if let (Some(old), Some(new)) = (
             fingerprints.get(ordinal),
-            block_fingerprints(path, &edited, &changed).get(ordinal),
+            catalog.fingerprints(path, &edited, &changed).get(ordinal),
         ) && old != new
         {
             // A task that was never minted has no durable identity to carry across.

@@ -1,5 +1,5 @@
 use super::*;
-use crate::metadata::PropertyType;
+use crate::metadata::{PropertyType, block_fingerprints};
 use crate::vault::tests::sample;
 use std::fs;
 use std::sync::mpsc::Receiver;
@@ -5654,7 +5654,8 @@ fn a_rename_is_reported_as_a_rename_even_when_its_links_were_rewritten() {
     let source = "# A\nsee [[A note]]";
     fs::write(dir.path().join("A note.md"), source).unwrap();
     let (_i, s, rx) = open(&dir);
-    let old_snapshot = crate::metadata::snapshot_block_identities("A note.md", source);
+    let old_snapshot =
+        crate::metadata::snapshot_block_identities(&s.shared.catalog, "A note.md", source);
     let paragraph_ordinal = old_snapshot
         .fingerprints
         .iter()
@@ -5684,8 +5685,11 @@ fn a_rename_is_reported_as_a_rename_even_when_its_links_were_rewritten() {
     assert_eq!(s.search("note", 10).unwrap()[0].path, "Moved/B note.md");
     let moved = s.vault().read_note("Moved/B note.md").unwrap();
     let moved_source = moved.text().unwrap();
-    let moved_snapshot =
-        crate::metadata::snapshot_block_identities("Moved/B note.md", moved_source);
+    let moved_snapshot = crate::metadata::snapshot_block_identities(
+        &s.shared.catalog,
+        "Moved/B note.md",
+        moved_source,
+    );
     assert_eq!(
         s.shared
             .catalog
@@ -9043,4 +9047,108 @@ fn a_read_only_vault_refuses_types() {
         .unwrap_err();
     assert!(matches!(error, Error::ReadOnly), "{error}");
     assert!(!dir.path().join(".notes-app").exists());
+}
+
+/// Copies `from`'s catalog into `into`'s, as a file sync tool would.
+fn sync_catalog(from: &std::path::Path, into: &std::path::Path) {
+    let (from, into) = (
+        from.join(".notes-app/catalog"),
+        into.join(".notes-app/catalog"),
+    );
+    for device in fs::read_dir(from).unwrap().map(|e| e.unwrap()) {
+        let target = into.join(device.file_name());
+        fs::create_dir_all(&target).unwrap();
+        for event in fs::read_dir(device.path()).unwrap().map(|e| e.unwrap()) {
+            let to = target.join(event.file_name());
+            if !to.exists() {
+                fs::copy(event.path(), to).unwrap();
+            }
+        }
+    }
+}
+
+#[test]
+fn a_vault_opens_after_two_devices_named_one_block() {
+    let one = tempfile::tempdir().unwrap();
+    let two = tempfile::tempdir().unwrap();
+    for dir in [&one, &two] {
+        fs::write(dir.path().join("A.md"), "shared block\n").unwrap();
+        let (_idx, session, _events) = open(dir);
+        let block = session.blocks("A.md").unwrap().blocks[0]
+            .block
+            .block_id
+            .clone();
+        let base = session.vault().read_note("A.md").unwrap().revision;
+        session.make_block_portable("A.md", &base, &block).unwrap();
+    }
+    sync_catalog(two.path(), one.path());
+
+    let (_idx, session, _events) = open(&one);
+    session.wait_for_index_barrier().unwrap();
+
+    assert_eq!(session.blocks("A.md").unwrap().blocks.len(), 1);
+    assert_eq!(
+        session
+            .shared
+            .catalog
+            .sync_state()
+            .ambiguous_fingerprints
+            .len(),
+        1
+    );
+}
+
+const COMPOSED: &str = "Caf\u{e9}.md";
+const DECOMPOSED: &str = "Cafe\u{301}.md";
+
+#[test]
+fn files_that_differ_only_by_unicode_form_open_and_stay_two_notes() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in [COMPOSED, DECOMPOSED] {
+        fs::write(dir.path().join(name), "same line\n").unwrap();
+    }
+    // A file system that folds the two forms cannot hold this case.
+    if fs::read_dir(dir.path()).unwrap().count() < 2 {
+        return;
+    }
+    let (_idx, session, _events) = open(&dir);
+    session.wait_for_index_barrier().unwrap();
+    let id = |name: &str| {
+        session.blocks(name).unwrap().blocks[0]
+            .block
+            .block_id
+            .clone()
+    };
+    assert_ne!(id(COMPOSED), id(DECOMPOSED));
+
+    session
+        .set_app_property(&id(DECOMPOSED), "mark", "second".into(), &[])
+        .unwrap();
+    session.reconcile();
+    session.wait_for_index_barrier().unwrap();
+
+    assert_eq!(
+        session.app_property(&id(DECOMPOSED), "mark").unwrap().value,
+        Some("second".into())
+    );
+    assert_eq!(
+        session.app_property(&id(COMPOSED), "mark").unwrap().value,
+        None
+    );
+}
+
+#[test]
+fn a_block_of_a_decomposed_file_name_takes_an_app_value() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join(DECOMPOSED), "body\n").unwrap();
+    let (_idx, session, _events) = open(&dir);
+    session.wait_for_index_barrier().unwrap();
+    let block = session.blocks(DECOMPOSED).unwrap().blocks[0]
+        .block
+        .block_id
+        .clone();
+
+    session
+        .set_app_property(&block, "mark", "kept".into(), &[])
+        .unwrap();
 }

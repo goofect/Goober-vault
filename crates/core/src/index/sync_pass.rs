@@ -424,6 +424,25 @@ impl Index {
             known.insert(path, row);
         }
         drop(stmt);
+        // The catalog decides a note's ID (INV-IDX-01). A row holding another ID for a note
+        // that is here is replaced, never updated: its ID may now name a different note.
+        let wanted: HashSet<&str> = catalog_file_ids.values().map(String::as_str).collect();
+        let mismatched: Vec<String> = known
+            .iter()
+            .filter(|(path, row)| {
+                catalog_file_ids
+                    .get(*path)
+                    .is_some_and(|id| *id != row.id)
+                    && vault.lookup(path).is_ok()
+                    // An unreadable note keeps its rows unless another note needs the ID.
+                    && (wanted.contains(row.id.as_str()) || vault.note_revision(path).is_ok())
+            })
+            .map(|(path, _)| path.clone())
+            .collect();
+        let stale: Vec<(String, Row)> = mismatched
+            .iter()
+            .filter_map(|path| known.remove_entry(path))
+            .collect();
 
         let mut pending: Vec<(&TreeEntry, Option<Row>)> = Vec::new();
         let mut unchanged = Vec::new();
@@ -513,6 +532,7 @@ impl Index {
             .filter_map(|(entry, row)| row.as_ref().map(|_| entry.path.clone()))
             .collect::<HashSet<_>>();
         identity_paths.extend(gone.iter().map(|(path, _)| path.clone()));
+        identity_paths.extend(mismatched.iter().cloned());
         let mut previous_identities = if let Some(catalog) = catalog {
             previous_block_identities(&self.conn, &identity_paths, clear, catalog)?
         } else {
@@ -580,6 +600,11 @@ impl Index {
             delete_query_caches_for_file(&tx, &row.id)?;
             tx.execute("DELETE FROM blocks WHERE file_id=?1", [&row.id])?;
         }
+        // Before any insert, so a replaced row cannot collide with the note taking its ID.
+        for (_, row) in &stale {
+            delete_query_caches_for_file(&tx, &row.id)?;
+            delete_note_row(&tx, &row.id)?;
+        }
         for (row, revision) in unchanged {
             tx.execute(
                 "UPDATE files SET size=?2, modified=?3 WHERE file_id=?1",
@@ -634,7 +659,12 @@ impl Index {
                         return None;
                     }
                     let text = file.text_lossy();
-                    Some(block_fingerprints(&entry.path, &text, analysis))
+                    Some(crate::fingerprint::block_fingerprints_in(
+                        vault.root(),
+                        &entry.path,
+                        &text,
+                        analysis,
+                    ))
                 })
                 .collect();
             let mut identities_by_note: Vec<Option<Vec<String>>> = if let Some(catalog) = catalog {
@@ -760,9 +790,16 @@ impl Index {
                             .or(renamed_file_by_identity(&tx, &gone, block_ids)?);
                         if let Some(i) = renamed_from {
                             let (from, old) = gone.remove(i);
+                            // A rename made outside the app has a new ID in the catalog.
+                            let keeps_id = catalog_file_ids
+                                .get(&entry.path)
+                                .is_none_or(|id| *id == old.id);
+                            if !keeps_id {
+                                delete_note_row(&tx, &old.id)?;
+                            }
                             write_note(
                                 &tx,
-                                Some(&old.id),
+                                keeps_id.then_some(old.id.as_str()),
                                 entry,
                                 &file,
                                 &analysis,
@@ -793,7 +830,13 @@ impl Index {
                                     catalog_file_ids: &catalog_file_ids,
                                 },
                             )?;
-                            report.added.push(entry.path.clone());
+                            if stale.iter().any(|(path, _)| *path == entry.path) {
+                                report
+                                    .changed
+                                    .push((entry.path.clone(), file.revision.clone()));
+                            } else {
+                                report.added.push(entry.path.clone());
+                            }
                         }
                     }
                 }
@@ -803,13 +846,7 @@ impl Index {
             catalog.update_note_identity_hashes(&note_identity_hash_updates)?;
         }
         for (path, row) in gone {
-            let fts_rowid: i64 = tx.query_row(
-                "SELECT fts_rowid FROM files WHERE file_id=?1",
-                [&row.id],
-                |r| r.get(0),
-            )?;
-            tx.execute("DELETE FROM note_fts WHERE rowid=?1", [fts_rowid])?;
-            tx.execute("DELETE FROM files WHERE file_id=?1", [&row.id])?;
+            delete_note_row(&tx, &row.id)?;
             report.removed.push(path);
         }
         let mut orphaned_identities = Vec::new();
@@ -940,4 +977,16 @@ impl PendingSync<'_> {
         report.ms = started.elapsed().as_secs_f64() * 1000.0;
         Ok(report)
     }
+}
+
+/// Removes a note's row, its search text and, by cascade, everything scoped to it.
+fn delete_note_row(tx: &Transaction<'_>, file_id: &str) -> rusqlite::Result<()> {
+    let fts_rowid: i64 = tx.query_row(
+        "SELECT fts_rowid FROM files WHERE file_id=?1",
+        [file_id],
+        |row| row.get(0),
+    )?;
+    tx.execute("DELETE FROM note_fts WHERE rowid=?1", [fts_rowid])?;
+    tx.execute("DELETE FROM files WHERE file_id=?1", [file_id])?;
+    Ok(())
 }

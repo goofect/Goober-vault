@@ -190,7 +190,10 @@ impl VaultSession {
         }
         let text = file.text_lossy();
         let analysis = analyze(&text);
-        let fingerprint = block_fingerprints(&candidate.path, &text, &analysis)
+        let fingerprint = self
+            .shared
+            .catalog
+            .fingerprints(&candidate.path, &text, &analysis)
             .get(location.ordinal as usize)
             .cloned()
             .ok_or_else(|| {
