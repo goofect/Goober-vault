@@ -176,6 +176,9 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-ONT-29 | verified | `a_breach_of_the_row_limit_yields_nothing_not_a_partial_result` (CI) |
 | REQ-ONT-30 | verified | `an_irreflexive_predicate_flags_a_note_that_relates_to_itself`, `an_asymmetric_predicate_flags_both_directions_of_a_pair`, `a_cycle_warns_by_default_errors_on_request_and_is_silent_when_ignored`, `disjoint_predicates_flag_the_same_pair_in_the_same_direction_once_per_edge` (CI) |
 | REQ-ONT-31 | verified | `qualifier_origin_decides_whether_an_edge_id_is_allowed`, `catalog_qualifiers_survive_an_edge_rebuild_and_markdown_ones_do_not` (CI) |
+| REQ-ONT-32 | not built | `[[` completion offers no new concept |
+| REQ-ONT-33 | not built | No ID is suggested from a name |
+| REQ-ONT-34 | not built | The app writes no concepts file |
 
 ## VUE: Queries and views
 
