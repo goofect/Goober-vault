@@ -17,3 +17,5 @@ export { default as TagIcon } from "lucide-solid/icons/hash";
 export { default as TrashIcon } from "lucide-solid/icons/trash";
 export { default as UndoIcon } from "lucide-solid/icons/undo-2";
 export { default as VaultIcon } from "lucide-solid/icons/chevrons-up-down";
+export { default as FillIcon } from "lucide-solid/icons/maximize-2";
+export { default as UnfillIcon } from "lucide-solid/icons/minimize-2";

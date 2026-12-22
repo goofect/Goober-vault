@@ -58,6 +58,7 @@ vi.mock("../canvas/CanvasPanel", () => ({
 
 import { Workspace } from "./Workspace";
 import { ActiveLayoutSelect } from "./ActiveLayoutSelect";
+import { filledSpace, toggleFill } from "./filledSpace";
 import { restoreSidebarState, sidebarHidden, sidebarWidth, storeSidebarWidth, toggleSidebar } from "../sidebar/sidebarState";
 import { setState, state } from "../../state/vault";
 import { commandsForCurrentWorkspace } from "../../commands";
@@ -392,7 +393,11 @@ describe("fallback workspace", () => {
       "Editor",
       "Dock right",
     ]);
-    const dockWidths = [...root.querySelector<HTMLElement>(".workspace-shell")!.style.gridTemplateColumns.matchAll(/([\d.]+)%/g)]
+    // Both sides fold by themselves here, and open when asked (REQ-WRK-28).
+    const columns = () => root.querySelector<HTMLElement>(".workspace-shell")!.style.gridTemplateColumns;
+    expect(columns()).toBe("var(--dock-strip-size) minmax(0, 1fr) var(--dock-strip-size)");
+    for (const side of ["left", "right"]) root.querySelector<HTMLButtonElement>(`[aria-label="Open dock ${side}"]`)!.click();
+    const dockWidths = [...columns().matchAll(/([\d.]+)%/g)]
       .map(([, width]) => Number(width));
     expect(dockWidths).toHaveLength(2);
     expect(dockWidths[0]! + dockWidths[1]!).toBeLessThan(100);
@@ -2096,6 +2101,39 @@ describe("fallback workspace", () => {
       vaultRoot: "/vault",
     });
     panel.dispose();
+  });
+});
+
+describe("room to read (REQ-WRK-28)", () => {
+  const columns = () => root.querySelector<HTMLElement>(".workspace-shell")!.style.gridTemplateColumns;
+
+  it("lets one space fill the window, and shows them all again", () => {
+    mount(1200, 800);
+    const maximize = vi.fn();
+    const exitMaximizedGroup = vi.fn();
+    const right = dock.areaApis.find(({ element }) => element.closest("[data-dock-id]")?.getAttribute("data-dock-id") === "right")!.api;
+    Object.assign(right, { exitMaximizedGroup });
+    right.getPanel.mockImplementation((id: string) => id === "fallback-record" ? { group: { id: "group" }, api: { maximize } } : undefined);
+    const before = columns();
+    const saves = hostMock.workspaceStateWrite.mock.calls.length;
+
+    toggleFill("fallback-record");
+    expect(maximize).toHaveBeenCalledOnce();
+    expect(columns()).toBe("0px minmax(0, 1fr) 100%");
+    expect(filledSpace()).toEqual({ areaId: "right", groupId: "group" });
+
+    toggleFill();
+    expect(exitMaximizedGroup).toHaveBeenCalledOnce();
+    expect(columns()).toBe(before);
+    expect(hostMock.workspaceStateWrite.mock.calls.length).toBe(saves);
+  });
+
+  it("folds a side that leaves the middle too narrow, and keeps it open once asked", () => {
+    mount(800, 600);
+    expect(root.querySelector('[aria-label="Open dock right"]')).not.toBeNull();
+    expect(root.querySelector('[aria-label="Fold dock left"]')).not.toBeNull();
+    root.querySelector<HTMLButtonElement>('[aria-label="Open dock right"]')!.click();
+    expect(root.querySelector('[aria-label="Fold dock right"]')).not.toBeNull();
   });
 });
 

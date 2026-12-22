@@ -44,6 +44,8 @@ export interface DockAreaProps {
   dock: LayoutDock;
   layout: SerializedDockview;
   folded: boolean;
+  /** Another area fills the window for now. */
+  away?: boolean;
   size: number;
   maximumSize?: number;
   workspaceWidth: number;
@@ -366,6 +368,7 @@ export function DockArea(props: DockAreaProps) {
       role="region"
       aria-label={`Dock ${props.dock.id}`}
       data-dock-id={props.dock.id}
+      inert={props.away}
       onDragOver={(event) => {
         const transfer = event.dataTransfer;
         if (!acceptsPanelDrop(event) || !transfer) return;
