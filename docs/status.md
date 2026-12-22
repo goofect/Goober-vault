@@ -61,7 +61,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-IDN-15 | verified | `a_rename_finished_at_open_moves_identities_like_one_finished_in_session` (CI) |
 | REQ-IDN-16 | built | `undoing_an_app_value_appends_a_restore_and_a_later_write_makes_it_stale` covers undo, not the first write |
 | REQ-IDN-17 | not built | Competing IDs are left unresolved, and can stop the vault opening |
-| REQ-IDN-18 | not built | A block or note that is not found is recorded as gone, and that syncs |
+| REQ-IDN-18 | verified | `a_catalog_that_arrives_before_its_note_loses_nothing`, `a_catalog_that_arrives_before_an_edit_keeps_the_block_bound`, `a_value_set_on_retyped_text_reaches_the_other_device` (CI) |
 | REQ-IDN-19 | not built | No revision records |
 | REQ-IDN-20 | not built | Blocks are matched by path, heading, text and rank |
 | REQ-IDN-21 | not built | Both forms of a name open as two notes (`files_that_differ_only_by_unicode_form_open_and_stay_two_notes`); a rename between the forms is not covered |

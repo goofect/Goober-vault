@@ -152,7 +152,7 @@ Other documents: fixture catalogs in `fixtures/` (executable Given/When/Then pro
 
 - **INV-SYNC-01: Synced and device-local data stay separate.**
   - *Synced:* vault `.md` files and `.notes-app/`.
-  - *Device-local:* `index.sqlite`, `drafts.sqlite`, `device.json` and the marker that detects a copy of it, `sync.json`, journals, `contexts-cache/`, `library/`, `vocab/`, `extensions-enabled.json`, `dismissed-reviews.json`, and `workspace-state.json`.
+  - *Device-local:* `index.sqlite`, `drafts.sqlite`, `device.json` and the marker that detects a copy of it, `unbound-identities.json`, `sync.json`, journals, `contexts-cache/`, `library/`, `vocab/`, `extensions-enabled.json`, `dismissed-reviews.json`, and `workspace-state.json`.
 - **INV-SYNC-02: Eviction and conflict copies never delete or abort.**
   - Cloud-placeholder and dataless files hydrate on demand with bounded concurrency, and never trigger deletions.
   - Sync conflict copies (`conflicted copy`, `.sync-conflict-*`, `ops-2.jsonl`) are logged and surfaced. They never abort workspace open.
@@ -585,7 +585,7 @@ Two IDs that claim one block of one revision MUST be linked by a reversible `sam
 
 A device MUST NOT write a synced record that a note or block is gone unless the app deleted it or watched a file it had indexed disappear. A block the app cannot find is unbound on that device only, and no absence removes a recorded binding.
 
-- **Done when:** A test to write syncs the catalog before the Markdown to a second device, syncs back, and finds every ID and value on both.
+- **Done when:** `a_catalog_that_arrives_before_its_note_loses_nothing`, `a_catalog_that_arrives_before_an_edit_keeps_the_block_bound` and `a_value_set_on_retyped_text_reaches_the_other_device` pass.
 - **Approval:** approved
 - **Basis:** INV-SYNC-02
 - **Detail:** [Identity and catalog](spec/identity-and-catalog.md#absence)

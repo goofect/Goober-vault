@@ -37,8 +37,10 @@ impl Catalog {
         let sync_complete = read.sync_state.incomplete_devices.is_empty();
         let sync_state = read.sync_state.clone();
         *self.lamport.lock().unwrap() = read.lamport;
-        *self.identities.lock().unwrap() = identity_map_from_events(&read.events);
-        *self.ambiguous_identities.lock().unwrap() = ambiguous_identity_keys(&read.events);
+        if !self.read_only {
+            *self.unbound.lock().unwrap() = read_unbound(&self.state_path);
+        }
+        self.publish_identities(&read.events);
         *self.events.lock().unwrap() = read.events;
         *self.sync_state.lock().unwrap() = read.sync_state;
         *self.vector_clock.lock().unwrap() = read.vector_clock;
