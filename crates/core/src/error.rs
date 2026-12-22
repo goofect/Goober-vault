@@ -10,6 +10,11 @@ pub enum Error {
     NotANote(String),
     #[error("cannot save a note that is not valid UTF-8: {0}")]
     InvalidEncoding(String),
+    /// The file's permissions do not let this user change it (REQ-STO-29).
+    #[error(
+        "{0} is read-only: its file permissions do not allow changing it, so nothing was written"
+    )]
+    ReadOnlyFile(String),
     #[error("could not read {path}: {source}")]
     Io {
         path: PathBuf,
@@ -107,6 +112,7 @@ impl Error {
             Error::NotInVault(_) => "not_in_vault",
             Error::NotANote(_) => "not_a_note",
             Error::InvalidEncoding(_) => "invalid_encoding",
+            Error::ReadOnlyFile(_) => "read_only_file",
             Error::Io { source, .. } if source.kind() == std::io::ErrorKind::NotFound => {
                 "not_found"
             }

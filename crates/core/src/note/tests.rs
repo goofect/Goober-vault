@@ -606,3 +606,28 @@ fn unreadable_notes_are_reported() {
         );
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn a_note_this_user_cannot_write_is_refused_although_others_can() {
+    use std::os::unix::fs::PermissionsExt;
+    // SAFETY: geteuid has no preconditions.
+    if unsafe { libc::geteuid() } == 0 {
+        eprintln!("skipped: root may write any file, whatever its mode");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Alpha.md");
+    fs::write(&path, "entry\n").unwrap();
+    // The owner may not write, the group may: the mode alone does not look read-only.
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o464)).unwrap();
+    let vault = Vault::open(dir.path()).unwrap();
+    let base = vault.read_note("Alpha.md").unwrap().revision;
+
+    let error = vault
+        .save_note("Alpha.md", "changed\n", &base)
+        .expect_err("a note this user cannot write must not be replaced");
+
+    assert_eq!(error.code(), "read_only_file", "{error}");
+    assert_eq!(fs::read_to_string(&path).unwrap(), "entry\n");
+}

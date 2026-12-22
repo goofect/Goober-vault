@@ -356,6 +356,10 @@ pub struct NoteSource {
     /// True when the whole vault is open read-only (D66); the note cannot be edited.
     #[serde(default)]
     pub vault_read_only: bool,
+    /// True when the file's permissions do not allow changing this note (REQ-STO-29).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub file_read_only: bool,
 }
 
 /// The answer to a save. A conflict writes nothing.
@@ -577,6 +581,41 @@ fn revision_file(path: &Path, root: Option<&Path>) -> io::Result<Revision> {
     })
 }
 
+/// Whether this user may not change the file (REQ-STO-29). Replacing by rename needs no
+/// permission on the file itself, so it is asked first. Both questions are needed: the mode
+/// bits (on Windows the read-only attribute) protect a file even from root, which may open
+/// any file; asking the system also covers a file that others may write but this user may not.
+pub(crate) fn is_read_only(path: &Path) -> bool {
+    if fs::metadata(path).is_ok_and(|meta| meta.permissions().readonly()) {
+        return true;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        if let Ok(path) = std::ffi::CString::new(path.as_os_str().as_bytes()) {
+            // SAFETY: `path` is a NUL-terminated string that outlives the call.
+            if unsafe { libc::access(path.as_ptr(), libc::W_OK) } == -1 {
+                return matches!(
+                    io::Error::last_os_error().kind(),
+                    io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem
+                );
+            }
+        }
+    }
+    false
+}
+
+/// The error for a failed write: a read-only file gets its own code.
+pub(crate) fn write_error(path: &Path, source: io::Error) -> Error {
+    if source.kind() == io::ErrorKind::PermissionDenied && is_read_only(path) {
+        return Error::ReadOnlyFile(path.display().to_string());
+    }
+    Error::Io {
+        path: path.to_path_buf(),
+        source,
+    }
+}
+
 /// Writes through a hidden temporary file in the same folder, then renames it over the
 /// note, so a crash leaves either the old file or the new one, never half of each.
 fn same_open_file(path: &Path, locked: &File, root: Option<&Path>) -> io::Result<bool> {
@@ -681,6 +720,13 @@ fn write_atomic_with_root(
         let current = read_file_bounded_in_root(path, root, max_size)?;
         if current.revision.hash != expected_hash {
             return Ok(Some(current.revision));
+        }
+        // Every rewrite of a file comes through here, so none replaces a read-only one.
+        if is_read_only(path) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "the file is read-only, so nothing was written",
+            ));
         }
         let mut f = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
         f.write_all(bytes)?;
@@ -858,6 +904,7 @@ impl Vault {
             note_entity_id: None,
             lossy,
             vault_read_only: false,
+            file_read_only: is_read_only(&self.abs_path(self.note_entry(rel)?)),
         })
     }
 
@@ -888,6 +935,9 @@ impl Vault {
             return Ok(SaveOutcome::Saved {
                 revision: disk.revision,
             });
+        }
+        if is_read_only(&path) {
+            return Err(Error::ReadOnlyFile(rel.to_string()));
         }
         match write_atomic_in_root(&path, self.root(), text.as_bytes(), &base.hash) {
             Ok(Some(disk)) => return Ok(SaveOutcome::Conflict { disk }),
