@@ -3,7 +3,7 @@
 use super::*;
 
 /// How many ancestors a value is inherited through (`docs/contracts/defaults.toml`,
-/// `scope_ancestry.max_depth`). The schema's views hold the same number.
+/// `block_ancestry.max_depth`). The schema's views hold the same number.
 pub(crate) const SCOPE_MAX_DEPTH: u32 = 128;
 
 /// Resolves a block's properties over its parent chain and file root. `parents` maps each
