@@ -110,6 +110,8 @@ pub(super) fn resolve_index_effective_properties(
     let mut fallback = HashMap::<String, (ExtractedProperty, u32, bool)>::new();
     let mut nearest_contributor_depth = HashMap::<String, u32>::new();
     let mut unset_keys = HashSet::<String>::new();
+    // Combining merges with no value, by key: the status and the scope to point at.
+    let mut problems = BTreeMap::<String, (&str, ExtractedProperty, u32)>::new();
     for (key, field) in &schema.fields {
         if !matches!(field.merge.as_str(), "union" | "intersect" | "min" | "max") {
             continue;
@@ -141,6 +143,11 @@ pub(super) fn resolve_index_effective_properties(
         if unset_depth.is_some() {
             unset_keys.insert(normalized.clone());
         }
+        let extreme = matches!(field.merge.as_str(), "min" | "max");
+        let mut wrong: Option<(ExtractedProperty, u32)> = None;
+        // The nearest number and the nearest date a `min` or `max` reaches.
+        let (mut number, mut date) = (None::<u32>, None::<u32>);
+        let mut reached = Vec::<(ExtractedProperty, u32)>::new();
         for (scope, indices) in scopes {
             let depth = scope_depths.get(&scope).copied().unwrap_or(0);
             if unset_depth.is_some_and(|unset_depth| depth >= unset_depth) {
@@ -208,6 +215,16 @@ pub(super) fn resolve_index_effective_properties(
             }
             let property = values[0];
             if merge_value_fits(&field.merge, field.value_type, property) {
+                if extreme {
+                    let kind = field.value_type.unwrap_or(property.value_type);
+                    let nearest = if kind == PropertyType::Number {
+                        &mut number
+                    } else {
+                        &mut date
+                    };
+                    *nearest = Some(nearest.map_or(depth, |current| current.min(depth)));
+                    reached.push((property.clone(), depth));
+                }
                 nearest_contributor_depth
                     .entry(normalized.clone())
                     .and_modify(|nearest| *nearest = (*nearest).min(depth))
@@ -216,20 +233,32 @@ pub(super) fn resolve_index_effective_properties(
             }
 
             let name = scope.as_deref().unwrap_or("file root");
+            // An empty value is no value, not a wrong one: the scope is only left out.
+            let empty = property.value.is_null() || property.value.as_str() == Some("");
             ignored
                 .entry(normalized.clone())
                 .or_default()
                 .push(MetadataDiagnostic {
                     code: "merge_value_type".into(),
-                    message: format!(
-                        "The '{}' merge ignored scope '{name}' for key '{key}' because its stored value type does not fit the mode.",
-                        field.merge
-                    ),
+                    message: if empty {
+                        format!(
+                            "The '{}' merge for key '{key}' left out scope '{name}' because its value is empty.",
+                            field.merge
+                        )
+                    } else {
+                        format!(
+                            "The '{}' merge for key '{key}' has no value because scope '{name}' holds a value of the wrong type.",
+                            field.merge
+                        )
+                    },
                     block_id: scope.clone(),
                     span: property.value_span.clone(),
                     source: None,
                     severity: Some(DiagnosticSeverity::Info),
                 });
+            if !empty && wrong.as_ref().is_none_or(|(_, current)| depth < *current) {
+                wrong = Some((property.clone(), depth));
+            }
             let replace =
                 fallback
                     .get(&normalized)
@@ -240,6 +269,36 @@ pub(super) fn resolve_index_effective_properties(
                 fallback.insert(normalized.clone(), (property.clone(), depth, false));
             }
             remove.extend(indices);
+        }
+        let mixed = number.is_some() && date.is_some();
+        let offending = wrong.or_else(|| {
+            mixed
+                .then(|| reached.into_iter().min_by_key(|(_, depth)| *depth))
+                .flatten()
+        });
+        if let Some((property, depth)) = offending {
+            let status = if mixed {
+                let diagnostics = ignored.entry(normalized.clone()).or_default();
+                diagnostics.push(MetadataDiagnostic {
+                    code: "merge_type_conflict".into(),
+                    message: format!(
+                        "The '{}' merge for key '{key}' has no value because its scopes hold both numbers and dates.",
+                        field.merge
+                    ),
+                    block_id: property.block_id.clone(),
+                    span: property.value_span.clone(),
+                    source: None,
+                    severity: Some(DiagnosticSeverity::Info),
+                });
+                // Without this the diagnostic is dropped when every scope fits.
+                fallback
+                    .entry(normalized.clone())
+                    .or_insert_with(|| (property.clone(), depth, false));
+                "type_conflict"
+            } else {
+                "invalid_type"
+            };
+            problems.insert(normalized.clone(), (status, property, depth));
         }
     }
 
@@ -409,6 +468,23 @@ pub(super) fn resolve_index_effective_properties(
                 diagnostics,
             });
         }
+    }
+    // No value and no default: the merge has a result, and it is that there is none.
+    for (key, (status, template, depth)) in problems {
+        let Some(property) = resolved
+            .iter_mut()
+            .find(|property| property.key.eq_ignore_ascii_case(&key))
+        else {
+            continue;
+        };
+        property.value = None;
+        property.conflicted = true;
+        property.conflict_kind = Some(status.to_string());
+        property.source_block_id = template.block_id;
+        property.origin = template.origin;
+        property.inheritance_depth = depth;
+        property.axis = (depth > 0).then(|| "structural".into());
+        property.source = None;
     }
     if scope_limit_exceeded {
         for property in &mut resolved {
