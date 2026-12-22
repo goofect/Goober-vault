@@ -492,7 +492,7 @@ Every new note ID, block ID and catalog event ID MUST be a random UUIDv4, which 
 
 A `|` MUST NOT be accepted in a `file_id` or `block_id`, whether this device writes it or reads it from a synced event.
 
-- **Done when:** A test to write offers an ID containing `|`, to a write and in a synced event, and sees both refused.
+- **Done when:** `an_id_holding_a_pipe_is_refused_from_a_write_and_from_sync` passes.
 - **Approval:** approved
 
 #### REQ-IDN-07: Aliases resolve in one step
@@ -531,7 +531,7 @@ A truncated segment or a gap in a device's sequence MUST stop at that point and 
 
 A catalog event that is ingested again MUST be applied once, told apart by its event ID. Two different events with one device and sequence MUST both be applied and reported.
 
-- **Done when:** A test to write duplicates an event file and sees one effect, and another gives two events one sequence and sees both effects and a diagnostic.
+- **Done when:** `a_duplicated_event_file_applies_once`, `two_events_with_one_sequence_both_apply_and_are_reported` and `a_fork_no_checkpoint_covers_is_still_read_and_kept` pass.
 - **Approval:** approved
 - **Detail:** [Identity and catalog](spec/identity-and-catalog.md#catalog-layout)
 
@@ -620,7 +620,7 @@ Every identity lookup MUST compare paths in one Unicode form. Two files on disk 
 
 Competing, duplicated or damaged identity records MUST NOT stop a vault from opening. They MUST be reported as diagnostics.
 
-- **Done when:** `a_vault_opens_after_two_devices_named_one_block`, `files_that_differ_only_by_unicode_form_open_and_stay_two_notes`, `a_reused_path_does_not_collide_with_the_note_renamed_from_it` pass, and tests to write open a vault with a torn `device.json` and with a duplicated event file.
+- **Done when:** `a_vault_opens_after_two_devices_named_one_block`, `files_that_differ_only_by_unicode_form_open_and_stay_two_notes`, `a_reused_path_does_not_collide_with_the_note_renamed_from_it`, `a_torn_device_state_is_set_aside_and_loses_no_event`, `a_duplicated_event_file_applies_once` pass.
 - **Approval:** approved
 - **Basis:** INV-SAFE-01
 - **Detail:** [Identity and catalog](spec/identity-and-catalog.md#competing-ids)
@@ -629,7 +629,7 @@ Competing, duplicated or damaged identity records MUST NOT stop a vault from ope
 
 A copied, restored or torn device state MUST NOT let two writers issue one ID or lose events. Event files MUST be named so that two different events never share a name. A device that finds its state copied MUST take a new device ID, and MUST set a torn state file aside.
 
-- **Done when:** Tests to write copy the device state to a second folder, roll it back, and truncate it, and lose no event.
+- **Done when:** `a_copied_device_folder_takes_a_new_id`, `a_device_state_restored_from_a_backup_starts_a_new_device_and_asks_before_retiring`, `a_torn_device_state_is_set_aside_and_loses_no_event`, `a_device_that_finds_its_own_events_forked_takes_a_new_id` pass.
 - **Approval:** approved
 - **Detail:** [Identity and catalog](spec/identity-and-catalog.md#device-state)
 
@@ -720,7 +720,7 @@ A returning device MUST re-emit, as one reconciliation batch under its new ID, t
 
 Restoring a device from a backup MUST start a new device. Retiring the old one MUST need a yes, as in REQ-RET-01.
 
-- **Done when:** A test to write restores device state from a backup, sees a new device, and sees no retirement until the person confirms.
+- **Done when:** `a_device_state_restored_from_a_backup_starts_a_new_device_and_asks_before_retiring` passes.
 - **Approval:** approved
 - **Detail:** [Device retirement](spec/device-retirement.md#a-returning-retired-device)
 

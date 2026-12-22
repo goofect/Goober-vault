@@ -176,8 +176,22 @@ impl Catalog {
                     .is_some_and(|cutoff| event.sequence > *cutoff)
             })
             .collect::<Vec<_>>();
+        // What this checkpoint holds: what earlier ones held, and every event loaded.
+        let mut covered = self
+            .checkpoints
+            .lock()
+            .unwrap()
+            .values()
+            .flat_map(|checkpoint| checkpoint.covered.iter().cloned())
+            .collect::<BTreeSet<_>>();
+        covered.extend(
+            applied_events
+                .iter()
+                .filter_map(|event| event.event_id.clone()),
+        );
         let state = compact_checkpoint_state(&applied_events)?;
         let checkpoint = CatalogCheckpoint {
+            covered,
             format_version: FORMAT_VERSION,
             vector_clock: vector_clock.clone(),
             lamport: *self.lamport.lock().unwrap(),
@@ -280,10 +294,7 @@ impl Catalog {
                         continue;
                     }
                     let name = entry.file_name().to_string_lossy().into_owned();
-                    if let Some(sequence) = name
-                        .strip_suffix(".json")
-                        .and_then(|name| name.parse::<u64>().ok())
-                    {
+                    if let Some(sequence) = event_file_sequence(&name) {
                         files.push((sequence, false, entry.path()));
                     } else if let Some(first) = segment_first_sequence(&name) {
                         files.push((first, true, entry.path()));
@@ -307,7 +318,13 @@ impl Catalog {
                     } else {
                         first
                     };
-                    if last <= limit {
+                    // A file at a covered sequence may still be a second event the
+                    // checkpoint never read.
+                    let covered = segment
+                        || checkpoint.covered.is_empty()
+                        || event_id_in_name(&path)
+                            .is_none_or(|id| checkpoint.covered.contains(&id));
+                    if last <= limit && covered {
                         crate::write_token::issue_absent(&path);
                         fs::remove_file(&path).map_err(|e| io_error(&path, e))?;
                         removed = true;
