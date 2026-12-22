@@ -1550,7 +1550,7 @@ fn config_changes(root: &Path, spec: &MigrationSpec) -> Result<ConfigChangePlan>
         .map(|(bytes, revision)| {
             let json = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
             let value = serde_json::from_slice::<Value>(json)
-                .map_err(|error| Error::Catalog(format!("invalid predicate file: {error}")))?;
+                .map_err(|error| Error::Catalog(format!("invalid relation file: {error}")))?;
             Ok::<_, Error>((value, bytes, revision, false))
         })
         .transpose()?;

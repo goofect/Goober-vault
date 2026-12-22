@@ -193,7 +193,7 @@ describe("layout JSON editor", () => {
 
     const sourceKind = root.querySelector<HTMLSelectElement>("select[aria-label='Source kind']")!;
     expect(sourceKind.value).toBe("schema");
-    expect(root.querySelector<HTMLInputElement>("input[aria-label='Tree predicate']")?.value).toBe("connects");
+    expect(root.querySelector<HTMLInputElement>("input[aria-label='Tree relation']")?.value).toBe("connects");
     expect(root.querySelector<HTMLSelectElement>("select[aria-label='Tree direction']")?.value).toBe("outgoing");
 
     sourceKind.value = "tag";
@@ -201,7 +201,7 @@ describe("layout JSON editor", () => {
     const sourceValue = root.querySelector<HTMLInputElement>("input[aria-label='Source value']")!;
     sourceValue.value = "Beta";
     sourceValue.dispatchEvent(new Event("input", { bubbles: true }));
-    const predicate = root.querySelector<HTMLInputElement>("input[aria-label='Tree predicate']")!;
+    const predicate = root.querySelector<HTMLInputElement>("input[aria-label='Tree relation']")!;
     predicate.value = "links-to";
     predicate.dispatchEvent(new Event("input", { bubbles: true }));
 

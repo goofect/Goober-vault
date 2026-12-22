@@ -1755,6 +1755,14 @@ Every layout maker action MUST be a registered command.
 - **Approval:** approved
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#commands-and-keys)
 
+#### REQ-WRK-25: The interface uses plain words
+
+Interface text MUST say "relation", "type", and "property", and MUST NOT say "predicate", "ontology", "facet", or "assertion". File keys and diagnostic codes keep their names. Layouts MUST have one way to the JSON editor: the layout maker's "Edit as JSON" button or command.
+
+- **Done when:** `wording.test.mjs` and `has no separate command for the JSON editor: the layout maker opens it` pass.
+- **Approval:** approved
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#layouts)
+
 ### EXT: Extensions and CLI
 
 #### REQ-EXT-01: Extensions run in a sandbox with limits

@@ -896,7 +896,7 @@ impl VaultSession {
                     .any(|item| item == &predicate)
                 {
                     return Err(Error::InvalidQuery(
-                        "predicate was not offered by this view's on_connect action".into(),
+                        "relation was not offered by this view's on_connect action".into(),
                     ));
                 }
                 let vault = self.vault();
@@ -930,7 +930,7 @@ impl VaultSession {
                     .map_err(|error| Error::Catalog(error.to_string()))?;
                 let definition = registry.definitions.get(&predicate).ok_or_else(|| {
                     Error::InvalidQuery(format!(
-                        "on_connect predicate '{predicate}' is not declared"
+                        "on_connect relation '{predicate}' is not declared"
                     ))
                 })?;
                 if let Some(diagnostic) = registry.diagnostics.iter().find(|diagnostic| {
@@ -1030,7 +1030,7 @@ impl VaultSession {
                         Some(Value::String(value)) => vec![Value::String(value.clone())],
                         Some(_) => {
                             return Err(Error::UnsafePatch(format!(
-                                "predicate '{predicate}' is not stored as a link list"
+                                "relation '{predicate}' is not stored as a link list"
                             )));
                         }
                     };

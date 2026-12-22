@@ -759,9 +759,9 @@ export function LayoutEditor() {
                         </Show>
                         <Show when={panel().kind === "tree"}>
                           <label>
-                            Predicate
+                            Relation
                             <input
-                              aria-label="Tree predicate"
+                              aria-label="Tree relation"
                               value={typeof panel().predicate === "string" ? String(panel().predicate) : ""}
                               onInput={(event) => setPanelMember("predicate", event.currentTarget.value.trim() ? event.currentTarget.value : undefined)}
                               disabled={!canEdit()}
