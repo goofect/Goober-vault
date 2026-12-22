@@ -117,6 +117,8 @@ CREATE TABLE files(
   file_id TEXT NOT NULL UNIQUE,    -- the note's identity: its catalog note id, or a session-only id; kept across renames
   path TEXT NOT NULL UNIQUE,       -- its current location
   path_fold TEXT GENERATED ALWAYS AS (lower(path)) STORED, -- non-UNIQUE: POSIX case collisions index and get a diagnostic from the walk
+  revision INTEGER NOT NULL,       -- counts the content changes this index has seen
+  line_ending TEXT NOT NULL CHECK(line_ending IN ('lf','crlf','cr','mixed')),
   size INTEGER NOT NULL,
   modified INTEGER,
   content_hash TEXT NOT NULL,      -- BLAKE3 of the bytes indexed
@@ -132,12 +134,14 @@ CREATE TABLE blocks(
   file_id TEXT NOT NULL REFERENCES files(file_id) ON DELETE CASCADE,
   parent_id TEXT,
   ordinal INTEGER NOT NULL,        -- location
-  kind TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK(kind IN ('heading','paragraph','list_item','list','task','quote','callout','table','code','html','rule','math','footnote')),
   task_status TEXT,
+  task_counts TEXT CHECK(task_counts IS NULL OR task_counts IN ('open','complete','excluded')),
+  heading_level INTEGER CHECK(heading_level IS NULL OR heading_level BETWEEN 1 AND 6),
   line_start INTEGER NOT NULL,     -- location (1-based, inclusive)
   line_end INTEGER NOT NULL,
-  byte_start INTEGER NOT NULL,     -- location: exact source range, end exclusive,
-  byte_end INTEGER NOT NULL,       --   valid for the revision in files.content_hash only
+  byte_start INTEGER NOT NULL CHECK(byte_start>=0),  -- location: exact source range, end exclusive,
+  byte_end INTEGER NOT NULL CHECK(byte_end>=byte_start), --   valid for the text in files.content_hash only
   authored_anchor TEXT,                     -- identity: an authored ^id, or NULL
   anchor_status TEXT,              -- 'primary' | 'duplicate' | NULL
   heading_path TEXT,               -- generated location for headings, e.g. 'Intro#Details'

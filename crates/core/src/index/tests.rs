@@ -8548,7 +8548,7 @@ fn block_keys_reject_cycles_and_id_collisions() {
     assert!(idx
         .conn
         .execute(
-            "INSERT INTO files(file_id,path,size,content_hash,title,title_key) VALUES('x:1','Z.md',0,'h','Z','z')",
+            "INSERT INTO files(file_id,path,size,content_hash,title,title_key,revision,line_ending) VALUES('x:1','Z.md',0,'h','Z','z',1,'lf')",
             []
         )
         .is_err());
@@ -8959,4 +8959,46 @@ fn a_chain_of_aliases_is_listed_in_one_step() {
             ("second".to_string(), "third".to_string())
         ]
     );
+}
+
+#[test]
+fn files_and_blocks_carry_revision_line_ending_heading_level_and_task_counts() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Alpha.md");
+    fs::write(&path, "## Group\r\n\r\n- [x] item\r\n- [?] entry\r\n").unwrap();
+    let (_index_dir, mut index) = index_for(&dir);
+    index.sync(&Vault::open(dir.path()).unwrap()).unwrap();
+    let file = |index: &Index| -> (i64, String) {
+        index
+            .conn
+            .query_row("SELECT revision,line_ending FROM files", [], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .unwrap()
+    };
+    assert_eq!(file(&index), (1, "crlf".to_string()));
+    let blocks = |index: &Index| -> Vec<(String, Option<i64>, Option<String>)> {
+        let mut stmt = index
+            .conn
+            .prepare(
+                "SELECT kind,heading_level,task_counts FROM blocks
+                  WHERE kind IN ('heading','task') ORDER BY ordinal",
+            )
+            .unwrap();
+        stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    };
+    assert_eq!(
+        blocks(&index),
+        [
+            ("heading".to_string(), Some(2), None),
+            ("task".to_string(), None, Some("complete".to_string())),
+            ("task".to_string(), None, Some("open".to_string())),
+        ]
+    );
+    fs::write(&path, "## Group\n\r\nchanged\n").unwrap();
+    index.sync(&Vault::open(dir.path()).unwrap()).unwrap();
+    assert_eq!(file(&index), (2, "mixed".to_string()));
 }
