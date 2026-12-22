@@ -3,6 +3,7 @@ name: release
 # Builds installers for Windows, macOS and Linux.
 #   - Run it by hand (Actions > release > Run workflow): installers are attached to the run as artifacts.
 #   - Push a tag like v0.1.0: the same installers are also attached to a draft GitHub release.
+# Either way, every job in checks.yml must pass on that commit first, or nothing is built.
 on:
   workflow_dispatch:
   push:
@@ -16,7 +17,11 @@ permissions:
   contents: read
 
 jobs:
+  checks:
+    uses: ./.github/workflows/checks.yml
+
   build:
+    needs: checks
     strategy:
       fail-fast: false
       matrix:
