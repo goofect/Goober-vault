@@ -31,6 +31,8 @@ While a modal dialog is open, a key runs no command behind it. Zoom still works,
 
 "Go to note" (`note.open`, `Mod+K`) opens the same palette on the folder's notes, matched by name or alias. Declared concepts are left out (`REQ-WRK-01`).
 
+"Show tags" and "Show outline" open the sidebar if it is hidden or its dock is folded, and move focus to the chosen tab.
+
 ## Constructors
 
 A schema can declare how to make a new note of its kind. The picker offers those recipes, with range schemas preselected for an unresolved typed link (`REQ-WRK-12`).
