@@ -1,5 +1,6 @@
 import { For, lazy, onCleanup, onMount, Show, Suspense } from "solid-js";
-import { cursorPosition, parkedPaths } from "../editor";
+import { cursorPosition } from "../editor/cursor";
+import { parkedPaths } from "../editor/registry";
 import { unknownCommandDiagnostics } from "../../commands";
 import { currentThemeWarnings } from "../theme/apply";
 import { UndoIcon } from "../icons";

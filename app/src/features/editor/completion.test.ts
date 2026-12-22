@@ -22,6 +22,46 @@ function at(text: string, explicit = false) {
   return new CompletionContext(state, position, explicit);
 }
 
+describe("New concept", () => {
+  const offering = (open: (name: string, done: (inner: string) => void) => void): Suggestions => ({
+    ...index,
+    newConcept: async () => open,
+  });
+
+  it("is listed after every match, and inserts the link the dialog gives", async () => {
+    let asked: { name: string; done: (inner: string) => void } | undefined;
+    const context = at("See [[Free Will");
+    const r = (await linkSource(offering((name, done) => { asked = { name, done }; }))(context))!;
+    expect(r.options.map((o) => o.label).slice(-2)).toEqual(["Road alias", "New concept \u201cFree Will\u201d"]);
+
+    let doc = context.state.doc.toString();
+    const view = {
+      state: { sliceDoc: (from: number, to: number) => doc.slice(from, to) },
+      dispatch: (spec: { changes: { from: number; to: number; insert: string } }) => {
+        doc = doc.slice(0, spec.changes.from) + spec.changes.insert + doc.slice(spec.changes.to);
+      },
+      focus: () => {},
+    } as unknown as EditorView;
+    const option = r.options.at(-1)!;
+    (option.apply as (v: EditorView, c: unknown, f: number, t: number) => void)(view, option, 6, context.pos);
+    // Nothing is written until the dialog answers.
+    expect(doc).toBe("See [[Free Will");
+    expect(asked!.name).toBe("Free Will");
+    asked!.done("topics:free-will|Free Will");
+    expect(doc).toBe("See [[topics:free-will|Free Will]]");
+  });
+
+  it("is not offered for an embed, for nothing typed, or where concepts are not taken", async () => {
+    const labels = async (source: Suggestions, text: string) =>
+      (await linkSource(source)(at(text)))!.options.map((o) => o.label);
+    const source = offering(() => {});
+    for (const text of ["See ![[Free", "See [[", "See [[  "]) {
+      expect((await labels(source, text)).join()).not.toContain("New concept");
+    }
+    expect((await labels({ ...index, newConcept: async () => null }, "See [[Free")).join()).not.toContain("New concept");
+  });
+});
+
 describe("suggestions", () => {
   it("offers notes after [[, by path when a name is shared, with aliases", async () => {
     const r = (await linkSource(index)(at("See [[fix")))!;

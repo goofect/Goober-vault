@@ -17,10 +17,8 @@ import { ruleStyleTags, ruleStyleVariables } from "../rules";
 import { QueryBoard, mergeBoardGroups } from "./QueryBoard";
 import { QueryTable } from "./QueryTable";
 import { QueryTree } from "./QueryTree";
+import { STATIC_VIEW_ROWS } from "./staticRows";
 import { fieldKey, fieldLabel, fieldValue, fileName } from "./viewField";
-
-/** Rows a static block shows when its caller gives no limit. */
-const STATIC_ROW_DEFAULT = 50;
 
 type Ready = {
   status: "ready";
@@ -80,8 +78,6 @@ export interface ViewBlockProps {
   path: string;
   /** `live` draws the interactive renderers; `static` a capped read-only list. */
   mode: "live" | "static";
-  /** Static blocks show at most this many rows. */
-  rowLimit?: number;
   /** Runs the block in the core; `cursor` pages and `sort` is the session sort. */
   load: (cursor: string | null, sort: SavedViewSort[] | null) => Promise<ViewBlockResult>;
   /** Save as view, for an inline spec in a live block. */
@@ -210,7 +206,7 @@ export function ViewBlock(props: ViewBlockProps) {
   }
 
   const info = (ready: Ready) => ready.diagnostics.filter((d) => d.severity === "info").map((d) => d.message).join(" ");
-  const shownRows = (ready: Ready) => (props.mode === "static" ? ready.rows.slice(0, props.rowLimit ?? STATIC_ROW_DEFAULT) : ready.rows);
+  const shownRows = (ready: Ready) => (props.mode === "static" ? ready.rows.slice(0, STATIC_VIEW_ROWS) : ready.rows);
   const remaining = (ready: Ready) => Math.max(0, (ready.total ?? ready.rows.length) - shownRows(ready).length);
 
   return (

@@ -176,9 +176,9 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-ONT-29 | verified | `a_breach_of_the_row_limit_yields_nothing_not_a_partial_result` (CI) |
 | REQ-ONT-30 | verified | `an_irreflexive_predicate_flags_a_note_that_relates_to_itself`, `an_asymmetric_predicate_flags_both_directions_of_a_pair`, `a_cycle_warns_by_default_errors_on_request_and_is_silent_when_ignored`, `disjoint_predicates_flag_the_same_pair_in_the_same_direction_once_per_edge` (CI) |
 | REQ-ONT-31 | verified | `qualifier_origin_decides_whether_an_edge_id_is_allowed`, `catalog_qualifiers_survive_an_edge_rebuild_and_markdown_ones_do_not` (CI) |
-| REQ-ONT-32 | not built | `[[` completion offers no new concept |
-| REQ-ONT-33 | not built | No ID is suggested from a name |
-| REQ-ONT-34 | not built | The app writes no concepts file |
+| REQ-ONT-32 | verified | `a_concept_is_added_to_a_declared_scheme_and_completes_as_a_link`, `a_concept_is_added_with_a_new_scheme_named_by_its_title`, `a_field_that_takes_only_notes_takes_no_concept` (CI), `NewConceptDialog.test.tsx`, `completion.test.ts` |
+| REQ-ONT-33 | verified | `a_suggested_id_is_the_name_in_lower_case_with_hyphens`, `a_second_meaning_of_one_name_is_shown_and_takes_the_next_number` (CI) |
+| REQ-ONT-34 | verified | `adding_a_concept_keeps_every_existing_byte`, `a_concept_is_refused_when_the_file_cannot_take_it_and_nothing_is_written`, `a_new_scheme_does_not_take_the_id_of_a_vocabulary_pack_scheme` (CI) |
 
 ## VUE: Queries and views
 
@@ -195,7 +195,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-VUE-09 | verified | `saved_tree_view_expands_a_focused_note_through_declared_inverse_edges`, the multiple-parent cases in `QueryTree.test.tsx` (CI) |
 | REQ-VUE-10 | verified | `column_overrides_apply_to_a_saved_view_and_keep_its_own_fields_as_defaults`, the column and sort cases in `app/src/features/views` (`SavedViewPanel.test.tsx`) (CI) |
 | REQ-VUE-11 | verified | `fenced_view_blocks_run_from_live_and_static_editor_sessions`, `a_saved_view_id_stands_alone_on_one_line`, `live_view_block_requests_carry_the_core_note_revision_and_ordinal` (CI) |
-| REQ-VUE-12 | built | Only hover previews stop at 20 rows. Static embeds and canvas cards show up to 50 (`STATIC_VIEW_ROWS`). The named UI test passes its own limit, so it does not check what the app passes |
+| REQ-VUE-12 | verified | "draws a static block read-only, capped at its row limit, and counts the rest" (`ViewBlock.test.tsx`), and `viewBlocks.static.test.ts` for the 20-row page request (CI) |
 | REQ-VUE-13 | verified | `saved_view_drop_and_connect_use_revision_checked_property_patches`, `racing_saved_view_connections_do_not_overwrite_each_other` (CI) |
 | REQ-VUE-14 | verified | `saved_view_connect_writes_only_after_confirming_failed_domain_and_range`, `saved_view_connect_does_not_check_undeclared_domain_or_range` (CI) |
 | REQ-VUE-15 | verified | `cardinality_one_connect_requires_confirmation_and_rechecks_the_seen_value`, `patch_requires_replace_confirmation_and_stale_revisions_exit_two` (CI) |
