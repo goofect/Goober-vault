@@ -105,6 +105,7 @@
   .problems-panel-scroll:focus-visible { outline: var(--focus-ring); outline-offset: calc(-1 * var(--border-width)); }
   .problems-panel-canvas { @apply relative w-full; }
   .problems-panel-item { @apply absolute left-0 top-0 w-full border-b border-line px-3 py-2; min-height: calc(3 * var(--row-height)); }
+  .problems-panel-item[data-opens] { @apply cursor-pointer; }
   .problems-panel-item-heading { @apply flex flex-wrap items-baseline gap-2 text-label; }
   .problems-panel-item-heading strong { @apply text-fg; overflow-wrap: anywhere; }
   .problems-panel-item-heading > span:last-child { @apply text-fg-muted; text-transform: capitalize; }
