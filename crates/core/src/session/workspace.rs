@@ -167,31 +167,35 @@ impl VaultSession {
             .notes()
             .map(|note| note.path.clone())
             .collect::<HashSet<_>>();
-        let app_properties = self.shared.catalog.all_app_properties();
+        let carrying = self.shared.catalog.carrying_note_ids();
         let mut reviews = Vec::new();
         for identity in self.shared.catalog.note_identity_records() {
             if (!identity.orphaned && current_paths.contains(&identity.path))
-                || !app_properties.iter().any(|entry| {
-                    entry.entity == identity.id
-                        && (entry.state.value.is_some() || entry.state.conflicted)
-                })
+                || !carrying.contains(&identity.id)
             {
                 continue;
             }
             let mut candidate_paths = Vec::new();
-            if identity.orphaned && current_paths.contains(&identity.path) {
-                candidate_paths.push(identity.path.clone());
-            }
             if let Some(expected_hash) = identity.content_hash.as_deref() {
-                for note in vault.notes() {
-                    if !candidate_paths.contains(&note.path)
-                        && vault
-                            .note_revision(&note.path)
-                            .is_ok_and(|revision| revision.hash == expected_hash)
-                    {
-                        candidate_paths.push(note.path.clone());
-                    }
-                }
+                candidate_paths.extend(
+                    vault
+                        .notes()
+                        .filter(|note| {
+                            vault
+                                .note_revision(&note.path)
+                                .is_ok_and(|revision| revision.hash == expected_hash)
+                        })
+                        .map(|note| note.path.clone()),
+                );
+            }
+            if candidate_paths.is_empty() {
+                candidate_paths = self.notes_with_recorded_blocks(&identity.id)?;
+            }
+            if candidate_paths.is_empty()
+                && identity.orphaned
+                && current_paths.contains(&identity.path)
+            {
+                candidate_paths.push(identity.path.clone());
             }
             candidate_paths.sort();
             reviews.push(NoteIdentityReview {
@@ -202,6 +206,32 @@ impl VaultSession {
         }
         reviews.sort_by(|a, b| a.from_path.cmp(&b.from_path));
         Ok(reviews)
+    }
+
+    /// The notes that hold at least half of the blocks a note was last recorded with.
+    fn notes_with_recorded_blocks(&self, note_id: &str) -> Result<Vec<String>> {
+        let recorded = self
+            .shared
+            .catalog
+            .recorded_note_blocks(note_id)
+            .into_iter()
+            .map(|block| block.fingerprint.content_hash)
+            .collect::<HashSet<_>>();
+        if recorded.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut held = BTreeMap::<String, HashSet<String>>::new();
+        let reader = self.shared.reader.lock().unwrap();
+        for (path, content) in reader.block_contents()? {
+            if recorded.contains(&content) {
+                held.entry(path).or_default().insert(content);
+            }
+        }
+        Ok(held
+            .into_iter()
+            .filter(|(_, found)| found.len() * 2 >= recorded.len())
+            .map(|(path, _)| path)
+            .collect())
     }
 
     /// Dismisses one note relink review only while its displayed candidates are current.
@@ -254,6 +284,24 @@ impl VaultSession {
             .shared
             .catalog
             .relink_note_identity(from_path, to_path)?;
+        // Its blocks come with it (REQ-IDN-04).
+        let file = self.vault().read_note(to_path)?;
+        let text = file.text_lossy();
+        let fingerprints =
+            self.shared
+                .catalog
+                .fingerprints(to_path, &text, &crate::markdown::analyze(&text));
+        let restored = self.shared.catalog.rebind_note_blocks(&id, &fingerprints)?;
+        self.shared
+            .identity_reviews
+            .lock()
+            .unwrap()
+            .retain(|block_id, _| !restored.contains(block_id));
+        self.shared
+            .sink
+            .publish(vec![VaultEvent::IdentityReviewUpdated {
+                reviews: self.identity_reviews(),
+            }]);
         self.enqueue(Job::Reconcile);
         Ok(id)
     }

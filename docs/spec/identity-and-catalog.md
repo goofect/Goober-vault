@@ -79,6 +79,8 @@ Confirming writes a record every device follows. Dismissals are stored in `dismi
 
 A file system ID may support a rename suggestion and never decides one, because it can be reused or can change on save.
 
+A path whose note has an app value gets a new identity when the text there shares no block with what was last seen, and either that text is now at another path or the change happened while the app was closed. A note review offers the paths that hold the old text exactly, then those that hold at least half of its recorded blocks. Confirming restores the IDs of the recorded blocks that are found there once. A rename that only respells a name in another Unicode form keeps the identity without asking.
+
 ## Competing IDs
 
 Rules: REQ-IDN-17, REQ-IDN-07 and REQ-IDN-22.
