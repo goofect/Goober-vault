@@ -4,11 +4,11 @@ How the `WRK` rules of [the rulebook](../implementation-roadmap.md#wrk-workbench
 
 ## Layouts
 
-`.notes-app/layouts/<id>.json` declares panes, splits, tabs, and docks over the panel kinds `editor`, `file_tree`, `record`, `list`, `table`, `board`, `tree`, `diagnostics`, and `canvas` (`REQ-WRK-03`).
+`.notes-app/layouts/<id>.json` declares panes, splits, tabs, and docks over the panel kinds `editor`, `file_tree`, `record`, `list`, `table`, `board`, `tree`, `diagnostics`, `canvas`, `search`, `tags`, `outline`, and `links` (`REQ-WRK-03`).
 
 | Panel | Carries |
 | --- | --- |
-| `file_tree`, `diagnostics` | Neither `source` nor `scope` |
+| `file_tree`, `diagnostics`, `search`, `tags`, `outline`, `links` | Neither `source` nor `scope` |
 | `editor`, `record` | Neither; they follow a session |
 | `list`, `table`, `board`, `tree` | `source`; a following `tree` defaults to `{ "focus": true }` |
 | `canvas` | `view`, a saved view ID |
@@ -26,6 +26,8 @@ For screen readers, the workspace's centre is the page's one main landmark and h
 `id` and `name` are optional. `id` defaults to `<layout-id>:<tree-path>:<kind>` and `name` to a word for the kind, such as "Note", "Files", "Properties" or "Problems" (`REQ-WRK-05`). `follow_focus: true` tracks the last focused editor (`REQ-WRK-06`). Without a usable layout the app opens its fallback of file tree, editor, and record (`REQ-WRK-04`). The layout maker is described in [free-form-css.md](../free-form-css.md#4-layout-maker) (`REQ-WRK-08`, `REQ-WRK-09`).
 
 A list that cannot be read, such as the tags or the notes in "Go to note", says why instead of looking empty. The Problems panel announces loading only before a list's first reply.
+
+**Lists that stand alone.** `file_tree` is the whole sidebar: the folder's name, search, files, tags and outline. A layout may also give `search`, `tags`, `outline` or `links` a panel of its own (`REQ-WRK-27`). The sidebar then leaves that list out, and the open note leaves "Linked from" out while a `links` panel is on screen. Closing the panel puts it back. Search results show in the `search` panel, or else in the sidebar, or else in the `tags` panel. `outline` and `links` follow the open note. "Search the folder", "Show tags" and "Show outline" bring the list's own panel forward when there is one.
 
 A dock may carry `size`, its share of the window from 0.02 to 0.9. Without one it is 0.2. A value outside that range is reported as `layout_dock_size_invalid` and 0.2 is used. A size this device has set by dragging still wins (`REQ-WRK-09`).
 

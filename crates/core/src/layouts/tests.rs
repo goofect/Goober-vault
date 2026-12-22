@@ -395,6 +395,25 @@ fn diagnostics_panel_is_a_supported_builtin_panel_kind() {
 }
 
 #[test]
+fn sidebar_lists_are_panel_kinds_that_need_nothing_chosen() {
+    let document = parse(json!({
+        "format": 2,
+        "id": "main",
+        "root": { "tabs": [
+            { "kind": "search" }, { "kind": "tags" }, { "kind": "outline" }, { "kind": "links" },
+            { "kind": "tags", "source": { "tag": "Alpha" } }
+        ] }
+    }));
+    let LayoutNode::Tabs { panels, .. } = document.spec.root else {
+        panic!("root should be tabs");
+    };
+    let kinds: Vec<_> = panels.iter().map(LayoutPanelEntry::kind).collect();
+    assert_eq!(kinds[..4], ["search", "tags", "outline", "links"]);
+    assert!(matches!(&panels[4], LayoutPanelEntry::Placeholder { .. }));
+    assert_eq!(document.diagnostics.len(), 1);
+}
+
+#[test]
 fn optional_panel_defaults_and_kind_specific_bindings_are_stable() {
     let raw = json!({
         "format": 2,

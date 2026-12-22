@@ -1,0 +1,57 @@
+// Search, tags, outline and links as panels of their own, so a layout can put each one anywhere
+// (REQ-WRK-27). They show the same lists as the Files panel and the foot of the note.
+
+import { Show, type JSX } from "solid-js";
+import { runSearch, state } from "../../state/vault";
+import { Backlinks } from "../backlinks/Backlinks";
+import { SearchField, SearchResults } from "../search/Search";
+import { markPanelOnScreen, panelOnScreen, type StandalonePanel } from "../workspace/panelsOnScreen";
+import { Outline } from "./Outline";
+import { TagList } from "./TagList";
+
+function Frame(props: { kind: StandalonePanel; label: string; children: JSX.Element }) {
+  markPanelOnScreen(props.kind);
+  return (
+    <section class="side-panel" data-side-panel={props.kind} aria-label={props.label}>
+      <Show when={state.info} fallback={<p class="empty">No folder open.</p>}>{props.children}</Show>
+    </section>
+  );
+}
+
+export function SearchPanel() {
+  return (
+    <Frame kind="search" label="Search">
+      <SearchField />
+      <Show when={state.query.trim()} fallback={<p class="empty">Results show here as you type.</p>}>
+        <SearchResults />
+      </Show>
+    </Frame>
+  );
+}
+
+export function TagsPanel() {
+  // Choosing a tag searches for it. With nowhere else to show the notes, they show here.
+  const here = () => state.query.trim() !== "" && !panelOnScreen("search") && !panelOnScreen("file_tree");
+  return (
+    <Frame kind="tags" label="Tags">
+      <Show when={here()} fallback={<TagList />}>
+        <button type="button" class="link-button side-panel-back" onClick={() => void runSearch("")}>Back to all tags</button>
+        <SearchResults />
+      </Show>
+    </Frame>
+  );
+}
+
+export function OutlinePanel() {
+  return <Frame kind="outline" label="Outline"><Outline /></Frame>;
+}
+
+export function LinksPanel() {
+  return (
+    <Frame kind="links" label="Links">
+      <Show when={state.current} fallback={<p class="empty">No note open.</p>}>
+        {(path) => <Backlinks path={path()} />}
+      </Show>
+    </Frame>
+  );
+}
