@@ -12,7 +12,7 @@ All conversions between UTF-16 (the editor) and UTF-8 (the files) go through `So
 
 Rules: REQ-PAT-03, REQ-PAT-06, REQ-PAT-11, REQ-PAT-12, REQ-PAT-15, REQ-PAT-17 and REQ-PAT-18.
 
-The patcher edits spans of the source instead of rewriting the file, so comments, quoting and order survive. It refuses cases it cannot edit safely, such as removing a list item that shares an anchor.
+The patcher edits spans of the source instead of rewriting the file, so comments, quoting and order survive. It refuses cases it cannot edit safely, such as removing a list item that shares an anchor. Making a block linkable is refused when the marker would not be read as that block's anchor, as on a list item that ends in a code fence.
 
 The corpus for YAML edits covers colons, leading zeros and tabs; YAML 1.1 booleans (`yes`, `no`, `on`, `off`); multiple documents (`---`, `...`); custom tags (`!expr`); anchors and aliases, with a budget on alias expansion; non-string keys (`true: true`); flow and block lists; and wikilink lists in frontmatter. The library comparison is in [yaml-corpus.md](../spikes/yaml-corpus.md): the benchmark pair is `yamlpath` with `yamlpatch` (`1.32.0`) against `oneyaml` (`1.2.0`), with `yaml-edit`, `noyalib` and `yaml-rt-core` (`0.3.2`) as baselines. Archived `serde_yaml`, unmaintained `yaml-rust` (`RUSTSEC-2024-0320`) and the deprecated `serde_yml` shim are excluded.
 
