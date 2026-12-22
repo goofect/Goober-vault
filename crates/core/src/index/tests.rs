@@ -803,7 +803,7 @@ fn typed_queries_filter_pages_and_evaluate_schema_formulas_and_relations() {
                 "edge_a": {"type": "string", "x-notes": {"kind": "link"}},
                 "edge_b": {"type": "array", "items": {"type": "string", "x-notes": {"kind": "link"}}},
                 "derived_value": {"type": "number", "x-notes": {"formula": "property(\"field_value\") * 2"}},
-                "degree_value": {"type": "number", "x-notes": {"formula": "in_degree"}},
+                "degree_value": {"type": "number", "x-notes": {"formula": "in_degree_distinct"}},
                 "task_total": {"type": "number", "x-notes": {"formula": "task_count"}},
                 "completed_total": {"type": "number", "x-notes": {"formula": "completed_task_count"}},
                 "task_ratio": {"type": "number", "x-notes": {"formula": "task_progress"}},
@@ -3338,8 +3338,9 @@ fn assert_note_link_metrics_match_view(index: &Index, vault: &Vault) {
                            SELECT DISTINCT re.predicate,re.source_file_id,re.target_file_id
                              FROM parity_relation_edges re
                             WHERE re.target_file_id=f.file_id
+                              AND re.source_file_id<>f.file_id
                               AND re.origin IN ('authored','promoted','both')
-                         )) AS in_degree
+                         )) AS in_degree_distinct
                    FROM main.files f;",
         )
         .unwrap();
@@ -3367,7 +3368,7 @@ fn assert_note_link_metrics_match_view(index: &Index, vault: &Vault) {
         let mut stmt = index
             .conn
             .prepare(
-                "SELECT f.path,m.backlink_count,m.in_degree
+                "SELECT f.path,m.backlink_count,m.in_degree_distinct
                        FROM note_link_metrics m JOIN files f ON f.file_id=m.file_id",
             )
             .unwrap();
@@ -3399,14 +3400,14 @@ fn assert_note_link_metrics_match_view(index: &Index, vault: &Vault) {
         )
         .unwrap();
     for row in page.rows {
-        let (backlink_count, in_degree) = expected
+        let (backlink_count, degree) = expected
             .get(&row.note)
             .copied()
             .unwrap_or_else(|| panic!("missing note_link_metrics row for {}", row.note));
         assert_eq!(
             row.formulas["degree"].value,
-            FormulaValue::Number(in_degree as f64),
-            "in_degree oracle for {}",
+            FormulaValue::Number(degree as f64),
+            "in_degree_distinct oracle for {}",
             row.note
         );
         assert_eq!(
@@ -3468,7 +3469,7 @@ fn assert_promoted_only_target_degree(index: &Index, vault: &Vault) {
     assert_eq!(
         echo.formulas["degree"].value,
         FormulaValue::Number(1.0),
-        "in_degree includes the promoted-only represents edge"
+        "in_degree_distinct includes the promoted-only represents edge"
     );
 }
 
@@ -3707,7 +3708,7 @@ fn randomized_edits_match_full_reparse_for_index_caches() {
               "x-notes":{"match":[{"folder":"**"}]},
               "properties":{
                 "represents":{"type":"string","x-notes":{"kind":"link"}},
-                "degree":{"type":"number","x-notes":{"formula":"in_degree"}},
+                "degree":{"type":"number","x-notes":{"formula":"in_degree_distinct"}},
                 "backlinks":{"type":"number","x-notes":{"formula":"backlink_count"}}
               }
             }"#,
@@ -6642,7 +6643,7 @@ fn in_degree_counts_written_edges_and_not_their_inverse_projection() {
                   "relation_a":{"type":"string","x-notes":{"kind":"link"}},
                   "relation_b":{"type":"string","x-notes":{"kind":"link"}},
                   "represents":{"type":"string","x-notes":{"kind":"link"}},
-                  "degree":{"type":"number","x-notes":{"formula":"in_degree"}}
+                  "degree":{"type":"number","x-notes":{"formula":"in_degree_distinct"}}
                 }}"#,
         ),
         (
@@ -6669,6 +6670,7 @@ fn in_degree_counts_written_edges_and_not_their_inverse_projection() {
                        SELECT DISTINCT predicate,source_path,target_path
                          FROM relation_edge_facets
                         WHERE target_path IS NOT NULL
+                          AND source_path<>target_path
                           AND origin IN ('authored','promoted')
                      ) GROUP BY target_path",
             )
@@ -6699,7 +6701,7 @@ fn in_degree_counts_written_edges_and_not_their_inverse_projection() {
         assert_eq!(
             row.formulas["degree"].value,
             FormulaValue::Number(expected.get(&row.note).copied().unwrap_or(0) as f64),
-            "in_degree oracle for {}",
+            "in_degree_distinct oracle for {}",
             row.note
         );
     }

@@ -204,3 +204,10 @@ fn rejects_invalid_static_operator_types_and_function_arity() {
     assert!(FormulaProgram::compile("min()").is_err());
     assert!(FormulaProgram::compile("any(tasks where 3)").is_err());
 }
+
+#[test]
+fn in_degree_is_not_a_formula_name() {
+    let error = FormulaProgram::compile("in_degree").unwrap_err();
+    assert_eq!(unknown_metric_name(&error), Some("in_degree"));
+    FormulaProgram::compile("in_degree_distinct + in_edge_count").unwrap();
+}
