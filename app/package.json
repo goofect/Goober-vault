@@ -36,6 +36,7 @@
     "@tanstack/solid-virtual": "3.13.59",
     "@tauri-apps/api": "2.13.0",
     "@tauri-apps/plugin-dialog": "2.9.0",
+    "@tauri-apps/plugin-opener": "2.7.3",
     "dockview": "8.11.1",
     "katex": "0.19.1",
     "lucide-solid": "1.88.0",

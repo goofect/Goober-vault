@@ -196,7 +196,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 
 | ID | State | Evidence |
 | --- | --- | --- |
-| REQ-EDT-01 | built | `attachment` tests and `imageInsert.test.ts` pass; not yet checked by hand on any system |
+| REQ-EDT-01 | built | `attachment` tests and `imageInsert.test.ts` pass; checked in the running app on Linux only, not on macOS or Windows |
 | REQ-EDT-02 | verified | `Outline.test.tsx` and the sidebar tab tests |
 | REQ-EDT-03 | verified | `sanitizer_removes_active_content`, `sanitizer_drops_only_the_classes_that_cover_the_window` (CI) |
 | REQ-EDT-04 | verified | `PropertyInspector.test.tsx` (CI) |
@@ -214,6 +214,8 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-EDT-16 | built | `threeWay.test.ts` checks the merge and `an_external_edit_pauses_writing_until_the_compare_is_resolved` the collaboration pause (CI). Neither checks that a clean note reloads; `session.test.ts` does, but the rule does not name it |
 | REQ-EDT-17 | verified | `session.undo.test.ts` (CI) |
 | REQ-EDT-18 | waiting | No recorded pass on physical devices |
+| REQ-EDT-19 | built | `linkGuard.test.ts` and `only_the_apps_own_page_may_load` pass; checked in the running app on Linux only, not on macOS or Windows |
+| REQ-EDT-20 | verified | `note_ids_are_prefixed`, `in_note_anchor_links_follow_the_prefixed_ids`, `attributes_that_name_an_id_are_prefixed_with_it` and `a_wikilink_to_a_heading_of_the_same_note_keeps_its_target` in the core crate, and `a_markdown_article_keeps_its_footnote_links` in the library crate (CI) |
 | REQ-EDT-21 | verified | `noteContainment.test.mjs` (CI) |
 
 ## WRK: Workbench and styling
