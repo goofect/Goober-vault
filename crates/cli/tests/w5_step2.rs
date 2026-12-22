@@ -205,7 +205,7 @@ fn index_status_rejects_a_wal_database_without_the_index_schema() {
 
 #[test]
 fn index_status_and_rebuild_reject_missing_schema_objects_before_catalog_writes() {
-    for sql in ["DROP TABLE task_statuses;", "DROP INDEX blocks_by_parent;"] {
+    for sql in ["DROP TABLE task_statuses;", "DROP INDEX idx_blocks_parent;"] {
         let temp = TestDirectory::new();
         let vault = temp.path().join("vault");
         let index = temp.path().join("index/index.sqlite");

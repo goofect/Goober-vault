@@ -1,6 +1,7 @@
 //! Effective property resolution and the per-note query caches.
 
 use super::*;
+use crate::metadata::SCOPE_MAX_DEPTH;
 
 pub(super) fn remove_db(path: &Path) {
     for suffix in ["", "-wal", "-shm"] {
@@ -58,7 +59,7 @@ pub(super) fn delete_query_caches_for_file(
     )?;
     tx.execute(
         "DELETE FROM cache_effective_properties
-          WHERE target_id IN (SELECT block_id FROM blocks WHERE file_id=?1)",
+          WHERE scope_id IN (SELECT block_id FROM blocks WHERE file_id=?1)",
         [&file_id],
     )?;
     Ok(())
@@ -85,10 +86,10 @@ pub(super) fn resolve_index_effective_properties(
         let mut depth = 0;
         let mut seen = HashSet::new();
         while let Some(scope) = current {
-            if depth > 256 || !seen.insert(scope.clone()) {
+            if depth > SCOPE_MAX_DEPTH || !seen.insert(scope.clone()) {
                 break;
             }
-            scope_limit_exceeded |= depth == 256;
+            scope_limit_exceeded |= depth == SCOPE_MAX_DEPTH;
             current = parents.get(&scope).cloned().flatten();
             scope_depths.insert(Some(scope), depth);
             depth += 1;
@@ -492,7 +493,7 @@ pub(super) fn resolve_index_effective_properties(
             property.diagnostics.push(MetadataDiagnostic {
                 code: "scope_depth_limit".into(),
                 message: format!(
-                    "Structural inheritance for key '{}' from scope '{}' exceeded the 256-depth limit; no effective value is available.",
+                    "Structural inheritance for key '{}' from scope '{}' exceeded the {SCOPE_MAX_DEPTH}-depth limit; no effective value is available.",
                     property.key,
                     target.unwrap_or("file root")
                 ),
@@ -558,7 +559,7 @@ pub(super) fn refresh_note_query_caches(
     for (ordinal, target_id) in block_ids.iter().enumerate() {
         let mut current = Some((ordinal, 0u32));
         while let Some((ancestor_ordinal, depth)) = current {
-            if depth > 256 {
+            if depth > SCOPE_MAX_DEPTH {
                 break;
             }
             let Some(ancestor_id) = block_ids.get(ancestor_ordinal) else {
@@ -599,8 +600,8 @@ pub(super) fn refresh_note_query_caches(
         .collect::<HashMap<_, _>>();
     let mut insert_effective = tx.prepare_cached(
         "INSERT INTO cache_effective_properties(
-           target_id,key,value_type,value_text,value_num,value_int,value_json,source_block_id,
-           origin,inheritance_depth,has_conflict,limit_exceeded
+           scope_id,key,value_type,value_text,value_num,value_int,value_json,source_scope_id,
+           origin,depth,has_conflict,limit_exceeded
          ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
     )?;
     let mut by_scope = HashMap::<Option<&str>, Vec<usize>>::new();
@@ -612,7 +613,7 @@ pub(super) fn refresh_note_query_caches(
         // Only the chain's properties, so a block's cost does not grow with the whole note.
         let mut chain = by_scope.get(&None).cloned().unwrap_or_default();
         let mut scope = Some(target_id.as_str());
-        for _ in 0..=256 {
+        for _ in 0..=SCOPE_MAX_DEPTH {
             let Some(id) = scope else { break };
             chain.extend(by_scope.get(&Some(id)).into_iter().flatten());
             scope = parents.get(id).and_then(Option::as_deref);
@@ -704,7 +705,8 @@ pub(super) fn refresh_note_query_caches(
                 value_num,
                 value_int,
                 value_json,
-                property.source_block_id,
+                // A value written on the note itself comes from the note's own scope.
+                property.source_block_id.as_deref().unwrap_or(file_id),
                 origin,
                 property.inheritance_depth,
                 property.conflicted,

@@ -157,7 +157,8 @@ where
                             AND h.heading_path IS NOT NULL
                           ORDER BY a.depth LIMIT 1)
                    FROM cache_promoted_edges e
-                  WHERE e.source_path=?1 AND e.block_id IS NOT NULL
+                  WHERE e.source_node=(SELECT file_id FROM files WHERE path=?1)
+                    AND e.block_id IS NOT NULL
                   ORDER BY e.byte_start,e.predicate",
             )?;
             stmt.query_map([source_path], |row| {

@@ -537,8 +537,8 @@ fn apply_guards(
     {
         let mut stmt = tx.prepare_cached(
             "SELECT file_id, key, value_type, value_text, value_json FROM properties
-              WHERE block_id IS NULL AND conflict = 0 AND value_type <> 'unset'
-              ORDER BY property_id",
+              WHERE scope_id = file_id AND conflict = 0 AND value_type <> 'unset'
+              ORDER BY prop_id",
         )?;
         let rows = stmt.query_map([], |row| {
             Ok((

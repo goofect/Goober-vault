@@ -15,7 +15,7 @@ where
         anchor: &str,
     ) -> Result<Vec<IndexedBlockReferrer>> {
         let mut stmt = self.conn.prepare_cached(
-            "SELECT f.path, f.size, f.modified, f.hash, l.target_raw, l.kind
+            "SELECT f.path, f.size, f.modified, f.content_hash, l.target_raw, l.kind
              FROM links l JOIN files f ON f.file_id = l.source_file_id
              WHERE l.target_raw LIKE ?1 COLLATE NOCASE OR instr(l.target_raw, '%') > 0",
         )?;
@@ -57,9 +57,11 @@ where
     pub(crate) fn indexed_hash(&self, path: &str) -> Result<Option<String>> {
         Ok(self
             .conn
-            .query_row("SELECT hash FROM files WHERE path=?1", [path], |row| {
-                row.get(0)
-            })
+            .query_row(
+                "SELECT content_hash FROM files WHERE path=?1",
+                [path],
+                |row| row.get(0),
+            )
             .optional()?)
     }
 
@@ -98,7 +100,7 @@ where
         let revision = self
             .conn
             .query_row(
-                "SELECT size,modified,hash FROM files WHERE path=?1",
+                "SELECT size,modified,content_hash FROM files WHERE path=?1",
                 [path],
                 |row| {
                     Ok(Revision {
@@ -111,7 +113,7 @@ where
             .optional()?
             .ok_or_else(|| Error::NotANote(path.to_string()))?;
         let mut stmt = self.conn.prepare_cached(
-            "SELECT b.block_id,b.kind,b.line_start,b.anchor,b.heading_path,b.anchor_status
+            "SELECT b.block_id,b.kind,b.line_start,b.authored_anchor,b.heading_path,b.anchor_status
              FROM blocks b JOIN files f ON f.file_id=b.file_id
              WHERE f.path=?1 ORDER BY b.ordinal",
         )?;

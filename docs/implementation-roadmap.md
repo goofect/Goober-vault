@@ -438,11 +438,11 @@ On macOS the app MUST set `IOPOL_MATERIALIZE_DATALESS_FILES_OFF` and handle `EDE
 - **Approval:** approved
 - **Detail:** [Storage and sync](spec/storage-and-sync.md#cloud-placeholders)
 
-#### REQ-STO-25: The live index converges on the contract
+#### REQ-STO-25: The live index is built from the contract
 
-Every difference between the live index schema and `docs/contracts/schema.sql` MUST be listed in [A014](adr/A014-live-index-vs-contract.md) and pinned by the parity test.
+The app MUST create its live index from `docs/contracts/schema.sql`, and indexing MUST NOT add to or change that schema.
 
-- **Done when:** `the_live_schema_differs_from_the_contract_only_where_a014_says` passes.
+- **Done when:** `the_index_the_app_builds_is_the_contract_schema` passes.
 - **Approval:** approved
 
 #### REQ-STO-26: Rename and undo stay inside the vault
@@ -1244,7 +1244,7 @@ Opening an unresolved typed link MUST pass the predicate's range schemas to the 
 
 #### REQ-ONT-16: Links resolve when read
 
-The index MUST store a link as the note wrote it and resolve its target when read.
+The index MUST store a link as the note wrote it and resolve its target when read. The stored target columns are a derived copy for `note_link_metrics`, refreshed after every parse.
 
 - **Done when:** A test to write links to a missing note, creates the note, and reads the backlink without re-reading the source.
 - **Approval:** approved
@@ -2327,7 +2327,7 @@ These values live in `docs/contracts/defaults.toml`.
 | Index and drafts location | OS local, non-roaming app-data directory (`drafts`: `synchronous=FULL`) | `sync.json` chosen folder |
 | Catalog layout in sync folders | `1 file per event` (segments of `500` / `1 MiB` only outside sync folders, post-spike) | Internal and `catalog-sync.md` |
 | Catalog checkpoint threshold | `1,000` events or `16 MiB` | Internal |
-| `scope_ancestry` recursion guard | `128` max depth and a `visited` cycle guard (`\|` disallowed in IDs) | `docs/contracts/schema.sql` |
+| `block_ancestry` recursion guard | `128` ancestors at most; parent cycles are refused when written | `docs/contracts/schema.sql` |
 | Transitive `max_depth` | `12` | `.notes-app/predicates.json` |
 | Predicate `cycle_policy` | `warn` | `.notes-app/predicates.json` |
 | Tree view `dir` / `depth` | `dir: "incoming"`, `depth: max_depth ?? 12` | Panel, view, or block |

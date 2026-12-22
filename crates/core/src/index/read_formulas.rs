@@ -185,7 +185,7 @@ where
         let mut stmt = self.conn.prepare_cached(
             "SELECT p.key,p.origin,p.value_type,p.value_text,COALESCE(p.value_num,p.value_int),p.value_json,p.conflict,
                     p.byte_start,p.byte_end
-             FROM properties p WHERE p.file_id=?1 AND p.block_id IS NULL ORDER BY p.property_id",
+             FROM properties p WHERE p.file_id=?1 AND p.scope_id=p.file_id ORDER BY p.prop_id",
         )?;
         let rows = stmt.query_map([&file_id], |row| {
             Ok((
@@ -349,7 +349,7 @@ where
         let mut stmt = self.conn.prepare_cached(
             "SELECT key,origin,value_type,value_text,COALESCE(value_num,value_int),value_json,conflict,
                     byte_start,byte_end
-             FROM properties WHERE file_id=?1 AND block_id IS NULL ORDER BY property_id",
+             FROM properties WHERE file_id=?1 AND scope_id=file_id ORDER BY prop_id",
         )?;
         let rows = stmt.query_map([&file_id], |row| {
             Ok((
@@ -501,7 +501,7 @@ where
             &self.conn,
             "SELECT predicate,origin_key,source_path,target_path,target_text,origin,
                     block_id,byte_start,byte_end
-               FROM cache_relation_edges
+               FROM cached_relation_edges
               ORDER BY predicate,source_path,target_text,cache_id",
         )?;
 
@@ -710,7 +710,7 @@ where
         }
 
         let mut stmt = self.conn.prepare_cached(
-            "SELECT predicate,source_path,target_path,depth FROM cache_relation_closure
+            "SELECT predicate,source_path,target_path,depth FROM cached_relation_closure
              ORDER BY predicate,source_path,target_path",
         )?;
         let rows = stmt.query_map([], |row| {
