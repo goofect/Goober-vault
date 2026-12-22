@@ -37,7 +37,9 @@ use serde_json::Value;
 use ts_rs::TS;
 use unicode_normalization::UnicodeNormalization;
 
-use crate::catalog::{AppPropertyEntry, BlockFingerprint, Catalog};
+use crate::catalog::{
+    AppPropertyEntry, BlockFingerprint, Catalog, EXCERPT_CHARS, RecordedBlock, SeenNote,
+};
 use crate::formula::{
     Collection, FormulaCandidate, FormulaCollections, FormulaData, FormulaEngine, FormulaProgram,
     FormulaSeverity, FormulaValue,
@@ -542,6 +544,8 @@ pub struct PendingSync<'a> {
     unbound_identities: Vec<(String, BlockFingerprint)>,
     /// Notes this index held that are no longer on disk.
     vanished_notes: Vec<String>,
+    /// Texts read with their stored IDs, to be recorded.
+    seen_notes: Vec<SeenNote>,
 }
 
 /// Read-only queries. Paths in, facts out; the frontend never sends SQL.
