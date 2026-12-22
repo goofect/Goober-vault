@@ -10,7 +10,8 @@ vi.mock("./host", async (original) => ({
 }));
 
 import { commands } from "./commands";
-import { setSidebarHidden, Sidebar, sidebarHidden } from "./features/sidebar/Sidebar";
+import { Sidebar } from "./features/sidebar/Sidebar";
+import { setSidebarHidden, sidebarHidden } from "./features/sidebar/sidebarState";
 import { setState } from "./state/vault";
 
 let root: HTMLDivElement;
