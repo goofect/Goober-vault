@@ -1,5 +1,6 @@
 //! Executable checks for the reference schema in `docs/contracts/schema.sql` (REQ-STO-25).
 //! They run against the reference file itself, so the contract is proven before the index adopts it.
+//! The tests that a REQ-PRP rule names also run against the schema the app creates its index from.
 
 use rusqlite::{Connection, params};
 
@@ -12,12 +13,22 @@ fn db() -> Connection {
     conn
 }
 
+/// The reference schema and the one the app creates its index from. Their `files` columns differ.
+fn both() -> [(&'static str, Connection); 2] {
+    let app = Connection::open_in_memory().unwrap();
+    app.execute_batch(notes_core::index::live_index_schema())
+        .unwrap();
+    app.pragma_update(None, "foreign_keys", "ON").unwrap();
+    [("contract", db()), ("live", app)]
+}
+
 fn file(conn: &Connection, id: &str, path: &str) {
-    conn.execute(
-        "INSERT INTO files(file_id, path, title, content_hash, revision, line_ending) VALUES (?1, ?2, ?1, 'h', 1, 'lf')",
-        params![id, path],
-    )
-    .unwrap();
+    let sql = if conn.prepare("SELECT content_hash FROM files").is_ok() {
+        "INSERT INTO files(file_id, path, title, content_hash, revision, line_ending) VALUES (?1, ?2, ?1, 'h', 1, 'lf')"
+    } else {
+        "INSERT INTO files(file_id, path, size, hash, title, title_key) VALUES (?1, ?2, 1, 'h', ?1, ?1)"
+    };
+    conn.execute(sql, params![id, path]).unwrap();
 }
 
 fn block(conn: &Connection, id: &str, file: &str, parent: Option<&str>) -> rusqlite::Result<usize> {
@@ -122,8 +133,110 @@ fn check_constraints_reject_invalid_rows() {
         .is_err());
 }
 
+/// The live index with one note, a block `p` and its child `ch`, and one combining field.
+fn live(mode: &str, declared: Option<&str>) -> Connection {
+    let c = Connection::open_in_memory().unwrap();
+    c.execute_batch(notes_core::index::live_index_schema())
+        .unwrap();
+    c.pragma_update(None, "foreign_keys", "ON").unwrap();
+    c.execute("INSERT INTO files(file_id,path,size,hash,title,title_key) VALUES('fa','a.md',1,'h','a','a')", [])
+        .unwrap();
+    for (id, parent, ordinal) in [("p", None, 0), ("ch", Some("p"), 1)] {
+        c.execute(
+            "INSERT INTO blocks(block_id,file_id,parent_id,ordinal,kind,line_start,line_end,byte_start,byte_end) VALUES(?1,'fa',?2,?3,'paragraph',1,1,0,1)",
+            params![id, parent, ordinal],
+        )
+        .unwrap();
+    }
+    c.execute(
+        "INSERT INTO field_rules(file_id,key,value_type,object_value,merge_mode) VALUES('fa','k',?1,?2,?3)",
+        params![declared.unwrap_or("text"), declared.is_none(), mode],
+    )
+    .unwrap();
+    c
+}
+
+/// One live property row; `block` is `None` for the note itself.
+#[allow(clippy::too_many_arguments)]
+fn live_prop(
+    c: &Connection,
+    block: Option<&str>,
+    value_type: &str,
+    text: Option<&str>,
+    num: Option<f64>,
+    int: Option<i64>,
+    json: Option<&str>,
+) {
+    c.execute(
+        "INSERT INTO properties(file_id,block_id,key,origin,value_type,value_text,value_num,value_int,value_json) VALUES('fa',?1,'k','line',?2,?3,?4,?5,?6)",
+        params![block, value_type, text, num, int, json],
+    )
+    .unwrap();
+}
+
+#[derive(Debug)]
+struct Live {
+    status: String,
+    num: Option<f64>,
+    int: Option<i64>,
+    text: Option<String>,
+    json: Option<String>,
+    conflicted: bool,
+}
+
+/// What the live index gives the child block.
+fn live_effective(c: &Connection) -> Live {
+    c.query_row(
+        "SELECT status,value_num,value_int,value_text,value_json,has_conflict FROM effective_properties WHERE target_id='ch' AND key='k'",
+        [],
+        |r| {
+            Ok(Live {
+                status: r.get(0)?,
+                num: r.get(1)?,
+                int: r.get(2)?,
+                text: r.get(3)?,
+                json: r.get(4)?,
+                conflicted: r.get(5)?,
+            })
+        },
+    )
+    .unwrap()
+}
+
+fn assert_live_has_no_value(c: &Connection, status: &str, context: &str) {
+    let got = live_effective(c);
+    assert_eq!(got.status, status, "{context}: {got:?}");
+    assert!(
+        got.num.is_none() && got.int.is_none() && got.text.is_none() && got.json.is_none(),
+        "{context}: {got:?}"
+    );
+    assert!(got.conflicted, "{context}: {got:?}");
+}
+
 #[test]
 fn integers_above_two_to_the_53_stay_exact_in_max() {
+    let app = live("max", Some("number"));
+    live_prop(
+        &app,
+        Some("p"),
+        "number",
+        None,
+        None,
+        Some(9007199254740993),
+        None,
+    );
+    live_prop(
+        &app,
+        None,
+        "number",
+        None,
+        Some(9007199254740992.0),
+        None,
+        None,
+    );
+    let got = live_effective(&app);
+    assert_eq!((got.int, got.num), (Some(9007199254740993), None), "live");
+
     let c = db();
     file(&c, "fa", "a.md");
     c.execute(
@@ -199,6 +312,22 @@ fn merged(c: &Connection) -> (Option<String>, Option<String>) {
 
 #[test]
 fn union_and_intersect_keep_json_types_distinct() {
+    for (mode, parent, child, length) in [
+        ("union", r#"[1,"1",true]"#, r#"[1.0,null,{"a":1}]"#, 6),
+        ("intersect", r#"[1,"1",true]"#, r#"["1",1.0]"#, 1),
+    ] {
+        let app = live(mode, Some("list"));
+        live_prop(&app, Some("p"), "list", None, None, None, Some(parent));
+        live_prop(&app, Some("ch"), "list", None, None, None, Some(child));
+        let got = live_effective(&app);
+        assert_eq!(got.status, "valid", "live {mode}");
+        let items: serde_json::Value = serde_json::from_str(&got.json.unwrap()).unwrap();
+        assert_eq!(
+            items.as_array().unwrap().len(),
+            length,
+            "live {mode}: {items}"
+        );
+    }
     let c = combining_fixture(
         "union",
         Some(r#"[1,"1",true]"#),
@@ -236,6 +365,20 @@ fn intra_scope_duplicates_do_not_satisfy_a_multi_scope_intersect() {
 
 #[test]
 fn min_max_mixing_numbers_and_dates_is_a_type_conflict() {
+    let app = live("min", None);
+    live_prop(&app, Some("p"), "number", None, Some(5.0), None, None);
+    let date = Some(1_700_000_000_000.0);
+    live_prop(
+        &app,
+        Some("ch"),
+        "date",
+        Some("2023-11-14"),
+        date,
+        None,
+        None,
+    );
+    assert_live_has_no_value(&app, "type_conflict", "live");
+
     let c = db();
     file(&c, "fa", "a.md");
     c.execute(
@@ -254,6 +397,25 @@ fn min_max_mixing_numbers_and_dates_is_a_type_conflict() {
 /// scope (block or file) holds the wrong value. The value, source and origin are withheld.
 #[test]
 fn one_wrong_typed_scope_is_an_invalid_type_in_every_combining_mode() {
+    for mode in ["union", "intersect", "min", "max"] {
+        let list = matches!(mode, "union" | "intersect");
+        for wrong_on_file in [false, true] {
+            let app = live(mode, Some(if list { "list" } else { "number" }));
+            let (wrong, good) = if wrong_on_file {
+                (None, Some("ch"))
+            } else {
+                (Some("ch"), None)
+            };
+            if list {
+                live_prop(&app, good, "list", None, None, None, Some(r#"["x"]"#));
+            } else {
+                live_prop(&app, good, "number", None, Some(5.0), None, None);
+            }
+            live_prop(&app, wrong, "text", Some("oops"), None, None, None);
+            let context = format!("live {mode} wrong_on_file={wrong_on_file}");
+            assert_live_has_no_value(&app, "invalid_type", &context);
+        }
+    }
     // (mode, good value type, good text, good int, wrong value type, wrong text)
     let rows: [(&str, &str, Option<&str>, Option<i64>, &str, &str); 4] = [
         ("union", "list", Some(r#"["x"]"#), None, "text", "oops"),
@@ -425,22 +587,27 @@ fn qualifier(
 
 #[test]
 fn catalog_qualifiers_survive_an_edge_rebuild_and_markdown_ones_do_not() {
-    let c = db();
-    file(&c, "fa", "a.md");
-    let first = edge(&c, "key1");
-    qualifier(&c, "key1", Some(first), "child_block").unwrap();
-    qualifier(&c, "key1", None, "catalog").unwrap();
+    for (schema, c) in both() {
+        survives_an_edge_rebuild(&c, schema);
+    }
+}
+
+fn survives_an_edge_rebuild(c: &Connection, schema: &str) {
+    file(c, "fa", "a.md");
+    let first = edge(c, "key1");
+    qualifier(c, "key1", Some(first), "child_block").unwrap();
+    qualifier(c, "key1", None, "catalog").unwrap();
     // Re-indexing deletes and re-inserts the edge, which gets a new integer id.
     c.execute(
         "DELETE FROM relation_edges WHERE edge_id = ?1",
         params![first],
     )
     .unwrap();
-    let second = edge(&c, "key1");
+    let second = edge(c, "key1");
     assert_ne!(first, second);
     assert_eq!(
         count(
-            &c,
+            c,
             "SELECT COUNT(*) FROM assertion_qualifiers WHERE origin = 'child_block'"
         ),
         0
@@ -452,20 +619,26 @@ fn catalog_qualifiers_survive_an_edge_rebuild_and_markdown_ones_do_not() {
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(joined, 1);
+    assert_eq!(joined, 1, "{schema}");
 }
 
 #[test]
 fn qualifier_origin_decides_whether_an_edge_id_is_allowed() {
-    let c = db();
-    file(&c, "fa", "a.md");
-    let id = edge(&c, "key1");
-    assert!(qualifier(&c, "key1", Some(id), "catalog").is_err());
-    assert!(qualifier(&c, "key1", Some(id), "pack").is_err());
-    assert!(qualifier(&c, "key1", None, "span").is_err());
-    assert!(qualifier(&c, "key1", None, "child_block").is_err());
-    assert!(qualifier(&c, "key1", Some(id), "span").is_ok());
-    assert!(qualifier(&c, "key1", None, "pack").is_ok());
+    for (schema, c) in both() {
+        file(&c, "fa", "a.md");
+        let id = edge(&c, "key1");
+        for (edge_id, origin, allowed) in [
+            (Some(id), "catalog", false),
+            (Some(id), "pack", false),
+            (None, "span", false),
+            (None, "child_block", false),
+            (Some(id), "span", true),
+            (None, "pack", true),
+        ] {
+            let inserted = qualifier(&c, "key1", edge_id, origin).is_ok();
+            assert_eq!(inserted, allowed, "{schema}: {origin} {edge_id:?}");
+        }
+    }
 }
 
 #[test]

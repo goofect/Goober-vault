@@ -662,22 +662,20 @@ pub(super) fn refresh_note_query_caches(
                 .get(&property.key.to_lowercase())
                 .copied()
                 .unwrap_or("override");
-            let value_int = property
-                .value
-                .as_ref()
-                .filter(|_| property.value_type == PropertyType::Number)
-                .and_then(integer_beyond_double);
+            // The columns follow the value, not the declared type: a value of the wrong type is
+            // kept as it is.
+            let value_int = property.value.as_ref().and_then(integer_beyond_double);
             let value_num = property
                 .value
                 .as_ref()
                 .filter(|_| value_int.is_none())
                 .and_then(|value| match property.value_type {
-                    PropertyType::Number => value.as_f64(),
                     PropertyType::Date | PropertyType::Datetime
                         if matches!(merge_mode, "min" | "max") =>
                     {
                         indexed_value_number(property.value_type, value)
                     }
+                    _ if value.is_number() => value.as_f64(),
                     _ => None,
                 });
             let value_json = if matches!(merge_mode, "union" | "intersect") {
