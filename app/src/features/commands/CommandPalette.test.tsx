@@ -311,4 +311,28 @@ describe("go to note", () => {
     expect(options().some((option) => option.textContent!.startsWith("Alpha"))).toBe(false);
     expect(options().some((option) => option.textContent!.includes("Open folder"))).toBe(true);
   });
+
+  it("switches lists by key while open, and does not open over another modal dialog", async () => {
+    linkSuggest.mockResolvedValue([]);
+    dispose = render(() => <CommandPalette />, root);
+    uninstallKeys = installKeys();
+    const mod = navigator.platform.toLowerCase().includes("mac") ? { metaKey: true } : { ctrlKey: true };
+    const press = (key: string) => window.dispatchEvent(new KeyboardEvent("keydown", { key, cancelable: true, ...mod }));
+    const palette = root.querySelector("dialog")!;
+
+    press("p");
+    press("k");
+    expect(root.querySelector("h2")!.textContent).toBe("Go to note");
+    press("p");
+    expect(root.querySelector("h2")!.textContent).toBe("Command palette");
+    palette.close();
+
+    const other = document.createElement("dialog");
+    other.setAttribute("open", "");
+    root.append(other);
+    press("p");
+    press("k");
+    expect(palette.open).toBe(false);
+    other.remove();
+  });
 });

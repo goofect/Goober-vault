@@ -65,6 +65,16 @@ async function open(
   return { view, saved };
 }
 
+describe("Editor landmarks", () => {
+  it("is a named group, so two panes do not make two regions with one name", async () => {
+    await open("Alpha.md", "a");
+    const editor = document.querySelector(".editor")!;
+    expect(editor.tagName).toBe("DIV");
+    expect(editor.getAttribute("role")).toBe("group");
+    expect(editor.getAttribute("aria-label")).toBe("Editor");
+  });
+});
+
 describe("Editor line endings", () => {
   it("shows a CRLF note as separate lines", async () => {
     const { view } = await open("Crlf.md", "a\r\nb\r\nc");
@@ -77,6 +87,13 @@ describe("Editor line endings", () => {
     view.dispatch(view.state.replaceSelection("x\r\ny\r\n"));
     expect(view.state.doc.toString()).toBe("x\ny\na\nb");
     expect(view.state.doc.length).toBe(7);
+  });
+});
+
+describe("Editor title", () => {
+  it("is read-only where renaming is not offered", async () => {
+    await open("Alpha.md", "a");
+    expect(document.querySelector<HTMLInputElement>(".editor-title")!.readOnly).toBe(true);
   });
 });
 
@@ -258,5 +275,19 @@ describe("Editor block context menu", () => {
 
     expect(requests).toEqual([expect.objectContaining({ x: 12, y: 34 })]);
     expect(view.state.selection.main.head).toBe(10);
+  });
+});
+
+describe("Editor title", () => {
+  it("keeps focus while an input method is composing", async () => {
+    await open("Alpha.md", "body");
+    const title = document.querySelector<HTMLInputElement>(".editor-title")!;
+    title.focus();
+    for (const mark of [{ isComposing: true }, { keyCode: 229 }]) {
+      title.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...mark }));
+    }
+    expect(document.activeElement).toBe(title);
+    title.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    expect(document.activeElement).not.toBe(title);
   });
 });
