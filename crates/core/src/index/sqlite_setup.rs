@@ -215,6 +215,9 @@ CREATE TABLE links(
   source_file_id TEXT NOT NULL REFERENCES files(file_id) ON DELETE CASCADE,
   source_block_id TEXT REFERENCES blocks(block_id) ON DELETE CASCADE,
   target_raw TEXT NOT NULL,
+  target_file_id TEXT REFERENCES files(file_id) ON DELETE SET NULL, -- the note the target names now, NULL for none
+  target_anchor TEXT,              -- the part after '#', as written
+  is_embed INTEGER NOT NULL DEFAULT 0 CHECK(is_embed IN (0,1)),
   kind TEXT NOT NULL,
   line INTEGER NOT NULL,
   wiki INTEGER NOT NULL CHECK(wiki IN (0,1)),
@@ -222,8 +225,9 @@ CREATE TABLE links(
   byte_end INTEGER,
   CHECK((byte_start IS NULL)=(byte_end IS NULL))
 );
-CREATE INDEX links_by_source ON links(source_file_id);
-CREATE INDEX links_by_target ON links(target_raw);
+CREATE INDEX idx_links_source ON links(source_file_id);
+CREATE INDEX idx_links_target ON links(target_file_id);
+CREATE INDEX links_by_target_raw ON links(target_raw);
 CREATE TABLE properties(
   prop_id INTEGER PRIMARY KEY,
   file_id TEXT NOT NULL,
@@ -623,6 +627,17 @@ CREATE TABLE relation_edges(
 CREATE INDEX idx_rel_edges_pred_src ON relation_edges(predicate, source_file_id);
 CREATE INDEX idx_rel_edges_pred_tgt ON relation_edges(predicate, target_file_id);
 CREATE INDEX idx_rel_edges_assertion ON relation_edges(assertion_key);
+-- Link graph counts per note, from the stored link targets and relation edges. Self links and
+-- self edges do not count.
+CREATE VIEW note_link_metrics AS
+  SELECT f.file_id,
+    (SELECT COUNT(DISTINCT l.source_file_id) FROM links l
+      WHERE l.target_file_id=f.file_id AND l.source_file_id<>f.file_id) AS backlink_count,
+    (SELECT COUNT(DISTINCT (re.predicate || char(0) || re.source_file_id)) FROM relation_edges re
+      WHERE re.target_file_id=f.file_id AND re.source_file_id<>f.file_id) AS in_degree_distinct,
+    (SELECT COUNT(*) FROM relation_edges re
+      WHERE re.target_file_id=f.file_id AND re.source_file_id<>f.file_id) AS in_edge_count
+  FROM files f;
 -- An edge that is both authored and promoted is one row with origin 'both'. Its row span is the
 -- authored one; the promoted link's span lives here (not part of the contract table).
 CREATE TABLE relation_edge_promotions(

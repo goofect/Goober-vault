@@ -3309,62 +3309,7 @@ fn assert_search_matches_oracle(index: &Index, vault: &Vault) {
 }
 
 fn assert_note_link_metrics_match_view(index: &Index, vault: &Vault) {
-    // Adapt the current path-based storage to the resolved edge rows in Appendix A.
-    index
-        .conn
-        .execute_batch(
-            "CREATE TEMP TABLE IF NOT EXISTS parity_note_links(
-                   source_path TEXT NOT NULL,
-                   target_path TEXT NOT NULL,
-                   PRIMARY KEY(source_path,target_path)
-                 ) WITHOUT ROWID;
-                 DELETE FROM parity_note_links;
-                 CREATE TEMP VIEW IF NOT EXISTS parity_links AS
-                 SELECT source.file_id AS source_file_id,target.file_id AS target_file_id
-                   FROM parity_note_links l
-                   JOIN main.files source ON source.path=l.source_path
-                   JOIN main.files target ON target.path=l.target_path;
-                 CREATE TEMP VIEW IF NOT EXISTS parity_relation_edges AS
-                 SELECT source.file_id AS source_file_id,target.file_id AS target_file_id,
-                        e.predicate,e.origin
-                   FROM main.relation_edges e
-                   JOIN main.files source ON source.file_id=e.source_file_id
-                   JOIN main.files target ON target.file_id=e.target_file_id;
-                 CREATE TEMP VIEW IF NOT EXISTS note_link_metrics AS
-                 SELECT f.file_id AS file_id,
-                        (SELECT COUNT(DISTINCT l.source_file_id)
-                           FROM parity_links l
-                          WHERE l.target_file_id=f.file_id AND l.source_file_id<>f.file_id) AS backlink_count,
-                        (SELECT COUNT(*) FROM (
-                           SELECT DISTINCT re.predicate,re.source_file_id,re.target_file_id
-                             FROM parity_relation_edges re
-                            WHERE re.target_file_id=f.file_id
-                              AND re.source_file_id<>f.file_id
-                              AND re.origin IN ('authored','promoted','both')
-                         )) AS in_degree_distinct
-                   FROM main.files f;",
-        )
-        .unwrap();
-
-    let reader = index.reader().unwrap();
-    let links = reader.links().unwrap();
-    drop(reader);
-    for (source, target, kind, _) in links {
-        if let Some(entry) = vault.resolve_link(&link_name(&target, kind))
-            && entry.kind == EntryKind::Note
-            && entry.path != source
-        {
-            index
-                .conn
-                .execute(
-                    "INSERT OR IGNORE INTO parity_note_links(source_path,target_path)
-                         VALUES(?1,?2)",
-                    params![source, entry.path],
-                )
-                .unwrap();
-        }
-    }
-
+    // The view counts the stored link targets; the query below resolves links when it reads.
     let expected = {
         let mut stmt = index
             .conn
@@ -9001,4 +8946,67 @@ fn files_and_blocks_carry_revision_line_ending_heading_level_and_task_counts() {
     fs::write(&path, "## Group\n\r\nchanged\n").unwrap();
     index.sync(&Vault::open(dir.path()).unwrap()).unwrap();
     assert_eq!(file(&index), (2, "mixed".to_string()));
+}
+
+#[test]
+fn stored_link_targets_follow_notes_that_appear_move_and_disappear() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("Alpha.md"),
+        "[[Bravo#Part|shown]] ![[Bravo]] [entry](Bravo.md) [[Alpha]] [[Missing]]\n",
+    )
+    .unwrap();
+    let (_index_dir, mut index) = index_for(&dir);
+    let mut sync = || {
+        index.sync(&Vault::open(dir.path()).unwrap()).unwrap();
+        let mut stmt = index
+            .conn
+            .prepare(
+                "SELECT l.target_raw,t.path,l.target_anchor,l.is_embed
+                   FROM links l LEFT JOIN files t ON t.file_id=l.target_file_id
+                  ORDER BY l.byte_start",
+            )
+            .unwrap();
+        let links = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, bool>(3)?,
+                ))
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        links
+    };
+    let paths = |links: &[(String, Option<String>, Option<String>, bool)]| {
+        links.iter().map(|link| link.1.clone()).collect::<Vec<_>>()
+    };
+    let alpha = Some("Alpha.md".to_string());
+    let links = sync();
+    assert_eq!(paths(&links), [None, None, None, alpha.clone(), None]);
+    assert_eq!(links[0].2.as_deref(), Some("Part"));
+    assert_eq!(
+        links.iter().map(|link| link.3).collect::<Vec<_>>(),
+        [false, true, false, false, false]
+    );
+
+    fs::write(dir.path().join("Bravo.md"), "text\n").unwrap();
+    let bravo = Some("Bravo.md".to_string());
+    assert_eq!(
+        paths(&sync()),
+        [bravo.clone(), bravo.clone(), bravo, alpha.clone(), None]
+    );
+
+    fs::rename(dir.path().join("Bravo.md"), dir.path().join("Missing.md")).unwrap();
+    let missing = Some("Missing.md".to_string());
+    assert_eq!(
+        paths(&sync()),
+        [None, None, None, alpha.clone(), missing]
+    );
+
+    fs::remove_file(dir.path().join("Missing.md")).unwrap();
+    assert_eq!(paths(&sync()), [None, None, None, alpha, None]);
 }

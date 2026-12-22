@@ -587,6 +587,75 @@ pub(super) fn refresh_relation_caches(
     Ok(())
 }
 
+/// Stores the note each link names now. A link's text does not change when a note is added,
+/// removed or renamed, but what it names can, so those resolve every link again (`None`).
+/// Otherwise only the links of the rewritten notes are new.
+pub(super) fn refresh_link_targets(
+    tx: &Transaction<'_>,
+    vault: &Vault,
+    dirty_paths: Option<&HashSet<String>>,
+) -> Result<()> {
+    if dirty_paths.is_some_and(HashSet::is_empty) {
+        return Ok(());
+    }
+    let file_ids = {
+        let mut stmt = tx.prepare_cached("SELECT path,file_id FROM files")?;
+        stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<rusqlite::Result<HashMap<_, _>>>()?
+    };
+    let sources = dirty_paths.map(|paths| {
+        paths
+            .iter()
+            .filter_map(|path| file_ids.get(path))
+            .collect::<Vec<_>>()
+    });
+    let links = {
+        const COLUMNS: &str = "SELECT link_id,target_raw,kind FROM links";
+        let row = |row: &rusqlite::Row<'_>| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        };
+        match sources {
+            None => tx
+                .prepare_cached(COLUMNS)?
+                .query_map([], row)?
+                .collect::<rusqlite::Result<Vec<_>>>()?,
+            Some(sources) => {
+                let mut stmt =
+                    tx.prepare_cached(&format!("{COLUMNS} WHERE source_file_id=?1"))?;
+                let mut links = Vec::new();
+                for source in sources {
+                    for link in stmt.query_map([source], row)? {
+                        links.push(link?);
+                    }
+                }
+                links
+            }
+        }
+    };
+    let mut update = tx.prepare_cached(
+        "UPDATE links SET target_file_id=?2 WHERE link_id=?1 AND target_file_id IS NOT ?2",
+    )?;
+    for (link_id, target, kind) in links {
+        let kind = match kind.as_str() {
+            "embed" => LinkKind::Embed,
+            "markdown" => LinkKind::Markdown,
+            _ => LinkKind::Wikilink,
+        };
+        let target = vault
+            .resolve_link(&link_name(&target, kind))
+            .filter(|entry| entry.kind == EntryKind::Note)
+            .and_then(|entry| file_ids.get(&entry.path));
+        update.execute(params![link_id, target])?;
+    }
+    Ok(())
+}
+
 pub(super) fn refresh_link_diagnostics(tx: &Transaction<'_>, vault: &Vault) -> Result<()> {
     tx.execute(
         "DELETE FROM diagnostics WHERE source_tag='metadata' AND code IN ('ambiguous_link','alias_collision','unresolved_alias')",
