@@ -1376,6 +1376,32 @@ A `catalog` or `pack` qualifier MUST NOT point at an edge row, so that it surviv
 - **Basis:** INV-ANCHOR-01
 - **Detail:** [Ontology and relations](spec/ontology-and-relations.md#qualifiers)
 
+#### REQ-ONT-32: Link completion can make a new concept
+
+Where `[[` completion in the note editor offers concepts, it MUST also offer "New concept" for any typed name, listed after every match. Choosing it MUST ask for the name, a scheme (one the vault declares, or a new one given by its title), the ID and an optional scope note. It MUST write nothing until the person confirms, and then MUST insert the link completion writes for an existing concept.
+
+- **Done when:** Tests to write make a concept in a declared scheme and in a new one and read the files and the link, and cancel and find nothing written.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#new-concepts)
+
+#### REQ-ONT-33: A new ID comes from the name, once
+
+The app MUST suggest the ID of a new concept or scheme from its name, and the person MAY change it before saving. The app MUST NOT change an ID afterwards. When the scheme already has the concept's ID or name, the app MUST show that concept and let the person use it or make a separate one, with the next free number added to the ID if it is taken.
+
+- **Done when:** Tests to write read suggestions for names with spaces, punctuation and non-Latin letters, and add a second meaning of one name.
+- **Approval:** approved
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#new-concepts)
+
+#### REQ-ONT-34: Adding a concept disturbs nothing
+
+Adding a concept MUST append one line to the scheme's concepts file and leave every existing byte as it was, and a new scheme MUST NOT replace a file. The app MUST refuse, writing nothing, when the concepts file is invalid, read-only, changed since it was read, or would pass a limit. It MUST NOT write a vocabulary pack.
+
+- **Done when:** Tests to write append to files with each line ending and without a final newline, and refuse each of those cases.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#new-concepts)
+
 ### VUE: Queries and views
 
 #### REQ-VUE-01: Expressions are bounded

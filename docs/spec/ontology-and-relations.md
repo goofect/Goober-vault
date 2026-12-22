@@ -87,6 +87,20 @@ Virtual inverse and symmetric rows are for traversal and display and are not cou
 
 Completion writes `[[scheme:id|Label]]`, matching any label of an `active` concept and showing the scheme and scope note, which is what tells homonyms apart. Concepts appear only in unscoped completion (`REQ-ONT-20`).
 
+## New concepts
+
+Typing `[[Free Will` offers "New concept" below the matches (`REQ-ONT-32`). The app suggests the ID `free-will`: the name in lower case, with each run of characters that are not letters or digits turned into one hyphen and none left at either end. Letters of any script are kept. An ID typed by hand holds letters, digits and hyphens. A name with nothing to make an ID from leaves the field empty for the person to fill (`REQ-ONT-33`).
+
+Confirming adds one line to `.notes-app/concepts/<scheme-id>.ndjson`, with a `scope_note` on the label if one was typed, and inserts `[[scheme:free-will|Free Will]]`:
+
+```json
+{"id":"free-will","labels":[{"label":"Free Will"}]}
+```
+
+A new scheme is `.notes-app/schemes/<scheme-id>.json` holding its `title`. A name cannot hold `[`, `]` or `|`, which would break the link. The ID stays when the label is edited later, so links keep working. Two devices that add the same name while apart make the same ID; if a sync tool then merges their lines, the file is skipped with a diagnostic naming the line (`REQ-ONT-17`, `REQ-ONT-34`).
+
+Following a concept link does not open anything yet ([A007](../adr/A007-concept-completion.md)).
+
 ## Qualifiers
 
 ```markdown
