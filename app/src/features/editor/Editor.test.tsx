@@ -260,3 +260,17 @@ describe("Editor block context menu", () => {
     expect(view.state.selection.main.head).toBe(10);
   });
 });
+
+describe("Editor title", () => {
+  it("keeps focus while an input method is composing", async () => {
+    await open("Alpha.md", "body");
+    const title = document.querySelector<HTMLInputElement>(".editor-title")!;
+    title.focus();
+    for (const mark of [{ isComposing: true }, { keyCode: 229 }]) {
+      title.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...mark }));
+    }
+    expect(document.activeElement).toBe(title);
+    title.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    expect(document.activeElement).not.toBe(title);
+  });
+});

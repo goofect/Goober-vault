@@ -20,6 +20,7 @@ import { setCursorPosition } from "./cursor";
 import { followNoteRuleStyles, liveBlockEnd, ruleLineStyles, setRuleLineStyles } from "../rules";
 import { RuleDiagnostics } from "./RuleDiagnostics";
 import { onAppearanceChange } from "../../state/appearance";
+import { composing } from "../../ime";
 
 export interface EditorProps {
   path: string;
@@ -538,6 +539,7 @@ export function Editor(props: EditorProps) {
             spellcheck={false}
             value={titleOf(session()?.path() ?? props.path)}
             onKeyDown={(ev) => {
+              if (composing(ev)) return;
               if (ev.key === "Enter" || ev.key === "ArrowDown") {
                 ev.preventDefault();
                 view?.focus();

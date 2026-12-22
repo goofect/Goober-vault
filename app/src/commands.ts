@@ -18,6 +18,7 @@ import { openMenu } from "./features/file-tree/ContextMenu";
 import type { BlockMenuRequest } from "./features/editor/extensions";
 import { LAYOUT_MAKER_ACTIONS, openLayoutMaker, runLayoutMakerAction } from "./features/workspace/layoutMakerState";
 import { keymapSpecificity, matchesKeymapWhen, type KeymapFocusContext } from "./keymapWhen";
+import { composing } from "./ime";
 
 export interface Command {
   id: string;
@@ -396,6 +397,7 @@ export function installKeys() {
   const onBlockMenu = (event: Event) => openBlockMenu((event as CustomEvent<BlockMenuRequest>).detail);
   window.addEventListener("editor:block-menu", onBlockMenu);
   const onKeyDown = (e: KeyboardEvent) => {
+    if (composing(e)) return;
     const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
     const target = e.target instanceof Element ? e.target : document.activeElement;
     const context = focusContextFor(target);
