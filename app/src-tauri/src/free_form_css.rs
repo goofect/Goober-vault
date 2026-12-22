@@ -6,6 +6,7 @@ use std::sync::Mutex;
 
 use notes_core::VaultSession;
 use notes_core::free_form::{self, FreeFormCssLoad, Loaded};
+use notes_core::looks::{LookChange, NoteLooks};
 use notes_core::metadata::WorkspaceProblem;
 use tauri::State;
 use tauri::async_runtime::spawn_blocking;
@@ -105,6 +106,64 @@ pub(crate) async fn free_form_css_ready(
     Ok(spawn_blocking(move || free_form::ready(&store, &hash, applied)).await??)
 }
 
+/// Every look, and which notes have one (REQ-WRK-30).
+#[tauri::command]
+pub(crate) async fn note_looks(state: State<'_, AppState>) -> HostResult<NoteLooks> {
+    let session = state.active_vault()?.session;
+    Ok(spawn_blocking(move || session.note_looks()).await??)
+}
+
+/// Gives notes a look, or takes theirs away. No note's file is touched.
+#[tauri::command]
+pub(crate) async fn note_look_set(
+    paths: Vec<String>,
+    look: Option<String>,
+    generation: u64,
+    state: State<'_, AppState>,
+) -> HostResult<NoteLooks> {
+    let active = state.active_vault()?;
+    require_current_generation(active.generation, generation)?;
+    Ok(spawn_blocking(move || active.session.set_note_look(&paths, look.as_deref())).await??)
+}
+
+/// The style maker's write for a look: the named properties, in its own block only.
+#[tauri::command]
+pub(crate) async fn note_look_change(
+    name: String,
+    changes: Vec<LookChange>,
+    generation: u64,
+    state: State<'_, AppState>,
+) -> HostResult<NoteLooks> {
+    let active = state.active_vault()?;
+    require_current_generation(active.generation, generation)?;
+    Ok(spawn_blocking(move || active.session.change_look(&name, &changes)).await??)
+}
+
+/// The names of the font families on this device, for choosing one.
+#[tauri::command]
+pub(crate) async fn device_fonts() -> HostResult<Vec<String>> {
+    Ok(spawn_blocking(|| {
+        let mut fonts = fontdb::Database::new();
+        fonts.load_system_fonts();
+        family_names(
+            fonts
+                .faces()
+                .filter_map(|face| face.families.first().map(|(name, _)| name.clone())),
+        )
+    })
+    .await?)
+}
+
+/// Each family once, in order, without the ones a system hides behind a mark.
+fn family_names(found: impl Iterator<Item = String>) -> Vec<String> {
+    let mut names = found
+        .filter(|name| !name.trim().is_empty() && !name.starts_with(['.', '@']))
+        .collect::<Vec<_>>();
+    names.sort_by_key(|name| name.to_lowercase());
+    names.dedup();
+    names
+}
+
 /// What the stylesheet reports, for the diagnostics panel.
 pub(crate) fn problems(session: &VaultSession, refused: &str) -> Vec<WorkspaceProblem> {
     let loaded = match read(session) {
@@ -138,6 +197,15 @@ mod tests {
         std::fs::write(path, sheet).unwrap();
         let session = VaultSession::open(vault.path(), data, |_| {}).unwrap();
         (vault, session)
+    }
+
+    #[test]
+    fn a_font_family_is_listed_once_and_hidden_ones_are_left_out() {
+        let found = ["Beta", "alpha", ".Hidden", "Beta", "@Beta", " "];
+        assert_eq!(
+            family_names(found.into_iter().map(str::to_owned)),
+            ["alpha", "Beta"]
+        );
     }
 
     #[test]
