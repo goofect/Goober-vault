@@ -39,3 +39,5 @@ A template is expanded by replacing `{{slug}}`, `{{title}}` and `{{property}}` w
 ## Parser notes
 
 Comrak builds a whole tree at once (`typed_arena` and `RefCell`), so it is not incremental. `try_parse_document` checks for cancellation every 256 steps. Versions are in the rulebook's dependency baseline.
+
+Comrak does not close front matter on the line right after the opening one, so the two fences of an empty block reach it as blank lines of the same length. Offsets are unchanged.
