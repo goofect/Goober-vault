@@ -129,17 +129,24 @@ fn walk<'a>(chain: &'a [Vec<Entry>], ids: &[String]) -> Vec<Row<'a>> {
     rows
 }
 
-fn conflict_status(rows: &[Row]) -> Option<&'static str> {
-    let has = |s: ScopeStatus| rows.iter().any(|r| r.status == s);
-    if has(ScopeStatus::Storage) {
-        Some("storage_conflict")
-    } else if has(ScopeStatus::Duplicate) {
-        Some("duplicate_conflict")
-    } else if has(ScopeStatus::Malformed) {
-        Some("malformed_value")
-    } else {
-        None
+fn has_malformed(rows: &[Row]) -> bool {
+    rows.iter().any(|r| r.status == ScopeStatus::Malformed)
+}
+
+/// What a combining mode gives when no scope has anything to combine. A conflicted scope adds
+/// nothing (REQ-PRP-09), so `!unset` above it wins (no row), and only then does the nearest
+/// conflict name the status.
+fn nothing_to_combine(chain: &[Vec<Entry>], rows: &[Row]) -> Option<Effective> {
+    let unset = chain
+        .iter()
+        .any(|entries| !entries.is_empty() && scope_status(entries) == ScopeStatus::Unset);
+    if unset {
+        return None;
     }
+    let conflict = rows
+        .iter()
+        .find(|r| matches!(r.status, ScopeStatus::Storage | ScopeStatus::Duplicate));
+    Some(none(conflict.map_or("valid", |r| r.status.name())))
 }
 
 fn none(status: &str) -> Effective {
@@ -217,15 +224,15 @@ fn model_list_inner(chain: &[Vec<Entry>], ids: &[String], union: bool) -> Option
         .iter()
         .filter(|r| r.entry.is_some_and(|e| e.vtype != "list"))
         .count();
-    if let Some(s) = conflict_status(&rows) {
-        return Some(none(s));
+    if has_malformed(&rows) {
+        return Some(none("malformed_value"));
     }
     // One wrong-typed scope is reported, never hidden behind `valid`, even beside good lists.
     if bad_type > 0 {
         return Some(none("invalid_type"));
     }
     if list_rows.is_empty() {
-        return Some(none("valid"));
+        return nothing_to_combine(chain, &rows);
     }
     let scopes = list_rows.len();
     let mut counts: std::collections::BTreeMap<(&'static str, String), usize> = Default::default();
@@ -291,8 +298,8 @@ fn model_extreme(chain: &[Vec<Entry>], ids: &[String], max: bool) -> Option<Effe
                 .is_some_and(|e| !["number", "date", "datetime"].contains(&e.vtype) || !numeric(e))
         })
         .count();
-    if let Some(s) = conflict_status(&rows) {
-        return Some(none(s));
+    if has_malformed(&rows) {
+        return Some(none("malformed_value"));
     }
     if num_cnt > 0 && temporal_cnt > 0 {
         return Some(none("type_conflict"));
@@ -302,7 +309,7 @@ fn model_extreme(chain: &[Vec<Entry>], ids: &[String], max: bool) -> Option<Effe
         return Some(none("invalid_type"));
     }
     if num_cnt + temporal_cnt == 0 {
-        return Some(none("valid"));
+        return nothing_to_combine(chain, &rows);
     }
     let mut cands: Vec<&Row> = rows
         .iter()
@@ -698,9 +705,9 @@ proptest! {
 // ---------------------------------------------------------------------------------------------
 
 /// The model of the live effective views, written from REQ-PRP-05 to PRP-11. It differs from the
-/// contract model where the approved rules differ from the reference SQL: a conflicted scope is
-/// left out of a combining merge (REQ-PRP-09), an empty value adds nothing, and a value in the
-/// store the field does not declare is a conflict even when it is alone.
+/// contract model where the approved rules differ from the reference SQL: an empty value adds
+/// nothing, and a value in the store the field does not declare is a conflict even when it is
+/// alone.
 mod live {
     use super::*;
     use std::collections::BTreeSet;
