@@ -7,7 +7,8 @@ export interface LinkSpan {
 }
 
 const WIKILINK = /!?\[\[([^\[\]|]+)(?:\|[^\[\]]*)?\]\]/g;
-const MD_LINK = /!?\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g;
+/** The destination is `<…>`, which may hold spaces, or runs to the first space. */
+const MD_LINK = /!?\[[^\]]*\]\(\s*(?:<([^<>\n]+)>|([^)\s<>]+))(?:\s+"[^"]*")?\s*\)/g;
 
 /** The link target covering `offset`, with offsets relative to `line`. */
 export function linkSpanAt(line: string, offset: number): LinkSpan | null {
@@ -19,11 +20,12 @@ export function linkSpanAt(line: string, offset: number): LinkSpan | null {
         const targetSearchFrom = re === WIKILINK
           ? match[0].indexOf("[[") + 2
           : match[0].indexOf("](") + 2;
+        const target = match[1] ?? match[2]!;
         return {
-          target: match[1]!.trim(),
+          target: target.trim(),
           from,
           to,
-          targetFrom: from + match[0].indexOf(match[1]!, targetSearchFrom),
+          targetFrom: from + match[0].indexOf(target, targetSearchFrom),
         };
       }
     }

@@ -99,6 +99,17 @@ function inLink(node: SyntaxNode): boolean {
   return false;
 }
 
+/** Where each tag starts in `source`, for text drawn apart from the document (table cells). */
+export function tagStarts(source: string): Set<number> {
+  const starts = new Set<number>();
+  parser.parse(source).iterate({
+    enter(ref) {
+      if (ref.name === "Tag" && !inLink(ref.node)) starts.add(ref.from);
+    },
+  });
+  return starts;
+}
+
 export function syntaxFacts(source: string, tree: Tree = parser.parse(source)): SyntaxFacts {
   const facts: SyntaxFacts = { links: [], tags: [], blockIds: [], headings: [], callouts: [] };
   const fm = readFrontMatter(Text.of(source.split("\n")))?.end ?? 0;

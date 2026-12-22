@@ -92,35 +92,61 @@ interface Case {
   tags?: string[];
 }
 
-/** Where the editor differs from the spec today, as what it draws instead. An entry fails
- *  once its gap is closed; delete it then. */
-const KNOWN_GAPS: Record<string, (want: Drawn) => Drawn> = {
-  // `[#square]` parses as a Link with no URL, and live preview does not look inside a Link.
-  "tags at line start, in brackets, in lists, before punctuation": ({ links, tags }) => ({
-    links,
-    tags: tags.filter((tag) => tag !== "square"),
-  }),
-  // A table is drawn by inlineRender.ts, which does not know tags.
-  "tags and links in tables, quotes and callouts": ({ links, tags }) => ({
-    links,
-    tags: tags.filter((tag) => tag !== "cell"),
-  }),
-  // `[x](<My note.md>)` is drawn as a link, but linkSpanAt stops at the space.
-  "links with spaces, angle brackets and emphasis around them": ({ links, tags }) => ({
-    links: links.map(([kind, target]): Link => [kind, target === "My note.md" ? null : target]),
-    tags,
-  }),
-};
-
 describe("the editor's link and tag decorations meet the shared syntax spec", () => {
-  it("names only spec cases as known gaps", () => {
-    const names = (spec.cases as Case[]).map((c) => c.name);
-    expect(Object.keys(KNOWN_GAPS).filter((name) => !names.includes(name))).toEqual([]);
-  });
   for (const c of spec.cases as Case[]) {
     it(c.name, () => {
       const want: Drawn = { links: c.links ?? [], tags: c.tags ?? [] };
-      expect(drawn(c.markdown)).toEqual(KNOWN_GAPS[c.name]?.(want) ?? want);
+      expect(drawn(c.markdown)).toEqual(want);
     });
   }
+});
+
+describe("table cells follow the same tag and link rules as the rest of the note", () => {
+  it("draws tags, also inside formatting and brackets", () => {
+    const table = "| a | b |\n| - | - |\n| #one **#two** | [#three] ==#four/five_six== |";
+    expect(drawn(table).tags).toEqual(["one", "two", "three", "four/five_six"]);
+  });
+
+  it("draws no tag in code, comments, link text, addresses or after a word", () => {
+    const table = "| a | b |\n| - | - |\n| `#code` %% #hidden %% word#glued | [#label](item.md) https://example.com/#part #123 |";
+    expect(drawn(table).tags).toEqual([]);
+  });
+
+  it("follows a link whose destination is in angle brackets", () => {
+    const table = "| a |\n| - |\n| [x](<My note.md>) |";
+    expect(drawn(table).links).toEqual([["markdown", "My note.md"]]);
+  });
+});
+
+describe("a click on a tag in a table cell", () => {
+  const doc = "| a |\n| - |\n| #one |";
+
+  /** Presses the mouse on the drawn tag; returns the tags opened and where the cursor went. */
+  function press(open: boolean) {
+    const opened: string[] = [];
+    let state = EditorState.create({
+      doc,
+      extensions: [
+        markdown({ base: markdownLanguage, extensions: obsidianMarkdown }),
+        previewHooks.of(open ? { openTag: (tag) => opened.push(tag) } : {}),
+        focusedField,
+        blockPreview(),
+      ],
+    });
+    ensureSyntaxTree(state, doc.length, 5000);
+    state = state.update({}).state;
+    const view = new EditorView({ state, parent: document.body });
+    view.dom.querySelector(".cm-lp-table-widget .cm-lp-tag")!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    const head = view.state.selection.main.head;
+    view.destroy();
+    return { opened, head };
+  }
+
+  it("opens the tag, as a tag elsewhere in the note does", () => {
+    expect(press(true)).toEqual({ opened: ["#one"], head: 0 });
+  });
+
+  it("moves to the cell's source where tags cannot be opened", () => {
+    expect(press(false)).toEqual({ opened: [], head: doc.indexOf("#one") });
+  });
 });
