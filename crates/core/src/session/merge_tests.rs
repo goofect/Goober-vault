@@ -336,3 +336,16 @@ fn a_type_conflict_does_not_point_at_an_empty_scope() {
     assert_eq!(view, Some(opened.heading()), "view");
     assert_eq!(sent.source_block_id, Some(opened.heading()), "Host");
 }
+
+/// Under `override` a value of the wrong type is what it is, so the cache the queries read holds
+/// it as the view does.
+#[test]
+fn a_wrong_typed_override_value_stays_in_the_cache() {
+    let opened = open_vault(
+        r#"{"total":{"type":"string","format":"date"}}"#,
+        "## Item\ntotal:: 3\n",
+    );
+    for table in ["effective_properties", "cache_effective_properties"] {
+        assert_eq!(opened.numbers(table, "total"), (Some(3.0), None), "{table}");
+    }
+}
