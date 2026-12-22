@@ -2635,7 +2635,6 @@ fn rejected_checkpoint_gaps_allow_local_writes_without_loading_snapshot_content(
         serde_json::to_vec(&DeviceState {
             device_id: a_id.into(),
             last_sequence: 1,
-            local_counter: 0,
         })
         .unwrap(),
     )
@@ -3349,7 +3348,6 @@ fn incomparable_checkpoints_keep_covered_events_until_a_common_checkpoint_exists
         serde_json::to_vec(&DeviceState {
             device_id: a_id.into(),
             last_sequence: 4,
-            local_counter: 0,
         })
         .unwrap(),
     )
@@ -3484,7 +3482,6 @@ fn pruning_keeps_events_covered_by_an_incomparable_rejected_checkpoint() {
         DeviceState {
             device_id: a_id.into(),
             last_sequence: 3,
-            local_counter: 0,
         },
         read,
         CatalogOperationLock {
@@ -4660,4 +4657,26 @@ fn an_old_orphan_record_removes_no_binding_and_only_decides_between_two() {
         catalog.identity_for(&fingerprint).unwrap(),
         Some("other:1".to_string())
     );
+}
+
+#[test]
+fn a_new_id_is_random_and_names_no_device() {
+    let vault = tempfile::tempdir().unwrap();
+    let local = tempfile::tempdir().unwrap();
+    let state = local.path().join("device.json");
+    let catalog = Catalog::open(vault.path(), &state).unwrap();
+    let source = "entry\n";
+    let fingerprint =
+        crate::metadata::block_fingerprints("A.md", source, &crate::markdown::analyze(source))[0]
+            .clone();
+    let block = catalog.mint_identity(&fingerprint).unwrap();
+    let note = catalog.ensure_note_identity("A.md").unwrap();
+    let batch = catalog.ensure_note_identities(&["B.md".into()]).unwrap();
+    for id in [&block, &note, &batch["B.md"]] {
+        assert_eq!(
+            uuid::Uuid::parse_str(id).map(|id| id.get_version_num()),
+            Ok(4),
+            "{id}"
+        );
+    }
 }

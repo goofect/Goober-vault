@@ -49,7 +49,6 @@ impl Catalog {
         let state = DeviceState {
             device_id: format!("read-only-{}", uuid::Uuid::new_v4().simple()),
             last_sequence: 0,
-            local_counter: 0,
         };
         let mut catalog = Self::from_read(
             vault_root,
@@ -111,7 +110,6 @@ impl Catalog {
         let mut state = stored.unwrap_or_else(|| DeviceState {
             device_id: uuid::Uuid::new_v4().to_string(),
             last_sequence: 0,
-            local_counter: 0,
         });
         let local_sequence = read
             .vector_clock
@@ -145,7 +143,6 @@ impl Catalog {
                     .get(&new_device)
                     .copied()
                     .unwrap_or_default(),
-                local_counter: last_local_counter(&read.events, &new_device),
                 device_id: new_device,
             };
             write_device_state(
@@ -185,9 +182,6 @@ impl Catalog {
                 && local_unpublished.len() == 1
             {
                 state.last_sequence = local_sequence;
-                state.local_counter = state
-                    .local_counter
-                    .max(last_local_counter(&read.events, &state.device_id));
                 let bytes =
                     serde_json::to_vec(&state).map_err(|e| Error::Catalog(e.to_string()))?;
                 write_device_state(state_path, &bytes, &operation)
@@ -210,7 +204,6 @@ impl Catalog {
                 state = DeviceState {
                     device_id: uuid::Uuid::new_v4().to_string(),
                     last_sequence: 0,
-                    local_counter: 0,
                 };
                 let bytes = serde_json::to_vec(&state)
                     .map_err(|error| Error::Catalog(error.to_string()))?;

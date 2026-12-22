@@ -152,38 +152,6 @@ pub(super) fn has_checkpoint_ack(
     })
 }
 
-pub(super) fn last_local_counter(events: &[CatalogEvent], device_id: &str) -> u64 {
-    events
-        .iter()
-        .filter(|e| {
-            (e.device_id == device_id
-                && matches!(
-                    e.kind.as_str(),
-                    "identity.mint" | "note.identity.mint" | "note.identity.mint_batch"
-                ))
-                || e.kind == "checkpoint.identities"
-        })
-        .flat_map(|e| {
-            let mut counters = Vec::new();
-            if let Some(counter) = e.payload.get("counter").and_then(Value::as_u64) {
-                counters.push(counter);
-            }
-            if let Some(counter_end) = e.payload.get("counter_end").and_then(Value::as_u64) {
-                counters.push(counter_end);
-            }
-            if let Some(items) = e.payload.get("identities").and_then(Value::as_array) {
-                counters.extend(items.iter().filter_map(|v| {
-                    let block_id = v.get("block_id").and_then(Value::as_str)?;
-                    let prefix = format!("{device_id}:");
-                    block_id.strip_prefix(&prefix)?.parse::<u64>().ok()
-                }));
-            }
-            counters
-        })
-        .max()
-        .unwrap_or(0)
-}
-
 pub(super) fn write_restore_report(state_path: &Path, events: &[CatalogEvent]) -> Result<()> {
     if events.is_empty() {
         return Ok(());

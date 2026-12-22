@@ -29,19 +29,11 @@ impl Catalog {
             {
                 identity.id
             } else {
-                let (device_id, counter) = {
-                    let state = self.state.lock().unwrap();
-                    let counter = state
-                        .local_counter
-                        .checked_add(1)
-                        .ok_or_else(|| Error::Catalog("identity counter exhausted".into()))?;
-                    (state.device_id.clone(), counter)
-                };
-                let id = format!("{device_id}:{counter}");
+                let id = uuid::Uuid::new_v4().to_string();
                 self.append(
                     "note.identity.mint",
                     path,
-                    serde_json::json!({"note_id":id,"counter":counter}),
+                    serde_json::json!({"note_id":id}),
                 )?;
                 id
             }
@@ -75,27 +67,11 @@ impl Catalog {
                 }
             }
             if !missing.is_empty() {
-                let (device_id, first_counter, counter_end) = {
-                    let mut state = self.state.lock().unwrap();
-                    let count = u64::try_from(missing.len())
-                        .map_err(|_| Error::Catalog("note identity counter exhausted".into()))?;
-                    let first_counter = state
-                        .local_counter
-                        .checked_add(1)
-                        .ok_or_else(|| Error::Catalog("note identity counter exhausted".into()))?;
-                    let counter_end = state
-                        .local_counter
-                        .checked_add(count)
-                        .ok_or_else(|| Error::Catalog("note identity counter exhausted".into()))?;
-                    state.local_counter = counter_end;
-                    (state.device_id.clone(), first_counter, counter_end)
-                };
+                let device_id = self.device_id();
                 let notes = missing
                     .into_iter()
-                    .enumerate()
-                    .map(|(offset, path)| {
-                        let counter = first_counter + offset as u64;
-                        let id = format!("{device_id}:{counter}");
+                    .map(|path| {
+                        let id = uuid::Uuid::new_v4().to_string();
                         identities_by_path.insert(path.clone(), id.clone());
                         serde_json::json!({"path":path,"note_id":id})
                     })
@@ -103,11 +79,7 @@ impl Catalog {
                 self.append(
                     "note.identity.mint_batch",
                     &device_id,
-                    serde_json::json!({
-                        "notes":notes,
-                        "counter_start":first_counter,
-                        "counter_end":counter_end
-                    }),
+                    serde_json::json!({"notes":notes}),
                 )?;
             }
 

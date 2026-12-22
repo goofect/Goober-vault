@@ -97,11 +97,6 @@ impl Catalog {
         {
             return Err(Error::Catalog("injected catalog append failure".into()));
         }
-        let local_counter = payload
-            .get("counter_end")
-            .and_then(Value::as_u64)
-            .or_else(|| payload.get("counter").and_then(Value::as_u64))
-            .unwrap_or(0);
         let mut state = self.state.lock().unwrap();
         let previous_sequence = state.last_sequence;
         if !self.read_only {
@@ -116,7 +111,6 @@ impl Catalog {
                         })?;
                     if persisted.device_id == state.device_id {
                         state.last_sequence = state.last_sequence.max(persisted.last_sequence);
-                        state.local_counter = state.local_counter.max(persisted.local_counter);
                     } else {
                         // Another process moved this install to a new device ID.
                         *state = persisted;
@@ -194,12 +188,6 @@ impl Catalog {
             }
         }
         state.last_sequence = sequence;
-        if matches!(
-            kind,
-            "identity.mint" | "note.identity.mint" | "note.identity.mint_batch"
-        ) {
-            state.local_counter = state.local_counter.max(local_counter);
-        }
         if !self.read_only {
             let state_bytes =
                 serde_json::to_vec(&*state).map_err(|e| Error::Catalog(e.to_string()))?;
