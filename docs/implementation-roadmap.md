@@ -445,6 +445,13 @@ Every difference between the live index schema and `docs/contracts/schema.sql` M
 - **Done when:** `the_live_schema_differs_from_the_contract_only_where_a014_says` passes.
 - **Approval:** approved
 
+#### REQ-STO-29: A read-only file is never rewritten
+
+A file whose permissions do not allow this user to change it, or whose read-only attribute is set, MUST NOT be rewritten. A read-only note MUST open read-only, and an operation that would change one MUST be refused, or MUST skip that note and report it.
+
+- **Done when:** `a_read_only_note_opens_read_only_and_refuses_every_write`, `a_rename_leaves_links_in_a_read_only_note_and_lists_it`, `a_block_move_or_extract_from_a_read_only_note_writes_nothing`, `a_migration_skips_a_read_only_note`, `a_note_this_user_cannot_write_is_refused_although_others_can` pass.
+- **Approval:** approved
+
 ### IDN: Identity and catalog
 
 #### REQ-IDN-01: A vault keeps its identity when moved

@@ -373,10 +373,7 @@ impl VaultSession {
             }
             Some(hash) => {
                 if crate::note::write_atomic(&path, &bytes, hash)
-                    .map_err(|source| Error::Io {
-                        path: path.clone(),
-                        source,
-                    })?
+                    .map_err(|source| crate::note::write_error(&path, source))?
                     .is_some()
                 {
                     return Err(Error::StalePlan(
