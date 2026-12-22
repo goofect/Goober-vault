@@ -1585,7 +1585,8 @@ fn dismiss_after_the_commit_point_keeps_both_copies_and_moves_the_identity() {
         .unwrap();
     let before = ["Source.md", "Destination.md", "Referrer.md"].map(|n| note(&fixture, n));
     // Harder still: something minted the destination copy its own identity meanwhile.
-    let moved = moved_fingerprints(&fixture.catalog, vault.root(), &journal).unwrap();
+    let destination = fs::read_to_string(vault.root().join(&journal.destination)).unwrap();
+    let moved = moved_fingerprints(&fixture.catalog, &journal, &destination).unwrap();
     fixture.catalog.mint_identity(&moved[0].2).unwrap();
 
     dismiss_block_move(
@@ -1816,7 +1817,7 @@ fn moving_a_block_takes_its_anchored_children_identities_and_links() {
     let fingerprints = crate::metadata::block_fingerprints("Destination.md", &moved, &analysis);
     let ids = fixture
         .catalog
-        .identities_or_provisional(&fingerprints)
+        .identities_or_provisional(&fingerprints, &moved)
         .unwrap();
     for (prefix, id) in [("- child", child), ("- plain", plain)] {
         let ordinal = analysis
