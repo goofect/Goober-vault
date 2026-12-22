@@ -17,6 +17,10 @@ export interface Suggestions {
     /** Enrichment shown beside the suggestion, such as `merged \u2192 Name`. */
     badge?: string | null;
   }[]>;
+  /** How to start a new concept here, or null where the link takes no concept. */
+  newConcept?(field?: string, currentNote?: string): Promise<
+    ((name: string, done: (inner: string) => void) => void) | null
+  >;
   /** Headings and blocks of the note a link names, or null if it names none. */
   anchors(note: string): Promise<{
     path?: string;
@@ -254,6 +258,24 @@ export function linkSource(s: Suggestions) {
           },
         };
       });
+      const name = inner.trim();
+      const open = name && !m[0].startsWith("!") ? await s.newConcept?.(linkField(context, from)) : null;
+      if (context.aborted) return null;
+      if (open) {
+        options.push({
+          label: `New concept \u201c${name}\u201d`,
+          apply: (view, _c, f, t) => {
+            const typed = view.state.sliceDoc(f, t);
+            open(name, (link) => {
+              // The note may have been reloaded while the dialog was open.
+              if (view.state.sliceDoc(f, t) !== typed) return;
+              const insert = link + (view.state.sliceDoc(t, t + 2) === "]]" ? "" : "]]");
+              view.dispatch({ changes: { from: f, to: t, insert }, selection: { anchor: f + insert.length } });
+              view.focus();
+            });
+          },
+        });
+      }
       return { from, options, filter: false };
     }
 

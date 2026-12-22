@@ -3,7 +3,7 @@ import { CommandPalette } from "./features/commands/CommandPalette";
 import { StatusBar } from "./features/metrics/StatusBar";
 import { lazy, Show, Suspense } from "solid-js";
 import { state } from "./state/vault";
-import { defineRelationRequest, defineTypeRequest } from "./features/definitions/dialogState";
+import { defineRelationRequest, defineTypeRequest, newConceptRequest } from "./features/definitions/dialogState";
 import { libraryOpen } from "./features/library/state";
 import { layoutMakerOpen } from "./features/workspace/layoutMakerState";
 
@@ -11,6 +11,7 @@ const Workspace = lazy(() => import("./features/workspace/Workspace").then(({ Wo
 const ConstructorPicker = lazy(() => import("./features/constructors/ConstructorPicker").then(({ ConstructorPicker: component }) => ({ default: component })));
 const DefineRelationDialog = lazy(() => import("./features/definitions/DefineRelationDialog").then(({ DefineRelationDialog: component }) => ({ default: component })));
 const DefineTypeDialog = lazy(() => import("./features/definitions/DefineTypeDialog").then(({ DefineTypeDialog: component }) => ({ default: component })));
+const NewConceptDialog = lazy(() => import("./features/definitions/NewConceptDialog").then(({ NewConceptDialog: component }) => ({ default: component })));
 const ExtractDialog = lazy(() => import("./features/extract/ExtractDialog").then(({ ExtractDialog: component }) => ({ default: component })));
 const LayoutEditor = lazy(() => import("./features/workspace/LayoutEditor").then(({ LayoutEditor: component }) => ({ default: component })));
 const LayoutMaker = lazy(() => import("./features/workspace/LayoutMaker").then(({ LayoutMaker: component }) => ({ default: component })));
@@ -51,6 +52,11 @@ export function App() {
       <Show when={defineTypeRequest()}>
         <Suspense>
           <DefineTypeDialog />
+        </Suspense>
+      </Show>
+      <Show when={newConceptRequest()}>
+        <Suspense>
+          <NewConceptDialog />
         </Suspense>
       </Show>
       <Suspense>

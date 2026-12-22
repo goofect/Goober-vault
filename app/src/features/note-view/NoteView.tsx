@@ -1,6 +1,8 @@
 import { Show } from "solid-js";
 import { host } from "../../host";
 import { Editor, type EmbedContent, hostBackend, type ImageSource, type Suggestions } from "../editor";
+import { conceptsApi } from "../../host/api/concepts";
+import { openNewConcept } from "../definitions/dialogState";
 import { followLink, notePathChanged, pickAndOpenFolder, runSearch, setState, state } from "../../state/vault";
 import { openConstructorCreation } from "../constructors/actions";
 import { renameFromTitle, titleFocus } from "../file-tree/actions";
@@ -99,6 +101,11 @@ const suggest: Suggestions = {
     }
   },
   tags: () => host.tagList().catch(() => []),
+  async newConcept(field, currentNote) {
+    if (state.readOnly) return null;
+    if (field && currentNote && !(await conceptsApi.fieldTakes(currentNote, field).catch(() => false))) return null;
+    return openNewConcept;
+  },
 };
 
 /** The open note, in live preview. There is no source mode and no separate reading view. */
