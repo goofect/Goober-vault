@@ -10,7 +10,7 @@ All conversions between UTF-16 (the editor) and UTF-8 (the files) go through `So
 
 ## The patcher
 
-Rules: REQ-PAT-03, REQ-PAT-06, REQ-PAT-11, REQ-PAT-12 and REQ-PAT-15.
+Rules: REQ-PAT-03, REQ-PAT-06, REQ-PAT-11, REQ-PAT-12, REQ-PAT-15 and REQ-PAT-17.
 
 The patcher edits spans of the source instead of rewriting the file, so comments, quoting and order survive. It refuses cases it cannot edit safely, such as removing a list item that shares an anchor.
 
@@ -19,6 +19,8 @@ The corpus for YAML edits covers colons, leading zeros and tabs; YAML 1.1 boolea
 The Comrak cases that need fixtures are autocompleted table cell `sourcepos`, a same-line `$$...$$` breaking the wikilinks after it, and several frontmatter wikilinks, which need a YAML list.
 
 After a front matter edit the YAML is parsed again. Removing the last item of a list writes `[]` indented past its key.
+
+Inline values are plain Markdown, so some text cannot be written as one: an empty string, text that reads as `true`, `null` or a number, ` #`, line breaks, a bracket that closes the field, `^id` at the end of a line, or an unescaped `|` in a table. The edit is refused and the person can edit the note's source.
 
 ## Block moves
 

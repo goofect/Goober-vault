@@ -2491,3 +2491,221 @@ fn a_hash_in_a_heading_does_not_split_its_path() {
     let fingerprints = fingerprints_of("N.md", "# C# and F#\n\ntext\n");
     assert_eq!(fingerprints[1].heading_path, ["C# and F#"]);
 }
+
+/// Patches `key` in whichever block holds it, or adds it to the first block.
+fn patched_inline(source: &str, key: &str, patch: PropertyPatch) -> Result<String> {
+    let analysis = analyze(source);
+    let ids = (0..analysis.blocks.len())
+        .map(|i| format!("b{i}"))
+        .collect::<Vec<_>>();
+    let metadata = extract_properties(source, &analysis, &ids);
+    let id = metadata
+        .properties
+        .iter()
+        .find(|p| p.key == key)
+        .and_then(|p| p.block_id.clone())
+        .unwrap_or_else(|| "b0".into());
+    let target = PropertyTarget::Block(id);
+    patch_source(source, &analysis, &ids, &metadata, &target, key, &patch)
+}
+
+fn assert_refused(source: &str, key: &str, patch: PropertyPatch) {
+    match patched_inline(source, key, patch.clone()) {
+        Err(Error::UnsafePatch(message)) => assert!(
+            message.contains(&format!("'{key}'")) && message.contains("edit the note's source"),
+            "{source:?} {patch:?}: {message}"
+        ),
+        other => panic!("{source:?} {patch:?} gave {other:?}"),
+    }
+}
+
+#[test]
+fn an_inline_value_that_would_not_read_back_is_refused() {
+    let values = [
+        "item #3",
+        "see # notes",
+        "#topic",
+        "",
+        "true",
+        "null",
+        "007",
+        "12",
+        "[a]",
+        "one\n# injected heading",
+        "one\rtwo",
+    ];
+    for newline in ["\n", "\r\n"] {
+        for value in values {
+            let value = Value::String(value.into());
+            for source in ["status:: open\n", "x [status:: open] tail\n"] {
+                let source = source.replace('\n', newline);
+                assert_refused(&source, "status", PropertyPatch::Set(value.clone()));
+            }
+            let source = format!("text{newline}");
+            assert_refused(&source, "status", PropertyPatch::Add(value.clone()));
+        }
+        // `]` and `)` end a span; `^x` ending a line is the block's anchor.
+        for (source, value) in [
+            ("x [status:: open] tail\n", "a]b"),
+            ("x (status:: open) tail\n", "a)b"),
+            ("status:: open\n", "^x"),
+            ("status:: open\n", "item ^x"),
+        ] {
+            let patch = PropertyPatch::Set(Value::String(value.into()));
+            assert_refused(&source.replace('\n', newline), "status", patch);
+        }
+    }
+}
+
+#[test]
+fn spaces_around_an_inline_value_are_trimmed_not_refused() {
+    let patch = PropertyPatch::Set(Value::String(" Alpha \t".into()));
+    let source = "x [status:: open] tail\n";
+    assert_eq!(
+        patched_inline(source, "status", patch).unwrap(),
+        "x [status:: Alpha] tail\n"
+    );
+}
+
+#[test]
+fn an_inline_value_that_reaches_past_its_own_text_is_refused() {
+    for (source, value) in [
+        // A comment closed further down hides the text between.
+        ("status:: open\nmore --> text\n", "<!--"),
+        // Backticks pair up and turn the next line, with its property, into code.
+        ("status:: open\nother:: ` end\n", "`"),
+        // Math swallows a tag.
+        ("status:: open\nfoo #topic\n$$\n", "$$"),
+        // A link that closes on a later line.
+        ("status:: open\nAlpha]] text\n", "[["),
+        // A pipe adds a table cell, and the last one is dropped.
+        (
+            "| h | i |\n|---|---|\n| [status:: open] | #topic |\n",
+            "a|b",
+        ),
+        ("| h |\n|---|\n| [status:: open] |\n", "[[Alpha|Beta]]"),
+        // The line turns into the header of a table.
+        ("status:: open\n|---|\n", "|"),
+    ] {
+        for source in [source.to_string(), source.replace('\n', "\r\n")] {
+            let patch = PropertyPatch::Set(Value::String(value.into()));
+            assert_refused(&source, "status", patch);
+        }
+    }
+}
+
+#[test]
+fn inline_values_that_read_back_are_written() {
+    use serde_json::json;
+    let text = |value: &str| Value::String(value.into());
+    let cases = [
+        (json!(5), "5"),
+        (json!(-3), "-3"),
+        (json!(1.5), "1.5"),
+        (json!(1e300), "1e+300"),
+        (json!(i64::MIN), "-9223372036854775808"),
+        (json!(true), "true"),
+        (json!(false), "false"),
+        (Value::Null, "null"),
+        // The inspector sends an integer beyond 2^53 as a string.
+        (text("9007199254740993"), "9007199254740993"),
+    ]
+    .map(|(value, written)| (value, written.to_string()))
+    .into_iter()
+    .chain(
+        [
+            "Alpha",
+            "item C#",
+            "issue#3",
+            "don't",
+            "a: b",
+            "a, b",
+            "2026-12-22",
+            "é 😀",
+            "**bold** text",
+            "5*3",
+            "a|b",
+            "C:\\folder",
+            "https://example.org/a#b",
+            "see https://example.org",
+            "[[Beta]]",
+            "[[Beta|shown]] and [[Gamma]]",
+            "[site](https://example.org)",
+            "[local](Beta.md)",
+        ]
+        .into_iter()
+        .map(|value| (text(value), value.to_string())),
+    );
+    for (value, written) in cases {
+        for newline in ["\n", "\r\n"] {
+            for bom in ["", "\u{feff}"] {
+                for template in [
+                    "status:: VALUE\nother:: 2*2\n",
+                    "- item [status:: VALUE] tail #topic [[Alpha]]\n",
+                    "# Title\nstatus:: VALUE\n\ntext\n",
+                ] {
+                    let note = |value: &str| {
+                        let body = template.replace("VALUE", value).replace('\n', newline);
+                        // A `key::` line right after a BOM is not read as a property.
+                        format!("{bom}{newline}{body}")
+                    };
+                    let patch = PropertyPatch::Set(value.clone());
+                    let output = patched_inline(&note("open"), "status", patch.clone())
+                        .unwrap_or_else(|e| panic!("{template:?} {value:?}: {e}"));
+                    assert_eq!(output, note(&written));
+                }
+            }
+        }
+        let added = patched_inline("text\n", "status", PropertyPatch::Add(value.clone()))
+            .unwrap_or_else(|e| panic!("add {value:?}: {e}"));
+        assert_eq!(added, format!("text\nstatus:: {written}\n"));
+    }
+    let caret = PropertyPatch::Set(text("^x"));
+    let output = patched_inline("x [status:: open] tail\n", "status", caret);
+    assert_eq!(output.unwrap(), "x [status:: ^x] tail\n");
+    // Lists quote their items, so what a bare value cannot hold, an item can.
+    let item = ListItemPatch {
+        index: 1,
+        value: text("item #3"),
+    };
+    let output = patched_inline("tags:: [a]\n", "tags", PropertyPatch::SetListItem(item));
+    assert_eq!(output.unwrap(), "tags:: [a, \"item #3\"]\n");
+    let output = patched_inline("tags:: [a]\n", "tags", PropertyPatch::RemoveListItem(0));
+    assert_eq!(output.unwrap(), "tags:: []\n");
+    let output = patched_inline("a:: 1\n\nb:: 2\n", "a", PropertyPatch::Remove);
+    assert_eq!(output.unwrap(), "\nb:: 2\n");
+}
+
+#[test]
+fn a_refused_property_edit_leaves_the_file_and_the_draft_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = "\u{feff}# Title\r\nstatus:: open\r\ntext\r\n";
+    fs::write(dir.path().join("item.md"), source).unwrap();
+    let vault = Vault::open(dir.path()).unwrap();
+    let base = vault.read_note("item.md").unwrap().revision;
+    let local = tempfile::tempdir().unwrap();
+    let catalog = Catalog::open(dir.path(), &local.path().join("device.json")).unwrap();
+    let analysis = analyze(source);
+    let fingerprints = block_fingerprints("item.md", source, &analysis);
+    let id = catalog.identities_or_provisional(&fingerprints).unwrap()[0].clone();
+    let target = PropertyTarget::Block(id);
+    let patch = PropertyPatch::Set(Value::String("item #3".into()));
+    let saved = patch_property(
+        &vault,
+        &catalog,
+        "item.md",
+        &base,
+        target.clone(),
+        "status",
+        patch.clone(),
+    );
+    assert!(matches!(saved, Err(Error::UnsafePatch(_))), "{saved:?}");
+    let previewed = preview_property_patch(
+        &vault, &catalog, "item.md", &base, source, target, "status", patch,
+    );
+    assert!(matches!(previewed, Err(Error::UnsafePatch(_))));
+    assert_eq!(
+        fs::read_to_string(dir.path().join("item.md")).unwrap(),
+        source
+    );
+}

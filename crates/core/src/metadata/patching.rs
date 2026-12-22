@@ -43,7 +43,6 @@ pub(super) fn patch_source(
         return Ok(current);
     }
 
-    let patched = write_patch(source, analysis, block_ids, metadata, target, key, patch)?;
     // File-scope edits land in the front matter, unless the property is a line in the body.
     let in_front_matter = matches!(target, PropertyTarget::File)
         && metadata
@@ -51,8 +50,34 @@ pub(super) fn patch_source(
             .iter()
             .filter(|p| p.block_id.is_none() && p.key.eq_ignore_ascii_case(key))
             .all(|p| p.origin == PropertyOrigin::Frontmatter);
-    if in_front_matter && patched != source {
+    // An inline value cannot hold the spaces around it, so they are not written.
+    let trimmed = |value: &Value| match value {
+        Value::String(text) if !in_front_matter => {
+            Value::String(text.trim_matches([' ', '\t']).into())
+        }
+        other => other.clone(),
+    };
+    let patch = &match patch {
+        PropertyPatch::Set(value) => PropertyPatch::Set(trimmed(value)),
+        PropertyPatch::Add(value) => PropertyPatch::Add(trimmed(value)),
+        other => other.clone(),
+    };
+    let write = |patch: &PropertyPatch| {
+        write_patch(source, analysis, block_ids, metadata, target, key, patch)
+    };
+    let patched = write(patch)?;
+    if patched == source {
+        return Ok(patched);
+    }
+    if in_front_matter {
         check_front_matter_patch(source, &patched, key)?;
+    }
+    let after = extract_properties(&patched, &analyze(&patched), block_ids);
+    check_read_back(metadata, &after, target, key, patch)?;
+    // A value written into the body is Markdown there, so the rest of the note is compared
+    // with the same edit writing a value that cannot mean anything.
+    if !in_front_matter && let Some(neutral) = neutral_patch(patch) {
+        check_body_value(&write(&neutral)?, &patched, block_ids, target, key)?;
     }
     Ok(patched)
 }
