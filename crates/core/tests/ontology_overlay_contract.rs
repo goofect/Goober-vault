@@ -24,7 +24,7 @@ fn count(c: &Connection, sql: &str) -> i64 {
 
 fn file(c: &Connection, id: &str, path: &str) {
     c.execute(
-        "INSERT INTO files(file_id, path, title, content_hash, revision, line_ending) VALUES (?1, ?2, ?1, 'h', 1, 'lf')",
+        "INSERT INTO files(file_id, path, size, content_hash, title, title_key, revision, line_ending) VALUES (?1, ?2, 1, 'h', ?1, ?1, 1, 'lf')",
         params![id, path],
     )
     .unwrap();
@@ -68,16 +68,7 @@ fn entities_check_kind_and_status_and_cascade_with_their_file() {
 
 #[test]
 fn redirect_updates_are_cycle_guarded_and_kind_is_checked() {
-    let app = Connection::open_in_memory().unwrap();
-    app.execute_batch(notes_core::index::live_index_schema())
-        .unwrap();
-    app.pragma_update(None, "foreign_keys", "ON").unwrap();
-    for c in [db(), app] {
-        redirects_are_guarded(&c);
-    }
-}
-
-fn redirects_are_guarded(c: &Connection) {
+    let c = &db();
     for id in ["e1", "e2", "e3"] {
         entity(c, id, "concept").unwrap();
     }
@@ -245,7 +236,7 @@ fn diagnostics_check_severity_and_cascade_but_may_be_file_less() {
     file(&c, "fa", "a.md");
     let d = |file: Option<&str>, sev: &str| {
         c.execute(
-            "INSERT INTO diagnostics(file_id, severity, code, message, source_tag) VALUES (?1,?2,'c','m','t')",
+            "INSERT INTO diagnostics(file_id, severity, code, message, source_tag) VALUES (?1,?2,'c','m','file')",
             params![file, sev],
         )
     };

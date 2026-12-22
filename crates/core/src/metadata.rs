@@ -37,6 +37,7 @@ mod selectors;
 mod source_edits;
 mod task_statuses;
 mod yaml_text;
+pub(crate) use effective::SCOPE_MAX_DEPTH;
 pub use effective::resolve_effective_properties;
 #[allow(unused_imports)]
 use effective::*;

@@ -72,7 +72,7 @@ where
         Ok(self
             .conn
             .query_row(
-                "SELECT size, modified, hash FROM files WHERE path = ?1",
+                "SELECT size, modified, content_hash FROM files WHERE path = ?1",
                 [path],
                 |row| {
                     Ok(crate::note::Revision {
@@ -111,7 +111,7 @@ where
                 .conn
                 .query_row(
                     "SELECT b.line_start FROM blocks b JOIN files f ON f.file_id = b.file_id
-                     WHERE f.path = ?1 AND b.anchor = ?2 COLLATE NOCASE ORDER BY b.ordinal LIMIT 1",
+                     WHERE f.path = ?1 AND b.authored_anchor = ?2 COLLATE NOCASE ORDER BY b.ordinal LIMIT 1",
                     params![path, id],
                     |r| r.get(0),
                 )
@@ -320,8 +320,8 @@ where
                 .conn
                 .query_row(
                     "SELECT value_type,value_text,COALESCE(value_num,value_int),value_json FROM properties
-                     WHERE file_id=?1 AND block_id IS NULL AND key=?2 COLLATE NOCASE AND conflict=0
-                     ORDER BY property_id DESC LIMIT 1",
+                     WHERE file_id=?1 AND scope_id=file_id AND key=?2 COLLATE NOCASE AND conflict=0
+                     ORDER BY prop_id DESC LIMIT 1",
                     params![file_id, key],
                     |row| {
                         Ok((
@@ -596,10 +596,10 @@ where
                    SELECT 1 FROM properties candidate_value
                    JOIN properties current_value
                      ON current_value.file_id=current.file_id
-                    AND current_value.block_id IS NULL
+                    AND current_value.scope_id=current_value.file_id
                     AND current_value.key=candidate_value.key COLLATE NOCASE
                    WHERE candidate_value.file_id=candidate.file_id
-                     AND candidate_value.block_id IS NULL
+                     AND candidate_value.scope_id=candidate_value.file_id
                      AND candidate_value.key=?{position} COLLATE NOCASE
                      AND candidate_value.conflict=0 AND current_value.conflict=0
                      AND candidate_value.value_type=current_value.value_type
@@ -693,7 +693,7 @@ where
     pub fn anchors(&self, path: &str) -> Result<NoteAnchors> {
         let mut out = NoteAnchors::default();
         let mut stmt = self.conn.prepare_cached(
-            "SELECT b.kind, b.line_start, b.anchor, b.heading_path
+            "SELECT b.kind, b.line_start, b.authored_anchor, b.heading_path
              FROM blocks b JOIN files f ON f.file_id = b.file_id
              WHERE f.path = ?1 AND (b.kind = 'heading' OR b.anchor_status = 'primary')
              ORDER BY b.ordinal",

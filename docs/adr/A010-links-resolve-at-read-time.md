@@ -1,6 +1,6 @@
 # A010: Link targets resolve at read time
 
-Status: accepted (2026-12-21, Aidan). Deliberate difference from `docs/contracts/schema.sql`.
+Status: accepted (2026-12-21, Aidan). Amended by [A019](A019-one-schema.md): the index now also stores each link's `target_file_id`, `target_anchor` and `is_embed`, refreshed after every parse, so that the schema matches the contract. Reads still resolve at read time, as decided here.
 
 ## Context
 

@@ -81,6 +81,31 @@ pub(super) fn is_catalog_unset_value(value: &Value) -> bool {
         .is_some_and(|object| object.len() == 1 && object.get("unset") == Some(&Value::Bool(true)))
 }
 
+/// How the note's lines end: one style, or 'mixed'. A note with one line reads as 'lf'.
+fn line_ending(text: &str) -> &'static str {
+    let bytes = text.as_bytes();
+    let (mut lf, mut crlf, mut cr) = (false, false, false);
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\n' => lf = true,
+            b'\r' if bytes.get(i + 1) == Some(&b'\n') => {
+                crlf = true;
+                i += 1;
+            }
+            b'\r' => cr = true,
+            _ => {}
+        }
+        i += 1;
+    }
+    match (lf, crlf, cr) {
+        (_, false, false) => "lf",
+        (false, true, false) => "crlf",
+        (false, false, true) => "cr",
+        _ => "mixed",
+    }
+}
+
 pub(super) fn write_note(
     tx: &Transaction<'_>,
     id: Option<&str>,
@@ -94,11 +119,12 @@ pub(super) fn write_note(
     let fm_json = fm.and_then(|f| f.value.as_ref()).map(|v| v.to_string());
     let title = note_title(entry);
     let r = &file.revision;
+    let line_ending = line_ending(&file.text_lossy());
     let id = match id {
         Some(id) => {
             tx.execute(
-                "UPDATE files SET path=?2, size=?3, modified=?4, hash=?5, title=?6, lossy=?7,
-                 frontmatter_raw=?8, frontmatter_json=?9, title_key=?10 WHERE file_id=?1",
+                "UPDATE files SET revision=revision+(content_hash<>?5), path=?2, size=?3, modified=?4, content_hash=?5, title=?6, lossy=?7,
+                 frontmatter_raw=?8, frontmatter_json=?9, title_key=?10, line_ending=?11 WHERE file_id=?1",
                 params![
                     id,
                     entry.path,
@@ -109,7 +135,8 @@ pub(super) fn write_note(
                     options.lossy,
                     fm_raw,
                     fm_json,
-                    title.to_lowercase()
+                    title.to_lowercase(),
+                    line_ending
                 ],
             )?;
             tx.execute("DELETE FROM blocks WHERE file_id=?1", [id])?;
@@ -131,8 +158,8 @@ pub(super) fn write_note(
         }
         None => {
             let mut stmt = tx.prepare_cached(
-                "INSERT INTO files(file_id, path, size, modified, hash, title, lossy, frontmatter_raw, frontmatter_json, title_key)
-                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                "INSERT INTO files(file_id, path, size, modified, content_hash, title, lossy, frontmatter_raw, frontmatter_json, title_key, line_ending, revision)
+                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 1)",
             )?;
             // INV-IDX-01: the catalog mints file ids. A vault without a catalog (read-only or
             // in memory) gets an id that lives only as long as this index.
@@ -151,7 +178,8 @@ pub(super) fn write_note(
                 options.lossy,
                 fm_raw,
                 fm_json,
-                title.to_lowercase()
+                title.to_lowercase(),
+                line_ending
             ])?;
             drop(stmt);
             file_id
@@ -174,8 +202,8 @@ pub(super) fn write_note(
     drop(fts_stmt);
 
     let mut stmt = tx.prepare_cached(
-        "INSERT INTO blocks(block_id, file_id, parent_id, ordinal, kind, task_status, line_start, line_end, byte_start, byte_end, anchor, anchor_status, heading_path, match_own, match_span, identity_key)
-         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+        "INSERT INTO blocks(block_id, file_id, parent_id, ordinal, kind, task_status, line_start, line_end, byte_start, byte_end, authored_anchor, anchor_status, heading_path, match_own, match_span, identity_key, heading_level, task_counts)
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
     )?;
     let pieces = crate::matching::outline(&file.text_lossy(), analysis);
     for (b, piece) in analysis.blocks.iter().zip(&pieces) {
@@ -191,6 +219,14 @@ pub(super) fn write_note(
         let status = b.anchor_status.map(|s| match s {
             AnchorStatus::Primary => "primary",
             AnchorStatus::Duplicate => "duplicate",
+        });
+        let task_counts = b.task_status.map(|status| {
+            match options.task_statuses.classify(status).map(|d| d.counts) {
+                Some(crate::metadata::TaskStatusCounts::Complete) => "complete",
+                Some(crate::metadata::TaskStatusCounts::Excluded) => "excluded",
+                // An undeclared status counts as open.
+                Some(crate::metadata::TaskStatusCounts::Open) | None => "open",
+            }
         });
         let parent_id = b
             .parent_ordinal
@@ -215,7 +251,9 @@ pub(super) fn write_note(
             b.heading_path,
             piece.own,
             piece.span as i64,
-            key
+            key,
+            b.heading_level,
+            task_counts
         ])?;
     }
     let source = file.text();
@@ -329,7 +367,7 @@ pub(super) fn write_note(
             "INSERT INTO schema_bindings(file_id,children_predicate) VALUES(?1,?2)",
             params![id, resolved.children_predicate],
         )?;
-        let mut stmt=tx.prepare_cached("INSERT INTO properties(file_id,block_id,key,origin,value_type,value_text,value_num,value_int,value_json,byte_start,byte_end,conflict,conflict_kind) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)")?;
+        let mut stmt=tx.prepare_cached("INSERT INTO properties(file_id,scope_id,key,origin,value_type,value_text,value_num,value_int,value_json,byte_start,byte_end,conflict,conflict_kind) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)")?;
         // Which stores hold each key in a scope, to say why a property is conflicted.
         let mut stores = HashMap::<(Option<String>, String), (bool, bool)>::new();
         for p in &metadata.properties {
@@ -437,7 +475,7 @@ pub(super) fn write_note(
                 });
             stmt.execute(params![
                 id,
-                p.block_id,
+                p.block_id.as_deref().unwrap_or(&id),
                 p.key,
                 origin,
                 value_type,
@@ -635,8 +673,8 @@ pub(super) fn write_note(
         }
     }
     let mut stmt = tx.prepare_cached(
-        "INSERT INTO links(source_file_id,target_raw,kind,line,wiki,source_block_id,byte_start,byte_end)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+        "INSERT INTO links(source_file_id,target_raw,kind,line,wiki,source_block_id,byte_start,byte_end,target_anchor,is_embed)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
     )?;
     for l in &analysis.links {
         let kind = serde_json::to_value(l.kind)
@@ -651,8 +689,19 @@ pub(super) fn write_note(
                 .min_by_key(|block| block.byte_end.saturating_sub(block.byte_start))
                 .and_then(|block| options.block_ids.get(block.ordinal as usize))
         };
+        // `target_file_id` is filled once every note of the pass is indexed.
+        let anchor = l.target.split_once('#').map(|(_, anchor)| anchor);
         stmt.execute(params![
-            id, l.target, kind, l.line, l.wiki, block_id, l.start, l.end,
+            id,
+            l.target,
+            kind,
+            l.line,
+            l.wiki,
+            block_id,
+            l.start,
+            l.end,
+            anchor,
+            l.kind == LinkKind::Embed,
         ])?;
     }
     let fm_value = fm.and_then(|f| f.value.as_ref());
@@ -693,6 +742,6 @@ pub(super) fn rebuild_note_query_cache_indexes(tx: &Transaction<'_>) -> rusqlite
         "CREATE INDEX cache_block_ancestry_by_ancestor
            ON cache_block_ancestry(ancestor_id,block_id);
          CREATE INDEX cache_effective_properties_by_key
-           ON cache_effective_properties(key,target_id);",
+           ON cache_effective_properties(key,scope_id);",
     )
 }

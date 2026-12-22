@@ -74,7 +74,7 @@ impl Opened {
     fn numbers(&self, table: &str, key: &str) -> (Option<f64>, Option<i64>) {
         self.index()
             .query_row(
-                &format!("SELECT value_num,value_int FROM {table} WHERE target_id=?1 AND key=?2"),
+                &format!("SELECT value_num,value_int FROM {table} WHERE scope_id=?1 AND key=?2"),
                 [self.heading().as_str(), key],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
@@ -186,7 +186,7 @@ fn view_row(opened: &Opened, key: &str) -> (String, bool, bool) {
         .query_row(
             "SELECT status,value_text IS NULL AND value_num IS NULL AND value_int IS NULL
                     AND value_json IS NULL,has_conflict
-               FROM effective_properties WHERE target_id=?1 AND key=?2",
+               FROM effective_properties WHERE scope_id=?1 AND key=?2",
             [opened.heading().as_str(), key],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
@@ -205,7 +205,7 @@ fn assert_no_value(opened: &Opened, key: &str, status: &str) {
         .query_row(
             "SELECT value_text IS NULL AND value_num IS NULL AND value_int IS NULL
                     AND value_json IS NULL,has_conflict
-               FROM cache_effective_properties WHERE target_id=?1 AND key=?2",
+               FROM cache_effective_properties WHERE scope_id=?1 AND key=?2",
             [opened.heading().as_str(), key],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
@@ -321,7 +321,7 @@ fn a_type_conflict_does_not_point_at_an_empty_scope() {
     let view: Option<String> = opened
         .index()
         .query_row(
-            "SELECT source_block_id FROM effective_properties WHERE target_id=?1 AND key='total'",
+            "SELECT source_scope_id FROM effective_properties WHERE scope_id=?1 AND key='total'",
             [part.as_str()],
             |row| row.get(0),
         )
@@ -417,11 +417,12 @@ mod parity {
         let index = opened.index();
         let mut statement = index
             .prepare(&format!(
-                "SELECT target_id,
+                "SELECT scope_id,
                         value_text IS NULL AND value_num IS NULL AND value_int IS NULL
                           AND value_json IS NULL,
-                        has_conflict,source_block_id
-                   FROM {table} WHERE key='total' ORDER BY target_id"
+                        has_conflict,
+                        CASE WHEN source_scope_id IN (SELECT file_id FROM files) THEN NULL ELSE source_scope_id END
+                   FROM {table} WHERE key='total' ORDER BY scope_id"
             ))
             .unwrap();
         statement
