@@ -30,7 +30,7 @@ The file goes in the note's folder. A pasted one is named `Pasted image YYYYMMDD
 
 ## Outline
 
-A third sidebar tab beside Notes and Tags lists the open note's headings. It reloads when the note or the index changes, and a note without headings says so. Left, Right, Home and End move between the tabs, and `show-outline` opens it (`REQ-EDT-02`).
+A third sidebar tab beside Notes and Tags lists the open note's headings. It reloads when the note or the index changes, and a note without headings says so. The headings are nested lists. The one the cursor is under is marked as current, and choosing one moves focus to the text. Left, Right, Home and End move between the tabs, and `show-outline` opens it (`REQ-EDT-02`).
 
 ## Reload and undo
 
