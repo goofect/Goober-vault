@@ -649,11 +649,8 @@ impl Index {
                         })
                     })
                     .collect();
-                handles
-                    .into_iter()
-                    .flat_map(|h| h.join().unwrap_or_default())
-                    .collect()
-            });
+                join_readers(vault.root(), handles)
+            })?;
 
             let fingerprint_groups: Vec<Option<Vec<crate::catalog::BlockFingerprint>>> = chunk
                 .iter()
@@ -1010,4 +1007,35 @@ fn delete_note_row(tx: &Transaction<'_>, file_id: &str) -> rusqlite::Result<()> 
     tx.execute("DELETE FROM note_fts WHERE rowid=?1", [fts_rowid])?;
     tx.execute("DELETE FROM files WHERE file_id=?1", [file_id])?;
     Ok(())
+}
+
+/// The reader threads' results, in chunk order. A thread that panicked returns nothing, and
+/// the shorter list would put later results on earlier notes, so the pass fails instead.
+fn join_readers<T>(
+    root: &std::path::Path,
+    handles: Vec<std::thread::ScopedJoinHandle<'_, Vec<T>>>,
+) -> Result<Vec<T>> {
+    let mut read = Vec::new();
+    for handle in handles {
+        read.extend(handle.join().map_err(|_| crate::Error::Io {
+            path: root.to_path_buf(),
+            source: std::io::Error::other("an indexing thread failed"),
+        })?);
+    }
+    Ok(read)
+}
+
+#[cfg(test)]
+mod reader_tests {
+    #[test]
+    fn a_reader_thread_that_panics_fails_the_pass() {
+        std::thread::scope(|s| {
+            let handles = vec![
+                s.spawn(|| vec![1]),
+                s.spawn(|| panic!("reader failed")),
+                s.spawn(|| vec![3]),
+            ];
+            assert!(super::join_readers(std::path::Path::new("vault"), handles).is_err());
+        });
+    }
 }
