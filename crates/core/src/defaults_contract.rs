@@ -85,7 +85,7 @@ fn the_sqlite_floor_matches_the_contract() {
 }
 
 #[test]
-fn the_revision_record_limits_match_the_contract() {
+fn the_revision_record_and_matching_limits_match_the_contract() {
     let d = defaults();
     assert_eq!(
         int(&d, "catalog", "excerpt_chars"),
@@ -94,5 +94,13 @@ fn the_revision_record_limits_match_the_contract() {
     assert_eq!(
         int(&d, "catalog", "records_per_note"),
         crate::catalog::RECORDS_PER_NOTE as i64
+    );
+    assert_eq!(
+        int(&d, "catalog", "alignment_cells_max"),
+        crate::matching::ALIGNMENT_CELLS_MAX as i64
+    );
+    assert_eq!(
+        int(&d, "catalog", "short_line_chars"),
+        crate::index::SHORT_LINE_CHARS as i64
     );
 }

@@ -111,15 +111,26 @@ pub(super) fn property_keys_in_event(event: &CatalogEvent) -> Vec<&str> {
     }
 }
 
+/// The heads of one entity's own writes. Compaction keeps each joined ID's apart, so that
+/// undoing a join brings both values back.
 pub(super) fn property_heads_from_events(
     events: &[CatalogEvent],
     entity: &str,
     key: &str,
 ) -> Vec<CatalogEvent> {
+    property_heads_among(events, |written| written == entity, key)
+}
+
+/// The heads of the values written under any of these entities.
+pub(super) fn property_heads_among(
+    events: &[CatalogEvent],
+    of_entity: impl Fn(&str) -> bool,
+    key: &str,
+) -> Vec<CatalogEvent> {
     let mut by_id = BTreeMap::<String, CatalogEvent>::new();
     let mut superseded = BTreeSet::<String>::new();
     for event in events {
-        if event.entity != entity
+        if !of_entity(&event.entity)
             || !matches!(
                 event.kind.as_str(),
                 "property.set" | "property.resolve" | "property.retire"

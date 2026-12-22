@@ -97,6 +97,79 @@ fn recorded_bindings(events: &[CatalogEvent]) -> RecordedBindings {
 }
 
 impl Catalog {
+    /// The start of a block as the newest record of it has it.
+    pub(crate) fn recorded_excerpt(&self, block_id: &str) -> Option<String> {
+        self.recorded_place(block_id).map(|(_, excerpt)| excerpt)
+    }
+
+    /// The note and the start of a block, as the newest record of it has them.
+    pub(super) fn recorded_place(&self, block_id: &str) -> Option<(String, String)> {
+        let aliases = self.aliases_now();
+        let events = self.events.lock().unwrap();
+        let wanted = canonical_alias(&aliases, block_id);
+        events
+            .iter()
+            .filter(|event| event.kind == RECORD_EVENT)
+            .filter_map(|event| {
+                let record = RevisionRecord::deserialize(&event.payload).ok()?;
+                let block = record
+                    .blocks
+                    .into_iter()
+                    .find(|block| canonical_alias(&aliases, &block.block_id) == wanted)?;
+                Some(((event.lamport, event.key()), (record.path, block.excerpt)))
+            })
+            .max_by(|a, b| a.0.cmp(&b.0))
+            .map(|(_, place)| place)
+    }
+
+    /// The blocks with IDs in the newest record of a note.
+    pub(crate) fn recorded_note_blocks(&self, note_id: &str) -> Vec<RecordedBlock> {
+        self.events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|event| event.kind == RECORD_EVENT && event.entity == note_id)
+            .filter_map(|event| {
+                let record = RevisionRecord::deserialize(&event.payload).ok()?;
+                Some(((event.lamport, event.key()), record.blocks))
+            })
+            .max_by(|a, b| a.0.cmp(&b.0))
+            .map_or_else(Vec::new, |(_, blocks)| blocks)
+    }
+
+    /// Binds the blocks a note had to the same blocks of its text at a confirmed path, and
+    /// returns their IDs. A block that is not there, or not alone there, stays a review.
+    pub(crate) fn rebind_note_blocks(
+        &self,
+        note_id: &str,
+        now: &[BlockFingerprint],
+    ) -> Result<Vec<String>> {
+        let blocks = self.recorded_note_blocks(note_id);
+        let mut taken = vec![false; now.len()];
+        let mut moves = Vec::new();
+        for block in &blocks {
+            let old = &block.fingerprint;
+            let alike = (0..now.len())
+                .filter(|&at| {
+                    !taken[at]
+                        && now[at].kind == old.kind
+                        && now[at].content_hash == old.content_hash
+                })
+                .collect::<Vec<_>>();
+            let same_place = alike.iter().copied().find(|&at| {
+                now[at].heading_path == old.heading_path
+                    && now[at].occurrence_rank == old.occurrence_rank
+            });
+            let only = (alike.len() == 1).then(|| alike[0]);
+            if let Some(at) = same_place.or(only) {
+                taken[at] = true;
+                moves.push((block.block_id.clone(), old.clone(), now[at].clone()));
+            }
+        }
+        self.transition_identities(&moves)?;
+        Ok(moves.into_iter().map(|(id, _, _)| id).collect())
+    }
+
     pub(crate) fn recorded_bindings(&self) -> RecordedBindings {
         recorded_bindings(&self.events.lock().unwrap())
     }
@@ -137,7 +210,7 @@ impl Catalog {
     }
 
     /// Records each text in which the IDs sit somewhere no record of it says yet.
-    pub(crate) fn record_revisions(&self, seen: &[SeenNote]) -> Result<()> {
+    pub(crate) fn record_revisions(&self, seen: &[SeenNote], made: Made) -> Result<()> {
         if self.read_only || seen.is_empty() {
             return Ok(());
         }
@@ -154,7 +227,7 @@ impl Catalog {
         };
         for note in seen {
             let held = known.get(&(note.note_id.clone(), note.text.clone()));
-            let mut unrecorded = false;
+            let mut unrecorded = held.is_none();
             for block in &note.blocks {
                 let key = block.fingerprint.key()?;
                 unrecorded |= held.and_then(|held| held.get(&key)) != Some(&block.block_id);
@@ -167,7 +240,7 @@ impl Catalog {
                 path: note.path.clone(),
                 text: note.text.clone(),
                 parents: latest.get(&note.note_id).cloned().into_iter().collect(),
-                made: Made::Observed,
+                made,
                 blocks: note.blocks.clone(),
             };
             let payload =
@@ -177,6 +250,36 @@ impl Catalog {
         }
         Ok(())
     }
+}
+
+/// The blocks of one text that a record lists: those with a stored ID.
+pub(crate) fn recorded_blocks(
+    analysis: &crate::markdown::Analysis,
+    fingerprints: &[BlockFingerprint],
+    block_ids: &[String],
+    text: &str,
+) -> Vec<RecordedBlock> {
+    analysis
+        .blocks
+        .iter()
+        .zip(fingerprints)
+        .zip(block_ids)
+        .enumerate()
+        .filter(|(_, (_, id))| !id.starts_with(PROVISIONAL_PREFIX))
+        .map(|(ordinal, ((block, fingerprint), id))| RecordedBlock {
+            block_id: id.clone(),
+            fingerprint: fingerprint.clone(),
+            ordinal: ordinal as u32,
+            anchor: block.anchor.clone(),
+            excerpt: text
+                .get(block.byte_start as usize..block.byte_end as usize)
+                .unwrap_or_default()
+                .trim_end()
+                .chars()
+                .take(EXCERPT_CHARS)
+                .collect(),
+        })
+        .collect()
 }
 
 #[cfg(test)]

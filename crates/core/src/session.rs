@@ -259,7 +259,16 @@ fn block_review_dismissal(review: &IdentityReview) -> DismissedReview {
         review
             .candidates
             .iter()
-            .map(|candidate| candidate.block_id.clone())
+            .map(|candidate| {
+                if candidate
+                    .block_id
+                    .starts_with(crate::catalog::PROVISIONAL_PREFIX)
+                {
+                    format!("{}#{}", candidate.path, candidate.content)
+                } else {
+                    candidate.block_id.clone()
+                }
+            })
             .collect(),
     )
 }
@@ -1267,6 +1276,26 @@ impl Shared {
         }
     }
 
+    /// The IDs that carry something a person would miss: an app value or a canvas card
+    /// (REQ-IDN-14).
+    fn carrying_ids(&self) -> HashSet<String> {
+        let values = self
+            .catalog
+            .all_app_properties()
+            .into_iter()
+            .filter(|entry| entry.state.present || entry.state.conflicted)
+            .map(|entry| entry.entity);
+        let cards = crate::views::SavedViewRegistry::load(&self.root)
+            .views
+            .into_iter()
+            .flat_map(|view| view.canvas.nodes)
+            .filter_map(|node| node.canonical_id);
+        values
+            .chain(cards)
+            .filter_map(|id| self.catalog.resolve_identity(&id).ok())
+            .collect()
+    }
+
     fn identity_reviews(&self) -> Vec<IdentityReview> {
         let dismissed = self.dismissed_reviews.lock().unwrap().clone();
         let mut reviews = self
@@ -1277,6 +1306,14 @@ impl Shared {
             .filter(|review| !dismissed.contains(&block_review_dismissal(review)))
             .cloned()
             .collect::<Vec<_>>();
+        if !reviews.is_empty() {
+            let carrying = self.carrying_ids();
+            reviews.retain(|review| {
+                self.catalog
+                    .resolve_identity(&review.block_id)
+                    .is_ok_and(|id| carrying.contains(&id))
+            });
+        }
         reviews.sort_by(|a, b| {
             a.from_path
                 .cmp(&b.from_path)
@@ -2376,6 +2413,9 @@ impl VaultSession {
                 ),
             }
         }
+        // Before the index reads bindings. It never blocks opening (REQ-IDN-22): a catalog
+        // that cannot be written says so just below, and the next open tries again.
+        let _ = catalog.link_competing();
         let mut opened = match index.sync_with_catalog(&vault, &catalog) {
             Ok(opened) => opened,
             // A truncated or evicted segment of this device's own history pauses event creation

@@ -274,7 +274,8 @@ describe("ProblemsPanel", () => {
       from_path: "Alpha.md",
       anchor: "part-a",
       fingerprint,
-      candidates: [{ block_id: "block:2", path: "Bravo.md", matched_by: "authored_anchor" }],
+      excerpt: "old words",
+      candidates: [{ block_id: "block:2", path: "Bravo.md", matched_by: "authored_anchor", line: 3, excerpt: "new words" }],
       probable_move: true,
     };
     const noteReview: NoteIdentityReview = {
@@ -292,6 +293,8 @@ describe("ProblemsPanel", () => {
     expect(list.querySelectorAll("[role='listitem']")).toHaveLength(2);
     expect(list.textContent).toContain("^part-a");
     expect(list.textContent).toContain("Charlie.md");
+    await vi.waitFor(() => expect(list.textContent).toContain("It read: “old words”"));
+    expect(list.textContent).toContain("Line 3: “new words”");
 
     const buttons = [...list.querySelectorAll<HTMLButtonElement>("button")];
     const confirmBlock = buttons.find((button) => button.textContent?.includes("Confirm same block"))!;
@@ -323,6 +326,7 @@ describe("ProblemsPanel", () => {
       from_path: "Alpha.md",
       anchor: null,
       fingerprint,
+      excerpt: null,
       candidates: [],
       probable_move: false,
     }]);
@@ -356,7 +360,8 @@ describe("ProblemsPanel", () => {
       from_path: "Alpha.md",
       anchor: "part-a",
       fingerprint,
-      candidates: [{ block_id: "block:2", path: "Bravo.md", matched_by: "authored_anchor" }],
+      excerpt: "old words",
+      candidates: [{ block_id: "block:2", path: "Bravo.md", matched_by: "authored_anchor", line: 3, excerpt: "new words" }],
       probable_move: true,
     }]);
     let finishRelink!: (blockId: string) => void;

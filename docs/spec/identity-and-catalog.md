@@ -47,6 +47,20 @@ Matching compares a block's type and own text. It ignores line endings, Unicode 
 
 With `call back`, `middle`, `call back`, deleting the first `call back` leaves one alignment, so the second keeps its ID. Reducing `call back`, `call back` to one leaves two alignments, so the app asks. A block typed over completely counts as one block deleted and another inserted.
 
+The old side of a match is the note as this device last indexed it, so matching runs when a device sees a note's text change to one with no record. A block moves its ID only if the ID has not already been moved by an edit made here or by a synced record. An ID that would attach to another block only because the text and position read the same is left unattached on this device, and becomes a review. Beyond `alignment_cells_max` old times new blocks ([defaults.toml](../contracts/defaults.toml)), the blocks that the other rules do not decide are all reviews.
+
+In practice, two plain paragraphs that swap places in another editor leave two alignments, so one of them asks.
+
+### Edits made in the app
+
+Every write path (typing, checkbox, property patch, portable anchor, migration and rename rewrites) carries the IDs of the whole note through one step, then records the new text as made by the app.
+
+The editor sends what each transaction took out and put in, so it is known which text was left. A block keeps its ID when its own text, not counting Markdown markers, survives in one block that holds no other block's text. A block typed over keeps nothing. A block split in two, or two merged, becomes a review. A block that is still all there, once, was moved by the edit, and keeps its ID.
+
+A write that does not send edit ranges is read from the two texts. Text shared at both ends counts only where it could not belong to either end, and only by whole words. A block left alone on each side of one gap, sharing a word, is the same block.
+
+Where the app's edit removes a block and another ID takes its place, the removal is recorded for other devices. A change only seen on disk is never recorded that way (REQ-IDN-18).
+
 ## Absence
 
 Rules: REQ-IDN-18.
@@ -59,15 +73,23 @@ A device unbinds only a block its own index held, in a note it saw change or dis
 
 Rules: REQ-IDN-12, REQ-IDN-14 and REQ-IDN-04.
 
-A review lists candidate matches for an orphaned block or note, with an excerpt of the old text. Candidates in the same note come first. A short, common line is not offered as moved to another note. Confirming writes a record every device follows. Dismissals are stored in `dismissed-reviews.json` per device, and a dismissed review returns when its set of candidates changes.
+A review lists candidate matches for an orphaned block or note, with an excerpt of the old text. A block review is raised only for an ID that an app value or a canvas card uses. Candidates in the same note come first: a block with no ID of its own that has the same `^id`, the same text, or at least half of the old words. Other notes offer a block with the same `^id` or the same text. A line under `short_line_chars` ([defaults.toml](../contracts/defaults.toml)) that is in several places is not offered as moved to another note.
+
+Confirming writes a record every device follows. Dismissals are stored in `dismissed-reviews.json` per device, and a dismissed review returns when its set of candidates changes. A note that is only unreadable or evicted is not treated as missing, so it raises no review.
 
 A file system ID may support a rename suggestion and never decides one, because it can be reused or can change on save.
+
+A path whose note has an app value gets a new identity when the text there shares no block with what was last seen, and either that text is now at another path or the change happened while the app was closed. A note review offers the paths that hold the old text exactly, then those that hold at least half of its recorded blocks. Confirming restores the IDs of the recorded blocks that are found there once. A rename that only respells a name in another Unicode form keeps the identity without asking.
 
 ## Competing IDs
 
 Rules: REQ-IDN-17, REQ-IDN-07 and REQ-IDN-22.
 
 Two devices can each name the same block before they sync. A `same_as` record links the two IDs, every device shows the smallest ID of the linked set, and the person can undo the link.
+
+The record is an `identity.link` event, written when a vault opens and two devices are found to have each minted an ID for one block. A block that moved onto identical text is not such a claim. Writes go to the smallest ID. Values written under either ID are read together: equal values agree, and different ones are a conflict until one is chosen.
+
+Undoing writes `identity.unlink`. The smallest ID keeps the block, and the other keeps the values written under it, which return if the two are joined again. The latest of these two records wins, and an undone pair is never joined without being asked.
 
 ## Paths
 
@@ -95,10 +117,4 @@ Rules: REQ-IDN-23.
 
 Rules: REQ-IDN-08 to REQ-IDN-11 and REQ-IDN-23.
 
-Events live under `catalog/<device-id>/`. A file holding one event is named `<sequence>-<event-id>.json`, so a sync tool or a second writer cannot overwrite it, and a checkpoint lists the IDs of the events it covers. Outside sync folders a writer may append to a segment, which rolls over at 500 events or 1 MiB, and each line carries a hash. An unterminated last line left by a crash is dropped from the local segment when the vault opens. Folder syncing is judged from declared sync roots and detected providers. The provider scenarios are in [catalog-sync.md](../spikes/catalog-sync.md).
-
-## Reviews
-
-Rules: REQ-IDN-12 and REQ-IDN-14.
-
-A review lists candidate matches for an orphaned block or note. Dismissals are stored in `dismissed-reviews.json` per device, and a dismissed review returns when its set of candidates changes. A note that is only unreadable or evicted is not treated as missing, so it raises no review.
+Events live under `catalog/<device-id>/`. A file holding one event is named `<sequence>-<event-id>.json`, so a sync tool or a second writer cannot overwrite it, and a checkpoint lists the IDs of the events it covers. Outside sync folders a writer may append to a segment, which rolls over at 500 events or 1 MiB, and each line carries a hash. An unterminated last line left by a crash is dropped from the local segment when the vault opens. A running app keeps what it read in memory and reads the catalog again only when a file in it is added, removed or changes size or time. Folder syncing is judged from declared sync roots and detected providers. The provider scenarios are in [catalog-sync.md](../spikes/catalog-sync.md).

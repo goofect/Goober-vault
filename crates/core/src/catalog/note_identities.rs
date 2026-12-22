@@ -5,16 +5,14 @@ use super::*;
 impl Catalog {
     /// Stable catalog identity for a note's current vault-relative path.
     pub fn note_identity_for_path(&self, path: &str) -> Option<NoteIdentity> {
-        self.note_identity_records()
-            .into_iter()
+        self.notes_now()
+            .values()
             .find(|identity| !identity.orphaned && identity.path == path)
+            .cloned()
     }
 
     pub fn note_identity_records(&self) -> Vec<NoteIdentity> {
-        let events = self.events.lock().unwrap().clone();
-        note_identity_records_from_events(&events)
-            .into_values()
-            .collect()
+        self.notes_now().values().cloned().collect()
     }
 
     /// Returns an existing identity or mints one for this vault-relative path.
@@ -22,11 +20,7 @@ impl Catalog {
         let id = {
             let _operation = self.operation.lock()?;
             self.refresh_locked()?;
-            let events = self.events.lock().unwrap().clone();
-            if let Some(identity) = note_identity_records_from_events(&events)
-                .into_values()
-                .find(|identity| !identity.orphaned && identity.path == path)
-            {
+            if let Some(identity) = self.note_identity_for_path(path) {
                 identity.id
             } else {
                 let id = uuid::Uuid::new_v4().to_string();
@@ -49,15 +43,15 @@ impl Catalog {
             let _operation = self.operation.lock()?;
             self.refresh_locked()?;
             let requested_paths = paths.iter().cloned().collect::<HashSet<_>>();
-            let events = self.events.lock().unwrap().clone();
             let mut identities_by_path = BTreeMap::<String, String>::new();
-            for identity in note_identity_records_from_events(&events)
-                .into_values()
+            for identity in self
+                .notes_now()
+                .values()
                 .filter(|identity| !identity.orphaned)
             {
                 identities_by_path
-                    .entry(identity.path)
-                    .or_insert(identity.id);
+                    .entry(identity.path.clone())
+                    .or_insert_with(|| identity.id.clone());
             }
 
             let mut missing = BTreeSet::new();
@@ -100,7 +94,7 @@ impl Catalog {
         }
         let _operation = self.operation.lock()?;
         self.refresh_locked()?;
-        let records = note_identity_records_from_events(&self.events.lock().unwrap().clone());
+        let records = self.notes_now();
         for identity in records.values().filter(|identity| {
             !identity.orphaned
                 && paths.contains(&identity.path)
@@ -115,14 +109,47 @@ impl Catalog {
         Ok(())
     }
 
+    /// Releases a path that now holds another note (REQ-IDN-12).
+    pub(crate) fn release_note(&self, note_id: &str, path: &str) -> Result<()> {
+        let _operation = self.operation.lock()?;
+        self.refresh_locked()?;
+        self.append(
+            "note.identity.orphan",
+            note_id,
+            serde_json::json!({"note_id":note_id,"path":path}),
+        )?;
+        Ok(())
+    }
+
+    /// The notes that hold something a person would miss: a value of their own, or one on a
+    /// block their newest record names.
+    pub(crate) fn carrying_note_ids(&self) -> HashSet<String> {
+        let valued = self
+            .all_app_properties()
+            .into_iter()
+            .filter(|entry| entry.state.present || entry.state.conflicted)
+            .map(|entry| entry.entity)
+            .collect::<HashSet<_>>();
+        self.note_identity_records()
+            .into_iter()
+            .map(|identity| identity.id)
+            .filter(|id| {
+                valued.contains(id)
+                    || self.recorded_note_blocks(id).iter().any(|block| {
+                        self.resolve_identity(&block.block_id)
+                            .is_ok_and(|block| valued.contains(&block))
+                    })
+            })
+            .collect()
+    }
+
     /// Persists the latest content hash for external-move review. Repeated scans with the
     /// same hash add no catalog event.
     pub fn update_note_identity_hash(&self, path: &str, content_hash: &str) -> Result<()> {
         let _operation = self.operation.lock()?;
         self.refresh_locked()?;
-        let identity = note_identity_records_from_events(&self.events.lock().unwrap().clone())
-            .into_values()
-            .find(|identity| !identity.orphaned && identity.path == path)
+        let identity = self
+            .note_identity_for_path(path)
             .ok_or_else(|| Error::Catalog(format!("note identity is missing for {path}")))?;
         if identity.content_hash.as_deref() == Some(content_hash) {
             return Ok(());
@@ -143,7 +170,7 @@ impl Catalog {
         }
         let _operation = self.operation.lock()?;
         self.refresh_locked()?;
-        let records = note_identity_records_from_events(&self.events.lock().unwrap().clone());
+        let records = self.notes_now();
         let identities_by_path = records
             .values()
             .filter(|identity| !identity.orphaned)

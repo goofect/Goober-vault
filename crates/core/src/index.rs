@@ -38,7 +38,8 @@ use ts_rs::TS;
 use unicode_normalization::UnicodeNormalization;
 
 use crate::catalog::{
-    AppPropertyEntry, BlockFingerprint, Catalog, EXCERPT_CHARS, RecordedBlock, SeenNote,
+    AppPropertyEntry, Before, BlockFingerprint, Catalog, EXCERPT_CHARS, Made, SeenNote,
+    recorded_blocks,
 };
 use crate::formula::{
     Collection, FormulaCandidate, FormulaCollections, FormulaData, FormulaEngine, FormulaProgram,
@@ -55,6 +56,7 @@ use crate::query::{QueryFilter, QueryOperator, QueryPage, QueryRequest, QueryRow
 use crate::vault::{Diagnostic, DiagnosticKind, EntryKind, TreeEntry, Vault};
 use crate::{Error, Result};
 
+mod displaced;
 mod effective_cache;
 mod identity_evidence;
 mod inferred;
@@ -86,8 +88,9 @@ mod sqlite_setup;
 mod sync_pass;
 mod view_rows;
 #[allow(unused_imports)]
-use effective_cache::*;
+use displaced::*;
 #[allow(unused_imports)]
+use effective_cache::*;
 use identity_evidence::*;
 #[allow(unused_imports)]
 use note_write::*;
@@ -238,7 +241,10 @@ pub fn live_index_schema() -> &'static str {
 }
 
 /// Bump when the schema changes; an index with another version is rebuilt.
-const SCHEMA_VERSION: i64 = 47;
+const SCHEMA_VERSION: i64 = 48;
+/// A line this short that is in several places is not offered as moved
+/// (`docs/contracts/defaults.toml`).
+pub(crate) const SHORT_LINE_CHARS: usize = 20;
 /// Notes read and parsed in parallel per step, so only this many bodies are in memory.
 const CHUNK: usize = 16;
 const STATEMENT_CACHE_CAPACITY: usize = 128;
@@ -284,6 +290,8 @@ pub struct SyncReport {
 pub enum IdentityMatch {
     AuthoredAnchor,
     ContentHash,
+    /// A block of the same note that still shares words with the old one.
+    SimilarText,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
@@ -291,6 +299,13 @@ pub struct IdentityCandidate {
     pub block_id: String,
     pub path: String,
     pub matched_by: IdentityMatch,
+    /// Where the candidate starts, and how it reads now.
+    pub line: u32,
+    pub excerpt: String,
+    /// The candidate's text, which unlike a temporary handle outlasts other edits.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub(crate) content: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
@@ -299,6 +314,8 @@ pub struct IdentityReview {
     pub from_path: String,
     pub anchor: Option<String>,
     pub fingerprint: BlockFingerprint,
+    /// The start of the block as it last read.
+    pub excerpt: Option<String>,
     pub candidates: Vec<IdentityCandidate>,
     /// True only when one exact anchor/content candidate exists elsewhere and the
     /// same evidence is gone from the source note.
@@ -319,6 +336,8 @@ struct CurrentBlockIdentity {
     path: String,
     anchor: Option<String>,
     fingerprint: BlockFingerprint,
+    line: u32,
+    excerpt: String,
 }
 
 impl SyncReport {
@@ -530,6 +549,8 @@ struct NoteWriteOptions<'a> {
     schemas: &'a SchemaRegistry,
     task_statuses: &'a crate::metadata::TaskStatusMap,
     lossy: bool,
+    /// Each block's fingerprint; empty without a catalog.
+    fingerprints: &'a [crate::catalog::BlockFingerprint],
     /// Catalog note ids by vault-relative path; paths missing here get a session-only id.
     catalog_file_ids: &'a HashMap<String, String>,
 }

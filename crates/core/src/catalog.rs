@@ -153,6 +153,7 @@ pub use crate::fingerprint::BlockFingerprint;
 mod anchors;
 mod app_properties;
 mod block_identities;
+mod carry;
 mod catalog_files;
 mod catalog_open;
 mod catalog_read;
@@ -160,8 +161,10 @@ mod checkpoints;
 mod device_lifecycle;
 mod event_log;
 mod identity_graph;
+mod links;
 mod note_identities;
 mod property_events;
+mod replayed;
 mod revisions;
 mod schema_versions;
 mod segments;
@@ -188,15 +191,20 @@ use device_lifecycle::*;
 use event_log::*;
 #[allow(unused_imports)]
 use identity_graph::*;
+pub use links::IdentityLink;
+use links::*;
 #[allow(unused_imports)]
 use note_identities::*;
 #[allow(unused_imports)]
 use property_events::*;
+use replayed::*;
 
+pub(crate) use carry::Before;
+pub(crate) use revisions::EXCERPT_CHARS;
 #[cfg(test)]
 pub(crate) use revisions::RECORDS_PER_NOTE;
 use revisions::*;
-pub(crate) use revisions::{EXCERPT_CHARS, RecordedBlock, SeenNote};
+pub(crate) use revisions::{Made, SeenNote, recorded_blocks};
 #[allow(unused_imports)]
 use schema_versions::*;
 pub use segments::EventLayout;
@@ -362,6 +370,13 @@ pub struct Catalog {
     /// How this device writes its own events (D40). Per-event until a caller chooses.
     event_layout: Mutex<EventLayout>,
     active_segment: Mutex<Option<ActiveSegment>>,
+    /// The files the events in memory were read from, while they are still as they were.
+    listed: Mutex<Option<Listing>>,
+    replayed: Mutex<Replayed>,
+    /// This device wrote records that bind IDs since bindings were last computed.
+    rebind: std::sync::atomic::AtomicBool,
+    #[cfg(test)]
+    reads: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
     fail_next_append: std::sync::atomic::AtomicBool,
 }
