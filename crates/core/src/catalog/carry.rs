@@ -78,11 +78,15 @@ impl Catalog {
             transitions.append(&mut carried);
             self.transition_identities(&transitions)?;
         } else {
-            for (id, fingerprint) in &displaced {
-                self.unbind_identity(id, fingerprint)?;
-            }
+            self.unbind_identities(
+                &displaced
+                    .iter()
+                    .map(|(id, fingerprint)| ((*id).clone(), (*fingerprint).clone()))
+                    .collect::<Vec<_>>(),
+            )?;
             self.transition_identities(&carried)?;
         }
+        let mut left = Vec::new();
         for (at, fingerprint) in fingerprints.iter().enumerate() {
             let Some(now) = self.identity_for(fingerprint)? else {
                 continue;
@@ -94,11 +98,11 @@ impl Catalog {
                     && pairs[at] != Some(old)
                     && was.key()? == key
                 {
-                    self.unbind_identity(id, fingerprint)?;
+                    left.push((id.clone(), fingerprint.clone()));
                 }
             }
         }
-        Ok(())
+        self.unbind_identities(&left)
     }
 }
 

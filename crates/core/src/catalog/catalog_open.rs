@@ -37,6 +37,11 @@ impl Catalog {
             read_only: false,
             event_layout: Mutex::new(EventLayout::PerEvent),
             active_segment: Mutex::new(None),
+            listed: Mutex::new(None),
+            replayed: Mutex::default(),
+            rebind: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(test)]
+            reads: std::sync::atomic::AtomicUsize::new(0),
             #[cfg(test)]
             fail_next_append: std::sync::atomic::AtomicBool::new(false),
         }

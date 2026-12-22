@@ -1084,9 +1084,7 @@ impl PendingSync<'_> {
             seen_notes,
         } = self;
         if let Some(catalog) = catalog {
-            for (id, fingerprint) in unbound_identities {
-                catalog.unbind_identity(&id, &fingerprint)?;
-            }
+            catalog.unbind_identities(&unbound_identities)?;
             catalog.release_note_paths(&vanished_notes)?;
             catalog.record_revisions(&seen_notes, Made::Observed)?;
         }

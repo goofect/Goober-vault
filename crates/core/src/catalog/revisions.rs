@@ -104,8 +104,8 @@ impl Catalog {
 
     /// The note and the start of a block, as the newest record of it has them.
     pub(super) fn recorded_place(&self, block_id: &str) -> Option<(String, String)> {
+        let aliases = self.aliases_now();
         let events = self.events.lock().unwrap();
-        let aliases = alias_map_from_events(&events);
         let wanted = canonical_alias(&aliases, block_id);
         events
             .iter()
