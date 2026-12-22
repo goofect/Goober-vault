@@ -758,7 +758,7 @@ Restoring a device from a backup MUST start a new device. Retiring the old one M
 
 `SourceOffsetMap` MUST round-trip LF, CRLF, lone CR, mixed endings, emoji, and BOM, changing no byte it was not asked to change.
 
-- **Done when:** `maps_mixed_line_endings_and_preserves_untouched_bytes`, `bom_round_trips_and_normalization_is_explicit`, `rejects_offsets_inside_utf8_characters_surrogates_and_crlf` pass.
+- **Done when:** `maps_mixed_line_endings_and_preserves_untouched_bytes`, `bom_round_trips_and_normalization_is_explicit`, `rejects_offsets_inside_utf8_characters_surrogates_and_crlf`, `an_edit_beside_a_lone_cr_never_joins_two_line_breaks_into_one`, `every_small_edit_keeps_the_editor_text_and_the_untouched_bytes` pass.
 - **Approval:** approved
 - **Basis:** INV-OFFSET-01
 - **Detail:** [Patching and moves](spec/patching-and-moves.md#offsets)
@@ -848,6 +848,76 @@ Before the app adopts a third-party YAML writer, that writer MUST keep every byt
 - **Done when:** The spike in `docs/spikes/yaml-corpus.md` is run and records a result for each candidate.
 - **Approval:** gated by the YAML writer spike
 - **Detail:** [Patching and moves](spec/patching-and-moves.md#the-patcher)
+
+#### REQ-PAT-13: A block move cuts whole lines
+
+A block move or extraction MUST take whole source lines and remove the surrounding indentation and quote markers from the moved text. If it would change the kind or nesting of a block left behind, it MUST be refused with every note byte-identical, and recovery MUST apply the same check before removing source text.
+
+- **Done when:** `moving_a_tab_nested_item_keeps_its_sibling`, `extracting_a_nested_item_keeps_the_list_around_it`, `a_move_that_would_change_a_remaining_block_is_refused`, `recovery_leaves_a_block_whose_removal_would_now_change_others` pass.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Patching and moves](spec/patching-and-moves.md#block-moves)
+
+#### REQ-PAT-14: A moved block arrives as it was
+
+Before writing anything, a block move or extraction MUST check the planned destination. If a moved block, a block already there, or a block element inside one would change kind or nesting, it MUST be refused with every note byte-identical.
+
+- **Done when:** `moving_a_nested_item_with_children_completes`, `a_destination_ending_in_an_unclosed_fence_or_comment_is_refused`, `a_change_inside_a_list_item_is_refused` pass.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Patching and moves](spec/patching-and-moves.md#block-moves)
+
+#### REQ-PAT-15: Front matter stays valid
+
+A property patch MUST leave front matter that parsed before still parsing, with every other key unchanged. Otherwise it MUST be refused with no write.
+
+- **Done when:** `removing_the_last_item_of_an_unindented_list_keeps_the_front_matter_valid`, `a_front_matter_patch_that_breaks_the_yaml_or_changes_another_property_is_refused` pass.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Patching and moves](spec/patching-and-moves.md#the-patcher)
+
+#### REQ-PAT-16: An empty front matter block is empty
+
+When the first two lines of a note are both `---`, they MUST be read as empty front matter and everything after them as body.
+
+- **Done when:** `an_empty_front_matter_block_does_not_swallow_the_body`, `removing_the_only_property_leaves_the_body_readable`, `a_property_line_after_an_empty_front_matter_block_belongs_to_its_block` pass.
+- **Approval:** approved
+- **Detail:** [Patching and moves](spec/patching-and-moves.md#parser-notes)
+
+#### REQ-PAT-17: A written value reads back
+
+After a property patch the key MUST read back as the requested value, with other properties and the surrounding body unchanged. Otherwise the patch MUST be refused with a diagnostic naming the key, changing no bytes. Spaces around an inline value are not part of it.
+
+- **Done when:** `an_inline_value_that_would_not_read_back_is_refused`, `an_inline_value_that_reaches_past_its_own_text_is_refused`, `inline_values_that_read_back_are_written`, `a_refused_property_edit_leaves_the_file_and_the_draft_unchanged`, `spaces_around_an_inline_value_are_trimmed_not_refused` pass.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Patching and moves](spec/patching-and-moves.md#the-patcher)
+
+#### REQ-PAT-18: A list edit keeps its comment
+
+Setting a list item MUST leave a comment on its line as a comment.
+
+- **Done when:** `setting_an_empty_list_item_keeps_its_comment_apart` pass.
+- **Approval:** approved
+- **Detail:** [Patching and moves](spec/patching-and-moves.md#the-patcher)
+
+#### REQ-PAT-19: New names can be linked
+
+Creating or renaming MUST refuse a new name holding `#`, `^`, `[` or `]` before anything is written. Names that already exist keep working and can be renamed. Rewritten Markdown links MUST encode `#` and `%`.
+
+- **Done when:** `a_new_name_that_links_cannot_spell_is_refused_and_writes_nothing`, `existing_names_that_links_cannot_spell_can_still_be_moved_and_renamed`, `markdown_links_encode_hash_and_percent`, `a_markdown_link_naming_a_file_with_a_hash_follows_that_file`, `a_wikilink_is_never_rewritten_into_a_folder_it_cannot_spell` pass.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Patching and moves](spec/patching-and-moves.md#renames)
+
+#### REQ-PAT-20: A rename sees every save
+
+A rename MUST plan from an index that holds every save made before it. If saves keep arriving, it MUST be refused with no write.
+
+- **Done when:** `a_rename_right_after_a_save_rewrites_the_saved_link`, `a_rename_rewrites_a_link_saved_while_it_waited_for_the_index` pass.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Patching and moves](spec/patching-and-moves.md#renames)
 
 ### PRP: Properties and schemas
 

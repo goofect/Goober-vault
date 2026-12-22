@@ -92,7 +92,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 
 | ID | State | Evidence |
 | --- | --- | --- |
-| REQ-PAT-01 | verified | `maps_mixed_line_endings_and_preserves_untouched_bytes`, `bom_round_trips_and_normalization_is_explicit`, `rejects_offsets_inside_utf8_characters_surrogates_and_crlf` (CI) |
+| REQ-PAT-01 | verified | `maps_mixed_line_endings_and_preserves_untouched_bytes`, `bom_round_trips_and_normalization_is_explicit`, `rejects_offsets_inside_utf8_characters_surrogates_and_crlf`, `an_edit_beside_a_lone_cr_never_joins_two_line_breaks_into_one`, `every_small_edit_keeps_the_editor_text_and_the_untouched_bytes` (CI) |
 | REQ-PAT-02 | verified | `invalid_utf8_note_is_read_only_to_the_patch_command`, `link_slot_patch_refuses_a_non_utf8_note_without_changing_its_bytes` (CI) |
 | REQ-PAT-03 | built | The named tests check `property.value` and `task.toggle` (CI). `an_added_property_goes_before_the_blocks_anchor` and `patch_removes_a_property_through_the_revision_checked_core_path` check `property.add` and `property.remove`, but the rule does not name them and neither uses a BOM |
 | REQ-PAT-04 | verified | `saving_unchanged_text_does_not_touch_the_file`, the write every property patch goes through; `frontmatter_span_patching_preserves_the_d46_lossless_yaml_corpus` shows that a no-op patch yields the same bytes (CI) |
@@ -104,6 +104,14 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-PAT-10 | verified | `parses_declared_templates_without_expanding_them`, `keeps_unicode_constructor_templates_literal`, `template_values_that_look_like_templates_are_inserted_as_written` (CI) |
 | REQ-PAT-11 | not built | The shared syntax spec has a block `$$` case only |
 | REQ-PAT-12 | waiting | The spike has not been run |
+| REQ-PAT-13 | verified | `moving_a_tab_nested_item_keeps_its_sibling`, `extracting_a_nested_item_keeps_the_list_around_it`, `a_move_that_would_change_a_remaining_block_is_refused`, `recovery_leaves_a_block_whose_removal_would_now_change_others` (CI) |
+| REQ-PAT-14 | verified | `moving_a_nested_item_with_children_completes`, `a_destination_ending_in_an_unclosed_fence_or_comment_is_refused`, `a_change_inside_a_list_item_is_refused` (CI) |
+| REQ-PAT-15 | verified | `removing_the_last_item_of_an_unindented_list_keeps_the_front_matter_valid`, `a_front_matter_patch_that_breaks_the_yaml_or_changes_another_property_is_refused` (CI) |
+| REQ-PAT-16 | verified | `an_empty_front_matter_block_does_not_swallow_the_body`, `removing_the_only_property_leaves_the_body_readable`, `a_property_line_after_an_empty_front_matter_block_belongs_to_its_block` (CI) |
+| REQ-PAT-17 | verified | `an_inline_value_that_would_not_read_back_is_refused`, `an_inline_value_that_reaches_past_its_own_text_is_refused`, `inline_values_that_read_back_are_written`, `a_refused_property_edit_leaves_the_file_and_the_draft_unchanged`, `spaces_around_an_inline_value_are_trimmed_not_refused` (CI) |
+| REQ-PAT-18 | verified | `setting_an_empty_list_item_keeps_its_comment_apart` (CI) |
+| REQ-PAT-19 | verified | `a_new_name_that_links_cannot_spell_is_refused_and_writes_nothing`, `existing_names_that_links_cannot_spell_can_still_be_moved_and_renamed`, `markdown_links_encode_hash_and_percent`, `a_markdown_link_naming_a_file_with_a_hash_follows_that_file`, `a_wikilink_is_never_rewritten_into_a_folder_it_cannot_spell` (CI) |
+| REQ-PAT-20 | verified | `a_rename_right_after_a_save_rewrites_the_saved_link`, `a_rename_rewrites_a_link_saved_while_it_waited_for_the_index` (CI) |
 
 ## PRP: Properties and schemas
 

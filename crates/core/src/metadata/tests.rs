@@ -297,6 +297,36 @@ fn set_replaces_the_whole_multi_line_value() {
 }
 
 #[test]
+fn removing_the_only_property_leaves_the_body_readable() {
+    for newline in ["\n", "\r\n"] {
+        for bom in ["", "\u{feff}"] {
+            let note = |text: &str| format!("{bom}{}", text.replace('\n', newline));
+            let body = "first part #topic\n\n---\n\nsecond part\n";
+            let source = note(&format!("---\nowner: me\n---\n{body}"));
+            let output = patched(&source, "owner", PropertyPatch::Remove).unwrap();
+            assert_eq!(output, note(&format!("---\n---\n{body}")));
+            let analysis = analyze(&output);
+            assert_eq!(analysis.tags.len(), 1, "{output:?}");
+            assert_eq!(analysis.blocks[0].kind, "paragraph");
+            // The empty block still takes a property.
+            let value = PropertyPatch::Add(Value::String("me".into()));
+            assert_eq!(patched(&output, "owner", value).unwrap(), source);
+        }
+    }
+}
+
+#[test]
+fn a_property_line_after_an_empty_front_matter_block_belongs_to_its_block() {
+    let source = "---\n---\nstatus:: open\n\n---\n";
+    let analysis = analyze(source);
+    let ids = (0..analysis.blocks.len())
+        .map(|i| format!("b{i}"))
+        .collect::<Vec<_>>();
+    let metadata = extract_properties(source, &analysis, &ids);
+    assert_eq!(metadata.properties[0].block_id.as_deref(), Some("b0"));
+}
+
+#[test]
 fn remove_takes_every_line_of_the_value() {
     let cases = [
         "---\ntags:\n  - a\n  - b\nother: 1\n---\nbody\n",
@@ -610,6 +640,83 @@ fn removing_the_last_block_item_keeps_an_empty_list_value() {
             .as_vec()
             .is_some_and(Vec::is_empty)
     );
+}
+
+#[test]
+fn removing_the_last_item_of_an_unindented_list_keeps_the_front_matter_valid() {
+    for newline in ["\n", "\r\n"] {
+        for bom in ["", "\u{feff}"] {
+            for key in ["tags", "aliases", "group"] {
+                let source = format!("---\n{key}:\n- x\nowner: me\n---\nbody\n");
+                let source = format!("{bom}{}", source.replace('\n', newline));
+                let output = patched(&source, key, PropertyPatch::RemoveListItem(0)).unwrap();
+                let expected = format!("---\n{key}:\n  []\nowner: me\n---\nbody\n");
+                assert_eq!(output, format!("{bom}{}", expected.replace('\n', newline)));
+                let lf = output.trim_start_matches('\u{feff}').replace("\r\n", "\n");
+                assert_eq!(front_matter(&lf)["owner"].as_str(), Some("me"));
+                assert_eq!(front_matter(&lf)[key].as_vec().map(Vec::len), Some(0));
+                // The emptied list is still a list that takes items.
+                let item = ListItemPatch {
+                    index: 0,
+                    value: Value::String("y".into()),
+                };
+                let again = patched(&output, key, PropertyPatch::SetListItem(item)).unwrap();
+                let again = again.trim_start_matches('\u{feff}').replace("\r\n", "\n");
+                assert_eq!(front_matter(&again)[key][0].as_str(), Some("y"));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_front_matter_patch_that_breaks_the_yaml_or_changes_another_property_is_refused() {
+    let two = |value: &str| PropertyPatch::Set(Value::String(value.into()));
+    for (source, key, patch) in [
+        // The alias would be left without its anchor.
+        ("---\na: &n 1\nb: *n\n---\n", "a", PropertyPatch::Remove),
+        ("---\na: &n 1\nb: *n\n---\n", "a", two("2")),
+        // Still valid YAML, but `c` would silently take the other anchor.
+        (
+            "---\na: &n 1\nb: &n 2\nc: *n\n---\n",
+            "b",
+            PropertyPatch::Remove,
+        ),
+        // A sequence cannot take a key.
+        (
+            "---\n- a\n---\nbody\n",
+            "k",
+            PropertyPatch::Add(Value::Bool(true)),
+        ),
+    ] {
+        for source in [source.to_string(), source.replace('\n', "\r\n")] {
+            let result = patched(&source, key, patch.clone());
+            assert!(
+                matches!(result, Err(Error::UnsafePatch(_))),
+                "{source:?} {patch:?} gave {result:?}"
+            );
+        }
+    }
+    // Front matter that already does not parse can still be edited line by line.
+    let broken = "---\na: [\nb: 1\n---\n";
+    let output = patched(broken, "b", PropertyPatch::Set(Value::from(2))).unwrap();
+    assert_eq!(output, "---\na: [\nb: 2\n---\n");
+}
+
+#[test]
+fn a_front_matter_patch_is_accepted_when_the_body_holds_properties() {
+    let source = "---\nowner: me\n---\n# Alpha\n\nstatus:: open\n\n- [due:: x] item\n";
+    let analysis = analyze(source);
+    let ids = (0..analysis.blocks.len())
+        .map(|i| format!("b{i}"))
+        .collect::<Vec<_>>();
+    let metadata = extract_properties(source, &analysis, &ids);
+    for patch in [
+        PropertyPatch::Remove,
+        PropertyPatch::Set(Value::String("you".into())),
+    ] {
+        let target = PropertyTarget::File;
+        patch_source(source, &analysis, &ids, &metadata, &target, "owner", &patch).unwrap();
+    }
 }
 
 #[test]
@@ -2386,4 +2493,256 @@ fn deleting_one_of_two_identical_blocks_does_not_pass_its_identity_to_the_other(
 fn a_hash_in_a_heading_does_not_split_its_path() {
     let fingerprints = fingerprints_of("N.md", "# C# and F#\n\ntext\n");
     assert_eq!(fingerprints[1].heading_path, ["C# and F#"]);
+}
+
+/// Patches `key` in whichever block holds it, or adds it to the first block.
+fn patched_inline(source: &str, key: &str, patch: PropertyPatch) -> Result<String> {
+    let analysis = analyze(source);
+    let ids = (0..analysis.blocks.len())
+        .map(|i| format!("b{i}"))
+        .collect::<Vec<_>>();
+    let metadata = extract_properties(source, &analysis, &ids);
+    let id = metadata
+        .properties
+        .iter()
+        .find(|p| p.key == key)
+        .and_then(|p| p.block_id.clone())
+        .unwrap_or_else(|| "b0".into());
+    let target = PropertyTarget::Block(id);
+    patch_source(source, &analysis, &ids, &metadata, &target, key, &patch)
+}
+
+fn assert_refused(source: &str, key: &str, patch: PropertyPatch) {
+    match patched_inline(source, key, patch.clone()) {
+        Err(Error::UnsafePatch(message)) => assert!(
+            message.contains(&format!("'{key}'")) && message.contains("edit the note's source"),
+            "{source:?} {patch:?}: {message}"
+        ),
+        other => panic!("{source:?} {patch:?} gave {other:?}"),
+    }
+}
+
+#[test]
+fn an_inline_value_that_would_not_read_back_is_refused() {
+    let values = [
+        "item #3",
+        "see # notes",
+        "#topic",
+        "",
+        "true",
+        "null",
+        "007",
+        "12",
+        "[a]",
+        "one\n# injected heading",
+        "one\rtwo",
+    ];
+    for newline in ["\n", "\r\n"] {
+        for value in values {
+            let value = Value::String(value.into());
+            for source in ["status:: open\n", "x [status:: open] tail\n"] {
+                let source = source.replace('\n', newline);
+                assert_refused(&source, "status", PropertyPatch::Set(value.clone()));
+            }
+            let source = format!("text{newline}");
+            assert_refused(&source, "status", PropertyPatch::Add(value.clone()));
+        }
+        // `]` and `)` end a span; `^x` ending a line is the block's anchor.
+        for (source, value) in [
+            ("x [status:: open] tail\n", "a]b"),
+            ("x (status:: open) tail\n", "a)b"),
+            ("status:: open\n", "^x"),
+            ("status:: open\n", "item ^x"),
+        ] {
+            let patch = PropertyPatch::Set(Value::String(value.into()));
+            assert_refused(&source.replace('\n', newline), "status", patch);
+        }
+    }
+}
+
+#[test]
+fn spaces_around_an_inline_value_are_trimmed_not_refused() {
+    let patch = PropertyPatch::Set(Value::String(" Alpha \t".into()));
+    let source = "x [status:: open] tail\n";
+    assert_eq!(
+        patched_inline(source, "status", patch).unwrap(),
+        "x [status:: Alpha] tail\n"
+    );
+}
+
+#[test]
+fn an_inline_value_that_reaches_past_its_own_text_is_refused() {
+    for (source, value) in [
+        // A comment closed further down hides the text between.
+        ("status:: open\nmore --> text\n", "<!--"),
+        // Backticks pair up and turn the next line, with its property, into code.
+        ("status:: open\nother:: ` end\n", "`"),
+        // Math swallows a tag.
+        ("status:: open\nfoo #topic\n$$\n", "$$"),
+        // A link that closes on a later line.
+        ("status:: open\nAlpha]] text\n", "[["),
+        // A pipe adds a table cell, and the last one is dropped.
+        (
+            "| h | i |\n|---|---|\n| [status:: open] | #topic |\n",
+            "a|b",
+        ),
+        ("| h |\n|---|\n| [status:: open] |\n", "[[Alpha|Beta]]"),
+        // The line turns into the header of a table.
+        ("status:: open\n|---|\n", "|"),
+    ] {
+        for source in [source.to_string(), source.replace('\n', "\r\n")] {
+            let patch = PropertyPatch::Set(Value::String(value.into()));
+            assert_refused(&source, "status", patch);
+        }
+    }
+}
+
+#[test]
+fn inline_values_that_read_back_are_written() {
+    use serde_json::json;
+    let text = |value: &str| Value::String(value.into());
+    let cases = [
+        (json!(5), "5"),
+        (json!(-3), "-3"),
+        (json!(1.5), "1.5"),
+        (json!(1e300), "1e+300"),
+        (json!(i64::MIN), "-9223372036854775808"),
+        (json!(true), "true"),
+        (json!(false), "false"),
+        (Value::Null, "null"),
+        // The inspector sends an integer beyond 2^53 as a string.
+        (text("9007199254740993"), "9007199254740993"),
+    ]
+    .map(|(value, written)| (value, written.to_string()))
+    .into_iter()
+    .chain(
+        [
+            "Alpha",
+            "item C#",
+            "issue#3",
+            "don't",
+            "a: b",
+            "a, b",
+            "2026-12-22",
+            "é 😀",
+            "**bold** text",
+            "5*3",
+            "a|b",
+            "C:\\folder",
+            "https://example.org/a#b",
+            "see https://example.org",
+            "[[Beta]]",
+            "[[Beta|shown]] and [[Gamma]]",
+            "[site](https://example.org)",
+            "[local](Beta.md)",
+        ]
+        .into_iter()
+        .map(|value| (text(value), value.to_string())),
+    );
+    for (value, written) in cases {
+        for newline in ["\n", "\r\n"] {
+            for bom in ["", "\u{feff}"] {
+                for template in [
+                    "status:: VALUE\nother:: 2*2\n",
+                    "- item [status:: VALUE] tail #topic [[Alpha]]\n",
+                    "# Title\nstatus:: VALUE\n\ntext\n",
+                ] {
+                    let note = |value: &str| {
+                        let body = template.replace("VALUE", value).replace('\n', newline);
+                        // A `key::` line right after a BOM is not read as a property.
+                        format!("{bom}{newline}{body}")
+                    };
+                    let patch = PropertyPatch::Set(value.clone());
+                    let output = patched_inline(&note("open"), "status", patch.clone())
+                        .unwrap_or_else(|e| panic!("{template:?} {value:?}: {e}"));
+                    assert_eq!(output, note(&written));
+                }
+            }
+        }
+        let added = patched_inline("text\n", "status", PropertyPatch::Add(value.clone()))
+            .unwrap_or_else(|e| panic!("add {value:?}: {e}"));
+        assert_eq!(added, format!("text\nstatus:: {written}\n"));
+    }
+    let caret = PropertyPatch::Set(text("^x"));
+    let output = patched_inline("x [status:: open] tail\n", "status", caret);
+    assert_eq!(output.unwrap(), "x [status:: ^x] tail\n");
+    // Lists quote their items, so what a bare value cannot hold, an item can.
+    let item = ListItemPatch {
+        index: 1,
+        value: text("item #3"),
+    };
+    let output = patched_inline("tags:: [a]\n", "tags", PropertyPatch::SetListItem(item));
+    assert_eq!(output.unwrap(), "tags:: [a, \"item #3\"]\n");
+    let output = patched_inline("tags:: [a]\n", "tags", PropertyPatch::RemoveListItem(0));
+    assert_eq!(output.unwrap(), "tags:: []\n");
+    let output = patched_inline("a:: 1\n\nb:: 2\n", "a", PropertyPatch::Remove);
+    assert_eq!(output.unwrap(), "\nb:: 2\n");
+}
+
+#[test]
+fn a_refused_property_edit_leaves_the_file_and_the_draft_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = "\u{feff}# Title\r\nstatus:: open\r\ntext\r\n";
+    fs::write(dir.path().join("item.md"), source).unwrap();
+    let vault = Vault::open(dir.path()).unwrap();
+    let base = vault.read_note("item.md").unwrap().revision;
+    let local = tempfile::tempdir().unwrap();
+    let catalog = Catalog::open(dir.path(), &local.path().join("device.json")).unwrap();
+    let analysis = analyze(source);
+    let fingerprints = block_fingerprints("item.md", source, &analysis);
+    let id = catalog
+        .identities_or_provisional(&fingerprints, source)
+        .unwrap()[0]
+        .clone();
+    let target = PropertyTarget::Block(id);
+    let patch = PropertyPatch::Set(Value::String("item #3".into()));
+    let saved = patch_property(
+        &vault,
+        &catalog,
+        "item.md",
+        &base,
+        target.clone(),
+        "status",
+        patch.clone(),
+    );
+    assert!(matches!(saved, Err(Error::UnsafePatch(_))), "{saved:?}");
+    let previewed = preview_property_patch(
+        &vault, &catalog, "item.md", &base, source, target, "status", patch,
+    );
+    assert!(matches!(previewed, Err(Error::UnsafePatch(_))));
+    assert_eq!(
+        fs::read_to_string(dir.path().join("item.md")).unwrap(),
+        source
+    );
+}
+
+#[test]
+fn setting_an_empty_list_item_keeps_its_comment_apart() {
+    for newline in ["\n", "\r\n"] {
+        for bom in ["", "\u{feff}"] {
+            for (value, written) in [
+                (Value::String("a".into()), "a"),
+                (Value::String("br]acket".into()), "\"br]acket\""),
+                (Value::from(5), "5"),
+                (Value::Bool(true), "true"),
+            ] {
+                for (before, after) in [
+                    ("-  # fill in", "-  VALUE # fill in"),
+                    ("  - # fill in", "  - VALUE # fill in"),
+                ] {
+                    let note = |item: &str| {
+                        let text = format!("---\nlist:\n{item}\nowner: me\n---\nbody\n");
+                        format!("{bom}{}", text.replace('\n', newline))
+                    };
+                    let item = ListItemPatch {
+                        index: 0,
+                        value: value.clone(),
+                    };
+                    let output = patched(&note(before), "list", PropertyPatch::SetListItem(item))
+                        .unwrap_or_else(|e| panic!("{before:?} {value:?}: {e}"));
+                    assert_eq!(output, note(&after.replace("VALUE", written)));
+                }
+            }
+        }
+    }
 }

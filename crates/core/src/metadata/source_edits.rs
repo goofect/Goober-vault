@@ -300,6 +300,8 @@ pub(super) fn remove_list_item(
     }
     if item_spans.len() == 1 {
         let terminator = raw.get(line_end..after_line).unwrap_or_default();
+        // At the key's own column `[]` would not be the key's value: indent it past the key.
+        let indent = if indent == 0 { 2 } else { indent };
         let replacement = format!("{}[]{terminator}", " ".repeat(indent));
         return replace_source_span(
             offsets,

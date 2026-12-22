@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// How often a rename waits again for saves that landed while it waited for the index.
+const RENAME_INDEX_ATTEMPTS: u32 = 8;
+
 impl VaultSession {
     /// Creates a note (adding `.md` if the path has none). Never replaces a file.
     pub fn create_note(&self, path: &str, text: &str) -> Result<String> {
@@ -71,7 +74,7 @@ impl VaultSession {
     /// meanwhile are left alone and listed as skipped.
     pub fn rename(&self, from: &str, to: &str) -> Result<RenameReport> {
         self.writable()?;
-        let _save = self.shared.save_lock.lock().unwrap();
+        let _save = self.lock_saves_with_current_index()?;
         let vault = self.vault();
         let mut snapshots = note_identity_snapshots(&self.shared.catalog, &vault, Some(from));
         let report = {
@@ -94,6 +97,43 @@ impl VaultSession {
         self.after_move(&report);
         identity_result?;
         Ok(report)
+    }
+
+    /// Takes the save lock with every earlier save indexed. A rename finds the links to
+    /// rewrite in the index, so a save it has not read would keep the old name.
+    fn lock_saves_with_current_index(&self) -> Result<std::sync::MutexGuard<'_, ()>> {
+        for _ in 0..RENAME_INDEX_ATTEMPTS {
+            // The barrier takes the save lock itself and the index writer may need it, so
+            // the lock cannot be held while waiting.
+            self.wait_for_index_barrier()?;
+            let save = self.shared.save_lock.lock().unwrap();
+            if !self.has_unindexed_save()? {
+                return Ok(save);
+            }
+        }
+        Err(Error::StalePlan(
+            "notes are still being saved; try the rename again".into(),
+        ))
+    }
+
+    /// Whether a note this app saved is on disk in a version the index has not read.
+    fn has_unindexed_save(&self) -> Result<bool> {
+        let pending = self.shared.pending_saves.lock().unwrap().clone();
+        let reader = self.shared.reader.lock().unwrap();
+        for (path, hash) in pending {
+            let behind = reader
+                .indexed_hash(&path)?
+                .is_some_and(|indexed| indexed != hash);
+            // An entry whose file has changed again since is not waiting on this app.
+            if behind
+                && crate::vault::is_note(std::path::Path::new(&path))
+                && std::fs::read(self.shared.root.join(&path))
+                    .is_ok_and(|bytes| blake3::hash(&bytes).to_hex().as_str() == hash)
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Undoes the last rename this vault had, if nothing has taken its old place.
@@ -203,3 +243,6 @@ impl VaultSession {
         self.vault().lookup(path).ok().map(|e| e.kind)
     }
 }
+
+#[cfg(test)]
+mod tests;
