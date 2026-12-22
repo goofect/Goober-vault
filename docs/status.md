@@ -264,7 +264,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-WRK-25 | verified | `wording.test.mjs`, `has no separate command for the JSON editor: the layout maker opens it` (CI) |
 | REQ-WRK-26 | verified | `Arrange.test.tsx`, `arrangeTree.test.ts`, `drawing.test.ts`, `arranging_moves_panels_with_their_ids_and_keeps_unknown_members`, `an_arrangement_that_copies_or_invents_a_part_changes_nothing`, `an_arrangement_of_a_file_that_changed_is_a_conflict` (CI). Not tried with a screen reader |
 | REQ-WRK-27 | verified | `StandalonePanels.test.tsx`, "opens the folded dock that holds it, and says when there is none" in `Workspace.test.tsx`, `sidebar_lists_are_panel_kinds_that_need_nothing_chosen` (CI) |
-| REQ-WRK-28 | verified | `dockRoom.test.ts`, "lets one space fill the window, and shows them all again" and "folds a side that leaves the middle too narrow, and keeps it open once asked" in `Workspace.test.tsx` (CI) |
+| REQ-WRK-28 | verified | `dockRoom.test.ts`, `foldedSpaces.test.ts`, "lets one space fill the window, and shows them all again", "folds a side that leaves the middle too narrow, and keeps it open once asked" and "remembers the strip on this device, and opens it when its name is chosen" in `Workspace.test.tsx`, `folded_spaces_are_device_local_and_old_state_has_none` (CI). Not tried with a screen reader |
 
 ## EXT: Extensions and CLI
 

@@ -6,7 +6,12 @@ const [filled, setFilled] = createSignal<{ areaId: string; groupId: string } | n
 export const filledSpace = filled;
 export const setFilledSpace = setFilled;
 
-/** Lets a space fill the window, or shows them all again. Without a panel it is the focused one. */
+/** Folds a space to a strip, or opens it. Without a panel it is the space used last. */
+export function toggleFold(panelId?: string) {
+  window.dispatchEvent(new CustomEvent("workspace:fold", { detail: { panelId } }));
+}
+
+/** Lets a space fill the window, or shows them all again. Without a panel it is the space used last. */
 export function toggleFill(panelId?: string) {
   window.dispatchEvent(new CustomEvent("workspace:fill", { detail: { panelId } }));
 }

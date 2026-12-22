@@ -60,10 +60,17 @@
   }
   /* While one space fills the window, the others are out of sight and out of reach. */
   .workspace-dock[inert], .workspace-main[inert] { visibility: hidden; border-width: 0; }
-  .workspace-panel-drag, .workspace-panel-fill { @apply flex min-h-7 min-w-7 items-center justify-center rounded-sm border border-line bg-bg-raised text-fg; }
+  /* A folded space shows only its names, on a strip. Choosing one opens it. */
+  .workspace-space-folded .dv-content-container { visibility: hidden; }
+  .workspace-dock .workspace-space-folded .dv-tabs-and-actions-container.dv-single-tab { display: flex; }
+  .workspace-shell .workspace-space-folded .dv-tab .dv-default-tab-action { display: none; }
+  .workspace-space-folded .dv-tabs-and-actions-container { width: 100%; }
+  .workspace-theme .workspace-space-folded .dv-tabs-container-vertical { align-items: center; padding: calc(2 * var(--space)) 0; }
+  .workspace-theme .workspace-space-folded .dv-tabs-container-vertical .dv-tab { height: auto; width: calc(var(--dock-strip-size) - 8px); max-width: none; padding: calc(2 * var(--space)) 0; border-bottom: var(--border-width) solid transparent; }
+  .workspace-panel-drag, .workspace-panel-fill, .workspace-panel-fold { @apply flex min-h-7 min-w-7 items-center justify-center rounded-sm border border-line bg-bg-raised text-fg; }
   .workspace-panel-drag { cursor: grab; }
   .workspace-panel-drag:active { cursor: grabbing; }
-  .workspace-panel-drag:focus-visible, .workspace-panel-fill:focus-visible { outline: var(--focus-ring); }
+  .workspace-panel-drag:focus-visible, .workspace-panel-fill:focus-visible, .workspace-panel-fold:focus-visible { outline: var(--focus-ring); }
   .workspace-panel-move { @apply relative shrink-0 text-label text-fg-muted; }
   .workspace-panel-move summary { @apply w-fit cursor-pointer rounded-sm px-1 py-0.5; }
   .workspace-panel-move summary:focus-visible { outline: var(--focus-ring); }
