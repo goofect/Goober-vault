@@ -372,6 +372,7 @@
   @media (any-hover: hover) { .tag-row:hover { @apply bg-bg; } }
 
   .outline-list { @apply flex-1 min-h-0 overflow-auto; }
+  .outline-list ul { @apply m-0 list-none p-0; }
   .outline-row {
     @apply block w-full truncate pr-2 bg-transparent text-left border-0 rounded-md cursor-pointer;
     height: var(--row-height);
@@ -379,6 +380,7 @@
     unicode-bidi: plaintext;
   }
   @media (any-hover: hover) { .outline-row:hover { @apply bg-bg; } }
+  .outline-row[aria-current] { @apply bg-selection font-semibold; }
 
   /* Search results */
   .results { @apply flex-1 min-h-0 overflow-auto; }
