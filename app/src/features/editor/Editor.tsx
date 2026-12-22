@@ -20,6 +20,7 @@ import { setCursorPosition } from "./cursor";
 import { followNoteRuleStyles, liveBlockEnd, ruleLineStyles, setRuleLineStyles } from "../rules";
 import { RuleDiagnostics } from "./RuleDiagnostics";
 import { onAppearanceChange } from "../../state/appearance";
+import { composing } from "../../ime";
 
 export interface EditorProps {
   path: string;
@@ -443,8 +444,9 @@ export function Editor(props: EditorProps) {
   }
 
   return (
-    <section
+    <div
       class="editor"
+      role="group"
       aria-label="Editor"
       data-note-path={session()?.path() ?? props.path}
       data-schema-ids={JSON.stringify(schemaIds())}
@@ -536,8 +538,10 @@ export function Editor(props: EditorProps) {
             aria-label="Title (renames the note)"
             title={titleOf(session()?.path() ?? props.path)}
             spellcheck={false}
+            readOnly={!props.onRename}
             value={titleOf(session()?.path() ?? props.path)}
             onKeyDown={(ev) => {
+              if (composing(ev)) return;
               if (ev.key === "Enter" || ev.key === "ArrowDown") {
                 ev.preventDefault();
                 view?.focus();
@@ -552,6 +556,6 @@ export function Editor(props: EditorProps) {
           {props.footer}
         </div>
       </div>
-    </section>
+    </div>
   );
 }

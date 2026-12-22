@@ -11,6 +11,7 @@ The `record` panel follows the active note or block.
 - Array controls follow the schema's `items`: `type`, `enum`, `format`, `minimum`, `maximum`, `x-notes.widget`, and `x-notes.kind` (`REQ-EDT-06`).
 - A link slot's picker ranks and labels like `[[` completion and stays inside the predicate's `range` (`REQ-EDT-07`).
 - A muted default has "Set value". A field with no default has no such action (`REQ-EDT-08`).
+- A failed load says why. The message goes when a later load succeeds.
 
 ## Sessions and mirrors
 
@@ -30,7 +31,7 @@ The file goes in the note's folder. A pasted one is named `Pasted image YYYYMMDD
 
 ## Outline
 
-A third sidebar tab beside Notes and Tags lists the open note's headings. It reloads when the note or the index changes, and a note without headings says so. Left, Right, Home and End move between the tabs, and `show-outline` opens it (`REQ-EDT-02`).
+A third sidebar tab beside Notes and Tags lists the open note's headings. It reloads when the note or the index changes, and a note without headings says so. The headings are nested lists. The one the cursor is under is marked as current, and choosing one moves focus to the text. Left, Right, Home and End move between the tabs, and `show-outline` opens it (`REQ-EDT-02`).
 
 ## Reload and undo
 
