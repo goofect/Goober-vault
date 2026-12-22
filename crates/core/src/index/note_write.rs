@@ -174,10 +174,15 @@ pub(super) fn write_note(
     drop(fts_stmt);
 
     let mut stmt = tx.prepare_cached(
-        "INSERT INTO blocks(block_id, file_id, parent_id, ordinal, kind, task_status, line_start, line_end, byte_start, byte_end, anchor, anchor_status, heading_path)
-         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+        "INSERT INTO blocks(block_id, file_id, parent_id, ordinal, kind, task_status, line_start, line_end, byte_start, byte_end, anchor, anchor_status, heading_path, match_own, match_span, identity_key)
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
     )?;
-    for b in &analysis.blocks {
+    let pieces = crate::matching::outline(&file.text_lossy(), analysis);
+    for (b, piece) in analysis.blocks.iter().zip(&pieces) {
+        let key = options
+            .fingerprints
+            .get(b.ordinal as usize)
+            .and_then(|fingerprint| fingerprint.key().ok());
         let kind = if b.task_status.is_some() {
             "task"
         } else {
@@ -207,7 +212,10 @@ pub(super) fn write_note(
             b.byte_end,
             b.anchor,
             status,
-            b.heading_path
+            b.heading_path,
+            piece.own,
+            piece.span as i64,
+            key
         ])?;
     }
     let source = file.text();

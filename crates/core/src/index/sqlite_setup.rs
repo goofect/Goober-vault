@@ -141,6 +141,9 @@ CREATE TABLE blocks(
   anchor TEXT,                     -- identity: an authored ^id, or NULL
   anchor_status TEXT,              -- 'primary' | 'duplicate' | NULL
   heading_path TEXT,               -- generated location for headings, e.g. 'Intro#Details'
+  match_own TEXT NOT NULL DEFAULT '',   -- matching: type and own text, to carry IDs across the next change
+  match_span INTEGER NOT NULL DEFAULT 1, -- matching: blocks in this block's section or item, itself included
+  identity_key TEXT,               -- matching: the block's fingerprint in this revision
   UNIQUE(file_id, ordinal),
   UNIQUE(file_id, block_id),
   FOREIGN KEY(file_id, parent_id) REFERENCES blocks(file_id, block_id)

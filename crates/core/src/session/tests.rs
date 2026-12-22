@@ -9539,3 +9539,111 @@ fn a_saved_text_is_recorded_once_with_a_short_excerpt() {
     assert_eq!(block["excerpt"], "é".repeat(120));
     assert_eq!(records[0].payload["made"], "observed");
 }
+
+/// The `mark` value of each block that has one, by line.
+fn marks(session: &VaultSession) -> Vec<(u32, String)> {
+    let blocks = session.blocks("A.md").unwrap().blocks;
+    blocks
+        .iter()
+        .filter_map(|block| {
+            let mark = mark_of(session, &block.block.block_id)?;
+            Some((block.line, mark.as_str().unwrap_or_default().to_string()))
+        })
+        .collect()
+}
+
+/// A note with a `mark` on the given lines, then changed by another program.
+fn marked_then_changed(before: &str, lines: &[(u32, &str)], after: &str) -> (Device, VaultSession) {
+    let device = Device::new(&[("A.md", before)]);
+    let session = device.open();
+    for (line, mark) in lines {
+        let block = block_on_line(&session, "A.md", *line);
+        session
+            .set_app_property(&block, "mark", (*mark).into(), &[])
+            .unwrap();
+        rescan(&session);
+    }
+    device.write("A.md", after);
+    rescan(&session);
+    (device, session)
+}
+
+fn expected(marks: &[(u32, &str)]) -> Vec<(u32, String)> {
+    marks
+        .iter()
+        .map(|(line, mark)| (*line, mark.to_string()))
+        .collect()
+}
+
+#[test]
+fn a_value_follows_the_one_block_it_can_have_been() {
+    for (before, lines, after, then) in [
+        // an identical line added above
+        (
+            "intro\n\ncall back\n",
+            &[(3, "a")][..],
+            "call back\n\nintro\n\ncall back\n",
+            &[(5, "a")][..],
+        ),
+        // the first of two copies deleted
+        (
+            "call back\n\nmiddle\n\ncall back\n",
+            &[(1, "a"), (5, "b")],
+            "middle\n\ncall back\n",
+            &[(3, "b")],
+        ),
+        // two items swapped, each with a child that reads the same
+        (
+            "- Alpha\n  - done\n- Bravo\n  - done\n",
+            &[(2, "a"), (4, "b")],
+            "- Bravo\n  - done\n- Alpha\n  - done\n",
+            &[(2, "b"), (4, "a")],
+        ),
+        // a heading above renamed
+        (
+            "# Plan\n\n## Next\n\nalpha\n\nbravo\n",
+            &[(5, "a"), (7, "b")],
+            "# Plan 2027\n\n## Next\n\nalpha\n\nbravo\n",
+            &[(5, "a"), (7, "b")],
+        ),
+        // an anchored block rewritten and moved
+        (
+            "# One\n\ntext ^k1\n\n# Two\n",
+            &[(3, "a")],
+            "# One\n\n# Two\n\nother words ^k1\n",
+            &[(5, "a")],
+        ),
+    ] {
+        let (_device, session) = marked_then_changed(before, lines, after);
+        assert_eq!(marks(&session), expected(then), "{after:?}");
+    }
+}
+
+#[test]
+fn a_value_waits_for_a_person_when_two_blocks_could_hold_it() {
+    for (before, lines, after, waiting) in [
+        (
+            "call back\n",
+            &[(1, "a")][..],
+            "call back\n\ncall back\n",
+            1,
+        ),
+        (
+            "call back\n\ncall back\n",
+            &[(1, "a"), (3, "b")],
+            "call back\n",
+            2,
+        ),
+        ("alpha\n\nbravo\n", &[(3, "a")], "bravo\n\nalpha\n", 0),
+    ] {
+        let (device, session) = marked_then_changed(before, lines, after);
+        if waiting > 0 {
+            assert_eq!(marks(&session), [], "{after:?}");
+            assert_eq!(session.identity_reviews().len(), waiting, "{after:?}");
+        }
+        // Reopening does not attach it either.
+        let then = marks(&session);
+        drop(session);
+        assert_eq!(marks(&device.open()), then, "{after:?}");
+    }
+}
