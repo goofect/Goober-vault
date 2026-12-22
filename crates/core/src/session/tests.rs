@@ -8169,6 +8169,30 @@ fn an_attachment_is_saved_in_the_notes_folder_and_a_repeated_name_gets_a_new_one
 }
 
 #[test]
+fn an_attachment_name_loses_what_would_break_its_embed() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("Alpha.md"), "").unwrap();
+    let (_idx, session, _events) = open(&dir);
+    session.wait_for_index_barrier().unwrap();
+
+    for (name, saved) in [
+        ("shot#1.png", "shot-1.png"),
+        ("a [b]]c.png", "a -b--c.png"),
+        ("x^y|z.png", "x-y-z.png"),
+        // Still never replaces the file saved under the cleaned name.
+        ("shot]1.png", "shot-1 2.png"),
+    ] {
+        let created = session.save_attachment("Alpha.md", name, b"image").unwrap();
+        assert_eq!(created, saved, "{name}");
+        assert!(dir.path().join(saved).is_file(), "{name}");
+        // The embed's link names the whole file.
+        let html = crate::render_markdown(&format!("![[{created}]]")).html;
+        let href = format!("href=\"{}\"", saved.replace(' ', "%20"));
+        assert!(html.contains(&href), "{name}: {html}");
+    }
+}
+
+#[test]
 fn an_attachment_takes_a_name_no_other_file_in_the_vault_has() {
     // `![[photo.png]]` goes to one file in the whole vault, so the new one must not share it.
     let dir = tempfile::tempdir().unwrap();
