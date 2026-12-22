@@ -40,4 +40,4 @@ mount | grep -F "$work/mnt"
 
 cd "$root"
 PATH="$HOME/.cargo/bin:$PATH" NOTES_STORAGE_PROBE_NETWORK_DIR="$work/mnt" \
-  cargo test -p notes-core --lib storage_detection_platform_probe -- --nocapture
+  cargo test -p notes-core --lib storage_detection_platform_probe -- --ignored --nocapture
