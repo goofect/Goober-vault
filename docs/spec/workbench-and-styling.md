@@ -4,14 +4,16 @@ How the `WRK` rules of [the rulebook](../implementation-roadmap.md#wrk-workbench
 
 ## Layouts
 
-`.notes-app/layouts/<id>.json` declares panes, splits, tabs, and docks over the panel kinds `editor`, `file_tree`, `record`, `list`, `table`, `board`, `tree`, `graph`, `diagnostics`, and `canvas` (`REQ-WRK-03`).
+`.notes-app/layouts/<id>.json` declares panes, splits, tabs, and docks over the panel kinds `editor`, `file_tree`, `record`, `list`, `table`, `board`, `tree`, `diagnostics`, and `canvas` (`REQ-WRK-03`).
 
 | Panel | Carries |
 | --- | --- |
 | `file_tree`, `diagnostics` | Neither `source` nor `scope` |
 | `editor`, `record` | Neither; they follow a session |
-| `list`, `table`, `board`, `tree`, `graph` | `source`; a following `tree` defaults to `{ "focus": true }` |
+| `list`, `table`, `board`, `tree` | `source`; a following `tree` defaults to `{ "focus": true }` |
 | `canvas` | `view`, a saved view ID |
+
+A `canvas` panel shows a saved view whose file says `"kind": "graph"`. There is no `graph` panel kind.
 
 The `diagnostics` panel is the Problems panel. **All** lists vault diagnostics, identity reviews, conflicts and theme warnings together; **Conflicts**, **Reviews** and **Theme** show one of those three. Each list loads on its own, so one failed request does not hide the others. The status bar shows counts only (`REQ-WRK-07`).
 

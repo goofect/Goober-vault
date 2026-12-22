@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dropEdit, EMPTY_PANEL_FIELDS, makerOutline, moveTargets, nearestKey, newPanel, panelDescriptor, saveSizeEdits } from "./layoutMakerModel";
+import { PANEL_KINDS, dropEdit, EMPTY_PANEL_FIELDS, makerOutline, moveTargets, nearestKey, newPanel, panelDescriptor, saveSizeEdits } from "./layoutMakerModel";
 import type { LayoutDocument, LayoutNode } from "../../host";
 
 const raw = {
@@ -23,6 +23,7 @@ describe("layout maker model", () => {
 
   it("builds panel fields from the kind descriptor and refuses what the reader would reject", () => {
     expect(panelDescriptor("canvas").view).toBe(true);
+    expect(PANEL_KINDS).not.toContain("graph");
     expect(panelDescriptor("diagnostics").followFocus).toBe(false);
     expect(newPanel("canvas", EMPTY_PANEL_FIELDS).ok).toBe(false);
     expect(newPanel("canvas", { ...EMPTY_PANEL_FIELDS, view: "item" })).toEqual({ ok: true, panel: { kind: "canvas", view: "item" } });

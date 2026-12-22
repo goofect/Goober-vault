@@ -106,7 +106,7 @@
         },
         {
           "properties": {
-            "kind": { "enum": ["list", "table", "board", "graph"] },
+            "kind": { "enum": ["list", "table", "board"] },
             "source": { "$ref": "#/$defs/viewSource" },
             "follow_focus": { "type": "boolean" }
           },

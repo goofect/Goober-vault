@@ -484,15 +484,6 @@ pub enum LayoutPanelEntry {
         #[ts(type = "unknown")]
         raw: Value,
     },
-    Graph {
-        id: String,
-        name: String,
-        #[ts(type = "unknown")]
-        source: Value,
-        follow_focus: bool,
-        #[ts(type = "unknown")]
-        raw: Value,
-    },
     Canvas {
         id: String,
         name: String,
@@ -530,7 +521,6 @@ impl LayoutPanelEntry {
             Self::Table { .. } => "table",
             Self::Board { .. } => "board",
             Self::Tree { .. } => "tree",
-            Self::Graph { .. } => "graph",
             Self::Canvas { .. } => "canvas",
         }
     }
@@ -546,7 +536,6 @@ impl LayoutPanelEntry {
             | Self::Table { id, .. }
             | Self::Board { id, .. }
             | Self::Tree { id, .. }
-            | Self::Graph { id, .. }
             | Self::Canvas { id, .. } => Some(id),
         }
     }
@@ -562,7 +551,6 @@ impl LayoutPanelEntry {
             | Self::Table { name, .. }
             | Self::Board { name, .. }
             | Self::Tree { name, .. }
-            | Self::Graph { name, .. }
             | Self::Canvas { name, .. } => Some(name),
         }
     }
@@ -578,7 +566,6 @@ impl LayoutPanelEntry {
             | Self::Table { raw, .. }
             | Self::Board { raw, .. }
             | Self::Tree { raw, .. }
-            | Self::Graph { raw, .. }
             | Self::Canvas { raw, .. } => raw,
         }
     }
@@ -588,8 +575,7 @@ impl LayoutPanelEntry {
             Self::List { source, .. }
             | Self::Table { source, .. }
             | Self::Board { source, .. }
-            | Self::Tree { source, .. }
-            | Self::Graph { source, .. } => Some(source),
+            | Self::Tree { source, .. } => Some(source),
             _ => None,
         }
     }
@@ -616,7 +602,6 @@ impl LayoutPanelEntry {
             | Self::Table { name, .. }
             | Self::Board { name, .. }
             | Self::Tree { name, .. }
-            | Self::Graph { name, .. }
             | Self::Canvas { name, .. } => *name = next,
         }
     }
@@ -2277,13 +2262,13 @@ fn set_layout_panel_follow_focus(
     };
     if !matches!(
         kind,
-        "editor" | "record" | "list" | "table" | "board" | "tree" | "graph"
+        "editor" | "record" | "list" | "table" | "board" | "tree"
     ) {
         return false;
     }
     let default_follow_focus = match kind {
         "record" | "tree" => panel.get("target").is_none(),
-        "list" | "table" | "board" | "graph" => {
+        "list" | "table" | "board" => {
             panel.get("target").is_none()
                 && panel
                     .get("source")
@@ -3330,7 +3315,7 @@ fn parse_panel(
                 _ => unreachable!(),
             }
         }
-        "list" | "table" | "board" | "tree" | "graph" => {
+        "list" | "table" | "board" | "tree" => {
             if ["scope", "view"]
                 .iter()
                 .any(|field| object.contains_key(*field))
@@ -3466,13 +3451,6 @@ fn parse_panel(
                     tree,
                     raw,
                 },
-                "graph" => LayoutPanelEntry::Graph {
-                    id,
-                    name,
-                    source,
-                    follow_focus,
-                    raw,
-                },
                 _ => unreachable!(),
             }
         }
@@ -3510,7 +3488,6 @@ fn panel_label(kind: &str) -> Option<&'static str> {
         "table" => Some("Table"),
         "board" => Some("Board"),
         "tree" => Some("Tree"),
-        "graph" => Some("Graph"),
         "diagnostics" => Some("Diagnostics"),
         "canvas" => Some("Canvas"),
         _ => None,
