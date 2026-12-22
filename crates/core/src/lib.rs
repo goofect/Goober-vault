@@ -72,6 +72,8 @@ pub use index::{
     DEFAULT_TRAVERSE_DEPTH, ExportEdge, MAX_TRAVERSE_DEPTH, MAX_TRAVERSE_NODES, OntologyScheme,
     SkosFinding, Traversal, TraverseDirection, TraverseEdge, TraverseNode,
 };
+#[cfg(windows)]
+pub use lock::windows_file_id;
 pub use markdown::{
     Analysis, AnchorStatus, Block, Frontmatter, Link, LinkKind, Rendered, SyntaxFacts, Tag,
     analyze, render_markdown, sanitize_html, syntax_facts,
