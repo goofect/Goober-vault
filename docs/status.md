@@ -39,6 +39,10 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-STO-23 | not built | No such warning was found |
 | REQ-STO-24 | not built | The policy is not set; `SF_DATALESS` is checked before reading |
 | REQ-STO-25 | verified | `the_live_schema_differs_from_the_contract_only_where_a014_says` (CI) |
+| REQ-STO-26 | verified | `a_rename_into_a_linked_folder_is_refused_and_changes_nothing`, `a_rename_out_of_a_folder_that_became_a_link_is_refused`, `undo_is_refused_when_the_old_folder_became_a_link`, `undo_is_refused_when_what_moved_is_now_behind_a_link`, `finishing_or_undoing_a_rename_never_rewrites_through_a_linked_folder` |
+| REQ-STO-27 | verified | `trash_refuses_a_linked_trash_folder_and_deletes_nothing` |
+| REQ-STO-28 | verified | `a_linked_app_folder_is_refused_before_anything_is_written_through_it` |
+| REQ-STO-29 | verified | `a_read_only_note_opens_read_only_and_refuses_every_write`, `a_rename_leaves_links_in_a_read_only_note_and_lists_it`, `a_block_move_or_extract_from_a_read_only_note_writes_nothing`, `a_migration_skips_a_read_only_note`, `a_note_this_user_cannot_write_is_refused_although_others_can` |
 
 ## IDN: Identity and catalog
 
@@ -196,7 +200,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 
 | ID | State | Evidence |
 | --- | --- | --- |
-| REQ-EDT-01 | built | `attachment` tests and `imageInsert.test.ts` pass; not yet checked by hand on any system |
+| REQ-EDT-01 | built | `attachment` tests and `imageInsert.test.ts` pass; checked in the running app on Linux only, not on macOS or Windows |
 | REQ-EDT-02 | verified | `Outline.test.tsx` and the sidebar tab tests |
 | REQ-EDT-03 | verified | `sanitizer_removes_active_content`, `sanitizer_drops_only_the_classes_that_cover_the_window` (CI) |
 | REQ-EDT-04 | verified | `PropertyInspector.test.tsx` (CI) |
@@ -214,6 +218,9 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-EDT-16 | built | `threeWay.test.ts` checks the merge and `an_external_edit_pauses_writing_until_the_compare_is_resolved` the collaboration pause (CI). Neither checks that a clean note reloads; `session.test.ts` does, but the rule does not name it |
 | REQ-EDT-17 | verified | `session.undo.test.ts` (CI) |
 | REQ-EDT-18 | waiting | No recorded pass on physical devices |
+| REQ-EDT-19 | built | `linkGuard.test.ts` and `only_the_apps_own_page_may_load` pass; checked in the running app on Linux only, not on macOS or Windows |
+| REQ-EDT-20 | verified | `note_ids_are_prefixed`, `in_note_anchor_links_follow_the_prefixed_ids`, `attributes_that_name_an_id_are_prefixed_with_it` and `a_wikilink_to_a_heading_of_the_same_note_keeps_its_target` in the core crate, and `a_markdown_article_keeps_its_footnote_links` in the library crate (CI) |
+| REQ-EDT-21 | verified | `noteContainment.test.mjs` (CI) |
 
 ## WRK: Workbench and styling
 
