@@ -84,6 +84,8 @@ Rules: REQ-STO-09 and REQ-STO-10.
 
 A vault opens read-only when no local folder can hold the databases, or when its identity is broken (see [identity](identity-and-catalog.md#vault-identity)). The banner offers to choose a folder, and a rescan reads the files into the in-memory index.
 
+While the vault is read-only, the file tree has no context menu, rename field or dragging, the note title cannot be edited, and an image pasted or dropped into a note is answered with a notice. The keys and commands that create or trash a file are still listed; the host refuses them.
+
 ## Locks
 
 Rule: REQ-STO-11.
