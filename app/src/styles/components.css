@@ -316,7 +316,9 @@
     height: calc(6 * var(--space));
   }
   .sidebar-view .lucide { width: 14px; height: 14px; }
-  .sidebar-view[aria-selected="true"] { @apply text-fg; }
+  /* Underlined as well: the two text colours differ too little to carry it alone (WCAG 1.4.1). */
+  .sidebar-view[aria-selected="true"] { @apply text-fg; text-decoration-line: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; }
+  .sidebar-panel { @apply flex flex-col flex-1 min-h-0; }
   @media (any-hover: hover) { .sidebar-view:hover { @apply text-fg; } }
 
   /* File tree */
