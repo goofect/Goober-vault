@@ -164,6 +164,7 @@ mod identity_graph;
 mod links;
 mod note_identities;
 mod property_events;
+mod replayed;
 mod revisions;
 mod schema_versions;
 mod segments;
@@ -196,6 +197,7 @@ use links::*;
 use note_identities::*;
 #[allow(unused_imports)]
 use property_events::*;
+use replayed::*;
 
 pub(crate) use carry::Before;
 pub(crate) use revisions::EXCERPT_CHARS;
@@ -368,6 +370,13 @@ pub struct Catalog {
     /// How this device writes its own events (D40). Per-event until a caller chooses.
     event_layout: Mutex<EventLayout>,
     active_segment: Mutex<Option<ActiveSegment>>,
+    /// The files the events in memory were read from, while they are still as they were.
+    listed: Mutex<Option<Listing>>,
+    replayed: Mutex<Replayed>,
+    /// This device wrote records that bind IDs since bindings were last computed.
+    rebind: std::sync::atomic::AtomicBool,
+    #[cfg(test)]
+    reads: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
     fail_next_append: std::sync::atomic::AtomicBool,
 }
