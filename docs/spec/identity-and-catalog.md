@@ -73,7 +73,9 @@ A device unbinds only a block its own index held, in a note it saw change or dis
 
 Rules: REQ-IDN-12, REQ-IDN-14 and REQ-IDN-04.
 
-A review lists candidate matches for an orphaned block or note, with an excerpt of the old text. Candidates in the same note come first. A short, common line is not offered as moved to another note. Confirming writes a record every device follows. Dismissals are stored in `dismissed-reviews.json` per device, and a dismissed review returns when its set of candidates changes.
+A review lists candidate matches for an orphaned block or note, with an excerpt of the old text. A block review is raised only for an ID that an app value or a canvas card uses. Candidates in the same note come first: a block with no ID of its own that has the same `^id`, the same text, or at least half of the old words. Other notes offer a block with the same `^id` or the same text. A line under `short_line_chars` ([defaults.toml](../contracts/defaults.toml)) that is in several places is not offered as moved to another note.
+
+Confirming writes a record every device follows. Dismissals are stored in `dismissed-reviews.json` per device, and a dismissed review returns when its set of candidates changes. A note that is only unreadable or evicted is not treated as missing, so it raises no review.
 
 A file system ID may support a rename suggestion and never decides one, because it can be reused or can change on save.
 
@@ -110,9 +112,3 @@ Rules: REQ-IDN-23.
 Rules: REQ-IDN-08 to REQ-IDN-11 and REQ-IDN-23.
 
 Events live under `catalog/<device-id>/`. A file holding one event is named `<sequence>-<event-id>.json`, so a sync tool or a second writer cannot overwrite it, and a checkpoint lists the IDs of the events it covers. Outside sync folders a writer may append to a segment, which rolls over at 500 events or 1 MiB, and each line carries a hash. An unterminated last line left by a crash is dropped from the local segment when the vault opens. Folder syncing is judged from declared sync roots and detected providers. The provider scenarios are in [catalog-sync.md](../spikes/catalog-sync.md).
-
-## Reviews
-
-Rules: REQ-IDN-12 and REQ-IDN-14.
-
-A review lists candidate matches for an orphaned block or note. Dismissals are stored in `dismissed-reviews.json` per device, and a dismissed review returns when its set of candidates changes. A note that is only unreadable or evicted is not treated as missing, so it raises no review.

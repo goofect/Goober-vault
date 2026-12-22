@@ -582,7 +582,7 @@ Writing an app-only value on a block MUST mint a catalog ID for it first.
 
 Orphaned blocks and unmatched notes MUST show as reviews in `diagnostics`, computed on each device, and dismissals MUST persist across restarts. A review MUST be raised only for an ID that carries something, such as an app value or a canvas card, and MUST show the old excerpt and the candidates, those in the same note first.
 
-- **Done when:** `block_identity_reviews_survive_restart_and_dismissal_tracks_candidates`, `note_identity_reviews_survive_restart_and_match_dismissed_candidate_sets` pass, and a test to write rewrites a block that has a value and reads its excerpt and candidates.
+- **Done when:** `block_identity_reviews_survive_restart_and_dismissal_tracks_candidates`, `note_identity_reviews_survive_restart_and_match_dismissed_candidate_sets`, `a_rewritten_block_shows_its_old_text_and_can_be_relinked`, `candidates_in_the_same_note_come_first`, `a_block_that_carries_nothing_raises_no_review`, `a_block_that_only_a_canvas_card_holds_raises_a_review`, `a_short_common_line_is_not_offered_as_moved_to_another_note`, `a_dismissed_review_stays_dismissed_after_an_unrelated_edit` pass.
 - **Approval:** approved
 - **Detail:** [Identity and catalog](spec/identity-and-catalog.md#reviews)
 

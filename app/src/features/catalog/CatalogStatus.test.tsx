@@ -218,22 +218,45 @@ describe("CatalogStatus", () => {
     dispose();
   });
 
-  it("offers each exact candidate and Not the same block, and never relinks by itself", () => {
+  it("offers each exact candidate and Not the same block, and never relinks by itself", async () => {
     handleCatalogEvent({
       type: "identity_review_updated",
       reviews: [{
         block_id: "x:1", from_path: "A.md", anchor: "move-me", fingerprint, probable_move: true,
-        candidates: [{ block_id: "b:1", path: "B.md", matched_by: "authored_anchor" }],
+        excerpt: null,
+        candidates: [{ block_id: "b:1", path: "B.md", matched_by: "authored_anchor", line: 1, excerpt: "moved ^move-me" }],
       }],
     } as never);
     const { root, dispose } = mount();
     expect(root.textContent).toContain("1 block needs a look");
     expect(root.textContent).toContain("^move-me is gone from this note.");
     expect(host.blockIdentityRelink).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(find(root, "Same block as in B.md")).toBeDefined());
     find(root, "Same block as in B.md")!.click();
     expect(host.blockIdentityRelink).toHaveBeenCalledWith("x:1", "b:1");
     find(root, "Not the same block")!.click();
     expect(host.blockIdentityDismiss).toHaveBeenCalledWith("x:1", ["b:1"]);
+    dispose();
+  });
+
+  it("shows the old text and each candidate's line, and relinks only the one picked", async () => {
+    handleCatalogEvent({
+      type: "identity_review_updated",
+      reviews: [{
+        block_id: "x:2", from_path: "A.md", anchor: null, fingerprint, probable_move: false,
+        excerpt: "buy milk today",
+        candidates: [
+          { block_id: "p:1", path: "A.md", matched_by: "similar_text", line: 5, excerpt: "buy oat milk" },
+          { block_id: "p:2", path: "A.md", matched_by: "similar_text", line: 9, excerpt: "buy more milk" },
+        ],
+      }],
+    } as never);
+    const { root, dispose } = mount();
+    await vi.waitFor(() => expect(root.textContent).toContain("It read: “buy milk today”"));
+    expect(root.textContent).toContain("Line 5: “buy oat milk”");
+    expect(root.textContent).toContain("Line 9: “buy more milk”");
+    buttons(root).filter((button) => button.textContent?.includes("Same block as in A.md"))[1]!.click();
+    expect(host.blockIdentityRelink).toHaveBeenCalledWith("x:2", "p:2");
     dispose();
   });
 
