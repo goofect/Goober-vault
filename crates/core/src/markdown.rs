@@ -221,6 +221,28 @@ const RESERVED_CLASSES: &[&str] = &[
     "workspace-drag-ghost",
 ];
 
+/// Shown where a note asks for an image from the web (REQ-EDT-22).
+const WEB_IMAGE_PLACEHOLDER: &str = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='32'%3E%3Crect width='100%25' height='100%25' fill='%23eee'/%3E%3Ctext x='8' y='21' font-family='sans-serif' font-size='13' fill='%23555'%3EWeb image not loaded%3C/text%3E%3C/svg%3E";
+
+/// Whether an address points at a web server: `http`, `https`, or one that names a host
+/// and no scheme. Read as a browser reads it, which drops tabs and line breaks and takes
+/// a backslash for a slash.
+fn is_web_address(url: &str) -> bool {
+    let url: String = url
+        .trim_matches(|c: char| c <= ' ')
+        .chars()
+        .filter(|c| !matches!(c, '\t' | '\n' | '\r'))
+        .map(|c| {
+            if c == '\\' {
+                '/'
+            } else {
+                c.to_ascii_lowercase()
+            }
+        })
+        .collect();
+    url.starts_with("//") || url.starts_with("http:") || url.starts_with("https:")
+}
+
 /// The one HTML sanitiser, for note HTML the editor draws and for rendered embeds. It
 /// keeps formatting, classes, `data-`/`aria-` attributes and inline `style` (filtered to
 /// `STYLE_PROPERTIES`; classes in `RESERVED_CLASSES` are dropped), and removes scripts, event handlers, `javascript:` URLs, frames,
@@ -249,7 +271,12 @@ fn sanitizer() -> ammonia::Builder<'static> {
         .add_tag_attributes("td", ["style", "bgcolor", "width"])
         .add_tag_attributes("th", ["style", "bgcolor", "width"])
         .filter_style_properties(STYLE_PROPERTIES.iter().copied().collect())
-        .attribute_filter(|_, attribute, value| {
+        .attribute_filter(|element, attribute, value| {
+            let image = (element == "img" && attribute == "src")
+                || (element == "video" && attribute == "poster");
+            if image && is_web_address(value) {
+                return Some(WEB_IMAGE_PLACEHOLDER.into());
+            }
             if attribute != "class" {
                 return Some(value.into());
             }

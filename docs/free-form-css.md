@@ -211,7 +211,7 @@ Tokens set in the file beat the same tokens from the active theme, because its l
 | Selectors | Unrestricted. The supported hooks are in section 18. |
 | Properties | Unrestricted apart from the protected rules in section 13. |
 
-No network request is possible from the file. The core is what enforces this: it reads every value, including custom properties, `@font-face`, and the string forms inside `image-set()`, and drops any address that is not allowed above. The address inside `url()`, `image-set()`, `-webkit-image-set()`, or any other function that takes an image or font address must be literal. A `var()`, `env()`, or `attr()` there drops the declaration with `css.blocked_url`, because its value is not known when the file is checked. The page's content-security policy limits `font-src` to `'self'` and `data:`. It keeps allowing remote `img-src`, because notes display remote images (D156), so the policy is not a second line of defense for images.
+No network request is possible from the file. The core is what enforces this: it reads every value, including custom properties, `@font-face`, and the string forms inside `image-set()`, and drops any address that is not allowed above. The address inside `url()`, `image-set()`, `-webkit-image-set()`, or any other function that takes an image or font address must be literal. A `var()`, `env()`, or `attr()` there drops the declaration with `css.blocked_url`, because its value is not known when the file is checked. The page's content-security policy limits `font-src` to `'self'` and `data:`. It also refuses remote `img-src`, so that a note loads nothing from the web (REQ-EDT-22).
 
 ## 15. Limits
 

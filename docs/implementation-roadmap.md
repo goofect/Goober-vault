@@ -1616,6 +1616,13 @@ Block-replacement widgets MUST NOT be expanded until Pinyin and Hangul compositi
 - **Basis:** INV-PLAT-01
 - **Detail:** [Editor and inspector](spec/editor-and-inspector.md#live-preview)
 
+#### REQ-EDT-22: A note loads nothing from the web
+
+Showing a note MUST NOT request an image, poster or background from a web server. Where an image or poster would be, the app MUST show a placeholder.
+
+- **Done when:** `web_images_become_placeholders`, `images_from_the_vault_keep_their_source`, `webImages.test.ts` and `webImages.test.mjs` pass.
+- **Approval:** approved
+
 ### WRK: Workbench and styling
 
 #### REQ-WRK-01: Jump to a note from the keyboard

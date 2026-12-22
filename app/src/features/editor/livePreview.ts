@@ -274,7 +274,8 @@ class ImageWidget extends WidgetType {
       box.textContent = text;
       box.classList.add("cm-lp-image-problem");
     };
-    const web = /^https?:/i.test(this.target);
+    // An image from the web would tell its server who opened the note, and when (REQ-EDT-22).
+    const web = /^\s*(https?:|[\\/]{2})/i.test(this.target);
     const show = (url: string) => {
       const img = document.createElement("img");
       img.src = url;
@@ -283,12 +284,11 @@ class ImageWidget extends WidgetType {
       img.alt = alt && alt !== this.target ? alt : this.target.split("/").pop()!;
       if (width) img.width = width;
       if (height) img.height = height;
-      img.addEventListener("error", () =>
-        note(web ? `Could not load the web image ${this.target}.` : `Could not show ${this.target}: not an image this window can read.`),
-      );
+      img.addEventListener("error", () => note(`Could not show ${this.target}: not an image this window can read.`));
       box.replaceChildren(img);
     };
-    if (web || /^data:image\//i.test(this.target)) show(this.target);
+    if (web) note(`Web image not loaded: ${this.target}`);
+    else if (/^data:image\//i.test(this.target)) show(this.target);
     else if (!hooks.image) note(this.target);
     else {
       hooks.image(this.target).then(

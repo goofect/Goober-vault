@@ -212,3 +212,21 @@ fn links_and_text_come_from_the_same_parse() {
         );
     }
 }
+
+#[test]
+fn web_images_become_placeholders() {
+    let source = "![a](https://example.com/a.png)\n\n![b](HTTP://example.com/b.png)\n\n<img src=\"//example.com/c.png\" alt=\"c\">\n\n<img src=\" \\\\example.com/d.png\">\n\n<img src=\"ht&#9;tps://example.com/e.png\">\n\n<video poster=\"https://example.com/f.png\" controls></video>\n";
+    let html = render_markdown(source).html;
+    assert!(!html.contains("example.com"), "{html}");
+    assert_eq!(html.matches(WEB_IMAGE_PLACEHOLDER).count(), 6, "{html}");
+    assert!(html.contains(r#"alt="a""#), "{html}");
+}
+
+#[test]
+fn images_from_the_vault_keep_their_source() {
+    let html = render_markdown("![a](pics/a.png)\n\n![[b.png]]\n\n<img src=\"/c.png\">\n").html;
+    for name in ["pics/a.png", "b.png", "/c.png"] {
+        assert!(html.contains(name), "{name}: {html}");
+    }
+    assert!(!html.contains(WEB_IMAGE_PLACEHOLDER), "{html}");
+}

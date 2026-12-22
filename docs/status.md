@@ -214,6 +214,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-EDT-16 | verified | `threeWay.test.ts` (CI) |
 | REQ-EDT-17 | verified | `session.undo.test.ts` (CI) |
 | REQ-EDT-18 | waiting | No recorded pass on physical devices |
+| REQ-EDT-22 | verified | `web_images_become_placeholders`, `images_from_the_vault_keep_their_source`, `webImages.test.ts`, `webImages.test.mjs` (CI) |
 
 ## WRK: Workbench and styling
 
