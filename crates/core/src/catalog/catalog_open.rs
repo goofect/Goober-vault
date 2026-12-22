@@ -23,6 +23,7 @@ impl Catalog {
             identities: Mutex::new(identities),
             ambiguous_identities: Mutex::new(ambiguous_identities),
             unbound: Mutex::new(unbound),
+            state_notice: None,
             pending_identities: Mutex::new(Vec::new()),
             sync_state: Mutex::new(read.sync_state),
             retirements: Mutex::new(read.retirements),
@@ -49,7 +50,6 @@ impl Catalog {
         let state = DeviceState {
             device_id: format!("read-only-{}", uuid::Uuid::new_v4().simple()),
             last_sequence: 0,
-            local_counter: 0,
         };
         let mut catalog = Self::from_read(
             vault_root,
@@ -89,19 +89,33 @@ impl Catalog {
     /// Opens the synced catalog and local device state. `state_path` belongs beside the
     /// per-user index, outside the vault.
     pub fn open(vault_root: &Path, state_path: &Path) -> Result<Self> {
+        let mut torn = false;
+        let mut catalog = Self::open_state(vault_root, state_path, &mut torn)?;
+        catalog.state_notice = torn.then(|| {
+            "This device's state file was unreadable. It was kept beside a new one, and the device took a new ID."
+                .to_string()
+        });
+        Ok(catalog)
+    }
+
+    fn open_state(vault_root: &Path, state_path: &Path, torn: &mut bool) -> Result<Self> {
         checked_vault_dir(vault_root, Path::new(CATALOG_DIR))?;
         let operation = operation_lock(state_path);
         let _writer = operation.lock()?;
-        let stored: Option<DeviceState> = match fs::read(state_path) {
-            Ok(bytes) => Some(serde_json::from_slice(&bytes).map_err(|e| {
-                Error::Catalog(format!(
-                    "invalid local device state {}: {e}",
-                    state_path.display()
-                ))
-            })?),
+        let mut stored: Option<DeviceState> = match fs::read(state_path) {
+            Ok(bytes) => serde_json::from_slice(&bytes).ok(),
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
             Err(e) => return Err(io_error(state_path, e)),
         };
+        // A torn or copied state must not be written under again (REQ-IDN-23).
+        *torn = stored.is_none() && state_path.exists();
+        if *torn {
+            set_aside_device_state(state_path).map_err(|e| io_error(state_path, e))?;
+        }
+        if stored.is_none() || state_was_copied(state_path) {
+            stored = Some(new_device_state(state_path, &operation)?);
+        }
+        write_copy_marker(state_path).map_err(|e| io_error(state_path, e))?;
         // An append this device never finished must not pause it (D40).
         if let Some(stored) = &stored {
             repair_local_segment(vault_root, &stored.device_id)?;
@@ -111,7 +125,6 @@ impl Catalog {
         let mut state = stored.unwrap_or_else(|| DeviceState {
             device_id: uuid::Uuid::new_v4().to_string(),
             last_sequence: 0,
-            local_counter: 0,
         });
         let local_sequence = read
             .vector_clock
@@ -137,7 +150,6 @@ impl Catalog {
         if (retired || local_sequence > state.last_sequence)
             && let Some(registration) = restored_registration
         {
-            let old_device = state.device_id.clone();
             let new_device = registration.device_id.clone();
             state = DeviceState {
                 last_sequence: read
@@ -145,7 +157,6 @@ impl Catalog {
                     .get(&new_device)
                     .copied()
                     .unwrap_or_default(),
-                local_counter: last_local_counter(&read.events, &new_device),
                 device_id: new_device,
             };
             write_device_state(
@@ -154,19 +165,19 @@ impl Catalog {
                 &operation,
             )
             .map_err(|error| io_error(state_path, error))?;
-            let catalog = Self::from_read(vault_root, state_path, state, read, operation.clone());
-            if !retired {
-                catalog.append_retirement_locked(
-                    &old_device,
-                    serde_json::json!({
-                        "reason":"device state restored from backup",
-                        "last_sequence": local_sequence
-                    }),
-                )?;
-            }
-            return Ok(catalog);
+            return Ok(Self::from_read(
+                vault_root,
+                state_path,
+                state,
+                read,
+                operation.clone(),
+            ));
         }
-        if read.has_rejected_gap(&state.device_id) && !retired && restored_registration.is_none() {
+        // Two writers under this ID, or a gap only a rejected checkpoint fills.
+        if (read.forked.contains(&state.device_id) || read.has_rejected_gap(&state.device_id))
+            && !retired
+            && restored_registration.is_none()
+        {
             state = new_device_state(state_path, &operation)?;
             return Ok(Self::from_read(
                 vault_root,
@@ -185,9 +196,6 @@ impl Catalog {
                 && local_unpublished.len() == 1
             {
                 state.last_sequence = local_sequence;
-                state.local_counter = state
-                    .local_counter
-                    .max(last_local_counter(&read.events, &state.device_id));
                 let bytes =
                     serde_json::to_vec(&state).map_err(|e| Error::Catalog(e.to_string()))?;
                 write_device_state(state_path, &bytes, &operation)
@@ -210,7 +218,6 @@ impl Catalog {
                 state = DeviceState {
                     device_id: uuid::Uuid::new_v4().to_string(),
                     last_sequence: 0,
-                    local_counter: 0,
                 };
                 let bytes = serde_json::to_vec(&state)
                     .map_err(|error| Error::Catalog(error.to_string()))?;
@@ -223,13 +230,7 @@ impl Catalog {
                     registration["identity_reconciliation"] = reconciliation;
                 }
                 catalog.append("device.register", &catalog.device_id(), registration)?;
-                catalog.append_retirement_locked(
-                    &old_device,
-                    serde_json::json!({
-                        "reason":"device state restored from backup",
-                        "last_sequence": local_sequence
-                    }),
-                )?;
+                // The old device stays until the person retires it (REQ-RET-10).
                 let events = catalog.events.lock().unwrap().clone();
                 catalog.publish_identities(&events);
                 return Ok(catalog);
