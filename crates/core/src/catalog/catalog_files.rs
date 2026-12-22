@@ -148,7 +148,6 @@ pub(super) fn ensure_device_state(path: &Path) -> io::Result<()> {
     let state = DeviceState {
         device_id: uuid::Uuid::new_v4().to_string(),
         last_sequence: 0,
-        local_counter: 0,
     };
     let bytes = serde_json::to_vec(&state).map_err(io::Error::other)?;
     let tmp = parent.join(format!(
@@ -254,4 +253,42 @@ pub(super) fn write_device_state(
             }
         }
     }
+}
+
+/// Records, beside the device state, which file the marker itself is.
+const DEVICE_MARKER: &str = "device.marker";
+
+pub(super) fn write_copy_marker(state_path: &Path) -> io::Result<()> {
+    let path = state_path.with_file_name(DEVICE_MARKER);
+    match fs::remove_file(&path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)?;
+    let number = crate::lock::file_number(&file)?;
+    write_synced(&mut file, number.to_string().as_bytes())
+}
+
+/// Whether the device's folder was copied from another. A missing or unreadable marker
+/// says nothing.
+pub(super) fn state_was_copied(state_path: &Path) -> bool {
+    let path = state_path.with_file_name(DEVICE_MARKER);
+    let (Ok(text), Ok(file)) = (fs::read_to_string(&path), fs::File::open(&path)) else {
+        return false;
+    };
+    let (Ok(recorded), Ok(number)) = (text.parse::<u64>(), crate::lock::file_number(&file)) else {
+        return false;
+    };
+    recorded != number
+}
+
+/// Keeps an unreadable device state for the person to look at.
+pub(super) fn set_aside_device_state(state_path: &Path) -> io::Result<()> {
+    let mut name = state_path.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".torn-{}", uuid::Uuid::new_v4()));
+    fs::copy(state_path, state_path.with_file_name(name)).map(drop)
 }
