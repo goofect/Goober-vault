@@ -274,12 +274,14 @@ LEFT JOIN properties p
   ON w.status = 'valid' AND p.file_id = w.file_id AND p.scope_id = w.source_scope_id AND p.key = w.key
 WHERE w.unset_depth IS NULL OR w.depth < w.unset_depth;
 
+-- A conflicted scope adds nothing to a combining merge (REQ-PRP-09). `nearest_conflict` names the
+-- status only when no scope has anything else to say.
 CREATE VIEW combining_scope_diagnostics AS
 SELECT
   file_id, scope_id, key, merge_mode,
   MIN(depth) AS nearest_depth,
-  MAX(CASE WHEN status = 'storage_conflict' THEN 1 ELSE 0 END) AS has_storage_conflict,
-  MAX(CASE WHEN status = 'duplicate_conflict' THEN 1 ELSE 0 END) AS has_duplicate_conflict,
+  SUBSTR(MIN(CASE WHEN status IN ('storage_conflict','duplicate_conflict') THEN printf('%03d', depth) || status END), 4) AS nearest_conflict,
+  MAX(unset_depth) AS unset_depth,
   MAX(CASE WHEN status = 'malformed_value' THEN 1 ELSE 0 END) AS has_malformed_value,
   SUM(CASE WHEN merge_mode IN ('union','intersect') AND status = 'valid' AND value_type = 'list' THEN 1 ELSE 0 END) AS list_valid_cnt,
   SUM(CASE WHEN merge_mode IN ('union','intersect') AND status = 'valid' AND value_type <> 'list' THEN 1 ELSE 0 END) AS list_badtype_cnt,
@@ -344,29 +346,30 @@ WITH c AS (
 SELECT
   d.file_id, d.scope_id, d.key, d.merge_mode,
   CASE
-    WHEN d.has_storage_conflict = 1 OR d.has_duplicate_conflict = 1 OR d.has_malformed_value = 1 OR d.list_valid_cnt = 0 OR d.list_badtype_cnt > 0 THEN NULL
+    WHEN d.has_malformed_value = 1 OR d.list_valid_cnt = 0 OR d.list_badtype_cnt > 0 THEN NULL
     ELSE a.value_text
   END AS value_text,
   CASE
-    WHEN d.has_storage_conflict = 1 OR d.has_duplicate_conflict = 1 OR d.has_malformed_value = 1 OR d.list_valid_cnt = 0 OR d.list_badtype_cnt > 0 THEN NULL
+    WHEN d.has_malformed_value = 1 OR d.list_valid_cnt = 0 OR d.list_badtype_cnt > 0 THEN NULL
     ELSE a.source_scope_id
   END AS source_scope_id,
   CASE
-    WHEN d.has_storage_conflict = 1 OR d.has_duplicate_conflict = 1 OR d.has_malformed_value = 1 OR d.list_valid_cnt = 0 OR d.list_badtype_cnt > 0 THEN NULL
+    WHEN d.has_malformed_value = 1 OR d.list_valid_cnt = 0 OR d.list_badtype_cnt > 0 THEN NULL
     ELSE a.origin
   END AS origin,
   COALESCE(a.depth, d.nearest_depth) AS depth,
   CASE
-    WHEN d.has_storage_conflict = 1 THEN 'storage_conflict'
-    WHEN d.has_duplicate_conflict = 1 THEN 'duplicate_conflict'
     WHEN d.has_malformed_value = 1 THEN 'malformed_value'
     WHEN d.list_badtype_cnt > 0 THEN 'invalid_type'
-    ELSE 'valid'
+    WHEN d.list_valid_cnt > 0 THEN 'valid'
+    ELSE COALESCE(d.nearest_conflict, 'valid')
   END AS status
 FROM combining_scope_diagnostics d
 LEFT JOIN assembled a
   ON a.file_id = d.file_id AND a.scope_id = d.scope_id AND a.key = d.key
-WHERE d.merge_mode IN ('union', 'intersect');
+WHERE d.merge_mode IN ('union', 'intersect')
+  -- `!unset` with nothing nearer to combine leaves the field unset: no row.
+  AND NOT (d.unset_depth IS NOT NULL AND d.list_valid_cnt = 0 AND d.list_badtype_cnt = 0 AND d.has_malformed_value = 0);
 
 CREATE VIEW effective_extreme_properties AS
 WITH ranked AS (
@@ -389,25 +392,25 @@ WITH ranked AS (
 )
 SELECT
   d.file_id, d.scope_id, d.key, d.merge_mode,
-  CASE WHEN d.has_storage_conflict = 0 AND d.has_duplicate_conflict = 0 AND d.has_malformed_value = 0 AND NOT (d.num_cnt > 0 AND d.temporal_cnt > 0) AND (d.num_cnt + d.temporal_cnt) > 0 AND d.extreme_badtype_cnt = 0 THEN r.value_text ELSE NULL END AS value_text,
-  CASE WHEN d.has_storage_conflict = 0 AND d.has_duplicate_conflict = 0 AND d.has_malformed_value = 0 AND NOT (d.num_cnt > 0 AND d.temporal_cnt > 0) AND (d.num_cnt + d.temporal_cnt) > 0 AND d.extreme_badtype_cnt = 0 THEN r.value_num ELSE NULL END AS value_num,
-  CASE WHEN d.has_storage_conflict = 0 AND d.has_duplicate_conflict = 0 AND d.has_malformed_value = 0 AND NOT (d.num_cnt > 0 AND d.temporal_cnt > 0) AND (d.num_cnt + d.temporal_cnt) > 0 AND d.extreme_badtype_cnt = 0 THEN r.value_int ELSE NULL END AS value_int,
-  CASE WHEN d.has_storage_conflict = 0 AND d.has_duplicate_conflict = 0 AND d.has_malformed_value = 0 AND NOT (d.num_cnt > 0 AND d.temporal_cnt > 0) AND (d.num_cnt + d.temporal_cnt) > 0 AND d.extreme_badtype_cnt = 0 THEN r.value_type ELSE NULL END AS value_type,
-  CASE WHEN d.has_storage_conflict = 0 AND d.has_duplicate_conflict = 0 AND d.has_malformed_value = 0 AND NOT (d.num_cnt > 0 AND d.temporal_cnt > 0) AND (d.num_cnt + d.temporal_cnt) > 0 AND d.extreme_badtype_cnt = 0 THEN r.origin ELSE NULL END AS origin,
-  CASE WHEN d.has_storage_conflict = 0 AND d.has_duplicate_conflict = 0 AND d.has_malformed_value = 0 AND NOT (d.num_cnt > 0 AND d.temporal_cnt > 0) AND (d.num_cnt + d.temporal_cnt) > 0 AND d.extreme_badtype_cnt = 0 THEN r.source_scope_id ELSE NULL END AS source_scope_id,
+  CASE WHEN d.has_malformed_value = 0 AND NOT (d.num_cnt > 0 AND d.temporal_cnt > 0) AND (d.num_cnt + d.temporal_cnt) > 0 AND d.extreme_badtype_cnt = 0 THEN r.value_text ELSE NULL END AS value_text,
+  CASE WHEN d.has_malformed_value = 0 AND NOT (d.num_cnt > 0 AND d.temporal_cnt > 0) AND (d.num_cnt + d.temporal_cnt) > 0 AND d.extreme_badtype_cnt = 0 THEN r.value_num ELSE NULL END AS value_num,
+  CASE WHEN d.has_malformed_value = 0 AND NOT (d.num_cnt > 0 AND d.temporal_cnt > 0) AND (d.num_cnt + d.temporal_cnt) > 0 AND d.extreme_badtype_cnt = 0 THEN r.value_int ELSE NULL END AS value_int,
+  CASE WHEN d.has_malformed_value = 0 AND NOT (d.num_cnt > 0 AND d.temporal_cnt > 0) AND (d.num_cnt + d.temporal_cnt) > 0 AND d.extreme_badtype_cnt = 0 THEN r.value_type ELSE NULL END AS value_type,
+  CASE WHEN d.has_malformed_value = 0 AND NOT (d.num_cnt > 0 AND d.temporal_cnt > 0) AND (d.num_cnt + d.temporal_cnt) > 0 AND d.extreme_badtype_cnt = 0 THEN r.origin ELSE NULL END AS origin,
+  CASE WHEN d.has_malformed_value = 0 AND NOT (d.num_cnt > 0 AND d.temporal_cnt > 0) AND (d.num_cnt + d.temporal_cnt) > 0 AND d.extreme_badtype_cnt = 0 THEN r.source_scope_id ELSE NULL END AS source_scope_id,
   COALESCE(r.win_depth, d.nearest_depth) AS depth,
   CASE
-    WHEN d.has_storage_conflict = 1 THEN 'storage_conflict'
-    WHEN d.has_duplicate_conflict = 1 THEN 'duplicate_conflict'
     WHEN d.has_malformed_value = 1 THEN 'malformed_value'
     WHEN d.num_cnt > 0 AND d.temporal_cnt > 0 THEN 'type_conflict'
     WHEN d.extreme_badtype_cnt > 0 THEN 'invalid_type'
-    ELSE 'valid'
+    WHEN d.num_cnt + d.temporal_cnt > 0 THEN 'valid'
+    ELSE COALESCE(d.nearest_conflict, 'valid')
   END AS status
 FROM combining_scope_diagnostics d
 LEFT JOIN ranked r
   ON r.file_id = d.file_id AND r.scope_id = d.scope_id AND r.key = d.key AND r.rn = 1
-WHERE d.merge_mode IN ('min', 'max');
+WHERE d.merge_mode IN ('min', 'max')
+  AND NOT (d.unset_depth IS NOT NULL AND d.num_cnt + d.temporal_cnt = 0 AND d.extreme_badtype_cnt = 0 AND d.has_malformed_value = 0);
 
 CREATE VIEW effective_properties AS
 SELECT file_id, scope_id, key, value_text, value_num, value_int, value_type, origin, source_scope_id, depth, axis, status

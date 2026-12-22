@@ -393,6 +393,118 @@ fn min_max_mixing_numbers_and_dates_is_a_type_conflict() {
     assert_eq!(status(&c, "ch", "d").as_deref(), Some("type_conflict"));
 }
 
+/// One row of a combining field in a reference fixture: `fits` picks a value the mode counts.
+fn reference_value(c: &Connection, scope: &str, mode: &str, origin: &str, fits: bool) {
+    let list = matches!(mode, "union" | "intersect");
+    let (value_type, text, int) = match (fits, list) {
+        (true, true) => ("list", Some(r#"["x"]"#), None),
+        (true, false) => ("number", None, Some(5)),
+        (false, _) => ("text", Some("oops"), None),
+    };
+    c.execute(
+        "INSERT INTO properties(file_id, scope_id, key, value_text, value_int, value_type, origin) VALUES ('fa', ?1, 'k', ?2, ?3, ?4, ?5)",
+        params![scope, text, int, value_type, origin],
+    )
+    .unwrap();
+}
+
+/// `leaf` under `mid` under `top`, with `k` combined by `mode`.
+fn reference_chain(mode: &str) -> Connection {
+    let c = db();
+    file(&c, "fa", "a.md");
+    c.execute(
+        "INSERT INTO field_rules(file_id, key, merge_mode) VALUES ('fa','k',?1)",
+        params![mode],
+    )
+    .unwrap();
+    block(&c, "top", "fa", None).unwrap();
+    block(&c, "mid", "fa", Some("top")).unwrap();
+    block(&c, "leaf", "fa", Some("mid")).unwrap();
+    c
+}
+
+/// The status and value the reference schema gives the leaf, or `None` for no row.
+fn reference_effective(c: &Connection) -> Option<(String, Option<String>, Option<i64>)> {
+    c.query_row(
+        "SELECT status, value_text, value_int FROM effective_properties WHERE scope_id = 'leaf' AND key = 'k'",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )
+    .ok()
+}
+
+/// REQ-PRP-09 on the reference schema, as `combining_modes_skip_a_conflicted_scope` checks it in
+/// the resolver. The nearest conflict names the status only when nothing else is left to say.
+#[test]
+fn a_conflicted_scope_adds_nothing_to_a_combining_merge_in_the_reference_schema() {
+    for mode in ["union", "intersect", "min", "max"] {
+        let list = matches!(mode, "union" | "intersect");
+        let good = if list {
+            (Some(r#"["x"]"#.to_string()), None)
+        } else {
+            (None, Some(5))
+        };
+        let status = |status: &str| Some((status.to_string(), None, None));
+        for (second, conflict) in [
+            ("span", "duplicate_conflict"),
+            ("catalog", "storage_conflict"),
+        ] {
+            let conflicted = |scope: &str, c: &Connection| {
+                reference_value(c, scope, mode, "line", true);
+                reference_value(c, scope, mode, second, true);
+            };
+
+            let c = reference_chain(mode);
+            conflicted("leaf", &c);
+            assert_eq!(
+                reference_effective(&c),
+                status(conflict),
+                "{mode} {conflict} alone"
+            );
+
+            reference_value(&c, "top", mode, "line", true);
+            let want = Some(("valid".to_string(), good.0.clone(), good.1));
+            assert_eq!(
+                reference_effective(&c),
+                want,
+                "{mode} {conflict} beside a value"
+            );
+
+            let c = reference_chain(mode);
+            conflicted("leaf", &c);
+            reference_value(&c, "top", mode, "line", false);
+            assert_eq!(
+                reference_effective(&c),
+                status("invalid_type"),
+                "{mode} {conflict} beside a wrong type"
+            );
+
+            // An `!unset` above the conflict leaves the field unset, which is no row here.
+            let c = reference_chain(mode);
+            conflicted("leaf", &c);
+            prop(&c, "fa", "mid", "k", None, "unset", "line").unwrap();
+            reference_value(&c, "top", mode, "line", true);
+            assert_eq!(
+                reference_effective(&c),
+                None,
+                "{mode} {conflict} under unset"
+            );
+        }
+        // Two kinds of conflict: the nearer one is reported.
+        for (leaf, mid, want) in [
+            ("span", "catalog", "duplicate_conflict"),
+            ("catalog", "span", "storage_conflict"),
+        ] {
+            let c = reference_chain(mode);
+            for (scope, second) in [("leaf", leaf), ("mid", mid)] {
+                reference_value(&c, scope, mode, "line", true);
+                reference_value(&c, scope, mode, second, true);
+            }
+            assert_eq!(reference_effective(&c), status(want), "{mode} nearest");
+        }
+    }
+}
+
 /// A scope with the wrong type next to a good one must not be reported as `valid`, whichever
 /// scope (block or file) holds the wrong value. The value, source and origin are withheld.
 #[test]
