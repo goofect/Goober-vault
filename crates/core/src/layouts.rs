@@ -99,6 +99,53 @@ pub enum LayoutEdit {
         dock: LayoutPath,
         hidden: bool,
     },
+    /// Replaces the arrangement of the root and the shown docks in one step. Nodes and panels are
+    /// named by their path in the file as it was read, so what they hold moves with them. A shown
+    /// dock that `docks` does not name is removed; a hidden dock is left alone.
+    Arrange {
+        root: LayoutArrangement,
+        docks: Vec<LayoutArrangedDock>,
+    },
+}
+
+/// One node of an arrangement. `from` names the node in the file that it continues, whose other
+/// members it keeps; a node without one is new.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "node", rename_all = "snake_case", deny_unknown_fields)]
+pub enum LayoutArrangement {
+    Split {
+        from: Option<LayoutPath>,
+        direction: LayoutDirection,
+        weights: Vec<f64>,
+        children: Vec<Self>,
+    },
+    Tabs {
+        from: Option<LayoutPath>,
+        panels: Vec<LayoutArrangedPanel>,
+    },
+    /// A node this version does not understand, moved as it is.
+    Unknown { from: LayoutPath },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "panel", rename_all = "snake_case", deny_unknown_fields)]
+pub enum LayoutArrangedPanel {
+    /// The panel at this path.
+    Keep { from: LayoutPath },
+    /// A new panel, as it would be written in the file.
+    Add {
+        #[ts(type = "unknown")]
+        value: Value,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct LayoutArrangedDock {
+    pub side: LayoutDockSide,
+    /// The share of the window's width (left, right) or height (bottom).
+    pub size: f64,
+    pub panels: Vec<LayoutArrangedPanel>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -355,7 +402,7 @@ pub struct LayoutDock {
     pub root: LayoutNode,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum LayoutDockSide {
     Left,
@@ -935,6 +982,7 @@ pub fn apply_layout_edit(bytes: &[u8], id: &str, edit: LayoutEdit) -> Result<Vec
         LayoutEdit::SetDockHidden { dock, hidden } => {
             set_layout_dock_hidden(&mut raw, &dock, hidden)
         }
+        LayoutEdit::Arrange { root, docks } => arrange_layout(&mut raw, id, &root, &docks),
     };
     if !changed {
         return Ok(bytes.to_vec());
@@ -1147,6 +1195,8 @@ fn layout_edit_regions(edit: &LayoutEdit) -> Vec<LayoutPath> {
         LayoutEdit::ResizeSplit { node, .. } => vec![container(node)],
         LayoutEdit::SetLayoutName { .. } => Vec::new(),
         LayoutEdit::SetDockHidden { dock, .. } => vec![dock.clone()],
+        // It rewrites the whole arrangement, so any other change to the file is a conflict.
+        LayoutEdit::Arrange { .. } => vec![Vec::new()],
     }
 }
 
@@ -2354,6 +2404,288 @@ fn normalized_layout_weights(weights: &[f64], children: usize) -> Option<Vec<Ord
         .collect()
 }
 
+/// Weights that sum to 1, fine enough that a one-pixel move on a wide screen is kept.
+fn arranged_layout_weights(weights: &[f64]) -> Option<Vec<f64>> {
+    const STEPS: f64 = 100_000.0;
+    if weights
+        .iter()
+        .any(|weight| !weight.is_finite() || *weight <= 0.0)
+    {
+        return None;
+    }
+    let maximum = weights.iter().copied().fold(0.0, f64::max);
+    let total = weights.iter().map(|weight| weight / maximum).sum::<f64>();
+    Some(
+        weights
+            .iter()
+            .map(|weight| ((weight / maximum / total * STEPS).round() / STEPS).max(1.0 / STEPS))
+            .collect(),
+    )
+}
+
+struct LayoutArranger<'a> {
+    original: &'a OrderedLayoutValue,
+    id: &'a str,
+    /// Every path already placed: a node or panel is moved, never copied.
+    used: HashSet<String>,
+    /// Where the new panels went, so they can be given IDs nothing else has.
+    added: Vec<LayoutPath>,
+}
+
+impl LayoutArranger<'_> {
+    fn take(&mut self, from: &[LayoutPathSegment]) -> Option<OrderedLayoutValue> {
+        if !self.used.insert(layout_path_text(from)) {
+            return None;
+        }
+        layout_value_at_path(self.original, from).cloned()
+    }
+
+    fn node(
+        &mut self,
+        node: &LayoutArrangement,
+        path: &[LayoutPathSegment],
+    ) -> Option<OrderedLayoutValue> {
+        match node {
+            LayoutArrangement::Split {
+                from,
+                direction,
+                weights,
+                children,
+            } => {
+                if children.len() < 2 || weights.len() != children.len() {
+                    return None;
+                }
+                let mut value = match from {
+                    Some(from) => self.take(from).filter(layout_is_split)?,
+                    None => OrderedLayoutValue::Object(Vec::new()),
+                };
+                let direction = match direction {
+                    LayoutDirection::Row => "row",
+                    LayoutDirection::Column => "column",
+                };
+                value
+                    .insert("type", OrderedLayoutValue::String(direction.into()))
+                    .ok()?;
+                let weights = arranged_layout_weights(weights)?;
+                let before = (0..children.len())
+                    .map(|index| {
+                        layout_weight_fraction(
+                            value.get("weights").and_then(OrderedLayoutValue::array),
+                            index,
+                            children.len(),
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                // Shares that did not move keep the numbers the file has.
+                if from.is_none() || arranged_layout_weights(&before)? != weights {
+                    let weights = weights
+                        .into_iter()
+                        .map(|weight| Number::from_f64(weight).map(OrderedLayoutValue::Number))
+                        .collect::<Option<Vec<_>>>()?;
+                    value
+                        .insert("weights", OrderedLayoutValue::Array(weights))
+                        .ok()?;
+                }
+                let children_path = layout_key_path(path, "children");
+                let children = children
+                    .iter()
+                    .enumerate()
+                    .map(|(index, child)| {
+                        self.node(child, &layout_index_path(&children_path, index))
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                value
+                    .insert("children", OrderedLayoutValue::Array(children))
+                    .ok()?;
+                Some(value)
+            }
+            LayoutArrangement::Tabs { from, panels } => {
+                let mut value = match from {
+                    Some(from) => {
+                        let mut value = self.take(from).filter(|value| {
+                            !layout_is_split(value)
+                                && value
+                                    .get("tabs")
+                                    .and_then(OrderedLayoutValue::array)
+                                    .is_some()
+                        })?;
+                        if layout_dock_side(from).is_some() {
+                            value.remove("size");
+                            value.remove("hidden");
+                        }
+                        value
+                    }
+                    None => OrderedLayoutValue::Object(Vec::new()),
+                };
+                let panels = self.panels(panels, path)?;
+                value
+                    .insert("tabs", OrderedLayoutValue::Array(panels))
+                    .ok()?;
+                Some(value)
+            }
+            LayoutArrangement::Unknown { from } => self.take(from).filter(|value| {
+                !layout_is_split(value)
+                    && value
+                        .get("tabs")
+                        .and_then(OrderedLayoutValue::array)
+                        .is_none()
+            }),
+        }
+    }
+
+    fn panels(
+        &mut self,
+        panels: &[LayoutArrangedPanel],
+        path: &[LayoutPathSegment],
+    ) -> Option<Vec<OrderedLayoutValue>> {
+        let tabs_path = layout_key_path(path, "tabs");
+        panels
+            .iter()
+            .enumerate()
+            .map(|(index, panel)| {
+                let panel_path = layout_index_path(&tabs_path, index);
+                match panel {
+                    LayoutArrangedPanel::Keep { from } => {
+                        let context = layout_array_context(from)
+                            .filter(|context| context.array_name == "tabs")?;
+                        // A hidden dock keeps its panels, so taking one would leave two.
+                        if layout_dock_side(&context.owner_path).is_some()
+                            && matches!(
+                                layout_value_at_path(self.original, &context.owner_path)?
+                                    .get("hidden"),
+                                Some(OrderedLayoutValue::Bool(true))
+                            )
+                        {
+                            return None;
+                        }
+                        let mut value = self.take(from)?;
+                        // Its ID came from its old place, and saved panel state is kept by ID.
+                        if *from != panel_path {
+                            materialize_panel_entry(&mut value, self.id, &layout_path_text(from));
+                        }
+                        Some(value)
+                    }
+                    LayoutArrangedPanel::Add { value } => {
+                        self.added.push(panel_path);
+                        Some(value.clone().into())
+                    }
+                }
+            })
+            .collect()
+    }
+}
+
+fn layout_dock_side(path: &[LayoutPathSegment]) -> Option<&str> {
+    match path {
+        [LayoutPathSegment::Key(docks), LayoutPathSegment::Key(side)] if docks == "docks" => {
+            Some(side)
+        }
+        _ => None,
+    }
+}
+
+fn arrange_layout(
+    root: &mut OrderedLayoutValue,
+    id: &str,
+    arrangement: &LayoutArrangement,
+    docks: &[LayoutArrangedDock],
+) -> bool {
+    let original = root.clone();
+    let mut arranger = LayoutArranger {
+        original: &original,
+        id,
+        used: HashSet::new(),
+        added: Vec::new(),
+    };
+    let Some(arranged) = arranger.node(arrangement, &[LayoutPathSegment::Key("root".into())])
+    else {
+        return false;
+    };
+    let mut edited = original.clone();
+    if edited.insert("root", arranged).is_err() {
+        return false;
+    }
+
+    let empty = OrderedLayoutValue::Object(Vec::new());
+    let before = original.get("docks").unwrap_or(&empty);
+    if before.object().is_none() && !docks.is_empty() {
+        return false;
+    }
+    let mut after = before.clone();
+    // Only a dock the app shows can be arranged; anything else under `docks` stays as written.
+    let shown = |side: &str| {
+        before.get(side).is_some_and(|dock| {
+            dock.get("tabs")
+                .and_then(OrderedLayoutValue::array)
+                .is_some()
+                && !matches!(dock.get("hidden"), Some(OrderedLayoutValue::Bool(true)))
+        })
+    };
+    let mut sides = HashSet::new();
+    for dock in docks {
+        let side = match dock.side {
+            LayoutDockSide::Left => "left",
+            LayoutDockSide::Right => "right",
+            LayoutDockSide::Bottom => "bottom",
+            LayoutDockSide::Top => return false,
+        };
+        if !shown(side) || !sides.insert(side) || !valid_dock_size(dock.size) {
+            return false;
+        }
+        let path = layout_key_path(&[LayoutPathSegment::Key("docks".into())], side);
+        let (Some(mut value), Some(panels)) =
+            (arranger.take(&path), arranger.panels(&dock.panels, &path))
+        else {
+            return false;
+        };
+        let _ = value.insert("tabs", OrderedLayoutValue::Array(panels));
+        let size = (dock.size * 100_000.0).round() / 100_000.0;
+        let current = match value.get("size") {
+            Some(OrderedLayoutValue::Number(number)) => number.as_f64().unwrap_or(0.0),
+            _ => DEFAULT_DOCK_SIZE,
+        };
+        if (current - size).abs() > 0.000_01 {
+            let Some(size) = Number::from_f64(size) else {
+                return false;
+            };
+            let _ = value.insert("size", OrderedLayoutValue::Number(size));
+        }
+        let _ = after.insert(side, value);
+    }
+    for side in ["left", "right", "bottom"] {
+        if shown(side) && !sides.contains(side) {
+            after.remove(side);
+        }
+    }
+    if after.object().is_some_and(<[_]>::is_empty) && before.object() != Some(&[]) {
+        edited.remove("docks");
+    } else if original.get("docks").is_some() && edited.insert("docks", after).is_err() {
+        return false;
+    }
+
+    // A new panel must not land on an ID that a moved panel took with it.
+    let added = arranger.added;
+    let mut panels = Vec::new();
+    for path in &added {
+        let Some(slot) = layout_value_at_path_mut(&mut edited, path) else {
+            return false;
+        };
+        panels.push(std::mem::replace(slot, OrderedLayoutValue::Null));
+    }
+    let mut ids = layout_panel_ids(&edited, id);
+    for (path, mut panel) in added.iter().zip(panels) {
+        assign_one_duplicate_panel_id(&mut panel, id, &layout_path_text(path), &mut ids);
+        if let Some(slot) = layout_value_at_path_mut(&mut edited, path) {
+            *slot = panel;
+        }
+    }
+    if edited == original {
+        return false;
+    }
+    *root = edited;
+    true
+}
+
 fn resize_layout_split(
     root: &mut OrderedLayoutValue,
     node_path: &[LayoutPathSegment],
@@ -2937,6 +3269,21 @@ fn parse_docks(
                 false
             }
         };
+        let size = match object.get("size") {
+            None => DEFAULT_DOCK_SIZE,
+            Some(value) => value
+                .as_f64()
+                .filter(|size| valid_dock_size(*size))
+                .unwrap_or_else(|| {
+                    diagnostics.push(LayoutDiagnostic {
+                        path: format!("{path}/size"),
+                        code: "layout_dock_size_invalid".into(),
+                        message: "A dock's size must be a number from 0.02 to 0.9; the usual size is used."
+                            .into(),
+                    });
+                    DEFAULT_DOCK_SIZE
+                }),
+        };
         let id = side_key.to_string();
         let root = LayoutNode::Tabs {
             id: format!("{layout_id}:{path}"),
@@ -2945,13 +3292,20 @@ fn parse_docks(
         parsed.push(LayoutDock {
             id,
             side,
-            size: 0.2,
+            size,
             strip: LayoutDockStrip::Folded,
             hidden,
             root,
         });
     }
     parsed
+}
+
+/// A dock's share of the window when its file does not say.
+const DEFAULT_DOCK_SIZE: f64 = 0.2;
+
+fn valid_dock_size(size: f64) -> bool {
+    (0.02..=0.9).contains(&size)
 }
 
 pub fn safe_layout_id(id: &str) -> bool {
