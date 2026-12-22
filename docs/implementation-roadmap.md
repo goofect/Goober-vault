@@ -318,9 +318,9 @@ When the default app-data folder is remote or unwritable, the app MUST ask once 
 
 #### REQ-STO-10: Read-only sessions stay current
 
-A read-only session MUST keep running the watcher and incremental parser against an in-memory database, and MUST NOT write to disk or to the vault.
+A read-only session MUST keep running the watcher and incremental parser against an in-memory database, and MUST NOT write to disk or to the vault. The file tree and the note title MUST NOT offer a change there.
 
-- **Done when:** `a_read_only_vault_stays_current_and_refresh_rescans`, `a_read_only_vault_has_an_in_memory_index_and_writes_nothing` pass.
+- **Done when:** `a_read_only_vault_stays_current_and_refresh_rescans`, `a_read_only_vault_has_an_in_memory_index_and_writes_nothing` pass, and `file-tree/readOnly.test.tsx` and `NoteView.readOnly.test.tsx` pass.
 - **Approval:** approved
 - **Detail:** [Storage and sync](spec/storage-and-sync.md#read-only-sessions)
 
@@ -1404,7 +1404,7 @@ A row without a `modified` value MUST sort last, without a diagnostic.
 
 #### REQ-EDT-01: Paste and drop images
 
-A pasted or dropped PNG, JPEG, GIF, or WebP MUST be saved in the note's folder and linked as `![[name]]`. Saving MUST NOT replace a file, and the name MUST be one no other file in the vault has. A paste that also carries text MUST paste the text. A file over 25 MiB, and any save in a read-only vault, MUST be refused with nothing written.
+A pasted or dropped PNG, JPEG, GIF, or WebP MUST be saved in the note's folder and linked as `![[name]]`. Saving MUST NOT replace a file, and the name MUST be one no other file in the vault has. A paste that also carries text MUST paste the text. A file over 25 MiB, and any save in a read-only vault, MUST be refused with nothing written. An image pasted or dropped into a read-only note MUST be refused with a notice.
 
 - **Done when:** the `attachment` tests in `notes-core` and `imageInsert.test.ts` pass, and dropping an image, dragging a block, and dragging a layout panel work by hand on each system (INV-PLAT-01).
 - **Approval:** approved
