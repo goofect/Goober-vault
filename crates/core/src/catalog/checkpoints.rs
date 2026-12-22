@@ -131,6 +131,7 @@ pub(super) fn compact_checkpoint_state(events: &[CatalogEvent]) -> Result<Vec<Ca
 
     let mut seen = BTreeSet::new();
     state.retain(|event| seen.insert(event.key()));
+    drop_old_records(&mut state);
     state.sort_by(|a, b| {
         a.lamport
             .cmp(&b.lamport)
@@ -138,4 +139,25 @@ pub(super) fn compact_checkpoint_state(events: &[CatalogEvent]) -> Result<Vec<Ca
             .then_with(|| a.sequence.cmp(&b.sequence))
     });
     Ok(state)
+}
+
+/// Keeps the newest revision records of each note; older texts are matched afresh.
+fn drop_old_records(state: &mut Vec<CatalogEvent>) {
+    let mut newest = state
+        .iter()
+        .filter(|event| event.kind == RECORD_EVENT)
+        .map(|event| (event.lamport, event.key(), event.entity.clone()))
+        .collect::<Vec<_>>();
+    newest.sort_by(|a, b| b.cmp(a));
+    let mut kept = HashMap::<String, usize>::new();
+    let dropped = newest
+        .into_iter()
+        .filter(|(_, _, note)| {
+            let count = kept.entry(note.clone()).or_default();
+            *count += 1;
+            *count > RECORDS_PER_NOTE
+        })
+        .map(|(_, key, _)| key)
+        .collect::<HashSet<_>>();
+    state.retain(|event| !dropped.contains(&event.key()));
 }

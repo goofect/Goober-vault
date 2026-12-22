@@ -318,9 +318,9 @@ When the default app-data folder is remote or unwritable, the app MUST ask once 
 
 #### REQ-STO-10: Read-only sessions stay current
 
-A read-only session MUST keep running the watcher and incremental parser against an in-memory database, and MUST NOT write to disk or to the vault.
+A read-only session MUST keep running the watcher and incremental parser against an in-memory database, and MUST NOT write to disk or to the vault. The file tree and the note title MUST NOT offer a change there.
 
-- **Done when:** `a_read_only_vault_stays_current_and_refresh_rescans`, `a_read_only_vault_has_an_in_memory_index_and_writes_nothing` pass.
+- **Done when:** `a_read_only_vault_stays_current_and_refresh_rescans`, `a_read_only_vault_has_an_in_memory_index_and_writes_nothing` pass, and `file-tree/readOnly.test.tsx` and `NoteView.readOnly.test.tsx` pass.
 - **Approval:** approved
 - **Detail:** [Storage and sync](spec/storage-and-sync.md#read-only-sessions)
 
@@ -443,6 +443,34 @@ On macOS the app MUST set `IOPOL_MATERIALIZE_DATALESS_FILES_OFF` and handle `EDE
 Every difference between the live index schema and `docs/contracts/schema.sql` MUST be listed in [A014](adr/A014-live-index-vs-contract.md) and pinned by the parity test.
 
 - **Done when:** `the_live_schema_differs_from_the_contract_only_where_a014_says` passes.
+- **Approval:** approved
+
+#### REQ-STO-26: Rename and undo stay inside the vault
+
+A rename or move, and its undo, MUST refuse a source or destination that goes through a symlinked folder, changing nothing, and no link rewrite MUST be written through one.
+
+- **Done when:** `a_rename_into_a_linked_folder_is_refused_and_changes_nothing`, `a_rename_out_of_a_folder_that_became_a_link_is_refused`, `undo_is_refused_when_the_old_folder_became_a_link`, `undo_is_refused_when_what_moved_is_now_behind_a_link`, `finishing_or_undoing_a_rename_never_rewrites_through_a_linked_folder` pass.
+- **Approval:** approved
+
+#### REQ-STO-27: Deleted files stay in the vault
+
+When `.trash` is a symbolic link, deleting MUST be refused with nothing moved.
+
+- **Done when:** `trash_refuses_a_linked_trash_folder_and_deletes_nothing` passes.
+- **Approval:** approved
+
+#### REQ-STO-28: A linked app folder is never written
+
+When `.notes-app` is a symbolic link, opening the vault to write and recreating its identity MUST be refused before anything is written through the link.
+
+- **Done when:** `a_linked_app_folder_is_refused_before_anything_is_written_through_it` passes.
+- **Approval:** approved
+
+#### REQ-STO-29: A read-only file is never rewritten
+
+A file whose permissions do not allow this user to change it, or whose read-only attribute is set, MUST NOT be rewritten. A read-only note MUST open read-only, and an operation that would change one MUST be refused, or MUST skip that note and report it.
+
+- **Done when:** `a_read_only_note_opens_read_only_and_refuses_every_write`, `a_rename_leaves_links_in_a_read_only_note_and_lists_it`, `a_block_move_or_extract_from_a_read_only_note_writes_nothing`, `a_migration_skips_a_read_only_note`, `a_note_this_user_cannot_write_is_refused_although_others_can` pass.
 - **Approval:** approved
 
 ### IDN: Identity and catalog
@@ -592,9 +620,9 @@ A device MUST NOT write a synced record that a note or block is gone unless the 
 
 #### REQ-IDN-19: A recorded revision restores its IDs
 
-For a note with block IDs, the catalog MUST record each saved revision: a hash of the exact text, the records it came from, how it was made, and for each ID its block position, any anchor and an excerpt of at most 120 characters. A note whose text equals a recorded revision MUST get exactly those bindings, after a rebuild, an undo or a sync.
+For a note with block IDs, the catalog MUST record each saved revision: a hash of the exact text, the records it came from, how it was made, and for each ID its block position, any anchor and an excerpt of at most 120 characters. A note whose text equals a recorded revision MUST get exactly those bindings, after a rebuild, an undo or a sync. A checkpoint MAY drop all but the newest 20 records of a note.
 
-- **Done when:** Tests to write edit a note outside the app, restore the old text, and rebuild the index, and find the same IDs each time.
+- **Done when:** `a_note_put_back_to_a_recorded_text_gets_its_ids_again`, `a_text_put_back_while_the_app_was_closed_gets_its_ids_again`, `an_index_rebuild_finds_the_recorded_ids`, `a_saved_text_is_recorded_once_with_a_short_excerpt` pass.
 - **Approval:** approved
 - **Basis:** INV-IDX-01
 - **Detail:** [Identity and catalog](spec/identity-and-catalog.md#revision-records)
@@ -904,9 +932,9 @@ A person MUST be able to add a property of any name from the inspector and MUST 
 
 #### REQ-PRP-02: Make a type from a note
 
-A person MUST be able to make a type from a note without editing JSON. Making one MUST NOT replace a file or reuse an existing type's ID, and the ID MUST match `^[a-z0-9][a-z0-9-]{0,63}$`. A read-only vault MUST NOT offer it.
+A person MUST be able to make a type from a note without editing JSON. Making one MUST NOT replace a file or reuse an existing type's ID, and the ID MUST match `^[a-z0-9][a-z0-9-]{0,63}$`. A read-only vault MUST NOT offer it. The dialog MUST write only into the folder it was opened in, and opening a folder MUST close it.
 
-- **Done when:** `a_defined_type_matches_the_note_it_came_from`, `defining_a_type_never_replaces_a_file`, `type_ids_are_safe_file_names` and `DefineTypeDialog.test.tsx` pass.
+- **Done when:** `a_defined_type_matches_the_note_it_came_from`, `defining_a_type_never_replaces_a_file`, `type_ids_are_safe_file_names`, `DefineTypeDialog.test.tsx`, and the definition dialog tests in `vault.test.ts` and `generation.test.ts` pass.
 - **Approval:** approved
 - **Basis:** INV-OPEN-01
 - **Detail:** [Properties and schemas](spec/properties-and-schemas.md#making-a-type)
@@ -1107,9 +1135,9 @@ Saving a relation definition MUST change only that relation's answers in `.notes
 
 #### REQ-ONT-03: Define a relation on screen
 
-A person MUST be able to define a relation without editing JSON, from an inspector row whose value is a link or from the command "Define a relation". A read-only vault MUST NOT offer either.
+A person MUST be able to define a relation without editing JSON, from an inspector row whose value is a link or from the command "Define a relation". A read-only vault MUST NOT offer either. The dialog MUST write only into the folder it was opened in, and opening a folder MUST close it.
 
-- **Done when:** `DefineRelationDialog.test.tsx` and the "defining a relation" tests in `PropertyInspector.test.tsx` pass.
+- **Done when:** `DefineRelationDialog.test.tsx`, the "defining a relation" tests in `PropertyInspector.test.tsx`, and the definition dialog tests in `vault.test.ts` and `generation.test.ts` pass.
 - **Approval:** approved
 - **Basis:** INV-OPEN-01
 - **Detail:** [Ontology and relations](spec/ontology-and-relations.md#defining-a-relation)
@@ -1537,14 +1565,14 @@ A row without a `modified` value MUST sort last, without a diagnostic.
 
 #### REQ-EDT-01: Paste and drop images
 
-A pasted or dropped PNG, JPEG, GIF, or WebP MUST be saved in the note's folder and linked as `![[name]]`. Saving MUST NOT replace a file, and the name MUST be one no other file in the vault has. A paste that also carries text MUST paste the text. A file over 25 MiB, and any save in a read-only vault, MUST be refused with nothing written.
+A pasted or dropped PNG, JPEG, GIF, or WebP MUST be saved in the note's folder and linked as `![[name]]`. Saving MUST NOT replace a file, and the name MUST be one no other file in the vault has. The characters `#`, `^`, `|`, `[` and `]`, which would break the link, MUST be replaced in the saved name. A paste that also carries text MUST paste the text. A file over 25 MiB, and any save in a read-only vault, MUST be refused with nothing written. An image pasted or dropped into a read-only note MUST be refused with a notice.
 
-- **Done when:** the `attachment` tests in `notes-core` and `imageInsert.test.ts` pass, and dropping an image, dragging a block, and dragging a layout panel work by hand on each system (INV-PLAT-01).
+- **Done when:** the `attachment` tests in `notes-core` (with `an_attachment_name_loses_what_would_break_its_embed`) and `imageInsert.test.ts` pass, and dropping an image, dragging a block, and dragging a layout panel work by hand on each system (INV-PLAT-01).
 - **Approval:** approved
 
 #### REQ-EDT-02: A note outline
 
-The sidebar MUST offer an outline of the open note's headings, in order and indented by nesting, and choosing one MUST open the note at that line. It MUST follow the open note and index updates.
+The sidebar MUST offer an outline of the open note's headings, in order and indented by nesting, and choosing one MUST open the note at that line and move focus to its text. The nesting, and the heading the cursor is under, MUST also be exposed to assistive technology. It MUST follow the open note and index updates.
 
 - **Done when:** `Outline.test.tsx` and the sidebar tab tests pass.
 - **Approval:** approved
@@ -1739,9 +1767,9 @@ A `follow_focus` panel MUST track the last focused editor's note without taking 
 
 #### REQ-WRK-07: Problems need no view file
 
-One Problems panel (`diagnostics`) MUST list diagnostics, conflicts, identity reviews and theme warnings, with a filter for each of the last three, and MUST work without a saved view. No other panel or popup lists them.
+One Problems panel (`diagnostics`) MUST list diagnostics, conflicts, identity reviews and theme warnings, with a filter for each of the last three, and MUST work without a saved view. No other panel or popup lists them. The command `show-problems` ("Show problems") MUST open it under any layout without writing a layout file, and a diagnostic row that names a note MUST open that note.
 
-- **Done when:** `diagnostics_panel_is_a_supported_builtin_panel_kind` passes, as do `ProblemsPanel.test.tsx` and `ConflictList.test.tsx`.
+- **Done when:** `diagnostics_panel_is_a_supported_builtin_panel_kind` passes, as do `ProblemsPanel.test.tsx`, `ConflictList.test.tsx` and the tests for the command in `Workspace.test.tsx`.
 - **Approval:** approved
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#layouts)
 

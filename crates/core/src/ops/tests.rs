@@ -59,6 +59,142 @@ fn nothing_is_created_through_a_linked_folder() {
     assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
 }
 
+#[cfg(unix)]
+fn link(f: &Fixture, outside: &Path, at: &str) {
+    std::os::unix::fs::symlink(outside, f.vault_dir.path().join(at)).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_rename_into_a_linked_folder_is_refused_and_changes_nothing() {
+    let mut f = Fixture::new(&[
+        ("Alpha.md", "alpha"),
+        ("Group/Item.md", "item"),
+        ("Uses.md", "[[Alpha]] [[Item]] [[Group/Item]]"),
+    ]);
+    let outside = tempfile::tempdir().unwrap();
+    link(&f, outside.path(), "Linked");
+
+    for (from, to) in [
+        ("Alpha.md", "Linked/Alpha.md"),
+        ("Alpha.md", "Linked/Deeper/Entry.md"),
+        ("Group", "Linked/Group"),
+    ] {
+        let result = f.rename(from, to);
+        assert!(
+            matches!(result, Err(Error::InvalidPath(_))),
+            "{from} -> {to}: {result:?}"
+        );
+        assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0, "{to}");
+    }
+    assert_eq!(f.read("Alpha.md"), "alpha");
+    assert_eq!(f.read("Group/Item.md"), "item");
+    assert_eq!(f.read("Uses.md"), "[[Alpha]] [[Item]] [[Group/Item]]");
+    assert!(!f.journal().exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_rename_out_of_a_folder_that_became_a_link_is_refused() {
+    let f = Fixture::new(&[("Group/Alpha.md", "alpha")]);
+    let v = f.vault();
+    let outside = tempfile::tempdir().unwrap();
+    let moved = outside.path().join("Group");
+    fs::rename(f.vault_dir.path().join("Group"), &moved).unwrap();
+    link(&f, &moved, "Group");
+
+    // `v` was scanned while `Group` was still a folder.
+    let result = rename(
+        &v,
+        &f.index.reader().unwrap(),
+        &f.journal(),
+        "Group/Alpha.md",
+        "Alpha.md",
+    );
+    assert!(matches!(result, Err(Error::InvalidPath(_))), "{result:?}");
+    assert_eq!(fs::read_to_string(moved.join("Alpha.md")).unwrap(), "alpha");
+    assert!(!f.vault_dir.path().join("Alpha.md").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn undo_is_refused_when_the_old_folder_became_a_link() {
+    for (from, to, moved_file) in [
+        ("Group/Alpha.md", "Alpha.md", "Alpha.md"),
+        ("Group/Inner", "Inner", "Inner/Alpha.md"),
+    ] {
+        let file = if from.ends_with(".md") {
+            from.to_string()
+        } else {
+            format!("{from}/Alpha.md")
+        };
+        let mut f = Fixture::new(&[(&file, "alpha"), ("Uses.md", &format!("[[{file}]]"))]);
+        f.rename(from, to).unwrap();
+        let rewritten = f.read("Uses.md");
+        let outside = tempfile::tempdir().unwrap();
+        fs::remove_dir(f.vault_dir.path().join("Group")).unwrap();
+        link(&f, outside.path(), "Group");
+
+        let result = undo_last_rename(f.vault_dir.path(), &f.journal());
+        assert!(
+            matches!(result, Err(Error::InvalidPath(_))),
+            "{from}: {result:?}"
+        );
+        assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0, "{from}");
+        assert_eq!(f.read(moved_file), "alpha");
+        assert_eq!(f.read("Uses.md"), rewritten);
+
+        // With a real folder back, the same rename can still be undone.
+        fs::remove_file(f.vault_dir.path().join("Group")).unwrap();
+        undo_last_rename(f.vault_dir.path(), &f.journal()).unwrap();
+        assert_eq!(f.read(&file), "alpha");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn undo_is_refused_when_what_moved_is_now_behind_a_link() {
+    let mut f = Fixture::new(&[("Alpha.md", "alpha"), ("Uses.md", "[[Alpha]]")]);
+    f.rename("Alpha.md", "Group/Entry.md").unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let moved = outside.path().join("Group");
+    fs::rename(f.vault_dir.path().join("Group"), &moved).unwrap();
+    link(&f, &moved, "Group");
+
+    let result = undo_last_rename(f.vault_dir.path(), &f.journal());
+    assert!(matches!(result, Err(Error::InvalidPath(_))), "{result:?}");
+    assert_eq!(fs::read_to_string(moved.join("Entry.md")).unwrap(), "alpha");
+    assert!(!f.vault_dir.path().join("Alpha.md").exists());
+    assert_eq!(f.read("Uses.md"), "[[Entry]]");
+}
+
+#[cfg(unix)]
+#[test]
+fn finishing_or_undoing_a_rename_never_rewrites_through_a_linked_folder() {
+    let mut f = Fixture::new(&[("Alpha.md", ""), ("Group/Uses.md", "[[Alpha]]")]);
+    let v = f.vault();
+    f.index.sync(&v).unwrap();
+    let j = plan(&v, &f.index.reader().unwrap(), "Alpha.md", "Entry.md").unwrap();
+    journal_write(&f.journal(), PENDING, &j).unwrap();
+    do_move(v.root(), "Alpha.md", "Entry.md").unwrap();
+    // Before the next open, the linking note's folder moves out and is linked back.
+    let outside = tempfile::tempdir().unwrap();
+    let moved = outside.path().join("Group");
+    fs::rename(f.vault_dir.path().join("Group"), &moved).unwrap();
+    link(&f, &moved, "Group");
+    let uses = moved.join("Uses.md");
+
+    let r = recover(v.root(), &f.journal()).unwrap();
+    assert_eq!(r.skipped, ["Group/Uses.md"]);
+    assert_eq!(fs::read_to_string(&uses).unwrap(), "[[Alpha]]");
+
+    fs::write(&uses, "[[Entry]]").unwrap();
+    finish(&f.journal());
+    let r = undo_last_rename(v.root(), &f.journal()).unwrap();
+    assert_eq!(r.skipped, ["Group/Uses.md"]);
+    assert_eq!(fs::read_to_string(&uses).unwrap(), "[[Entry]]");
+}
+
 #[test]
 fn rename_rewrites_every_kind_of_link() {
     let mut f = Fixture::new(&[
@@ -262,6 +398,26 @@ fn a_case_only_name_held_by_another_note_is_not_replaced() {
         (f.read("Entry.md"), f.read("entry.md")),
         ("new".into(), "upper".into())
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn trash_refuses_a_linked_trash_folder_and_deletes_nothing() {
+    let f = Fixture::new(&[("Alpha.md", "alpha"), ("Group/Item.md", "item")]);
+    let outside = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink(outside.path(), f.vault_dir.path().join(".trash")).unwrap();
+    let v = f.vault();
+
+    for path in ["Alpha.md", "Group"] {
+        let result = trash(&v, path, |_| false);
+        assert!(
+            matches!(result, Err(Error::InvalidPath(_))),
+            "{path}: {result:?}"
+        );
+    }
+    assert_eq!(f.read("Alpha.md"), "alpha");
+    assert_eq!(f.read("Group/Item.md"), "item");
+    assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
 }
 
 #[test]

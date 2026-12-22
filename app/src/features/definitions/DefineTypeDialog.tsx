@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from
 import { host, type EffectiveProperty, type PropertyType, type TypeDraft } from "../../host";
 import { setState } from "../../state/vault";
 import { defineTypeRequest, setDefineTypeRequest } from "./dialogState";
-import { dialogError } from "./dialogText";
+import { dialogError, errorCode } from "./dialogText";
 import "./definitions.css";
 
 const TYPE_LABELS: Record<PropertyType, string> = {
@@ -19,6 +19,11 @@ const TYPE_LABELS: Record<PropertyType, string> = {
 /** The same rule the core checks: the name is also the type's file name. */
 const TYPE_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
+/** The core refuses some folders the dialog lets through, in these words. */
+const FOLDER_FAULT = "Name a folder inside the vault.";
+
+type Fault = "name" | "value" | "folder" | "save";
+
 const authored = (property: EffectiveProperty) =>
   property.source_block_id === null && !["default", "virtual", "catalog"].includes(property.origin);
 
@@ -30,6 +35,7 @@ export function DefineTypeDialog() {
   let dialog!: HTMLDialogElement;
   let opener: HTMLElement | null = null;
   let loadVersion = 0;
+  let openedIn = 0;
   const [properties, setProperties] = createSignal<EffectiveProperty[] | null>(null);
   const [typeName, setTypeName] = createSignal("");
   const [required, setRequired] = createSignal<ReadonlySet<string>>(new Set<string>());
@@ -38,6 +44,14 @@ export function DefineTypeDialog() {
   const [markValue, setMarkValue] = createSignal("");
   const [folder, setFolder] = createSignal("");
   const [error, setError] = createSignal("");
+  /** What the error is about: the control it describes. */
+  const [fault, setFault] = createSignal<Fault>("save");
+  const describedBy = (at: Fault) => (error() && fault() === at ? "define-type-error" : undefined);
+  const invalid = (at: Fault) => (describedBy(at) ? true : undefined);
+  const fail = (message: string, at: Fault = "save") => {
+    setFault(at);
+    setError(message);
+  };
   const [saving, setSaving] = createSignal(false);
   const markers = createMemo(() => (properties() ?? []).filter(canMark));
 
@@ -59,13 +73,14 @@ export function DefineTypeDialog() {
       }
       queueMicrotask(() => dialog.querySelector<HTMLInputElement>("input")?.focus());
     } catch (cause) {
-      if (version === loadVersion) setError(dialogError(cause));
+      if (version === loadVersion) fail(dialogError(cause));
     }
   }
 
   createEffect(on(defineTypeRequest, (request) => {
     if (!request) return;
     loadVersion += 1;
+    openedIn = host.vaultGeneration();
     setProperties(null);
     setTypeName("");
     setRequired(new Set<string>());
@@ -95,18 +110,20 @@ export function DefineTypeDialog() {
     if (!own || saving()) return;
     const id = typeName().trim();
     if (!TYPE_NAME.test(id)) {
-      setError("Name the type with lowercase letters, digits and hyphens, starting with a letter or digit.");
+      fail("Name the type with lowercase letters, digits and hyphens, starting with a letter or digit.", "name");
       return;
     }
     const matches: TypeDraft["matches"] = mode() === "property"
       ? { kind: "property", value: { key: markKey(), value: markValue() } }
       : { kind: "folder", value: folder().trim() };
     if (matches.kind === "property" ? !matches.value.value.trim() : !matches.value) {
-      setError(matches.kind === "property" ? "Enter the value that marks this type." : "Name a folder inside the vault.");
+      if (matches.kind === "property") fail("Enter the value that marks this type.", "value");
+      else fail(FOLDER_FAULT, "folder");
       return;
     }
     setSaving(true);
     setError("");
+    const version = loadVersion;
     try {
       await host.typeDefine({
         id,
@@ -116,12 +133,17 @@ export function DefineTypeDialog() {
           value_type: property.value_type,
           required: required().has(property.key),
         })),
-      });
+      }, openedIn);
       setState("notice", `Saved the type “${id}”.`);
+      // A newer request owns the dialog now; this answer must not close it.
+      if (version !== loadVersion) return;
       setSaving(false);
       close();
     } catch (cause) {
-      setError(dialogError(cause));
+      if (version !== loadVersion) return;
+      const message = dialogError(cause);
+      // A stale plan here means the name is taken: a type is never replaced.
+      fail(message, errorCode(cause) === "stale_plan" ? "name" : message === FOLDER_FAULT ? "folder" : "save");
     } finally {
       setSaving(false);
     }
@@ -157,14 +179,17 @@ export function DefineTypeDialog() {
             <>
               <label class="definition-field">
                 <span>Type name</span>
-                <input aria-label="Type name" autocomplete="off" value={typeName()} disabled={saving()} onInput={(event) => setTypeName(event.currentTarget.value)} />
+                <input aria-label="Type name" autocomplete="off" aria-invalid={invalid("name")} aria-describedby={describedBy("name")} value={typeName()} disabled={saving()} onInput={(event) => setTypeName(event.currentTarget.value)} />
               </label>
 
               <fieldset class="definition-match" disabled={saving()}>
                 <legend>Which notes are of this type?</legend>
                 <label class="definition-check">
-                  <input type="radio" name="type-match" aria-label="Notes where a property has a value" checked={mode() === "property"} disabled={!markers().length} onChange={() => setMode("property")} />
+                  <input type="radio" name="type-match" aria-label="Notes where a property has a value" checked={mode() === "property"} disabled={!markers().length} aria-describedby={markers().length ? undefined : "define-type-no-mark"} onChange={() => setMode("property")} />
                   <span>Notes where a property has a value</span>
+                  <Show when={!markers().length}>
+                    <span class="definition-help" id="define-type-no-mark">No property of this note has a text value.</span>
+                  </Show>
                 </label>
                 <Show when={mode() === "property"}>
                   <div class="definition-pair">
@@ -172,7 +197,7 @@ export function DefineTypeDialog() {
                       <For each={markers()}>{(property) => <option value={property.key}>{property.key}</option>}</For>
                     </select>
                     <span>is</span>
-                    <input aria-label="Value" autocomplete="off" value={markValue()} onInput={(event) => setMarkValue(event.currentTarget.value)} />
+                    <input aria-label="Value" autocomplete="off" aria-invalid={invalid("value")} aria-describedby={describedBy("value")} value={markValue()} onInput={(event) => setMarkValue(event.currentTarget.value)} />
                   </div>
                 </Show>
                 <label class="definition-check">
@@ -181,7 +206,7 @@ export function DefineTypeDialog() {
                 </label>
                 <Show when={mode() === "folder"}>
                   <div class="definition-pair">
-                    <input aria-label="Folder" autocomplete="off" value={folder()} onInput={(event) => setFolder(event.currentTarget.value)} />
+                    <input aria-label="Folder" autocomplete="off" aria-invalid={invalid("folder")} aria-describedby={describedBy("folder")} value={folder()} onInput={(event) => setFolder(event.currentTarget.value)} />
                   </div>
                 </Show>
               </fieldset>
@@ -203,10 +228,10 @@ export function DefineTypeDialog() {
             </>
           )}
         </Show>
-        <Show when={error()}><p class="definition-error" role="alert">{error()}</p></Show>
+        <Show when={error()}><p class="definition-error" id="define-type-error" role="alert">{error()}</p></Show>
         <div class="definition-actions">
           <button type="button" disabled={saving()} onClick={close}>Cancel</button>
-          <Show when={properties()}><button type="submit" disabled={saving()}>Save type</button></Show>
+          <Show when={properties()}><button type="submit" disabled={saving()} aria-describedby={describedBy("save")}>Save type</button></Show>
         </div>
       </form>
     </dialog>

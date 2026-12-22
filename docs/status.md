@@ -22,15 +22,15 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-STO-06 | verified | `save_completes_while_a_large_vault_index_pass_is_active` (CI) |
 | REQ-STO-07 | verified | `a_rebuild_swaps_a_finished_file_in_and_clears_stale_sidecars`, `a_schema_version_mismatch_drops_the_derived_index_and_rebuilds`, `a_damaged_index_is_rebuilt`, `readers_see_the_old_index_until_a_rebuild_commits` (CI) |
 | REQ-STO-08 | verified | `paths_that_differ_only_by_case_index_cleanly_and_share_a_fold` (CI) |
-| REQ-STO-09 | verified | `a_read_only_vault_has_an_in_memory_index_and_writes_nothing` (CI) |
-| REQ-STO-10 | verified | `a_read_only_vault_stays_current_and_refresh_rescans`, `a_read_only_vault_has_an_in_memory_index_and_writes_nothing` (CI) |
+| REQ-STO-09 | verified | `a_read_only_vault_has_an_in_memory_index_and_writes_nothing`, the folder-prompt tests in `app/src/state/vault.test.ts` (CI) |
+| REQ-STO-10 | verified | `a_read_only_vault_stays_current_and_refresh_rescans`, `a_read_only_vault_has_an_in_memory_index_and_writes_nothing`, `file-tree/readOnly.test.tsx`, `NoteView.readOnly.test.tsx` (CI) |
 | REQ-STO-11 | verified | `save_is_compare_and_swap`, `d151_save_conflicts_when_another_writer_holds_the_note_file_lock` (CI) |
 | REQ-STO-12 | verified | `token_matches_only_the_issued_bytes`, `deletion_token_matches_only_an_absent_path`, `app_saves_are_reported_as_saves_not_external_changes` (CI) |
-| REQ-STO-13 | verified | `reading_an_unavailable_note_keeps_its_indexed_blocks`, `rebuilding_with_an_unavailable_note_keeps_its_effective_cache_and_block_identity`, `unavailable_source_note_does_not_become_a_relink_review` (CI) |
+| REQ-STO-13 | verified | `reading_an_unavailable_note_keeps_its_indexed_blocks`, `rebuilding_with_an_unavailable_note_keeps_its_effective_cache_and_block_identity`, `unavailable_source_note_does_not_become_a_relink_review`, release gate 3 (`gate_sync_resilience`) (CI) |
 | REQ-STO-14 | built | Hydration workers and the download diagnostic exist; no test checks the bound |
 | REQ-STO-15 | not built | No check for a 0-byte overwrite was found |
 | REQ-STO-16 | verified | `layered_cloud_and_syncthing_roots_produce_a_vault_warning`, `finds_markers_known_roots_and_dropbox_configuration` (CI) |
-| REQ-STO-17 | verified | `any_subset_of_artifacts_is_survivable`, `conflict_copies_are_flagged_and_left_in_place`, `conflict_copies_need_an_original_beside_them_and_case_collisions_are_flagged` (CI) |
+| REQ-STO-17 | verified | `any_subset_of_artifacts_is_survivable`, `conflict_copies_are_flagged_and_left_in_place`, `conflict_copies_need_an_original_beside_them_and_case_collisions_are_flagged`, release gate 3 (`gate_sync_resilience`) (CI) |
 | REQ-STO-18 | verified | `sync_settings_declare_roots_and_add_or_remove_conflict_patterns`, `sync_settings_reload_when_the_file_changes`, `remembering_the_index_folder_keeps_other_keys_and_never_replaces_a_broken_file` (CI) |
 | REQ-STO-19 | built | The classification tests pass (CI); the warning is checked only by the opt-in `storage_detection_platform_probe` |
 | REQ-STO-20 | verified | `import_and_export_leave_the_source_untouched`, `import_preserves_hidden_files_and_never_follows_symlinks_or_overwrites`, `a_copy_that_fails_verification_is_reported_and_not_left_behind` (CI) |
@@ -39,6 +39,10 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-STO-23 | not built | No such warning was found |
 | REQ-STO-24 | not built | The policy is not set; `SF_DATALESS` is checked before reading |
 | REQ-STO-25 | verified | `the_live_schema_differs_from_the_contract_only_where_a014_says` (CI) |
+| REQ-STO-26 | verified | `a_rename_into_a_linked_folder_is_refused_and_changes_nothing`, `a_rename_out_of_a_folder_that_became_a_link_is_refused`, `undo_is_refused_when_the_old_folder_became_a_link`, `undo_is_refused_when_what_moved_is_now_behind_a_link`, `finishing_or_undoing_a_rename_never_rewrites_through_a_linked_folder` |
+| REQ-STO-27 | verified | `trash_refuses_a_linked_trash_folder_and_deletes_nothing` |
+| REQ-STO-28 | verified | `a_linked_app_folder_is_refused_before_anything_is_written_through_it` |
+| REQ-STO-29 | verified | `a_read_only_note_opens_read_only_and_refuses_every_write`, `a_rename_leaves_links_in_a_read_only_note_and_lists_it`, `a_block_move_or_extract_from_a_read_only_note_writes_nothing`, `a_migration_skips_a_read_only_note`, `a_note_this_user_cannot_write_is_refused_although_others_can` |
 
 ## IDN: Identity and catalog
 
@@ -62,7 +66,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-IDN-16 | built | `undoing_an_app_value_appends_a_restore_and_a_later_write_makes_it_stale` covers undo, not the first write |
 | REQ-IDN-17 | not built | A block move no longer links two IDs (`a_block_moved_in_front_of_an_identical_one_takes_nothing_from_it`, CI); competing IDs open the vault but are not yet linked or shown |
 | REQ-IDN-18 | verified | `a_catalog_that_arrives_before_its_note_loses_nothing`, `a_catalog_that_arrives_before_an_edit_keeps_the_block_bound`, `a_value_set_on_retyped_text_reaches_the_other_device` (CI) |
-| REQ-IDN-19 | not built | No revision records |
+| REQ-IDN-19 | verified | `a_note_put_back_to_a_recorded_text_gets_its_ids_again`, `a_text_put_back_while_the_app_was_closed_gets_its_ids_again`, `an_index_rebuild_finds_the_recorded_ids`, `a_saved_text_is_recorded_once_with_a_short_excerpt` (CI). Every record is marked as observed until app edits and confirmations write their own |
 | REQ-IDN-20 | not built | Blocks are matched by path, heading, text and rank |
 | REQ-IDN-21 | not built | Both forms of a name open as two notes (`files_that_differ_only_by_unicode_form_open_and_stay_two_notes`); a rename between the forms is not covered |
 | REQ-IDN-22 | verified | `a_vault_opens_after_two_devices_named_one_block`, `files_that_differ_only_by_unicode_form_open_and_stay_two_notes`, `a_reused_path_does_not_collide_with_the_note_renamed_from_it`, `a_torn_device_state_is_set_aside_and_loses_no_event`, `a_duplicated_event_file_applies_once` (CI) |
@@ -90,14 +94,14 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | --- | --- | --- |
 | REQ-PAT-01 | verified | `maps_mixed_line_endings_and_preserves_untouched_bytes`, `bom_round_trips_and_normalization_is_explicit`, `rejects_offsets_inside_utf8_characters_surrogates_and_crlf`, `an_edit_beside_a_lone_cr_never_joins_two_line_breaks_into_one`, `every_small_edit_keeps_the_editor_text_and_the_untouched_bytes` (CI) |
 | REQ-PAT-02 | verified | `invalid_utf8_note_is_read_only_to_the_patch_command`, `link_slot_patch_refuses_a_non_utf8_note_without_changing_its_bytes` (CI) |
-| REQ-PAT-03 | verified | `patch_preserves_bom_crlf_and_unicode_bytes`, `frontmatter_span_patching_preserves_the_d46_lossless_yaml_corpus`, `task_toggle_uses_the_declared_complete_character` (CI) |
-| REQ-PAT-04 | verified | `saving_unchanged_text_does_not_touch_the_file` (CI) |
+| REQ-PAT-03 | built | The named tests check `property.value` and `task.toggle` (CI). `an_added_property_goes_before_the_blocks_anchor` and `patch_removes_a_property_through_the_revision_checked_core_path` check `property.add` and `property.remove`, but the rule does not name them and neither uses a BOM |
+| REQ-PAT-04 | verified | `saving_unchanged_text_does_not_touch_the_file`, the write every property patch goes through; `frontmatter_span_patching_preserves_the_d46_lossless_yaml_corpus` shows that a no-op patch yields the same bytes (CI) |
 | REQ-PAT-05 | verified | `stale_revision_conflicts_exit_two_for_remove_and_task_toggle`, `racing_patch_commands_with_one_revision_produce_one_save_and_one_conflict` (CI) |
 | REQ-PAT-06 | verified | `an_added_property_goes_before_the_blocks_anchor` (CI) |
 | REQ-PAT-07 | verified | `portable_anchor_format_and_collision_derivation_are_stable`, `move_makes_generated_block_portable_with_deterministic_anchor` (CI) |
 | REQ-PAT-08 | verified | `dismiss_before_the_commit_point_drops_only_the_journal`, `extract_recovery_rolls_forward_after_the_create_only_commit_point`, `dismiss_after_the_commit_point_keeps_both_copies_and_moves_the_identity`, `recovery_never_removes_a_block_edited_after_the_commit` (CI) |
 | REQ-PAT-09 | verified | `extract_heading_to_new_note_shifts_headings_heals_links_and_keeps_block_ids`, `extracting_a_heading_makes_a_note_beside_the_source_and_leaves_an_embed` (CI) |
-| REQ-PAT-10 | verified | `parses_declared_templates_without_expanding_them`, `keeps_unicode_constructor_templates_literal` (CI) |
+| REQ-PAT-10 | verified | `parses_declared_templates_without_expanding_them`, `keeps_unicode_constructor_templates_literal`, `template_values_that_look_like_templates_are_inserted_as_written` (CI) |
 | REQ-PAT-11 | not built | The shared syntax spec has a block `$$` case only |
 | REQ-PAT-12 | waiting | The spike has not been run |
 | REQ-PAT-13 | verified | `moving_a_tab_nested_item_keeps_its_sibling`, `extracting_a_nested_item_keeps_the_list_around_it`, `a_move_that_would_change_a_remaining_block_is_refused`, `recovery_leaves_a_block_whose_removal_would_now_change_others` (CI) |
@@ -113,17 +117,17 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 
 | ID | State | Evidence |
 | --- | --- | --- |
-| REQ-PRP-01 | verified | `AddPropertyForm.test.tsx`, `PropertyInspector.test.tsx` |
-| REQ-PRP-02 | verified | the named tests in `crates/core/src/session/tests.rs`, `DefineTypeDialog.test.tsx` |
+| REQ-PRP-01 | verified | `AddPropertyForm.test.tsx`, the "adding any property" tests in `PropertyInspector.test.tsx` (CI) |
+| REQ-PRP-02 | verified | `a_defined_type_matches_the_note_it_came_from`, `defining_a_type_never_replaces_a_file`, `type_ids_are_safe_file_names`, `DefineTypeDialog.test.tsx`, `vault.test.ts`, `generation.test.ts` (CI) |
 | REQ-PRP-03 | verified | `extracts_typed_values_and_flags_duplicate_scope_keys`, `inline_span_brackets_are_balanced`, `code_creates_no_properties` (CI) |
 | REQ-PRP-04 | verified | `heading_property_paragraph_attachment_obeys_blank_and_block_boundaries` (CI) |
 | REQ-PRP-05 | verified | `extracts_typed_values_and_flags_duplicate_scope_keys`, `a_store_conflict_belongs_to_the_scope_that_holds_it` (CI) |
 | REQ-PRP-06 | verified | `seed_defaults_are_lowest_precedence_and_empty_or_null_are_not_unset`, `catalog_unset_stops_inheritance_and_remove_resumes_it_in_views_and_cache` (CI) |
-| REQ-PRP-07 | verified | `gate_oracle_fuzz`, `one_wrong_typed_scope_is_an_invalid_type_in_every_combining_mode` (CI) |
+| REQ-PRP-07 | verified | `gate_oracle_fuzz`, `one_wrong_typed_scope_is_an_invalid_type_in_every_combining_mode`, `a_wrong_typed_scope_is_an_invalid_type_in_the_live_app`, on the live and reference schemas (CI) |
 | REQ-PRP-08 | verified | `merge_strategies_and_unset_resolve_structural_scopes_without_mutation`, `effective_merge_views_cache_and_resolver_match_d103` (CI) |
 | REQ-PRP-09 | verified | `combining_modes_skip_a_conflicted_scope`, `conflicted_or_misstored_unset_does_not_stop_a_combining_merge` (CI) |
-| REQ-PRP-10 | verified | `union_and_intersect_keep_json_types_distinct`, `min_max_mixing_numbers_and_dates_is_a_type_conflict`, `datetime_min_merge_uses_epoch_millisecond_tie_order_across_oracles` (CI) |
-| REQ-PRP-11 | verified | `integers_beyond_two_to_the_53_are_stored_and_read_exactly`, `effective_property_json_sends_big_integers_as_strings`, `integers_above_two_to_the_53_stay_exact_in_max` (CI) |
+| REQ-PRP-10 | verified | `union_and_intersect_keep_json_types_distinct`, `min_max_mixing_numbers_and_dates_is_a_type_conflict`, `datetime_min_merge_uses_epoch_millisecond_tie_order_across_oracles`, `mixed_numbers_and_dates_are_a_type_conflict_in_the_live_app`, on the live and reference schemas (CI) |
+| REQ-PRP-11 | verified | `integers_beyond_two_to_the_53_are_stored_and_read_exactly`, `effective_property_json_sends_big_integers_as_strings`, `integers_above_two_to_the_53_stay_exact_in_max`, `a_big_integer_in_a_min_or_max_field_is_merged_exactly` (CI) |
 | REQ-PRP-12 | verified | `schema_match_precedence_and_validation_are_stable`, `schema_selector_ties_are_broken_by_id_within_each_class` (CI) |
 | REQ-PRP-13 | verified | `property_match_selectors_support_operators_composition_and_no_default_match`, `match_selectors_support_all_normalized_text_nested_tags_and_specificity` (CI) |
 | REQ-PRP-14 | verified | `unsupported_schema_keywords_are_reported_once_as_info_on_the_schema_file`, `pattern_and_format_report_values_that_do_not_match` (CI) |
@@ -142,16 +146,16 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | ID | State | Evidence |
 | --- | --- | --- |
 | REQ-ONT-01 | verified | `undeclared_typed_links_are_relations_in_a_plain_vault` |
-| REQ-ONT-02 | verified | the three named tests in `crates/core/src/session/tests.rs` |
-| REQ-ONT-03 | verified | `DefineRelationDialog.test.tsx`, `PropertyInspector.test.tsx` |
+| REQ-ONT-02 | verified | `defining_a_relation_keeps_other_entries_and_unknown_keys`, `a_hand_edit_made_meanwhile_is_kept`, `an_unreadable_definition_file_is_left_alone` (CI) |
+| REQ-ONT-03 | verified | `DefineRelationDialog.test.tsx`, the "defining a relation" tests in `PropertyInspector.test.tsx`, `vault.test.ts`, `generation.test.ts` (CI) |
 | REQ-ONT-04 | verified | `declared_predicates_build_inverse_closure_and_non_blocking_diagnostics`, `reads_predicate_options_and_caps_transitive_depth` (CI) |
 | REQ-ONT-05 | verified | `invalid_predicate_documents_are_diagnostics_not_load_failures`, `bad_declarations_are_reported_and_never_stop_indexing`, `a_malformed_rule_is_reported_and_the_other_rules_still_apply` (CI) |
 | REQ-ONT-06 | verified | `declared_predicates_build_inverse_closure_and_non_blocking_diagnostics`, `property_link_suggestions_use_the_range_and_field_ranking` (CI) |
 | REQ-ONT-07 | verified | `promoted_links_respect_heading_scopes_and_skip_embeds_and_code` (CI) |
 | REQ-ONT-08 | verified | `relational_collections_and_nearest_use_declared_predicates_and_schema_binding`, `unavailable_formula_names_are_reported_once_and_evaluate_silently` (CI) |
-| REQ-ONT-09 | verified | `ambiguous_bare_links_and_duplicate_aliases_are_diagnostics` (CI) |
+| REQ-ONT-09 | verified | `ambiguous_bare_links_and_duplicate_aliases_are_diagnostics`, "uses a collision label while keeping alias insertion intact" in `completion.test.ts` (CI) |
 | REQ-ONT-10 | verified | `schema_disambiguation_ranks_only_completion_candidates`, `alias_suggestion_labels_use_each_candidates_ordered_link_keys` (CI) |
-| REQ-ONT-11 | verified | `link_metrics_exclude_self_edges_and_inferred_rows`, `in_degree_distinct_and_in_edge_count_exclude_self_edges_and_count_occurrences`, `inferred_edges_never_count_in_link_metrics` (CI) |
+| REQ-ONT-11 | verified | `link_metrics_exclude_self_edges_and_inferred_rows`, `in_degree_distinct_and_in_edge_count_exclude_self_edges_and_count_occurrences`, `inferred_edges_never_count_in_link_metrics`, `in_degree_is_not_a_formula_name` (CI) |
 | REQ-ONT-12 | verified | `effective_properties_report_the_structural_axis_and_defer_declared_axes` (CI) |
 | REQ-ONT-13 | verified | `relational_collections_and_nearest_use_declared_predicates_and_schema_binding`, `nearest_skips_conflicted_file_roots_and_ignores_block_values` (CI) |
 | REQ-ONT-14 | verified | `nearest_reports_the_unreadable_notes_it_skipped` (CI) |
@@ -167,8 +171,8 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-ONT-24 | verified | `a_link_valued_qualifier_resolves_to_the_note_it_names_and_is_null_when_it_does_not` (CI) |
 | REQ-ONT-25 | waiting | The indexer side is tested; the gate has not been passed |
 | REQ-ONT-26 | verified | `inferred_rows_carry_a_trace_and_are_not_stored_edges`, `the_oracle_derives_symmetric_inverse_and_transitive_edges_without_duplicating_stored_ones` (CI) |
-| REQ-ONT-27 | verified | `a_sub_property_hierarchy_cycle_terminates_and_never_infers_the_predicate_itself`, `chain_steps_read_a_caret_as_backward` (CI) |
-| REQ-ONT-28 | verified | `derive_edge_rules_load_in_file_order_and_a_bad_rule_skips_only_itself`, `a_when_guard_lets_a_derive_edge_fire_only_for_sources_it_accepts`, `a_when_guard_must_compile_and_read_only_the_source_notes_properties` (CI) |
+| REQ-ONT-27 | verified | `a_sub_property_hierarchy_cycle_terminates_and_never_infers_the_predicate_itself`, `property_chain_points_to_derive_edge` (CI) |
+| REQ-ONT-28 | verified | `chain_steps_read_a_caret_as_backward`, `derive_edge_rules_load_in_file_order_and_a_bad_rule_skips_only_itself`, `a_when_guard_lets_a_derive_edge_fire_only_for_sources_it_accepts`, `a_when_guard_must_compile_and_read_only_the_source_notes_properties` (CI) |
 | REQ-ONT-29 | verified | `a_breach_of_the_row_limit_yields_nothing_not_a_partial_result` (CI) |
 | REQ-ONT-30 | verified | `an_irreflexive_predicate_flags_a_note_that_relates_to_itself`, `an_asymmetric_predicate_flags_both_directions_of_a_pair`, `a_cycle_warns_by_default_errors_on_request_and_is_silent_when_ignored`, `disjoint_predicates_flag_the_same_pair_in_the_same_direction_once_per_edge` (CI) |
 | REQ-ONT-31 | verified | `qualifier_origin_decides_whether_an_edge_id_is_allowed`, `catalog_qualifiers_survive_an_edge_rebuild_and_markdown_ones_do_not` (CI) |
@@ -185,10 +189,10 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-VUE-06 | verified | `an_inline_spec_needs_only_kind_and_source_and_takes_in_memory_defaults`, `in_memory_panel_defaults_keep_intrinsic_fields_typed_and_refresh_modified_stat` (CI) |
 | REQ-VUE-07 | verified | `in_memory_panel_defaults_keep_intrinsic_fields_typed_and_refresh_modified_stat` (CI) |
 | REQ-VUE-08 | verified | `saved_tree_defaults_use_predicate_depth_and_fall_back_to_twelve`, `tree_panel_depth_defaults_to_the_predicate_limit` (CI) |
-| REQ-VUE-09 | verified | `saved_tree_view_expands_a_focused_note_through_declared_inverse_edges` (CI) |
-| REQ-VUE-10 | verified | `column_overrides_apply_to_a_saved_view_and_keep_its_own_fields_as_defaults` (CI) |
+| REQ-VUE-09 | verified | `saved_tree_view_expands_a_focused_note_through_declared_inverse_edges`, the multiple-parent cases in `QueryTree.test.tsx` (CI) |
+| REQ-VUE-10 | verified | `column_overrides_apply_to_a_saved_view_and_keep_its_own_fields_as_defaults`, the column and sort cases in `app/src/features/views` (`SavedViewPanel.test.tsx`) (CI) |
 | REQ-VUE-11 | verified | `fenced_view_blocks_run_from_live_and_static_editor_sessions`, `a_saved_view_id_stands_alone_on_one_line`, `live_view_block_requests_carry_the_core_note_revision_and_ordinal` (CI) |
-| REQ-VUE-12 | verified | That UI test (CI) |
+| REQ-VUE-12 | built | Only hover previews stop at 20 rows. Static embeds and canvas cards show up to 50 (`STATIC_VIEW_ROWS`). The named UI test passes its own limit, so it does not check what the app passes |
 | REQ-VUE-13 | verified | `saved_view_drop_and_connect_use_revision_checked_property_patches`, `racing_saved_view_connections_do_not_overwrite_each_other` (CI) |
 | REQ-VUE-14 | verified | `saved_view_connect_writes_only_after_confirming_failed_domain_and_range`, `saved_view_connect_does_not_check_undeclared_domain_or_range` (CI) |
 | REQ-VUE-15 | verified | `cardinality_one_connect_requires_confirmation_and_rechecks_the_seen_value`, `patch_requires_replace_confirmation_and_stale_revisions_exit_two` (CI) |
@@ -215,11 +219,11 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-EDT-09 | verified | `mirror.integration.test.ts` (CI) |
 | REQ-EDT-10 | verified | `liveSync.test.ts` (CI) |
 | REQ-EDT-11 | verified | `splitCheck.test.ts` (CI) |
-| REQ-EDT-12 | verified | `mirror.integration.test.ts` (CI) |
+| REQ-EDT-12 | verified | "mirrors a block of the same note and stops only when that block recurs" in `mirror.integration.test.ts` (CI) |
 | REQ-EDT-13 | built | Viewport mounting is exercised in `mirror.integration.test.ts`; no test states the rule |
 | REQ-EDT-14 | verified | `livePreview.test.ts` (CI) |
 | REQ-EDT-15 | verified | `livePreview.views.test.ts` (CI) |
-| REQ-EDT-16 | verified | `threeWay.test.ts` (CI) |
+| REQ-EDT-16 | built | `threeWay.test.ts` checks the merge and `an_external_edit_pauses_writing_until_the_compare_is_resolved` the collaboration pause (CI). Neither checks that a clean note reloads; `session.test.ts` does, but the rule does not name it |
 | REQ-EDT-17 | verified | `session.undo.test.ts` (CI) |
 | REQ-EDT-18 | waiting | No recorded pass on physical devices |
 
@@ -229,29 +233,29 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | --- | --- | --- |
 | REQ-WRK-01 | verified | "go to note" tests in `CommandPalette.test.tsx` |
 | REQ-WRK-02 | verified | `FileTree.test.tsx` (CI) |
-| REQ-WRK-03 | verified | `parses_nested_layouts_and_retains_unknown_members`, `appendix_b_layout_tree_loads_with_required_panel_members` (CI) |
+| REQ-WRK-03 | verified | `parses_nested_layouts_and_retains_unknown_members`, `appendix_b_layout_tree_loads_with_required_panel_members`, `optional_panel_defaults_and_kind_specific_bindings_are_stable` (CI) |
 | REQ-WRK-04 | verified | `Workspace.test.tsx` (CI) |
 | REQ-WRK-05 | verified | `layout_panel_view_reads_expression_from_layout_file_and_rejects_unknown_ids`, `accepts_the_long_ids_the_layout_loader_generates` (CI) |
 | REQ-WRK-06 | built | No test names the behavior |
-| REQ-WRK-07 | verified | `diagnostics_panel_is_a_supported_builtin_panel_kind`, `ProblemsPanel.test.tsx`, `ConflictList.test.tsx` (CI) |
+| REQ-WRK-07 | verified | `diagnostics_panel_is_a_supported_builtin_panel_kind`, `ProblemsPanel.test.tsx`, `ConflictList.test.tsx`, `Workspace.test.tsx`, `problemsDock.test.ts` (CI) |
 | REQ-WRK-08 | verified | `layout_saves_preserve_unknown_members_and_reject_stale_revisions`, `layout_edits_reject_new_reader_diagnostics_but_keep_existing_ones`, `layout_edit_noop_keeps_the_original_bytes` (CI) |
-| REQ-WRK-09 | verified | `Workspace.test.tsx` (CI) |
+| REQ-WRK-09 | verified | "stores resized split weights in device-local workspace state" in `Workspace.test.tsx` (CI) |
 | REQ-WRK-10 | verified | `commands.test.ts` (CI) |
 | REQ-WRK-11 | verified | `keymapWhen.test.ts` (CI) |
 | REQ-WRK-12 | verified | `schema_files_contribute_only_declared_constructor_recipes`, `constructor_creation_keeps_two_racing_actions_from_overwriting_each_other` (CI) |
 | REQ-WRK-13 | verified | `invalid_theme_files_never_apply_partial_tokens`, `shipped_base_palette_passes_every_contrast_pair`, `unrepairable_text_foreground_falls_back_without_partial_tokens` (CI) |
-| REQ-WRK-14 | verified | `lineBoxes.test.ts` (CI) |
+| REQ-WRK-14 | built | `lineBoxes.test.ts` checks the measuring probe with stubbed heights, and `text_size_above_the_fixed_line_height_boundary_falls_back_with_a_diagnostic` one theme limit (CI). No check runs the probe over styled Live Preview in a browser |
 | REQ-WRK-15 | verified | `style_shapes_targets_keys_and_values_are_closed_and_typed`, `values_must_be_valid_css_for_their_property` (CI) |
 | REQ-WRK-16 | verified | `matching_style_tags_accumulate_in_order_deduplicate_and_stop_at_eight`, `style_tag_names_are_validated_without_dropping_the_other_tokens` (CI) |
 | REQ-WRK-17 | verified | `scopeIsolation.test.ts` (CI) |
-| REQ-WRK-18 | verified | `unavailable_materials_and_reduced_transparency_resolve_to_none`, `unknown_window_material_reports_info_and_falls_back_to_none` (CI) |
+| REQ-WRK-18 | verified | `unavailable_materials_and_reduced_transparency_resolve_to_none`, `unknown_window_material_reports_info_and_falls_back_to_none`, `material.test.ts` (CI) |
 | REQ-WRK-19 | built | The core filter and its tests exist; nothing loads the file yet |
 | REQ-WRK-20 | not built | No switch or loading is built |
 | REQ-WRK-21 | not built | No protected rules or recovery paths are built |
-| REQ-WRK-22 | not built | No `data-part` hooks exist |
+| REQ-WRK-22 | not built | No `data-part` hooks exist. `data-panel-kind` exists and is checked in `Workspace.test.tsx` |
 | REQ-WRK-23 | built | The core functions and their tests exist; the app has no style maker |
-| REQ-WRK-24 | verified | `commands.test.ts` (CI) |
-| REQ-WRK-25 | verified | `wording.test.mjs`, `commands.test.ts` (CI) |
+| REQ-WRK-24 | verified | "registers the sheet and every maker action in the command registry" in `commands.test.ts` (CI) |
+| REQ-WRK-25 | verified | `wording.test.mjs`, `has no separate command for the JSON editor: the layout maker opens it` (CI) |
 
 ## EXT: Extensions and CLI
 
@@ -275,8 +279,8 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 
 | ID | State | Evidence |
 | --- | --- | --- |
-| REQ-COL-01 | verified | `CanvasPanel.test.tsx` (CI) |
-| REQ-COL-02 | verified | `CanvasPanel.test.tsx` (CI) |
+| REQ-COL-01 | verified | "draws edges and minimap nodes with Canvas2D when WebGPU is unavailable" in `CanvasPanel.test.tsx` (CI) |
+| REQ-COL-02 | verified | "mounts a live editor only while focused and restores its selection after blur" in `CanvasPanel.test.tsx` (CI) |
 | REQ-COL-03 | verified | `canvas_moves_save_coordinates_and_keep_the_rest_of_the_view` (CI) |
 | REQ-COL-04 | verified | `obsidian_canvas_imports_as_a_new_view_and_exports_without_replacing_a_file` (CI) |
 | REQ-COL-05 | verified | `yrs_binding_refuses_malformed_updates_and_does_not_activate_by_default`, `collaboration_paths_name_the_shared_note_or_the_opt_in` (CI) |
@@ -296,6 +300,6 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-LIB-05 | verified | `citations_are_ordinary_markdown_links`, `citations_round_trip_through_their_link` (CI) |
 | REQ-LIB-06 | built | A `ref:` link is external to the index; no test names the counts |
 | REQ-LIB-07 | verified | `excerpts_quote_and_credit` (CI) |
-| REQ-LIB-08 | verified | `library.test.tsx` (CI) |
+| REQ-LIB-08 | verified | "drops an answer that a newer question overtook" in `library.test.tsx` (CI) |
 | REQ-LIB-09 | not built | No `reference_links` table exists |
 | REQ-LIB-10 | waiting | Deferred |
