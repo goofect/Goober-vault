@@ -162,6 +162,7 @@ mod note_identities;
 mod property_events;
 mod schema_versions;
 mod segments;
+mod unbound;
 #[allow(unused_imports)]
 use anchors::*;
 #[allow(unused_imports)]
@@ -193,6 +194,7 @@ use schema_versions::*;
 pub use segments::EventLayout;
 #[allow(unused_imports)]
 use segments::*;
+use unbound::*;
 
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 pub struct AppPropertyState {
@@ -312,6 +314,8 @@ pub struct Catalog {
     events: Mutex<Vec<CatalogEvent>>,
     identities: Mutex<HashMap<String, String>>,
     ambiguous_identities: Mutex<BTreeSet<String>>,
+    /// Bindings this device saw vanish (REQ-IDN-18). Never synced.
+    unbound: Mutex<Vec<Unbound>>,
     pending_identities: Mutex<Vec<Value>>,
     sync_state: Mutex<CatalogSyncState>,
     retirements: Mutex<BTreeMap<String, u64>>,
