@@ -130,7 +130,7 @@ Run the real checks with the opt-in probe; each variable enables one check:
 NOTES_STORAGE_PROBE_NETWORK_DIR="/path/to/disposable/folder/on/a/network/mount" \
 NOTES_STORAGE_PROBE_SYNC_PATH="/existing/path/inside/a/provider/folder" \
 NOTES_STORAGE_PROBE_PLACEHOLDER_FILE="/disposable/evicted/file" \
-cargo test -p notes-core --lib storage_detection_platform_probe -- --nocapture
+cargo test -p notes-core --lib storage_detection_platform_probe -- --ignored --nocapture
 ```
 
 The network check writes a `storage-probe-*` folder under the given folder; the sync and

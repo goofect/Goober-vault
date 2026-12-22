@@ -7690,6 +7690,7 @@ fn an_unreadable_vault_identity_falls_back_to_read_only_without_path_keying() {
 /// provider folder and `NOTES_STORAGE_PROBE_PLACEHOLDER_FILE` an evicted file, both
 /// only inspected through metadata.
 #[test]
+#[ignore = "needs NOTES_STORAGE_PROBE_* paths; run with tools/storage-probe/run.sh or --ignored"]
 fn storage_detection_platform_probe() {
     use crate::storage::{FilesystemKind, filesystem_kind, has_cloud_attributes_above};
     let mut ran = false;
