@@ -23,6 +23,7 @@
     border: 1.5px solid var(--border-control);
     border-radius: 3px;
     background: transparent;
+    color: inherit;
     cursor: pointer;
   }
   :is(.cm-lp-task, .property-inspector-control[type="checkbox"]):checked { border-color: var(--accent); background: var(--accent); }

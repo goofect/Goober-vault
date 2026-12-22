@@ -19,7 +19,8 @@ import { ThreeWayCompare } from "./ThreeWayCompare";
 import { setCursorPosition } from "./cursor";
 import { propertiesShownBeside } from "./shownProperties";
 import { readFrontMatter } from "./properties";
-import { followNoteRuleStyles, liveBlockEnd, ruleLineStyles, setRuleLineStyles } from "../rules";
+import { followNoteRuleStyles, followOwnRuleStyles, liveBlockEnd, type OwnRuleStyles, ruleLineStyles, setRuleLineStyles } from "../rules";
+import { hasOwnColors, lookOf, openLookPanel } from "../looks/looks";
 import { RuleDiagnostics } from "./RuleDiagnostics";
 import { onAppearanceChange } from "../../state/appearance";
 import { composing } from "../../ime";
@@ -112,12 +113,14 @@ export function Editor(props: EditorProps) {
   const [session, setSession] = createSignal<EditorSession | null>(null);
   const [titleRepeated, setTitleRepeated] = createSignal(false);
   const [ruleDiagnostics, setRuleDiagnostics] = createSignal<FormulaDiagnostic[]>([]);
+  const [ownRules, setOwnRules] = createSignal<OwnRuleStyles>({ variables: {} });
   let buffer!: EditorBuffer;
   let unregisterFocus: (() => void) | undefined;
   /** The vault's status map (D15), as the index holds it. */
   const [taskStatuses, setTaskStatuses] = createSignal<readonly TaskStatusDefinition[]>();
   let currentTheme = document.documentElement.dataset.theme;
   onAppearanceChange(() => {
+    view?.requestMeasure();
     const nextTheme = document.documentElement.dataset.theme;
     if (nextTheme === currentTheme) return;
     currentTheme = nextTheme;
@@ -285,9 +288,16 @@ export function Editor(props: EditorProps) {
           blockEnd: (line, kind) => liveBlockEnd(session()?.live?.parse() ?? null, view?.state.doc, line, kind),
         });
         onCleanup(stop);
+        onCleanup(followOwnRuleStyles(host, path, setOwnRules));
       },
     ),
   );
+
+  // The note's own style tags: what rules put on it, then the look a person gave it.
+  const look = () => lookOf(session()?.path() ?? props.path);
+  const styleTags = () => [...new Set([...(ownRules().tags?.split(" ") ?? []), look()])].filter(Boolean).join(" ") || undefined;
+  // Lines may have other heights now.
+  createEffect(on(styleTags, () => view?.requestMeasure(), { defer: true }));
 
   // One session per note. A fresh EditorState per note keeps undo history from crossing notes.
   createEffect(
@@ -465,6 +475,9 @@ export function Editor(props: EditorProps) {
     <div
       class="editor"
       data-part="editor"
+      data-style={styleTags()}
+      data-own-colors={hasOwnColors(look()) ? "" : undefined}
+      style={ownRules().variables}
       role="group"
       aria-label="Editor"
       data-note-path={session()?.path() ?? props.path}
@@ -509,6 +522,11 @@ export function Editor(props: EditorProps) {
               </span>
             </>
           )}
+        </Show>
+        <Show when={props.onRename}>
+          <button class="editor-action" data-kind="link" title="Change how this note looks" onClick={() => openLookPanel(session()?.path() ?? props.path)}>
+            Style
+          </button>
         </Show>
         <Show when={session()?.historyNotice()}>
           {(notice) => <span class="editor-notice" role="status">{notice()}</span>}

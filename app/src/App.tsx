@@ -5,6 +5,7 @@ import { lazy, Show, Suspense } from "solid-js";
 import { state } from "./state/vault";
 import { defineRelationRequest, defineTypeRequest, newConceptRequest } from "./features/definitions/dialogState";
 import { libraryOpen } from "./features/library/state";
+import { lookPanelNote } from "./features/looks/looks";
 import { arrangeOpen } from "./features/arrange/arrangeState";
 import { layoutMakerOpen } from "./features/workspace/layoutMakerState";
 
@@ -17,6 +18,7 @@ const NewConceptDialog = lazy(() => import("./features/definitions/NewConceptDia
 const ExtractDialog = lazy(() => import("./features/extract/ExtractDialog").then(({ ExtractDialog: component }) => ({ default: component })));
 const LayoutEditor = lazy(() => import("./features/workspace/LayoutEditor").then(({ LayoutEditor: component }) => ({ default: component })));
 const LayoutMaker = lazy(() => import("./features/workspace/LayoutMaker").then(({ LayoutMaker: component }) => ({ default: component })));
+const LookPanel = lazy(() => import("./features/looks/LookPanel").then(({ LookPanel: component }) => ({ default: component })));
 const LibraryDrawer = lazy(() => import("./features/library/LibraryDrawer").then(({ LibraryDrawer: component }) => ({ default: component })));
 
 export function App() {
@@ -66,6 +68,13 @@ export function App() {
         <Suspense>
           <NewConceptDialog />
         </Suspense>
+      </Show>
+      <Show when={lookPanelNote()}>
+        {(path) => (
+          <Suspense>
+            <LookPanel path={path()} />
+          </Suspense>
+        )}
       </Show>
       <Suspense>
         <ExtractDialog />

@@ -19,8 +19,9 @@ use std::collections::HashSet;
 
 use cssparser::{BasicParseErrorKind, ParseError, ParseErrorKind, Parser, Token};
 
-/// The properties the style maker's controls can write, one control each.
-pub const MAKER_PROPERTIES: [&str; 18] = [
+/// The properties the style maker's controls can write. The last eight are the app's own
+/// lengths for a note's text: how wide it runs and how tall its lines are.
+pub const MAKER_PROPERTIES: [&str; 26] = [
     "color",
     "background-color",
     "font-family",
@@ -39,6 +40,14 @@ pub const MAKER_PROPERTIES: [&str; 18] = [
     "border-radius",
     "opacity",
     "display",
+    "--measure",
+    "--editor-line-height",
+    "--editor-h1-line-height",
+    "--editor-h2-line-height",
+    "--editor-h3-line-height",
+    "--editor-h4-line-height",
+    "--editor-h5-line-height",
+    "--editor-h6-line-height",
 ];
 
 /// Values of `data-part` the hook contract publishes (section 18).
@@ -514,7 +523,7 @@ fn parse_attribute(parser: &mut Parser<'_>) -> Result<(&'static str, String, Str
     Ok((attribute, operator.to_owned(), value))
 }
 
-fn valid_style_tag(tag: &str) -> bool {
+pub(crate) fn valid_style_tag(tag: &str) -> bool {
     let mut bytes = tag.bytes();
     matches!(bytes.next(), Some(first) if first.is_ascii_lowercase())
         && tag.len() <= 32
@@ -901,6 +910,14 @@ pub fn validate_declaration(property: &str, value: &str) -> Result<(), String> {
             };
             all(&rules, 1, 2)
         }
+        "--measure"
+        | "--editor-line-height"
+        | "--editor-h1-line-height"
+        | "--editor-h2-line-height"
+        | "--editor-h3-line-height"
+        | "--editor-h4-line-height"
+        | "--editor-h5-line-height"
+        | "--editor-h6-line-height" => all(&positive, 1, 1),
         "border-width" => {
             let rules = LengthRules {
                 percent: false,
@@ -1059,6 +1076,33 @@ pub fn write_block(
     Ok(next)
 }
 
+/// Takes one recognized block out, with the blank line [`write_block`] put before it. A
+/// missing block changes nothing, and what [`write_block`] refuses is refused here too.
+pub fn remove_block(source: &str, id: &str) -> Result<String, MakerWriteError> {
+    let blocks = read_blocks(source);
+    if let Some(line) = blocks.unbalanced_line() {
+        return Err(MakerWriteError::Unbalanced { line });
+    }
+    let Some(block) = blocks.block(id) else {
+        return Ok(source.to_owned());
+    };
+    if let BlockStatus::Custom { reason } = &block.status {
+        return Err(MakerWriteError::NotRecognized {
+            reason: reason.clone(),
+        });
+    }
+    let mut before = &source[..block.start];
+    for blank in ["\r\n", "\n"] {
+        if let Some(rest) = before.strip_suffix(blank)
+            && rest.ends_with('\n')
+        {
+            before = rest;
+            break;
+        }
+    }
+    Ok(format!("{before}{}", &source[block.end..]))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1103,6 +1147,19 @@ mod tests {
         assert_eq!(model.selectors, ["[data-part=\"tab\"]"]);
         assert_eq!(model.declarations[0].property, "padding-block");
         assert_eq!(write_block(TABS, "tabs", &model).unwrap(), TABS);
+    }
+
+    #[test]
+    fn a_removed_block_leaves_the_rest_as_it_was() {
+        let rest = "/* mine */\r\n.thing { color: red; }\r\n";
+        let with = write_block(rest, "tabs", &recognized(TABS, "tabs")).unwrap();
+        assert_eq!(remove_block(&with, "tabs").unwrap(), rest);
+        assert_eq!(remove_block(TABS, "tabs").unwrap(), "");
+        assert_eq!(remove_block(rest, "tabs").unwrap(), rest);
+        assert!(matches!(
+            remove_block(&with.replace("12px", "url(x)"), "tabs"),
+            Err(MakerWriteError::NotRecognized { .. })
+        ));
     }
 
     #[test]

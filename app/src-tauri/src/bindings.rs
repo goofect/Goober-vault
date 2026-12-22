@@ -26,6 +26,7 @@ use notes_core::layouts::{
     LayoutTextRead, LayoutTreeNodeKind, LayoutUndeleteRequest,
 };
 use notes_core::live::{LiveBlock, LiveParse};
+use notes_core::looks::{LookChange, LookValue, NoteLook, NoteLooks};
 use notes_core::metadata::{
     DiagnosticSeverity, EffectiveProperty, InspectorField, MetadataDiagnostic, PropertyInspector,
     PropertyMoveOutcome, PropertyMoveRequest, PropertyOrigin, PropertyPatch, PropertyScope,
@@ -151,6 +152,10 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         CloseRequest,
         CloseRequestKind,
         FreeFormCssLoad,
+        LookChange,
+        LookValue,
+        NoteLook,
+        NoteLooks,
         ConstructorSelection,
         ContextFormat,
         ContextPacket,

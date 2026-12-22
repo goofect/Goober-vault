@@ -163,6 +163,7 @@ mod event_log;
 mod identity_graph;
 mod links;
 mod note_identities;
+mod note_looks;
 mod property_events;
 mod replayed;
 mod revisions;
@@ -178,7 +179,7 @@ use block_identities::*;
 #[allow(unused_imports)]
 use catalog_files::*;
 /// Atomic writers the collaboration logs and markers share with the catalog (W7).
-pub(crate) use catalog_files::{replace_file, write_new_atomic};
+pub(crate) use catalog_files::{ensure_vault_dir, replace_file, write_new_atomic};
 #[allow(unused_imports)]
 use catalog_open::*;
 #[allow(unused_imports)]
@@ -195,6 +196,7 @@ pub use links::IdentityLink;
 use links::*;
 #[allow(unused_imports)]
 use note_identities::*;
+use note_looks::*;
 #[allow(unused_imports)]
 use property_events::*;
 use replayed::*;

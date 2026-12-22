@@ -28,6 +28,7 @@ pub mod keymap;
 pub mod layouts;
 pub mod live;
 mod lock;
+pub mod looks;
 pub mod markdown;
 mod matching;
 pub mod metadata;

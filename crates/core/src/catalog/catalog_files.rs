@@ -33,7 +33,7 @@ pub(super) fn checked_vault_dir(root: &Path, relative: &Path) -> Result<Option<P
     Ok(Some(current))
 }
 
-pub(super) fn ensure_vault_dir(root: &Path, relative: &Path) -> Result<PathBuf> {
+pub(crate) fn ensure_vault_dir(root: &Path, relative: &Path) -> Result<PathBuf> {
     let mut current = root.to_path_buf();
     for component in relative.components() {
         let std::path::Component::Normal(name) = component else {
