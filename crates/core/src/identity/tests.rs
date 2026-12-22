@@ -153,3 +153,27 @@ fn a_moved_vault_keeps_its_id_without_asking() {
     let moved = resolve(index.path(), &after, read_or_mint(&after).unwrap(), None).unwrap();
     assert_eq!(moved.key, id);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_linked_app_folder_is_refused_before_anything_is_written_through_it() {
+    let vault = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink(outside.path(), vault.path().join(".notes-app")).unwrap();
+
+    let error = read_or_mint(vault.path()).unwrap_err();
+    assert!(!should_open_read_only(&error, vault.path()), "{error}");
+    assert!(
+        error.to_string().contains("must be a real folder"),
+        "{error}"
+    );
+    assert!(backup_and_recreate(vault.path()).is_err());
+    assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
+
+    // An identity already on the far side is left exactly as it is.
+    let file = outside.path().join(VAULT_FILE);
+    std::fs::write(&file, "not json").unwrap();
+    assert!(backup_and_recreate(vault.path()).is_err());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "not json");
+    assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 1);
+}
