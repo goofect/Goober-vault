@@ -1,17 +1,14 @@
 import { For, Show } from "solid-js";
 import { currentThemeWarnings } from "./apply";
-import "./diagnostics.css";
 
-/** Displays non-blocking theme loader warnings in the app's diagnostics surface. */
+/** The theme loader's non-blocking warnings, listed in the Problems panel. */
 export function ThemeDiagnostics() {
   const warnings = currentThemeWarnings;
 
   return (
-    <Show when={warnings().length > 0}>
-      <details class="status-diagnostics theme-status-diagnostics" aria-label="Theme diagnostics">
-        <summary>
-          {warnings().length} theme {warnings().length === 1 ? "warning" : "warnings"}
-        </summary>
+    <section class="problems-panel-section" aria-label="Theme warnings">
+      <h3>Theme warnings</h3>
+      <Show when={warnings().length > 0} fallback={<p>No theme warnings.</p>}>
         <ul class="diagnostic-list">
           <For each={warnings()}>
             {(issue) => (
@@ -22,7 +19,7 @@ export function ThemeDiagnostics() {
             )}
           </For>
         </ul>
-      </details>
-    </Show>
+      </Show>
+    </section>
   );
 }

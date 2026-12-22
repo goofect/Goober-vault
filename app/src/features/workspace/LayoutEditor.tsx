@@ -21,7 +21,7 @@ import {
 type LayoutEditRequest = { layoutId?: unknown };
 
 const PANEL_KINDS = [
-  "editor", "file_tree", "record", "list", "table", "board", "tree", "graph", "diagnostics", "conflicts", "canvas",
+  "editor", "file_tree", "record", "list", "table", "board", "tree", "graph", "diagnostics", "canvas",
 ] as const;
 const VIEW_SOURCES = ["view", "folder", "tag", "schema", "expression", "focus"] as const;
 const VIEW_PANEL_KINDS = new Set(["list", "table", "board", "tree", "graph"]);

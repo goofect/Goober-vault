@@ -82,7 +82,7 @@ type ProjectionContext = {
 };
 
 const panelKinds = new Set([
-  "file_tree", "editor", "record", "list", "table", "board", "tree", "graph", "canvas", "diagnostics", "conflicts",
+  "file_tree", "editor", "record", "list", "table", "board", "tree", "graph", "canvas", "diagnostics",
 ]);
 
 function componentForPanel(kind: string): string {

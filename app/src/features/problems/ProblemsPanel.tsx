@@ -10,6 +10,14 @@ import {
 } from "../catalog/catalog";
 import { onAppearanceChange } from "../../state/appearance";
 import { state } from "../../state/vault";
+import { ConflictList } from "../conflicts/ConflictList";
+import { ThemeDiagnostics } from "../theme/ThemeDiagnostics";
+
+export type ProblemFilter = "all" | "conflicts" | "reviews" | "theme";
+
+const FILTERS: ReadonlyArray<[ProblemFilter, string]> = [
+  ["all", "All"], ["conflicts", "Conflicts"], ["reviews", "Reviews"], ["theme", "Theme"],
+];
 
 function severityLabel(problem: WorkspaceProblem): string {
   return problem.severity ?? "unclassified";
@@ -112,13 +120,17 @@ function NoteIdentityReviewRow(props: { review: NoteIdentityReview }) {
   );
 }
 
-/** A vault-wide Problems surface over active parse, schema, shape, storage, rule, and sync diagnostics. */
+/** The one vault-wide place for problems: diagnostics, conflicts, identity reviews, and theme
+ *  warnings. "All" shows everything; each other filter shows one of the last three. */
 export function ProblemsPanel() {
   let scroller!: HTMLDivElement;
   const [problems, setProblems] = createSignal<WorkspaceProblem[]>([]);
   const [loading, setLoading] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
   let requestSequence = 0;
+  const [filter, setFilter] = createSignal<ProblemFilter>("all");
+  const shows = (part: ProblemFilter) => filter() === "all" || filter() === part;
+  const hasReviews = () => catalog.reviews.length > 0 || catalog.noteIdentityReviews.length > 0;
 
   createEffect(() => {
     const vaultKey = state.vaultKey;
@@ -165,15 +177,25 @@ export function ProblemsPanel() {
   const countLabel = createMemo(() => new Intl.NumberFormat().format(problems().length));
 
   return (
-    <section class="problems-panel" aria-label="Problems">
+    <section class="problems-panel" aria-label="Problems" data-filter={filter()}>
       <header class="problems-panel-header">
         <h2>Problems</h2>
         <span aria-live="polite">
           {countLabel()} {problems().length === 1 ? "diagnostic" : "diagnostics"}
         </span>
       </header>
-      <Show when={catalog.reviews.length > 0 || catalog.noteIdentityReviews.length > 0}>
-        <section class="problems-panel-reviews" aria-label="Identity reviews">
+      <div class="problems-panel-filters" role="group" aria-label="Show">
+        <For each={FILTERS}>
+          {([value, label]) => (
+            <button type="button" aria-pressed={filter() === value} onClick={() => setFilter(value)}>{label}</button>
+          )}
+        </For>
+      </div>
+      <Show when={filter() === "reviews" && !hasReviews()}>
+        <p class="problems-panel-status" role="status">No identity reviews.</p>
+      </Show>
+      <Show when={hasReviews()}>
+        <section class="problems-panel-reviews" aria-label="Identity reviews" hidden={!shows("reviews")}>
           <h3>Identity reviews</h3>
           <ul class="problems-panel-review-list" role="list" aria-label="Identity reviews">
             <For each={catalog.reviews}>
@@ -185,13 +207,13 @@ export function ProblemsPanel() {
           </ul>
         </section>
       </Show>
-      <Show when={error()}>
+      <Show when={filter() === "all" && error()}>
         {(message) => <p class="problems-panel-error" role="alert">Could not refresh problems: {message()}</p>}
       </Show>
-      <Show when={loading()}>
+      <Show when={filter() === "all" && loading()}>
         <p class="problems-panel-status" role="status">Loading problems…</p>
       </Show>
-      <Show when={!loading() && problems().length === 0 && !error()}>
+      <Show when={filter() === "all" && !loading() && problems().length === 0 && !error()}>
         <p class="problems-panel-status" role="status">No problems found.</p>
       </Show>
       <div
@@ -200,7 +222,7 @@ export function ProblemsPanel() {
         role="list"
         aria-label="Active diagnostics"
         tabIndex={0}
-        hidden={problems().length === 0}
+        hidden={filter() !== "all" || problems().length === 0}
       >
         <div class="problems-panel-canvas" style={{ height: `${virtual.getTotalSize()}px` }}>
           <For each={rows()}>
@@ -233,6 +255,12 @@ export function ProblemsPanel() {
             }}
           </For>
         </div>
+      </div>
+      <div class="problems-panel-part" hidden={!shows("conflicts")}>
+        <ConflictList />
+      </div>
+      <div class="problems-panel-part" hidden={!shows("theme")}>
+        <ThemeDiagnostics />
       </div>
     </section>
   );
