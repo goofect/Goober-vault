@@ -39,7 +39,9 @@ How the `STO` rules of [the rulebook](../implementation-roadmap.md#sto-storage-a
   vaults/<vault_id>/
     index.sqlite                            derived rebuildable index (WAL, synchronous=NORMAL)
     drafts.sqlite                           durable unsaved drafts (WAL, synchronous=FULL)
-    device.json                             device_id, last_sequence, local_counter (+ counter lock)
+    device.json                             device_id, last_sequence (+ counter lock)
+    device.marker                           shows when device state was restored from a copy
+    unbound-identities.json                 identity records waiting to be bound
     journal/                                block move, extraction, and rename journals
     extensions-enabled.json                 device-local enabled extension IDs
     dismissed-reviews.json                  dismissed orphan/relink reviews

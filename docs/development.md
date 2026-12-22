@@ -4,8 +4,13 @@ One Rust workspace and one frontend package. There is no other package.json or a
 
 | Part | Where | Tooling |
 | --- | --- | --- |
-| Rust workspace | `Cargo.toml` (root): `crates/core`, `crates/cli`, `crates/ext`, `app/src-tauri` | Rust stable (rustup) |
+| Rust workspace | `Cargo.toml` (root): `crates/core`, `crates/cli`, `crates/ext`, `crates/library`, `app/src-tauri` | Rust stable (rustup) |
 | Frontend | `app/` | Node 24+, npm 11 (lockfile `app/package-lock.json`) |
+
+The editor's Markdown parser is a WASM module that `npm run dev`, `build` and `test` compile
+from source, so they also need the `wasm32-unknown-unknown` target
+(`rustup target add wasm32-unknown-unknown`) and
+`cargo install wasm-bindgen-cli --version 0.2.130 --locked`.
 
 ## Commands
 
@@ -16,6 +21,8 @@ Run Rust commands from the repo root, and JavaScript commands from `app/`.
 | Install frontend packages | `npm ci` | `app/` |
 | Run the app (dev) | `npm run tauri dev` | `app/` |
 | Build the app | `npm run tauri build` | `app/` |
+| Build installers, checking the tools first | `tools/build-app.sh` | root |
+| Frontend tests | `npm test` | `app/` |
 | Type-check the UI | `npm run typecheck` | `app/` |
 | Build the UI only | `npm run build` | `app/` |
 | Regenerate Host API types | `cargo run -p notes-app --example export_host_bindings` | root |
@@ -27,39 +34,28 @@ Run Rust commands from the repo root, and JavaScript commands from `app/`.
 `npm run tauri dev` starts Vite on port 1420 and the Tauri host together (see
 `app/src-tauri/tauri.conf.json`).
 
-The `notes` CLI (W5) also has `validate`, `query`, `patch`, `migrate`, `index`,
-`transfer`, `catalog`, `doctor`, and `context`; run `cargo run -p notes-cli -- --help`.
+The `notes` CLI also has `validate`, `query`, `patch`, `migrate`, `context`,
+`graph-export`, `index`, `transfer`, `catalog`, `ref` (the Encyclopedia Library) and
+`doctor`; run `cargo run -p notes-cli -- --help`.
 
 SQLite must meet the roadmap's version rule (INV-IDX-02): 3.54.1 or later. 3.54.0, every 3.52
 release and anything older are refused. Check the rule before changing the bundled SQLite.
 
-## Libraries added only when their stage starts
-
-CodeMirror 6 (`@codemirror/*`, `@lezer/markdown`) and `@codemirror/autocomplete` are
-already installed for the editor. The libraries below are chosen but not installed, so
-nothing unused ships. Add each when the feature lands: frontend packages to
-`app/package.json` with `npm install --save-exact`, Rust crates with `cargo add`.
-
-| Library | Version chosen | For |
-| --- | --- | --- |
-| `dockview-core` | 8.11 | Panes and tabs (Stage 2) |
-| `pixi.js` | 8.23 | Graph view (Stage 2) |
-| `wasmtime` (Rust crate) | pinned when added | Extension runtime (the W4 workstream) |
-| `wat` (Rust dev-dependency) | pinned when added | Compile `module.wat` test fixtures (the W4 workstream) |
+## Library notes
 
 The W2c.2 stylesheet reader uses the Rust `cssparser` crate at 0.38.0, now a direct
 `notes-core` dependency. Its source includes the MPL-2.0 license.
 
-## Extension fixtures (the W4 workstream, D128)
+## Extension fixtures
 
-Manifest and module cases live in `crates/core/tests/fixtures/extensions/`: one folder per
+Manifest and module cases live in `fixtures/extensions/`: one folder per
 case with a `manifest.json`, and one `catalog.json` that lists every case and the
 diagnostic code it must report (or `ok`). A case that needs a module commits `module.wat`
 text only. The test compiles it with the `wat` crate at run time, so no `.wasm` binary is
 committed. Add a case by adding its folder and its catalog row in the same commit. The test
 fails if a folder is missing from the catalog, a listed case has no folder, or a code
-differs. `cargo test --workspace` runs it. The required cases and the manifest rules are in
-the roadmap, section W4.
+differs. `cargo test --workspace` runs it. The rules are the `EXT` rules in the rulebook;
+the manifest format is in [Extensions and CLI](spec/extensions-and-cli.md).
 
 ## Removed duplicates (2026-12-06)
 
