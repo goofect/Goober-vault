@@ -839,6 +839,15 @@ Before writing anything, a block move or extraction MUST check the planned desti
 - **Basis:** INV-SAFE-01
 - **Detail:** [Patching and moves](spec/patching-and-moves.md#block-moves)
 
+#### REQ-PAT-15: Front matter stays valid
+
+A property patch MUST leave front matter that parsed before still parsing, with every other key unchanged. Otherwise it MUST be refused with no write.
+
+- **Done when:** `removing_the_last_item_of_an_unindented_list_keeps_the_front_matter_valid`, `a_front_matter_patch_that_breaks_the_yaml_or_changes_another_property_is_refused` pass.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Patching and moves](spec/patching-and-moves.md#the-patcher)
+
 ### PRP: Properties and schemas
 
 #### REQ-PRP-01: Add any property from the inspector
