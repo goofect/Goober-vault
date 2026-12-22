@@ -399,6 +399,9 @@
 }
 .backlinks-scroll { height: min(15rem, 40vh); overflow: auto; }
 .backlinks-canvas { position: relative; min-width: 0; }
+/* In a panel of its own the list fills the panel. */
+.side-panel .backlinks { @apply flex flex-col flex-1 min-h-0 m-0 border-0 p-0; }
+.side-panel .backlinks-scroll { @apply flex-1 min-h-0; height: auto; }
 .backlink-active-proxy {
   position: absolute;
   width: 1px;

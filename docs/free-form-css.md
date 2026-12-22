@@ -249,7 +249,7 @@ These attributes are the supported way to select app parts. The build provides t
 | Attribute | Values |
 | ----- | ----- |
 | `data-part` | `workbench`, `titlebar`, `sidebar`, `dock`, `pane`, `tab`, `statusbar`, `palette`, `editor` |
-| `data-panel-kind` | The closed panel kinds: `editor`, `file_tree`, `record`, `list`, `table`, `board`, `tree`, `diagnostics`, `canvas` (D31) |
+| `data-panel-kind` | The closed panel kinds: `editor`, `file_tree`, `record`, `list`, `table`, `board`, `tree`, `diagnostics`, `canvas`, `search`, `tags`, `outline`, `links` (D31) |
 | `data-theme`, `data-density` | The active theme id, and the density setting, both on `:root` |
 | `data-scope-id` | The isolation attribute for view blocks, canvas cards, and extension widgets (D102) |
 | `data-style` | The space-separated style tags that visual rules put on an individual item (D155). Select with `[data-style~="name"]`. The attribute is absent when an item has no tags. |

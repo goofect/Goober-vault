@@ -89,7 +89,7 @@
       },
       "oneOf": [
         {
-          "properties": { "kind": { "enum": ["file_tree", "diagnostics"] } },
+          "properties": { "kind": { "enum": ["file_tree", "diagnostics", "search", "tags", "outline", "links"] } },
           "required": ["kind"],
           "not": { "anyOf": [{ "required": ["source"] }, { "required": ["scope"] }, { "required": ["follow_focus"] }, { "required": ["target"] }, { "required": ["view"] }] }
         },

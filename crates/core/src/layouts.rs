@@ -469,6 +469,30 @@ pub enum LayoutPanelEntry {
         #[ts(type = "unknown")]
         raw: Value,
     },
+    Search {
+        id: String,
+        name: String,
+        #[ts(type = "unknown")]
+        raw: Value,
+    },
+    Tags {
+        id: String,
+        name: String,
+        #[ts(type = "unknown")]
+        raw: Value,
+    },
+    Outline {
+        id: String,
+        name: String,
+        #[ts(type = "unknown")]
+        raw: Value,
+    },
+    Links {
+        id: String,
+        name: String,
+        #[ts(type = "unknown")]
+        raw: Value,
+    },
     Editor {
         id: String,
         name: String,
@@ -562,6 +586,10 @@ impl LayoutPanelEntry {
             Self::Placeholder { .. } => "placeholder",
             Self::FileTree { .. } => "file_tree",
             Self::Diagnostics { .. } => "diagnostics",
+            Self::Search { .. } => "search",
+            Self::Tags { .. } => "tags",
+            Self::Outline { .. } => "outline",
+            Self::Links { .. } => "links",
             Self::Editor { .. } => "editor",
             Self::Record { .. } => "record",
             Self::List { .. } => "list",
@@ -577,6 +605,10 @@ impl LayoutPanelEntry {
             Self::Placeholder { id, .. } => id.as_deref(),
             Self::FileTree { id, .. }
             | Self::Diagnostics { id, .. }
+            | Self::Search { id, .. }
+            | Self::Tags { id, .. }
+            | Self::Outline { id, .. }
+            | Self::Links { id, .. }
             | Self::Editor { id, .. }
             | Self::Record { id, .. }
             | Self::List { id, .. }
@@ -592,6 +624,10 @@ impl LayoutPanelEntry {
             Self::Placeholder { name, .. } => name.as_deref(),
             Self::FileTree { name, .. }
             | Self::Diagnostics { name, .. }
+            | Self::Search { name, .. }
+            | Self::Tags { name, .. }
+            | Self::Outline { name, .. }
+            | Self::Links { name, .. }
             | Self::Editor { name, .. }
             | Self::Record { name, .. }
             | Self::List { name, .. }
@@ -607,6 +643,10 @@ impl LayoutPanelEntry {
             Self::Placeholder { raw, .. }
             | Self::FileTree { raw, .. }
             | Self::Diagnostics { raw, .. }
+            | Self::Search { raw, .. }
+            | Self::Tags { raw, .. }
+            | Self::Outline { raw, .. }
+            | Self::Links { raw, .. }
             | Self::Editor { raw, .. }
             | Self::Record { raw, .. }
             | Self::List { raw, .. }
@@ -643,6 +683,10 @@ impl LayoutPanelEntry {
             Self::Placeholder { name, .. } => *name = Some(next),
             Self::FileTree { name, .. }
             | Self::Diagnostics { name, .. }
+            | Self::Search { name, .. }
+            | Self::Tags { name, .. }
+            | Self::Outline { name, .. }
+            | Self::Links { name, .. }
             | Self::Editor { name, .. }
             | Self::Record { name, .. }
             | Self::List { name, .. }
@@ -3621,7 +3665,7 @@ fn parse_panel(
     let raw = raw.clone();
 
     match kind {
-        "file_tree" | "diagnostics" => {
+        "file_tree" | "diagnostics" | "search" | "tags" | "outline" | "links" => {
             if ["source", "scope", "follow_focus", "target", "view"]
                 .iter()
                 .any(|field| object.contains_key(*field))
@@ -3631,6 +3675,10 @@ fn parse_panel(
             match kind {
                 "file_tree" => LayoutPanelEntry::FileTree { id, name, raw },
                 "diagnostics" => LayoutPanelEntry::Diagnostics { id, name, raw },
+                "search" => LayoutPanelEntry::Search { id, name, raw },
+                "tags" => LayoutPanelEntry::Tags { id, name, raw },
+                "outline" => LayoutPanelEntry::Outline { id, name, raw },
+                "links" => LayoutPanelEntry::Links { id, name, raw },
                 _ => unreachable!(),
             }
         }
@@ -3843,6 +3891,10 @@ fn panel_label(kind: &str) -> Option<&'static str> {
         "board" => Some("Board"),
         "tree" => Some("Tree"),
         "diagnostics" => Some("Problems"),
+        "search" => Some("Search"),
+        "tags" => Some("Tags"),
+        "outline" => Some("Outline"),
+        "links" => Some("Links"),
         "canvas" => Some("Canvas"),
         _ => None,
     }

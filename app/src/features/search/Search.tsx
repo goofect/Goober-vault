@@ -1,4 +1,4 @@
-import { For, Show } from "solid-js";
+import { createUniqueId, For, Show } from "solid-js";
 import { openNote, runSearch, state } from "../../state/vault";
 import { SearchIcon } from "../icons";
 import { composing } from "../../ime";
@@ -6,6 +6,7 @@ import { composing } from "../../ime";
 let timer: number | undefined;
 
 export function SearchField() {
+  const id = createUniqueId();
   function onInput(ev: InputEvent & { currentTarget: HTMLInputElement }) {
     const q = ev.currentTarget.value;
     clearTimeout(timer);
@@ -20,16 +21,16 @@ export function SearchField() {
       void openNote(state.hits[0].path, state.hits[0].line);
     } else if (ev.key === "ArrowDown") {
       ev.preventDefault();
-      document.querySelector<HTMLElement>(".result")?.focus();
+      ev.currentTarget.closest(".sidebar, .side-panel")?.querySelector<HTMLElement>(".result")?.focus();
     }
   }
   return (
     <div class="search">
-      <label class="sidebar-label" for="search-field">Search</label>
+      <label class="sidebar-label" for={id}>Search</label>
       <div class="search-box">
         <SearchIcon aria-hidden="true" />
         <input
-          id="search-field"
+          id={id}
           class="search-field"
           type="search"
           placeholder="Note names and text"
@@ -49,7 +50,7 @@ export function SearchResults() {
     const sibling = (next: boolean) =>
       (next ? el.nextElementSibling : el.previousElementSibling) as HTMLElement | null;
     if (ev.key === "ArrowDown") sibling(true)?.focus();
-    else if (ev.key === "ArrowUp") (sibling(false) ?? document.querySelector<HTMLElement>(".search-field"))?.focus();
+    else if (ev.key === "ArrowUp") (sibling(false) ?? el.closest(".sidebar, .side-panel")?.querySelector<HTMLElement>(".search-field"))?.focus();
     else return;
     ev.preventDefault();
   }

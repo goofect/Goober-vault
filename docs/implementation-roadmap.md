@@ -1980,6 +1980,14 @@ The app MUST let you build a whole layout by drawing on the window: divide it an
 - **Basis:** INV-OPEN-01, INV-SAFE-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#arrange)
 
+#### REQ-WRK-27: Sidebar lists can stand alone
+
+A layout MUST be able to hold search, tags, the outline, and the links to a note as panels of their own (`search`, `tags`, `outline`, `links`). While one of them is on screen, the Files panel and the foot of the open note MUST leave out the same list, and MUST show it again when that panel goes.
+
+- **Done when:** `StandalonePanels.test.tsx`, "opens the folded dock that holds it, and says when there is none", and `sidebar_lists_are_panel_kinds_that_need_nothing_chosen` pass.
+- **Approval:** approved
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#layouts)
+
 ### EXT: Extensions and CLI
 
 #### REQ-EXT-01: Extensions run in a sandbox with limits
