@@ -22,8 +22,12 @@ use crate::source_offset::{LineTerminator, SourceOffsetMap};
 use crate::vault::{Vault, is_note};
 use crate::{Error, Result};
 
+mod structure;
+
 const JOURNAL_VERSION: u32 = 1;
 const JOURNAL_PREFIX: &str = "block-move-";
+/// Stands in for a source hash when the block is to stay: the source is not written again.
+const SOURCE_KEPT: &str = "source-block-kept";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", content = "target", rename_all = "snake_case")]
@@ -278,6 +282,9 @@ struct MoveJournal {
     sweep_error: Option<String>,
     #[serde(default)]
     sweep_referrers: Vec<NoteRewrite>,
+    /// False in journals planned before a plan was checked against the blocks it changes.
+    #[serde(default)]
+    structure_checked: bool,
 }
 
 /// A stored ID with its place before and after a move.
@@ -453,7 +460,55 @@ fn block_span(
             break;
         }
     }
-    Ok(block.byte_start as usize..end)
+    let start = structure::line_start(source, block).unwrap_or(block.byte_start as usize);
+    Ok(start..end)
+}
+
+/// Refuses a block that cannot be cut out as whole lines.
+fn require_own_line(source: &str, block: &Block) -> Result<()> {
+    structure::line_start(source, block)
+        .map(|_| ())
+        .ok_or_else(|| {
+            Error::UnsafePatch(
+                "the block starts on the same line as the block around it; give it its own line"
+                    .into(),
+            )
+        })
+}
+
+/// Refuses an edit that would change a block outside the replaced bytes.
+fn require_kept_blocks(
+    note: &str,
+    before: &str,
+    after: &str,
+    cut: &Range<usize>,
+    inserted: usize,
+) -> Result<()> {
+    if structure::keeps_blocks(before, after, cut, inserted) {
+        return Ok(());
+    }
+    Err(Error::UnsafePatch(format!(
+        "this would change the kind or nesting of another block in '{note}'; nothing was written"
+    )))
+}
+
+/// Refuses a plan whose moved blocks would not arrive as they were, for instance inside a
+/// code block or comment the destination leaves open.
+fn require_arrival(
+    note: &str,
+    source: &str,
+    from: &Range<usize>,
+    destination: &str,
+    to: &Range<usize>,
+    anchor: Option<&str>,
+) -> Result<()> {
+    if structure::keeps_moved(source, from, destination, to, anchor) {
+        return Ok(());
+    }
+    Err(Error::UnsafePatch(format!(
+        "the block would not arrive in '{note}' as it is, so nothing was written; a code block \
+         or comment left open there, or a block that cannot take an anchor, causes this"
+    )))
 }
 
 /// The bytes to delete when a block leaves a note: its span, plus the blank lines that
@@ -511,8 +566,9 @@ fn block_fragment(
         .ok_or_else(|| Error::UnsafePatch("block source range is invalid".into()))?
         .trim_end_matches(['\r', '\n'])
         .to_string();
+    let prefix = structure::container_prefix(source, block);
     if block.anchor.is_some() {
-        return Ok(fragment);
+        return Ok(structure::dedent(&fragment, prefix));
     }
     match block.kind {
         "paragraph" | "list_item" => {
@@ -539,7 +595,7 @@ fn block_fragment(
             )));
         }
     }
-    Ok(fragment)
+    Ok(structure::dedent(&fragment, prefix))
 }
 
 fn raw_link_parts(raw: &str, wiki: bool) -> Option<(String, String, bool)> {
@@ -1752,7 +1808,7 @@ fn drive_journal(
         }
     }
 
-    if !journal.source_refs_written {
+    if !journal.source_refs_written && journal.source_after_refs_hash != SOURCE_KEPT {
         let current = disk_hash(root, &journal.source);
         if current.as_deref() == Some(journal.source_after_refs_hash.as_str()) {
             journal.source_refs_written = true;
@@ -1847,7 +1903,7 @@ fn drive_journal(
         save_journal(journal_dir, journal)?;
     }
 
-    if !journal.source_removed {
+    if !journal.source_removed && journal.source_after_refs_hash != SOURCE_KEPT {
         let destination_contains_anchor = destination_has_anchor(root, journal);
         if !destination_contains_anchor {
             journal.source_refs_skipped =
@@ -2171,7 +2227,7 @@ fn matching_journal_link_patches(
 
 /// Leaves the source block where it is: no planned write can match this hash.
 fn keep_source_block(journal: &mut MoveJournal, reason: &str) {
-    journal.source_after_refs_hash = "source-block-kept".into();
+    journal.source_after_refs_hash = SOURCE_KEPT.into();
     journal.source_refs_written = false;
     journal.source_refs_skipped = Some(reason.into());
 }
@@ -2223,6 +2279,11 @@ fn refresh_source_steps(vault: &Vault, journal: &mut MoveJournal) -> Result<()> 
                 journal,
                 "the source note changed after the extraction commit",
             );
+        } else if !journal.structure_checked {
+            keep_source_block(
+                journal,
+                "an earlier version planned this extraction; the source was left as it is",
+            );
         }
         return Ok(());
     }
@@ -2272,10 +2333,12 @@ fn refresh_source_steps(vault: &Vault, journal: &mut MoveJournal) -> Result<()> 
         [ordinal] => {
             let block = &analysis.blocks[*ordinal];
             let span = block_span(source, block, true)?;
+            // Hashed from the block itself, as journals planned before whole lines were cut.
+            let text = block.byte_start as usize..span.end;
             let unchanged = if journal.source_block_hash.is_empty() {
                 fingerprints[*ordinal].content_hash == journal.source_fingerprint.content_hash
             } else {
-                hash(source[span.clone()].trim_end()) == journal.source_block_hash
+                hash(source[text].trim_end()) == journal.source_block_hash
             };
             if !unchanged {
                 // Removing it now would delete the edit: the destination has the old text.
@@ -2300,6 +2363,15 @@ fn refresh_source_steps(vault: &Vault, journal: &mut MoveJournal) -> Result<()> 
             let after_remove = offsets
                 .apply_source_edit(start..end, "")
                 .map_err(|error| Error::UnsafePatch(error.to_string()))?;
+            if require_own_line(source, block).is_err()
+                || !structure::keeps_blocks(&after_refs, &after_remove, &(start..end), 0)
+            {
+                keep_source_block(
+                    journal,
+                    "removing the block would now change other blocks; it was left in place",
+                );
+                return Ok(());
+            }
             journal.source_fingerprint = fingerprints[*ordinal].clone();
             // The block's text is unchanged, so its nested blocks are in the same order.
             for (child, nested) in journal
@@ -2337,6 +2409,23 @@ fn resume_journal(
     save_lock: Option<&Mutex<()>>,
 ) -> Result<BlockMoveReport> {
     validate_journal_paths(vault.root(), journal)?;
+    // The destination may have been written without the journal saying so.
+    let written = journal.destination_written
+        || disk_hash(vault.root(), &journal.destination).as_deref()
+            == Some(journal.destination_after_hash.as_str())
+        || (!journal.destination_create_only && destination_has_anchor(vault.root(), journal));
+    if !written && !journal.structure_checked {
+        // An older plan that never reached the commit point. Writing it now could damage
+        // either note, so it is dropped with both as they are.
+        let path = journal_path(journal_dir, &journal.move_id);
+        fs::remove_file(&path).map_err(|error| io_error(&path, error))?;
+        return Err(Error::StalePlan(
+            "this move was planned by an earlier version; plan it again".into(),
+        ));
+    }
+    if written {
+        journal.destination_written = true;
+    }
     if journal.destination_written {
         refresh_referrers(vault, reader, journal)?;
         if !journal.source_removed {
@@ -3667,14 +3756,10 @@ fn extracted_fragment(
     else {
         return Ok((String::new(), source.len()));
     };
-    let Some(last) = nested
-        .last()
-        .and_then(|ordinal| analysis.blocks.get(*ordinal))
-    else {
-        return Ok((String::new(), source.len()));
-    };
-    let start = first.byte_start as usize;
-    let end = block_span(source, last, true)?.end;
+    let start = block_span(source, first, true)?.start;
+    // The same end as the removed range: the last nested block is not always the one that
+    // reaches furthest.
+    let end = extracted_subtree_span(source, analysis, root_ordinal)?.end;
     let mut fragment = source
         .get(start..end)
         .ok_or_else(|| Error::UnsafePatch("extracted block range is invalid".into()))?
@@ -3873,7 +3958,16 @@ fn source_embed_replacement(
         } else {
             ""
         };
-        return Ok(format!("{embed}{ending}"));
+        if root.kind != "list_item" {
+            return Ok(format!("{embed}{ending}"));
+        }
+        // The embed stays a list item, so it does not join the item above.
+        let indent = &source[span.start..root.byte_start as usize];
+        let marker = source[root.byte_start as usize..]
+            .split([' ', '\t', '\r', '\n'])
+            .next()
+            .unwrap_or("-");
+        return Ok(format!("{indent}{marker} {embed}{ending}"));
     }
     let heading_span = block_span(source, root, true)?;
     let heading = source
@@ -3977,6 +4071,7 @@ pub fn plan_block_extract(
         .ok_or_else(|| Error::InvalidEncoding(source.note.clone()))?;
     let selected = select_block(&source.note, source_text, catalog, &source.block_id)?;
     let root = &selected.analysis.blocks[selected.ordinal];
+    require_own_line(source_text, root)?;
     let span = extracted_subtree_span(source_text, &selected.analysis, selected.ordinal)?;
     let nested_ordinals = descendants(&selected.analysis, selected.ordinal);
     let subtree_ordinals = std::iter::once(selected.ordinal)
@@ -4091,6 +4186,38 @@ pub fn plan_block_extract(
     };
     let (destination_after, content_start) =
         append_extracted_fragment(&rendered_skeleton, &fragment, newline)?;
+    let skeleton_end = rendered_skeleton.len();
+    require_kept_blocks(
+        &destination,
+        &rendered_skeleton,
+        &destination_after,
+        &(skeleton_end..skeleton_end),
+        destination_after.len() - skeleton_end,
+    )?;
+    // A heading stays behind as the title, so only what is under it has to arrive.
+    let (moved_from, moved_anchor) = if root.kind == "heading" {
+        let title_end = block_span(source_text, root, true)?.end.min(span.end);
+        (title_end..span.end, None)
+    } else {
+        (span.clone(), Some(anchor.as_str()))
+    };
+    require_arrival(
+        &destination,
+        source_text,
+        &moved_from,
+        &destination_after,
+        &(content_start..destination_after.len()),
+        moved_anchor,
+    )?;
+    if !analyze(&destination_after)
+        .blocks
+        .iter()
+        .any(|block| primary_anchor(block).is_some_and(|found| found.eq_ignore_ascii_case(&anchor)))
+    {
+        return Err(Error::UnsafePatch(
+            "the new note would not carry the extracted block's anchor; nothing was written".into(),
+        ));
+    }
     let destination_after_hash = hash(&destination_after);
 
     let source_patches = matching_extracted_link_patches(
@@ -4129,8 +4256,15 @@ pub fn plan_block_extract(
     )?;
     let source_after_remove = SourceOffsetMap::new(source_after_refs.as_bytes())
         .map_err(|error| Error::UnsafePatch(error.to_string()))?
-        .apply_source_edit(replacement_range, &replacement)
+        .apply_source_edit(replacement_range.clone(), &replacement)
         .map_err(|error| Error::UnsafePatch(error.to_string()))?;
+    require_kept_blocks(
+        &source.note,
+        &source_after_refs,
+        &source_after_remove,
+        &replacement_range,
+        replacement.len(),
+    )?;
 
     let mut referrer_paths = reader
         .backlinks(vault, &source.note)?
@@ -4201,7 +4335,7 @@ pub fn plan_block_extract(
         source_anchor,
         will_make_portable: root.kind != "heading" && root.anchor.is_none(),
         source_fingerprint: fingerprint.clone(),
-        source_block_hash: hash(source_text[span.clone()].trim_end()),
+        source_block_hash: hash(source_text[root.byte_start as usize..span.end].trim_end()),
         children,
         destination_before_hash: String::new(),
         destination_after_hash,
@@ -4227,6 +4361,7 @@ pub fn plan_block_extract(
         sweep_pending,
         sweep_error: None,
         sweep_referrers: Vec::new(),
+        structure_checked: true,
     };
     Ok(BlockExtractPlan {
         summary: BlockExtractPlanSummary {
@@ -4341,6 +4476,7 @@ pub fn plan_block_move(
             "headings cannot be moved as blocks".into(),
         ));
     }
+    require_own_line(source_text, block)?;
     let destination_analysis = analyze(destination_text);
     let ids = &selected.ids;
     let children = descendants(&selected.analysis, selected.ordinal)
@@ -4460,6 +4596,13 @@ pub fn plan_block_move(
     let source_after_remove = offsets
         .apply_source_edit(source_start..source_end, "")
         .map_err(|error| Error::UnsafePatch(error.to_string()))?;
+    require_kept_blocks(
+        &source.note,
+        &source_after_refs,
+        &source_after_remove,
+        &(source_start..source_end),
+        0,
+    )?;
     let destination_at = shift_before(destination_at, &destination_patches);
     let destination_offsets = SourceOffsetMap::new(destination_after_refs.as_bytes())
         .map_err(|error| Error::UnsafePatch(error.to_string()))?;
@@ -4468,6 +4611,22 @@ pub fn plan_block_move(
         destination_at,
         &fragment,
         line_ending_text(&destination_offsets),
+    )?;
+    let inserted = destination_after.len() - destination_after_refs.len();
+    require_kept_blocks(
+        &destination.note,
+        &destination_after_refs,
+        &destination_after,
+        &(destination_at..destination_at),
+        inserted,
+    )?;
+    require_arrival(
+        &destination.note,
+        source_text,
+        &source_span,
+        &destination_after,
+        &(destination_at..destination_at + inserted),
+        Some(&anchor),
     )?;
 
     let mut referrers = Vec::new();
@@ -4535,7 +4694,7 @@ pub fn plan_block_move(
         source_anchor: existing_anchor.clone(),
         will_make_portable,
         source_fingerprint: fingerprint.clone(),
-        source_block_hash: hash(source_text[source_span.clone()].trim_end()),
+        source_block_hash: hash(source_text[block.byte_start as usize..source_span.end].trim_end()),
         children,
         destination_before_hash: destination_file.revision.hash.clone(),
         destination_after_hash: hash(&destination_after),
@@ -4561,6 +4720,7 @@ pub fn plan_block_move(
         sweep_pending: !moved_anchors.is_empty(),
         sweep_error: None,
         sweep_referrers: Vec::new(),
+        structure_checked: true,
     };
     Ok(BlockMovePlan {
         summary: BlockMovePlanSummary {

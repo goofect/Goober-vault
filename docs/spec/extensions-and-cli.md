@@ -20,6 +20,8 @@ Subcommands are `index`, `validate`, `query`, `patch`, `migrate`, `transfer`, `c
 
 A migration is planned, shown, and applied. Applying records a `migration.apply` catalog event with the spec hash and outcome, so another device does not run it again (`REQ-EXT-09`).
 
+A run that skips notes, for example one with an unsaved draft or a changed revision, is recorded as `partial` and still counts as run: applying the same migration again answers `already_applied`. To retry the skipped notes, write the migration again under a new ID.
+
 ## Context slices
 
 `notes context` cuts only between blocks and reports what it left out. A `lens` narrows it, with inferred edges off unless asked for (`REQ-EXT-10`).
