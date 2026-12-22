@@ -242,7 +242,7 @@ export function ViewBlock(props: ViewBlockProps) {
               </div>
             </Show>
             <Show when={props.mode === "live"} fallback={<StaticRows ready={ready()} rows={shownRows(ready())} remaining={remaining(ready())} />}>
-              <Switch fallback={<p class="view-block-message" role="status">The {ready().view.kind} view renderer is not available yet.</p>}>
+              <Switch fallback={<p class="view-block-message" role="status">{ready().view.kind === "graph" ? "Open this view in a canvas panel." : `The ${ready().view.kind} view renderer is not available yet.`}</p>}>
                 <Match when={ready().view.kind === "table"}>
                   <QueryTable view={ready().view} rows={ready().rows} onOpenEntry={open} sort={sessionSorts.get(key) ?? ready().view.sort} onSort={sortBy} />
                 </Match>

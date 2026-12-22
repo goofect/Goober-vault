@@ -471,19 +471,20 @@ fn optional_panel_defaults_and_kind_specific_bindings_are_stable() {
         LayoutPanelEntry::Board { source, follow_focus: false, name, .. }
             if source == &json!({ "schema": "item" }) && name == "Board"
     ));
-    assert!(matches!(
-        &panels[9],
-        LayoutPanelEntry::Graph { source, follow_focus: false, name, .. }
-            if source == &json!({ "expression": "true" }) && name == "Graph"
-    ));
+    assert!(matches!(&panels[9], LayoutPanelEntry::Placeholder { .. }));
     assert!(matches!(
         &panels[10],
         LayoutPanelEntry::Canvas { view, name, .. }
             if view == "saved" && name == "Canvas"
     ));
-    // The removed conflicts panel is reported, and every other panel still loads.
-    assert_eq!(document.diagnostics.len(), 1);
-    assert_eq!(document.diagnostics[0].code, "layout_panel_kind_unknown");
+    // The removed conflicts and graph panels are reported, and every other panel still loads.
+    assert_eq!(document.diagnostics.len(), 2);
+    assert!(
+        document
+            .diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code == "layout_panel_kind_unknown")
+    );
 }
 
 #[test]

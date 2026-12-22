@@ -612,8 +612,7 @@ describe("fallback workspace", () => {
     const table = createComponent({ name: "table" });
     const board = createComponent({ name: "board" });
     const tree = createComponent({ name: "tree" });
-    const graph = createComponent({ name: "graph" });
-    const inlineGraph = createComponent({ name: "graph" });
+    const canvas = createComponent({ name: "canvas" });
     const declaredNote = createComponent({ name: "note" });
     const declaredRecord = createComponent({ name: "record" });
     const diagnostics = createComponent({ name: "diagnostics" });
@@ -639,8 +638,7 @@ describe("fallback workspace", () => {
       table.element,
       board.element,
       tree.element,
-      graph.element,
-      inlineGraph.element,
+      canvas.element,
       declaredNote.element,
       declaredRecord.element,
       diagnostics.element,
@@ -656,8 +654,7 @@ describe("fallback workspace", () => {
     table.init({ params: { source: { folder: "/" }, followFocus: false, panelName: "item" } });
     board.init({ params: { layoutId: "layout-a", panelId: "panel-board", source: { view: "view-a" }, followFocus: true, panelName: "Board" } });
     tree.init({ params: { layoutId: "layout-a", panelId: "panel-tree", source: { view: "view-a" }, followFocus: false, target: { note: "entry-id" }, panelName: "Tree" } });
-    graph.init({ params: { source: { view: "saved-graph" }, panelName: "Graph" } });
-    inlineGraph.init({ params: { source: { folder: "/" }, panelName: "Inline graph" } });
+    canvas.init({ params: { view: "saved-graph", panelName: "Canvas" } });
     declaredNote.init({ params: { followFocus: true } });
     declaredRecord.init({ params: { followFocus: true } });
     diagnostics.init({ params: { followFocus: true } });
@@ -697,9 +694,7 @@ describe("fallback workspace", () => {
       vaultKey: "",
       vaultRoot: "",
     });
-    expect(graph.element.querySelector(".canvas-test-panel")).not.toBeNull();
-    expect(inlineGraph.element.querySelector('[role="status"]')?.textContent).toBe("Graph panels need a saved view.");
-    expect(savedViewPanelMock.capture).not.toHaveBeenCalledWith(expect.objectContaining({ kind: "graph" }));
+    expect(canvas.element.querySelector(".canvas-test-panel")).not.toBeNull();
     expect(content.querySelector(".layout-placeholder h2")?.textContent).toBe("Unavailable panel");
     expect(content.querySelector(".layout-placeholder [role='status']")?.textContent).toBe("This entry is not readable.");
 
@@ -711,8 +706,7 @@ describe("fallback workspace", () => {
     table.dispose();
     board.dispose();
     tree.dispose();
-    graph.dispose();
-    inlineGraph.dispose();
+    canvas.dispose();
     declaredNote.dispose();
     declaredRecord.dispose();
     diagnostics.dispose();

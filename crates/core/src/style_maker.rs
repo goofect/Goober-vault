@@ -55,7 +55,7 @@ const HOOK_PARTS: [&str; 9] = [
 ];
 
 /// Values of `data-panel-kind`: the closed panel kinds (D31).
-const HOOK_PANEL_KINDS: [&str; 10] = [
+const HOOK_PANEL_KINDS: [&str; 9] = [
     "editor",
     "file_tree",
     "record",
@@ -63,7 +63,6 @@ const HOOK_PANEL_KINDS: [&str; 10] = [
     "table",
     "board",
     "tree",
-    "graph",
     "diagnostics",
     "canvas",
 ];
