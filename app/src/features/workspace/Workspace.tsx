@@ -1264,7 +1264,7 @@ export function Workspace() {
       <div
         class="workspace-main"
         data-fallback={fallbackProtected() ? "" : undefined}
-        role="region"
+        role="main"
         aria-label={fallbackProtected() ? "Editor" : "Main workspace"}
         hidden={!mainAreaVisible()}
         ref={root}
@@ -1282,7 +1282,10 @@ export function Workspace() {
           event.preventDefault();
           moveDroppedPanel(panelId, "root", groupId);
         }}
-      />
+      >
+        {/* The page's heading, inside the one main landmark; dockview draws after it. */}
+        <h1 class="visually-hidden" hidden={!state.info}>{state.info?.name}</h1>
+      </div>
       <For each={dockAreas().filter(({ dock }) => dock.side === "right")}>{renderDockArea}</For>
       <For each={dockAreas().filter(({ dock }) => dock.side === "bottom")}>{renderDockArea}</For>
     </div>
