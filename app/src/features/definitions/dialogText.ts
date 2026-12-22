@@ -1,10 +1,8 @@
 import { errorText } from "../../host";
 
-/** A Host error as interface text: without its internal prefix, saying "relation". */
+/** A Host error as interface text: without its internal prefix. */
 export function dialogError(error: unknown): string {
-  return errorText(error)
-    .replace(/^(property patch rejected|invalid query): /, "")
-    .replace(/\bPredicate\b/g, "Relation");
+  return errorText(error).replace(/^(property patch rejected|invalid query): /, "");
 }
 
 export function errorCode(error: unknown): string | undefined {

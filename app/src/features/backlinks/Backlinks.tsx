@@ -14,11 +14,14 @@ export function Backlinks(props: { path: string }) {
   const [focusedSource, setFocusedSource] = createSignal<string | null>(null);
   const [links] = createResource(
     () => [props.path, state.indexVersion] as const,
-    ([path]) => host.linkBacklinks(path).catch(() => [] as Backlink[]),
+    async ([path]) => ({ path, found: await host.linkBacklinks(path).catch(() => [] as Backlink[]) }),
+    { initialValue: null as { path: string; found: Backlink[] } | null },
   );
+  // `.latest` never suspends, so the workspace stays on the page while the links are read.
+  const shown = () => (links.latest?.path === props.path ? links.latest.found : undefined);
   const bySource = createMemo(() => {
     const groups = new Map<string, Backlink[]>();
-    for (const link of links() ?? []) {
+    for (const link of shown() ?? []) {
       if (link.source_path === props.path) continue;
       const list = groups.get(link.source_path);
       if (list) list.push(link);
@@ -103,7 +106,7 @@ export function Backlinks(props: { path: string }) {
   return (
     <section class="backlinks" aria-label="Linked from">
       <h2 class="backlinks-title">
-        <Show when={bySource().length} fallback="No notes link here">
+        <Show when={bySource().length} fallback={shown() ? "No notes link here" : "Loading links…"}>
           Linked from {bySource().length} {bySource().length === 1 ? "note" : "notes"}
         </Show>
       </h2>
