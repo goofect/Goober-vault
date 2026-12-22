@@ -21,7 +21,7 @@ const CHECKPOINT_EVENTS: u64 = 1_000;
 const CHECKPOINT_BYTES: u64 = 16 * 1024 * 1024;
 /// Prefix of IDs that were derived from a fingerprint and not yet minted.
 pub const PROVISIONAL_PREFIX: &str = "provisional:";
-const PROVISIONAL_PATH_PREFIX: &str = "provisional:v2:";
+const PROVISIONAL_PATH_PREFIX: &str = "provisional:v3:";
 const CATALOG_DIR: &str = ".notes-app/catalog";
 static CATALOG_LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<CatalogLocalLock>>>> = OnceLock::new();
 
