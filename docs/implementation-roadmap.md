@@ -531,7 +531,7 @@ A truncated segment or a gap in a device's sequence MUST stop at that point and 
 
 A catalog event that is ingested again MUST be applied once, told apart by its event ID. Two different events with one device and sequence MUST both be applied and reported.
 
-- **Done when:** A test to write duplicates an event file and sees one effect, and another gives two events one sequence and sees both effects and a diagnostic.
+- **Done when:** `a_duplicated_event_file_applies_once`, `two_events_with_one_sequence_both_apply_and_are_reported` and `a_fork_no_checkpoint_covers_is_still_read_and_kept` pass.
 - **Approval:** approved
 - **Detail:** [Identity and catalog](spec/identity-and-catalog.md#catalog-layout)
 

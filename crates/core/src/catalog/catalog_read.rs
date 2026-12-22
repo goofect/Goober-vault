@@ -83,11 +83,8 @@ pub(super) fn read_catalog_from(root: &Path, use_fallbacks: bool) -> Result<(Cat
                     .entry(hash.to_string())
                     .or_default()
                     .push((device_id.clone(), checkpoint));
-            } else if let Some(n) = name
-                .strip_suffix(".json")
-                .or_else(|| name.strip_suffix(".ndjson"))
-                && let Ok(sequence) = n.parse::<u64>()
-                && sequence > 0
+            } else if let Some(sequence) =
+                event_file_sequence(&name).or_else(|| segment_first_sequence(&name))
             {
                 sequence_files_by_device
                     .entry(device_id.clone())
@@ -215,6 +212,13 @@ pub(super) fn read_catalog_from(root: &Path, use_fallbacks: bool) -> Result<(Cat
     let mut tail_events = Vec::new();
     let mut tail_stats = HashMap::<String, (u64, u64)>::new();
     let identity_history_files = checkpoint_merge.then(|| sequence_files_by_device.clone());
+    // A repeated event applies once; a second event at one sequence applies too.
+    let covered = maximal
+        .iter()
+        .flat_map(|checkpoint| checkpoint.covered.iter().cloned())
+        .collect::<BTreeSet<_>>();
+    let mut applied = covered.clone();
+    let mut forked = BTreeMap::<String, u64>::new();
     for (device_id, sequence_files) in sequence_files_by_device {
         let base = vector_clock.get(&device_id).copied().unwrap_or_default();
         let mut expected = base.saturating_add(1);
@@ -234,10 +238,18 @@ pub(super) fn read_catalog_from(root: &Path, use_fallbacks: bool) -> Result<(Cat
                 }
                 let is_segment = path.extension().is_some_and(|ext| ext == "ndjson");
                 if !is_segment {
-                    if first_sequence <= base {
+                    // A second event at a sequence already loaded or checkpointed.
+                    let listed = event_id_in_name(&path);
+                    let second = first_sequence < expected
+                        && listed
+                            .as_ref()
+                            .is_some_and(|id| !covered.is_empty() && !covered.contains(id));
+                    let fork = second
+                        || (first_sequence < expected && first_sequence > base && listed.is_some());
+                    if first_sequence <= base && !second {
                         continue;
                     }
-                    if first_sequence != expected {
+                    if first_sequence != expected && !fork {
                         if first_sequence < expected || !explained(first_sequence) {
                             incomplete.insert(device_id.clone());
                         }
@@ -260,6 +272,15 @@ pub(super) fn read_catalog_from(root: &Path, use_fallbacks: bool) -> Result<(Cat
                         incomplete.insert(device_id.clone());
                         stopped = true;
                         break;
+                    }
+                    if !applied.insert(event.key()) {
+                        continue;
+                    }
+                    if fork {
+                        forked.insert(device_id.clone(), first_sequence);
+                        events.push(event.clone());
+                        tail_events.push(event);
+                        continue;
                     }
                     record_catalog_tail_event(
                         event,
@@ -334,6 +355,11 @@ pub(super) fn read_catalog_from(root: &Path, use_fallbacks: bool) -> Result<(Cat
             }
         }
     }
+    diagnostics.extend(forked.iter().map(|(device, sequence)| {
+        format!(
+            "Two different events from device {device} have sequence {sequence}; both were applied. Its device state was probably copied."
+        )
+    }));
     if checkpoint_merge {
         let mut identity_history = Vec::new();
         if let Some(base) = replay_base {
@@ -381,14 +407,7 @@ pub(super) fn read_catalog_from(root: &Path, use_fallbacks: bool) -> Result<(Cat
         incomplete.extend(replay_incomplete);
         diagnostics.extend(replay_diagnostics);
         let mut seen = BTreeSet::new();
-        identity_history.retain(|event| {
-            let id = if event.sequence == 0 {
-                format!("{}:{}:{}", event.device_id, event.kind, event.entity)
-            } else {
-                format!("{}:{}", event.device_id, event.sequence)
-            };
-            seen.insert(id)
-        });
+        identity_history.retain(|event| seen.insert(event.key()));
         events.retain(|event| {
             !matches!(
                 event.kind.as_str(),
@@ -540,7 +559,9 @@ pub(super) fn replay_identity_events_from_files(
                     if first_sequence <= &after {
                         continue;
                     }
-                    if first_sequence != &expected {
+                    let fork = first_sequence.checked_add(1) == Some(expected)
+                        && event_id_in_name(&path).is_some();
+                    if first_sequence != &expected && !fork {
                         stopped = true;
                         break;
                     }
@@ -562,7 +583,9 @@ pub(super) fn replay_identity_events_from_files(
                     if is_identity_replay_event(&event) {
                         events.push(event);
                     }
-                    expected = expected.saturating_add(1);
+                    if !fork {
+                        expected = expected.saturating_add(1);
+                    }
                     continue;
                 }
 

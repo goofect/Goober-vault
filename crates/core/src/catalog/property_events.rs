@@ -130,13 +130,12 @@ pub(super) fn property_heads_from_events(
         let Some(property) = property_payload_for(event, key) else {
             continue;
         };
-        let id = format!("{}:{}", event.device_id, event.sequence);
         superseded.extend(property_parents(property).map(str::to_string));
-        by_id.insert(id, event.clone());
+        by_id.insert(event.key(), event.clone());
     }
     by_id
-        .into_iter()
-        .filter_map(|(id, event)| (!superseded.contains(&id)).then_some(event))
+        .into_values()
+        .filter(|event| !superseded.contains(&format!("{}:{}", event.device_id, event.sequence)))
         .collect()
 }
 

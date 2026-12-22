@@ -153,6 +153,7 @@ impl Catalog {
                 serde_json::to_value(vector_clock).map_err(|e| Error::Catalog(e.to_string()))?;
         }
         let event = CatalogEvent {
+            event_id: Some(uuid::Uuid::new_v4().to_string()),
             format_version: FORMAT_VERSION,
             device_id: state.device_id.clone(),
             sequence,
@@ -177,7 +178,8 @@ impl Catalog {
             )?;
             match layout {
                 EventLayout::PerEvent => {
-                    let path = dir.join(format!("{sequence:020}.json"));
+                    let event_id = event.key();
+                    let path = dir.join(format!("{sequence:020}-{event_id}.json"));
                     write_new_atomic(&path, &bytes).map_err(|e| io_error(&path, e))?;
                 }
                 EventLayout::Segments => {
