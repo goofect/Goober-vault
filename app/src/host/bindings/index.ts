@@ -99,6 +99,7 @@ export type * from "./LayoutDocument";
 export type * from "./LayoutDraftEditRequest";
 export type * from "./LayoutDraftEditResult";
 export type * from "./LayoutEdit";
+export type * from "./LayoutKeep";
 export type * from "./LayoutMakerEditRequest";
 export type * from "./LayoutMakerEditResult";
 export type * from "./LayoutNode";

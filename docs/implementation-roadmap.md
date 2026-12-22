@@ -1992,7 +1992,16 @@ A layout MUST be able to hold search, tags, the outline, and the links to a note
 
 Any panel's space MUST be able to fill the window and go back. A space MUST be able to fold to a strip that shows its names, as long as another space in its row or column stays open, and choosing a name MUST open it at its earlier share. When the window is so narrow that the middle would be under 360 pixels wide, the side docks MUST fold by themselves, the right one first, until it is not, and MUST open again when there is room. A side dock opened by hand in a narrow window MUST stay open. Folded spaces MUST be remembered on this device only. None of this MUST change the layout file or this device's saved sizes.
 
-- **Done when:** `dockRoom.test.ts`, "lets one space fill the window, and shows them all again", "folds a side that leaves the middle too narrow, and keeps it open once asked", `foldedSpaces.test.ts`, "remembers the strip on this device, and opens it when its name is chosen", and `folded_spaces_are_device_local_and_old_state_has_none` pass.
+- **Done when:** `dockRoom.test.ts`, "lets one space fill the window, and shows them all again", "folds a side that leaves the middle too narrow, and keeps it open once asked", `spaceSizes.test.ts`, "remembers the strip on this device, and opens it when its name is chosen", and `folded_spaces_are_device_local_and_old_state_has_none` pass.
+- **Approval:** approved
+- **Basis:** INV-SYNC-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#layouts)
+
+#### REQ-WRK-29: A space can keep its size
+
+A layout file MUST be able to say that a space or dock keeps a width or height in pixels (`keep`). When the window changes size, that space MUST keep it while the others stretch in their own proportion, unless they would get too small. Dragging such a space MUST change the pixels on this device only (`REQ-WRK-09`), and a change of the window MUST NOT be saved as a size somebody chose. Arrange MUST offer it for every space beside another.
+
+- **Done when:** `fitSizes.test.ts`, `spaceSizes.test.ts`, "stays as wide in another window, and remembers a drag in pixels on this device", "has a space keep its width, and stretch again", `a_space_can_keep_its_size_and_an_unusable_one_is_reported`, `arranging_writes_the_sizes_spaces_keep_and_leaves_the_rest_of_keep_alone`, and `kept_sizes_are_device_local_and_must_be_usable` pass.
 - **Approval:** approved
 - **Basis:** INV-SYNC-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#layouts)

@@ -31,6 +31,8 @@ A list that cannot be read, such as the tags or the notes in "Go to note", says 
 
 A dock may carry `size`, its share of the window from 0.02 to 0.9. Without one it is 0.2. A value outside that range is reported as `layout_dock_size_invalid` and 0.2 is used. A size this device has set by dragging still wins (`REQ-WRK-09`).
 
+**Keeping a size.** A space or a dock may carry `keep`, such as `"keep": { "width": 240 }`, with a width, a height, or both, from 20 to 10,000 pixels (`REQ-WRK-29`). When the window changes size, it keeps that and the others share the rest in their own proportion. A width kept by one space holds for the whole column it is in, and a height for the whole row. It gives way only when a space that stretches would get under 100 pixels, or when every space in the row keeps its size. A dock uses the direction it is sized in, takes at most half the window, and `keep` goes before `size`. A value that cannot be used is reported as `layout_keep_invalid`, and the space stretches. Dragging a space that keeps its size stores the new pixels in this device's `kept_sizes`.
+
 **Making room.** The arrows button in a panel's corner, or the command `layout.fill`, lets that panel's space fill the window. The same button, now "Show all spaces", or the command again brings the others back. So do changing the layout, opening Arrange, and showing a panel in another space (`REQ-WRK-28`).
 
 The line button beside it, or the command `layout.fold`, folds a space. In a row it becomes an upright strip 36 pixels wide, and in a column a strip as high as its names. Choosing a name on the strip opens the space at the share it had. The last open space of a row or column does not fold, and a note in the status bar says so. A dock folds as a whole. Which spaces are folded is kept in this device's `folded_spaces`, by layout and space ID, and is dropped when Arrange redraws the layout.
@@ -49,6 +51,7 @@ Arrange shows the window as a plan and lets you draw the layout (`REQ-WRK-26`). 
 | Drag a line | Only the spaces that touch it change size. Pushed all the way over, it removes a space |
 | Drag a name onto another space | The two swap |
 | Click a space | Choose its panels and saved views, divide it into 2, 3 or 4, swap it or remove it |
+| Tick "Keep this width" or "Keep this height" in a space's panel | The space keeps the size it is drawn at when the window changes. Moving its line changes the size it keeps |
 | Click a line | Even out both sides, or rub it out |
 
 Nothing snaps. While Shift is held, a line goes to halves, thirds, quarters and other lines within 16 pixels. A space is at least 100 pixels each way.
