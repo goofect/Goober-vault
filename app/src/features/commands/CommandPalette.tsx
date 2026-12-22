@@ -2,6 +2,7 @@ import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show }
 import { commandsForCurrentWorkspace, keyLabelsForCommand, type Command } from "../../commands";
 import { host, type LinkSuggestion } from "../../host";
 import { openNote } from "../../state/vault";
+import { composing } from "../../ime";
 import { registerPaletteOpener, type PaletteMode } from "./paletteState";
 
 interface CommandPaletteProps {
@@ -86,6 +87,7 @@ export function CommandPalette(props: CommandPaletteProps = {}) {
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
+    if (composing(event)) return;
     const count = items().length;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       if (count === 0) return;

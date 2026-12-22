@@ -1,6 +1,7 @@
 import { For, Show } from "solid-js";
 import { openNote, runSearch, state } from "../../state/vault";
 import { SearchIcon } from "../icons";
+import { composing } from "../../ime";
 
 let timer: number | undefined;
 
@@ -11,6 +12,7 @@ export function SearchField() {
     timer = window.setTimeout(() => void runSearch(q), 80);
   }
   function onKeyDown(ev: KeyboardEvent & { currentTarget: HTMLInputElement }) {
+    if (composing(ev)) return;
     if (ev.key === "Escape") {
       ev.currentTarget.value = "";
       void runSearch("");
