@@ -2413,6 +2413,9 @@ impl VaultSession {
                 ),
             }
         }
+        // Before the index reads bindings. It never blocks opening (REQ-IDN-22): a catalog
+        // that cannot be written says so just below, and the next open tries again.
+        let _ = catalog.link_competing();
         let mut opened = match index.sync_with_catalog(&vault, &catalog) {
             Ok(opened) => opened,
             // A truncated or evicted segment of this device's own history pauses event creation

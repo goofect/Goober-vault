@@ -85,6 +85,10 @@ Rules: REQ-IDN-17, REQ-IDN-07 and REQ-IDN-22.
 
 Two devices can each name the same block before they sync. A `same_as` record links the two IDs, every device shows the smallest ID of the linked set, and the person can undo the link.
 
+The record is an `identity.link` event, written when a vault opens and two devices are found to have each minted an ID for one block. A block that moved onto identical text is not such a claim. Writes go to the smallest ID. Values written under either ID are read together: equal values agree, and different ones are a conflict until one is chosen.
+
+Undoing writes `identity.unlink`. The smallest ID keeps the block, and the other keeps the values written under it, which return if the two are joined again. The latest of these two records wins, and an undone pair is never joined without being asked.
+
 ## Paths
 
 Rules: REQ-IDN-21.

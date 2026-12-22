@@ -13,6 +13,7 @@ import {
 import type { BlockMoveChangedNote, IdentityReview, IncompleteBlockMove, NoteIdentityReview } from "../../host";
 
 const BlockCandidates = lazy(() => import("./BlockCandidates"));
+const JoinedIds = lazy(() => import("./JoinedIds"));
 
 const short = (id: string) => id.slice(0, 8);
 
@@ -142,6 +143,9 @@ export function CatalogStatus() {
           {problems()} {problems() === 1 ? "block has" : "blocks have"} two identities
         </span>
       </Show>
+      <Suspense>
+        <JoinedIds />
+      </Suspense>
       <Show when={diagnostics().length > 0}>
         <details class="status-diagnostics">
           <summary>{diagnostics().length} catalog sync {diagnostics().length === 1 ? "diagnostic" : "diagnostics"}</summary>

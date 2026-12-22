@@ -604,7 +604,7 @@ Undoing the first write of an app value MUST record `remove`, not an empty value
 
 Two IDs that claim one block of one revision MUST be linked by a reversible `same_as` record that the person can see and undo. Values under both MUST be kept, and two different values for one key MUST surface as a conflict. A block move MUST NOT link two IDs.
 
-- **Done when:** Tests to write merge two catalogs that each named one block, with agreeing and with clashing values, undo a link, and move a block onto an identical one.
+- **Done when:** `two_ids_for_one_block_are_joined_and_every_device_shows_the_smaller`, `different_values_under_joined_ids_surface_as_a_conflict`, `a_join_can_be_undone_and_is_not_made_again`, `a_join_undone_after_compaction_still_has_both_values`, `a_block_moved_in_front_of_an_identical_one_takes_nothing_from_it` pass.
 - **Approval:** approved
 - **Basis:** INV-SAFE-01
 - **Detail:** [Identity and catalog](spec/identity-and-catalog.md#competing-ids)
