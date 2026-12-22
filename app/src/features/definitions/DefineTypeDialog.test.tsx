@@ -59,6 +59,8 @@ const save = async () => {
   root.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
   await flush();
 };
+const description = (element: Element) => (element.getAttribute("aria-describedby") ?? "")
+  .split(" ").map((id) => (id ? root.querySelector(`#${id}`)?.textContent : "")).join(" ").trim();
 async function open(path = "Items/Alpha.md") {
   openDefineType(path);
   await flush();
@@ -147,6 +149,47 @@ describe("Make a type from a note", () => {
     await open();
     expect(get("Notes in a folder").checked).toBe(true);
     expect(get("Notes where a property has a value").disabled).toBe(true);
+    expect(description(get("Notes where a property has a value"))).toBe("No property of this note has a text value.");
+  });
+
+  it("ties each error to the field at fault", async () => {
+    const submit = () => root.querySelector<HTMLButtonElement>("button[type=submit]")!;
+    const faulty = () => [...root.querySelectorAll("[aria-invalid=true]")].map((field) => field.getAttribute("aria-label"));
+    await open();
+    expect(description(get("Notes where a property has a value"))).toBe("");
+
+    type(get("Type name"), "My Item");
+    await save();
+    expect(faulty()).toEqual(["Type name"]);
+    expect(description(get("Type name"))).toContain("lowercase letters");
+
+    type(get("Type name"), "item");
+    type(get("Value"), " ");
+    await save();
+    expect(faulty()).toEqual(["Value"]);
+    expect(description(get("Value"))).toContain("Enter the value");
+    expect(description(get("Type name"))).toBe("");
+
+    get("Notes in a folder").click();
+    type(get("Folder"), "");
+    await save();
+    expect(faulty()).toEqual(["Folder"]);
+    expect(description(get("Folder"))).toContain("Name a folder");
+
+    type(get("Folder"), "..");
+    hostMock.typeDefine.mockRejectedValueOnce({ code: "invalid_query", message: "invalid query: Name a folder inside the vault." });
+    await save();
+    expect(faulty()).toEqual(["Folder"]);
+
+    hostMock.typeDefine.mockRejectedValueOnce({ code: "stale_plan", message: "a type named 'item' already exists" });
+    await save();
+    expect(faulty()).toEqual(["Type name"]);
+    expect(description(get("Type name"))).toContain("already exists");
+
+    hostMock.typeDefine.mockRejectedValueOnce({ code: "io", message: "The disk is full." });
+    await save();
+    expect(faulty()).toEqual([]);
+    expect(description(submit())).toBe("The disk is full.");
   });
 
   it("asks for a usable name and keeps what was entered when refused", async () => {
