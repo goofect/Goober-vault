@@ -230,6 +230,13 @@ pub struct PropertyKey {
     pub notes: u32,
 }
 
+/// The schema the app creates its index from, for the release gate and contract tests that run
+/// outside this crate. A check of `docs/contracts/schema.sql` alone does not test the app.
+#[doc(hidden)]
+pub fn live_index_schema() -> &'static str {
+    sqlite_setup::SCHEMA
+}
+
 /// Bump when the schema changes; an index with another version is rebuilt.
 const SCHEMA_VERSION: i64 = 48;
 /// Notes read and parsed in parallel per step, so only this many bodies are in memory.
