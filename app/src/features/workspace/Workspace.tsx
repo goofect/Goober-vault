@@ -19,10 +19,11 @@ import { BoardPanel } from "./BoardPanel";
 import { FillIcon, FoldIcon, GripVerticalIcon, UnfillIcon } from "../icons";
 import { docksToFold } from "./dockRoom";
 import { filledSpace, setFilledSpace, toggleFill, toggleFold } from "./filledSpace";
-import { FOLDED_CLASS, foldable, SpaceFolds } from "./foldedSpaces";
+import type { Keep } from "./fitSizes";
+import { FOLDED_CLASS, foldable, SpaceSizes } from "./spaceSizes";
 import { panelStateHashes, projectLayoutAreas, type DockAreaProjection } from "./layoutProjection";
 import { captureLayoutWeights } from "./layoutWeights";
-import { publishDeviceDockSizes, publishDeviceSplitWeights } from "./deviceSplitWeights";
+import { publishDeviceDockSizes, publishDeviceKeptSizes, publishDeviceSplitWeights, publishWorkbenchSize } from "./deviceSplitWeights";
 import { arrangeOpen } from "../arrange/arrangeState";
 import { captureLayoutPanelMoves, capturePanelMoveAcrossAreas, layoutMoveTargets } from "./layoutMovement";
 import { installSplitKeyboardResize } from "./splitKeyboardResize";
@@ -417,6 +418,29 @@ function pruneFoldedSpaces(
   return count(next) === count(current) ? current : next;
 }
 
+/** Drops this device's sizes for spaces and docks that no longer keep theirs. */
+function pruneKeptSizes(
+  current: NonNullable<WorkspaceState["kept_sizes"]>,
+  registry: NonNullable<typeof state.layoutRegistry>,
+): NonNullable<WorkspaceState["kept_sizes"]> {
+  const next: NonNullable<WorkspaceState["kept_sizes"]> = {};
+  let changed = Object.keys(current).some((id) => !registry.layouts.some((layout) => layout.spec.id === id));
+  for (const { spec } of registry.layouts) {
+    const own = current[spec.id];
+    if (!own) continue;
+    const keeping = new Set(spec.docks.filter((dock) => dock.keep).map((dock) => dock.id));
+    const visit = (node: LayoutNode) => {
+      if (node.node_type === "tabs" && node.keep) keeping.add(node.id);
+      else if (node.node_type === "split") node.children.forEach((child) => visit(child.node));
+    };
+    visit(spec.root);
+    const kept = Object.entries(own).filter(([id]) => keeping.has(id));
+    if (kept.length !== Object.keys(own).length) changed = true;
+    if (kept.length) next[spec.id] = Object.fromEntries(kept);
+  }
+  return changed ? next : current;
+}
+
 function pruneSplitWeights(
   current: NonNullable<WorkspaceState["split_weights"]>,
   registry: NonNullable<typeof state.layoutRegistry>,
@@ -487,9 +511,12 @@ export function Workspace() {
   const [fallbackFoldedDocks, setFallbackFoldedDocks] = createSignal<Record<string, boolean>>({});
   const [foldedDocksByLayout, setFoldedDocksByLayout] = createSignal<NonNullable<WorkspaceState["folded_docks"]>>({});
   const [foldedSpacesByLayout, setFoldedSpacesByLayout] = createSignal<NonNullable<WorkspaceState["folded_spaces"]>>({});
+  const [keptSizesByLayout, setKeptSizesByLayout] = createSignal<NonNullable<WorkspaceState["kept_sizes"]>>({});
   const [dockSizesByLayout, setDockSizesByLayout] = createSignal<NonNullable<WorkspaceState["dock_sizes"]>>({});
   const [splitWeightsByLayout, setSplitWeightsByLayout] = createSignal<NonNullable<WorkspaceState["split_weights"]>>({});
   createEffect(() => publishDeviceSplitWeights(splitWeightsByLayout()));
+  createEffect(() => publishDeviceKeptSizes(keptSizesByLayout()));
+  createEffect(() => publishWorkbenchSize(shellDimensions()));
   createEffect(() => publishDeviceDockSizes({
     ...dockSizesByLayout(),
     [FALLBACK_LAYOUT_KEY]: fallbackDockTrackSizes(),
@@ -582,10 +609,27 @@ export function Workspace() {
 
   /** Until when resizes are the spaces returning to their places, not somebody resizing them. */
   let sizesSettleAt = 0;
-  /** What keeps each area's folded spaces as strips. */
-  const areaFolds = new Map<string, SpaceFolds>();
+  /** Sizes each area's strips, and its spaces that keep their size. */
+  const areaSizes = new Map<string, SpaceSizes>();
+  /** The width or height each space of the active layout keeps: this device's own, or the file's. */
+  const keptSizes = createMemo<Record<string, Keep>>(() => {
+    const document = state.layoutRegistry?.layouts.find((layout) => layout.spec.id === state.activeLayoutId);
+    const keeps: Record<string, Keep> = {};
+    if (!document) return keeps;
+    const own = keptSizesByLayout()[document.spec.id] ?? {};
+    const visit = (node: LayoutNode) => {
+      if (node.node_type === "split") node.children.forEach((child) => visit(child.node));
+      else if (node.node_type === "tabs" && node.keep) keeps[node.id] = { ...node.keep, ...own[node.id] };
+    };
+    visit(document.spec.root);
+    return keeps;
+  });
+  const setKeptSize = (id: string, keep: Keep) => {
+    const layoutId = state.activeLayoutId;
+    if (layoutId) setKeptSizesByLayout((current) => ({ ...current, [layoutId]: { ...current[layoutId], [id]: keep } }));
+  };
   const foldedSpaces = () => Object.keys(state.activeLayoutId === null ? {} : foldedSpacesByLayout()[state.activeLayoutId] ?? {});
-  const applyFolds = (folds: SpaceFolds, rebuilt = false) => folds.apply(untrack(foldedSpaces), rebuilt);
+  const applySizes = (sizes: SpaceSizes, rebuilt = false) => sizes.apply(untrack(foldedSpaces), rebuilt);
   const setSpaceFolded = (layoutId: string, groupId: string, folded: boolean) => setFoldedSpacesByLayout((current) => {
     const { [groupId]: was = false, ...others } = current[layoutId] ?? {};
     if (was === folded) return current;
@@ -595,20 +639,25 @@ export function Workspace() {
   });
   createEffect(() => {
     foldedSpaces();
+    keptSizes();
     areaApis();
-    for (const folds of areaFolds.values()) applyFolds(folds);
+    untrack(() => areaSizes.forEach((sizes) => applySizes(sizes)));
   });
   /** An area's layout as declared and sized, with no strip and no added Problems panel. */
-  const areaPicture = (areaId: string, areaApi: DockviewApi) => withoutProblems(areaFolds.get(areaId)?.picture() ?? areaApi.toJSON());
+  const areaPicture = (areaId: string, areaApi: DockviewApi) => withoutProblems(areaSizes.get(areaId)?.picture() ?? areaApi.toJSON());
 
   const registerAreaApi = (areaId: string, areaApi: DockviewApi | null) => {
-    areaFolds.delete(areaId);
+    areaSizes.delete(areaId);
     if (areaApi) {
-      const folds = new SpaceFolds(areaApi, () => ({ width: stripWidth(), height: STRIP_HEIGHT }));
-      areaFolds.set(areaId, folds);
+      const sizes = new SpaceSizes(areaApi, {
+        strip: () => ({ width: stripWidth(), height: STRIP_HEIGHT }),
+        keeps: () => untrack(keptSizes),
+        onKept: setKeptSize,
+      });
+      areaSizes.set(areaId, sizes);
       // Both end with the area itself, when it is disposed.
-      areaApi.onDidLayoutFromJSON(() => applyFolds(folds, true));
-      areaApi.onDidRemoveGroup(() => queueMicrotask(() => { if (areaFolds.get(areaId) === folds) applyFolds(folds); }));
+      areaApi.onDidLayoutFromJSON(() => applySizes(sizes, true));
+      areaApi.onDidRemoveGroup(() => queueMicrotask(() => { if (areaSizes.get(areaId) === sizes) applySizes(sizes); }));
     }
     setAreaApis((current) => {
       const next = { ...current };
@@ -748,11 +797,21 @@ export function Workspace() {
     });
   };
 
+  /** The direction a dock is sized in. */
+  const dockAxis = (dock: LayoutDock) => dock.side === "left" || dock.side === "right" ? "width" : "height";
+  /** The share of the window that a dock's own width or height comes to now, if it keeps one. */
+  const keptDockShare = (layoutId: string, dock: LayoutDock) => {
+    const axis = dockAxis(dock);
+    if (dock.keep?.[axis] === undefined) return null;
+    const total = shellDimensions()[axis];
+    const kept = keptSizesByLayout()[layoutId]?.[dock.id]?.[axis] ?? dock.keep[axis]!;
+    return total > 0 ? Math.min(0.5, kept / total) : null;
+  };
   const effectiveDockSize = (layoutId: string, dock: LayoutDock) => layoutId === FALLBACK_LAYOUT_KEY && state.activeLayoutId === null
     ? dock.side === "left" || dock.side === "right"
       ? fallbackDockTrackSizes()[dock.side]
       : dock.size
-    : dock === PROBLEMS_DOCK.dock ? problemsDockSize() : dockSizesByLayout()[layoutId]?.[dock.id] ?? dock.size;
+    : dock === PROBLEMS_DOCK.dock ? problemsDockSize() : keptDockShare(layoutId, dock) ?? dockSizesByLayout()[layoutId]?.[dock.id] ?? dock.size;
 
   /** Side docks that fold by themselves because the middle got too narrow to read. The right one
    *  goes first. Only the window's width decides: a dock dragged wide by hand folds nothing. */
@@ -777,6 +836,12 @@ export function Workspace() {
   const setDockSize = (layoutId: string, dockId: string, size: number) => {
     if (dockId === PROBLEMS_DOCK.dock.id) {
       setProblemsDockSize(size);
+      return;
+    }
+    const dock = declaredDockAreas().find((area) => area.dock.id === dockId)?.dock;
+    if (dock && keptDockShare(layoutId, dock) !== null) {
+      const axis = dockAxis(dock);
+      setKeptSize(dockId, { [axis]: Math.max(20, Math.round(size * shellDimensions()[axis])) });
       return;
     }
     setDockSizesByLayout((current) => ({
@@ -945,6 +1010,7 @@ export function Workspace() {
     setPanelViewsByLayout({});
     setFoldedDocksByLayout({});
     setFoldedSpacesByLayout({});
+    setKeptSizesByLayout({});
     setDockSizesByLayout({});
     setSplitWeightsByLayout({});
     setAreaApis({});
@@ -961,10 +1027,11 @@ export function Workspace() {
         setPanelViewsByLayout(value.panel_views);
         setFoldedDocksByLayout(value.folded_docks ?? {});
         setFoldedSpacesByLayout(value.folded_spaces ?? {});
+        setKeptSizesByLayout(value.kept_sizes ?? {});
         setDockSizesByLayout(value.dock_sizes ?? {});
         setSplitWeightsByLayout(value.split_weights ?? {});
         setState("activeLayoutId", value.active_layout_id);
-        lastSavedSignature = `${value.sidebar_width}:${value.sidebar_hidden ? 1 : 0}:${value.active_layout_id ?? ""}:${JSON.stringify(value.active_tabs)}:${JSON.stringify(value.panel_views)}:${JSON.stringify(value.folded_docks ?? {})}:${JSON.stringify(value.folded_spaces ?? {})}:${JSON.stringify(value.dock_sizes ?? {})}:${JSON.stringify(value.split_weights ?? {})}`;
+        lastSavedSignature = `${value.sidebar_width}:${value.sidebar_hidden ? 1 : 0}:${value.active_layout_id ?? ""}:${JSON.stringify(value.active_tabs)}:${JSON.stringify(value.panel_views)}:${JSON.stringify(value.folded_docks ?? {})}:${JSON.stringify(value.folded_spaces ?? {})}:${JSON.stringify(value.kept_sizes ?? {})}:${JSON.stringify(value.dock_sizes ?? {})}:${JSON.stringify(value.split_weights ?? {})}`;
         setPreferencesLoaded(vaultKey);
         setState("workspaceStateLoadedFor", vaultKey);
       });
@@ -991,6 +1058,7 @@ export function Workspace() {
     const prunedDocks = pruneFoldedDocks(foldedDocks, registry);
     if (prunedDocks !== foldedDocks) setFoldedDocksByLayout(prunedDocks);
     setFoldedSpacesByLayout(pruneFoldedSpaces(foldedSpaces, registry));
+    setKeptSizesByLayout(pruneKeptSizes(keptSizesByLayout(), registry));
     const prunedDockSizes = pruneDockSizes(dockSizes, registry);
     if (prunedDockSizes !== dockSizes) setDockSizesByLayout(prunedDockSizes);
     const prunedSplitWeights = pruneSplitWeights(splitWeights, registry);
@@ -1033,7 +1101,8 @@ export function Workspace() {
     const serializedActiveTabs = JSON.stringify(activeTabs);
     const serializedPanelViews = JSON.stringify(panelViews);
     const serializedFoldedDocks = JSON.stringify(foldedDocks);
-    const serializedFoldedSpaces = JSON.stringify(foldedSpaces);
+    const keptByLayout = keptSizesByLayout();
+    const serializedFoldedSpaces = `${JSON.stringify(foldedSpaces)}:${JSON.stringify(keptByLayout)}`;
     const serializedDockSizes = JSON.stringify(dockSizes);
     const serializedSplitWeights = JSON.stringify(splitWeights);
     const signature = `${width}:${hidden ? 1 : 0}:${activeLayoutId ?? ""}:${serializedActiveTabs}:${serializedPanelViews}:${serializedFoldedDocks}:${serializedFoldedSpaces}:${serializedDockSizes}:${serializedSplitWeights}`;
@@ -1047,6 +1116,7 @@ export function Workspace() {
       active_tabs: activeTabs,
       panel_views: panelViews,
       ...(Object.keys(foldedDocks).length ? { folded_docks: foldedDocks } : {}),
+      ...(Object.keys(keptByLayout).length ? { kept_sizes: keptByLayout } : {}),
       ...(Object.keys(foldedSpaces).length ? { folded_spaces: foldedSpaces } : {}),
       ...(Object.keys(dockSizes).length ? { dock_sizes: dockSizes } : {}),
       ...(Object.keys(splitWeights).length ? { split_weights: splitWeights } : {}),
@@ -1244,6 +1314,7 @@ export function Workspace() {
       .find((dock) => dock.dataset.dockId === filled.areaId)?.querySelector(".workspace-dock-root");
     if (area && area.clientWidth > 0 && area.clientHeight > 0) areaApi.layout(area.clientWidth, area.clientHeight);
     areaApi.exitMaximizedGroup();
+    if (area && area.clientWidth > 0 && area.clientHeight > 0) areaSizes.get(filled.areaId)?.layout(area.clientWidth, area.clientHeight);
   };
   const onFill = (event: Event) => {
     if (filledSpace()) {
@@ -1309,6 +1380,7 @@ export function Workspace() {
       setDockSizesByLayout(without);
       // A space is named by where it is, so a redrawn layout could fold another one.
       setFoldedSpacesByLayout(without);
+      setKeptSizesByLayout(without);
     };
     window.addEventListener("workspace:toggle-dock", onToggleDock);
     window.addEventListener("workspace:forget-sizes", onForgetSizes);
@@ -1353,7 +1425,7 @@ export function Workspace() {
       if (initialized && width === appliedWidth && height === appliedHeight) return;
       appliedWidth = width;
       appliedHeight = height;
-      dock.layout(width, height);
+      (areaSizes.get("root") ?? dock).layout(width, height);
       if (initialized) return;
       initialized = true;
       fallbackLayout = dock.toJSON();

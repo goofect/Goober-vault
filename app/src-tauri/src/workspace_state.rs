@@ -1,5 +1,6 @@
 //! Device-local workspace preferences stored beside the per-vault app data.
 
+use notes_core::layouts::LayoutKeep;
 use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
@@ -28,6 +29,8 @@ const MAX_WINDOW_COORDINATE: i32 = 65_536;
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(1);
 
 pub type DockSizesByLayout = BTreeMap<String, BTreeMap<String, f64>>;
+/// The sizes in pixels that spaces were dragged to, by layout ID and space or dock ID.
+pub type KeptSizesByLayout = BTreeMap<String, BTreeMap<String, LayoutKeep>>;
 pub type SplitWeightsByLayout = BTreeMap<String, BTreeMap<String, BTreeMap<String, f64>>>;
 
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
@@ -50,6 +53,10 @@ pub struct WorkspaceState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub folded_spaces: Option<BTreeMap<String, BTreeMap<String, bool>>>,
+    /// Device-local sizes of the spaces that keep theirs, in pixels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub kept_sizes: Option<KeptSizesByLayout>,
     /// Device-local dock sizes, keyed by layout ID then dock side, as a workspace fraction.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -123,6 +130,8 @@ struct WorkspaceStateWire {
     #[serde(default)]
     folded_spaces: Option<BTreeMap<String, BTreeMap<String, bool>>>,
     #[serde(default)]
+    kept_sizes: Option<KeptSizesByLayout>,
+    #[serde(default)]
     dock_sizes: Option<DockSizesByLayout>,
     #[serde(default)]
     split_weights: Option<SplitWeightsByLayout>,
@@ -155,6 +164,7 @@ impl<'de> Deserialize<'de> for WorkspaceState {
             panel_views: value.panel_views,
             folded_docks: value.folded_docks,
             folded_spaces: value.folded_spaces,
+            kept_sizes: value.kept_sizes,
             dock_sizes: value.dock_sizes,
             split_weights: value.split_weights,
             window: value.window,
@@ -175,6 +185,7 @@ impl Default for WorkspaceState {
             panel_views: BTreeMap::new(),
             folded_docks: None,
             folded_spaces: None,
+            kept_sizes: None,
             dock_sizes: None,
             split_weights: None,
             window: None,
@@ -245,6 +256,22 @@ impl WorkspaceState {
                             || spaces
                                 .keys()
                                 .any(|id| id.is_empty() || id.len() > MAX_ID_BYTES)
+                    })
+            })
+            || self.kept_sizes.as_ref().is_some_and(|kept| {
+                kept.len() > 256
+                    || kept.iter().any(|(layout_id, spaces)| {
+                        layout_id.is_empty()
+                            || layout_id.len() > MAX_ID_BYTES
+                            || spaces.len() > 256
+                            || spaces.iter().any(|(id, keep)| {
+                                id.is_empty()
+                                    || id.len() > MAX_ID_BYTES
+                                    || [keep.width, keep.height]
+                                        .into_iter()
+                                        .flatten()
+                                        .any(|size| !(20.0..=10_000.0).contains(&size))
+                            })
                     })
             })
             || self.dock_sizes.as_ref().is_some_and(|sizes| {
@@ -696,6 +723,29 @@ mod tests {
             ..WorkspaceState::default()
         };
         assert!(store.write(nameless).is_err());
+    }
+
+    #[test]
+    fn kept_sizes_are_device_local_and_must_be_usable() {
+        let root = tempdir().unwrap();
+        let store = WorkspaceStateStore::new(Some(root.path().join(FILE_NAME)));
+        let kept = |width| WorkspaceState {
+            kept_sizes: Some(BTreeMap::from([(
+                "layout-a".into(),
+                BTreeMap::from([(
+                    "left".into(),
+                    LayoutKeep {
+                        width: Some(width),
+                        height: None,
+                    },
+                )]),
+            )])),
+            ..WorkspaceState::default()
+        };
+        assert_eq!(store.write(kept(264.0)).unwrap(), kept(264.0));
+        assert_eq!(store.read().unwrap(), kept(264.0));
+        assert!(store.write(kept(1.0)).is_err());
+        assert!(WorkspaceState::default().kept_sizes.is_none());
     }
 
     #[test]

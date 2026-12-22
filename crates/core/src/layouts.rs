@@ -122,6 +122,9 @@ pub enum LayoutArrangement {
     Tabs {
         from: Option<LayoutPath>,
         panels: Vec<LayoutArrangedPanel>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        keep: Option<LayoutKeep>,
     },
     /// A node this version does not understand, moved as it is.
     Unknown { from: LayoutPath },
@@ -146,6 +149,22 @@ pub struct LayoutArrangedDock {
     /// The share of the window's width (left, right) or height (bottom).
     pub size: f64,
     pub panels: Vec<LayoutArrangedPanel>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub keep: Option<LayoutKeep>,
+}
+
+/// The width or height, in pixels, that a space keeps while the others take up a change of the
+/// window's size.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct LayoutKeep {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub width: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub height: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -399,6 +418,9 @@ pub struct LayoutDock {
     pub strip: LayoutDockStrip,
     /// True when the file sets `hidden: true`. A hidden dock keeps its panels in the file.
     pub hidden: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub keep: Option<LayoutKeep>,
     pub root: LayoutNode,
 }
 
@@ -429,6 +451,9 @@ pub enum LayoutNode {
     Tabs {
         id: String,
         panels: Vec<LayoutPanelEntry>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        keep: Option<LayoutKeep>,
     },
     Placeholder {
         id: Option<String>,
@@ -2467,6 +2492,79 @@ fn arranged_layout_weights(weights: &[f64]) -> Option<Vec<f64>> {
     )
 }
 
+/// Writes the sizes a space keeps. A size within a pixel and a half of the file's is the file's
+/// own, so rounding on screen rewrites nothing.
+fn write_layout_keep(value: &mut OrderedLayoutValue, keep: LayoutKeep) -> Option<()> {
+    let mut written = match value.get("keep") {
+        Some(before) if before.object().is_some() => before.clone(),
+        // A `keep` this version cannot read stays, unless there is a size to write.
+        Some(_) if keep == LayoutKeep::default() => return Some(()),
+        _ => OrderedLayoutValue::Object(Vec::new()),
+    };
+    for (axis, size) in [("width", keep.width), ("height", keep.height)] {
+        let Some(size) = size else {
+            written.remove(axis);
+            continue;
+        };
+        if !valid_layout_keep(size) {
+            return None;
+        }
+        let size = size.round();
+        let same = matches!(
+            written.get(axis),
+            Some(OrderedLayoutValue::Number(number))
+                if number.as_f64().is_some_and(|before| (before - size).abs() <= 1.5)
+        );
+        if !same {
+            let _ = written.insert(axis, OrderedLayoutValue::Number(Number::from(size as u32)));
+        }
+    }
+    if written.object().is_some_and(<[_]>::is_empty) {
+        value.remove("keep");
+    } else {
+        value.insert("keep", written).ok()?;
+    }
+    Some(())
+}
+
+/// Reads the sizes a space keeps. A size it cannot use is reported and left out.
+fn parse_layout_keep(
+    object: &Map<String, Value>,
+    path: &str,
+    diagnostics: &mut Vec<LayoutDiagnostic>,
+) -> Option<LayoutKeep> {
+    let value = object.get("keep")?;
+    let mut report = |path: String| {
+        diagnostics.push(LayoutDiagnostic {
+            path,
+            code: "layout_keep_invalid".into(),
+            message: "keep must hold a width or a height from 20 to 10000 pixels; this space stretches instead."
+                .into(),
+        });
+    };
+    let Some(sizes) = value.as_object() else {
+        report(format!("{path}/keep"));
+        return None;
+    };
+    let mut read = |axis: &str| {
+        let size = sizes.get(axis)?;
+        let valid = size.as_f64().filter(|size| valid_layout_keep(*size));
+        if valid.is_none() {
+            report(format!("{path}/keep/{axis}"));
+        }
+        valid
+    };
+    let keep = LayoutKeep {
+        width: read("width"),
+        height: read("height"),
+    };
+    (keep != LayoutKeep::default()).then_some(keep)
+}
+
+fn valid_layout_keep(size: f64) -> bool {
+    (20.0..=10_000.0).contains(&size)
+}
+
 struct LayoutArranger<'a> {
     original: &'a OrderedLayoutValue,
     id: &'a str,
@@ -2543,7 +2641,7 @@ impl LayoutArranger<'_> {
                     .ok()?;
                 Some(value)
             }
-            LayoutArrangement::Tabs { from, panels } => {
+            LayoutArrangement::Tabs { from, panels, keep } => {
                 let mut value = match from {
                     Some(from) => {
                         let mut value = self.take(from).filter(|value| {
@@ -2565,6 +2663,7 @@ impl LayoutArranger<'_> {
                 value
                     .insert("tabs", OrderedLayoutValue::Array(panels))
                     .ok()?;
+                write_layout_keep(&mut value, keep.unwrap_or_default())?;
                 Some(value)
             }
             LayoutArrangement::Unknown { from } => self.take(from).filter(|value| {
@@ -2683,6 +2782,9 @@ fn arrange_layout(
             return false;
         };
         let _ = value.insert("tabs", OrderedLayoutValue::Array(panels));
+        if write_layout_keep(&mut value, dock.keep.unwrap_or_default()).is_none() {
+            return false;
+        }
         let size = (dock.size * 100_000.0).round() / 100_000.0;
         let current = match value.get("size") {
             Some(OrderedLayoutValue::Number(number)) => number.as_f64().unwrap_or(0.0),
@@ -3332,6 +3434,7 @@ fn parse_docks(
         let root = LayoutNode::Tabs {
             id: format!("{layout_id}:{path}"),
             panels,
+            keep: None,
         };
         parsed.push(LayoutDock {
             id,
@@ -3339,6 +3442,7 @@ fn parse_docks(
             size,
             strip: LayoutDockStrip::Folded,
             hidden,
+            keep: parse_layout_keep(object, &path, diagnostics),
             root,
         });
     }
@@ -3435,7 +3539,8 @@ fn parse_node(
                 )
             })
             .collect();
-        return LayoutNode::Tabs { id, panels };
+        let keep = parse_layout_keep(object, path, diagnostics);
+        return LayoutNode::Tabs { id, panels, keep };
     }
     let Some(type_name) = type_name else {
         return node_placeholder(

@@ -37,6 +37,9 @@ export function SpacePanel(props: {
   /** Adds a choice, or takes out the panel that holds it. */
   toggle: (choice: Choice, held: number | null) => void;
   divide: (dir: Direction, count: number) => void;
+  /** The directions in which another space could stretch instead. */
+  keepable: readonly ("width" | "height")[];
+  keep: (axis: "width" | "height") => void;
   swap: () => void;
   remove: () => void;
 }) {
@@ -94,6 +97,19 @@ export function SpacePanel(props: {
             </div>
           )}
         </For>
+      </Show>
+      <Show when={!props.space.unknown && props.keepable.length > 0}>
+        <fieldset>
+          <legend>When the window changes size</legend>
+          <For each={props.keepable}>
+            {(axis) => (
+              <label class="arrange-check">
+                <input type="checkbox" checked={props.space.keep?.[axis] !== undefined} onChange={() => props.keep(axis)} />
+                <span>Keep this {axis}</span>
+              </label>
+            )}
+          </For>
+        </fieldset>
       </Show>
       <div class="arrange-actions">
         <Show when={!props.alone}>

@@ -2166,6 +2166,7 @@ describe("folding a space (REQ-WRK-28)", () => {
     dock.api.getPanel.mockImplementation((id: string) => id === second.id ? { id, group, api: { setActive: vi.fn() } } : undefined);
     dock.api.getGroup.mockImplementation((id: string) => id === "two" ? group : undefined);
     dock.api.groups = [group];
+    dock.api.hasMaximizedGroup = vi.fn(() => false);
 
     toggleFold(second.id!);
     expect(group.api.setConstraints).toHaveBeenLastCalledWith(expect.objectContaining({ minimumWidth: 36, maximumWidth: 36 }));
@@ -2178,7 +2179,29 @@ describe("folding a space (REQ-WRK-28)", () => {
     expect(element.classList.contains("workspace-space-folded")).toBe(true);
     element.querySelector<HTMLElement>(".dv-tab")!.click();
     expect(element.classList.contains("workspace-space-folded")).toBe(false);
-    expect(group.api.setSize).toHaveBeenLastCalledWith({ width: 500 });
+    expect(group.api.setConstraints).toHaveBeenCalledWith(expect.objectContaining({ minimumWidth: 500, maximumWidth: 500 }));
+    expect(group.api.setConstraints).toHaveBeenLastCalledWith(expect.objectContaining({ maximumWidth: Number.MAX_SAFE_INTEGER }));
+  });
+});
+
+describe("a dock that keeps its size (REQ-WRK-29)", () => {
+  it("stays as wide in another window, and remembers a drag in pixels on this device", async () => {
+    const document = dockedLayout();
+    document.spec.docks[0].keep = { width: 240 };
+    setState({ vaultKey: "Alpha", readOnly: false, layoutRegistry: { layouts: [document], diagnostics: [] } });
+    hostMock.workspaceStateRead.mockResolvedValue({ format_version: 4, sidebar_width: 280, sidebar_hidden: false, active_layout_id: "alpha", active_tabs: {}, panel_views: {} });
+    mount(1200, 600);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const columns = () => root.querySelector<HTMLElement>(".workspace-shell")!.style.gridTemplateColumns;
+    expect(columns()).toBe("20% minmax(0, 1fr) 0px");
+
+    root.querySelector<HTMLElement>('[data-dock-id="left"] .workspace-dock-sash')!
+      .dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    const saved = hostMock.workspaceStateWrite.mock.calls.at(-1)![1];
+    expect(saved.dock_sizes).toBeUndefined();
+    expect(saved.kept_sizes.alpha.left.width).toBeGreaterThan(240);
+    expect(hostMock.layoutSave).not.toHaveBeenCalled();
   });
 });
 
