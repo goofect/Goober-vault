@@ -1,5 +1,5 @@
 import { createDockview, type DockviewApi, type DockviewTheme, type SerializedDockview } from "dockview";
-import { batch, createEffect, createSignal, For, on, onCleanup, onMount, Show, Suspense, untrack } from "solid-js";
+import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, Suspense, untrack } from "solid-js";
 import { render } from "solid-js/web";
 import "../../styles/workspace.css";
 import "../../styles/workspace-vendor.css";
@@ -16,7 +16,9 @@ import { ProblemsPanel } from "../problems/ProblemsPanel";
 import { SavedViewPanel } from "../views/SavedViewPanel";
 import { CanvasPanel } from "../canvas/CanvasPanel";
 import { BoardPanel } from "./BoardPanel";
-import { GripVerticalIcon } from "../icons";
+import { FillIcon, GripVerticalIcon, UnfillIcon } from "../icons";
+import { docksToFold } from "./dockRoom";
+import { filledSpace, setFilledSpace, toggleFill } from "./filledSpace";
 import { panelStateHashes, projectLayoutAreas, type DockAreaProjection } from "./layoutProjection";
 import { captureLayoutWeights } from "./layoutWeights";
 import { publishDeviceDockSizes, publishDeviceSplitWeights } from "./deviceSplitWeights";
@@ -258,7 +260,7 @@ function panelContent(
       };
       dispose = render(() => (
         <div class="workspace-panel-shell">
-          <div class="workspace-panel-tools">
+          <div class="workspace-panel-tools" classList={{ "workspace-panel-tools-shown": filledSpace() !== null }}>
             <button
               type="button"
               class="workspace-panel-drag"
@@ -271,6 +273,15 @@ function panelContent(
               }}
               onDragEnd={() => document.querySelectorAll(".workspace-drag-ghost").forEach((ghost) => ghost.remove())}
             ><GripVerticalIcon class="icon" aria-hidden="true" /></button>
+            <button
+              type="button"
+              class="workspace-panel-fill"
+              aria-label={filledSpace() ? "Show all spaces" : `Fill the window with ${panelName}`}
+              title={filledSpace() ? "Show all spaces" : `Fill the window with ${panelName}`}
+              onClick={() => toggleFill(panelId)}
+            >
+              <Show when={filledSpace()} fallback={<FillIcon class="icon" aria-hidden="true" />}><UnfillIcon class="icon" aria-hidden="true" /></Show>
+            </button>
             <Show when={moveTargets().length > 0}>
               <details class="workspace-panel-move">
                 <summary>Move to</summary>
@@ -625,11 +636,23 @@ export function Workspace() {
     });
   };
 
-  const isDockFolded = (layoutId: string, dockId: string) => layoutId === FALLBACK_LAYOUT_KEY && state.activeLayoutId === null
+  const isDockFoldedByHand = (layoutId: string, dockId: string) => layoutId === FALLBACK_LAYOUT_KEY && state.activeLayoutId === null
     ? dockId === "left" ? sidebarHidden() : fallbackFoldedDocks()[dockId] ?? false
     : foldedDocksByLayout()[layoutId]?.[dockId] ?? false;
 
+  /** Docks opened by hand while the window is narrow. They stay open until there is room again. */
+  const [keptOpen, setKeptOpen] = createSignal<ReadonlySet<string>>(new Set());
+  const stripWidth = () => Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--dock-strip-size")) || 36;
+  const isDockFolded = (layoutId: string, dockId: string) => isDockFoldedByHand(layoutId, dockId)
+    || (foldedForRoom().includes(dockId) && !keptOpen().has(dockId));
+
   const setDockFolded = (layoutId: string, dockId: string, folded: boolean) => {
+    if (!folded && foldedForRoom().includes(dockId)) setKeptOpen((kept) => new Set([...kept, dockId]));
+    else if (keptOpen().has(dockId)) {
+      // It goes back to folding by itself, so nothing is saved for this narrow window.
+      setKeptOpen((kept) => new Set([...kept].filter((id) => id !== dockId)));
+      return;
+    }
     // The dock made for Problems closes instead of folding.
     if (dockId === PROBLEMS_DOCK.dock.id) {
       if (folded) {
@@ -668,6 +691,26 @@ export function Workspace() {
       ? fallbackDockTrackSizes()[dock.side]
       : dock.size
     : dock === PROBLEMS_DOCK.dock ? problemsDockSize() : dockSizesByLayout()[layoutId]?.[dock.id] ?? dock.size;
+
+  /** Side docks that fold by themselves because the middle got too narrow to read. The right one
+   *  goes first. Only the window's width decides: a dock dragged wide by hand folds nothing. */
+  const foldedForRoom = createMemo<string[]>(on(() => [
+    shellDimensions().width, state.activeLayoutId, preferencesLoaded(), mainAreaVisible(), dockAreas().map(({ dock }) => dock.id).join(),
+  ], () => {
+    const layoutId = state.activeLayoutId ?? FALLBACK_LAYOUT_KEY;
+    const width = shellDimensions().width;
+    if (width <= 0 || !mainAreaVisible()) return [];
+    const sides = (["right", "left"] as const).flatMap((side) => dockAreas().filter(({ dock }) => dock.side === side));
+    return docksToFold(width, sides.map(({ dock }) => ({
+      id: dock.id,
+      width: effectiveDockSize(layoutId, dock) * width,
+      folded: isDockFoldedByHand(layoutId, dock.id),
+    })), stripWidth());
+  }));
+  createEffect(() => {
+    const narrow = foldedForRoom();
+    setKeptOpen((kept) => [...kept].every((id) => narrow.includes(id)) ? kept : new Set([...kept].filter((id) => narrow.includes(id))));
+  });
 
   const setDockSize = (layoutId: string, dockId: string, size: number) => {
     if (dockId === PROBLEMS_DOCK.dock.id) {
@@ -799,12 +842,16 @@ export function Workspace() {
     });
   };
 
+  /** Until when resizes are the spaces returning to their places, not somebody resizing them. */
+  let sizesSettleAt = 0;
   const scheduleLayoutWrite = (dock: DockviewApi, cause: "resize" | "move" = "resize", areaId = "root") => {
     const layoutId = state.activeLayoutId;
     const vaultKey = state.vaultKey;
     if (!layoutId || !vaultKey || (state.readOnly && cause === "move")) {
       return;
     }
+    // Filling the window stretches spaces for now only. Those are not sizes the person chose.
+    if (cause === "resize" && (untrack(filledSpace) || performance.now() < sizesSettleAt)) return;
 
     const write: PendingLayoutWrite = { dock, cause, areaId, layoutId, vaultKey };
     if (cause === "move") {
@@ -1058,6 +1105,8 @@ export function Workspace() {
     ? Object.entries(areaApis()).find(([, areaApi]) => areaApi.getPanel(panelId))
     : undefined;
   const bringForward = ([areaId, areaApi]: NonNullable<ReturnType<typeof holding>>, panelId: string) => {
+    const filled = filledSpace();
+    if (filled && areaApi.getPanel(panelId)?.group.id !== filled.groupId) showAll();
     if (areaId !== "root") setDockFolded(state.activeLayoutId ?? FALLBACK_LAYOUT_KEY, areaId, false);
     areaApi.getPanel(panelId)?.api.setActive();
   };
@@ -1074,6 +1123,35 @@ export function Workspace() {
       return;
     }
   };
+  /** The area used last, so a command from the palette still knows which space is meant. */
+  let lastFocusedArea = "root";
+  const showAll = () => {
+    const filled = filledSpace();
+    if (!filled) return;
+    sizesSettleAt = performance.now() + 300;
+    areaApis()[filled.areaId]?.exitMaximizedGroup();
+    setFilledSpace(null);
+  };
+  const onFill = (event: Event) => {
+    if (filledSpace()) {
+      showAll();
+      return;
+    }
+    const asked = (event as CustomEvent<{ panelId?: string }>).detail?.panelId;
+    const found = asked ? holding(asked) : Object.entries(areaApis()).find(([areaId]) => areaId === lastFocusedArea);
+    const panel = asked ? found?.[1].getPanel(asked) : found?.[1].activePanel;
+    if (!found || !panel) return;
+    if (found[0] !== "root") setDockFolded(state.activeLayoutId ?? FALLBACK_LAYOUT_KEY, found[0], false);
+    panel.api.maximize();
+    setFilledSpace({ areaId: found[0], groupId: panel.group.id });
+  };
+  // Another layout, or a change to this one, starts with every space on screen.
+  createEffect(on(
+    () => [state.vaultKey, state.activeLayoutId, state.layoutRegistry?.layouts.find((layout) => layout.spec.id === state.activeLayoutId)?.hash, arrangeOpen()],
+    showAll,
+    { defer: true },
+  ));
+
   const showProblems = () => {
     let panelId = findProblems(activeLayoutProjection)
       ?? declaredDockAreas().map(({ layout }) => findProblems(layout)).find(Boolean);
@@ -1123,6 +1201,7 @@ export function Workspace() {
     window.addEventListener("workspace:forget-sizes", onForgetSizes);
     window.addEventListener("problems:show", showProblems);
     window.addEventListener("panel:show", onShowPanel);
+    window.addEventListener("workspace:fill", onFill);
     const dock = createDockview(root, {
       proportionalLayout: true,
       theme,
@@ -1273,6 +1352,8 @@ export function Workspace() {
       window.removeEventListener("workspace:forget-sizes", onForgetSizes);
       window.removeEventListener("problems:show", showProblems);
       window.removeEventListener("panel:show", onShowPanel);
+      window.removeEventListener("workspace:fill", onFill);
+      setFilledSpace(null);
       cancelLayoutWrite();
       registerAreaApi("root", null);
       root.removeEventListener("keydown", onTabKeyDown, true);
@@ -1294,9 +1375,13 @@ export function Workspace() {
     const layoutId = state.activeLayoutId ?? FALLBACK_LAYOUT_KEY;
     const dock = dockAreas().find((area) => area.dock.side === side)?.dock;
     if (!dock) return "0px";
+    const filled = filledSpace();
+    if (filled) return filled.areaId === dock.id ? "100%" : "0px";
     if (isDockFolded(layoutId, dock.id)) return "var(--dock-strip-size)";
     return `${effectiveDockSize(layoutId, dock) * 100}%`;
   };
+  /** Whether another area fills the window, so this one is out of sight. */
+  const isAway = (areaId: string) => filledSpace() !== null && filledSpace()!.areaId !== areaId;
   const renderDockArea = (area: DockAreaProjection) => {
     const layoutId = state.activeLayoutId ?? FALLBACK_LAYOUT_KEY;
     return (
@@ -1304,6 +1389,7 @@ export function Workspace() {
         dock={area.dock}
         layout={area.dock.side === "right" && problemsShown() ? withProblems(area.layout, problemsInFront) : area.layout}
         folded={isDockFolded(layoutId, area.dock.id)}
+        away={isAway(area.dock.id)}
         size={effectiveDockSize(layoutId, area.dock)}
         maximumSize={maximumDockSize(layoutId, area.dock)}
         workspaceWidth={shellDimensions().width}
@@ -1352,6 +1438,7 @@ export function Workspace() {
       data-fallback={fallbackProtected() ? "" : undefined}
       inert={arrangeOpen()}
       ref={shell}
+      onFocusIn={(event) => { lastFocusedArea = event.target.closest<HTMLElement>("[data-dock-id]")?.dataset.dockId ?? "root"; }}
       style={{
         "grid-template-columns": `${dockTrack("left")} minmax(0, 1fr) ${dockTrack("right")}`,
         "grid-template-rows": `${dockTrack("top")} minmax(0, 1fr) ${dockTrack("bottom")}`,
@@ -1366,6 +1453,7 @@ export function Workspace() {
         role="main"
         aria-label={fallbackProtected() ? "Editor" : "Main workspace"}
         hidden={!mainAreaVisible()}
+        inert={isAway("root")}
         ref={root}
         onDragOver={(event) => {
           const transfer = event.dataTransfer;
