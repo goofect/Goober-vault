@@ -830,6 +830,15 @@ A block move or extraction MUST take whole source lines and remove the surroundi
 - **Basis:** INV-SAFE-01
 - **Detail:** [Patching and moves](spec/patching-and-moves.md#block-moves)
 
+#### REQ-PAT-14: A moved block arrives as it was
+
+Before writing anything, a block move or extraction MUST check the planned destination. If a moved block, a block already there, or a block element inside one would change kind or nesting, it MUST be refused with every note byte-identical.
+
+- **Done when:** `moving_a_nested_item_with_children_completes`, `a_destination_ending_in_an_unclosed_fence_or_comment_is_refused`, `a_change_inside_a_list_item_is_refused` pass.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Patching and moves](spec/patching-and-moves.md#block-moves)
+
 ### PRP: Properties and schemas
 
 #### REQ-PRP-01: Add any property from the inspector

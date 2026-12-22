@@ -482,6 +482,25 @@ fn require_kept_blocks(
     )))
 }
 
+/// Refuses a plan whose moved blocks would not arrive as they were, for instance inside a
+/// code block or comment the destination leaves open.
+fn require_arrival(
+    note: &str,
+    source: &str,
+    from: &Range<usize>,
+    destination: &str,
+    to: &Range<usize>,
+    anchor: Option<&str>,
+) -> Result<()> {
+    if structure::keeps_moved(source, from, destination, to, anchor) {
+        return Ok(());
+    }
+    Err(Error::UnsafePatch(format!(
+        "the block would not arrive in '{note}' as it is, so nothing was written; a code block \
+         or comment left open there, or a block that cannot take an anchor, causes this"
+    )))
+}
+
 /// The bytes to delete when a block leaves a note: its span, plus the blank lines that
 /// followed it when it was set off by a blank line (or began the note), so a move leaves
 /// one blank line between its neighbours and not two.
@@ -4073,6 +4092,38 @@ pub fn plan_block_extract(
     };
     let (destination_after, content_start) =
         append_extracted_fragment(&rendered_skeleton, &fragment, newline)?;
+    let skeleton_end = rendered_skeleton.len();
+    require_kept_blocks(
+        &destination,
+        &rendered_skeleton,
+        &destination_after,
+        &(skeleton_end..skeleton_end),
+        destination_after.len() - skeleton_end,
+    )?;
+    // A heading stays behind as the title, so only what is under it has to arrive.
+    let (moved_from, moved_anchor) = if root.kind == "heading" {
+        let title_end = block_span(source_text, root, true)?.end.min(span.end);
+        (title_end..span.end, None)
+    } else {
+        (span.clone(), Some(anchor.as_str()))
+    };
+    require_arrival(
+        &destination,
+        source_text,
+        &moved_from,
+        &destination_after,
+        &(content_start..destination_after.len()),
+        moved_anchor,
+    )?;
+    if !analyze(&destination_after)
+        .blocks
+        .iter()
+        .any(|block| primary_anchor(block).is_some_and(|found| found.eq_ignore_ascii_case(&anchor)))
+    {
+        return Err(Error::UnsafePatch(
+            "the new note would not carry the extracted block's anchor; nothing was written".into(),
+        ));
+    }
     let destination_after_hash = hash(&destination_after);
 
     let source_patches = matching_extracted_link_patches(
@@ -4462,6 +4513,22 @@ pub fn plan_block_move(
         destination_at,
         &fragment,
         line_ending_text(&destination_offsets),
+    )?;
+    let inserted = destination_after.len() - destination_after_refs.len();
+    require_kept_blocks(
+        &destination.note,
+        &destination_after_refs,
+        &destination_after,
+        &(destination_at..destination_at),
+        inserted,
+    )?;
+    require_arrival(
+        &destination.note,
+        source_text,
+        &source_span,
+        &destination_after,
+        &(destination_at..destination_at + inserted),
+        Some(&anchor),
     )?;
 
     let mut referrers = Vec::new();
