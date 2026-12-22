@@ -125,7 +125,7 @@ pub(super) fn portable_anchor_edit(
         .copied()
         .ok_or_else(|| Error::UnsafePatch("target block line is outside the source".into()))?;
     let marker = format!("^{anchor}");
-    match block.kind {
+    let edited = match block.kind {
         "paragraph" | "list_item" => {
             replace_source_span(offsets, line_end..line_end, &format!(" {marker}"))
         }
@@ -147,5 +147,19 @@ pub(super) fn portable_anchor_edit(
         other => Err(Error::BlockNotPortable(format!(
             "blocks of kind '{other}' cannot be made portable"
         ))),
+    };
+    let edited = edited?;
+    // On a closing code fence, for one, the marker is not an anchor and leaves the fence open.
+    let took = analyze(&edited).blocks.iter().any(|found| {
+        found.kind == block.kind
+            && found.line_start == block.line_start
+            && found.anchor.as_deref() == Some(anchor)
+    });
+    if !took {
+        return Err(Error::BlockNotPortable(
+            "an anchor written here would not be read as this block's; edit the note's source"
+                .into(),
+        ));
     }
+    Ok(edited)
 }

@@ -1884,6 +1884,29 @@ fn portable_anchor_format_and_collision_derivation_are_stable() {
 }
 
 #[test]
+fn an_anchor_that_would_not_take_is_refused_not_written() {
+    for source in [
+        "- item\n\n  ```\n  code\n  ```\n\nafter\n",
+        "- ```\n  code\n  ```\n",
+        "> - ~~~\n>   code\n>   ~~~\n",
+        "- ```\n  never closed\n",
+    ] {
+        let analysis = analyze(source);
+        let block = analysis
+            .blocks
+            .iter()
+            .find(|b| b.kind == "list_item")
+            .unwrap();
+        let offsets = SourceOffsetMap::new(source.as_bytes()).unwrap();
+        let result = portable_anchor_edit(source, &offsets, &analysis, block, "id");
+        assert!(
+            matches!(result, Err(Error::BlockNotPortable(_))),
+            "{source:?}: {result:?}"
+        );
+    }
+}
+
+#[test]
 fn portable_anchor_placement_matches_block_kinds() {
     let cases = [
         ("A paragraph.\n", "paragraph", "A paragraph. ^id\n"),
