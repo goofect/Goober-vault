@@ -3,7 +3,7 @@ import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { hostMock } = vi.hoisted(() => ({
-  hostMock: { propertyInspector: vi.fn(), typeDefine: vi.fn() },
+  hostMock: { propertyInspector: vi.fn(), typeDefine: vi.fn(), vaultGeneration: vi.fn() },
 }));
 vi.mock("../../host", () => ({
   host: hostMock,
@@ -34,6 +34,7 @@ let dispose: (() => void) | undefined;
 beforeEach(() => {
   stubDialog();
   hostMock.propertyInspector.mockReset().mockResolvedValue(inspector(own));
+  hostMock.vaultGeneration.mockReset().mockReturnValue(1);
   hostMock.typeDefine.mockReset().mockResolvedValue(".notes-app/schemas/item.schema.json");
   root = document.createElement("div");
   document.body.append(root);
@@ -58,6 +59,8 @@ const save = async () => {
   root.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
   await flush();
 };
+const description = (element: Element) => (element.getAttribute("aria-describedby") ?? "")
+  .split(" ").map((id) => (id ? root.querySelector(`#${id}`)?.textContent : "")).join(" ").trim();
 async function open(path = "Items/Alpha.md") {
   openDefineType(path);
   await flush();
@@ -81,6 +84,28 @@ describe("Make a type from a note", () => {
     }
   });
 
+  it("saves into the folder it was opened in, never one opened meanwhile", async () => {
+    await open();
+    hostMock.vaultGeneration.mockReturnValue(2);
+    type(get("Type name"), "item");
+    await save();
+    expect(hostMock.typeDefine.mock.calls[0][1]).toBe(1);
+  });
+
+  it("is not closed by the answer to a save that an earlier request sent", async () => {
+    let finish!: (value: unknown) => void;
+    hostMock.typeDefine.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    await open();
+    type(get("Type name"), "item");
+    await save();
+    setDefineTypeRequest(null);
+    await open("Items/Bravo.md");
+    finish(".notes-app/schemas/item.schema.json");
+    await flush();
+    expect(dialog().hasAttribute("open")).toBe(true);
+    expect(defineTypeRequest()).toEqual({ path: "Items/Bravo.md" });
+  });
+
   it("defines a type that matches notes by a property", async () => {
     await open();
     expect(get("Notes where a property has a value").checked).toBe(true);
@@ -98,7 +123,7 @@ describe("Make a type from a note", () => {
         { key: "count", value_type: "number", required: true },
         { key: "owner", value_type: "link", required: false },
       ],
-    });
+    }, 1);
     expect(dialog().hasAttribute("open")).toBe(false);
     expect(defineTypeRequest()).toBeNull();
     expect(state.notice).toContain("item");
@@ -124,6 +149,47 @@ describe("Make a type from a note", () => {
     await open();
     expect(get("Notes in a folder").checked).toBe(true);
     expect(get("Notes where a property has a value").disabled).toBe(true);
+    expect(description(get("Notes where a property has a value"))).toBe("No property of this note has a text value.");
+  });
+
+  it("ties each error to the field at fault", async () => {
+    const submit = () => root.querySelector<HTMLButtonElement>("button[type=submit]")!;
+    const faulty = () => [...root.querySelectorAll("[aria-invalid=true]")].map((field) => field.getAttribute("aria-label"));
+    await open();
+    expect(description(get("Notes where a property has a value"))).toBe("");
+
+    type(get("Type name"), "My Item");
+    await save();
+    expect(faulty()).toEqual(["Type name"]);
+    expect(description(get("Type name"))).toContain("lowercase letters");
+
+    type(get("Type name"), "item");
+    type(get("Value"), " ");
+    await save();
+    expect(faulty()).toEqual(["Value"]);
+    expect(description(get("Value"))).toContain("Enter the value");
+    expect(description(get("Type name"))).toBe("");
+
+    get("Notes in a folder").click();
+    type(get("Folder"), "");
+    await save();
+    expect(faulty()).toEqual(["Folder"]);
+    expect(description(get("Folder"))).toContain("Name a folder");
+
+    type(get("Folder"), "..");
+    hostMock.typeDefine.mockRejectedValueOnce({ code: "invalid_query", message: "invalid query: Name a folder inside the vault." });
+    await save();
+    expect(faulty()).toEqual(["Folder"]);
+
+    hostMock.typeDefine.mockRejectedValueOnce({ code: "stale_plan", message: "a type named 'item' already exists" });
+    await save();
+    expect(faulty()).toEqual(["Type name"]);
+    expect(description(get("Type name"))).toContain("already exists");
+
+    hostMock.typeDefine.mockRejectedValueOnce({ code: "io", message: "The disk is full." });
+    await save();
+    expect(faulty()).toEqual([]);
+    expect(description(submit())).toBe("The disk is full.");
   });
 
   it("asks for a usable name and keeps what was entered when refused", async () => {
