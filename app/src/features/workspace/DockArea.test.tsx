@@ -156,6 +156,16 @@ afterEach(() => {
 });
 
 describe("D86 dock area", () => {
+  it("names the dock and each tab that Dockview draws, for a person's own CSS", () => {
+    mount(false);
+    const dock = root.querySelector('[data-part="dock"]')!;
+    const tab = document.createElement("div");
+    tab.className = "dv-tab";
+    dockMock.createDockview.mock.calls.at(-1)![0].append(tab);
+    dockMock.api.onDidLayoutChange.mock.calls[0][0]({ reasons: new Set() });
+    expect(dock.querySelector('[data-part="tab"]')).toBe(tab);
+  });
+
   it("provides Dockview with the declared tab-group drag ghost", () => {
     mount(false);
     expect(dockMock.createDockview.mock.calls[0][1]).toEqual(expect.objectContaining({

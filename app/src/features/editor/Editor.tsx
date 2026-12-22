@@ -449,13 +449,14 @@ export function Editor(props: EditorProps) {
   return (
     <div
       class="editor"
+      data-part="editor"
       role="group"
       aria-label="Editor"
       data-note-path={session()?.path() ?? props.path}
       data-schema-ids={JSON.stringify(schemaIds())}
       data-schema-id={schemaIds().length === 1 ? schemaIds()[0] : undefined}
     >
-      <header class="editor-bar">
+      <header class="editor-bar" data-part="titlebar">
         <nav class="editor-path" aria-label="Location" title={session()?.path() ?? props.path}>
           <For each={crumbs(session()?.path() ?? props.path)}>
             {(part) => <span class="editor-crumb">{part} /</span>}

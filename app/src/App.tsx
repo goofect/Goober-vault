@@ -23,6 +23,7 @@ export function App() {
   return (
     <div
       class="app"
+      data-part="workbench"
       aria-busy={state.opening}
       data-library-open={libraryOpen() ? "" : undefined}
       data-layout-maker-open={layoutMakerOpen() ? "" : undefined}

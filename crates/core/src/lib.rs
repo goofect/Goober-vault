@@ -18,6 +18,7 @@ pub mod drafts;
 pub mod error;
 pub mod fingerprint;
 pub mod formula;
+pub mod free_form;
 pub mod graph;
 pub mod identity;
 pub mod index;

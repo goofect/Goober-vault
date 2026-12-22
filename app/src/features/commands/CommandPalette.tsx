@@ -112,6 +112,7 @@ export function CommandPalette(props: CommandPaletteProps = {}) {
   return (
     <dialog
       class="command-palette"
+      data-part="palette"
       aria-labelledby="command-palette-title"
       onClose={() => {
         // "close" arrives late: the palette may already be open again, as "Go to note".

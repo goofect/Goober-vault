@@ -4,7 +4,7 @@ use cssparser::{
     StyleSheetParser, Token,
 };
 
-const MAX_FREE_FORM_CSS_BYTES: usize = 256 * 1024;
+pub(crate) const MAX_FREE_FORM_CSS_BYTES: usize = 256 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CssDiagnostic {

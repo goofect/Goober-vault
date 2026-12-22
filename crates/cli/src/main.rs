@@ -9,6 +9,7 @@ use std::time::Instant;
 use clap::{Parser, Subcommand};
 use notes_core::catalog::{Catalog, EventLayout};
 use notes_core::context::{self, ContextRequest};
+use notes_core::free_form;
 use notes_core::index::{Index, IndexReader};
 use notes_core::metadata::{DiagnosticSeverity, PropertyPatch, PropertyTarget, WorkspaceProblem};
 use notes_core::migrate;
@@ -190,6 +191,11 @@ enum Command {
         #[command(subcommand)]
         command: CatalogCommand,
     },
+    /// Inspect, check, or switch the vault's free-form CSS for this device.
+    Css {
+        #[command(subcommand)]
+        command: CssCommand,
+    },
     /// Search and suggest articles from the Encyclopedia Library (W8).
     Ref {
         #[command(subcommand)]
@@ -220,6 +226,34 @@ impl From<ScopeArg> for QueryScope {
             ScopeArg::Blocks => QueryScope::Blocks,
         }
     }
+}
+
+#[derive(Subcommand)]
+enum CssCommand {
+    /// Say whether the CSS is on for this device, how big the file is, and what it reports.
+    Status {
+        vault: PathBuf,
+        /// Per-user data folder shared with the desktop app.
+        #[arg(long, value_name = "DIR")]
+        data_dir: PathBuf,
+    },
+    /// Turn the CSS on for this device.
+    Enable {
+        vault: PathBuf,
+        /// Per-user data folder shared with the desktop app.
+        #[arg(long, value_name = "DIR")]
+        data_dir: PathBuf,
+    },
+    /// Turn the CSS off for this device. Works when the app cannot be used.
+    Disable {
+        vault: PathBuf,
+        /// Per-user data folder shared with the desktop app.
+        #[arg(long, value_name = "DIR")]
+        data_dir: PathBuf,
+    },
+    /// Check the file without the line height check, which needs the app. Exits with code
+    /// 1 when something was dropped.
+    Check { vault: PathBuf },
 }
 
 #[derive(Subcommand)]
@@ -328,6 +362,67 @@ fn open_index(vault: &Vault, path: &std::path::Path) -> Result<IndexReader, Stri
         return Err("the index must be outside the vault".into());
     }
     IndexReader::open(&path).map_err(|e| e.to_string())
+}
+
+fn run_css(command: CssCommand, json: bool) -> Result<(), CliError> {
+    let text = |error: notes_core::Error| error.to_string();
+    let (vault, data_dir, switch) = match command {
+        CssCommand::Check { vault } => {
+            let problems = free_form::check(&vault).map_err(text)?.problems;
+            if problems.is_empty() || !json {
+                print_validation_report(&problems, json)?;
+            }
+            return match problems.len() {
+                0 => Ok(()),
+                count => Err(CliError::WithOutput {
+                    message: format!("{count} problems in {}", free_form::STYLESHEET_PATH),
+                    output: serde_json::json!({ "diagnostics": problems }),
+                    exit_code: 1,
+                }),
+            };
+        }
+        CssCommand::Status { vault, data_dir } => (vault, data_dir, None),
+        CssCommand::Enable { vault, data_dir } => (vault, data_dir, Some(true)),
+        CssCommand::Disable { vault, data_dir } => (vault, data_dir, Some(false)),
+    };
+    let store = free_form::store_dir(&data_dir, &vault).map_err(text)?;
+    if let Some(enabled) = switch {
+        // A wrong folder would report success and change nothing in the app.
+        if !store.is_dir() {
+            return Err(CliError::Failure(
+                "the app has no data for this vault in that data folder".into(),
+            ));
+        }
+        free_form::write_switch(&store, enabled).map_err(text)?;
+        if json {
+            emit_json(serde_json::json!({ "enabled": enabled }))?;
+        } else {
+            println!("enabled\t{enabled}");
+        }
+        return Ok(());
+    }
+    let mut loaded = free_form::load(&vault, Some(&store)).map_err(text)?;
+    if !loaded.load.enabled {
+        // The file is still worth describing while it is off.
+        let file = free_form::check(&vault).map_err(text)?;
+        loaded.size = file.size;
+        loaded.problems.extend(file.problems);
+    }
+    if json {
+        emit_json(serde_json::json!({
+            "enabled": loaded.load.enabled,
+            "size": loaded.size,
+            "diagnostics": loaded.problems,
+        }))?;
+    } else {
+        println!("enabled\t{}", loaded.load.enabled);
+        println!(
+            "size\t{}",
+            loaded.size.map_or("-".into(), |size| size.to_string())
+        );
+        print_validation_report(&loaded.problems, false)?;
+    }
+    Ok(())
 }
 
 fn emit_json(value: serde_json::Value) -> Result<(), String> {
@@ -1736,6 +1831,7 @@ fn run(cli: Cli) -> Result<(), CliError> {
                 }
             }
         }
+        Command::Css { command } => run_css(command, json)?,
         Command::Catalog { command } => match command {
             CatalogCommand::Checkpoint {
                 vault,

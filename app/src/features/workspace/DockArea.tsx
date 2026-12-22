@@ -7,6 +7,7 @@ import { runWorkspaceTransition, skipWorkspaceTransition } from "./workspaceTran
 import { frameTask } from "./frameTask";
 import { installSplitKeyboardResize } from "./splitKeyboardResize";
 import { FileIcon, FilesIcon, FolderIcon, FolderOpenIcon, ImageIcon, NewFolderIcon, NewNoteIcon, NoteIcon, SearchIcon, TagIcon, TrashIcon } from "../icons";
+import { nameTabs } from "./tabHooks";
 
 const theme: DockviewTheme = { name: "workspace", className: "workspace-theme", gap: 0, dndTabIndicator: "line" };
 const dockIcons: Record<string, Component<{ class?: string }>> = {
@@ -207,6 +208,7 @@ export function DockArea(props: DockAreaProps) {
       });
     });
     const layoutListener = dock.onDidLayoutChange((event) => {
+      nameTabs(hostElement);
       if (event.reasons.has("geometry")) props.onChanged(props.dock.id, dock, "resize");
     });
     let keyboardTabSelection = false;
@@ -364,6 +366,7 @@ export function DockArea(props: DockAreaProps) {
   return (
     <section
       class={`workspace-dock workspace-dock-${props.dock.side}`}
+      data-part="dock"
       classList={{ "workspace-dock-folded": props.folded, "workspace-dock-strip-always": props.dock.strip === "always", "workspace-dock-drag-over": dragOver() }}
       role="region"
       aria-label={`Dock ${props.dock.id}`}
