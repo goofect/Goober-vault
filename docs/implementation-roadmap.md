@@ -592,9 +592,9 @@ A device MUST NOT write a synced record that a note or block is gone unless the 
 
 #### REQ-IDN-19: A recorded revision restores its IDs
 
-For a note with block IDs, the catalog MUST record each saved revision: a hash of the exact text, the records it came from, how it was made, and for each ID its block position, any anchor and an excerpt of at most 120 characters. A note whose text equals a recorded revision MUST get exactly those bindings, after a rebuild, an undo or a sync.
+For a note with block IDs, the catalog MUST record each saved revision: a hash of the exact text, the records it came from, how it was made, and for each ID its block position, any anchor and an excerpt of at most 120 characters. A note whose text equals a recorded revision MUST get exactly those bindings, after a rebuild, an undo or a sync. A checkpoint MAY drop all but the newest 20 records of a note.
 
-- **Done when:** Tests to write edit a note outside the app, restore the old text, and rebuild the index, and find the same IDs each time.
+- **Done when:** `a_note_put_back_to_a_recorded_text_gets_its_ids_again`, `a_text_put_back_while_the_app_was_closed_gets_its_ids_again`, `an_index_rebuild_finds_the_recorded_ids`, `a_saved_text_is_recorded_once_with_a_short_excerpt` pass.
 - **Approval:** approved
 - **Basis:** INV-IDX-01
 - **Detail:** [Identity and catalog](spec/identity-and-catalog.md#revision-records)

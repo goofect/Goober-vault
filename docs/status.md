@@ -62,7 +62,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-IDN-16 | built | `undoing_an_app_value_appends_a_restore_and_a_later_write_makes_it_stale` covers undo, not the first write |
 | REQ-IDN-17 | not built | A block move no longer links two IDs (`a_block_moved_in_front_of_an_identical_one_takes_nothing_from_it`, CI); competing IDs open the vault but are not yet linked or shown |
 | REQ-IDN-18 | verified | `a_catalog_that_arrives_before_its_note_loses_nothing`, `a_catalog_that_arrives_before_an_edit_keeps_the_block_bound`, `a_value_set_on_retyped_text_reaches_the_other_device` (CI) |
-| REQ-IDN-19 | not built | No revision records |
+| REQ-IDN-19 | verified | `a_note_put_back_to_a_recorded_text_gets_its_ids_again`, `a_text_put_back_while_the_app_was_closed_gets_its_ids_again`, `an_index_rebuild_finds_the_recorded_ids`, `a_saved_text_is_recorded_once_with_a_short_excerpt` (CI). Every record is marked as observed until app edits and confirmations write their own |
 | REQ-IDN-20 | not built | Blocks are matched by path, heading, text and rank |
 | REQ-IDN-21 | not built | Both forms of a name open as two notes (`files_that_differ_only_by_unicode_form_open_and_stay_two_notes`); a rename between the forms is not covered |
 | REQ-IDN-22 | verified | `a_vault_opens_after_two_devices_named_one_block`, `files_that_differ_only_by_unicode_form_open_and_stay_two_notes`, `a_reused_path_does_not_collide_with_the_note_renamed_from_it`, `a_torn_device_state_is_set_aside_and_loses_no_event`, `a_duplicated_event_file_applies_once` (CI) |
