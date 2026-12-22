@@ -6,8 +6,9 @@ import { createSignal } from "solid-js";
 import { errorText, host, type RenameReport, type TreeEntry } from "../../host";
 import { openCreated, setState, state } from "../../state/vault";
 
-/** The tree row being renamed in place, if any. */
-export const [renaming, setRenaming] = createSignal<string | null>(null);
+/** The tree row being renamed in place, if any. A read-only vault starts no rename. */
+export const [renaming, setRenamingPath] = createSignal<string | null>(null);
+export const setRenaming = (path: string | null) => setRenamingPath(state.readOnly ? null : path);
 /** A note just created: its title gets the cursor, so typing names it. */
 export const [titleFocus, setTitleFocus] = createSignal<string | null>(null);
 /** The last rename or move, while it can still be undone from the status bar. */
@@ -85,7 +86,7 @@ function reportMove(r: RenameReport, verb: string) {
   setLastRename(r);
   const n = r.rewritten.length;
   const links = n ? ` Links updated in ${n} ${n === 1 ? "note" : "notes"}.` : "";
-  const skipped = r.skipped.length ? ` Not updated, edited meanwhile: ${r.skipped.join(", ")}.` : "";
+  const skipped = r.skipped.length ? ` Not updated, edited meanwhile or read-only: ${r.skipped.join(", ")}.` : "";
   setState({ notice: `${verb}.${links}${skipped}`, error: null });
 }
 

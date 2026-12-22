@@ -114,7 +114,8 @@ fn check_linkable(root: &Path, path: &str, kept: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-/// The vault scan skips links, so nothing is created through a linked folder.
+/// The vault scan skips links, so nothing is created, moved or rewritten through a linked
+/// folder.
 fn check_no_linked_folder(root: &Path, path: &str) -> Result<()> {
     let mut folder = root.to_path_buf();
     for name in Path::new(path).components() {
@@ -310,6 +311,14 @@ pub fn trash(vault: &Vault, path: &str, claimed: impl Fn(&str) -> bool) -> Resul
     let entry = vault.lookup(path)?;
     let root = vault.root();
     let bin = root.join(".trash");
+    // A linked `.trash` would take what is deleted out of the vault while reporting
+    // `.trash/name`.
+    if fs::symlink_metadata(&bin).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return Err(invalid(
+            path,
+            ".trash is a link to another folder, so nothing was deleted",
+        ));
+    }
     fs::create_dir_all(&bin).map_err(io_err(&bin))?;
     let name = free_name(&bin, &entry.name, |name| claimed(&format!(".trash/{name}")));
     let from = root.join(&entry.path);
@@ -466,6 +475,9 @@ fn plan(vault: &Vault, reader: &IndexReader, from: &str, to: &str) -> Result<Jou
     if to == from || to.starts_with(&format!("{from}/")) {
         return Err(invalid(to, "cannot move into itself"));
     }
+    // `from` too: its folder may have become a link since the vault was scanned.
+    check_no_linked_folder(vault.root(), from)?;
+    check_no_linked_folder(vault.root(), to)?;
     if occupied(vault.root(), from, to) {
         return Err(Error::AlreadyExists(to.to_string()));
     }
@@ -617,6 +629,10 @@ fn apply_notes(root: &Path, j: &Journal, forward: bool, report: &mut RenameRepor
             (&n.before_path, &n.after_hash, &n.before_hash, &n.before)
         };
         let abs = root.join(path);
+        if check_no_linked_folder(root, path).is_err() {
+            report.skipped.push(path.clone());
+            continue;
+        }
         match current_hash(&abs) {
             Some(h) if &h == done => report.rewritten.push(path.clone()),
             Some(h) if &h == expect => match write_atomic(&abs, text.as_bytes(), expect) {
@@ -720,6 +736,9 @@ pub fn undo_last_rename(root: &Path, journal_dir: &Path) -> Result<RenameReport>
     if !exists(&root.join(&j.to)) {
         return Err(Error::NothingToUndo);
     }
+    // A folder on either side may have become a link since the rename.
+    check_no_linked_folder(root, &j.to)?;
+    check_no_linked_folder(root, &j.from)?;
     if occupied(root, &j.to, &j.from) {
         return Err(Error::AlreadyExists(j.from.clone()));
     }

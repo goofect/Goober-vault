@@ -20,7 +20,7 @@ impl VaultSession {
     pub const ATTACHMENT_LIMIT_BYTES: usize = 25 * 1024 * 1024;
 
     /// Saves a pasted or dropped file next to `note_path`, under `name` or a free variant of
-    /// it (" 2", " 3"…). Never replaces a file. `name` is a bare file name: a path separator is
+    /// it (" 2", " 3"…), with `-` for the characters a link cannot hold. Never replaces a file. `name` is a bare file name: a path separator is
     /// refused. Returns the path created, relative to the vault.
     pub fn save_attachment(&self, note_path: &str, name: &str, bytes: &[u8]) -> Result<String> {
         self.writable()?;
@@ -41,9 +41,11 @@ impl VaultSession {
             }
             entry.path.clone()
         };
+        // In `![[name]]`, `#` and `^` start a fragment, `|` a label, and `]]` ends the link.
+        let name = name.replace(['#', '^', '|', '[', ']'], "-");
         let target = match note.rsplit_once('/') {
             Some((folder, _)) => format!("{folder}/{name}"),
-            None => name.to_string(),
+            None => name,
         };
         let created = {
             let _save = self.shared.save_lock.lock().unwrap();

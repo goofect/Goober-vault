@@ -7690,6 +7690,7 @@ fn an_unreadable_vault_identity_falls_back_to_read_only_without_path_keying() {
 /// provider folder and `NOTES_STORAGE_PROBE_PLACEHOLDER_FILE` an evicted file, both
 /// only inspected through metadata.
 #[test]
+#[ignore = "needs NOTES_STORAGE_PROBE_* paths; run with tools/storage-probe/run.sh or --ignored"]
 fn storage_detection_platform_probe() {
     use crate::storage::{FilesystemKind, filesystem_kind, has_cloud_attributes_above};
     let mut ran = false;
@@ -8165,6 +8166,30 @@ fn an_attachment_is_saved_in_the_notes_folder_and_a_repeated_name_gets_a_new_one
         .save_attachment("Root.md", "Charlie.webp", b"root")
         .unwrap();
     assert_eq!(root, "Charlie.webp");
+}
+
+#[test]
+fn an_attachment_name_loses_what_would_break_its_embed() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("Alpha.md"), "").unwrap();
+    let (_idx, session, _events) = open(&dir);
+    session.wait_for_index_barrier().unwrap();
+
+    for (name, saved) in [
+        ("shot#1.png", "shot-1.png"),
+        ("a [b]]c.png", "a -b--c.png"),
+        ("x^y|z.png", "x-y-z.png"),
+        // Still never replaces the file saved under the cleaned name.
+        ("shot]1.png", "shot-1 2.png"),
+    ] {
+        let created = session.save_attachment("Alpha.md", name, b"image").unwrap();
+        assert_eq!(created, saved, "{name}");
+        assert!(dir.path().join(saved).is_file(), "{name}");
+        // The embed's link names the whole file.
+        let html = crate::render_markdown(&format!("![[{created}]]")).html;
+        let href = format!("href=\"{}\"", saved.replace(' ', "%20"));
+        assert!(html.contains(&href), "{name}: {html}");
+    }
 }
 
 #[test]
@@ -9262,6 +9287,9 @@ fn a_value_set_on_retyped_text_reaches_the_other_device() {
     rescan(&first);
     two.write("A.md", "keep\n");
     rescan(&second);
+    // Typed again in a note that has changed since: the same whole text would be the
+    // recorded revision, and would bring the old ID back.
+    let text = "keep\n\nfresh\n\nentry\n";
     one.write("A.md", text);
     rescan(&first);
     assert_ne!(last_block(&first, "A.md"), old);
@@ -9449,4 +9477,247 @@ fn a_block_of_a_decomposed_file_name_takes_an_app_value() {
     session
         .set_app_property(&block, "mark", "kept".into(), &[])
         .unwrap();
+}
+
+/// The value on the only block of a note, read through whatever ID that block has now.
+fn only_block(session: &VaultSession) -> (String, Option<Value>) {
+    let id = first_block(session, "A.md");
+    let mark = if id.starts_with("provisional:") {
+        None
+    } else {
+        mark_of(session, &id)
+    };
+    (id, mark)
+}
+
+/// A note with one marked block, and the ID it was given.
+fn marked_note(text: &str) -> (Device, VaultSession, String) {
+    let device = Device::new(&[("A.md", text)]);
+    let session = device.open();
+    let held = first_block(&session, "A.md");
+    session
+        .set_app_property(&held, "mark", "x".into(), &[])
+        .unwrap();
+    rescan(&session);
+    let id = first_block(&session, "A.md");
+    (device, session, id)
+}
+
+fn records(session: &VaultSession) -> Vec<crate::catalog::CatalogEvent> {
+    session
+        .shared
+        .catalog
+        .events()
+        .into_iter()
+        .filter(|event| event.kind == "revision.record")
+        .collect()
+}
+
+#[test]
+fn a_note_put_back_to_a_recorded_text_gets_its_ids_again() {
+    let (device, session, id) = marked_note("alpha\n");
+
+    device.write("A.md", "something else entirely\n");
+    rescan(&session);
+    assert_ne!(only_block(&session).0, id);
+
+    device.write("A.md", "alpha\n");
+    rescan(&session);
+    assert_eq!(only_block(&session), (id, Some("x".into())));
+}
+
+#[test]
+fn a_text_put_back_while_the_app_was_closed_gets_its_ids_again() {
+    let (device, session, id) = marked_note("alpha\n");
+    device.write("A.md", "something else entirely\n");
+    rescan(&session);
+    drop(session);
+
+    device.write("A.md", "alpha\n");
+    let session = device.open();
+
+    assert_eq!(only_block(&session), (id, Some("x".into())));
+}
+
+#[test]
+fn an_index_rebuild_finds_the_recorded_ids() {
+    let (mut device, session, id) = marked_note("alpha\n");
+    drop(session);
+    device.data = tempfile::tempdir().unwrap();
+
+    let session = device.open();
+
+    assert_eq!(only_block(&session), (id, Some("x".into())));
+}
+
+#[test]
+fn a_saved_text_is_recorded_once_with_a_short_excerpt() {
+    let long = format!("{}\n", "é".repeat(200));
+    let (_device, session, id) = marked_note(&long);
+    rescan(&session);
+
+    let records = records(&session);
+    assert_eq!(records.len(), 1);
+    let block = &records[0].payload["blocks"][0];
+    assert_eq!(block["block_id"], id.as_str());
+    assert_eq!(block["ordinal"], 0);
+    assert_eq!(block["excerpt"], "é".repeat(120));
+    assert_eq!(records[0].payload["made"], "observed");
+}
+
+fn make_read_only(path: &std::path::Path) {
+    let mut permissions = fs::metadata(path).unwrap().permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(path, permissions).unwrap();
+}
+
+#[test]
+fn a_read_only_note_opens_read_only_and_refuses_every_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = "---\nstatus: draft\n---\n- [ ] item\r\n";
+    fs::write(dir.path().join("Alpha.md"), source).unwrap();
+    make_read_only(&dir.path().join("Alpha.md"));
+    let (_idx, session, _events) = open(&dir);
+    let base = session.vault().read_note("Alpha.md").unwrap().revision;
+    let before = tree_snapshot(dir.path());
+    let task = analyze(source)
+        .blocks
+        .iter()
+        .position(|block| block.kind == "list_item")
+        .unwrap();
+    let task = session
+        .shared
+        .catalog
+        .identities_or_provisional(
+            &block_fingerprints("Alpha.md", source, &analyze(source)),
+            source,
+        )
+        .unwrap()[task]
+        .clone();
+
+    let refused = [
+        session.save_note("Alpha.md", "changed\n", &base),
+        session.normalize_line_endings("Alpha.md", &base),
+        session.toggle_task("Alpha.md", &base, &task),
+        session.patch_property(
+            "Alpha.md",
+            &base,
+            PropertyTarget::File,
+            "status",
+            PropertyPatch::Set("done".into()),
+        ),
+    ];
+
+    for outcome in refused {
+        let error = outcome.expect_err("a read-only note must not be written");
+        assert_eq!(error.code(), "read_only_file", "{error}");
+        assert!(error.to_string().contains("Alpha.md"), "{error}");
+    }
+    assert_eq!(tree_snapshot(dir.path()), before, "nothing was written");
+}
+
+#[test]
+fn a_rename_leaves_links_in_a_read_only_note_and_lists_it() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("Alpha.md"), "# Alpha\n").unwrap();
+    fs::write(dir.path().join("Bravo.md"), "[[Alpha]]\n").unwrap();
+    fs::write(dir.path().join("Charlie.md"), "[[Alpha]]\n").unwrap();
+    make_read_only(&dir.path().join("Bravo.md"));
+    let (_idx, session, _events) = open(&dir);
+    session.wait_for_index_barrier().unwrap();
+
+    let report = session.rename("Alpha.md", "Delta.md").unwrap();
+
+    assert_eq!(report.skipped, ["Bravo.md"]);
+    assert_eq!(report.rewritten, ["Charlie.md"]);
+    assert_eq!(
+        fs::read_to_string(dir.path().join("Bravo.md")).unwrap(),
+        "[[Alpha]]\n"
+    );
+    assert!(
+        fs::metadata(dir.path().join("Bravo.md"))
+            .unwrap()
+            .permissions()
+            .readonly()
+    );
+}
+
+#[test]
+fn a_block_move_or_extract_from_a_read_only_note_writes_nothing() {
+    let dir = sample();
+    let (_i, session, source, source_revision, destination_revision) = move_session(&dir);
+    let destination = BlockMoveDestination {
+        note: "Destination.md".into(),
+        position: crate::block_ops::BlockMovePosition::EndOfNote,
+    };
+    let moved = session
+        .plan_block_move(
+            &source,
+            destination,
+            &source_revision,
+            &destination_revision,
+        )
+        .unwrap();
+    let extracted = session
+        .plan_block_extract(&source, None, "Fresh", &source_revision, &[])
+        .unwrap();
+    make_read_only(&dir.path().join("Source.md"));
+    let before = tree_snapshot(dir.path());
+
+    for outcome in [
+        session.commit_block_move(moved),
+        session.commit_block_extract(extracted),
+    ] {
+        let error = outcome.expect_err("a read-only source must refuse the whole operation");
+        assert_eq!(error.code(), "read_only_file", "{error}");
+    }
+    assert_eq!(tree_snapshot(dir.path()), before, "nothing was written");
+    assert!(session.incomplete_block_moves().unwrap().is_empty());
+}
+
+#[test]
+fn a_migration_skips_a_read_only_note() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join(".notes-app/migrations")).unwrap();
+    for name in ["Alpha.md", "Bravo.md"] {
+        fs::write(
+            dir.path().join(name),
+            "---\nowner: Alpha\n---\nA neutral entry.\n",
+        )
+        .unwrap();
+    }
+    fs::write(
+        dir.path().join(".notes-app/predicates.json"),
+        "{\n  \"owner\": { \"cardinality\": \"one\" }\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join(".notes-app/migrations/rename-owner.json"),
+        r#"{"id":"rename-owner","steps":[{"rename_predicate":{"from":"owner","to":"group"}}]}"#,
+    )
+    .unwrap();
+    make_read_only(&dir.path().join("Alpha.md"));
+    let (_idx, session, _events) = open(&dir);
+    let plan = session.plan_migration("rename-owner").unwrap();
+
+    let applied = session.apply_migration(&plan).unwrap();
+
+    assert!(
+        applied
+            .skipped
+            .iter()
+            .any(|skip| skip.path == "Alpha.md" && skip.reason == "read_only_file"),
+        "{:?}",
+        applied.skipped
+    );
+    assert!(
+        fs::read_to_string(dir.path().join("Alpha.md"))
+            .unwrap()
+            .contains("owner: Alpha")
+    );
+    assert!(
+        fs::read_to_string(dir.path().join("Bravo.md"))
+            .unwrap()
+            .contains("group: Alpha")
+    );
 }

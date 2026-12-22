@@ -1351,7 +1351,7 @@ fn create_only_hash_after_check(
 fn write_revision(root: &Path, note: &str, text: &str, expected: &str) -> Result<bool> {
     let path = root.join(note);
     Ok(write_atomic(&path, text.as_bytes(), expected)
-        .map_err(|error| io_error(&path, error))?
+        .map_err(|error| crate::note::write_error(&path, error))?
         .is_none())
 }
 
@@ -1980,6 +1980,17 @@ fn drive_journal(
     Ok(report)
 }
 
+/// Refuses an operation that has to write a read-only note (REQ-STO-29).
+fn refuse_read_only(root: &Path, notes: &[&String]) -> Result<()> {
+    match notes
+        .iter()
+        .find(|note| crate::note::is_read_only(&root.join(note)))
+    {
+        Some(note) => Err(Error::ReadOnlyFile(note.to_string())),
+        None => Ok(()),
+    }
+}
+
 /// Commits a previously reviewed plan. All named revisions are checked before the
 /// destination write; races after that commit point are skipped and reported.
 pub fn commit_block_move(
@@ -2014,6 +2025,10 @@ pub fn commit_block_move(
             )));
         }
     }
+    refuse_read_only(
+        vault.root(),
+        &[&plan.summary.source.note, &plan.summary.destination.note],
+    )?;
     let mut journal = plan.journal;
     validate_journal_paths(vault.root(), &journal)?;
     catalog.refresh()?;
@@ -4393,6 +4408,7 @@ pub fn commit_block_extract(
         }
     }
     validate_new_note_path(vault.root(), &plan.summary.destination)?;
+    refuse_read_only(vault.root(), &[&plan.summary.source.note])?;
     let mut journal = plan.journal;
     validate_journal_paths(vault.root(), &journal)?;
     catalog.refresh()?;
