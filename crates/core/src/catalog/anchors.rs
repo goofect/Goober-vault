@@ -195,7 +195,6 @@ pub(super) fn new_device_state(
     let state = DeviceState {
         device_id: uuid::Uuid::new_v4().to_string(),
         last_sequence: 0,
-        local_counter: 0,
     };
     let bytes = serde_json::to_vec(&state).map_err(|error| Error::Catalog(error.to_string()))?;
     write_device_state(state_path, &bytes, operation)

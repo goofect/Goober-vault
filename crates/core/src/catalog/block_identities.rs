@@ -249,7 +249,6 @@ impl Catalog {
         fingerprints: &[BlockFingerprint],
     ) -> Result<Vec<String>> {
         let mut identities = self.identities.lock().unwrap();
-        let mut state = self.state.lock().unwrap();
         let mut ids = Vec::with_capacity(fingerprints.len());
         let mut new = Vec::new();
         for fingerprint in fingerprints {
@@ -263,16 +262,11 @@ impl Catalog {
                 ids.push(id.clone());
                 continue;
             }
-            state.local_counter = state
-                .local_counter
-                .checked_add(1)
-                .ok_or_else(|| Error::Catalog("block identity counter exhausted".into()))?;
-            let counter = state.local_counter;
-            let id = format!("{}:{counter}", state.device_id);
+            let id = uuid::Uuid::new_v4().to_string();
             let value: Value =
                 serde_json::from_str(&key).map_err(|e| Error::Catalog(e.to_string()))?;
             identities.insert(value.to_string(), id.clone());
-            let mut item = serde_json::json!({"counter":counter,"block_id":id,"fingerprint":value});
+            let mut item = serde_json::json!({"block_id":id,"fingerprint":value});
             let superseded = self.superseded_by_mint(&key);
             if !superseded.is_empty() {
                 item["supersedes"] = Value::Array(superseded);
@@ -280,7 +274,6 @@ impl Catalog {
             new.push(item);
             ids.push(id);
         }
-        drop(state);
         if !new.is_empty() {
             self.pending_identities.lock().unwrap().extend(new);
         }
@@ -294,13 +287,11 @@ impl Catalog {
         }
         let identities = std::mem::take(&mut *pending);
         drop(pending);
-        let counter_end = self.state.lock().unwrap().local_counter;
         let device = self.device_id();
         if let Err(error) = self.append(
             "identity.mint",
             "blocks",
             serde_json::json!({
-                "counter_end": counter_end,
                 "identities": identities,
                 "device_id": device
             }),

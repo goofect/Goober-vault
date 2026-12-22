@@ -81,7 +81,7 @@ Indexing does not mint an ID for every block. A block without one gets a handle 
 
 Rules: REQ-IDN-23.
 
-`device.json` sits outside the vault. A marker beside it records which file it was, so a copy is noticed and gets a new device ID. A copy of a whole disk passes that check, and is caught later as two events with one sequence (REQ-IDN-11).
+`device.json` sits outside the vault. A marker beside it, `device.marker`, records which file the marker itself is, so a copied folder is noticed and gets a new device ID. An unreadable `device.json` is copied aside before a new one is written. A copy of a whole disk passes that check, and is caught later as two events with one sequence (REQ-IDN-11).
 
 ## Catalog layout
 
