@@ -336,3 +336,137 @@ fn a_type_conflict_does_not_point_at_an_empty_scope() {
     assert_eq!(view, Some(opened.heading()), "view");
     assert_eq!(sent.source_block_id, Some(opened.heading()), "Host");
 }
+
+/// Under `override` a value of the wrong type is what it is, so the cache the queries read holds
+/// it as the view does.
+#[test]
+fn a_wrong_typed_override_value_stays_in_the_cache() {
+    let opened = open_vault(
+        r#"{"total":{"type":"string","format":"date"}}"#,
+        "## Item\ntotal:: 3\n",
+    );
+    for table in ["effective_properties", "cache_effective_properties"] {
+        assert_eq!(opened.numbers(table, "total"), (Some(3.0), None), "{table}");
+    }
+}
+
+mod parity {
+    use super::*;
+    use proptest::prelude::*;
+
+    /// One authored value, as it is written after `total:` or `total::`.
+    fn arb_value() -> impl Strategy<Value = &'static str> {
+        prop::sample::select(vec![
+            "3",
+            "7",
+            "2.5",
+            "9007199254740992",
+            "9007199254740993",
+            "2024-01-01",
+            "2024-02-01",
+            "\"2024-01-01T00:30:00+01:00\"",
+            "[Alpha]",
+            "[Alpha, Beta]",
+            "oops",
+            "null",
+            "!unset",
+        ])
+    }
+
+    fn arb_field() -> impl Strategy<Value = String> {
+        (
+            prop::sample::select(vec!["override", "union", "intersect", "min", "max"]),
+            prop::sample::select(vec![
+                "",
+                r#""type":"number","#,
+                r#""type":"string","format":"date","#,
+                r#""type":"array","#,
+            ]),
+        )
+            .prop_map(|(mode, declaration)| field(declaration, mode))
+    }
+
+    /// The note's front matter, a heading and a nested heading, each with up to two values.
+    fn arb_alpha() -> impl Strategy<Value = String> {
+        let lines = || {
+            prop_oneof![
+                2 => prop::collection::vec(arb_value(), 0),
+                6 => prop::collection::vec(arb_value(), 1),
+                1 => prop::collection::vec(arb_value(), 2),
+            ]
+        };
+        (prop::option::of(arb_value()), lines(), lines()).prop_map(|(file, outer, inner)| {
+            let mut alpha = String::new();
+            if let Some(file) = file {
+                alpha.push_str(&format!("---\ntotal: {file}\n---\n"));
+            }
+            alpha.push_str("## Item\ntext\n");
+            for value in outer {
+                alpha.push_str(&format!("total:: {value}\n"));
+            }
+            alpha.push_str("\n### Part\ntext\n");
+            for value in inner {
+                alpha.push_str(&format!("total:: {value}\n"));
+            }
+            alpha
+        })
+    }
+
+    /// `(absent, has_conflict, source)` for every block, from one live table.
+    fn rows(opened: &Opened, table: &str) -> Vec<(String, bool, bool, Option<String>)> {
+        let index = opened.index();
+        let mut statement = index
+            .prepare(&format!(
+                "SELECT target_id,
+                        value_text IS NULL AND value_num IS NULL AND value_int IS NULL
+                          AND value_json IS NULL,
+                        has_conflict,source_block_id
+                   FROM {table} WHERE key='total' ORDER BY target_id"
+            ))
+            .unwrap();
+        statement
+            .query_map([], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            })
+            .unwrap()
+            .map(|row| row.unwrap())
+            .collect()
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            cases: 96,
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        /// The views, the cache the queries read and the values the Host sends agree on every
+        /// block of a real vault, whatever is written (REQ-PRP-07, REQ-PRP-10, REQ-PRP-11).
+        #[test]
+        fn the_views_the_cache_and_the_host_agree(properties in arb_field(), alpha in arb_alpha()) {
+            let opened = open_vault(&properties, &alpha);
+            let view = rows(&opened, "effective_properties");
+            let cache = rows(&opened, "cache_effective_properties");
+            prop_assert_eq!(&view, &cache, "{} {}", properties, alpha);
+            for (target, absent, conflicted, source) in view {
+                let sent = opened
+                    .session
+                    .effective_properties(&target, TODAY)
+                    .unwrap()
+                    .into_iter()
+                    .find(|property| property.key == "total")
+                    .unwrap();
+                prop_assert_eq!(
+                    (
+                        // An empty value reaches the Host as `null`, which no column holds.
+                        sent.value.as_ref().is_none_or(Value::is_null),
+                        sent.conflicted,
+                        sent.source_block_id
+                    ),
+                    (absent, conflicted, source),
+                    "{} {}", properties, alpha
+                );
+            }
+        }
+    }
+}
