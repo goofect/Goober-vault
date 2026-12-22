@@ -51,7 +51,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-IDN-04 | not built | Outside note and anchor moves are suggested (`external_note_move_keeps_values_orphaned_until_unique_relink_confirmation` and two more, CI); confirming a rename does not restore block IDs |
 | REQ-IDN-05 | not built | New note and block IDs are random (`a_new_id_is_random_and_names_no_device`, CI); event IDs are random too, and blocks are still found again by path, text and position, so identical blocks can swap IDs |
 | REQ-IDN-06 | verified | `an_id_holding_a_pipe_is_refused_from_a_write_and_from_sync` (CI) |
-| REQ-IDN-07 | not built | Aliases resolve (`block_ids_survive_reopen_and_aliases_resolve_transitively`), but can start from a temporary handle |
+| REQ-IDN-07 | verified | `a_chain_of_aliases_is_listed_in_one_step`, `an_alias_never_starts_from_a_temporary_handle` (CI) |
 | REQ-IDN-08 | verified | `a_vault_inside_a_declared_sync_root_keeps_one_file_per_event`, `segment_writer_appends_hashed_lines_and_rolls_over_every_500_events`, `segment_writer_rolls_over_before_a_line_would_pass_one_mebibyte` (CI) |
 | REQ-IDN-09 | verified | `a_device_checkpoints_after_a_thousand_events_or_sixteen_mebibytes`, `incomparable_checkpoints_merge_their_resolved_state` (CI) |
 | REQ-IDN-10 | verified | `catalog_reader_stops_at_a_bad_or_unterminated_segment_line`, `sequence_gaps_hold_later_events_and_pause_local_writes_until_repaired` (CI) |
@@ -61,14 +61,14 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-IDN-14 | not built | Reviews persist (CI); they show no excerpt, and same-note candidates are not offered |
 | REQ-IDN-15 | verified | `a_rename_finished_at_open_moves_identities_like_one_finished_in_session` (CI) |
 | REQ-IDN-16 | built | `undoing_an_app_value_appends_a_restore_and_a_later_write_makes_it_stale` covers undo, not the first write |
-| REQ-IDN-17 | not built | Competing IDs are left unresolved, and can stop the vault opening |
+| REQ-IDN-17 | not built | A block move no longer links two IDs (`a_block_moved_in_front_of_an_identical_one_takes_nothing_from_it`, CI); competing IDs open the vault but are not yet linked or shown |
 | REQ-IDN-18 | verified | `a_catalog_that_arrives_before_its_note_loses_nothing`, `a_catalog_that_arrives_before_an_edit_keeps_the_block_bound`, `a_value_set_on_retyped_text_reaches_the_other_device` (CI) |
-| REQ-IDN-19 | not built | No revision records |
+| REQ-IDN-19 | verified | `a_note_put_back_to_a_recorded_text_gets_its_ids_again`, `a_text_put_back_while_the_app_was_closed_gets_its_ids_again`, `an_index_rebuild_finds_the_recorded_ids`, `a_saved_text_is_recorded_once_with_a_short_excerpt` (CI). Every record is marked as observed until app edits and confirmations write their own |
 | REQ-IDN-20 | not built | Blocks are matched by path, heading, text and rank |
 | REQ-IDN-21 | not built | Both forms of a name open as two notes (`files_that_differ_only_by_unicode_form_open_and_stay_two_notes`); a rename between the forms is not covered |
 | REQ-IDN-22 | verified | `a_vault_opens_after_two_devices_named_one_block`, `files_that_differ_only_by_unicode_form_open_and_stay_two_notes`, `a_reused_path_does_not_collide_with_the_note_renamed_from_it`, `a_torn_device_state_is_set_aside_and_loses_no_event`, `a_duplicated_event_file_applies_once` (CI) |
 | REQ-IDN-23 | verified | `a_copied_device_folder_takes_a_new_id`, `a_device_state_restored_from_a_backup_starts_a_new_device_and_asks_before_retiring`, `a_torn_device_state_is_set_aside_and_loses_no_event`, `a_device_that_finds_its_own_events_forked_takes_a_new_id` (CI) |
-| REQ-IDN-24 | not built | Temporary handles depend on path and text only, and can be stored as aliases |
+| REQ-IDN-24 | verified | `a_temporary_handle_is_refused_once_its_note_changes` (CI) |
 
 ## RET: Device retirement
 

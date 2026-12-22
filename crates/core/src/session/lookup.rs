@@ -233,16 +233,19 @@ impl VaultSession {
             }
 
             self.shared.catalog.refresh()?;
-            let canonical = self.shared.catalog.resolve_identity(id)?;
+            let canonical = self.shared.catalog.resolve_handle(id)?;
             let matches = blocks
                 .iter()
                 .filter(|block| {
-                    self.shared
-                        .catalog
-                        .resolve_identity(&block.block.block_id)
-                        .ok()
-                        .as_deref()
-                        == Some(canonical.as_str())
+                    // The index may still list the handle that has just been minted.
+                    block.block.block_id == id
+                        || self
+                            .shared
+                            .catalog
+                            .resolve_identity(&block.block.block_id)
+                            .ok()
+                            .as_deref()
+                            == Some(canonical.as_str())
                 })
                 .collect::<Vec<_>>();
             let [block] = matches.as_slice() else {
