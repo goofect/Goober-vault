@@ -64,6 +64,10 @@ const LAST: &str = "last-rename.json";
 /// Characters Obsidian does not allow in file names, plus the path separator on Windows.
 const FORBIDDEN: &[char] = &['*', '"', '\\', '<', '>', ':', '|', '?'];
 
+/// Characters that cut a link short or end it, which Obsidian does not allow in names
+/// either. Vaults may already hold such names, so only new ones are refused.
+const UNLINKABLE: &[char] = &['#', '^', '[', ']'];
+
 fn invalid(path: &str, why: &str) -> Error {
     Error::InvalidPath(format!("{path}: {why}"))
 }
@@ -90,6 +94,21 @@ fn check_new_path(path: &str) -> Result<()> {
             .any(|ch| FORBIDDEN.contains(&ch) || ch.is_control())
         {
             return Err(invalid(path, "names cannot contain * \" \\ < > : | ?"));
+        }
+    }
+    Ok(())
+}
+
+/// Refuses a path that would give something a name links cannot spell. Folders that already
+/// exist keep theirs, and so does an entry moving under its own name (`kept`).
+fn check_linkable(root: &Path, path: &str, kept: Option<&str>) -> Result<()> {
+    let mut at = root.to_path_buf();
+    let mut names = path.split('/').peekable();
+    while let Some(name) = names.next() {
+        at.push(name);
+        let moving = names.peek().is_none() && kept == Some(name);
+        if name.contains(UNLINKABLE) && !moving && !exists(&at) {
+            return Err(invalid(path, "new names cannot contain # ^ [ ]"));
         }
     }
     Ok(())
@@ -200,6 +219,7 @@ pub fn create_note(root: &Path, path: &str, text: &str) -> Result<String> {
     if !is_note(Path::new(&path)) {
         return Err(invalid(&path, "a note must end in .md"));
     }
+    check_linkable(root, &path, None)?;
     check_no_linked_folder(root, &path)?;
     let abs = root.join(&path);
     if let Some(dir) = abs.parent() {
@@ -254,6 +274,7 @@ pub(crate) fn create_unclaimed_file(
 /// Creates a folder (and any missing folders above it).
 pub fn create_folder(root: &Path, path: &str) -> Result<()> {
     check_new_path(path)?;
+    check_linkable(root, path, None)?;
     check_no_linked_folder(root, path)?;
     let abs = root.join(path);
     if exists(&abs) {
@@ -309,8 +330,10 @@ pub fn trash(vault: &Vault, path: &str, claimed: impl Fn(&str) -> bool) -> Resul
 
 /// Where a moved entry's link should now point: the bare name when that name is unique
 /// in the vault after the move (and the link did not spell out a folder), else the path.
+/// A `[[wikilink]]` also takes a unique bare name when it cannot spell the path.
 /// A note link keeps or drops `.md` as it was written.
 fn new_link_name(
+    wiki: bool,
     old_name: &str,
     new_path: &str,
     kind: EntryKind,
@@ -332,11 +355,16 @@ fn new_link_name(
         .copied()
         .unwrap_or(0)
         <= 1;
-    if !old_name.contains('/') && unique {
+    if unique && (!old_name.contains('/') || (wiki && !wikilink_can_spell(&full))) {
         bare
     } else {
         full
     }
+}
+
+/// Whether `[[name]]` would be read as a link to all of `name`.
+fn wikilink_can_spell(name: &str) -> bool {
+    !name.contains(['#', '|', '[', ']'])
 }
 
 /// How links find an entry by name: a note by its name without `.md`, an attachment by
@@ -363,6 +391,8 @@ fn url_encode(s: &str) -> String {
             ')' => out.push_str("%29"),
             '<' => out.push_str("%3C"),
             '>' => out.push_str("%3E"),
+            '#' => out.push_str("%23"),
+            '%' => out.push_str("%25"),
             c => out.push(c),
         }
     }
@@ -391,8 +421,12 @@ fn rewrite_link(text: &str, wiki: bool, name: &str) -> Option<String> {
     let url_start = open + lead + usize::from(angle);
     let url = &text[url_start..url_start + url_len];
     let path_end = url.find('#').unwrap_or(url.len());
+    // Within `<…>` only what starts a fragment or an escape, or ends the brackets, is read.
     let encoded = if angle {
-        name.to_string()
+        name.replace('%', "%25")
+            .replace('#', "%23")
+            .replace('<', "%3C")
+            .replace('>', "%3E")
     } else {
         url_encode(name)
     };
@@ -437,6 +471,7 @@ fn plan(vault: &Vault, reader: &IndexReader, from: &str, to: &str) -> Result<Jou
     if entry.kind == EntryKind::Note && !is_note(Path::new(to)) {
         return Err(invalid(to, "a note must end in .md"));
     }
+    check_linkable(vault.root(), to, Some(&entry.name))?;
     if to == from || to.starts_with(&format!("{from}/")) {
         return Err(invalid(to, "cannot move into itself"));
     }
@@ -479,9 +514,15 @@ fn plan(vault: &Vault, reader: &IndexReader, from: &str, to: &str) -> Result<Jou
     }
 
     // Notes with at least one link that resolves to something that moves.
+    // A Markdown link spells a `#` in a file name as `%23`: cut the fragment off before
+    // decoding, so a link to such a file is not taken for one to the name before the `#`.
     let moves_target = |target: &str, kind: LinkKind| {
-        vault
-            .resolve_link(&link_name(target, kind))
+        let file = link_name(target.split('#').next().unwrap_or(""), kind);
+        file.contains('#')
+            .then(|| vault.lookup(&file).ok())
+            .flatten()
+            .filter(|e| e.kind != EntryKind::Folder)
+            .or_else(|| vault.resolve_link(&link_name(target, kind)))
             .filter(|e| new_path_of.contains_key(e.path.as_str()))
             .map(|e| e.path.clone())
     };
@@ -532,7 +573,13 @@ fn plan(vault: &Vault, reader: &IndexReader, from: &str, to: &str) -> Result<Jou
                 .get(target_path.as_str())
                 .copied()
                 .unwrap_or(EntryKind::Note);
-            let name = new_link_name(&old_name, new_path, kind, &names_after);
+            let name = new_link_name(span.wiki, &old_name, new_path, kind, &names_after);
+            if span.wiki && !wikilink_can_spell(&name) {
+                return Err(invalid(
+                    to,
+                    &format!("a [[link]] in {source} cannot point into a name containing # [ ]"),
+                ));
+            }
             let text = &before[span.start..span.end];
             let Some(new_text) = rewrite_link(text, span.wiki, &name) else {
                 continue;

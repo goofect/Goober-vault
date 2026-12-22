@@ -1902,3 +1902,175 @@ fn resume_replans_changed_referrer_after_destination_commit() {
             .exists()
     );
 }
+
+/// The usual fixture with the moved block nested between a parent and a sibling.
+fn nested_fixture() -> Fixture {
+    let mut fixture = fixture(false);
+    fs::write(
+        fixture.vault.root().join("Source.md"),
+        "- parent\n\t- child ^block-a\n\t- sibling\n",
+    )
+    .unwrap();
+    fixture.vault = Vault::open(fixture.vault.root()).unwrap();
+    let file = fixture.vault.read_note("Source.md").unwrap();
+    let text = file.text().unwrap();
+    let analysis = analyze(text);
+    let ordinal = analysis
+        .blocks
+        .iter()
+        .position(|block| block.anchor.as_deref() == Some("block-a"))
+        .unwrap();
+    let fingerprints = crate::metadata::block_fingerprints("Source.md", text, &analysis);
+    fixture.source.block_id = fixture
+        .catalog
+        .mint_identity(&fingerprints[ordinal])
+        .unwrap();
+    fixture.source_revision = file.revision;
+    fixture
+        .index
+        .sync_with_catalog(&fixture.vault, &fixture.catalog)
+        .unwrap();
+    fixture
+}
+
+/// A journal as an earlier version planned it: the block cut from its marker, so its
+/// indentation ran into the sibling's.
+fn earlier_journal(fixture: &Fixture) -> MoveJournal {
+    let mut journal = fixture
+        .plan(
+            &fixture.source,
+            destination(),
+            &fixture.source_revision,
+            &fixture.destination_revision,
+        )
+        .unwrap()
+        .journal;
+    journal.structure_checked = false;
+    journal.source_after_remove = "- parent\n\t\t- sibling\n".into();
+    journal.source_after_remove_hash = hash(&journal.source_after_remove);
+    save_journal(&fixture.journal_dir, &journal).unwrap();
+    journal
+}
+
+#[test]
+fn recovery_cuts_a_nested_block_with_its_indentation() {
+    let fixture = nested_fixture();
+    committed_destination(&fixture);
+    let source = fixture.vault.root().join("Source.md");
+    fs::write(
+        &source,
+        "- parent\n\t- child ^block-a\n\t- sibling\n\nAdded.\n",
+    )
+    .unwrap();
+
+    assert_eq!(recover(&fixture)[0].state, BlockMoveState::Completed);
+    assert_eq!(
+        fs::read_to_string(&source).unwrap(),
+        "- parent\n\t- sibling\n\nAdded.\n"
+    );
+}
+
+#[test]
+fn recovery_replans_the_removal_an_earlier_version_planned() {
+    let fixture = nested_fixture();
+    let journal = earlier_journal(&fixture);
+    // Written, then interrupted before the journal said so.
+    fs::write(
+        fixture.vault.root().join("Destination.md"),
+        &journal.destination_after,
+    )
+    .unwrap();
+
+    assert_eq!(recover(&fixture)[0].state, BlockMoveState::Completed);
+    assert_eq!(note(&fixture, "Source.md"), "- parent\n\t- sibling\n");
+}
+
+#[test]
+fn recovery_drops_an_unwritten_plan_from_an_earlier_version() {
+    let fixture = nested_fixture();
+    let journal = earlier_journal(&fixture);
+    let source = note(&fixture, "Source.md");
+    let destination = note(&fixture, "Destination.md");
+
+    assert!(recover(&fixture).is_empty());
+    assert_eq!(note(&fixture, "Source.md"), source);
+    assert_eq!(note(&fixture, "Destination.md"), destination);
+    assert!(!journal_path(&fixture.journal_dir, &journal.move_id).exists());
+}
+
+#[test]
+fn recovery_leaves_a_block_whose_removal_would_now_change_others() {
+    let fixture = nested_fixture();
+    committed_destination(&fixture);
+    let source = fixture.vault.root().join("Source.md");
+    // Without the item, "---" would turn the paragraph above into a heading.
+    let edited = "Para\n- child ^block-a\n---\n";
+    fs::write(&source, edited).unwrap();
+
+    assert_eq!(recover(&fixture)[0].state, BlockMoveState::Incomplete);
+    assert_eq!(fs::read_to_string(&source).unwrap(), edited);
+}
+
+#[test]
+fn recovery_keeps_the_source_of_an_extraction_an_earlier_version_planned() {
+    let fixture = nested_fixture();
+    let mut plan = plan_block_extract(
+        &fixture.vault,
+        &fixture.catalog,
+        &fixture.index.reader().unwrap(),
+        BlockExtractRequest {
+            source: fixture.source.clone(),
+            destination: "Fresh.md".into(),
+            title: "Fresh".into(),
+            skeleton: String::new(),
+            expected_source: fixture.source_revision.clone(),
+            carry_over: Vec::new(),
+        },
+    )
+    .unwrap();
+    plan.journal.structure_checked = false;
+    plan.journal.source_after_remove = "- parent\n\t![[Fresh]]\t- sibling\n".into();
+    plan.journal.source_after_remove_hash = hash(&plan.journal.source_after_remove);
+    save_journal(&fixture.journal_dir, &plan.journal).unwrap();
+    // Written, then interrupted before the journal said so.
+    fs::write(
+        fixture.vault.root().join("Fresh.md"),
+        &plan.journal.destination_after,
+    )
+    .unwrap();
+    let source = note(&fixture, "Source.md");
+
+    let report = &recover(&fixture)[0];
+    assert_eq!(report.state, BlockMoveState::Incomplete);
+    assert!(
+        report.skipped_referrers[0]
+            .reason
+            .contains("earlier version"),
+        "{report:?}"
+    );
+    assert_eq!(note(&fixture, "Source.md"), source);
+}
+
+#[test]
+fn an_extraction_into_a_constructor_that_leaves_a_fence_open_is_refused() {
+    let fixture = nested_fixture();
+    let source = note(&fixture, "Source.md");
+    let error = plan_block_extract(
+        &fixture.vault,
+        &fixture.catalog,
+        &fixture.index.reader().unwrap(),
+        BlockExtractRequest {
+            source: fixture.source.clone(),
+            destination: "Fresh.md".into(),
+            title: "Fresh".into(),
+            skeleton: "```\nopen\n".into(),
+            expected_source: fixture.source_revision.clone(),
+            carry_over: Vec::new(),
+        },
+    )
+    .unwrap_err();
+
+    assert!(matches!(error, Error::UnsafePatch(_)), "{error:?}");
+    assert_eq!(note(&fixture, "Source.md"), source);
+    assert!(!fixture.vault.root().join("Fresh.md").exists());
+}

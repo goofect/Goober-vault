@@ -6,11 +6,11 @@ How the `PAT` rules of [the rulebook](../implementation-roadmap.md#pat-patching-
 
 Rules: REQ-PAT-01 and REQ-PAT-02.
 
-All conversions between UTF-16 (the editor) and UTF-8 (the files) go through `SourceOffsetMap` (INV-OFFSET-01). An offset inside a UTF-8 character, a surrogate pair or a CRLF is refused. A file with mixed line endings keeps each one, and a new line uses the ending of the line beside it.
+All conversions between UTF-16 (the editor) and UTF-8 (the files) go through `SourceOffsetMap` (INV-OFFSET-01). An offset inside a UTF-8 character, a surrogate pair or a CRLF is refused. A file with mixed line endings keeps each one, and a new line uses the ending of the line beside it. Where an edit would put a lone CR right before an LF, a new break after the CR is written as CR, and otherwise an LF is added between them, so the two never read as one CRLF.
 
 ## The patcher
 
-Rules: REQ-PAT-03, REQ-PAT-06, REQ-PAT-11 and REQ-PAT-12.
+Rules: REQ-PAT-03, REQ-PAT-06, REQ-PAT-11, REQ-PAT-12, REQ-PAT-15, REQ-PAT-17 and REQ-PAT-18.
 
 The patcher edits spans of the source instead of rewriting the file, so comments, quoting and order survive. It refuses cases it cannot edit safely, such as removing a list item that shares an anchor.
 
@@ -18,11 +18,29 @@ The corpus for YAML edits covers colons, leading zeros and tabs; YAML 1.1 boolea
 
 The Comrak cases that need fixtures are autocompleted table cell `sourcepos`, a same-line `$$...$$` breaking the wikilinks after it, and several frontmatter wikilinks, which need a YAML list.
 
+After a front matter edit the YAML is parsed again. Removing the last item of a list writes `[]` indented past its key.
+
+Inline values are plain Markdown, so some text cannot be written as one: an empty string, text that reads as `true`, `null` or a number, ` #`, line breaks, a bracket that closes the field, `^id` at the end of a line, or an unescaped `|` in a table. The edit is refused and the person can edit the note's source.
+
+A value written into an empty item is kept a space apart from a comment on the same line.
+
 ## Block moves
 
-Rules: REQ-PAT-08 and REQ-PAT-09.
+Rules: REQ-PAT-08, REQ-PAT-09, REQ-PAT-13 and REQ-PAT-14.
 
 A move is journaled in six steps with a commit point. Before the commit point, Dismiss drops only the journal. After it, Dismiss keeps both copies and moves the identity. Finish writes nothing to a note that changed until the change is confirmed, and recovery never removes a block that was edited after the commit.
+
+A move cuts from the start of the block's first line, so its indentation leaves with it, and the moved text is dedented and unquoted. An extracted list item leaves `- ![[Name]]`. A block that starts on its parent's marker line is refused. A plan journaled by an earlier version that has not written the destination is dropped, to be planned again.
+
+The destination is parsed as planned, including what the reading view draws inside list items. A note that leaves a code fence or `%%` comment open cannot take a block at its end. A list item whose content ends in a code fence cannot take a new anchor, so it is refused.
+
+## Renames
+
+Rules: REQ-PAT-19 and REQ-PAT-20.
+
+A `[[link]]` cannot spell a folder whose name holds `#`, `[` or `]`. A rename into such a folder writes the bare name where it is unique, and is refused where it is not.
+
+The rename waits for the index, then takes the save lock, and waits again if a save landed between the two.
 
 ## Constructors
 
@@ -33,3 +51,5 @@ A template is expanded by replacing `{{slug}}`, `{{title}}` and `{{property}}` w
 ## Parser notes
 
 Comrak builds a whole tree at once (`typed_arena` and `RefCell`), so it is not incremental. `try_parse_document` checks for cancellation every 256 steps. Versions are in the rulebook's dependency baseline.
+
+Comrak does not close front matter on the line right after the opening one, so the two fences of an empty block reach it as blank lines of the same length. Offsets are unchanged.

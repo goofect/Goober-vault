@@ -59,8 +59,30 @@ fn lone_cr_as_lf(source: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
+/// Where the two fences of an empty front matter block start: `---` on each of the first
+/// two lines. `source` has already been through `lone_cr_as_lf`.
+fn empty_front_matter(source: &str) -> Option<[usize; 2]> {
+    let open = source.len() - source.strip_prefix('\u{feff}').unwrap_or(source).len();
+    let after_open = source[open..].strip_prefix("---")?;
+    let newline = ["\r\n", "\n"]
+        .into_iter()
+        .find(|newline| after_open.starts_with(newline))?;
+    let after_close = after_open[newline.len()..].strip_prefix("---")?;
+    (after_close.is_empty() || after_close.starts_with('\n') || after_close.starts_with("\r\n"))
+        .then_some([open, open + "---".len() + newline.len()])
+}
+
 fn parse<'a>(arena: &'a Arena<'a>, source: &str) -> Node<'a> {
-    parse_document(arena, &lone_cr_as_lf(source), &options())
+    let mut text = lone_cr_as_lf(source);
+    // Comrak does not close front matter on the line after the one that opens it: it reads
+    // on to the next `---` and swallows the body. An empty block holds nothing, so comrak
+    // gets its fences as blank lines, of the same length so that every offset holds.
+    if let Some(fences) = empty_front_matter(&text) {
+        for at in fences {
+            text.to_mut().replace_range(at..at + 3, "   ");
+        }
+    }
+    parse_document(arena, &text, &options())
 }
 
 // ---------------------------------------------------------------- rendering
@@ -654,6 +676,9 @@ pub fn analyze(source: &str) -> Analysis {
     let arena = Arena::new();
     let root = parse(&arena, source);
     let mut a = Analysis::default();
+    if empty_front_matter(&lone_cr_as_lf(source)).is_some() {
+        a.frontmatter = Some(parse_frontmatter(""));
+    }
     let mut block_index: HashMap<*const comrak::nodes::AstNode<'_>, usize> = HashMap::new();
     let mut headings: Vec<(u8, String, usize)> = Vec::new();
     let mut enclosing: Arc<[String]> = Arc::from(Vec::new());
