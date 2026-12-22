@@ -19,6 +19,8 @@ Layouts are edited in the layout maker. Its "Edit as JSON" button, also the `lay
 
 The `diagnostics` panel is the Problems panel. **All** lists vault diagnostics, identity reviews, conflicts and theme warnings together; **Conflicts**, **Reviews** and **Theme** show one of those three. Each list loads on its own, so one failed request does not hide the others. The status bar shows counts only (`REQ-WRK-07`).
 
+For screen readers, the workspace's centre is the page's one main landmark and holds its level-one heading, the folder's name. A note pane is a named group, not a landmark, because there can be several.
+
 `id` and `name` are optional and default to `<layout-id>:<tree-path>:<kind>` (`REQ-WRK-05`). `follow_focus: true` tracks the last focused editor (`REQ-WRK-06`). Without a usable layout the app opens its fallback of file tree, editor, and record (`REQ-WRK-04`). The layout maker is described in [free-form-css.md](../free-form-css.md#4-layout-maker) (`REQ-WRK-08`, `REQ-WRK-09`).
 
 ## Commands and keys

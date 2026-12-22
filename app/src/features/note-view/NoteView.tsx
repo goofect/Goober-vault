@@ -104,7 +104,7 @@ const suggest: Suggestions = {
 /** The open note, in live preview. There is no source mode and no separate reading view. */
 export function NoteView(props: { path?: string } = {}) {
   return (
-    <main class="note-pane">
+    <div class="note-pane">
       <Show
         when={state.info}
         fallback={
@@ -165,6 +165,6 @@ export function NoteView(props: { path?: string } = {}) {
           </Show>
         )}
       </Show>
-    </main>
+    </div>
   );
 }

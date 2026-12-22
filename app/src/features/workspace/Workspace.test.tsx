@@ -21,7 +21,7 @@ vi.mock("../../host", () => ({
   errorText: (error: unknown) => String((error as { message?: unknown })?.message ?? error),
 }));
 const noteViewMock = vi.hoisted(() => ({ read: undefined as (() => unknown) | undefined }));
-vi.mock("../note-view/NoteView", () => ({ NoteView: (props: { path?: string }) => <main class="note-pane" data-path={props.path}>Note{String(noteViewMock.read?.() ?? "")}</main> }));
+vi.mock("../note-view/NoteView", () => ({ NoteView: (props: { path?: string }) => <div class="note-pane" data-path={props.path}>Note{String(noteViewMock.read?.() ?? "")}</div> }));
 vi.mock("../record/RecordPanel", () => ({ RecordPanel: (props: { path?: string; target?: unknown }) => <aside class="record-panel" data-path={props.path}>Record</aside> }));
 vi.mock("../views/SavedViewPanel", () => ({
   SavedViewPanel: (props: { layoutId?: string; panelId?: string; source?: unknown; followFocus?: boolean; kind?: string; name?: string; target?: unknown }) => {
@@ -387,7 +387,7 @@ describe("fallback workspace", () => {
     setState({ layoutRegistry: { layouts: [], diagnostics: [] }, activeLayoutId: null });
     mount(480, 600);
 
-    expect([...root.querySelectorAll('[role="region"]')].map((region) => region.getAttribute("aria-label"))).toEqual([
+    expect([...root.querySelectorAll('[role="region"], [role="main"]')].map((region) => region.getAttribute("aria-label"))).toEqual([
       "Dock left",
       "Editor",
       "Dock right",
@@ -396,6 +396,24 @@ describe("fallback workspace", () => {
       .map(([, width]) => Number(width));
     expect(dockWidths).toHaveLength(2);
     expect(dockWidths[0]! + dockWidths[1]!).toBeLessThan(100);
+  });
+
+  it("has one main landmark outside any other, and the folder's name as its heading", () => {
+    setState({ layoutRegistry: { layouts: [], diagnostics: [] }, activeLayoutId: null, info: { name: "Alpha", root: "/vault" } as never });
+    mount(1000, 600);
+
+    const main = root.querySelector<HTMLElement>('[role="main"]')!;
+    expect(root.querySelectorAll('main, [role="main"]')).toHaveLength(1);
+    expect(main.classList.contains("workspace-main")).toBe(true);
+    expect(main.parentElement!.closest('section, main, nav, aside, [role="region"]')).toBeNull();
+    const headings = root.querySelectorAll("h1");
+    expect(headings).toHaveLength(1);
+    expect(main.contains(headings[0]!)).toBe(true);
+    expect(headings[0]!.textContent).toBe("Alpha");
+    expect(headings[0]!.hidden).toBe(false);
+
+    setState("info", null);
+    expect(headings[0]!.hidden).toBe(true);
   });
 
   it("keeps a center editor share when both fallback docks are resized to their individual maximum", () => {
@@ -452,7 +470,7 @@ describe("fallback workspace", () => {
     });
     mount(1000, 600);
 
-    expect([...root.querySelectorAll('[role="region"]')].map((region) => region.getAttribute("aria-label"))).toEqual([
+    expect([...root.querySelectorAll('[role="region"], [role="main"]')].map((region) => region.getAttribute("aria-label"))).toEqual([
       "Dock left",
       "Editor",
       "Dock right",
@@ -579,7 +597,7 @@ describe("fallback workspace", () => {
     const main = root.querySelector<HTMLElement>(".workspace-main")!;
     expect(state.activeLayoutId).toBe("removed-layout");
     expect(shell.hasAttribute("data-fallback")).toBe(true);
-    expect([...root.querySelectorAll('[role="region"]')].map((region) => region.getAttribute("aria-label"))).toEqual([
+    expect([...root.querySelectorAll('[role="region"], [role="main"]')].map((region) => region.getAttribute("aria-label"))).toEqual([
       "Dock left",
       "Editor",
       "Dock right",

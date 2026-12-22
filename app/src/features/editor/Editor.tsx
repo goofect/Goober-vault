@@ -443,8 +443,9 @@ export function Editor(props: EditorProps) {
   }
 
   return (
-    <section
+    <div
       class="editor"
+      role="group"
       aria-label="Editor"
       data-note-path={session()?.path() ?? props.path}
       data-schema-ids={JSON.stringify(schemaIds())}
@@ -552,6 +553,6 @@ export function Editor(props: EditorProps) {
           {props.footer}
         </div>
       </div>
-    </section>
+    </div>
   );
 }
