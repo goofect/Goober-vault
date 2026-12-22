@@ -53,17 +53,6 @@
           { "type": "array", "items": { "type": "string", "minLength": 1 } }
         ]
       },
-      "property_chain": {
-        "description": "Chains of 2 to 4 steps whose composition implies this predicate. A step is a predicate name, or ^name to walk it backward.",
-        "type": "array",
-        "maxItems": 16,
-        "items": {
-          "type": "array",
-          "minItems": 2,
-          "maxItems": 4,
-          "items": { "type": "string", "minLength": 1 }
-        }
-      },
       "propagate_qualifiers": {
         "description": "Qualifier keys copied onto the edges this predicate's rules produce.",
         "type": "array",
