@@ -440,6 +440,10 @@ fn layouts_schema_accepts_unbound_builtin_panels_and_rejects_dead_bindings() {
                 { "tabs": [
                     { "kind": "file_tree" },
                     { "kind": "diagnostics" },
+                    { "kind": "search" },
+                    { "kind": "tags" },
+                    { "kind": "outline" },
+                    { "kind": "links" },
                     { "kind": "editor" },
                     { "kind": "record" },
                     { "kind": "list", "source": { "folder": "/" } },
@@ -460,6 +464,7 @@ fn layouts_schema_accepts_unbound_builtin_panels_and_rejects_dead_bindings() {
         "id": "main",
         "root": { "tabs": [
             { "kind": "diagnostics", "source": { "folder": "/" } },
+            { "kind": "tags", "source": { "folder": "/" } },
             { "kind": "list" },
             { "kind": "canvas" },
             { "kind": "tree", "follow_focus": false },

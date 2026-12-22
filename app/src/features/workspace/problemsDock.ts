@@ -29,9 +29,12 @@ export const PROBLEMS_DOCK: DockAreaProjection = {
 type Node = { type: string; data: unknown };
 type Leaf = { views: string[]; activeView?: string };
 
-export function findProblems(layout: SerializedDockview | null | undefined): string | undefined {
-  return Object.values(layout?.panels ?? {}).find((panel) => panel.contentComponent === "diagnostics")?.id;
+/** The first panel of a kind in what Dockview holds. */
+export function findPanel(layout: SerializedDockview | null | undefined, component: string): string | undefined {
+  return Object.values(layout?.panels ?? {}).find((panel) => panel.contentComponent === component)?.id;
 }
+
+export const findProblems = (layout: SerializedDockview | null | undefined) => findPanel(layout, "diagnostics");
 
 /** A dock's layout with the panel as one more tab, in front unless the person left it. */
 export function withProblems(layout: SerializedDockview, inFront = true): SerializedDockview {

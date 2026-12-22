@@ -16,6 +16,7 @@ import { errorText, host, type KeymapDiagnostic, type ZoomChange } from "./host"
 import { EditorView } from "@codemirror/view";
 import { openMenu } from "./features/file-tree/ContextMenu";
 import type { BlockMenuRequest } from "./features/editor/extensions";
+import { bringPanelForward } from "./features/workspace/panelsOnScreen";
 import { toggleArrange } from "./features/arrange/arrangeState";
 import { LAYOUT_MAKER_ACTIONS, openLayoutMaker, runLayoutMakerAction } from "./features/workspace/layoutMakerState";
 import { keymapSpecificity, matchesKeymapWhen, type KeymapFocusContext } from "./keymapWhen";
@@ -35,7 +36,17 @@ function focus(selector: string) {
   document.querySelector<HTMLElement>(selector)?.focus();
 }
 
+function showSearch() {
+  bringPanelForward("search");
+  focus(".search-field");
+}
+
+/** The list's own panel when the layout has one, or else its tab in the sidebar. */
 function showSidebarView(sidebarView: "tags" | "outline") {
+  if (bringPanelForward(sidebarView)) {
+    focus(`[data-side-panel="${sidebarView}"] :is([aria-current], button)`);
+    return;
+  }
   setState({ sidebarView, query: "", hits: [] });
   setSidebarHidden(false);
   // A declared layout folds its docks on its own flag, not on the sidebar's.
@@ -151,7 +162,7 @@ export const commands: Command[] = [
   { id: "palette.open", title: "Open command palette", keys: "Mod+P", run: () => openPalette() },
   { id: "note.open", title: "Go to note", keys: "Mod+K", run: () => { if (state.info) openPalette("notes"); } },
   { id: "open-folder", title: "Open folder", keys: "Mod+O", run: () => void pickAndOpenFolder() },
-  { id: "search", title: "Search the folder", keys: "Mod+Shift+F", run: () => focus(".search-field") },
+  { id: "search", title: "Search the folder", keys: "Mod+Shift+F", run: showSearch },
   { id: "focus-files", title: "Go to files", keys: "Mod+Shift+E", run: () => focus(".tree") },
   { id: "focus-note", title: "Focus the open note", keys: "Mod+Shift+N", run: () => focus(".cm-content") },
   { id: "toggle-sidebar", title: "Show or hide the sidebar", keys: "Mod+\\", run: toggleSidebar },

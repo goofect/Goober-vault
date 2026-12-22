@@ -7,6 +7,7 @@ import { followLink, notePathChanged, pickAndOpenFolder, runSearch, setState, st
 import { openConstructorCreation } from "../constructors/actions";
 import { renameFromTitle, titleFocus } from "../file-tree/actions";
 import { Backlinks } from "../backlinks/Backlinks";
+import { panelOnScreen } from "../workspace/panelsOnScreen";
 import { FolderOpenIcon } from "../icons";
 import { previewBadge, statusBadge } from "./badges";
 
@@ -166,7 +167,7 @@ export function NoteView(props: { path?: string } = {}) {
                 sanitize={host.htmlSanitize}
                 onRename={state.readOnly ? undefined : renameFromTitle}
                 focusTitle={!props.path && titleFocus() === path()}
-                footer={<Backlinks path={path()} />}
+                footer={<Show when={props.path || !panelOnScreen("links")}><Backlinks path={path()} /></Show>}
               />
             )}
           </Show>
