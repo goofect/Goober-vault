@@ -1016,6 +1016,11 @@ impl Index {
         if bulk_rebuild_note_caches {
             rebuild_note_query_cache_indexes(&tx)?;
         }
+        refresh_link_targets(
+            &tx,
+            vault,
+            (!relation_full_rebuild).then_some(&relation_dirty_paths),
+        )?;
         // Before the relation caches: a link-valued qualifier may name a concept.
         let concepts_changed = super::overlay::refresh_concepts(&tx, &concepts)?;
         refresh_relation_caches(
