@@ -25,7 +25,11 @@ import type { CollabState } from "../../host/types";
 
 export type ConflictReason = "save_rejected" | "changed_on_disk" | "removed";
 /** Files the editor could not write back byte for byte. */
-export type ReadOnlyReason = "not_utf8" | "vault_read_only";
+export type ReadOnlyReason = "not_utf8" | "vault_read_only" | "file_read_only";
+
+/** Why a note that is valid UTF-8 still cannot be saved. */
+const lockedBy = (doc: NoteSource): ReadOnlyReason | null =>
+  doc.vault_read_only ? "vault_read_only" : doc.file_read_only ? "file_read_only" : null;
 
 /** CodeMirror sees LF line breaks and omits the UTF-8 BOM; Rust maps edits to exact bytes. */
 export function editorTextOf(text: string): string {
@@ -274,7 +278,7 @@ export class EditorSession {
         this.fail(new Error("This note identity is already open at another path. Close that session before reopening it here."));
         return;
       }
-      this.adoptDisk(doc.text, doc.revision, !doc.lossy, doc.vault_read_only);
+      this.adoptDisk(doc.text, doc.revision, !doc.lossy, lockedBy(doc));
       if (this.shared && this.status().kind === "clean") await this.startSharing();
     } catch (e) {
       this.fail(e);
@@ -543,7 +547,7 @@ export class EditorSession {
     }
     try {
       const doc = await this.backend.read(this.path());
-      this.adoptDisk(doc.text, doc.revision, !doc.lossy, doc.vault_read_only);
+      this.adoptDisk(doc.text, doc.revision, !doc.lossy, lockedBy(doc));
     } catch (e) {
       this.fail(e);
     }
@@ -690,7 +694,7 @@ export class EditorSession {
           failure = new Error("The CLI patch conflicted with a newer disk revision.");
           return;
         }
-        this.adoptDisk(source, outcome.revision, true, false, "cli");
+        this.adoptDisk(source, outcome.revision, true, null, "cli");
         applied = true;
       } catch (error) {
         failure = error;
@@ -764,10 +768,10 @@ export class EditorSession {
     text: string,
     revision: Revision,
     utf8: boolean,
-    vaultReadOnly = false,
+    locked: ReadOnlyReason | null = null,
     origin: "cli" | "external" = "external",
   ): void {
-    const readOnly: ReadOnlyReason | null = !utf8 ? "not_utf8" : vaultReadOnly ? "vault_read_only" : null;
+    const readOnly: ReadOnlyReason | null = !utf8 ? "not_utf8" : locked;
     this.baseSource = text;
     this.restored = false;
     this.pendingEdits = [];
@@ -795,7 +799,7 @@ export class EditorSession {
       const doc = await this.backend.read(this.path());
       // The person typed while the new version was being read: keep their text.
       if (this.editGen !== genAtStart) this.conflict("changed_on_disk", doc.revision);
-      else this.adoptDisk(doc.text, doc.revision, !doc.lossy, doc.vault_read_only);
+      else this.adoptDisk(doc.text, doc.revision, !doc.lossy, lockedBy(doc));
     } catch (e) {
       this.fail(e);
     }
