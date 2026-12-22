@@ -112,7 +112,11 @@ async function drive(application, label) {
     await until("the start screen", shows, welcome);
     // The folder picker is a system dialog WebDriver cannot reach; this is what it remembers.
     await script("localStorage.setItem('notes.lastFolder', arguments[0]); location.reload()", fixtureVault());
-    await until("the note in the file tree", "return !!document.querySelector('.tree-row[title=\"Alpha.md\"]')");
+    // The tree fills while the folder is still opening, and a click made then is undone.
+    await until(
+      "the folder to finish opening",
+      "return document.querySelector('.app').getAttribute('aria-busy') !== 'true' && !!document.querySelector('.tree-row[title=\"Alpha.md\"]')",
+    );
     await script("document.querySelector('.tree-row[title=\"Alpha.md\"]').click()");
     await until("the note's text in the editor", "return document.querySelector('.cm-content')?.textContent.includes(arguments[0])", BODY);
     console.log(`ok ${label}: started, opened a folder and showed a note`);
@@ -161,6 +165,11 @@ function installedExe() {
 }
 
 async function windows() {
+  // A runner's processes are elevated, and WebView2 then ignores the debugging port that
+  // msedgedriver asks for through the environment. The machine-wide policy is still read.
+  const policy = "HKLM\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments";
+  run("reg", ["add", policy, "/v", "notes-app.exe", "/d", "--remote-debugging-port=0", "/f"]);
+
   run(installer("-setup.exe"), ["/S"]);
   let exe = installedExe();
   await drive(exe, "setup-exe");
@@ -174,6 +183,7 @@ async function windows() {
   await drive(exe, "msi");
   run("msiexec", ["/x", msi, "/qn", "/norestart"]);
   if (existsSync(exe)) throw new Error("msi: uninstalling left the app in place");
+  run("reg", ["delete", policy, "/v", "notes-app.exe", "/f"]);
 }
 
 async function macos() {
