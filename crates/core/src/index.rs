@@ -38,7 +38,7 @@ use ts_rs::TS;
 use unicode_normalization::UnicodeNormalization;
 
 use crate::catalog::{
-    AppPropertyEntry, BlockFingerprint, Catalog, EXCERPT_CHARS, RecordedBlock, SeenNote,
+    AppPropertyEntry, Before, BlockFingerprint, Catalog, EXCERPT_CHARS, RecordedBlock, SeenNote,
 };
 use crate::formula::{
     Collection, FormulaCandidate, FormulaCollections, FormulaData, FormulaEngine, FormulaProgram,
@@ -238,7 +238,7 @@ pub fn live_index_schema() -> &'static str {
 }
 
 /// Bump when the schema changes; an index with another version is rebuilt.
-const SCHEMA_VERSION: i64 = 47;
+const SCHEMA_VERSION: i64 = 48;
 /// Notes read and parsed in parallel per step, so only this many bodies are in memory.
 const CHUNK: usize = 16;
 const STATEMENT_CACHE_CAPACITY: usize = 128;
@@ -530,6 +530,8 @@ struct NoteWriteOptions<'a> {
     schemas: &'a SchemaRegistry,
     task_statuses: &'a crate::metadata::TaskStatusMap,
     lossy: bool,
+    /// Each block's fingerprint; empty without a catalog.
+    fingerprints: &'a [crate::catalog::BlockFingerprint],
     /// Catalog note ids by vault-relative path; paths missing here get a session-only id.
     catalog_file_ids: &'a HashMap<String, String>,
 }

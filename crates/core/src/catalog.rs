@@ -153,6 +153,7 @@ pub use crate::fingerprint::BlockFingerprint;
 mod anchors;
 mod app_properties;
 mod block_identities;
+mod carry;
 mod catalog_files;
 mod catalog_open;
 mod catalog_read;
@@ -193,6 +194,7 @@ use note_identities::*;
 #[allow(unused_imports)]
 use property_events::*;
 
+pub(crate) use carry::Before;
 #[cfg(test)]
 pub(crate) use revisions::RECORDS_PER_NOTE;
 use revisions::*;

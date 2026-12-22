@@ -597,6 +597,15 @@ impl Index {
         // a destination note that sorts earlier in `pending`; release all rows being
         // replaced before inserting either side so row order cannot cause a transient
         // UNIQUE violation inside this transaction.
+        // What the changed notes held, read before their rows are replaced.
+        let mut before_change = HashMap::new();
+        if catalog.is_some() {
+            for row in pending.iter().filter_map(|(_, row)| row.as_ref()) {
+                if let Some(blocks) = indexed_blocks(&tx, &row.id)? {
+                    before_change.insert(row.id.clone(), blocks);
+                }
+            }
+        }
         for (_, row) in &pending {
             if let Some(row) = row {
                 delete_query_caches_for_file(&tx, &row.id)?;
@@ -699,6 +708,21 @@ impl Index {
                             &file.revision.hash,
                             fingerprints,
                         )?;
+                        // A text never seen before is matched against what was here.
+                        let text = file.revision.hash.clone();
+                        if !records.contains_key(&(note_id.clone(), text))
+                            && let Some(row) = row
+                            && let Some((pieces, before)) = before_change.get(&row.id)
+                            && let Ok((_, analysis, false)) = result.as_ref()
+                            && let Some(source) = texts[index].as_deref()
+                        {
+                            let pairs = crate::matching::match_blocks(
+                                pieces,
+                                &crate::matching::outline(source, analysis),
+                            );
+                            let before = at_path(before, fingerprints);
+                            catalog.carry_matched(&before, &pairs, fingerprints)?;
+                        }
                     }
                 }
             }
@@ -815,6 +839,7 @@ impl Index {
                                 schemas: &schemas,
                                 task_statuses: &task_statuses,
                                 lossy,
+                                fingerprints: fingerprint_groups[index].as_deref().unwrap_or(&[]),
                                 catalog_file_ids: &catalog_file_ids,
                             },
                         )?;
@@ -835,6 +860,7 @@ impl Index {
                                 schemas: &schemas,
                                 task_statuses: &task_statuses,
                                 lossy,
+                                fingerprints: fingerprint_groups[index].as_deref().unwrap_or(&[]),
                                 catalog_file_ids: &catalog_file_ids,
                             },
                         )?;
@@ -877,6 +903,9 @@ impl Index {
                                     schemas: &schemas,
                                     task_statuses: &task_statuses,
                                     lossy,
+                                    fingerprints: fingerprint_groups[index]
+                                        .as_deref()
+                                        .unwrap_or(&[]),
                                     catalog_file_ids: &catalog_file_ids,
                                 },
                             )?;
@@ -895,6 +924,9 @@ impl Index {
                                     schemas: &schemas,
                                     task_statuses: &task_statuses,
                                     lossy,
+                                    fingerprints: fingerprint_groups[index]
+                                        .as_deref()
+                                        .unwrap_or(&[]),
                                     catalog_file_ids: &catalog_file_ids,
                                 },
                             )?;
@@ -1086,6 +1118,50 @@ fn recorded_blocks(
                 .collect(),
         })
         .collect()
+}
+
+/// The note's blocks as the index holds them, if any of them had a stored ID.
+fn indexed_blocks(
+    tx: &Transaction<'_>,
+    file_id: &str,
+) -> Result<Option<(Vec<crate::matching::Piece>, Vec<Before>)>> {
+    let mut stmt = tx.prepare_cached(
+        "SELECT block_id, match_own, anchor, match_span, identity_key
+         FROM blocks WHERE file_id=?1 ORDER BY ordinal",
+    )?;
+    let mut rows = stmt.query([file_id])?;
+    let (mut pieces, mut before) = (Vec::new(), Vec::new());
+    while let Some(row) = rows.next()? {
+        let id: String = row.get(0)?;
+        pieces.push(crate::matching::Piece {
+            own: row.get(1)?,
+            anchor: row.get(2)?,
+            span: row.get::<_, i64>(3)? as usize,
+        });
+        let key: Option<String> = row.get(4)?;
+        before.push(
+            key.filter(|_| {
+                !id.starts_with(crate::catalog::PROVISIONAL_PREFIX) && !id.starts_with("legacy:")
+            })
+            .and_then(|key| serde_json::from_str(&key).ok())
+            .map(|fingerprint| (id, fingerprint)),
+        );
+    }
+    Ok(before
+        .iter()
+        .any(Option::is_some)
+        .then_some((pieces, before)))
+}
+
+/// The old fingerprints under the path the note has now.
+fn at_path(before: &[Before], fingerprints: &[crate::catalog::BlockFingerprint]) -> Vec<Before> {
+    let mut before = before.to_vec();
+    if let Some(now) = fingerprints.first() {
+        for (_, was) in before.iter_mut().flatten() {
+            was.path.clone_from(&now.path);
+        }
+    }
+    before
 }
 
 /// Removes a note's row, its search text and, by cascade, everything scoped to it.

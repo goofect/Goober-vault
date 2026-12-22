@@ -47,6 +47,10 @@ Matching compares a block's type and own text. It ignores line endings, Unicode 
 
 With `call back`, `middle`, `call back`, deleting the first `call back` leaves one alignment, so the second keeps its ID. Reducing `call back`, `call back` to one leaves two alignments, so the app asks. A block typed over completely counts as one block deleted and another inserted.
 
+The old side of a match is the note as this device last indexed it, so matching runs when a device sees a note's text change to one with no record. A block moves its ID only if the ID has not already been moved by an edit made here or by a synced record. An ID that would attach to another block only because the text and position read the same is left unattached on this device, and becomes a review. Beyond `alignment_cells_max` old times new blocks ([defaults.toml](../contracts/defaults.toml)), the blocks that the other rules do not decide are all reviews.
+
+In practice, two plain paragraphs that swap places in another editor leave two alignments, so one of them asks.
+
 ## Absence
 
 Rules: REQ-IDN-18.
