@@ -168,8 +168,8 @@ fn live_prop(
     json: Option<&str>,
 ) {
     c.execute(
-        "INSERT INTO properties(file_id,block_id,key,origin,value_type,value_text,value_num,value_int,value_json) VALUES('fa',?1,'k','line',?2,?3,?4,?5,?6)",
-        params![block, value_type, text, num, int, json],
+        "INSERT INTO properties(file_id,scope_id,key,origin,value_type,value_text,value_num,value_int,value_json) VALUES('fa',?1,'k','line',?2,?3,?4,?5,?6)",
+        params![block.unwrap_or("fa"), value_type, text, num, int, json],
     )
     .unwrap();
 }
@@ -187,7 +187,7 @@ struct Live {
 /// What the live index gives the child block.
 fn live_effective(c: &Connection) -> Live {
     c.query_row(
-        "SELECT status,value_num,value_int,value_text,value_json,has_conflict FROM effective_properties WHERE target_id='ch' AND key='k'",
+        "SELECT status,value_num,value_int,value_text,value_json,has_conflict FROM effective_properties WHERE scope_id='ch' AND key='k'",
         [],
         |r| {
             Ok(Live {

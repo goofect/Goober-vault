@@ -104,7 +104,7 @@ where
             return Ok(());
         }
         let mut stmt = self.conn.prepare_cached(
-            "SELECT block_id,lower(key),conflict_kind FROM properties
+            "SELECT NULLIF(scope_id,file_id),lower(key),conflict_kind FROM properties
              WHERE file_id=?1 AND conflict=1 ORDER BY prop_id",
         )?;
         let rows = stmt
@@ -147,7 +147,7 @@ where
 
         let mut properties = Vec::new();
         let mut stmt = self.conn.prepare_cached(
-            "SELECT block_id,key,origin,value_type,value_text,COALESCE(value_num,value_int),value_json,
+            "SELECT NULLIF(scope_id,file_id),key,origin,value_type,value_text,COALESCE(value_num,value_int),value_json,
                     byte_start,byte_end,conflict
              FROM properties WHERE file_id=?1 ORDER BY prop_id",
         )?;
@@ -857,7 +857,7 @@ where
             "SELECT p.value_type,p.value_text,COALESCE(p.value_num,p.value_int),p.value_json,p.conflict
              FROM properties p JOIN files f ON f.file_id=p.file_id
              WHERE f.path=?1 AND lower(p.key)=lower(?2)
-               AND ((?3 IS NULL AND p.block_id IS NULL) OR p.block_id=?3)
+               AND p.scope_id=COALESCE(?3,p.file_id)
                AND (?4 IS NULL OR
                     (?4=1 AND p.origin='catalog') OR
                     (?4=0 AND p.origin!='catalog'))

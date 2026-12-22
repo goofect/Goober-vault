@@ -1087,10 +1087,10 @@ mod live {
         for (depth, values) in chain.iter().enumerate() {
             for value in values {
                 c.execute(
-                    "INSERT INTO properties(file_id,block_id,key,origin,value_type,value_text,value_num,value_int,value_json)
+                    "INSERT INTO properties(file_id,scope_id,key,origin,value_type,value_text,value_num,value_int,value_json)
                      VALUES('f',?1,'k',?2,?3,?4,?5,?6,?7)",
                     params![
-                        (depth < blocks).then(|| ids[depth].clone()),
+                        ids[depth].clone(),
                         value.origin,
                         value.vtype,
                         value.text,
@@ -1108,8 +1108,8 @@ mod live {
 
     pub fn read(c: &Connection, field: Field, leaf: &str) -> Option<Row> {
         c.query_row(
-            "SELECT status,value_num,value_int,value_text,value_json,source_block_id,has_conflict
-               FROM effective_properties WHERE target_id=?1 AND key='k'",
+            "SELECT status,value_num,value_int,value_text,value_json,source_scope_id,has_conflict
+               FROM effective_properties WHERE scope_id=?1 AND key='k'",
             [leaf],
             |r| {
                 let status: String = r.get(0)?;
@@ -1120,7 +1120,7 @@ mod live {
                     // A combining result is its number or its items; the text is the winner's.
                     text: r.get(3)?,
                     items: json.filter(|j| j.starts_with('[')).map(|j| items(&j)),
-                    source: r.get::<_, Option<String>>(5)?.or_else(|| Some("f".into())),
+                    source: r.get(5)?,
                     conflicted: r.get(6)?,
                     status,
                 })

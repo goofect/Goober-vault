@@ -329,7 +329,7 @@ pub(super) fn write_note(
             "INSERT INTO schema_bindings(file_id,children_predicate) VALUES(?1,?2)",
             params![id, resolved.children_predicate],
         )?;
-        let mut stmt=tx.prepare_cached("INSERT INTO properties(file_id,block_id,key,origin,value_type,value_text,value_num,value_int,value_json,byte_start,byte_end,conflict,conflict_kind) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)")?;
+        let mut stmt=tx.prepare_cached("INSERT INTO properties(file_id,scope_id,key,origin,value_type,value_text,value_num,value_int,value_json,byte_start,byte_end,conflict,conflict_kind) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)")?;
         // Which stores hold each key in a scope, to say why a property is conflicted.
         let mut stores = HashMap::<(Option<String>, String), (bool, bool)>::new();
         for p in &metadata.properties {
@@ -437,7 +437,7 @@ pub(super) fn write_note(
                 });
             stmt.execute(params![
                 id,
-                p.block_id,
+                p.block_id.as_deref().unwrap_or(&id),
                 p.key,
                 origin,
                 value_type,
@@ -693,6 +693,6 @@ pub(super) fn rebuild_note_query_cache_indexes(tx: &Transaction<'_>) -> rusqlite
         "CREATE INDEX cache_block_ancestry_by_ancestor
            ON cache_block_ancestry(ancestor_id,block_id);
          CREATE INDEX cache_effective_properties_by_key
-           ON cache_effective_properties(key,target_id);",
+           ON cache_effective_properties(key,scope_id);",
     )
 }

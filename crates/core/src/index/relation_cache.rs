@@ -39,7 +39,7 @@ pub(super) fn effective_property_values_for_block(
     let mut values = BTreeMap::new();
     let mut stmt = conn.prepare_cached(
         "SELECT key,value_type,value_text,COALESCE(value_num,value_int),value_json,has_conflict
-           FROM effective_properties WHERE target_id=?1",
+           FROM effective_properties WHERE scope_id=?1",
     )?;
     let rows = stmt.query_map([block_id], |row| {
         Ok((
@@ -296,11 +296,11 @@ pub(super) fn refresh_relation_caches(
             "AND f.path IN (SELECT path FROM relation_dirty_paths)".to_string()
         };
         let query = format!(
-            "SELECT f.path,p.key,p.block_id,p.value_type,p.value_text,p.value_json,
+            "SELECT f.path,p.key,NULLIF(p.scope_id,p.file_id),p.value_type,p.value_text,p.value_json,
                     p.byte_start,p.byte_end,f.file_id
              FROM properties p JOIN files f ON f.file_id=p.file_id
              WHERE p.conflict=0 AND p.value_type IN ('link','list') {source_filter}
-             ORDER BY f.path,p.key,p.block_id,p.prop_id"
+             ORDER BY f.path,p.key,NULLIF(p.scope_id,p.file_id),p.prop_id"
         );
         let mut stmt = tx.prepare_cached(&query)?;
         let rows = stmt
@@ -597,7 +597,7 @@ pub(super) fn refresh_link_diagnostics(tx: &Transaction<'_>, vault: &Vault) -> R
     {
         let mut stmt = tx.prepare_cached(
             "SELECT file_id,key,value_type,value_text,COALESCE(value_num,value_int),value_json
-               FROM properties WHERE block_id IS NULL AND conflict=0",
+               FROM properties WHERE scope_id=file_id AND conflict=0",
         )?;
         let rows = stmt.query_map([], |row| {
             Ok((

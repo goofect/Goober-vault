@@ -58,7 +58,7 @@ pub(super) fn delete_query_caches_for_file(
     )?;
     tx.execute(
         "DELETE FROM cache_effective_properties
-          WHERE target_id IN (SELECT block_id FROM blocks WHERE file_id=?1)",
+          WHERE scope_id IN (SELECT block_id FROM blocks WHERE file_id=?1)",
         [&file_id],
     )?;
     Ok(())
@@ -599,8 +599,8 @@ pub(super) fn refresh_note_query_caches(
         .collect::<HashMap<_, _>>();
     let mut insert_effective = tx.prepare_cached(
         "INSERT INTO cache_effective_properties(
-           target_id,key,value_type,value_text,value_num,value_int,value_json,source_block_id,
-           origin,inheritance_depth,has_conflict,limit_exceeded
+           scope_id,key,value_type,value_text,value_num,value_int,value_json,source_scope_id,
+           origin,depth,has_conflict,limit_exceeded
          ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
     )?;
     let mut by_scope = HashMap::<Option<&str>, Vec<usize>>::new();
@@ -704,7 +704,8 @@ pub(super) fn refresh_note_query_caches(
                 value_num,
                 value_int,
                 value_json,
-                property.source_block_id,
+                // A value written on the note itself comes from the note's own scope.
+                property.source_block_id.as_deref().unwrap_or(file_id),
                 origin,
                 property.inheritance_depth,
                 property.conflicted,
