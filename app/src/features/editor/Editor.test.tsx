@@ -79,7 +79,7 @@ describe("Editor landmarks", () => {
 });
 
 describe("Editor looks", () => {
-  it("carries the tags of rules and the note's own look, and says when the look sets colors", async () => {
+  it("carries the tags of rules and the note's own look, and says when the look sets colors or a typeface", async () => {
     await open("Alpha.md", "a");
     const editor = document.querySelector<HTMLElement>(".editor")!;
     expect(editor.hasAttribute("data-style")).toBe(false);
@@ -91,6 +91,13 @@ describe("Editor looks", () => {
     expect(editor.dataset.style).toBe("late plain");
     expect(editor.hasAttribute("data-own-colors")).toBe(true);
     expect(editor.style.getPropertyValue("--rule-accent")).toBe("red");
+    expect(editor.hasAttribute("data-own-font")).toBe(false);
+    adoptLooks({
+      looks: [{ target: "note", name: "plain", by_hand: null, values: [{ property: "font-family", value: "Georgia" }] }],
+      notes: { "Alpha.md": "plain" },
+    });
+    expect(editor.hasAttribute("data-own-font")).toBe(true);
+    expect(editor.hasAttribute("data-own-colors")).toBe(false);
     adoptLooks({ looks: [], notes: {} });
     ownRules.show({ variables: {} });
     expect(editor.hasAttribute("data-style")).toBe(false);

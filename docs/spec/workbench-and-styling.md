@@ -85,7 +85,7 @@ While a modal dialog is open, a key runs no command behind it. Zoom still works,
 
 "Go to note" (`note.open`, `Mod+K`) opens the same palette on the folder's notes, matched by name or alias. Declared concepts are left out (`REQ-WRK-01`).
 
-**Back and forward.** `note.back` and `note.forward` (Ctrl or Cmd, Alt and the left or right arrow) go through the notes you have been on (`REQ-WRK-33`), as do two arrows at the start of the bar over the note and, where the system passes them to the app, the mouse's side buttons (the Linux web view does not). An arrow is off when there is nowhere to go that way. Going back and then opening another note drops the way forward. The last 100 notes are kept in memory, so the history starts empty with the app and with each folder. A note renamed or moved, alone or with its folder, keeps its place. One that is gone is passed over, unless it holds unsaved text.
+**Back and forward.** `note.back` and `note.forward` (Ctrl or Cmd, Alt and the left or right arrow) go through the notes you have been on (`REQ-WRK-34`), as do two arrows at the start of the bar over the note and, where the system passes them to the app, the mouse's side buttons (the Linux web view does not). An arrow is off when there is nowhere to go that way. Going back and then opening another note drops the way forward. The last 100 notes are kept in memory, so the history starts empty with the app and with each folder. A note renamed or moved, alone or with its folder, keeps its place. One that is gone is passed over, unless it holds unsaved text.
 
 "Show tags" and "Show outline" open the sidebar if it is hidden or its dock is folded, and move focus to the chosen tab.
 
@@ -115,6 +115,15 @@ Styles for view blocks and canvas cards are scoped by `data-scope-id`, with `@sc
 
 The chosen sidebar tab is underlined, so color is not its only mark, and the tabs control one tab panel named by it.
 
+### The look the app starts with
+
+Minimal vintage: one ruled sheet on blush paper, plum ink, and a red mark (`REQ-WRK-33`). Dark turns it around, with cream ink on plum.
+
+- **Lines.** A margin of paper goes around the window, and a thin line (`--border-subtle`) around and between everything. Corners are square (`--radius`) and nothing has a shadow (`--shadow`). The folder's name, the note's path, and the head of the properties share one height, `--bar-height`, so their line runs across the window. On a narrow window the margin goes.
+- **Typefaces.** IBM Plex Mono for the app's words and for text (`--font-ui`, `--font-text`, `--font-code`), and Poppins for names and headings (`--font-heading`). Both ship with the app under the SIL Open Font License 1.1; the license texts are in `font-licenses.txt` beside the app's page. A letter neither has is drawn in the device's own font.
+- **The mark.** `--ornament` is for shapes and lines and never for text, since it does not reach 4.5:1. The open note is bold with a small burst where its icon was. A link in a note keeps the text's color and has a thick line of `--ornament` under it.
+- **Changing it.** A theme that sets `--color-accent` moves the mark along with it, and one that sets `--font-text` moves the headings along with the text, as does a look with its own typeface. A look with its own colors draws the mark in a color near its own text.
+
 ### A look for one note
 
 Rule: REQ-WRK-30.
@@ -128,7 +137,7 @@ Rule: REQ-WRK-30.
 - **Lines.** Text size and line spacing also write `--editor-line-height` and the six heading heights in `em`, so lines grow with the text and still keep one height wherever the cursor is. Text width writes `--measure`.
 - **Colors.** The picker has a square for shade, a strip for hue, a field for the code, the colors already in use, and a way to pick from the screen where the system offers one. With a new background the text turns near black or near white, until its own color is chosen. A look that sets a color also moves the note's quieter text, lines, and links toward its text color.
 - **The switch.** Looks need free-form CSS to be on for this device (`REQ-WRK-20`). While it is off the panel says so and offers to turn it on.
-- **Fonts.** The list holds the fonts on this device. The look names one, so a device without it shows the app's own.
+- **Fonts.** The list holds the fonts on this device. The look names one, so a device without it shows the app's own. Headings use it too.
 
 ### A look for spaces and lines
 

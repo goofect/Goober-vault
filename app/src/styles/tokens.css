@@ -3,16 +3,18 @@
 :root {
   color-scheme: light;
 
-  --surface-base: #fbfbfa;
-  --surface-elevated: #f3f3f1;
-  --surface-overlay: #ffffff;
-  --border-subtle: #e2e2de;
-  --border-control: #868680;  /* edge of a text field or menu: 3:1 against every surface (WCAG 1.4.11) */
+  --surface-base: #f8f1ec;
+  --surface-elevated: #f5e6dd;
+  --surface-overlay: #fcf8f5;
+  --border-subtle: #7a6e79;  /* the thin ruled line around and between everything */
+  --border-control: #7d7180;  /* edge of a text field or menu: 3:1 against every surface (WCAG 1.4.11) */
   --border-width: 1px;
-  --text-primary: #1d1d1b;
-  --text-secondary: #66665f;
-  --accent: #2f5fd0;
+  --text-primary: #25202f;
+  --text-secondary: #5f5460;
+  --accent: #a53115;
   --accent-contrast: #ffffff;
+  --ornament: #e7522c;        /* marks and lines, never text: it reaches 3:1, not 4.5:1 */
+  --burst: polygon(50% 0%, 54% 31%, 69% 4%, 61% 34%, 85% 15%, 66% 39%, 96% 31%, 69% 46%, 100% 50%, 69% 54%, 96% 69%, 66% 61%, 85% 85%, 61% 66%, 69% 96%, 54% 69%, 50% 100%, 46% 69%, 31% 96%, 39% 66%, 15% 85%, 34% 61%, 4% 69%, 31% 54%, 0% 50%, 31% 46%, 4% 31%, 34% 39%, 15% 15%, 39% 34%, 31% 4%, 46% 31%);
   --focus-ring: 2px solid var(--accent);
   --backdrop-scrim: rgb(0 0 0 / 45%);
   --density-scale: 1;
@@ -26,19 +28,20 @@
   --app-surface: var(--surface-base);
   --app-line: var(--line);     /* the line between spaces, where a space has its own colors */
   --app-accent: var(--accent); /* the accent as set for the app, where a note mixes its own */
-  --accent-strong: #1f45a3;  /* a link under the pointer */
-  --danger: #b42318;
-  --danger-bg: #fdecea;
-  --danger-contrast: #1d1d1b;
-  --selection: rgb(47 95 208 / 0.09966);
-  --mark: rgb(240 200 80 / 0.45);   /* ==highlight== */
-  --code-bg: #ededea;
+  --accent-strong: #7d230d;  /* a link under the pointer */
+  --danger: #9b1440;
+  --danger-bg: #fbe3e6;
+  --danger-contrast: #25202f;
+  --selection: rgb(165 49 21 / 0.09);
+  --mark: rgb(247 175 72 / 0.45);   /* ==highlight== */
+  --code-bg: #efe1d8;
   --tag-surface: var(--code-bg);  /* one value of several: a tag in a list of values */
-  --shadow: 0 8px 24px rgb(0 0 0 / 0.12), 0 1px 2px rgb(0 0 0 / 0.08);
+  --shadow: none;             /* a ruled edge sets a menu apart, not a shadow */
 
-  --font-ui: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --font-ui: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --font-text: var(--font-ui);
-  --font-code: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --font-heading: Poppins, "Avenir Next", "Century Gothic", system-ui, sans-serif;
+  --font-code: var(--font-ui);
   --text-size: 14px;
   --label-size: 12px;         /* section labels and the status bar */
   --code-size: 13px;
@@ -49,7 +52,7 @@
   /* Line boxes of a note's text, each a fixed length so that no font or size moves a line
      between cursor states. The body is 1.6 and headings 1.3 of their default size. */
   --editor-line-height: 25.6px;
-  --editor-h1-line-height: 33.3px;
+  --editor-h1-line-height: 41.6px;
   --editor-h2-line-height: 29.1px;
   --editor-h3-line-height: 26px;
   --editor-h4-line-height: 22.9px;
@@ -57,19 +60,20 @@
   --editor-h6-line-height: 19.8px;
 
   --space: calc(4px * var(--density-scale)); /* every gap is a multiple of this */
-  --radius: 6px;
-  --radius-small: 4px;
+  --radius: 0;
+  --radius-small: 0;
   --row-height: 28px;         /* shared workspace row baseline; virtualizers parse this token */
   --field-height: calc(32px * var(--density-scale));
   --button-height: calc(30px * var(--density-scale));
   --icon-size: 16px;
+  --bar-height: calc(13 * var(--space));  /* the ruled row at the top: the folder's name, the note's path */
   --dock-strip-size: 36px;
   --dock-sash-size: 4px;
   --dock-resize-step: 16px;
   --indent: 16px;             /* per tree level */
   --measure: 660px;           /* note text width (the same for every font in the column) */
-  --title-size: 1.85em;
-  --h1-size: 1.6em;
+  --title-size: 2em;
+  --h1-size: 2em;
   --h2-size: 1.4em;
   --h3-size: 1.25em;
   --h4-size: 1.1em;
