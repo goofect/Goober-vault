@@ -8,6 +8,7 @@ import { dispatchToEditors, flushEditors, loadDrafts } from "./features/editor/r
 import { guardFileDrops } from "./features/editor/imageInsert";
 import { loadSplitCheck } from "./features/editor/splitCheck";
 import { loadActiveTheme } from "./features/theme/apply";
+import { refreshThemes } from "./features/theme/themeChoice";
 import { handleLooksEvent, refreshLooks } from "./features/looks/looks";
 import { applyGuards } from "./state/guards";
 import { applyIconNames } from "./state/iconNames";
@@ -28,6 +29,7 @@ setVaultLifecycle({
       loadDrafts(root),
       loadCatalog(),
       loadActiveTheme(true),
+      refreshThemes(),
       refreshLooks(true),
       import("./features/theme/freeFormCss").then((css) => css.loadFreeFormCss(true)),
     ]);
