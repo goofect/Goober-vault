@@ -53,7 +53,7 @@ use crate::metadata::{
 };
 use crate::note::{NoteFile, Revision};
 use crate::query::{QueryFilter, QueryOperator, QueryPage, QueryRequest, QueryRow, QueryScope};
-use crate::vault::{Diagnostic, DiagnosticKind, EntryKind, TreeEntry, Vault};
+use crate::vault::{Diagnostic, DiagnosticKind, EntryKind, TreeEntry, Vault, is_note};
 use crate::{Error, Result};
 
 mod displaced;
@@ -130,6 +130,19 @@ pub struct Backlink {
     pub target: String,
     /// The 1-based source line containing the link.
     pub line: u32,
+}
+
+/// One link written in a note, and the note it goes to.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+pub struct OutgoingLink {
+    /// The link's target as written, including any heading or block fragment.
+    pub target: String,
+    /// The 1-based line containing the link.
+    pub line: u32,
+    /// The note it resolves to or, for a missing note, the path a new one would have.
+    pub path: String,
+    /// No file in the vault matches the link.
+    pub missing: bool,
 }
 
 /// A tag and how many notes carry it (in the body or in front matter `tags`).

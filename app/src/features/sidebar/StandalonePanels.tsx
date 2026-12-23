@@ -4,6 +4,7 @@
 import { Show, type JSX } from "solid-js";
 import { runSearch, state } from "../../state/vault";
 import { Backlinks } from "../backlinks/Backlinks";
+import { Outgoing } from "../backlinks/Outgoing";
 import { SearchField, SearchResults } from "../search/Search";
 import { markPanelOnScreen, panelOnScreen, type StandalonePanel } from "../workspace/panelsOnScreen";
 import { Outline } from "./Outline";
@@ -51,7 +52,12 @@ export function LinksPanel() {
   return (
     <Frame kind="links" label="Links">
       <Show when={state.current} fallback={<PanelNotice kind="empty" class="empty" text="No note open." />}>
-        {(path) => <Backlinks path={path()} />}
+        {(path) => (
+          <>
+            <Backlinks path={path()} />
+            <Outgoing path={path()} />
+          </>
+        )}
       </Show>
     </Frame>
   );
