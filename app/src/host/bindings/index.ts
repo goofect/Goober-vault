@@ -87,6 +87,7 @@ export type * from "./KeymapFile";
 export type * from "./LayoutArrangedDock";
 export type * from "./LayoutArrangedPanel";
 export type * from "./LayoutArrangement";
+export type * from "./LayoutButton";
 export type * from "./LayoutChild";
 export type * from "./LayoutCopyRequest";
 export type * from "./LayoutDeleteRequest";

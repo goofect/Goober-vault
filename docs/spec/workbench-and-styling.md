@@ -4,11 +4,12 @@ How the `WRK` rules of [the rulebook](../implementation-roadmap.md#wrk-workbench
 
 ## Layouts
 
-`.notes-app/layouts/<id>.json` declares panes, splits, tabs, and docks over the panel kinds `editor`, `file_tree`, `record`, `list`, `table`, `board`, `tree`, `diagnostics`, `canvas`, `search`, `tags`, `outline`, and `links` (`REQ-WRK-03`).
+`.notes-app/layouts/<id>.json` declares panes, splits, tabs, and docks over the panel kinds `editor`, `file_tree`, `record`, `list`, `table`, `board`, `tree`, `diagnostics`, `canvas`, `search`, `tags`, `outline`, `links`, `buttons`, and `heading` (`REQ-WRK-03`).
 
 | Panel | Carries |
 | --- | --- |
 | `file_tree`, `diagnostics`, `search`, `tags`, `outline`, `links` | Neither `source` nor `scope` |
+| `buttons`, `heading` | `items` or `text`, and no source |
 | `editor`, `record` | Neither; they follow a session |
 | `list`, `table`, `board`, `tree` | `source`; a following `tree` defaults to `{ "focus": true }` |
 | `canvas` | `view`, a saved view ID |
@@ -28,6 +29,15 @@ For screen readers, the workspace's centre is the page's one main landmark and h
 A list that cannot be read, such as the tags or the notes in "Go to note", says why instead of looking empty. The Problems panel announces loading only before a list's first reply.
 
 **Lists that stand alone.** `file_tree` is the whole sidebar: the folder's name, search, files, tags and outline. A layout may also give `search`, `tags`, `outline` or `links` a panel of its own (`REQ-WRK-27`). The sidebar then leaves that list out, and the open note leaves "Linked from" out while a `links` panel is on screen. Closing the panel puts it back. Search results show in the `search` panel, or else in the sidebar, or else in the `tags` panel. `outline` and `links` follow the open note. "Search the folder", "Show tags" and "Show outline" bring the list's own panel forward when there is one.
+
+**Buttons and headings.** Two small pieces hold no notes (`REQ-WRK-32`):
+
+```json
+{ "kind": "buttons", "items": [{ "label": "Add", "command": "new-note" }, { "layout": "alpha" }] }
+{ "kind": "heading", "text": "Alpha" }
+```
+
+A button has either a `command`, by its ID in the command registry, or a `layout`, by its ID. Without a `label` it shows the name of what it does. One whose command or layout is not there is shown but cannot be pressed, and says why. An item with neither, or with both, is left out and reported as `layout_button_invalid`. Alone in a space, neither piece shows a tab. In Arrange, tick "Buttons" or "Heading" in a space's panel and fill them in below the list.
 
 A dock may carry `size`, its share of the window from 0.02 to 0.9. Without one it is 0.2. A value outside that range is reported as `layout_dock_size_invalid` and 0.2 is used. A size this device has set by dragging still wins (`REQ-WRK-09`).
 
@@ -55,7 +65,7 @@ Arrange shows the window as a plan and lets you draw the layout (`REQ-WRK-26`). 
 | Click a line | Set its thickness, style and color, even out both sides, or rub it out |
 | Choose "Text, color and border" in a space's panel | Arrange closes and the space's look opens beside it (`REQ-WRK-31`) |
 
-Nothing snaps. While Shift is held, a line goes to halves, thirds, quarters and other lines within 16 pixels. A space is at least 100 pixels each way.
+Nothing snaps. While Shift is held, a line goes to halves, thirds, quarters and other lines within 16 pixels. A space is at least 40 pixels each way. One under 100 pixels keeps that size when the window changes, because a space that stretches gets no less than 100.
 
 With the keyboard, Tab reaches every name and line. Enter opens what a click opens. Arrow keys move a line by 1 pixel, or 20 with Shift. Delete removes a space or rubs out a line.
 
