@@ -1,4 +1,4 @@
-// The style maker's changes to looks (REQ-WRK-23, REQ-WRK-30, REQ-WRK-31, REQ-WRK-34): shown at once, written when
+// The style maker's changes to looks (REQ-WRK-23, REQ-WRK-30, REQ-WRK-31, REQ-WRK-35): shown at once, written when
 // the hand lets go, and undone step by step while the app is open.
 
 import { createEffect, createRoot, createSignal, on } from "solid-js";

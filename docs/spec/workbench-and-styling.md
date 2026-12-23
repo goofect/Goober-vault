@@ -87,6 +87,15 @@ While a modal dialog is open, a key runs no command behind it. Zoom still works,
 
 "Show tags" and "Show outline" open the sidebar if it is hidden or its dock is folded, and move focus to the chosen tab.
 
+### Names for picture buttons
+
+Rule: REQ-WRK-34.
+
+- **One tooltip.** The app draws one tooltip for everything (`features/icons/tooltip.ts`). An element asks for it with `data-tip="…"`, and `data-command="id"` adds that command's key. A button, summary, tab, or `role="button"` element that holds a picture and no words gets it from its `title`, or else its `aria-label`, without asking. While the tooltip is open the `title` is set aside, so the system's own tooltip does not cover it.
+- **When.** On hover after half a second, at once on a neighbor, and at once on keyboard focus. Not on touch, and not on the focus a click gives.
+- **Leaving.** Escape closes the tooltip and nothing behind it. A press, a scroll of the control, or losing the window closes it too.
+- **The button.** `IconButton` (`features/icons/IconButton.tsx`) is the component for a new picture button. One that cannot be used takes `aria-disabled`, so it can still be reached and its name read.
+
 ## Constructors
 
 A schema can declare how to make a new note of its kind. The picker offers those recipes, with range schemas preselected for an unresolved typed link (`REQ-WRK-12`).
@@ -128,7 +137,7 @@ Rule: REQ-WRK-30.
 
 "Style this note" is in the palette, in the note's menu in the file tree, and beside the note's path. It opens a panel with its own place in the window's frame, so every change is seen on the note itself. On a narrow window the panel is a sheet at the bottom. A value is drawn while it is dragged, and written when it is let go. Undo and Redo go through up to 50 changes, until the app closes.
 
-- **Icons.** The panel is made of icon buttons (`REQ-WRK-34`): what is styled, then the controls, then what can be done with the look. One control is open at a time. A button's name shows when the pointer rests on it or it has the focus, a dot marks a control the look sets, and the two color buttons show their color.
+- **Icons.** The panel is made of icon buttons (`REQ-WRK-35`): what is styled, then the controls, then what can be done with the look. One control is open at a time. A button's name shows when the pointer rests on it or it has the focus, a dot marks a control the look sets, and the two color buttons show their color.
 - **What a look is.** A style maker block named `look-<name>` in `themes/free-form.css`, for `[data-part="editor"][data-style~="<name>"]`. The first change to a note without a look makes one named after the note. Its name is a style tag, so it has at most 32 lowercase letters, digits, and hyphens.
 - **Who has it.** The catalog event `note.look` holds the note's ID and the look's name, or no name when the look is taken away. The newest event of a note counts, and a checkpoint keeps only that one. A note with a look counts as one that holds something a person would miss, so moving it outside the app asks which note it is now.
 - **Several notes.** Another note can be given the same look, and the panel says how many notes a change reaches. "Copy to a new look" makes one that only this note has. "Delete this look" takes it from every note and out of the file, and Undo brings it back.
@@ -165,7 +174,7 @@ Rule: REQ-WRK-31.
 
 ### A look for tabs, the status bar, and menus
 
-Rule: REQ-WRK-34.
+Rule: REQ-WRK-35.
 
 The first row of the same panel also has the tabs, the status bar, and the menus. There is one of each look, so it has no name, cannot be given or copied, and reaches the whole window.
 

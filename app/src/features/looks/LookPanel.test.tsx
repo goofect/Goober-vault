@@ -58,6 +58,7 @@ let dispose: () => void;
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
 const button = (label: string) => [...root.querySelectorAll("button")].find((each) =>
   each.textContent?.trim() === label || each.getAttribute("aria-label") === label)!;
+const off = (each: Element) => each.getAttribute("aria-disabled") === "true";
 async function press(label: string) {
   button(label).click();
   await settle();
@@ -151,7 +152,7 @@ describe("Style this note", () => {
     setState("lastFileRename", { from: "Notes/Alpha item.md", to: "Gamma.md", inApp: true });
     const vault = state.vaultKey;
     setState("vaultKey", "another");
-    expect(button("Undo").disabled).toBe(true);
+    expect(off(button("Undo"))).toBe(true);
     setState("vaultKey", vault);
     await press("Undo");
     expect([sheet.size, notes]).toEqual([0, {}]);
@@ -222,7 +223,7 @@ describe("Style this note", () => {
     await type("Text size", "30");
     expect([sheet.size, notes]).toEqual([0, {}]);
     expect(state.notice).toMatch(/was not kept/);
-    expect(button("Undo").disabled).toBe(true);
+    expect(off(button("Undo"))).toBe(true);
   });
 
   it("leaves nothing behind when the core refuses a value", async () => {
@@ -348,7 +349,7 @@ describe("Style this note", () => {
     await type("Corners", "6");
     expect(valuesOf("tabs:")).toEqual({ "border-radius": "6px" });
     expect(notes).toEqual({});
-    expect([button("Looks").disabled, button("Copy to a new look").disabled]).toEqual([true, true]);
+    expect([off(button("Looks")), off(button("Copy to a new look"))]).toEqual([true, true]);
     await press("Delete this look");
     expect(sheet.has("tabs:")).toBe(false);
     await press("This note");
