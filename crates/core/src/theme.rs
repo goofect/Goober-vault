@@ -27,8 +27,21 @@ const FIXED_EDITOR_LINE_HEIGHT_TENTHS_PX: u32 = 224;
 const LARGEST_HEADING_FACTOR_TENTHS: u32 = 16;
 const ROOT_FONT_SIZE_PX: f64 = 16.0;
 const MAX_RADIUS_PX: f64 = 16.0;
-const MIN_BORDER_WIDTH_PX: f64 = 1.0;
 const MAX_BORDER_WIDTH_PX: f64 = 4.0;
+const MIN_SPACE_PX: f64 = 3.0;
+const MAX_SPACE_PX: f64 = 6.0;
+const MAX_FRAME_GAP_PX: f64 = 48.0;
+const MAX_SHADOW_PX: f64 = 32.0;
+/// Alpha of the selection and highlight tints a theme's own colors make.
+const SELECTION_ALPHA: f64 = 0.09;
+const MARK_ALPHA: f64 = 0.35;
+/// The shape of the small marks a look draws. `None` draws no mark.
+const ORNAMENT_SHAPES: [(&str, Option<&str>); 4] = [
+    ("burst", None),
+    ("circle", Some("circle(50%)")),
+    ("square", Some("inset(20%)")),
+    ("none", Some("none")),
+];
 /// The appearances colors are checked against: `false` is light and `true` is dark.
 const BOTH_APPEARANCES: &[bool] = &[false, true];
 const MAX_TEXT_SIZE_PX: f64 =
@@ -620,7 +633,7 @@ fn parse_flat_theme(
                 }
                 shared.insert(name.clone(), family);
             }
-            "--font-ui" | "--font-heading" => {
+            "--font-ui" | "--font-heading" | "--font-code" => {
                 shared.insert(name.clone(), flat_font_family_css(value)?);
             }
             "--radius" => {
@@ -629,8 +642,44 @@ fn parse_flat_theme(
                 shared.insert("--radius-small".into(), format!("{}px", radius / 2.0));
             }
             "--border-width" => {
-                let width = flat_pixels(name, value, MIN_BORDER_WIDTH_PX, MAX_BORDER_WIDTH_PX)?;
+                let width = flat_pixels(name, value, 0.0, MAX_BORDER_WIDTH_PX)?;
                 shared.insert(name.clone(), format!("{width}px"));
+            }
+            "--frame-gap" => {
+                let gap = flat_pixels(name, value, 0.0, MAX_FRAME_GAP_PX)?;
+                shared.insert(name.clone(), format!("{gap}px"));
+            }
+            "--space-unit" => {
+                let space = flat_pixels(name, value, MIN_SPACE_PX, MAX_SPACE_PX)?;
+                shared.insert(
+                    "--space".into(),
+                    format!("calc({space}px * var(--density-scale))"),
+                );
+            }
+            "--shadow-size" => {
+                let size = flat_pixels(name, value, 0.0, MAX_SHADOW_PX)?;
+                let shadow = if size == 0.0 {
+                    "none".into()
+                } else {
+                    format!("0 {}px {size}px rgb(0 0 0 / 0.18)", size / 3.0)
+                };
+                shared.insert("--shadow".into(), shadow);
+            }
+            "--ornament-shape" => {
+                let (shape, clip) = ORNAMENT_SHAPES
+                    .into_iter()
+                    .find(|(shape, _)| value.as_str() == Some(shape))
+                    .ok_or_else(|| {
+                        ThemeError::invalid(
+                            "`--ornament-shape` must be `burst`, `circle`, `square`, or `none`.",
+                        )
+                    })?;
+                if let Some(clip) = clip {
+                    shared.insert("--burst".into(), clip.into());
+                }
+                if shape == "none" {
+                    shared.insert("--ornament-mark".into(), "transparent".into());
+                }
             }
             _ => colors.push((name, value)),
         }
@@ -675,6 +724,10 @@ fn parse_colors(
     for &(name, value) in tokens {
         let css_names: &[&str] = match name.as_str() {
             "--surface-canvas" => &["--surface-base", "--surface-overlay", "--code-bg"],
+            "--surface-menu" => &["--surface-overlay"],
+            "--surface-code" => &["--code-bg"],
+            "--border-control" => &["--border-control"],
+            "--color-highlight" => &["--mark"],
             "--surface-sidebar" => &["--surface-elevated"],
             "--ink-primary" => &["--text-primary"],
             "--ink-muted" => &["--text-secondary"],
@@ -695,7 +748,7 @@ fn parse_colors(
                 "Flat theme token `{name}` must be a six-digit hex color."
             ))
         })?;
-        if css_names.is_empty() {
+        if name == "--color-ornament" {
             ornament = Some(hex.to_string());
         }
         let color = ThemeColor {
@@ -703,10 +756,37 @@ fn parse_colors(
             linear_rgb,
             alpha: 1.0,
         };
-        for css_name in css_names {
-            css_variables.insert((*css_name).to_string(), hex.to_string());
-            color_values.insert((*css_name).to_string(), color.clone());
+        for &css_name in css_names {
+            // A surface named on its own wins over the canvas, whichever comes first.
+            let from_canvas = name == "--surface-canvas" && css_name != "--surface-base";
+            if from_canvas && css_variables.contains_key(css_name) {
+                continue;
+            }
+            if css_name == "--mark" {
+                continue;
+            }
+            css_variables.insert(css_name.to_string(), hex.to_string());
+            color_values.insert(css_name.to_string(), color.clone());
         }
+        if name == "--color-highlight" {
+            tint(
+                &mut css_variables,
+                &mut color_values,
+                "--mark",
+                &color,
+                MARK_ALPHA,
+            );
+        }
+    }
+    // The base selection is made from the base accent, so a new accent brings its own.
+    if let Some(accent) = color_values.get("--accent").cloned() {
+        tint(
+            &mut css_variables,
+            &mut color_values,
+            "--selection",
+            &accent,
+            SELECTION_ALPHA,
+        );
     }
 
     adjust_theme_text_contrast(&mut color_values, appearances)?;
@@ -723,12 +803,43 @@ fn parse_colors(
         color_values.insert("--accent-contrast".into(), accent_contrast);
         // The app's marks and drawings take the theme's accent, so none keeps the default red.
         css_variables.insert("--ornament".into(), css_variables["--accent"].clone());
+        // The color of a link under the pointer follows the accent too.
+        css_variables.insert(
+            "--accent-strong".into(),
+            format!(
+                "color-mix(in srgb, {} 75%, var(--text-primary))",
+                css_variables["--accent"]
+            ),
+        );
     }
     if let Some(ornament) = ornament {
         css_variables.insert("--ornament".into(), ornament);
     }
     check_contrast(&color_values, appearances)?;
     Ok(css_variables)
+}
+
+/// Sets `name` to `color` at `alpha`, both for the page and for the contrast checks.
+fn tint(
+    css_variables: &mut BTreeMap<String, String>,
+    color_values: &mut BTreeMap<String, ThemeColor>,
+    name: &str,
+    color: &ThemeColor,
+    alpha: f64,
+) {
+    let [red, green, blue] = color
+        .linear_rgb
+        .map(|channel| (linear_to_srgb(channel) * 255.0).round());
+    let css = format!("rgb({red} {green} {blue} / {alpha})");
+    css_variables.insert(name.to_string(), css.clone());
+    color_values.insert(
+        name.to_string(),
+        ThemeColor {
+            css,
+            linear_rgb: color.linear_rgb,
+            alpha,
+        },
+    );
 }
 
 fn flat_pixels(name: &str, value: &Value, minimum: f64, maximum: f64) -> Result<f64, ThemeError> {

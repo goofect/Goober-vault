@@ -1734,7 +1734,9 @@ fn a_theme_sets_typefaces_ornament_and_shapes_within_bounds() {
     for body in [
         r##""tokens":{"--radius":"17px"}"##,
         r##""tokens":{"--radius":"NaNpx"}"##,
-        r##""tokens":{"--border-width":"0px"}"##,
+        r##""tokens":{"--space-unit":"2px"}"##,
+        r##""tokens":{"--ornament-shape":"star"}"##,
+        r##""tokens":{"--frame-gap":"49px"}"##,
         r##""tokens":{"--border-width":"5px"}"##,
         r##""tokens":{"--radius":"2px"},"dark":{"--radius":"2px"}"##,
         r##""tokens":{"--radius":"2px"},"dark":[]"##,
@@ -1747,4 +1749,33 @@ fn a_theme_sets_typefaces_ornament_and_shapes_within_bounds() {
         );
         assert!(rejected.css_variables.is_empty(), "{body}");
     }
+}
+
+#[test]
+fn a_theme_leaves_none_of_the_base_looks_colors_or_shapes_behind() {
+    let loaded = bound_theme(
+        r##""tokens":{"--color-accent":"#1d5f99","--surface-menu":"#ffffff","--surface-canvas":"#fafafa",
+            "--surface-code":"#f0f0f0","--color-highlight":"#ffdd55","--space-unit":"5px",
+            "--frame-gap":"0px","--shadow-size":"12px","--border-width":"0px",
+            "--ornament-shape":"none"},"dark":{}"##,
+    );
+    assert!(loaded.diagnostics.is_empty(), "{:?}", loaded.diagnostics);
+    let light = loaded.light_css_variables.as_ref();
+    assert_eq!(values(light, "--selection"), Some("rgb(29 95 153 / 0.09)"));
+    assert_eq!(values(light, "--mark"), Some("rgb(255 221 85 / 0.35)"));
+    assert_eq!(values(light, "--surface-overlay"), Some("#ffffff"));
+    assert_eq!(values(light, "--code-bg"), Some("#f0f0f0"));
+    assert!(values(light, "--accent-strong").is_some_and(|mix| mix.contains("#1d5f99")));
+    let shared = Some(&loaded.css_variables);
+    assert_eq!(values(shared, "--frame-gap"), Some("0px"));
+    assert_eq!(
+        values(shared, "--space"),
+        Some("calc(5px * var(--density-scale))")
+    );
+    assert_eq!(
+        values(shared, "--shadow"),
+        Some("0 4px 12px rgb(0 0 0 / 0.18)")
+    );
+    assert_eq!(values(shared, "--burst"), Some("none"));
+    assert_eq!(values(shared, "--ornament-mark"), Some("transparent"));
 }

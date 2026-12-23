@@ -107,7 +107,29 @@ Three things change how the app looks, from broad to narrow:
      "dark": { "--surface-canvas": "#101418" } }
    ```
 
-   Without `dark`, `tokens` apply in light and dark, and their colors must be readable in both. With `dark`, the colors in `tokens` apply in light only and those in `dark` in dark only; `dark` holds colors and nothing else, and `{}` leaves dark as the app draws it. Colors are `--surface-canvas`, `--surface-sidebar`, `--ink-primary`, `--ink-muted`, `--border-subtle`, `--color-accent` and `--color-ornament`, as six-digit hex. The rest are `--text-size` (up to 14 px), `--font-text`, `--font-ui`, `--font-heading`, `--radius` (0 to 16 px), `--border-width` (1 to 4 px) and `--window-material`.
+   Without `dark`, `tokens` apply in light and dark, and their colors must be readable in both. With `dark`, the colors in `tokens` apply in light only and those in `dark` in dark only; `dark` holds colors and nothing else, and `{}` leaves dark as the app draws it. Colors are six-digit hex:
+
+   | Name | Colors |
+   | --- | --- |
+   | `--surface-canvas` | The paper; also menus and code unless named below |
+   | `--surface-sidebar`, `--surface-menu`, `--surface-code` | Sidebars; menus and popovers; code |
+   | `--ink-primary`, `--ink-muted` | Text and quieter text |
+   | `--border-subtle`, `--border-control` | Lines; edges of fields |
+   | `--color-accent` | Links and marks. The selection tint and the link hover color follow it |
+   | `--color-ornament`, `--color-highlight` | Small marks; `==highlight==` |
+
+   The rest apply in light and dark:
+
+   | Name | Value |
+   | --- | --- |
+   | `--font-text`, `--font-ui`, `--font-heading`, `--font-code` | A CSS family list |
+   | `--text-size` | Up to 14 px |
+   | `--radius`, `--border-width` | 0 to 16 px; 0 to 4 px |
+   | `--space-unit` | 3 to 6 px, the step every gap is a multiple of |
+   | `--frame-gap` | 0 to 48 px of margin around the window |
+   | `--shadow-size` | 0 to 32 px under menus and popovers |
+   | `--ornament-shape` | `burst`, `circle`, `square` or `none` |
+   | `--window-material` | See above |
 2. **Visual rules.** `[[style]]` entries in `rules/*.toml` choose which items look different by setting `--rule-*` tokens and a `style_tag` (`REQ-WRK-15`, `REQ-WRK-16`).
 3. **CSS.** `themes/free-form.css` decides how things are drawn. It never decides which notes a rule matches.
 
