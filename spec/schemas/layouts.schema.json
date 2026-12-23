@@ -124,6 +124,9 @@
           "required": ["kind"],
           "not": { "anyOf": [{ "required": ["source"] }, { "required": ["scope"] }, { "required": ["view"] }] },
           "allOf": [{
+            "if": { "properties": { "kind": { "const": "editor" } } },
+            "then": { "properties": { "properties": { "enum": ["card", "above", "below", "strip", "hidden"] } } }
+          }, {
             "if": { "required": ["target"] },
             "then": { "not": { "properties": { "follow_focus": { "const": true } }, "required": ["follow_focus"] }
           }}]

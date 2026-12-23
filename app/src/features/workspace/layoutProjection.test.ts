@@ -82,6 +82,14 @@ function branch(node: SerializedGridObject<unknown>): Extract<TestGrid, { type: 
 }
 
 describe("declared layout projection", () => {
+  it("tells a note's panel where the properties go, and says nothing of it otherwise", () => {
+    const strip = { ...panel("item"), properties: "strip" } as LayoutPanelEntry;
+    const projected = projectLayoutToDockview(layoutDocument({ node_type: "tabs", id: "root", panels: [strip, panel("entry")] }), 1000, 600);
+    const params = JSON.stringify(projected);
+    expect(params.match(/"properties":"strip"/g)?.length).toBe(1);
+    expect(params.match(/"properties"/g)?.length).toBe(1);
+  });
+
   it("hashes kind-specific panel bindings deterministically for device-local settings", () => {
     const first = panelStateHash("table", { folder: "/", tag: "Alpha" }, false, null, null);
     expect(first).toMatch(/^[0-9a-f]{16}$/);

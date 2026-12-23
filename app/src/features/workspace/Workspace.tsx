@@ -5,7 +5,7 @@ import "../../styles/fonts-more.css";
 import "../../styles/workspace.css";
 import "../../styles/workspace-vendor.css";
 import { errorText, host } from "../../host";
-import type { LayoutButton, LayoutDock, LayoutNode, PanelViewState, SavedViewTree, WorkspaceState } from "../../host";
+import type { LayoutButton, LayoutDock, LayoutNode, NotePropertiesPlace, PanelViewState, SavedViewTree, WorkspaceState } from "../../host";
 import { DockArea } from "./DockArea";
 import { setState, state } from "../../state/vault";
 import { Sidebar } from "../sidebar/Sidebar";
@@ -104,7 +104,7 @@ function targetNoteId(target: unknown): string | null {
 /** A note or record panel pinned to one note: the catalog ID is resolved to its current
  *  path. Focus-following panels render NoteView and RecordPanel directly, which follow
  *  the focused note themselves. */
-function PinnedNotePanel(props: { target: unknown; kind: "note" | "record" }) {
+function PinnedNotePanel(props: { target: unknown; kind: "note" | "record"; properties?: NotePropertiesPlace }) {
   const [reference, setReference] = createSignal<{ path: string | null; reason: "pinned" | "invalid" }>({
     path: null,
     reason: "invalid",
@@ -146,7 +146,7 @@ function PinnedNotePanel(props: { target: unknown; kind: "note" | "record" }) {
       </p>
     }>
       {(path) => props.kind === "note"
-        ? <NoteView path={path()} />
+        ? <NoteView path={path()} properties={props.properties} />
       : <RecordPanel path={path()} target={recordTarget(props.target)} />}
     </Show>
   );
@@ -193,10 +193,10 @@ function panelContent(
       const content = () => {
         if (name === FILE_TREE_COMPONENT) return <Sidebar />;
         if (name === NOTE_COMPONENT) {
-          if (followsFocusedNote(params)) return <NoteView />;
-          return targetNoteId(params?.target)
-            ? <PinnedNotePanel target={params?.target} kind="note" />
-            : <NoteView />;
+          const properties = params?.properties as NotePropertiesPlace | undefined;
+          return !followsFocusedNote(params) && targetNoteId(params?.target)
+            ? <PinnedNotePanel target={params?.target} kind="note" properties={properties} />
+            : <NoteView properties={properties} />;
         }
         if (name === RECORD_COMPONENT) {
           if (followsFocusedNote(params)) return <RecordPanel />;
