@@ -1,5 +1,5 @@
 // The pieces of a layout with nothing to work in: words, a picture, a rule and a drawn shape
-// (REQ-WRK-37). What each shows is written in the layout file.
+// (REQ-WRK-38). What each shows is written in the layout file.
 
 import { createEffect, createSignal, on, Show } from "solid-js";
 import { host, type LayoutLine, type LayoutOrnament } from "../../host";

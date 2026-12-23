@@ -8,7 +8,7 @@ import type { LayoutTreeNodeKind } from "./LayoutTreeNodeKind";
 
 export type LayoutEdit = { "op": "add_panel", group: Array<LayoutPathSegment>, index: number, panel: unknown, } | { "op": "add_node", node: Array<LayoutPathSegment>, kind: LayoutTreeNodeKind, } | { "op": "move_node", node: Array<LayoutPathSegment>, destination: Array<LayoutPathSegment>, index: number, } | { "op": "split_pane", node: Array<LayoutPathSegment>, direction: LayoutDirection, } | { "op": "merge_panes", source: Array<LayoutPathSegment>, target: Array<LayoutPathSegment>, } | { "op": "duplicate_node", node: Array<LayoutPathSegment>, } | { "op": "move_sibling", node: Array<LayoutPathSegment>, offset: number, } | { "op": "indent_node", node: Array<LayoutPathSegment>, } | { "op": "outdent_node", node: Array<LayoutPathSegment>, } | { "op": "delete_node", node: Array<LayoutPathSegment>, } | { "op": "remove_panel", panel: Array<LayoutPathSegment>, } | { "op": "rename_panel", panel: Array<LayoutPathSegment>, name: string | null, } | { "op": "set_follow_focus", panel: Array<LayoutPathSegment>, follow_focus: boolean, } | { "op": "resize_split", node: Array<LayoutPathSegment>, weights: Array<number>, } | { "op": "set_layout_name", name: string | null, } | { "op": "set_dock_hidden", dock: Array<LayoutPathSegment>, hidden: boolean, } | { "op": "arrange", root: LayoutArrangement, docks: Array<LayoutArrangedDock>,
 /**
- * The pieces over the window, from the one underneath to the one on top (REQ-WRK-36). One
+ * The pieces over the window, from the one underneath to the one on top (REQ-WRK-37). One
  * in the file that this does not name is removed.
  */
 floating?: Array<LayoutArrangedFloating>, } | { "op": "set_look", node_path: Array<LayoutPathSegment>, look: string | null, };

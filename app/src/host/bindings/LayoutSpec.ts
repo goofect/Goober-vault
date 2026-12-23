@@ -5,6 +5,6 @@ import type { LayoutNode } from "./LayoutNode";
 
 export type LayoutSpec = { format: number, id: string, name: string | null, root: LayoutNode, docks: Array<LayoutDock>,
 /**
- * From the one underneath to the one on top (REQ-WRK-36).
+ * From the one underneath to the one on top (REQ-WRK-37).
  */
 floating?: Array<LayoutFloating>, };

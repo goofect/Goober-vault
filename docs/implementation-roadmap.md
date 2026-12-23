@@ -2168,6 +2168,24 @@ An `editor` panel MUST be able to say where its notes show their properties: in 
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#layouts)
 
 
+#### REQ-WRK-42: A piece of a layout can float over the window
+
+A layout MUST be able to hold pieces that lie over the window and take no room from its spaces. A piece MUST be able to be anywhere, at any size from 40 by 16 pixels, and to overlap others, and nothing MUST snap it. It MUST stay inside the window when the window shrinks. It MUST hold what a space holds and take a look as a space does. Arrange MUST lift a space into a piece, move and size a piece by pointer and by keyboard, and put it back, without editing JSON. A piece that cannot be used MUST be reported and left in the file as written.
+
+- **Done when:** `floating_pieces_are_read_and_a_bad_one_is_reported`, `arranging_lifts_a_panel_over_the_window_and_puts_it_back`, `FloatingPieces.test.tsx`, "floats what a space holds, moves and sizes it, and puts it back" and "makes a new floating piece, fills it, and takes its frame off" in `Arrange.test.tsx`, and "draws a floating piece over the spaces and brings its panel forward when asked" in `Workspace.test.tsx` pass.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01, INV-SAFE-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#floating-pieces)
+
+#### REQ-WRK-43: A layout can hold words, pictures, lines and ornaments
+
+A layout MUST be able to hold a few lines of plain text (`text`), an image of the folder (`picture`), a rule (`line`) and a drawn shape (`ornament`). What each shows MUST come only from the layout file. Text MUST NOT be read as markup, and a picture MUST NOT come from outside the folder. Arrange MUST offer all four without editing JSON.
+
+- **Done when:** `Pieces.test.tsx`, "says what a text, a line and an ornament show" in `Arrange.test.tsx`, and `text_pictures_lines_and_ornaments_are_read_and_a_wrong_one_is_reported` pass.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01, INV-SAFE-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#layouts)
+
 ### EXT: Extensions and CLI
 
 #### REQ-EXT-01: Extensions run in a sandbox with limits
