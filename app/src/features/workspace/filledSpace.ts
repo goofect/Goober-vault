@@ -6,6 +6,11 @@ const [filled, setFilled] = createSignal<{ areaId: string; groupId: string } | n
 export const filledSpace = filled;
 export const setFilledSpace = setFilled;
 
+/** Folds the dock on that side of the window to its strip, or opens it. */
+export function toggleSide(side: "left" | "right" | "bottom") {
+  window.dispatchEvent(new CustomEvent("workspace:side", { detail: { side } }));
+}
+
 /** Folds a space to a strip, or opens it. Without a panel it is the space used last. */
 export function toggleFold(panelId?: string) {
   window.dispatchEvent(new CustomEvent("workspace:fold", { detail: { panelId } }));

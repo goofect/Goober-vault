@@ -2283,6 +2283,15 @@ A person MUST be able to choose any of the vault's themes that loads, and to giv
 - **Basis:** INV-OPEN-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#look)
 
+#### REQ-WRK-53: A side can be shown or hidden from a command
+
+A command for the left, the right and the bottom MUST fold the dock on that side and open it again, and MUST say so when the layout has nothing there. It MUST change this device only, not the layout file.
+
+- **Done when:** "shows and hides a side from a command, and says when there is none" in `Workspace.test.tsx` passes.
+- **Approval:** approved
+- **Basis:** INV-SYNC-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#layouts)
+
 ### EXT: Extensions and CLI
 
 #### REQ-EXT-01: Extensions run in a sandbox with limits
