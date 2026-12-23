@@ -1,4 +1,4 @@
-// Choosing a theme in the app (REQ-WRK-50). The choice is this device's and is kept
+// Choosing a theme in the app (REQ-WRK-51). The choice is this device's and is kept
 // outside the vault; the core lists what there is to choose from.
 
 import { createSignal } from "solid-js";
