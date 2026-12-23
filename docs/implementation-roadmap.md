@@ -2194,6 +2194,15 @@ A layout MUST be able to hold a few lines of plain text (`text`), an image of th
 - **Basis:** INV-OPEN-01, INV-SAFE-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#layouts)
 
+#### REQ-WRK-45: Floating pieces can be worked on together
+
+In Arrange a person MUST be able to pick several floating pieces, group and ungroup them, line them up, space them out, change which lies on which, and duplicate, copy and paste them, each with a button that has a name and most with a key. A group MUST be saved in the layout file, MUST be picked, moved and removed as one, and MUST NOT hold another group. Nothing snaps while a piece is dragged.
+
+- **Done when:** "picks several pieces, groups them, moves them as one, and copies them with the keys" in `Arrange.test.tsx`, `groups.test.ts`, and `a_group_is_kept_with_its_pieces_and_a_new_piece_takes_the_look_it_copies` pass.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#floating-pieces)
+
 ### EXT: Extensions and CLI
 
 #### REQ-EXT-01: Extensions run in a sandbox with limits

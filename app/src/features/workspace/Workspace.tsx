@@ -457,7 +457,7 @@ const shapeOf = (raw: unknown) => {
   };
   const unplaced = (piece: unknown) => {
     if (piece === null || typeof piece !== "object") return piece;
-    const { x: _x, y: _y, width: _width, height: _height, anchor: _anchor, bare: _bare, ...rest } = plain(piece) as Record<string, unknown>;
+    const { x: _x, y: _y, width: _width, height: _height, anchor: _anchor, bare: _bare, group: _group, ...rest } = plain(piece) as Record<string, unknown>;
     return rest;
   };
   const { root, docks, floating, ...rest } = raw as Record<string, unknown>;

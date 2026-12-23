@@ -76,7 +76,7 @@ A layout may list pieces that lie over the window and take no room from its spac
 ]
 ```
 
-`x` and `y` are the piece's distances in pixels from the corner `anchor` names: `top-left`, the default, `top-right`, `bottom-left` or `bottom-right`. They run from 0 to 10,000, `width` from 40 and `height` from 16, both to 10,000. A piece is never pushed past a side of the window, and one larger than the window is as large as the window. Later entries lie over earlier ones. `"bare": true` leaves off the frame and background. A piece holds panels as a space does, with names to choose between them when there are several, and may carry a `look`. An entry that cannot be used is reported as `layout_floating_invalid`, is not shown, and stays in the file. A filled space hides the pieces until the others come back.
+`x` and `y` are the piece's distances in pixels from the corner `anchor` names: `top-left`, the default, `top-right`, `bottom-left` or `bottom-right`. They run from 0 to 10,000, `width` from 40 and `height` from 16, both to 10,000. A piece is never pushed past a side of the window, and one larger than the window is as large as the window. Later entries lie over earlier ones. `"bare": true` leaves off the frame and background. A piece holds panels as a space does, with names to choose between them when there are several, and may carry a `look`. Pieces with the same `group` number, from 1 to 10,000, are picked, moved and removed together (`REQ-WRK-45`). An entry that cannot be used is reported as `layout_floating_invalid`, is not shown, and stays in the file. A filled space hides the pieces until the others come back.
 
 **Making room.** The arrows button in a panel's corner, or the command `layout.fill`, lets that panel's space fill the window. The same button, now "Show all spaces", or the command again brings the others back. So do changing the layout, opening Arrange, and showing a panel in another space (`REQ-WRK-28`).
 
@@ -101,6 +101,13 @@ Arrange shows the window as a plan and lets you draw the layout (`REQ-WRK-26`). 
 | Choose "Float a piece" | A new empty piece appears in the middle |
 | Drag a floating piece, or pull its corner | It moves or changes size. It is measured from the corner of the window nearest to it |
 | Click a floating piece | Choose what it holds, take off its frame, give it a look, bring it to the front, put it into the space under it, or remove it |
+| Shift-click or `Mod`-click floating pieces, or `Mod+A` | Several are picked, and their buttons show over the window |
+| Click a piece of a group | The whole group is picked and moves as one. `Alt`-click picks that piece alone |
+| Line up | The picked pieces share a side or a middle. One alone is lined up with the window |
+| Space out, with three or more | Equal gaps between them, across or down |
+| `Mod+G`, `Mod+Shift+G` | Group, ungroup. A group holds no other group |
+| `]`, `[`, and with `Mod` | To the front, to the back, one step forward or back |
+| `Mod+D`, `Mod+C`, `Mod+X`, `Mod+V` | Duplicate, copy, cut and paste. A copy has the same look and lies a little aside |
 | Tick "Keep this width" or "Keep this height" in a space's panel | The space keeps the size it is drawn at when the window changes. Moving its line changes the size it keeps |
 | Click a line | Set its thickness, style and color, even out both sides, or rub it out |
 | Choose "Text, color and border" in a space's panel | Arrange closes and the space's look opens beside it (`REQ-WRK-31`) |
