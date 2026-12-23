@@ -269,6 +269,7 @@ export function QueryTable(props: {
                             setFocus({ entityId: row().entity_id, column });
                             setOnHeader(false);
                             scroller.focus();
+                            if (column.kind === "entry") props.onOpenEntry?.(row());
                           }}
                         >
                           {cellText(row(), column)}

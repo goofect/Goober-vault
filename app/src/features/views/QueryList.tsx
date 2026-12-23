@@ -138,6 +138,7 @@ export function QueryList(props: {
                     onClick={() => {
                       setFocusedEntityId(row().entity_id);
                       scroller.focus();
+                      props.onOpenEntry?.(row());
                     }}
                   >
                     <span class="query-list-entry-cell">
