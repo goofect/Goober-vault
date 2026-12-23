@@ -4,7 +4,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { ask, message, open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { read, adopt, generation, setEventChannel } from "../transport";
-import type { AppliedWindowMaterial, FreeFormCssLoad, LookChange, LookTarget, Metrics, NoteLooks, ThemeLoad, VaultEnvelope, VaultEvent } from "../types";
+import type { AppliedWindowMaterial, FreeFormCssLoad, LookChange, LookTarget, Metrics, NoteLooks, ThemeList, ThemeLoad, VaultEnvelope, VaultEvent } from "../types";
 
 export const shellApi = {
   async pickFolder(title = "Open folder"): Promise<string | null> {
@@ -37,6 +37,8 @@ export const shellApi = {
   /** One zoom step; the host applies it and keeps it in workspace state (D31). */
   windowZoom: (change: import("../types").ZoomChange) => invoke<number>("window_zoom", { change }),
   themeActive: (layoutTheme: string | null = null) => read<ThemeLoad>("theme_active", { layoutTheme }),
+  themeList: () => read<ThemeList>("theme_list"),
+  themeChoose: (id: string | null) => invoke<void>("theme_choose", { id, generation }),
   /** The vault's own stylesheet, filtered by the core, when this device's switch is on. */
   freeFormCssLoad: () => read<FreeFormCssLoad>("free_form_css_load"),
   freeFormCssSetEnabled: (enabled: boolean) =>

@@ -159,7 +159,7 @@ describe("Editor constructor triggers", () => {
     link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
 
     expect(onFollowLink).toHaveBeenCalledOnce();
-    expect(onFollowLink).toHaveBeenCalledWith("Missing", 6);
+    expect(onFollowLink).toHaveBeenCalledWith("Missing", 6, false);
   });
 
   it("opens /instantiate for the named schema and removes the command only after creation", async () => {

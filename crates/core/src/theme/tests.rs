@@ -1077,20 +1077,20 @@ fn contrast_reference_matches_the_shipped_light_and_dark_tokens() {
     let light = std::fs::read_to_string(styles.join("tokens.css")).unwrap();
     let dark = std::fs::read_to_string(styles.join("tokens-dark.css")).unwrap();
     for (name, light_value, dark_value) in [
-        ("--surface-base", "#f8f1ec", "#25202f"),
-        ("--surface-elevated", "#f5e6dd", "#2f2633"),
-        ("--surface-overlay", "#fcf8f5", "#342b3c"),
-        ("--text-primary", "#25202f", "#f4eae3"),
-        ("--text-secondary", "#5f5460", "#bfb0b8"),
+        ("--surface-base", "#ffffff", "#1e1e20"),
+        ("--surface-elevated", "#f4f4f5", "#27272a"),
+        ("--surface-overlay", "#ffffff", "#2d2d31"),
+        ("--text-primary", "#1f1f23", "#ececee"),
+        ("--text-secondary", "#55555e", "#b4b4bc"),
         ("--danger", "#9b1440", "#ffa3b8"),
         ("--danger-bg", "#fbe3e6", "#4a2036"),
-        ("--danger-contrast", "#25202f", "#ffffff"),
-        ("--accent", "#a53115", "#ff9a7a"),
-        ("--accent-contrast", "#ffffff", "#25202f"),
+        ("--danger-contrast", "#1f1f23", "#ffffff"),
+        ("--accent", "#1d4ed8", "#93b4fd"),
+        ("--accent-contrast", "#ffffff", "#14161f"),
         (
             "--selection",
-            "rgb(165 49 21 / 0.09)",
-            "rgb(255 154 122 / 0.13)",
+            "rgb(29 78 216 / 0.09)",
+            "rgb(147 180 253 / 0.14)",
         ),
     ] {
         assert!(light.contains(&format!("{name}: {light_value};")));
@@ -1100,7 +1100,7 @@ fn contrast_reference_matches_the_shipped_light_and_dark_tokens() {
 
 #[test]
 fn contrast_boundary_accepts_four_point_five_and_rejects_just_below() {
-    let selection_srgb = [165.0, 49.0, 21.0].map(|channel| channel / 255.0);
+    let selection_srgb = [29.0, 78.0, 216.0].map(|channel| channel / 255.0);
     let decode_srgb = |channel: f64| {
         if channel <= 0.04045 {
             channel / 12.92
@@ -1166,8 +1166,8 @@ fn highlighted_primary_text_contrast_is_checked_against_mark() {
     colors.insert(
         "--text-primary".into(),
         ThemeColor {
-            css: "#696969".into(),
-            linear_rgb: super::hex_to_linear_srgb("#696969").unwrap(),
+            css: "#6d6d6d".into(),
+            linear_rgb: super::hex_to_linear_srgb("#6d6d6d").unwrap(),
             alpha: 1.0,
         },
     );
@@ -1918,81 +1918,34 @@ fn text_over_a_hard_to_read_paint_is_reported_and_not_refused() {
 }
 
 /// Reads a stylesheet color as red, green, blue and alpha out of 255.
-fn channels(color: &str) -> Option<[i64; 4]> {
-    if let Some(digits) = color.strip_prefix('#') {
-        let byte = |at: usize| i64::from_str_radix(digits.get(at..at + 2)?, 16).ok();
-        let alpha = if digits.len() == 8 { byte(6)? } else { 255 };
-        return Some([byte(0)?, byte(2)?, byte(4)?, alpha]);
-    }
-    let body = color.strip_prefix("rgb(")?.strip_suffix(')')?;
-    let (rgb, alpha) = body.split_once('/')?;
-    let mut parts = rgb.split_whitespace().map(|part| part.parse().ok());
-    let alpha: f64 = alpha.trim().parse().ok()?;
-    Some([
-        parts.next()??,
-        parts.next()??,
-        parts.next()??,
-        (alpha * 255.0).round() as i64,
-    ])
-}
 
 /// The custom properties of the first block that follows `selector`.
-fn declared(css: &str, selector: &str) -> BTreeMap<String, String> {
-    let start = css.find(selector).expect("the block is declared");
-    let body = &css[start..];
-    let body = &body[body.find('{').unwrap() + 1..body.find('}').unwrap()];
-    let mut uncommented = String::new();
-    for (at, part) in body.split("/*").enumerate() {
-        let code = match at {
-            0 => part,
-            _ => part.split_once("*/").map_or("", |(_, rest)| rest),
-        };
-        uncommented.push_str(code);
-    }
-    uncommented
-        .split(';')
-        .filter_map(|line| line.trim().split_once(':'))
-        .map(|(name, value)| (name.to_string(), value.trim().to_string()))
-        .collect()
-}
-
 #[test]
-fn the_starter_theme_is_the_look_the_app_had_built_in() {
-    let loaded = load_theme(
-        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("starter/themes"),
-        Some("minimal-vintage"),
-    );
-    assert_eq!(loaded.diagnostics, []);
+fn the_themes_that_load_are_listed_by_name() {
+    let vault = tempfile::tempdir().unwrap();
+    let themes = vault.path().join(".notes-app/themes");
+    std::fs::create_dir_all(&themes).unwrap();
+    let write = |file: &str, text: &str| std::fs::write(themes.join(file), text).unwrap();
+    let theme = |id: &str, name: &str| {
+        format!(r#"{{ "id": "{id}", "name": "{name}", "tokens": {{ "--radius": "0px" }} }}"#)
+    };
+    write("beta.tokens.json", &theme("beta", "alpha first"));
+    write("alpha.tokens.json", &theme("alpha", "Beta second"));
+    write("wrong.tokens.json", &theme("other", "Wrong id"));
+    write("broken.tokens.json", "{");
+    write("free-form.css", ".item {}");
+    write("bindings.json", r#"{ "default": "alpha" }"#);
 
-    let light = declared(
-        include_str!("../../../../app/src/styles/tokens.css"),
-        ":root {",
+    let listed: Vec<_> = super::list_themes(&themes)
+        .into_iter()
+        .map(|theme| (theme.id, theme.name))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("beta".into(), "alpha first".into()),
+            ("alpha".into(), "Beta second".into())
+        ]
     );
-    let mut dark = light.clone();
-    dark.extend(declared(
-        include_str!("../../../../app/src/styles/tokens-dark.css"),
-        ":root[data-theme=\"dark\"]",
-    ));
-    for (base, part) in [
-        (&light, &loaded.light_css_variables),
-        (&dark, &loaded.dark_css_variables),
-    ] {
-        let resolved = |value: &str| {
-            value
-                .strip_prefix("var(")
-                .and_then(|name| base.get(name.trim_end_matches(')')))
-                .map_or(value.to_string(), Clone::clone)
-        };
-        for (name, value) in loaded.css_variables.iter().chain(part.as_ref().unwrap()) {
-            let was = resolved(
-                base.get(name)
-                    .unwrap_or_else(|| panic!("{name} has no base")),
-            );
-            let now = resolved(value);
-            match channels(&was) {
-                Some(was) => assert_eq!(channels(&now), Some(was), "{name}"),
-                None => assert_eq!(now.replace("0px", "0"), was, "{name}"),
-            }
-        }
-    }
+    assert_eq!(super::list_themes(&vault.path().join("none")), []);
 }

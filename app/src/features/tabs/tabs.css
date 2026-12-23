@@ -1,0 +1,11 @@
+/* The row of open notes, above the bar over the note. Colors come from the app's tokens. */
+@layer components {
+  .note-tabs { display: flex; flex: none; overflow-x: auto; gap: var(--space); padding: var(--space) calc(3 * var(--space)) 0; border-bottom: var(--border-width) solid var(--border-subtle); scrollbar-width: thin; }
+  .note-tab { display: flex; flex: 0 1 calc(48 * var(--space)); min-width: calc(24 * var(--space)); align-items: center; border: var(--border-width) solid transparent; border-bottom: 0; border-radius: var(--radius-small) var(--radius-small) 0 0; color: var(--text-secondary); }
+  .note-tab[data-front] { border-color: var(--border-subtle); color: var(--text-primary); font-weight: 600; }
+  .note-tab-name, .note-tab-close { border: 0; background: transparent; color: inherit; font: inherit; height: var(--button-height); }
+  .note-tab-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: start; padding: 0 calc(2 * var(--space)); }
+  .note-tab-close { display: inline-flex; flex: none; align-items: center; justify-content: center; width: var(--button-height); padding: 0; opacity: 0; }
+  .note-tab:hover .note-tab-close, .note-tab:focus-within .note-tab-close, .note-tab[data-front] .note-tab-close { opacity: 1; }
+  @media (pointer: coarse) { .note-tab-close { opacity: 1; } }
+}

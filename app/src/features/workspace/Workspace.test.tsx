@@ -58,7 +58,7 @@ vi.mock("../canvas/CanvasPanel", () => ({
 
 import { Workspace } from "./Workspace";
 import { ActiveLayoutSelect } from "./ActiveLayoutSelect";
-import { filledSpace, toggleFill, toggleFold } from "./filledSpace";
+import { filledSpace, toggleFill, toggleFold, toggleSide } from "./filledSpace";
 import { restoreSidebarState, sidebarHidden, sidebarWidth, storeSidebarWidth, toggleSidebar } from "../sidebar/sidebarState";
 import { setState, state } from "../../state/vault";
 import { commandsForCurrentWorkspace } from "../../commands";
@@ -2162,6 +2162,17 @@ describe("room to read (REQ-WRK-28)", () => {
     expect(exitMaximizedGroup).toHaveBeenCalledOnce();
     expect(columns()).toBe(before);
     expect(hostMock.workspaceStateWrite.mock.calls.length).toBe(saves);
+  });
+
+  it("shows and hides a side from a command, and says when there is none", () => {
+    mount(1200, 800);
+    toggleSide("left");
+    expect(root.querySelector('[aria-label="Open dock left"]')).not.toBeNull();
+    toggleSide("left");
+    expect(root.querySelector('[aria-label="Fold dock left"]')).not.toBeNull();
+    toggleSide("bottom");
+    expect(state.notice).toBe("This layout has nothing along the bottom.");
+    expect(hostMock.layoutSave).not.toHaveBeenCalled();
   });
 
   it("folds a side that leaves the middle too narrow, and keeps it open once asked", () => {
