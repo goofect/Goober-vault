@@ -861,7 +861,7 @@ fn parse_flat_theme(
     let sets_nothing = shared.is_empty()
         && light.as_ref().is_none_or(BTreeMap::is_empty)
         && dark.as_ref().is_none_or(BTreeMap::is_empty);
-    // An empty theme is the plain look, which is where a new one starts (REQ-WRK-54).
+    // An empty theme is the plain look, which is where a new one starts (REQ-WRK-55).
     if sets_nothing && !tokens.is_empty() && !tokens.contains_key("--window-material") {
         return Err(ThemeError::invalid(
             "The token file does not define any supported semantic theme tokens.",

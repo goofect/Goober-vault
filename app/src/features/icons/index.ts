@@ -65,6 +65,8 @@ export { default as CommandsIcon } from "lucide-solid/icons/terminal";
 export { default as ColumnsIcon } from "lucide-solid/icons/columns-3";
 export { default as SortIcon } from "lucide-solid/icons/arrow-down-up";
 export { default as SaveViewIcon } from "lucide-solid/icons/save";
+export { default as ListViewIcon } from "lucide-solid/icons/rows-3";
+export { default as TableViewIcon } from "lucide-solid/icons/table";
 export { default as AlignLeftIcon } from "lucide-solid/icons/align-start-vertical";
 export { default as AlignCentreIcon } from "lucide-solid/icons/align-center-vertical";
 export { default as AlignRightIcon } from "lucide-solid/icons/align-end-vertical";

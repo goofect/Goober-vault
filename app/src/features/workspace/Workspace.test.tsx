@@ -57,6 +57,7 @@ vi.mock("../canvas/CanvasPanel", () => ({
 }));
 
 import { Workspace } from "./Workspace";
+import { ContextMenu } from "../file-tree/ContextMenu";
 import { ActiveLayoutSelect } from "./ActiveLayoutSelect";
 import { filledSpace, toggleFill, toggleFold, toggleSide } from "./filledSpace";
 import { restoreSidebarState, sidebarHidden, sidebarWidth, storeSidebarWidth, toggleSidebar } from "../sidebar/sidebarState";
@@ -2225,6 +2226,25 @@ describe("folding a space (REQ-WRK-28)", () => {
     expect(element.classList.contains("workspace-space-folded")).toBe(false);
     expect(group.api.setConstraints).toHaveBeenCalledWith(expect.objectContaining({ minimumWidth: 500, maximumWidth: 500 }));
     expect(group.api.setConstraints).toHaveBeenLastCalledWith(expect.objectContaining({ maximumWidth: Number.MAX_SAFE_INTEGER }));
+
+    // A right click on the tabs or the background offers the same; a field keeps its own menu.
+    (group as { activePanel?: { id: string } }).activePanel = { id: second.id! };
+    const menuHost = globalThis.document.body.appendChild(globalThis.document.createElement("div"));
+    const disposeMenu = render(() => <ContextMenu />, menuHost);
+    const rightClick = (target: Element) => {
+      const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+      target.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    expect(rightClick(element.appendChild(globalThis.document.createElement("input")))).toBe(false);
+    expect(rightClick(element.appendChild(globalThis.document.createElement("p")))).toBe(true);
+    expect(rightClick(element.querySelector(".dv-tab")!)).toBe(true);
+    const items = () => [...globalThis.document.querySelectorAll<HTMLElement>(".context-menu-item")];
+    expect(items().map((item) => item.textContent)).toEqual(["Fill the window", "Fold to a strip", "Style this space"]);
+    items()[1]!.click();
+    expect(element.classList.contains("workspace-space-folded")).toBe(true);
+    disposeMenu();
+    menuHost.remove();
   });
 });
 

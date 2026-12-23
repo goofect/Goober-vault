@@ -1,4 +1,4 @@
-//! The theme editor's side of a theme file (REQ-WRK-54): its content as written, what unsaved
+//! The theme editor's side of a theme file (REQ-WRK-55): its content as written, what unsaved
 //! content would draw, and the bytes a save writes.
 
 use super::*;

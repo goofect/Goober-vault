@@ -1662,6 +1662,15 @@ The buttons, checkboxes and menus of a saved view MUST be drawn from the theme's
 - **Basis:** INV-OPEN-01
 - **Detail:** [Queries and views](spec/queries-and-views.md#view-controls)
 
+#### REQ-VUE-32: A list and a table can be swapped on screen
+
+A list view MUST offer to be drawn as a table, and a table as a list, without writing anything or running the query again. "Save as view" MUST keep the kind shown. No other kind may be saved in place of a list or table.
+
+- **Done when:** The tests "draws a list as a table without writing, and save keeps what is shown" and `saving_an_expression_panel_resolves_its_source_from_the_layout` pass.
+- **Approval:** provisional
+- **Basis:** INV-SAFE-01
+- **Detail:** [Queries and views](spec/queries-and-views.md#view-controls)
+
 ### EDT: Editor and inspector
 
 #### REQ-EDT-01: Paste and drop images
@@ -2292,7 +2301,16 @@ A command for the left, the right and the bottom MUST fold the dock on that side
 - **Basis:** INV-SYNC-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#layouts)
 
-#### REQ-WRK-54: A theme can be edited in the app
+#### REQ-WRK-54: A right click on a space offers its actions
+
+A right click on the tabs, the buttons or the background of a space MUST offer to fill the window with it, to fold it, and, in a vault that can be written, to style it. A right click on a text field, the editor, selected text, a link, a picture or anything with a menu of its own MUST be left to it.
+
+- **Done when:** "remembers the strip on this device, and opens it when its name is chosen" in `Workspace.test.tsx` passes.
+- **Approval:** approved
+- **Basis:** INV-SYNC-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#layouts)
+
+#### REQ-WRK-55: A theme can be edited in the app
 
 A person MUST be able to make a theme, copy one, and change its colors, shapes, typefaces, gradients and shadows without editing a file, and to take a change back. A change MUST be saved only when the theme reader accepts the whole result, and MUST NOT be written over a file that differs from what the editor read. A save MUST keep what it did not change, and the order of the file's members. The app MUST write a theme file only on the person's action.
 
