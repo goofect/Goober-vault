@@ -23,13 +23,15 @@ export function createSpaceCommands(deps: {
   timing: Timing;
   areaApis: Accessor<Record<string, DockviewApi>>;
   declaredDockAreas: Accessor<DockAreaProjection[]>;
+  /** Every dock on screen, the one made for Problems included. */
+  dockAreas: Accessor<DockAreaProjection[]>;
   floatingPieces: Accessor<FloatingProjection[]>;
   setProblemsShown: Setter<boolean>;
 }) {
-  const { shell, root, applied, timing, areaApis, declaredDockAreas, floatingPieces, setProblemsShown } = deps;
+  const { shell, root, applied, timing, areaApis, declaredDockAreas, dockAreas, floatingPieces, setProblemsShown } = deps;
   const { recordActiveTab } = deps.saved;
   const { areaSizes, foldedSpaces, setSpaceFolded } = deps.spaces;
-  const { setDockFolded } = deps.docks;
+  const { isDockFolded, setDockFolded } = deps.docks;
 
   /** "Show problems": the panel the layout already has, or one added to the right dock. */
   const holding = (panelId: string | undefined) => panelId
@@ -68,6 +70,17 @@ export function createSpaceCommands(deps: {
     } else {
       setState("notice", "This space stays open: nothing beside it could take its room.");
     }
+  };
+  const onSide = (event: Event) => {
+    const side = (event as CustomEvent<{ side: "left" | "right" | "bottom" }>).detail.side;
+    const area = dockAreas().find(({ dock }) => dock.side === side);
+    if (!area) {
+      setState("notice", `This layout has nothing ${side === "bottom" ? "along the bottom" : `on the ${side}`}.`);
+      return;
+    }
+    showAll();
+    const layoutId = state.activeLayoutId ?? FALLBACK_LAYOUT_KEY;
+    setDockFolded(layoutId, area.dock.id, !isDockFolded(layoutId, area.dock.id));
   };
   /** A strip opens when any name on it is chosen. */
   const openStrip = (event: MouseEvent | KeyboardEvent) => {
@@ -169,7 +182,7 @@ export function createSpaceCommands(deps: {
   /** Remembers the area used last. */
   const focusArea = (areaId: string) => { focus.area = areaId; };
 
-  return { openStrip, onFold, onShowPanel, onFill, showProblems, floatingPlace, focusArea };
+  return { openStrip, onFold, onSide, onShowPanel, onFill, showProblems, floatingPlace, focusArea };
 }
 
 export type SpaceCommands = ReturnType<typeof createSpaceCommands>;

@@ -2265,6 +2265,33 @@ A folder that has no theme or layout of its own MUST get the starting design as 
 - **Basis:** INV-OPEN-01, INV-SAFE-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#the-design-a-folder-starts-with)
 
+#### REQ-WRK-51: Open notes can be kept in tabs
+
+Opening a note MUST take the place of the note in front, unless the person asks for a new tab: from a link or a file with Ctrl or Cmd or the middle button, or from the file's menu. The tabs MUST show once two or more notes are open, and one note alone MUST look as it did without tabs. A tab MUST be able to be closed, reopened, moved and chosen without a mouse. A renamed or moved note MUST keep its tab. Which tabs are open MUST be remembered on this device for each folder and MUST NOT be written to the vault.
+
+- **Done when:** `noteTabs.test.tsx` passes.
+- **Approval:** approved
+- **Basis:** INV-SYNC-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#note-tabs)
+
+#### REQ-WRK-52: A theme can be chosen in the app
+
+A person MUST be able to choose any of the vault's themes that loads, and to give the choice back, without editing a file. The choice MUST be this device's, kept outside the vault. While the layout in use names a theme (`REQ-WRK-46`), the app MUST say that the layout's theme stands before the choice.
+
+- **Done when:** `themeChoice.test.ts`, `the_themes_that_load_are_listed_by_name` and `choosing_a_theme_keeps_it_through_renderer_writes_until_cleared` pass.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#look)
+
+#### REQ-WRK-53: A side can be shown or hidden from a command
+
+A command for the left, the right and the bottom MUST fold the dock on that side and open it again, and MUST say so when the layout has nothing there. It MUST change this device only, not the layout file.
+
+- **Done when:** "shows and hides a side from a command, and says when there is none" in `Workspace.test.tsx` passes.
+- **Approval:** approved
+- **Basis:** INV-SYNC-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#layouts)
+
 ### EXT: Extensions and CLI
 
 #### REQ-EXT-01: Extensions run in a sandbox with limits

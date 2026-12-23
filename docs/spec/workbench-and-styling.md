@@ -64,6 +64,8 @@ Any other value is reported as `layout_properties_invalid`, and the card is used
 
 A dock may carry `size`, its share of the window from 0.02 to 0.9. Without one it is 0.2. A value outside that range is reported as `layout_dock_size_invalid` and 0.2 is used. A size this device has set by dragging still wins (`REQ-WRK-09`).
 
+**Sides.** `side.left`, `side.right` and `side.bottom` fold the dock on that side to its strip and open it again (`REQ-WRK-53`; Ctrl or Cmd, Alt and backslash for the right, Ctrl or Cmd and J for the bottom). They change this device only, and say so when the layout has nothing there.
+
 **Keeping a size.** A space or a dock may carry `keep`, such as `"keep": { "width": 240 }`, with a width, a height, or both, from 20 to 10,000 pixels (`REQ-WRK-29`). When the window changes size, it keeps that and the others share the rest in their own proportion. A width kept by one space holds for the whole column it is in, and a height for the whole row. It gives way only when a space that stretches would get under 100 pixels, or when every space in the row keeps its size. A dock uses the direction it is sized in, takes at most half the window, and `keep` goes before `size`. A value that cannot be used is reported as `layout_keep_invalid`, and the space stretches. Dragging a space that keeps its size stores the new pixels in this device's `kept_sizes`.
 
 ### Floating pieces
@@ -167,6 +169,22 @@ When a folder with no theme and no layout of its own is opened to be written, th
 
 They are ordinary files. `layouts.json` also says the folder is set up, so a theme or layout that is deleted does not come back. A name of a layout that is not there opens the built-in one, and a file that cannot be read is reported as `layout_default_invalid`.
 
+## Note tabs
+
+One note fills a note space, as before. Asking for a new tab keeps the note in front and opens the other beside it (`REQ-WRK-51`). The row of tabs sits above the bar over the note and shows from two tabs on. Opening a note that already has a tab goes to that tab.
+
+| Do this | And this happens |
+| --- | --- |
+| Ctrl or Cmd and click a link or a file, click it with the middle button, or choose "Open in new tab" in a file's menu | The note opens in a new tab after the one in front. Ctrl or Cmd with Enter does the same in the file tree |
+| Choose a tab, or `tab.next` and `tab.previous` (Ctrl or Cmd with Page Down and Page Up) | That note comes forward |
+| Choose a tab's cross, click it with the middle button, or `tab.close` (Ctrl or Cmd and W) | The tab closes and the one to its right comes forward, or else the one to its left |
+| `tab.reopen` (Ctrl or Cmd, Shift and T) | The last closed note opens in a new tab |
+| Drag a tab, or `tab.move_left` and `tab.move_right` (with Shift and Page Up or Down) | The tab moves |
+
+On a focused tab, the arrow keys, Home and End choose another tab and Delete closes it. A right-click, Shift+F10 or the Menu key offers "Close tab" and "Close other tabs".
+
+The tabs are kept in the app's storage on this device, by folder. With two or more, a folder opens on the note that was in front. The tab of a note that is gone is not shown. Closing the last tab leaves no note open. In a read-only folder the file menu offers nothing, so use Ctrl or Cmd.
+
 ## Commands and keys
 
 Every action is a command in one registry, run from the palette or a key. `keymap.json` lies over the built-in bindings (`REQ-WRK-10`). A `when` clause joins atoms with `&&`: `panel:<kind>`, `selection`, `dirty`, `clean`, `schema:<id>`, each negatable with `!` (`REQ-WRK-11`). Schema matching order picks values, not `when` atoms, so a note that matches two schemas satisfies both. A key pressed while an input method is composing, such as the Enter that accepts a candidate, belongs to the input method: it runs no command and confirms no field.
@@ -266,6 +284,8 @@ Three things change how the app looks, from broad to narrow:
    | `--press-offset` | 0 to 4 px a button moves while held |
 
    **Painted parts.** In `tokens` or `dark`: `--paint-window`, `--paint-space`, `--paint-sidebar`, `--paint-bar`, `--paint-menu` and `--paint-control` take colors and gradients; `--shadow-space`, `--shadow-menu`, `--shadow-control`, `--shadow-pressed` and `--heading-glow` take shadow lists. They may hold `linear-`, `radial-` and `conic-gradient` (also repeating), `rgb()`, hex colors with or without alpha, lengths, and the words those need. Anything else, such as `url()` or `var()`, rejects the theme. `--border-subtle` and `--border-control` may be see-through hex. A see-through space shows the window's paint behind it. Text over a paint is checked against each of its colors, and a result under 4.5:1 is listed with the theme warnings while the theme still applies.
+
+   **Choosing one.** The palette lists "Use theme: <name>" for every theme file that loads, and "Use the vault's own theme" once this device has chosen (`REQ-WRK-52`). The choice is kept outside the vault and comes before `bindings.json`; a layout that names a theme comes before both.
 2. **Visual rules.** `[[style]]` entries in `rules/*.toml` choose which items look different by setting `--rule-*` tokens and a `style_tag` (`REQ-WRK-15`, `REQ-WRK-16`).
 3. **CSS.** `themes/free-form.css` decides how things are drawn, after the chosen theme's own `themes/<id>.css` when it has one. Neither decides which notes a rule matches.
 
