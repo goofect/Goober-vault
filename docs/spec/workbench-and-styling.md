@@ -201,7 +201,8 @@ Three things change how the app looks, from broad to narrow:
    | `--ink-primary`, `--ink-muted` | Text and quieter text |
    | `--border-subtle`, `--border-control` | Lines; edges of fields |
    | `--color-accent` | Links and marks. The selection tint and the link hover color follow it |
-   | `--color-ornament`, `--color-highlight` | Small marks; `==highlight==` |
+   | `--color-ornament`, `--color-highlight` | Small marks; `==highlight==`. A highlight may be see-through hex, used as written |
+   | `--color-selection`, `--color-link-hover`, `--color-on-accent` | Optional. The selection tint, a link under the pointer and text on the accent. Each is made from the accent when left out, and a named one that carries text is checked for contrast |
 
    The rest apply in light and dark:
 
