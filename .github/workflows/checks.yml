@@ -130,10 +130,22 @@ jobs:
       - name: Gate 1, SQLite version and Cargo lockfile audit
         run: cargo test -p notes-core --test gate_sqlite_lockfile
 
+      # Each long fuzz test uses one core. Two processes of 1000 random cases each cover the 2000
+      # the gate asks for in half the time.
       - name: Gate 2, property-based SQLite oracle fuzzing
-        run: cargo test -p notes-core --test gate_oracle_fuzz
+        run: |
+          cargo test -p notes-core --test gate_oracle_fuzz --no-run
+          pids=()
+          for half in 1 2; do
+            cargo test -p notes-core --test gate_oracle_fuzz > "gate2-$half.log" 2>&1 &
+            pids+=($!)
+          done
+          status=0
+          for pid in "${pids[@]}"; do wait "$pid" || status=1; done
+          cat gate2-1.log gate2-2.log
+          exit "$status"
         env:
-          PROPTEST_CASES: "2000"
+          PROPTEST_CASES: "1000"
 
       - name: Gate 3, sync and eviction resilience fuzzing
         run: cargo test -p notes-core --test gate_sync_resilience

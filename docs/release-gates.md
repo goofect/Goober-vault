@@ -13,7 +13,8 @@ installer unless it passes. Gate 4 cannot run in CI.
 | 4. Physical-device CJK IME | Manual. See below. | Release checklist |
 
 Raise fuzz depth locally with `PROPTEST_CASES=5000 cargo test -p notes-core --test gate_oracle_fuzz`.
-CI uses 2000 cases for gate 2.
+CI uses 2000 cases for gate 2, as two
+parallel processes of 1000.
 
 ## Limits of gate 3 on a Linux runner
 
