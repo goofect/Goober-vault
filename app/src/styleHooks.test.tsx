@@ -10,6 +10,8 @@ import { App } from "./App";
 import { Sidebar } from "./features/sidebar/Sidebar";
 import { ContextMenu, openMenu } from "./features/file-tree/ContextMenu";
 import { Editor } from "./features/editor/Editor";
+import { installTooltips } from "./features/icons/tooltip";
+import { StartActions } from "./features/start/StartActions";
 import { setState } from "./state/vault";
 
 let root: HTMLElement;
@@ -41,4 +43,17 @@ it("names the menu", () => {
   dispose = render(() => <ContextMenu />, root);
   openMenu(0, 0, [{ label: "Item", run: () => {} }]);
   expect(root.querySelector("[role='menu']")!.getAttribute("data-part")).toBe("menu");
+});
+
+it("names the start buttons", () => {
+  dispose = render(() => <StartActions commands={["palette.open"]} />, root);
+  expect(root.querySelector(".start-actions")!.getAttribute("data-part")).toBe("start");
+});
+
+it("names the tooltip", async () => {
+  dispose = installTooltips();
+  const button = root.appendChild(document.createElement("button"));
+  button.dataset.tip = "Alpha";
+  button.focus();
+  await vi.waitFor(() => expect(document.querySelector("#app-tooltip")!.getAttribute("data-part")).toBe("tooltip"));
 });
