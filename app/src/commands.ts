@@ -15,6 +15,7 @@ import { notifyAppearanceChanged } from "./state/appearance";
 import { errorText, host, type KeymapDiagnostic, type ZoomChange } from "./host";
 import { EditorView } from "@codemirror/view";
 import { openMenu } from "./features/file-tree/ContextMenu";
+import { focusNextPart } from "./features/commands/regions";
 import type { BlockMenuRequest } from "./features/editor/extensions";
 import { bringPanelForward } from "./features/workspace/panelsOnScreen";
 import { toggleFill, toggleFold } from "./features/workspace/filledSpace";
@@ -29,6 +30,8 @@ export interface Command {
   title: string;
   /** "Mod" is Cmd on macOS and Ctrl elsewhere. */
   keys?: string;
+  /** Only moves the focus, so its key works while typing in a field too. */
+  anywhere?: boolean;
   run: () => void;
 }
 
@@ -194,6 +197,8 @@ export const commands: Command[] = [
   { id: "search", title: "Search the folder", keys: "Mod+Shift+F", run: showSearch },
   { id: "focus-files", title: "Go to files", keys: "Mod+Shift+E", run: () => focus(".tree") },
   { id: "focus-note", title: "Focus the open note", keys: "Mod+Shift+N", run: () => focus(".cm-content") },
+  { id: "focus-next-part", title: "Go to the next part of the window", keys: "F6", anywhere: true, run: () => focusNextPart(1) },
+  { id: "focus-previous-part", title: "Go to the previous part of the window", keys: "Shift+F6", anywhere: true, run: () => focusNextPart(-1) },
   { id: "toggle-sidebar", title: "Show or hide the sidebar", keys: "Mod+\\", run: toggleSidebar },
   { id: "show-tags", title: "Show tags", run: () => showSidebarView("tags") },
   { id: "show-outline", title: "Show outline", run: () => showSidebarView("outline") },
@@ -466,7 +471,7 @@ export function installKeys() {
       .filter((binding): binding is ResolvedKeyBinding & { specificity: number } =>
         binding.specificity !== null && matchesKeymapWhen(binding.when, context))
       // Plain keys belong to the text field; Mod chords do not type, so they still apply.
-      .filter((binding) => !typing || binding.when !== null || binding.chord.startsWith("mod+"))
+      .filter((binding) => !typing || binding.when !== null || binding.chord.startsWith("mod+") || binding.command.anywhere)
       .sort(compareBindings);
     const cmd = candidates.at(-1)?.command;
     if (!cmd) return;

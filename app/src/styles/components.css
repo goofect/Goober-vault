@@ -447,6 +447,7 @@
   .context-menu-item .lucide { @apply text-fg-muted; }
   .context-menu-label { @apply flex-1; }
   .context-menu-keys { @apply pl-6 text-label text-fg-muted; }
+  .context-menu-item[aria-disabled="true"] { opacity: var(--disabled-opacity, 0.4); }
   .context-menu-item[data-danger] { @apply text-danger; }
   .context-menu-item[data-danger] .lucide { @apply text-danger; }
   .context-menu-item:focus-visible { outline: none; @apply bg-selection; }
