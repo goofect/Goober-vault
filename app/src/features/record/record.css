@@ -170,4 +170,61 @@
   .overlay-badge[data-status="merged"],
   .overlay-badge[data-status="split"] { @apply text-fg; border-style: dashed; }
   .overlay-trace > summary { @apply cursor-pointer text-fg-muted; }
+
+  /* In a note, on the note's own paper: one ruled box for each property, name over value. A box draws the lines at its
+     right and below; the list draws the first ones. */
+  .note-properties { @apply font-ui text-fg; box-sizing: border-box; font-size: var(--ui-size); line-height: var(--line-height); --cell-inset: calc(3 * var(--space)); --cell: 9.5rem; --cell-list: 16rem; }
+  /* The card behind the note's button. */
+  .note-properties[data-place="card"] { @apply absolute grid overflow-auto border border-line; top: calc(var(--bar-height) + 3 * var(--space)); inset-inline-end: calc(4 * var(--space)); z-index: var(--layer-raised); width: min(22rem, 100% - 8 * var(--space)); max-height: calc(100% - var(--bar-height) - 6 * var(--space)); padding: calc(1.5 * var(--space)) calc(3 * var(--space)) calc(3 * var(--space)); gap: var(--space); background-color: inherit; --cell: 8rem; --cell-list: 13rem; }
+  /* Above or below the text. The tools are over the frame's right end, in the room the page has there anyway. A burst
+     takes that room, so then the frame moves down. */
+  .note-properties:is([data-place="above"], [data-place="below"]) { @apply relative flex-none; z-index: 1; }
+  .note-properties[data-place="above"] { margin-top: min(var(--graphic-burst, 0px), 6 * var(--space)); }
+  .note-properties[data-place="above"]:has(.property-inspector-row, .property-inspector-new[open], .property-inspector-message, .property-inspector-diagnostics, .overlay-sections) { margin-bottom: calc(6 * var(--space)); }
+  .editor[data-title-repeated] .note-properties[data-place="above"] { margin-bottom: calc(2 * var(--space)); }
+  .note-properties[data-place="below"] { margin-top: calc(12 * var(--space)); }
+  .note-properties:is([data-place="above"], [data-place="below"]) .note-properties-tools { position: absolute; inset-inline-end: 0; bottom: 100%; margin: 0; }
+  .note-properties:is([data-place="above"], [data-place="below"]) .property-inspector-none { display: none; }
+
+  .note-properties .property-inspector { @apply gap-2 pb-0; }
+  .note-properties .property-inspector-head { display: none; }
+  .note-properties :is(.property-inspector-list, .property-inspector-list-inherited) { display: flex; flex-wrap: wrap; gap: 1px; margin-inline-end: 1px; border: solid var(--line); border-width: 1px 0 0 1px; }
+  .note-properties .property-inspector-list:empty { display: none; }
+  /* A row is always full, and a list has room for more than one item side by side. */
+  .note-properties .property-inspector-row { flex: 1 1 var(--cell); max-width: 100%; min-width: 0; box-sizing: border-box; grid-template-columns: minmax(0, 1fr); align-content: start; padding-block: calc(1.5 * var(--space)) var(--space); box-shadow: 1px 0 var(--line), 0 1px var(--line), 1px 1px var(--line); }
+  .note-properties .property-inspector-row:has(.property-inspector-list-editor) { flex-basis: var(--cell-list); }
+  .note-properties .property-inspector-row > :not(.property-inspector-define) { grid-column: 1; }
+  .note-properties .property-inspector-key { padding-inline: var(--cell-inset); font-size: var(--label-size); line-height: 1.4; }
+  .note-properties .property-inspector-row > :is(.property-inspector-control:not([type="checkbox"], select), .property-inspector-value),
+  .note-properties .property-inspector-row > .property-inspector-link-picker > .property-inspector-control { padding-inline: calc(var(--cell-inset) - 1px); }
+  .note-properties .property-inspector-control[type="checkbox"] { margin-inline: var(--cell-inset); }
+  .note-properties :is(.property-inspector-list-editor, .property-inspector-foot, .property-inspector-rating, .property-inspector-list-readonly) { padding-inline: var(--cell-inset); }
+  .note-properties .property-inspector-row > select.property-inspector-control { margin-inline: calc(var(--cell-inset) - 2 * var(--space) - 1px); }
+  /* The box around it already says there is something to fill in. */
+  .note-properties .property-inspector-row[data-origin="empty"] .property-inspector-control:not(:hover, :focus-visible) { border-color: transparent; }
+  .note-properties-tools { @apply flex items-center justify-end; margin-inline-end: calc(-1 * var(--space)); gap: var(--space); }
+  .note-properties-tools button { @apply inline-flex items-center justify-center p-0 bg-transparent border-0 text-fg-muted cursor-pointer; width: calc(6 * var(--space)); height: calc(6 * var(--space)); }
+  .note-properties-tools .lucide { width: 14px; height: 14px; }
+  .note-properties-tools button[aria-expanded="true"] { @apply text-fg; background: var(--selection); }
+  .note-properties :is(.property-inspector-new:not([open]), .property-inspector-new > summary) { display: none; }
+  @media (any-hover: hover) { .note-properties-tools button:hover { @apply text-fg; background: var(--selection); } }
+
+  /* A strip along the note's bottom: one line of boxes that scrolls sideways. What is opened in it takes a line of its
+     own above them. The boxes are not positioned, so that a list of choices opens above the strip instead of inside it. */
+  .note-properties[data-place="strip"] { @apply relative flex flex-none items-center border-t border-line; flex-wrap: wrap; padding-inline-end: calc(3 * var(--space)); --cell: 9rem; --cell-list: 14rem; }
+  .note-properties[data-place="strip"] > :not(.note-properties-tools) { flex: 1 1 100%; }
+  .note-properties[data-place="strip"] > .property-inspector { @apply static flex items-center gap-0; order: 1; flex: 1 1 var(--cell); flex-wrap: wrap; min-width: 0; }
+  .note-properties[data-place="strip"] > .note-properties-tools { order: 2; flex: none; margin: 0; }
+  .note-properties[data-place="strip"] .property-inspector > * { flex: 1 0 100%; order: -1; box-sizing: border-box; max-width: 100%; max-height: 30vh; overflow: auto; padding-inline: var(--cell-inset); }
+  .note-properties[data-place="strip"] .property-inspector > .property-inspector-list { flex: 1 1 var(--cell); order: 0; min-width: 0; flex-wrap: nowrap; margin: 0; padding: 0; border: 0; scrollbar-width: thin; }
+  .note-properties[data-place="strip"] .property-inspector > .property-inspector-inherited:not([open]) { flex: none; order: 1; }
+  .note-properties[data-place="strip"] .property-inspector > .property-inspector-none { flex: 1 1 var(--cell); order: 0; padding-block: calc(2 * var(--space)); }
+  .note-properties[data-place="strip"] .property-inspector-list > .property-inspector-row { position: static; flex: 0 0 auto; width: max-content; min-width: var(--cell); max-width: 22rem; box-shadow: 1px 0 var(--line); }
+  .note-properties[data-place="strip"] .property-inspector-row:has(.property-inspector-link-picker) { min-width: var(--cell-list); }
+  .note-properties[data-place="strip"] .property-inspector-list .property-inspector-list-editor { position: static; flex-wrap: nowrap; }
+  .note-properties[data-place="strip"] .property-inspector-list .property-inspector-link-picker { position: static; }
+  .note-properties[data-place="strip"] .property-inspector-list .property-inspector-link-options { inset: auto auto 100%; width: 14rem; }
+  .note-properties[data-place="strip"] .property-inspector-list > .property-inspector-row > .property-inspector-key { grid-area: 1 / 1; }
+  .note-properties[data-place="strip"] .property-inspector-define { position: static; grid-area: 1 / 1; justify-self: end; margin-inline-end: var(--space); min-height: 0; line-height: 1.2; }
+  .note-properties[data-place="strip"] .property-inspector > :is(.property-inspector-diagnostics, .property-inspector-message, .property-inspector-new, .property-inspector-transitions) { padding-block: calc(1.5 * var(--space)); }
 }
