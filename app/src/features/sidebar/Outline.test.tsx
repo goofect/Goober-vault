@@ -148,9 +148,13 @@ describe("note outline", () => {
     expect(root.textContent).toBe("No note open.");
   });
 
-  it("shows why the headings could not be read", async () => {
-    noteBlocks.mockRejectedValue({ code: "not_a_note", message: "not a note: Alpha.md" });
+  it("shows why the headings could not be read, and reads them again", async () => {
+    noteBlocks.mockRejectedValueOnce({ code: "not_a_note", message: "not a note: Alpha.md" })
+      .mockResolvedValue(listing({ kind: "paragraph", line: 1, heading_path: null }));
     await mount();
-    expect(root.textContent).toBe("not a note: Alpha.md");
+    expect(root.querySelector("[role='alert']")?.textContent).toBe("not a note: Alpha.md");
+    root.querySelector<HTMLButtonElement>(".panel-state-retry")!.click();
+    await settle();
+    expect(root.textContent).toBe("No headings in this note.");
   });
 });
