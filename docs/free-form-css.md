@@ -202,6 +202,11 @@ Protected:
 * **The way in.** `display`, `visibility`, `opacity`, `pointer-events`, `filter`, `clip-path`, and `transform` on `:root`, `body`, and the workbench root.
 * **The command palette while open.** The palette is a modal `<dialog>` opened with `showModal()`. It lives in the browser's top layer, so no `z-index` or overlay from the file can cover it. The same properties as above are protected on it while it is open.
 
+Two more are guarded, and you can switch each off for this device (REQ-WRK-36). Both start on, and the switch is not in the vault, so a shared vault cannot turn it off.
+
+* **The focus outline**, while the file is applied: what has the keyboard focus keeps a two-pixel outline in the system's highlight color. The command is "Keep the focus outline over your own CSS: on or off".
+* **Reduced motion**, when the system asks for it: no animation or transition runs. The command is "Keep reduced motion over your own CSS: on or off".
+
 Everything else is free, including hiding a panel, recoloring any surface, and replacing fonts.
 
 CodeMirror puts its own styles in the page outside every layer, where they beat all normal layered rules. The few properties it sets on the note text, such as the font of `.cm-scroller`, therefore need `!important` in the file, or the token the app fills them with.

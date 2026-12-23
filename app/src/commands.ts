@@ -12,6 +12,7 @@ import { editorSessionFor } from "./features/editor/registry";
 import { liveBlockEnd } from "./features/rules/noteRuleStyles";
 import { pickAndOpenFolder, setState, state } from "./state/vault";
 import { notifyAppearanceChanged } from "./state/appearance";
+import { toggleGuard, type Guard } from "./state/guards";
 import { errorText, host, type KeymapDiagnostic, type ZoomChange } from "./host";
 import { EditorView } from "@codemirror/view";
 import { openMenu } from "./features/file-tree/ContextMenu";
@@ -86,6 +87,12 @@ function switchFreeFormCss(enabled: boolean) {
         : "Free-form CSS is off for this device."),
     (error: unknown) => setState("error", `Free-form CSS could not be turned ${enabled ? "on" : "off"}: ${errorText(error)}`),
   );
+}
+
+function switchGuard(guard: Guard) {
+  const on = toggleGuard(guard);
+  const what = guard === "focus" ? "The focus outline is" : "Reduced motion is";
+  setState("notice", on ? `${what} kept, whatever your own CSS says.` : `${what} left to your own CSS on this device.`);
 }
 
 function zoom(change: ZoomChange) {
@@ -207,6 +214,8 @@ export const commands: Command[] = [
   { id: "css.free_form.enable", title: "Turn on free-form CSS", run: () => switchFreeFormCss(true) },
   // Always listed: it is the way back from a stylesheet that went wrong (REQ-WRK-21).
   { id: "css.free_form.disable", title: "Turn off free-form CSS", run: () => switchFreeFormCss(false) },
+  { id: "guard.focus.toggle", title: "Keep the focus outline over your own CSS: on or off", run: () => switchGuard("focus") },
+  { id: "guard.motion.toggle", title: "Keep reduced motion over your own CSS: on or off", run: () => switchGuard("motion") },
   { id: "zoom-in", title: "Zoom in", keys: "Mod+=", run: () => zoom("in") },
   { id: "zoom-out", title: "Zoom out", keys: "Mod+-", run: () => zoom("out") },
   { id: "zoom-reset", title: "Reset zoom", keys: "Mod+0", run: () => zoom("reset") },
