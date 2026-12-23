@@ -1,4 +1,4 @@
-// The style maker's changes to looks (REQ-WRK-23, REQ-WRK-30, REQ-WRK-31): shown at once, written when
+// The style maker's changes to looks (REQ-WRK-23, REQ-WRK-30, REQ-WRK-31, REQ-WRK-34): shown at once, written when
 // the hand lets go, and undone step by step while the app is open.
 
 import { createEffect, createRoot, createSignal, on } from "solid-js";
@@ -6,7 +6,7 @@ import { errorText, host, type LayoutPathSegment, type LookChange, type LookTarg
 import { setState, state } from "../../state/vault";
 import { loadFreeFormCss } from "../theme/freeFormCss";
 import { FACETS } from "../workspace/spaceDress";
-import { adoptLooks, lookNamed, lookNameOf, looks, notesWith, refreshLooks, type Styled } from "./looks";
+import { adoptLooks, isOnly, lookNamed, lookNameOf, looks, notesWith, refreshLooks, type OnlyLook, type Styled } from "./looks";
 
 /** One change and its way back: a look's values, and which look some notes or spaces have. */
 interface Step {
@@ -42,10 +42,11 @@ const reversed = (step: Step): Step =>
 
 let sheet: CSSStyleSheet | null = null;
 
+const PARTS: Record<OnlyLook, string> = { all_spaces: "space", tabs: "tab", status_bar: "statusbar", menus: "menu" };
 const quoted = (text: string) => text.replace(/["\\]/g, "\\$&");
 export const selectorOf = (styled: Styled): string => styled.kind === "note"
   ? `[data-part="editor"][data-note-path="${quoted(styled.path)}"]`
-  : styled.kind === "space" ? `[data-part="space"][data-space-id="${quoted(styled.id)}"]` : `[data-part="space"]`;
+  : styled.kind === "space" ? `[data-part="space"][data-space-id="${quoted(styled.id)}"]` : `[data-part="${PARTS[styled.kind]}"]`;
 
 /** Draws values on a note or on spaces before they are written. */
 export function previewLook(styled: Styled, changes: readonly LookChange[]): void {
@@ -161,11 +162,11 @@ export function freeName(words: string, target: LookTarget = "note"): string {
 export function changeLook(styled: Styled, title: string, changes: LookChange[]): Promise<boolean> {
   const target = styled.kind;
   const from = lookNameOf(styled) ?? null;
-  const name = target === "all_spaces" ? "" : from ?? freeName(title, target);
+  const name = isOnly(target) ? "" : from ?? freeName(title, target);
   const values = lookNamed(name, target)?.values ?? [];
   const before = changes.map(({ property }) =>
     ({ property, value: values.find((value) => value.property === property)?.value ?? null }));
-  return target === "all_spaces"
+  return isOnly(target)
     ? make({ target, name, before, after: changes, things: [], from: null, to: null })
     : make({ target, name, before, after: changes, things: [styled], from, to: name });
 }
@@ -191,7 +192,7 @@ export function copyLook(styled: Styled, words: string): Promise<boolean> {
 export function deleteLook(styled: Styled, name: string): Promise<boolean> {
   const before = valuesOf(name, styled.kind);
   const after = before.map(({ property }) => ({ property, value: null }));
-  if (styled.kind === "all_spaces") return make({ target: styled.kind, name, before, after, things: [], from: null, to: null });
+  if (isOnly(styled.kind)) return make({ target: styled.kind, name, before, after, things: [], from: null, to: null });
   const things: Styled[] = styled.kind === "note" ? notesWith(name).map((path) => ({ kind: "note", path })) : [styled];
   return make({ target: styled.kind, name, before, after, things, from: name, to: null });
 }
