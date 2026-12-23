@@ -56,6 +56,8 @@ export interface EditorProps {
   onRename?: (path: string, name: string) => Promise<void>;
   /** Shown under the note's text, scrolling with it (backlinks). */
   footer?: JSX.Element;
+  /** Shown at the start of the bar over the note (back and forward). */
+  leading?: JSX.Element;
   /** Put the cursor in the title with the name selected (a note just created). */
   focusTitle?: boolean;
   /** Bumps after the index publishes a saved note revision. */
@@ -487,6 +489,7 @@ export function Editor(props: EditorProps) {
       data-schema-id={schemaIds().length === 1 ? schemaIds()[0] : undefined}
     >
       <header class="editor-bar" data-part="titlebar">
+        {props.leading}
         <nav class="editor-path" aria-label="Location" title={session()?.path() ?? props.path}>
           <For each={crumbs(session()?.path() ?? props.path)}>
             {(part) => <span class="editor-crumb">{part} /</span>}

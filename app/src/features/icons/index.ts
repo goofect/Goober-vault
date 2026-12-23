@@ -1,5 +1,7 @@
 // The app's icons: Lucide (ISC licence), imported one file per icon so only these ship.
 // Drawn at the text size in the current text colour (`.icon` in components.css).
+export { default as BackIcon } from "lucide-solid/icons/arrow-left";
+export { default as ForwardIcon } from "lucide-solid/icons/arrow-right";
 export { default as AlertIcon } from "lucide-solid/icons/circle-exclamation-point";
 export { default as FileIcon } from "lucide-solid/icons/file";
 export { default as FilesIcon } from "lucide-solid/icons/files";

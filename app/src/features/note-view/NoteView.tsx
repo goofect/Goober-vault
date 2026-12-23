@@ -8,6 +8,7 @@ import { openConstructorCreation } from "../constructors/actions";
 import { renameFromTitle, titleFocus } from "../file-tree/actions";
 import { Backlinks } from "../backlinks/Backlinks";
 import { panelOnScreen } from "../workspace/panelsOnScreen";
+import { NoteNav } from "../history/NoteNav";
 import { FolderOpenIcon } from "../icons";
 import { previewBadge, statusBadge } from "./badges";
 
@@ -131,6 +132,7 @@ export function NoteView(props: { path?: string } = {}) {
             {(path) => (
               <Editor
                 path={path()}
+                leading={props.path ? undefined : <NoteNav />}
                 scope={info().root}
                 vaultKey={state.vaultKey ?? ""}
                 indexVersion={state.indexVersion}
