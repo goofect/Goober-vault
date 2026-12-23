@@ -28,7 +28,9 @@ Live Preview combines `Decoration.replace`, a `StateField`, and `EditorView.atom
 
 Before block widgets grow, the spike in [stage-4-editor.md](../spikes/stage-4-editor.md) checks, on each engine: boundaries between block replacements and point widgets, drag-selection flicker, viewport clipping in find and print, view-tree corruption signs (`ChildCursor.findPos`, `measureVisibleLineHeights`, `drawForLine`, `posAtCoords`), and Chinese and Korean input, including WebView2 issues `#5475` and `#5637` (`REQ-EDT-18`).
 
-A note's properties are drawn as one plain line at its top. While a `record` panel on screen shows the same note, the line is left out, so no value is on screen twice (`REQ-EDT-04`). A note that opens with its own name as a level-one heading is drawn without its title above it. That is decided when the note is opened or renamed, never while a person types.
+A note's properties are at its top, above the text: one ruled box for each, with the name over the value (`REQ-EDT-04`). A value is changed in its box. Three buttons at the frame's right end add a property, open the properties as text, and fold them to one line of names, which is one choice for every note on the device. A note without properties shows only the first button. Until the declared fields are read, the boxes hold what the note's own text says, so the text below keeps its place. What comes from elsewhere starts folded.
+
+These boxes are the note's own properties. A block's are in a `record` panel, which Arrange can put in any space and which follows the cursor. While such a panel on screen shows the same note, the boxes are left out, so no value is on screen twice. A note that opens with its own name as a level-one heading is drawn without its title above it. That is decided when the note is opened or renamed, never while a person types.
 
 ## Pasted and dropped images
 

@@ -24,7 +24,7 @@ The `diagnostics` panel is the Problems panel. **All** lists vault diagnostics, 
 
 For screen readers, the workspace's centre is the page's one main landmark and holds its level-one heading, the folder's name. A note pane is a named group, not a landmark, because there can be several.
 
-`id` and `name` are optional. `id` defaults to `<layout-id>:<tree-path>:<kind>` and `name` to a word for the kind, such as "Note", "Files", "Properties" or "Problems" (`REQ-WRK-05`). `follow_focus: true` tracks the last focused editor (`REQ-WRK-06`). Without a usable layout the app opens its fallback of file tree, editor, and record (`REQ-WRK-04`). The layout maker is described in [free-form-css.md](../free-form-css.md#4-layout-maker) (`REQ-WRK-08`, `REQ-WRK-09`).
+`id` and `name` are optional. `id` defaults to `<layout-id>:<tree-path>:<kind>` and `name` to a word for the kind, such as "Note", "Files", "Properties" or "Problems" (`REQ-WRK-05`). `follow_focus: true` tracks the last focused editor (`REQ-WRK-06`). Without a usable layout the app opens its fallback of file tree and editor (`REQ-WRK-04`). The note shows its own properties there (`REQ-EDT-04`). The layout maker is described in [free-form-css.md](../free-form-css.md#4-layout-maker) (`REQ-WRK-08`, `REQ-WRK-09`).
 
 A list that cannot be read, such as the tags or the notes in "Go to note", says why instead of looking empty. The Problems panel announces loading only before a list's first reply.
 
@@ -166,7 +166,7 @@ The chosen sidebar tab is underlined, so color is not its only mark, and the tab
 
 Minimal vintage: one ruled sheet on blush paper, plum ink, and a red mark (`REQ-WRK-33`). Dark turns it around, with cream ink on plum.
 
-- **Lines.** A margin of paper goes around the window, and a thin line (`--border-subtle`) around and between everything. Corners are square (`--radius`) and nothing has a shadow (`--shadow`). The folder's name, the note's path, and the head of the properties share one height, `--bar-height`, so their line runs across the window. On a narrow window the margin goes.
+- **Lines.** A margin of paper goes around the window, and a thin line (`--border-subtle`) around and between everything. Corners are square (`--radius`) and nothing has a shadow (`--shadow`). The folder's name, the note's path, and the head of a properties panel share one height, `--bar-height`, so their line runs across the window. On a narrow window the margin goes.
 - **Typefaces.** IBM Plex Mono for the app's words and for text (`--font-ui`, `--font-text`, `--font-code`), and Poppins for names and headings (`--font-heading`). Both ship with the app under the SIL Open Font License 1.1; the license texts are in `font-licenses.txt` beside the app's page. A letter neither has is drawn in the device's own font.
 - **The mark.** `--ornament` is for shapes and lines and never for text, since it does not reach 4.5:1. The open note is bold with a small burst where its icon was. A link in a note keeps the text's color and has a thick line of `--ornament` under it.
 - **Changing it.** A theme that sets `--color-accent` moves the mark along with it, and one that sets `--font-text` moves the headings along with the text, as does a look with its own typeface. A look with its own colors draws the mark in a color near its own text.

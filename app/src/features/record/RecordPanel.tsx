@@ -1,9 +1,9 @@
 import { Text } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, createUniqueId, For, on, onCleanup, onMount, Show } from "solid-js";
 import { host, type PropertyInspector as PropertyInspectorData, type PropertyPatch, type PropertyTarget } from "../../host";
 import { cursorPosition } from "../editor/cursor";
-import { readFrontMatter } from "../editor/properties";
+import { plainLinks, readFrontMatter } from "../editor/properties";
 import { editorSessionFor, focusEditorForNote } from "../editor/registry";
 import { showPropertiesOf } from "../editor/shownProperties";
 import { PropertyInspector } from "../editor/PropertyInspector";
@@ -11,6 +11,7 @@ import { OverlaySections } from "./OverlaySections";
 import { paneDiagnosticCounts, type PaneDiagnostic } from "../editor/paneDiagnostics";
 import { openNote, state } from "../../state/vault";
 import { openDefineRelation } from "../definitions/dialogState";
+import { CodeIcon, CollapseIcon, ExpandIcon, PlusIcon } from "../icons";
 import "./record.css";
 
 function unavailableForEdit(kind: string | undefined): boolean {
@@ -18,8 +19,17 @@ function unavailableForEdit(kind: string | undefined): boolean {
     || kind === "conflict" || kind === "error";
 }
 
-/** The record panel follows the note and editor session that currently have focus. */
-export function RecordPanel(props: { path?: string; target?: PropertyTarget } = {}) {
+const FOLDED = "notes.propertiesFolded";
+/** Whether notes show only the names of their properties. One choice for every note on this device. */
+const [folded, setFolded] = createSignal(localStorage.getItem(FOLDED) === "true");
+function fold(next: boolean) {
+  setFolded(next);
+  localStorage.setItem(FOLDED, String(next));
+}
+
+/** The properties of a note, in one of two places. As a panel they follow the note and editor
+ *  session that currently have focus. With `inNote` they are the ruled boxes at the top of the note. */
+export function RecordPanel(props: { path?: string; target?: PropertyTarget; inNote?: boolean } = {}) {
   const [diagnostics, setDiagnostics] = createSignal<PaneDiagnostic[]>([]);
   const path = () => props.path ?? state.current;
   const vaultKey = () => state.vaultKey;
@@ -40,19 +50,34 @@ export function RecordPanel(props: { path?: string; target?: PropertyTarget } = 
   const [seen, setSeen] = createSignal(false);
   let panel!: HTMLElement;
   onMount(() => {
-    if (typeof IntersectionObserver !== "function") return;
+    if (props.inNote || typeof IntersectionObserver !== "function") return;
     const observer = new IntersectionObserver((entries) => setSeen(entries.at(-1)!.isIntersecting));
     observer.observe(panel);
     onCleanup(() => observer.disconnect());
   });
   showPropertiesOf(() => (seen() ? path() ?? undefined : undefined));
 
-  const keyOrder = () => {
+  const written = createMemo(() => {
     const active = session();
     active?.status(); // The text is not a signal; its state changes with it.
     const text = active?.text;
-    return text ? readFrontMatter(Text.of(text.split("\n")))?.properties.map((property) => property.key) ?? [] : [];
-  };
+    return text ? readFrontMatter(Text.of(text.split("\n")))?.properties ?? [] : [];
+  });
+  const keyOrder = () => written().map((property) => property.key);
+  const boxes = createUniqueId();
+
+  /** The form for a new property is the inspector's; in a note its button is one of the tools. */
+  const [adding, setAdding] = createSignal(false);
+  const addForm = () => panel.querySelector<HTMLDetailsElement>(".property-inspector-new");
+  onMount(() => {
+    if (props.inNote) panel.addEventListener("toggle", () => setAdding(addForm()?.open ?? false), true);
+  });
+  function toggleAdding() {
+    const form = addForm();
+    if (!form) return;
+    form.open = folded() || !form.open;
+    fold(false);
+  }
 
   /** Puts the cursor in the YAML at the top of the note, which opens it as text. */
   function editYaml() {
@@ -66,7 +91,31 @@ export function RecordPanel(props: { path?: string; target?: PropertyTarget } = 
   }
 
   return (
-    <section ref={panel} class="record-panel" aria-label="Properties" data-note-path={path() ?? undefined}>
+    <section
+      ref={panel}
+      class={props.inNote ? "note-properties" : "record-panel"}
+      aria-label="Properties"
+      data-note-path={path() ?? undefined}
+      data-folded={props.inNote && folded() && keyOrder().length > 0 ? "" : undefined}
+    >
+      <Show when={props.inNote}>
+        <div class="note-properties-tools">
+          <Show when={folded() && keyOrder().length > 0}><span class="note-properties-names">{keyOrder().join(", ")}</span></Show>
+          <button type="button" aria-label="Add a property" title="Add a property" aria-expanded={adding() && !folded()} onClick={toggleAdding}><PlusIcon aria-hidden="true" /></button>
+          <Show when={keyOrder().length > 0}>
+          <button type="button" aria-label="Edit YAML" title="Edit the properties as text" onClick={editYaml}><CodeIcon aria-hidden="true" /></button>
+          <button
+            type="button"
+            aria-label={folded() ? "Show properties" : "Fold properties"}
+            title={folded() ? "Show properties" : "Fold properties"}
+            aria-expanded={!folded()}
+            aria-controls={boxes}
+            onClick={() => fold(!folded())}
+          >{folded() ? <ExpandIcon aria-hidden="true" /> : <CollapseIcon aria-hidden="true" />}</button>
+          </Show>
+        </div>
+      </Show>
+      <Show when={!props.inNote}>
       <header class="record-panel-header">
         <h2>Properties</h2>
         <For each={paneDiagnosticCounts(diagnostics())}>{(issue) => (
@@ -83,7 +132,9 @@ export function RecordPanel(props: { path?: string; target?: PropertyTarget } = 
           <button type="button" class="record-panel-yaml" title="Edit the properties as text in the note" onClick={editYaml}>Edit YAML</button>
         </Show>
       </header>
-      <Show when={state.treeParents}>
+      </Show>
+      <div id={boxes} class="record-panel-body">
+      <Show when={(!props.inNote || path() === state.current) && state.treeParents}>
         {(treeParents) => (
           <section class="record-tree-parents" aria-label={`Other parents of ${treeParents().note}`}>
             <h3>Other parents of {treeParents().note}</h3>
@@ -101,7 +152,18 @@ export function RecordPanel(props: { path?: string; target?: PropertyTarget } = 
         {(notePath) => (
           <PropertyInspector
                 path={notePath()}
-                line={cursorLine()}
+                line={props.inNote ? null : cursorLine()}
+                compact={props.inNote}
+                waiting={props.inNote ? () => (
+                  <div class="property-inspector-list">
+                    <For each={written()}>{(property) => (
+                      <div class="property-inspector-row">
+                        <span class="property-inspector-key">{property.key}</span>
+                        <span class="property-inspector-value">{plainLinks(property.kind === "list" ? property.items.join(", ") : property.value)}</span>
+                      </div>
+                    )}</For>
+                  </div>
+                ) : undefined}
                 target={props.target}
                 indexVersion={state.indexVersion}
                 onDefineRelation={state.readOnly ? undefined : openDefineRelation}
@@ -145,6 +207,7 @@ export function RecordPanel(props: { path?: string; target?: PropertyTarget } = 
         )}
       </Show>
       <Show when={path()}>{(notePath) => <OverlaySections path={notePath()} />}</Show>
+      </div>
     </section>
   );
 }

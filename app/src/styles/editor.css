@@ -405,8 +405,8 @@
   white-space: normal;
   text-indent: 0;
 }
-/* A panel beside the note already shows them. The box stays, with no height, so the text around it can be measured. */
-.editor[data-properties-beside] .cm-lp-properties { @apply h-0 p-0 overflow-hidden; visibility: hidden; }
+/* The boxes above the text, or a panel beside the note, already show them. The box stays, with no height, so the text around it can be measured. */
+.editor[data-properties-shown] .cm-lp-properties { @apply h-0 p-0 overflow-hidden; visibility: hidden; }
 /* One ruled box each, name over value. A box shares its edges with its neighbors, and a row is always full. */
 .editor .cm-lp-facet { @apply flex flex-col min-w-0 border border-line; box-sizing: border-box; flex: 1 1 9rem; max-width: 100%; margin: 0 calc(-1 * var(--border-width)) calc(-1 * var(--border-width)) 0; padding: calc(1.5 * var(--space)) calc(3 * var(--space)); }
 .editor .cm-lp-facet-key { @apply text-fg-muted; font-size: var(--label-size); }

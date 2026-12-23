@@ -245,16 +245,16 @@ describe("Arrange", () => {
     files.clear();
     setState("layoutRegistry", { layouts: [], diagnostics: [] });
     await open(null);
-    expect(names()).toEqual(["Files", "Note", "Properties"]);
+    expect(names()).toEqual(["Files", "Note"]);
     expect(hostMock.layoutSaveText).not.toHaveBeenCalled();
     await stroke(spaceAt(1), [[400, 500], [900, 500]]);
     expect([...files.keys()]).toEqual(["layout-1"]);
     expect(state.activeLayoutId).toBe("layout-1");
-    expect(Object.keys(json("layout-1").docks)).toEqual(["left", "right"]);
+    expect(Object.keys(json("layout-1").docks)).toEqual(["left"]);
     expect(json("layout-1").root.type).toBe("column");
     button("Undo").click();
     await settle();
-    expect(names()).toEqual(["Files", "Note", "Properties"]);
+    expect(names()).toEqual(["Files", "Note"]);
   });
 
   it("makes a new layout as one empty space, used once it shows something", async () => {
@@ -306,7 +306,7 @@ describe("Arrange", () => {
     button("Delete this layout").click();
     await settle();
     expect(state.activeLayoutId).toBeNull();
-    expect(names()).toEqual(["Files", "Note", "Properties"]);
+    expect(names()).toEqual(["Files", "Note"]);
     button("Bring it back").click();
     await settle();
     expect(state.activeLayoutId).toBe("alpha");

@@ -47,4 +47,7 @@ export { default as CheckIcon } from "lucide-solid/icons/check";
 export { default as ResetIcon } from "lucide-solid/icons/rotate-ccw";
 export { default as PickIcon } from "lucide-solid/icons/pipette";
 export { default as WarningIcon } from "lucide-solid/icons/triangle-exclamation-point";
+export { default as CodeIcon } from "lucide-solid/icons/code";
+export { default as CollapseIcon } from "lucide-solid/icons/chevron-up";
+export { default as ExpandIcon } from "lucide-solid/icons/chevron-down";
 export { default as FoldIcon } from "lucide-solid/icons/minus";

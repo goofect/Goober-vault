@@ -170,4 +170,38 @@
   .overlay-badge[data-status="merged"],
   .overlay-badge[data-status="split"] { @apply text-fg; border-style: dashed; }
   .overlay-trace > summary { @apply cursor-pointer text-fg-muted; }
+
+  /* In a note: one ruled box for each property, name over value, above the text. A box draws the lines at its right
+     and below; the list draws the first ones. */
+  .note-properties { @apply relative font-ui text-fg; z-index: 1; box-sizing: border-box; margin-top: min(var(--graphic-burst, 0px), 6 * var(--space)); font-size: var(--ui-size); line-height: var(--line-height); --cell-inset: calc(3 * var(--space)); }
+  .note-properties:is([data-folded], :has(.property-inspector-row, .property-inspector-new[open], .property-inspector-message, .property-inspector-diagnostics, .overlay-sections)) { margin-bottom: calc(6 * var(--space)); }
+  .editor[data-title-repeated] .note-properties { margin-bottom: calc(2 * var(--space)); }
+  .note-properties .property-inspector { @apply gap-2 pb-0; }
+  .note-properties .property-inspector-head { display: none; }
+  .note-properties :is(.property-inspector-list, .property-inspector-list-inherited) { display: flex; flex-wrap: wrap; gap: 1px; margin-inline-end: 1px; border: solid var(--line); border-width: 1px 0 0 1px; }
+  .note-properties .property-inspector-list:empty { display: none; }
+  /* A row is always full, and a list has room for more than one item side by side. */
+  .note-properties .property-inspector-row { flex: 1 1 9.5rem; max-width: 100%; min-width: 0; box-sizing: border-box; grid-template-columns: minmax(0, 1fr); align-content: start; padding-block: calc(1.5 * var(--space)) var(--space); box-shadow: 1px 0 var(--line), 0 1px var(--line), 1px 1px var(--line); }
+  .note-properties .property-inspector-row:has(.property-inspector-list-editor) { flex-basis: 16rem; }
+  .note-properties .property-inspector-row > :not(.property-inspector-define) { grid-column: 1; }
+  .note-properties .property-inspector-key { padding-inline: var(--cell-inset); font-size: var(--label-size); line-height: 1.4; }
+  .note-properties .property-inspector-row > :is(.property-inspector-control:not([type="checkbox"], select), .property-inspector-value),
+  .note-properties .property-inspector-row > .property-inspector-link-picker > .property-inspector-control { padding-inline: calc(var(--cell-inset) - 1px); }
+  .note-properties .property-inspector-control[type="checkbox"] { margin-inline: var(--cell-inset); }
+  .note-properties :is(.property-inspector-list-editor, .property-inspector-foot, .property-inspector-rating, .property-inspector-list-readonly) { padding-inline: var(--cell-inset); }
+  .note-properties .property-inspector-row > select.property-inspector-control { margin-inline: calc(var(--cell-inset) - 2 * var(--space) - 1px); }
+  /* The box around it already says there is something to fill in. */
+  .note-properties .property-inspector-row[data-origin="empty"] .property-inspector-control:not(:hover, :focus-visible) { border-color: transparent; }
+  /* Over the frame's right end, in the room the page has there anyway. A burst takes that room, so then the frame moves down. */
+  .note-properties-tools { @apply absolute flex items-center; inset-inline-end: 0; bottom: 100%; gap: var(--space); }
+  .note-properties-tools button { @apply inline-flex items-center justify-center p-0 bg-transparent border-0 text-fg-muted cursor-pointer; width: calc(6 * var(--space)); height: calc(6 * var(--space)); }
+  .note-properties-tools .lucide { width: 14px; height: 14px; }
+  .note-properties-tools [aria-label="Add a property"][aria-expanded="true"] .lucide { transform: rotate(45deg); }
+  .note-properties :is(.property-inspector-new:not([open]), .property-inspector-new > summary) { display: none; }
+  @media (any-hover: hover) { .note-properties-tools button:hover { @apply text-fg; background: var(--selection); } }
+  /* Folded: one line with the names. */
+  .note-properties[data-folded] { border-block: 1px solid var(--line); }
+  .note-properties[data-folded] .record-panel-body { display: none; }
+  .note-properties[data-folded] .note-properties-tools { position: static; }
+  .note-properties-names { @apply flex-1 min-w-0 truncate text-fg-muted; font-size: var(--label-size); }
 }
