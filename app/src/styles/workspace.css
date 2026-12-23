@@ -18,12 +18,10 @@
   .layout-buttons button { min-height: var(--button-height); max-width: 100%; padding: 0 calc(2.5 * var(--space)); border: 1px solid var(--border-control); border-radius: var(--radius); background: transparent; color: inherit; font: inherit; }
   .layout-buttons button:hover:not(:disabled), .layout-buttons button[aria-pressed="true"] { background: var(--selection); }
   .layout-buttons button:disabled { opacity: 0.55; }
-  .layout-heading { @apply m-0 flex h-full items-center overflow-hidden px-3; font-size: 1.6em; font-weight: 600; line-height: 1.2; overflow-wrap: anywhere; }
+  .layout-heading { @apply m-0 flex h-full items-center overflow-hidden px-3; font-family: var(--font-heading); font-size: 1.6em; font-weight: 600; line-height: 1.2; overflow-wrap: anywhere; }
   /* The dock draws the line between it and the note. */
-  .workspace-dock .sidebar { border-right: 0; }
+  :is(.workspace-dock, .workspace-theme) .sidebar { border-right: 0; }
   .search .sidebar-label { @apply sr-only; }
-  /* Mixed from the theme's own accent and ink, so it stays readable on a themed surface. */
-  .tree .tree-row[aria-current="page"] { color: color-mix(in srgb, var(--accent) 75%, var(--text-primary)); }
   .workspace-dock { @apply relative flex min-h-0 min-w-0 overflow-hidden border-line bg-bg; }
   .workspace-dock-left, .workspace-dock-right { flex-direction: row; }
   .workspace-dock-top, .workspace-dock-bottom { flex-direction: column; }
@@ -77,7 +75,7 @@
   [data-part="space"][data-own-colors] {
     --text-primary: currentColor;
     --text-secondary: color-mix(in srgb, currentColor 72%, transparent);
-    --border-subtle: color-mix(in srgb, currentColor 20%, transparent);
+    --border-subtle: color-mix(in srgb, currentColor 45%, transparent);
     --border-control: color-mix(in srgb, currentColor 55%, transparent);
     --selection: color-mix(in srgb, currentColor 16%, transparent);
     --code-bg: color-mix(in srgb, currentColor 9%, transparent);
@@ -86,6 +84,7 @@
     --surface-elevated: color-mix(in srgb, currentColor 6%, var(--surface-base));
     --surface-overlay: var(--surface-elevated);
     --accent: color-mix(in srgb, var(--app-accent) 40%, currentColor);
+    --ornament: var(--accent);
     --bg: var(--surface-base);
     --bg-raised: var(--surface-elevated);
     --fg: var(--text-primary);
@@ -194,11 +193,11 @@
     --dv-tabs-and-actions-container-height: calc(var(--row-height) + 3 * var(--space));
     --dv-tabs-and-actions-container-font-size: var(--text-size);
     --dv-group-view-background-color: var(--surface-base);
-    --dv-tabs-and-actions-container-background-color: var(--surface-elevated);
+    --dv-tabs-and-actions-container-background-color: var(--surface-base);
     --dv-activegroup-visiblepanel-tab-background-color: var(--surface-base);
-    --dv-activegroup-hiddenpanel-tab-background-color: var(--surface-elevated);
+    --dv-activegroup-hiddenpanel-tab-background-color: transparent;
     --dv-inactivegroup-visiblepanel-tab-background-color: var(--surface-base);
-    --dv-inactivegroup-hiddenpanel-tab-background-color: var(--surface-elevated);
+    --dv-inactivegroup-hiddenpanel-tab-background-color: transparent;
     --dv-tab-divider-color: transparent;
     --dv-activegroup-visiblepanel-tab-color: var(--text-primary);
     --dv-activegroup-hiddenpanel-tab-color: var(--text-secondary);
@@ -206,7 +205,7 @@
     --dv-inactivegroup-hiddenpanel-tab-color: var(--text-secondary);
     --dv-separator-border: var(--border-subtle);
     --dv-paneview-header-border-color: var(--border-subtle);
-    --dv-sash-color: var(--border-subtle);
+    --dv-sash-color: transparent; /* the thin separator is the line; the wider handle over it shows only in use */
     --dv-active-sash-color: var(--accent);
     --dv-paneview-active-outline-color: var(--accent);
     --dv-drag-over-background-color: var(--selection);
@@ -215,8 +214,9 @@
   }
   .workspace-theme .dv-tabs-and-actions-container { border-bottom: var(--border-width) solid var(--border-subtle); }
   .workspace-theme .dv-tabs-container { align-items: flex-end; gap: var(--space); padding-inline: calc(3 * var(--space)); }
-  .workspace-theme .dv-tabs-container .dv-tab { height: calc(var(--row-height) + var(--space)); padding-inline: calc(3 * var(--space)); border: var(--border-width) solid transparent; border-bottom: 0; border-radius: var(--radius) var(--radius) 0 0; }
-  .workspace-theme .dv-tabs-container .dv-tab.dv-active-tab { border-color: var(--border-subtle); font-weight: 600; }
+  /* The open panel's name stands on a thicker piece of the bar's own line. */
+  .workspace-theme .dv-tabs-container .dv-tab { height: calc(var(--row-height) + var(--space)); padding-inline: calc(3 * var(--space)); border-bottom: 2px solid transparent; }
+  .workspace-theme .dv-tabs-container .dv-tab.dv-active-tab { border-bottom-color: var(--ornament); font-weight: 600; }
   /* A long panel name shortens with an ellipsis; it does not push the other tabs away. */
   .workspace-theme .dv-tabs-container .dv-tab { max-width: calc(48 * var(--space)); }
   .workspace-theme .dv-tab .dv-default-tab-content { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -380,4 +380,13 @@
   text-underline-offset: 2px;
 }
 .editor-rule-diagnostics [data-severity="info"] .editor-rule-diagnostic-severity { @apply border-b border-line; }
+
+/* A choice is drawn here, since a system may paint its own box in its own colors. A value in the
+   properties panel, and a dialog about a definition, draw theirs. */
+:root select:not(.property-inspector-control, .definition-dialog select) {
+  padding-inline-end: calc(6 * var(--space));
+  border-radius: var(--radius-small);
+  appearance: none;
+  background: linear-gradient(45deg, transparent 50%, currentColor 50%) right 13px center / 5px 5px no-repeat, linear-gradient(-45deg, transparent 50%, currentColor 50%) right 8px center / 5px 5px no-repeat, var(--surface-overlay);
+}
 }
