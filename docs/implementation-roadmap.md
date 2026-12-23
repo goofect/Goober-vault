@@ -1653,6 +1653,15 @@ The links panel MUST list, once each, the notes the open note links to, and MUST
 - **Approval:** provisional
 - **Detail:** [Queries and views](spec/queries-and-views.md#notes-linked-to)
 
+#### REQ-VUE-31: A view's controls take the theme
+
+The buttons, checkboxes and menus of a saved view MUST be drawn from the theme's values, none with the system's own look, and an open menu MUST end inside its panel.
+
+- **Done when:** The test "ends an open menu inside its panel" passes, and the menu is seen under a theme in the running app.
+- **Approval:** provisional
+- **Basis:** INV-OPEN-01
+- **Detail:** [Queries and views](spec/queries-and-views.md#view-controls)
+
 ### EDT: Editor and inspector
 
 #### REQ-EDT-01: Paste and drop images

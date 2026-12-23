@@ -164,6 +164,15 @@ function mergeEdges(current: readonly SavedViewEdge[], added: readonly SavedView
   return [...merged.values()];
 }
 
+/** An open menu ends inside its panel, which would otherwise cut it off. */
+function fitMenu(menu: HTMLDetailsElement) {
+  const content = menu.querySelector<HTMLElement>(".saved-view-menu-content");
+  const panel = menu.closest(".saved-view-panel");
+  if (!content || !panel || !menu.open) return;
+  const room = panel.getBoundingClientRect().bottom - content.getBoundingClientRect().top - 8;
+  if (room > 0) content.style.maxHeight = `min(18rem, ${Math.max(96, room)}px)`;
+}
+
 /** Displays a saved or in-memory view in a declared workspace panel. */
 export function SavedViewPanel(props: {
   layoutId: string;
@@ -640,7 +649,7 @@ export function SavedViewPanel(props: {
       <section class="saved-view-panel" aria-label={current.view.name}>
         <Show when={current.view.kind === "list" || current.view.kind === "table"}>
           <header class="saved-view-toolbar" aria-label="View controls">
-            <details class="saved-view-menu">
+            <details class="saved-view-menu" onToggle={(event) => fitMenu(event.currentTarget)}>
               <summary class="icon-button" aria-label="Columns" data-tip="Columns"><ColumnsIcon aria-hidden="true" /></summary>
               <div class="saved-view-menu-content">
                 <fieldset>
@@ -685,7 +694,7 @@ export function SavedViewPanel(props: {
                 </fieldset>
               </div>
             </details>
-            <details class="saved-view-menu">
+            <details class="saved-view-menu" onToggle={(event) => fitMenu(event.currentTarget)}>
               <summary class="icon-button" aria-label="Sort" data-tip="Sort"><SortIcon aria-hidden="true" /></summary>
               <div class="saved-view-menu-content">
                 <label>
