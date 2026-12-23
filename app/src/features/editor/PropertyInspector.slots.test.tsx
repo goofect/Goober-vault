@@ -650,7 +650,7 @@ describe("PropertyInspector empty slots", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(applyMarkdownPatch).toHaveBeenCalledTimes(1);
-    expect(picker.value).toBe("[[topic/Alpha]]");
+    expect(picker.value).toBe("Alpha");
   });
 
   it("does not let choices from separate link slots start overlapping writes", async () => {
@@ -683,7 +683,7 @@ describe("PropertyInspector empty slots", () => {
 
     resolvePatch(true);
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(owner.value).toBe("[[topic/owner]]");
+    expect(owner.value).toBe("owner");
     expect(group.value).toBe("");
   });
 
@@ -720,7 +720,7 @@ describe("PropertyInspector empty slots", () => {
       { kind: "set", value: "[[Alpha]]" },
       revision,
     );
-    expect(picker.value).toBe("[[Existing]]");
+    expect(picker.value).toBe("Existing");
     expect(root.querySelector(".property-inspector-message")?.textContent)
       .toContain("changed while this edit was prepared");
   });

@@ -2,6 +2,8 @@ import { createEffect, createMemo, createResource, createSignal, For, on, onClea
 import { errorText, host, type AppPropertyState, type EffectiveProperty, type LinkSuggestion, type PropertyInspector as PropertyInspectorData, type PropertyMoveOutcome, type PropertyMoveRequest, type PropertyPatch, type PropertyPatchEntry, type PropertyTarget } from "../../host";
 import { collectPaneDiagnostics, diagnosticSeverityLabel, type PaneDiagnostic } from "./paneDiagnostics";
 import { AddPropertyForm } from "./AddPropertyForm";
+import { plainLinks } from "./properties";
+import { CloseIcon, PlusIcon } from "../icons";
 import type { AppPart } from "./session";
 
 interface Props {
@@ -12,6 +14,8 @@ interface Props {
   disabled: () => boolean;
   onDiagnostics?: (diagnostics: PaneDiagnostic[]) => void;
   onEditInSource?: () => void;
+  /** The keys in the order the note holds them. Rows that no type declares follow it. */
+  keyOrder?: () => string[];
   /** Opens "Define a relation"; absent where definitions cannot be written. */
   onDefineRelation?: (name: string) => void;
   applyMarkdownPatch: (
@@ -150,6 +154,14 @@ function listItemControlSpec(field: PropertyInspectorData["fields"][number]): Li
   return { kind: "text" };
 }
 
+/** The control for a list whose items no schema describes: by what the list holds, when that is one kind. */
+function undeclaredItemSpec(field: PropertyInspectorData["fields"][number], items: unknown[]): ListItemControlSpec | null {
+  if (field.items != null) return null;
+  const kinds: ListItemControlSpec["kind"][] = ["link", "text", "number", "boolean"];
+  if (items.length === 0) return { kind: "text" };
+  return kinds.map((kind) => ({ kind })).find((spec) => items.every((item) => listItemMatches(spec, item))) ?? null;
+}
+
 function listItemMatches(spec: ListItemControlSpec, value: unknown): boolean {
   if (spec.kind === "enum") return spec.enumValues?.some((option) => JSON.stringify(option) === JSON.stringify(value)) ?? false;
   if (spec.kind === "number") return typeof value === "number" && Number.isFinite(value);
@@ -223,7 +235,8 @@ function NoteLinkPicker(props: NoteLinkPickerProps) {
         aria-expanded={matches().length > 0}
         aria-controls={listId}
         data-empty-slot={props.openOnEmpty ? "true" : undefined}
-        value={query() ?? selected() ?? props.value}
+        value={query() ?? plainLinks(selected() ?? props.value)}
+        title={plainLinks(props.value) === props.value ? undefined : props.value}
         disabled={props.disabled || choosing()}
         onFocus={() => {
           if (props.openOnEmpty && query() === null && props.value === "") setQuery("");
@@ -374,8 +387,11 @@ export function PropertyInspector(props: Props) {
     const snapshot = data();
     if (!snapshot) return [];
     const declared = new Set(snapshot.fields.map((field) => field.key));
+    const order = props.keyOrder?.() ?? [];
+    const place = (key: string) => (order.includes(key) ? order.indexOf(key) : order.length);
     const untyped = snapshot.properties
       .filter((property) => !declared.has(property.key) && directAt(property, snapshot.target))
+      .sort((left, right) => place(left.key) - place(right.key))
       .map<DirectInspectorRow>((value) => ({
         field: untypedField(value),
         value,
@@ -505,8 +521,8 @@ export function PropertyInspector(props: Props) {
     if (!spec) {
       return (
         <div class="property-inspector-list-readonly">
-          <span>This list item schema cannot be edited here.</span>
-          <button type="button" class="property-inspector-transfer" onClick={() => props.onEditInSource?.()}>Edit in source</button>
+          <span>This list can only be edited as YAML.</span>
+          <button type="button" class="property-inspector-transfer" onClick={() => props.onEditInSource?.()}>Edit YAML</button>
         </div>
       );
     }
@@ -516,7 +532,7 @@ export function PropertyInspector(props: Props) {
     return (
       <div class="property-inspector-list-editor" aria-label={`${field.key} transition list items`}>
         <For each={draft().items}>{(item, index) => (
-          <div class="property-inspector-list-item">
+          <div class="property-inspector-list-item" data-text={plainLinks(textValue(item.value))}>
             {listItemControl(
               field,
               spec,
@@ -549,7 +565,7 @@ export function PropertyInspector(props: Props) {
                   Object.entries(values).filter(([key]) => key !== item.draftKey && !key.startsWith(`${item.draftKey}:`)),
                 ));
               }}
-            >Remove</button>
+            ><CloseIcon aria-hidden="true" /></button>
           </div>
         )}</For>
         <Show when={draft().adding}>
@@ -582,8 +598,10 @@ export function PropertyInspector(props: Props) {
         <button
           type="button"
           class="property-inspector-add-item"
+          aria-label={`Add to ${field.key} transition input`}
+          title={`Add to ${field.key}`}
           onClick={() => updateTransitionListDraft(transition, field, snapshot, (current) => ({ ...current, adding: true }))}
-        >Add item</button>
+        ><PlusIcon aria-hidden="true" /></button>
         <Show when={!draft().confirmed}>
           <button
             type="button"
@@ -930,8 +948,8 @@ export function PropertyInspector(props: Props) {
     index: number,
     next: unknown,
     target: PropertyTarget,
+    spec: ListItemControlSpec | null,
   ): Promise<boolean> {
-    const spec = listItemControlSpec(field);
     if (!spec || !listItemMatches(spec, next)) {
       setMessage("This value does not match the declared list item type.");
       return false;
@@ -1292,6 +1310,8 @@ export function PropertyInspector(props: Props) {
         }}
         onBlur={(event) => {
           if (draft || spec.kind === "text") commitTyped(event.currentTarget.value);
+          // Left empty, the box for a new item goes away.
+          if (draft && !draftKeyPrefix && event.currentTarget.value === "") setAddingListItems((values) => ({ ...values, [field.key]: false }));
         }}
         onKeyDown={enter}
       />
@@ -1299,12 +1319,12 @@ export function PropertyInspector(props: Props) {
   }
 
   function listSlotControl(field: PropertyInspectorData["fields"][number], target: PropertyTarget) {
-    const spec = listItemControlSpec(field);
+    const spec = listItemControlSpec(field) ?? undeclaredItemSpec(field, []);
     if (!spec) {
       return (
         <div class="property-inspector-list-readonly">
-          <span>This list item schema cannot be edited here.</span>
-          <button class="property-inspector-transfer" onClick={() => props.onEditInSource?.()}>Edit in source</button>
+          <span>This list can only be edited as YAML.</span>
+          <button class="property-inspector-transfer" onClick={() => props.onEditInSource?.()}>Edit YAML</button>
         </div>
       );
     }
@@ -1319,7 +1339,7 @@ export function PropertyInspector(props: Props) {
   ) {
     const current = value?.value;
     const items = Array.isArray(current) ? current : [];
-    const spec = listItemControlSpec(field);
+    const spec = listItemControlSpec(field) ?? undeclaredItemSpec(field, items);
     const readOnly = !spec || !Array.isArray(current) || items.some((item) => !listItemMatches(spec, item));
     if (readOnly) {
       return (
@@ -1327,8 +1347,8 @@ export function PropertyInspector(props: Props) {
           <ul>
             <For each={items}>{(item) => <li>{item === null ? "Empty" : typeof item === "object" ? "Unsupported value" : textValue(item)}</li>}</For>
           </ul>
-          <span>This list item schema cannot be edited here.</span>
-          <button class="property-inspector-transfer" onClick={() => props.onEditInSource?.()}>Edit in source</button>
+          <span>This list can only be edited as YAML.</span>
+          <button class="property-inspector-transfer" onClick={() => props.onEditInSource?.()}>Edit YAML</button>
         </div>
       );
     }
@@ -1336,14 +1356,18 @@ export function PropertyInspector(props: Props) {
     return (
       <div class="property-inspector-list-editor" aria-label={`${field.key} list items`}>
         <For each={items}>{(item, index) => (
-          <div class="property-inspector-list-item">
+          <div
+            class="property-inspector-list-item"
+            data-text={plainLinks(textValue(item))}
+            onInput={({ currentTarget: tag, target: input }) => { tag.dataset.text = (input as HTMLInputElement).value; }}
+          >
             {listItemControl(
               field,
               typedSpec,
               item,
               index(),
               false,
-              (next) => writeListItem(field, index(), next, target),
+              (next) => writeListItem(field, index(), next, target, typedSpec),
             )}
             <button
               class="property-inspector-remove-item"
@@ -1351,20 +1375,25 @@ export function PropertyInspector(props: Props) {
               aria-label={`Remove ${field.key} item ${index() + 1}`}
               disabled={props.disabled() || busy()}
               onClick={() => void removeListItem(field, index(), target)}
-            >Remove</button>
+            ><CloseIcon aria-hidden="true" /></button>
           </div>
         )}</For>
         <Show when={addingListItems()[field.key]}>
           {listItemControl(field, typedSpec, null, items.length, true, async (next) =>
-            value ? writeListItem(field, items.length, next, target)
+            value ? writeListItem(field, items.length, next, target, typedSpec)
               : writeField(field, undefined, [next], target))}
         </Show>
         <button
           class="property-inspector-add-item"
           type="button"
           disabled={props.disabled() || busy()}
-          onClick={() => setAddingListItems((values) => ({ ...values, [field.key]: true }))}
-        >Add item</button>
+          aria-label={`Add to ${field.key}`}
+          title={`Add to ${field.key}`}
+          onClick={({ currentTarget: button }) => {
+            setAddingListItems((values) => ({ ...values, [field.key]: true }));
+            button.parentElement?.querySelector<HTMLElement>('[data-empty-slot="true"]')?.focus();
+          }}
+        ><PlusIcon aria-hidden="true" /></button>
       </div>
     );
   }
@@ -1493,7 +1522,6 @@ export function PropertyInspector(props: Props) {
   return (
     <section class="property-inspector" aria-label="Property inspector">
       <header class="property-inspector-head">
-        <h2>Properties</h2>
         <nav aria-label="Property scope">
           <Show when={data()} fallback={<span class="property-inspector-muted">{loaded.loading ? "Loading…" : "Unavailable"}</span>}>
             {(snapshot) => (
@@ -1535,19 +1563,27 @@ export function PropertyInspector(props: Props) {
                   setListDraftValues((values) => Object.fromEntries(Object.entries(values).filter(([key]) => !key.startsWith(`${field.key}:`))));
                 });
                 const body = readonly
-                  ? <span class="property-inspector-value" title={textValue(value()?.value)}>{textValue(value()?.value)}</span>
+                  ? <span class="property-inspector-value" title={textValue(value()?.value)}>{plainLinks(textValue(value()?.value))}</span>
                   : control(field, value, slot);
                 return (
                   <div ref={element} class="property-inspector-row" data-origin={value()?.origin ?? (slot ? "empty" : undefined)} data-conflict={value()?.conflicted ? (value()!.conflict_kind ?? "unknown") : undefined}>
                     <span class="property-inspector-key" title={conflictTitle(field.key, value())}>{field.key}</span>
                     {body}
-                    <span class="property-inspector-source">{value()?.origin === "catalog" ? "App" : slot ? "Empty" : "Direct"}</span>
                     <DefineButton name={field.key} value={value()} />
-                    <Show when={!slot && field.storage === "app" && value()?.origin === "catalog"}>
-                      <button class="property-inspector-transfer" disabled={props.disabled() || busy()} onClick={() => void transferField(field, "app")}>Promote to note</button>
-                    </Show>
-                    <Show when={!slot && field.storage === "app" && value()?.origin !== "catalog"}>
-                      <button class="property-inspector-transfer" disabled={props.disabled() || busy()} onClick={() => void transferField(field, "markdown")}>Demote to app</button>
+                    <Show when={!slot && (field.storage === "app" || value()?.origin === "catalog")}>
+                      <span class="property-inspector-foot">
+                        <Show when={value()?.origin === "catalog"}>
+                          <span class="property-inspector-source">Kept in the app</span>
+                        </Show>
+                        <Show when={field.storage === "app"}>
+                          <Show
+                            when={value()?.origin === "catalog"}
+                            fallback={<button class="property-inspector-transfer" disabled={props.disabled() || busy()} onClick={() => void transferField(field, "markdown")}>Demote to app</button>}
+                          >
+                            <button class="property-inspector-transfer" disabled={props.disabled() || busy()} onClick={() => void transferField(field, "app")}>Promote to note</button>
+                          </Show>
+                        </Show>
+                      </span>
                     </Show>
                   </div>
                 );
@@ -1601,18 +1637,19 @@ export function PropertyInspector(props: Props) {
 
             <Show when={indirectRows().length > 0}>
               <details class="property-inspector-inherited" open={inherited().length <= 5}>
-                <summary>Inherited / computed ({indirectRows().length})</summary>
+                <summary>From elsewhere <span class="property-inspector-count">{indirectRows().length}</span></summary>
+                <div class="property-inspector-list-inherited">
                 <For each={inherited()}>{(property) => (
                   <div class="property-inspector-row" data-origin={property.origin}>
                     <span class="property-inspector-key" title={property.key}>{property.key}</span>
                     <span class={`property-inspector-value${property.origin === "default" ? " property-inspector-muted" : ""}`} title={textValue(property.value)}>
-                      {textValue(property.value)}
+                      {plainLinks(textValue(property.value))}
                     </span>
+                    <span class="property-inspector-foot">
                     <span class="property-inspector-source">
                       {combined(snapshot(), property) ? "Combined" : sourceLabel(property, snapshot())}
-                      {property.inheritance_depth > 0 && ` · depth ${property.inheritance_depth}`}
+                      {property.inheritance_depth > 0 && `, ${property.inheritance_depth} ${property.inheritance_depth === 1 ? "level" : "levels"} up`}
                     </span>
-                    <DefineButton name={property.key} value={property} />
                     <Show when={!localValue(snapshot(), property.key) && overrideField(property)}>
                       {(field) => (
                         <button
@@ -1623,36 +1660,46 @@ export function PropertyInspector(props: Props) {
                         >{property.origin === "default" ? "Set value" : "Override here"}</button>
                       )}
                     </Show>
+                    </span>
+                    <DefineButton name={property.key} value={property} />
                   </div>
                 )}</For>
+                </div>
               </details>
             </Show>
 
-            <Show when={addableFields().length > 0}>
-              <select
-                class="property-inspector-add"
-                aria-label="Add property"
-                value=""
-                disabled={props.disabled() || busy()}
-                onChange={(event) => {
-                  const key = event.currentTarget.value;
-                  if (key) void addField(key);
-                  event.currentTarget.value = "";
-                }}
-              >
-                <option value="">Add property</option>
-                <For each={addableFields()}>{(field) => <option value={field.key}>{field.key}</option>}</For>
-              </select>
-            </Show>
-
-            {/* Keyed, so a half-typed property never carries over to another note or scope. */}
-            <Show keyed when={`${props.path}\n${targetId(snapshot().target) ?? ""}`}>
-              <AddPropertyForm
-                existing={[...snapshot().fields.map((field) => field.key), ...snapshot().properties.map((property) => property.key)]}
-                disabled={props.disabled() || busy()}
-                onAdd={addAnyProperty}
-              />
-            </Show>
+            <details
+              class="property-inspector-new"
+              ref={(details) => details.addEventListener("toggle", () => {
+                if (details.open) details.querySelector<HTMLElement>(".property-inspector-add-form input")?.focus();
+              })}
+            >
+              <summary><PlusIcon aria-hidden="true" />Add property</summary>
+              <Show when={addableFields().length > 0}>
+                <select
+                  class="property-inspector-add"
+                  aria-label="Add property"
+                  value=""
+                  disabled={props.disabled() || busy()}
+                  onChange={(event) => {
+                    const key = event.currentTarget.value;
+                    if (key) void addField(key);
+                    event.currentTarget.value = "";
+                  }}
+                >
+                  <option value="">Declared for this note</option>
+                  <For each={addableFields()}>{(field) => <option value={field.key}>{field.key}</option>}</For>
+                </select>
+              </Show>
+              {/* Keyed, so a half-typed property never carries over to another note or scope. */}
+              <Show keyed when={`${props.path}\n${targetId(snapshot().target) ?? ""}`}>
+                <AddPropertyForm
+                  existing={[...snapshot().fields.map((field) => field.key), ...snapshot().properties.map((property) => property.key)]}
+                  disabled={props.disabled() || busy()}
+                  onAdd={addAnyProperty}
+                />
+              </Show>
+            </details>
 
             <Show when={ruleFailures().length > 0}>
               <details class="property-inspector-inherited property-inspector-computed-failures">

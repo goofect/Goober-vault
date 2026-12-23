@@ -4,12 +4,10 @@ import { describe, expect, it } from "vitest";
 // WCAG 1.4.11: the edge of a field, menu or bordered button needs 3:1. --border-control has it
 // (tokens.test.mjs); --line is for separators and containers only.
 const CONTROLS = [
-  ".property-inspector-fill",
-  ".property-inspector-control:is(:hover, :focus-visible)",
+  '.property-inspector-control:not([type="checkbox"]):is(:hover, :focus-visible)',
   ".property-inspector-add-form button",
-  ".property-inspector-remove-item",
-  ".property-inspector-add-item",
-  ".property-inspector-transfer",
+  ".property-inspector-transition-action",
+  ".property-inspector-define",
 ];
 
 describe("property control edges", () => {

@@ -27,7 +27,7 @@ import {
 } from "./livePreview";
 import { requestClean } from "./sanitize";
 import { renderMath } from "./math";
-import { type FrontMatter, readFrontMatter } from "./properties";
+import { type FrontMatter, plainLinks, readFrontMatter } from "./properties";
 import { VIEW_BLOCK_SCOPE_ID } from "../theme/scope";
 
 type Block =
@@ -310,7 +310,7 @@ class PropertiesWidget extends WidgetType {
         raw.addEventListener("click", () => editAt(view, p.from));
         facet.append(raw);
       } else {
-        const value = p.kind === "list" ? p.items.join(", ") : p.value || "Empty";
+        const value = plainLinks(p.kind === "list" ? p.items.join(", ") : p.value || "Empty");
         facet.append(el("span", "cm-lp-property-value", value));
       }
       box.append(facet);

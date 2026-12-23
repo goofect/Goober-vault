@@ -35,7 +35,7 @@ function DockIcon(props: { name: string; label: string }) {
   const Icon = dockIcons[props.name];
   return Icon
     ? <Icon class="icon" aria-hidden="true" />
-    : <span aria-hidden="true">{props.label.slice(0, 1).toLocaleUpperCase()}</span>;
+    : <span aria-hidden="true">{props.label}</span>;
 }
 
 type PanelChoice = { id: string; name: string; icon: string; badgeView: string | null };

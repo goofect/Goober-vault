@@ -151,12 +151,12 @@ describe("property rows across an index update", () => {
     await settle();
     root.querySelector<HTMLButtonElement>('[role="option"]')!.click();
     await settle();
-    expect(input.value).toBe("[[entry]]");
+    expect(input.value).toBe("entry");
 
     await update({ owner: "[[Bravo]]" });
 
     expect(control("owner")).toBe(input);
-    expect(input.value).toBe("[[Bravo]]");
+    expect(input.value).toBe("Bravo");
   });
 
   it("keeps focus on an inherited row's button and on the scope crumb", async () => {
