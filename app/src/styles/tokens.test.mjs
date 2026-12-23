@@ -227,8 +227,6 @@ describe("default theme contrast (WCAG 2.1 AA)", () => {
 
 describe("the app's own typefaces", () => {
   const faces = [...`${read("./fonts.css")}${read("./fonts-more.css")}`.matchAll(/@font-face\s*\{([^}]*)\}/g)].map((match) => match[1]);
-  const family = (name) => read("./tokens.css").match(new RegExp(`--${name}:\\s*"?([^",;]+)`))?.[1];
-
   it("ship with the app, with their licenses", () => {
     for (const face of faces) {
       const file = face.match(/url\("([^"]+)"\)/)?.[1];
@@ -238,9 +236,9 @@ describe("the app's own typefaces", () => {
     expect(licenses.match(/SIL OPEN FONT LICENSE Version 1\.1/g)).toHaveLength(2);
   });
 
-  it("cover the weights the app draws text and headings in", () => {
+  it("cover the weights of text and of headings", () => {
     const has = (name, weight) => faces.some((face) => face.includes(`"${name}"`) && face.includes(`font-weight: ${weight}`) && face.includes("-latin-"));
-    for (const [name, weights] of [[family("font-ui"), [400, 600]], [family("font-heading"), [600, 700]]]) {
+    for (const [name, weights] of [["IBM Plex Mono", [400, 600]], ["Poppins", [600, 700]]]) {
       for (const weight of weights) expect(has(name, weight), `${name} ${weight}`).toBe(true);
     }
   });
@@ -262,6 +260,13 @@ describe("component styles", () => {
     const literal = /#(?:[\da-f]{8}|[\da-f]{6}|[\da-f]{3,4})\b|\b(?:rgba?|hsla?|oklch|oklab)\(/i;
     const found = sheets.filter(({ name, line }) => literal.test(line) && !(name === "features/looks/looks.css" && /^\s*\.look-/.test(line)));
     expect(found).toEqual([]);
+  });
+
+  it("keep a board card inside the height the list gives it", () => {
+    // Cards are placed one card height apart, so padding and border must not add to it.
+    const card = sheets.find(({ line }) => /^\s*\.workspace-board-card \{/.test(line));
+    expect(card.line).toContain("box-sizing: border-box;");
+    expect(card.line).toContain("height: calc(var(--workspace-board-card-height) - var(--space));");
   });
 
   it("take their high layers from the layer tokens", () => {

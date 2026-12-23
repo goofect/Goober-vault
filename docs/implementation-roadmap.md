@@ -54,7 +54,7 @@ It rests on three promises:
 2. Choose "Define" on it. The app asks simple questions and writes the file.
 3. Edit that file by hand, if you want full control.
 
-The ontology is part of the notes app, not an add-on. There is no "Ontology Mode," no separate "Concept Manager," and no parallel set of panels. The app writes only what the user chose, and ships no starter content beyond one design it saves as ordinary files (`REQ-WRK-50`).
+The ontology is part of the notes app, not an add-on. There is no "Ontology Mode," no separate "Concept Manager," and no parallel set of panels. The app writes only what the user chose, and ships no starter content.
 
 ### What this app is not
 
@@ -1662,6 +1662,15 @@ The buttons, checkboxes and menus of a saved view MUST be drawn from the theme's
 - **Basis:** INV-OPEN-01
 - **Detail:** [Queries and views](spec/queries-and-views.md#view-controls)
 
+#### REQ-VUE-32: A list and a table can be swapped on screen
+
+A list view MUST offer to be drawn as a table, and a table as a list, without writing anything or running the query again. "Save as view" MUST keep the kind shown. No other kind may be saved in place of a list or table.
+
+- **Done when:** The tests "draws a list as a table without writing, and save keeps what is shown" and `saving_an_expression_panel_resolves_its_source_from_the_layout` pass.
+- **Approval:** provisional
+- **Basis:** INV-SAFE-01
+- **Detail:** [Queries and views](spec/queries-and-views.md#view-controls)
+
 ### EDT: Editor and inspector
 
 #### REQ-EDT-01: Paste and drop images
@@ -2108,14 +2117,14 @@ A layout MUST be able to hold a row of buttons (`buttons`) and a line of text (`
 - **Basis:** INV-OPEN-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#layouts)
 
-#### REQ-WRK-33: The app ships its own look, typefaces included
+#### REQ-WRK-33: A plain look is built in, and shipped typefaces are not fetched
 
-The look the app starts with MUST be the same on every device, so the typefaces it names MUST ship with the app, with their licenses, and MUST NOT be fetched. It MUST exist in light and dark with the contrast of `REQ-WRK-13`. A mark that color alone would carry MUST have a shape or a weight as well. A theme, a look, or the vault's own CSS MUST be able to replace all of it, and a typeface chosen for a note or for all notes MUST reach the headings too.
+The look built into the app MUST be plain: neutral surfaces, one accent, the device's own typefaces, and no marks or glow. It MUST exist in light and dark with the contrast of `REQ-WRK-13`. The typefaces the app ships for themes and looks to name MUST ship with their licenses and MUST NOT be fetched. A mark that color alone would carry MUST have a shape or a weight as well. A theme, a look, or the vault's own CSS MUST be able to replace all of it, and a typeface chosen for a note or for all notes MUST reach the headings too.
 
 - **Done when:** `tokens.test.mjs`, `contrast_reference_matches_the_shipped_light_and_dark_tokens`, `a_font_only_theme_uses_the_readable_shipped_base_palette`, and "carries the tags of rules and the note's own look, and says when the look sets colors or a typeface" in `Editor.test.tsx` pass.
 - **Approval:** approved
 - **Basis:** INV-OPEN-01
-- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#the-look-the-app-starts-with)
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#the-built-in-look)
 
 #### REQ-WRK-34: A picture button says its name
 
@@ -2256,14 +2265,14 @@ A floating piece MUST be able to be locked, so that Arrange does not move, size 
 - **Basis:** INV-OPEN-01, INV-SAFE-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#floating-pieces)
 
-#### REQ-WRK-50: A folder starts with a design in ordinary files
+#### REQ-WRK-50: A folder gets no design unless the person makes one
 
-A folder that has no theme or layout of its own MUST get the starting design as a theme file and a layout file, and MUST open in that layout. The files MUST be written once: one that the person changes or deletes MUST stay that way. An existing file MUST NOT be replaced, and a folder opened read-only MUST NOT be written to.
+Opening a folder MUST NOT write a theme or a layout into it: a folder with neither shows the built-in look and layout. A `layouts.json` that names a layout MUST open the folder in that layout, and MUST leave a later choice alone. Theme and layout files that a folder already holds are the person's and MUST NOT be changed or removed.
 
-- **Done when:** `an_empty_folder_gets_the_starting_design_with_nothing_to_report`, `a_starting_file_that_is_deleted_or_changed_stays_that_way`, `a_folder_with_a_theme_or_a_layout_of_its_own_is_left_alone`, and "opens in the layout the folder names, and leaves a later choice alone" in `vault.test.ts` pass.
+- **Done when:** `opening_an_empty_folder_saves_no_theme_or_layout`, and "opens in the layout the folder names, and leaves a later choice alone" in `vault.test.ts` pass.
 - **Approval:** approved
 - **Basis:** INV-OPEN-01, INV-SAFE-01
-- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#the-design-a-folder-starts-with)
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#the-layout-a-folder-opens-in)
 
 #### REQ-WRK-51: Open notes can be kept in tabs
 
