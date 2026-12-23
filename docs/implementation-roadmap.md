@@ -1671,9 +1671,9 @@ Raw HTML shown in the app MUST pass the sanitizer, which removes active content.
 
 #### REQ-EDT-04: The inspector leads with what is set here
 
-The inspector MUST show a scope's own properties first, group more than five inherited or computed ones, and keep unused optional fields behind "Add property". While it is on screen, the note it shows MUST NOT show the same properties a second time.
+The inspector MUST show a scope's own properties first, group more than five inherited or computed ones, and keep unused optional fields behind "Add property". Without any layout, a button over the note MUST open the inspector for that note, and the text MUST NOT move or change width for it. While a `record` panel beside the note shows it, the note MUST NOT show the same properties a second time.
 
-- **Done when:** `PropertyInspector.test.tsx` and `RecordPanel.test.tsx` pass.
+- **Done when:** `PropertyInspector.test.tsx`, `RecordPanel.test.tsx`, and "shows them in a card behind a button, and leaves them to a panel beside the note" in `Editor.test.tsx` pass.
 - **Approval:** approved
 - **Detail:** [Editor and inspector](spec/editor-and-inspector.md#the-inspector)
 
@@ -2117,6 +2117,64 @@ The panel that changes a look MUST have its own place beside what it styles and 
 - **Basis:** INV-OPEN-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#a-look-for-tabs-the-status-bar-and-menus)
 
+#### REQ-WRK-36: The window and its menus work from the keyboard
+
+Commands MUST move the focus to the next and the previous part of the window (`F6` and `Shift+F6`), also while typing, and a part MUST give the focus back to what had it there. A context menu MUST open from the pointer and from the keyboard (`Shift+F10` or the Menu key), MUST be walkable with the arrow keys, `Home`, `End`, and first letters, MUST say which items are on and which cannot be used, and on closing with `Escape` MUST give the focus back.
+
+- **Done when:** `regions.test.ts` and `ContextMenu.test.tsx` pass.
+- **Approval:** approved
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#moving-and-menus-by-keyboard)
+
+#### REQ-WRK-37: The focus outline and reduced motion are guarded
+
+While the vault's CSS is applied, the app MUST keep an outline on what has the keyboard focus, and when the system asks for reduced motion the app MUST stop animations and transitions, whatever that CSS says. Each guard MUST be a switch of this device, kept outside the vault, that starts on and that a command turns off and on.
+
+- **Done when:** `freeFormProtection.test.mjs` and `guards.test.ts` pass.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Free-form CSS](free-form-css.md#13-cascade-and-protected-rules)
+
+#### REQ-WRK-38: The palette finds a command from a few letters
+
+The command palette MUST match typed text against the start of a command's words and their first letters, not only a run of its title, MUST list the better match first and, among equals, the command used last on this device, and MUST show a command's icon where the command has one.
+
+- **Done when:** `rank.test.ts` and `CommandPalette.test.tsx` pass.
+- **Approval:** approved
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#finding-a-command)
+
+#### REQ-WRK-39: An empty window says what to do next
+
+With no folder open, and in a note pane with no note, the app MUST offer the next commands as buttons with the keys in effect for them, taken from the command registry, and MUST NOT offer a command that writes in a read-only folder.
+
+- **Done when:** `StartActions.test.tsx` passes.
+- **Approval:** approved
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#where-to-start)
+
+#### REQ-WRK-40: Icon names can be shown
+
+A command MUST turn on and off the name written beside each picture button. It MUST be a switch of this device that starts off.
+
+- **Done when:** `iconNames.test.ts` passes.
+- **Approval:** approved
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#names-for-picture-buttons)
+
+#### REQ-WRK-41: A layout says where a note keeps its properties
+
+An `editor` panel MUST be able to say where its notes show their properties: in a card behind a button, above the text, below the text, in a strip along the bottom, or not at all. Arrange MUST offer these without editing JSON. In every place the values MUST be changed as in the inspector (`REQ-EDT-04`). A note whose properties are not shown MUST still open them when the command asks. A place that is not one of these MUST be reported, and the card is used.
+
+- **Done when:** "puts them where the layout says, and opens the card for hidden ones when asked" in `Editor.test.tsx`, "chooses where a note keeps its properties" in `Arrange.test.tsx`, "tells a note's panel where the properties go, and says nothing of it otherwise" in `layoutProjection.test.ts`, and `a_note_says_where_its_properties_go_and_an_unknown_place_is_reported` pass.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#layouts)
+
+#### REQ-WRK-42: You can go back and forward
+
+The app MUST let you go back to the note you were on before, and forward again, from the keyboard, from the mouse's side buttons where the system passes them to the app, and from controls on the bar over the note. A renamed or moved note MUST keep its place, and a note that can no longer be opened MUST be passed over. The history MUST NOT be written to the vault and MUST NOT carry over to another folder.
+
+- **Done when:** `noteHistory.test.tsx` passes.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#commands-and-keys)
 
 ### EXT: Extensions and CLI
 

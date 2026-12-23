@@ -33,6 +33,9 @@ vi.mock("../rules", () => ({
 import type { EditorBackend } from "./contract";
 import { Editor, type EditorProps } from "./Editor";
 import { adoptLooks } from "../looks/looks";
+import { showPropertiesOf } from "./shownProperties";
+import type { NotePropertiesPlace } from "../../host";
+import { setState } from "../../state/vault";
 
 let dispose: (() => void) | undefined;
 afterEach(() => {
@@ -47,7 +50,7 @@ async function open(
   path: string,
   text: string,
   indexVersion: () => number = () => 1,
-  actions: Pick<EditorProps, "onFollowLink" | "onInstantiate"> = {},
+  actions: Pick<EditorProps, "onFollowLink" | "onInstantiate" | "properties" | "propertiesPlace"> = {},
 ) {
   const saved: SourceEdit[][][] = [];
   const revision = { size: text.length, mtime_ms: 1, hash: "h0" };
@@ -332,5 +335,68 @@ describe("Editor title", () => {
     expect(document.activeElement).toBe(title);
     title.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
     expect(document.activeElement).not.toBe(title);
+  });
+});
+
+describe("a note's properties (REQ-EDT-04)", () => {
+  it("shows them in a card behind a button, and leaves them to a panel beside the note", async () => {
+    const [beside, setBeside] = createSignal<string>();
+    await open("Alpha.md", "---\nstatus: open\n---\nbody", undefined, {
+      properties: (_place, close) => <button class="own-properties" onClick={close} />,
+    });
+    const editor = document.querySelector(".editor")!;
+    const own = () => editor.querySelector<HTMLButtonElement>(".own-properties");
+    const button = () => editor.querySelector<HTMLButtonElement>('button[aria-label="Properties"]');
+    expect(own()).toBeNull();
+    // The line of names and values in the text is for an editor without the card.
+    expect(editor.hasAttribute("data-properties-shown")).toBe(true);
+    button()!.click();
+    expect(button()!.getAttribute("aria-expanded")).toBe("true");
+    own()!.click();
+    expect(own()).toBeNull();
+    expect(document.activeElement).toBe(button());
+
+    setState("current", "Alpha.md");
+    commands.find((command) => command.id === "note.properties")!.run();
+    expect(own()).not.toBeNull();
+
+    const stop = render(() => { showPropertiesOf(beside); return null; }, document.createElement("div"));
+    setBeside("Alpha.md");
+    expect([own(), button()]).toEqual([null, null]);
+    setBeside(undefined);
+    expect(own()).not.toBeNull();
+    stop();
+    setState("current", null);
+  });
+
+  it("puts them where the layout says, and opens the card for hidden ones when asked", async () => {
+    const [place, setPlace] = createSignal<NotePropertiesPlace>("above");
+    await open("Alpha.md", "---\nstatus: open\n---\nbody", undefined, {
+      properties: (at, close) => <div class="note-properties" data-place={at}><button onClick={close} /></div>,
+      get propertiesPlace() { return place(); },
+    });
+    const editor = document.querySelector(".editor")!;
+    const own = () => [...editor.querySelectorAll<HTMLElement>(".note-properties")];
+    const goTo = () => commands.find((command) => command.id === "note.properties")!.run();
+    setState("current", "Alpha.md");
+
+    expect(own().map((each) => each.nextElementSibling?.className)).toEqual(["editor-surface"]);
+    setPlace("below");
+    expect(own().map((each) => each.previousElementSibling?.className)).toEqual(["editor-surface"]);
+    setPlace("strip");
+    expect(own().map((each) => [each.dataset.place, each === editor.lastElementChild])).toEqual([["strip", true]]);
+    expect(editor.querySelector('button[aria-label="Properties"]')).toBeNull();
+    goTo();
+    expect(document.activeElement).toBe(own()[0].querySelector("button"));
+
+    setPlace("hidden");
+    expect(own()).toEqual([]);
+    expect(editor.hasAttribute("data-properties-shown")).toBe(true);
+    goTo();
+    expect(own().map((each) => each.dataset.place)).toEqual(["card"]);
+    own()[0].querySelector("button")!.click();
+    expect(own()).toEqual([]);
+    expect(editor.querySelector(".cm-editor")!.contains(document.activeElement)).toBe(true);
+    setState("current", null);
   });
 });
