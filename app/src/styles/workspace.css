@@ -10,7 +10,7 @@
   .floating-layer { @apply pointer-events-none absolute inset-0 overflow-hidden; z-index: var(--layer-float); }
   /* With a piece afloat, the spaces keep their own layers, Dockview's handles included, to themselves. */
   .workspace-shell:has(> .floating-layer > *) :is(.workspace-main, .workspace-dock-root) { isolation: isolate; }
-  .floating-piece { @apply pointer-events-auto absolute flex flex-col overflow-hidden border border-line bg-bg text-fg; }
+  .floating-piece { @apply pointer-events-auto absolute box-border flex flex-col overflow-hidden border border-line bg-bg text-fg; }
   .floating-piece[data-bare] { border-color: transparent; background: transparent; }
   .floating-content { @apply min-h-0 min-w-0 flex-1; }
   /* Pieces with nothing to work in: words, a picture, a rule, a drawn shape (REQ-WRK-38). Each is
