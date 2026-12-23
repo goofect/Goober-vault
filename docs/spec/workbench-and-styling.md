@@ -24,7 +24,7 @@ The `diagnostics` panel is the Problems panel. **All** lists vault diagnostics, 
 
 For screen readers, the workspace's centre is the page's one main landmark and holds its level-one heading, the folder's name. A note pane is a named group, not a landmark, because there can be several.
 
-`id` and `name` are optional. `id` defaults to `<layout-id>:<tree-path>:<kind>` and `name` to a word for the kind, such as "Note", "Files", "Properties" or "Problems" (`REQ-WRK-05`). `follow_focus: true` tracks the last focused editor (`REQ-WRK-06`). Without a usable layout the app opens its fallback of file tree, editor, and record (`REQ-WRK-04`). The layout maker is described in [free-form-css.md](../free-form-css.md#4-layout-maker) (`REQ-WRK-08`, `REQ-WRK-09`).
+`id` and `name` are optional. `id` defaults to `<layout-id>:<tree-path>:<kind>` and `name` to a word for the kind, such as "Note", "Files", "Properties" or "Problems" (`REQ-WRK-05`). `follow_focus: true` tracks the last focused editor (`REQ-WRK-06`). Without a usable layout the app opens its fallback of file tree and editor (`REQ-WRK-04`). A button over the note opens its properties there (`REQ-EDT-04`). The layout maker is described in [free-form-css.md](../free-form-css.md#4-layout-maker) (`REQ-WRK-08`, `REQ-WRK-09`).
 
 A list that cannot be read, such as the tags or the notes in "Go to note", says why instead of looking empty. The Problems panel announces loading only before a list's first reply.
 
@@ -38,6 +38,18 @@ A list that cannot be read, such as the tags or the notes in "Go to note", says 
 ```
 
 A button has either a `command`, by its ID in the command registry, or a `layout`, by its ID. Without a `label` it shows the name of what it does. One whose command or layout is not there is shown but cannot be pressed, and says why. An item with neither, or with both, is left out and reported as `layout_button_invalid`. Alone in a space, neither piece shows a tab. In Arrange, tick "Buttons" or "Heading" in a space's panel and fill them in below the list.
+
+**A note's properties.** An `editor` panel may carry `properties`, which says where its notes show them (`REQ-WRK-41`):
+
+| Value | Where |
+| --- | --- |
+| `card` | In a card that a button over the note opens. The same as leaving the member out |
+| `above` | In boxes above the text |
+| `below` | In boxes under the text, before "Linked from" |
+| `strip` | In one line along the bottom of the note's space, which stays while the text scrolls. It scrolls sideways when there are many |
+| `hidden` | Nowhere. The command `note.properties` still opens the card |
+
+Any other value is reported as `layout_properties_invalid`, and the card is used. In Arrange, a space that holds a note has a small picture of each place below its list of panels. A `record` panel on screen for the same note takes the place of all of them (`REQ-EDT-04`).
 
 A dock may carry `size`, its share of the window from 0.02 to 0.9. Without one it is 0.2. A value outside that range is reported as `layout_dock_size_invalid` and 0.2 is used. A size this device has set by dragging still wins (`REQ-WRK-09`).
 
@@ -61,6 +73,7 @@ Arrange shows the window as a plan and lets you draw the layout (`REQ-WRK-26`). 
 | Drag a line | Only the spaces that touch it change size. Pushed all the way over, it removes a space |
 | Drag a name onto another space | The two swap |
 | Click a space | Choose its panels and saved views, divide it into 2, 3 or 4, swap it or remove it |
+| Choose a small page in a note's space | The note's properties go where the page shows them (`REQ-WRK-41`) |
 | Tick "Keep this width" or "Keep this height" in a space's panel | The space keeps the size it is drawn at when the window changes. Moving its line changes the size it keeps |
 | Click a line | Set its thickness, style and color, even out both sides, or rub it out |
 | Choose "Text, color and border" in a space's panel | Arrange closes and the space's look opens beside it (`REQ-WRK-31`) |
@@ -85,7 +98,7 @@ While a modal dialog is open, a key runs no command behind it. Zoom still works,
 
 "Go to note" (`note.open`, `Mod+K`) opens the same palette on the folder's notes, matched by name or alias. Declared concepts are left out (`REQ-WRK-01`).
 
-**Back and forward.** `note.back` and `note.forward` (Ctrl or Cmd, Alt and the left or right arrow) go through the notes you have been on (`REQ-WRK-36`), as do two arrows at the start of the bar over the note and, where the system passes them to the app, the mouse's side buttons (the Linux web view does not). An arrow is off when there is nowhere to go that way. Going back and then opening another note drops the way forward. The last 100 notes are kept in memory, so the history starts empty with the app and with each folder. A note renamed or moved, alone or with its folder, keeps its place. One that is gone is passed over, unless it holds unsaved text.
+**Back and forward.** `note.back` and `note.forward` (Ctrl or Cmd, Alt and the left or right arrow) go through the notes you have been on (`REQ-WRK-42`), as do two arrows at the start of the bar over the note and, where the system passes them to the app, the mouse's side buttons (the Linux web view does not). An arrow is off when there is nowhere to go that way. Going back and then opening another note drops the way forward. The last 100 notes are kept in memory, so the history starts empty with the app and with each folder. A note renamed or moved, alone or with its folder, keeps its place. One that is gone is passed over, unless it holds unsaved text.
 
 "Show tags" and "Show outline" open the sidebar if it is hidden or its dock is folded, and move focus to the chosen tab.
 
@@ -95,8 +108,31 @@ Rule: REQ-WRK-34.
 
 - **One tooltip.** The app draws one tooltip for everything (`features/icons/tooltip.ts`). An element asks for it with `data-tip="…"`, and `data-command="id"` adds that command's key. A button, summary, tab, or `role="button"` element that holds a picture and no words gets it from its `title`, or else its `aria-label`, without asking. While the tooltip is open the `title` is set aside, so the system's own tooltip does not cover it.
 - **When.** On hover after half a second, at once on a neighbor, and at once on keyboard focus. Not on touch, and not on the focus a click gives.
+- **Names shown.** The command "Show icon names: on or off" writes each name beside its picture, on this device (`REQ-WRK-40`).
 - **Leaving.** Escape closes the tooltip and nothing behind it. A press, a scroll of the control, or losing the window closes it too.
 - **The button.** `IconButton` (`features/icons/IconButton.tsx`) is the component for a new picture button. One that cannot be used takes `aria-disabled`, so it can still be reached and its name read.
+
+### Moving and menus by keyboard
+
+Rule: REQ-WRK-36.
+
+- **Parts.** `F6` goes to the next space, dock, or the status bar, and `Shift+F6` to the one before (`features/commands/regions.ts`). They are found by `data-part`. A part with nothing that takes focus is passed over.
+- **Menus.** `attachContextMenu(element, items)` gives any element one menu for right click, `Shift+F10`, and the Menu key. An item may be checked, unusable, or start a new group. There are no submenus.
+
+### Finding a command
+
+Rule: REQ-WRK-38.
+
+- **Matching.** In order: the title starts with the text; each typed word starts a word of the title ("sho pro"); the first letters ("sp"); the text is anywhere in the title or id.
+- **Used last.** The last eight commands run from the palette are kept on this device and come first among equals.
+- **Icons.** `features/commands/commandIcons.ts` holds the icon of each command that has one. A menu or button for the same action uses the same icon.
+
+### Where to start
+
+Rule: REQ-WRK-39.
+
+- **No folder open.** The "Open folder" button, and under it the command palette with its key.
+- **No note open.** "New note", "Go to note", and the command palette, each with its key.
 
 ## Constructors
 
@@ -173,7 +209,7 @@ The chosen sidebar tab is underlined, so color is not its only mark, and the tab
 
 Minimal vintage: one ruled sheet on blush paper, plum ink, and a red mark (`REQ-WRK-33`). Dark turns it around, with cream ink on plum.
 
-- **Lines.** A margin of paper goes around the window, and a thin line (`--border-subtle`) around and between everything. Corners are square (`--radius`) and nothing has a shadow (`--shadow`). The folder's name, the note's path, and the head of the properties share one height, `--bar-height`, so their line runs across the window. On a narrow window the margin goes.
+- **Lines.** A margin of paper goes around the window, and a thin line (`--border-subtle`) around and between everything. Corners are square (`--radius`) and nothing has a shadow (`--shadow`). The folder's name, the note's path, and the head of a properties panel share one height, `--bar-height`, so their line runs across the window. On a narrow window the margin goes.
 - **Typefaces.** IBM Plex Mono for the app's words and for text (`--font-ui`, `--font-text`, `--font-code`), and Poppins for names and headings (`--font-heading`). Both ship with the app under the SIL Open Font License 1.1; the license texts are in `font-licenses.txt` beside the app's page. A letter neither has is drawn in the device's own font.
 - **The mark.** `--ornament` is for shapes and lines and never for text, since it does not reach 4.5:1. The open note is bold with a small burst where its icon was. A link in a note keeps the text's color and has a thick line of `--ornament` under it.
 - **Changing it.** A theme that sets `--color-accent` moves the mark along with it, and one that sets `--font-text` moves the headings along with the text, as does a look with its own typeface. A look with its own colors draws the mark in a color near its own text.

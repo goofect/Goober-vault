@@ -184,6 +184,17 @@ pub struct LayoutLine {
     pub color: Option<String>,
 }
 
+/// Where an open note shows its properties. Without one, they are in a card that a button opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum NotePropertiesPlace {
+    Card,
+    Above,
+    Below,
+    Strip,
+    Hidden,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum LayoutLineStyle {
@@ -593,6 +604,9 @@ pub enum LayoutPanelEntry {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         target: Option<LayoutPanelTarget>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        properties: Option<NotePropertiesPlace>,
         #[ts(type = "unknown")]
         raw: Value,
     },
@@ -4138,13 +4152,29 @@ fn parse_panel(
             }
             let follow_focus = explicit_focus.unwrap_or(kind == "record" && target.is_none());
             match kind {
-                "editor" => LayoutPanelEntry::Editor {
-                    id,
-                    name,
-                    follow_focus,
-                    target,
-                    raw,
-                },
+                "editor" => {
+                    // A place it does not know is reported, and the note keeps the usual one.
+                    let properties = object.get("properties").and_then(|value| {
+                        let place = NotePropertiesPlace::deserialize(value).ok();
+                        if place.is_none() {
+                            diagnostics.push(LayoutDiagnostic {
+                                path: format!("{path}/properties"),
+                                code: "layout_properties_invalid".into(),
+                                message: "A note's properties can be in a card, above, below, in a strip, or hidden."
+                                    .into(),
+                            });
+                        }
+                        place
+                    });
+                    LayoutPanelEntry::Editor {
+                        id,
+                        name,
+                        follow_focus,
+                        target,
+                        properties,
+                        raw,
+                    }
+                }
                 "record" => LayoutPanelEntry::Record {
                     id,
                     name,
