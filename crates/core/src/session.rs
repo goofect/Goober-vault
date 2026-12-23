@@ -32,8 +32,8 @@ use crate::block_ops::{
 };
 use crate::catalog::{AppPropertyWrite, Catalog, CatalogDeviceState, CatalogSyncState};
 use crate::index::{
-    Backlink, IdentityReview, Index, IndexReader, LinkSuggestion, NoteAnchors, PropertyKey,
-    SyncReport, SyncScope, TagCount,
+    Backlink, IdentityReview, Index, IndexReader, LinkSuggestion, NoteAnchors, OutgoingLink,
+    PropertyKey, SyncReport, SyncScope, TagCount,
 };
 use crate::markdown::analyze;
 use crate::metadata::{PropertyPatch, PropertyTarget};

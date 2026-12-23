@@ -65,6 +65,53 @@ where
         Ok(backlinks)
     }
 
+    /// The notes the note at `source_path` links to, in the order written. A link no file
+    /// matches is `missing`. Attachments, `ref:` links and links to the note itself are left out.
+    pub fn outgoing(&self, vault: &Vault, source_path: &str) -> Result<Vec<OutgoingLink>> {
+        let entry = vault.lookup(source_path)?;
+        if entry.kind != EntryKind::Note {
+            return Err(crate::Error::NotANote(source_path.to_string()));
+        }
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT l.target_raw, l.kind, l.line
+             FROM links l JOIN files f ON f.file_id = l.source_file_id
+             WHERE f.path = ?1 ORDER BY l.line, l.link_id",
+        )?;
+        let rows = stmt.query_map([source_path], |r| {
+            let kind = match r.get::<_, String>(1)?.as_str() {
+                "embed" => LinkKind::Embed,
+                "markdown" => LinkKind::Markdown,
+                _ => LinkKind::Wikilink,
+            };
+            Ok((r.get::<_, String>(0)?, kind, r.get::<_, u32>(2)?))
+        })?;
+        let mut links = Vec::new();
+        for row in rows {
+            let (target, kind, line) = row?;
+            let decoded = link_name(&target, kind);
+            let name = decoded.split(['#', '|']).next().unwrap_or("").trim();
+            if name.is_empty() || name.to_ascii_lowercase().starts_with("ref:") {
+                continue;
+            }
+            let (path, missing) = match vault.resolve_link(&decoded) {
+                Some(found) if found.kind == EntryKind::Note && found.path != source_path => {
+                    (found.path.clone(), false)
+                }
+                Some(_) => continue,
+                None if names_a_file(name) => continue,
+                None if is_note(Path::new(name)) => (name.to_string(), true),
+                None => (format!("{name}.md"), true),
+            };
+            links.push(OutgoingLink {
+                target,
+                line,
+                path,
+                missing,
+            });
+        }
+        Ok(links)
+    }
+
     pub(crate) fn indexed_note_revision(
         &self,
         path: &str,
@@ -838,4 +885,17 @@ fn merge_suggestions(
         merged.extend(next);
     }
     merged
+}
+
+/// Whether a link that matches nothing asks for an attachment rather than a note. A dot alone
+/// does not say so: "Release 1.2" is a note's name.
+fn names_a_file(name: &str) -> bool {
+    const TYPES: &[&str] = &[
+        "png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "avif", "pdf", "mp3", "wav", "m4a",
+        "ogg", "mp4", "mov", "webm", "zip", "canvas",
+    ];
+    Path::new(name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| TYPES.iter().any(|t| e.eq_ignore_ascii_case(t)))
 }
