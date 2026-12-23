@@ -1,4 +1,4 @@
-// The theme editor (REQ-WRK-54): the colors, shapes and typefaces of the theme drawn now, changed
+// The theme editor (REQ-WRK-55): the colors, shapes and typefaces of the theme drawn now, changed
 // in place. Every change is one checked save to the theme's file.
 
 import { type Component, createEffect, createMemo, createSignal, For, Match, on, onCleanup, onMount, Show, Switch } from "solid-js";

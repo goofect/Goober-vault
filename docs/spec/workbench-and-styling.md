@@ -66,6 +66,8 @@ A dock may carry `size`, its share of the window from 0.02 to 0.9. Without one i
 
 **Sides.** `side.left`, `side.right` and `side.bottom` fold the dock on that side to its strip and open it again (`REQ-WRK-53`; Ctrl or Cmd, Alt and backslash for the right, Ctrl or Cmd and J for the bottom). They change this device only, and say so when the layout has nothing there.
 
+**A space's menu.** A right click on a space's tabs, buttons or background offers what the buttons do: fill the window, fold to a strip and, in a vault that can be written, style the space (`REQ-WRK-54`). A right click on a text field, the editor, selected text, a link, a picture or anything with a menu of its own is left to it.
+
 **Keeping a size.** A space or a dock may carry `keep`, such as `"keep": { "width": 240 }`, with a width, a height, or both, from 20 to 10,000 pixels (`REQ-WRK-29`). When the window changes size, it keeps that and the others share the rest in their own proportion. A width kept by one space holds for the whole column it is in, and a height for the whole row. It gives way only when a space that stretches would get under 100 pixels, or when every space in the row keeps its size. A dock uses the direction it is sized in, takes at most half the window, and `keep` goes before `size`. A value that cannot be used is reported as `layout_keep_invalid`, and the space stretches. Dragging a space that keeps its size stores the new pixels in this device's `kept_sizes`.
 
 ### Floating pieces
@@ -301,7 +303,7 @@ The chosen sidebar tab is underlined, so color is not its only mark, and the tab
 
 ### Editing a theme
 
-"Edit theme" in the palette opens a panel beside the workspace for the theme drawn now (`REQ-WRK-54`). It takes the style panel's place, and the style panel takes it back while open.
+"Edit theme" in the palette opens a panel beside the workspace for the theme drawn now (`REQ-WRK-55`). It takes the style panel's place, and the style panel takes it back while open.
 
 - **What it changes.** Colors, through the app's own color picker, with an opacity for lines, the selection and the highlight. Shapes and spacing. The four typefaces. Gradients and shadow lists, typed as text.
 - **Saving.** Each change is one save. The core checks the whole result with the reader that loads themes, and refuses a value it would not load, with its reason. A file that changed since the editor read it is left as it is, and the panel reads it again.

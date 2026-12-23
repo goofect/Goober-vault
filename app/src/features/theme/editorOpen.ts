@@ -1,4 +1,4 @@
-// Whether the theme editor is open (REQ-WRK-54). Small enough for startup: the editor loads on demand.
+// Whether the theme editor is open (REQ-WRK-55). Small enough for startup: the editor loads on demand.
 
 import { createSignal } from "solid-js";
 import { closeLookPanel } from "../looks/looks";

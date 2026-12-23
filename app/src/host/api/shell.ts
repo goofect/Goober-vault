@@ -39,7 +39,7 @@ export const shellApi = {
   themeActive: (layoutTheme: string | null = null) => read<ThemeLoad>("theme_active", { layoutTheme }),
   themeList: () => read<ThemeList>("theme_list"),
   themeChoose: (id: string | null) => invoke<void>("theme_choose", { id, generation }),
-  /** A theme's content as its file writes it (REQ-WRK-54). */
+  /** A theme's content as its file writes it (REQ-WRK-55). */
   themeRead: (id: string) => read<ThemeDocument>("theme_read", { id }),
   themePreview: (document: ThemeDocument) => read<ThemeLoad>("theme_preview", { document }),
   themeSave: (before: ThemeDocument, after: ThemeDocument) => invoke<void>("theme_save", { before, after, generation }),

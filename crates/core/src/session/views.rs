@@ -815,6 +815,19 @@ impl VaultSession {
         request: crate::views::LayoutPanelViewSaveRequest,
     ) -> Result<crate::views::SavedViewDocument> {
         let mut view = self.layout_panel_view_spec(&request.layout_id, &request.panel_id)?;
+        if let Some(kind) = request.kind
+            && kind != view.kind
+        {
+            // Only these two draw the same rows from the same fields.
+            use crate::views::SavedViewKind::{List, Table};
+            let flat = |kind| matches!(kind, List | Table);
+            if !flat(view.kind) || !flat(kind) {
+                return Err(Error::InvalidQuery(
+                    "only a list or a table can be saved as the other".into(),
+                ));
+            }
+            view.kind = kind;
+        }
         view.id = request.id;
         view.name = request.name;
         view.fields = request.fields;
