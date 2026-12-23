@@ -5,6 +5,7 @@ import { onAppearanceChange } from "../../state/appearance";
 import { ruleStyleTags, ruleStyleVariables } from "../rules";
 import { setState, state } from "../../state/vault";
 import { fieldLabel, fieldValue } from "./viewField";
+import { PanelNotice } from "../states/PanelNotice";
 
 type TreeView = Pick<SavedViewSpec, "name" | "fields" | "tree"> & {
   tree: NonNullable<SavedViewSpec["tree"]>;
@@ -423,7 +424,7 @@ export function QueryTree(props: {
           </div>
         </div>
       }>
-        {(message) => <p class="query-tree-empty" role="status">{message()}</p>}
+        {(message) => <PanelNotice kind="empty" class="query-tree-empty" text={message()} />}
       </Show>
     </section>
   );

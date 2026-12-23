@@ -5,6 +5,7 @@ import { host, type IndexedBlock } from "../../host";
 import { openNote, setState, state } from "../../state/vault";
 import { cursorPosition } from "../editor/cursor";
 import { focusEditorForNote } from "../editor/registry";
+import { PanelNotice } from "../states/PanelNotice";
 
 export interface OutlineHeading {
   line: number;
@@ -62,7 +63,7 @@ function open(path: string, line: number) {
 }
 
 export function Outline() {
-  const [outline] = createResource(
+  const [outline, { refetch }] = createResource(
     () => (state.current ? { path: state.current, version: state.indexVersion } : false),
     async ({ path }) => {
       try {
@@ -81,9 +82,9 @@ export function Outline() {
   return (
     <div class="outline-list" role="group" aria-label="Outline">
       <Switch>
-        <Match when={!state.current}><p class="empty">No note open.</p></Match>
-        <Match when={shown()?.problem}>{(problem) => <p class="empty">{problem()}</p>}</Match>
-        <Match when={shown()?.headings.length === 0}><p class="empty">No headings in this note.</p></Match>
+        <Match when={!state.current}><PanelNotice kind="empty" class="empty" text="No note open." /></Match>
+        <Match when={shown()?.problem}>{(problem) => <PanelNotice kind="error" class="empty" text={problem()} retry={() => void refetch()} />}</Match>
+        <Match when={shown()?.headings.length === 0}><PanelNotice kind="empty" class="empty" text="No headings in this note." /></Match>
         <Match when={shown()}>
           {(found) => <Branches of={found().headings} path={found().path} current={current()} />}
         </Match>

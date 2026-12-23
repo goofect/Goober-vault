@@ -1604,6 +1604,15 @@ When a saved board view's `on_drop` sets the field its columns are grouped by, d
 - **Basis:** INV-SAFE-01
 - **Detail:** [Queries and views](spec/queries-and-views.md#write-backs)
 
+#### REQ-VUE-25: A list that cannot be read says so
+
+A saved view panel, a board panel, the links list, the outline, or the tag list that cannot be read MUST say why and offer to read again. It MUST NOT show as empty.
+
+- **Done when:** The tests "says so and reads again, instead of claiming no note links here", "shows why the headings could not be read, and reads them again", "reads the board again after it could not be read", and "reads a view again after it could not be read" pass.
+- **Approval:** provisional
+- **Basis:** INV-SAFE-01
+- **Detail:** [Queries and views](spec/queries-and-views.md#empty-loading-and-failed-lists)
+
 ### EDT: Editor and inspector
 
 #### REQ-EDT-01: Paste and drop images
@@ -2058,6 +2067,14 @@ The look the app starts with MUST be the same on every device, so the typefaces 
 - **Approval:** approved
 - **Basis:** INV-OPEN-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#the-look-the-app-starts-with)
+
+#### REQ-WRK-34: A picture button says its name
+
+A control that shows a picture and no words MUST have an accessible name, and the app MUST show that name when the control is pointed at or reached with the keyboard, with the key where the control runs a command that has one. The name shown MUST be dismissible with Escape without moving the pointer or the focus, MUST stay while the pointer is on it, and MUST stay until the pointer or the focus leaves.
+
+- **Done when:** `tooltip.test.tsx` and `names.test.mjs` pass.
+- **Approval:** approved
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#names-for-picture-buttons)
 
 ### EXT: Extensions and CLI
 
