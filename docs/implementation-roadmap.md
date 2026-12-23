@@ -1671,9 +1671,9 @@ Raw HTML shown in the app MUST pass the sanitizer, which removes active content.
 
 #### REQ-EDT-04: The inspector leads with what is set here
 
-The inspector MUST show a scope's own properties first, group more than five inherited or computed ones, and keep unused optional fields behind "Add property". While it is on screen, the note it shows MUST NOT show the same properties a second time.
+The inspector MUST show a scope's own properties first, group more than five inherited or computed ones, and keep unused optional fields behind "Add property". Without any layout, a button over the note MUST open the inspector for that note, and the text MUST NOT move or change width for it. While a `record` panel beside the note shows it, the note MUST NOT show the same properties a second time.
 
-- **Done when:** `PropertyInspector.test.tsx` and `RecordPanel.test.tsx` pass.
+- **Done when:** `PropertyInspector.test.tsx`, `RecordPanel.test.tsx`, and "shows them in a card behind a button, and leaves them to a panel beside the note" in `Editor.test.tsx` pass.
 - **Approval:** approved
 - **Detail:** [Editor and inspector](spec/editor-and-inspector.md#the-inspector)
 
@@ -2157,6 +2157,16 @@ A command MUST turn on and off the name written beside each picture button. It M
 - **Done when:** `iconNames.test.ts` passes.
 - **Approval:** approved
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#names-for-picture-buttons)
+
+#### REQ-WRK-41: A layout says where a note keeps its properties
+
+An `editor` panel MUST be able to say where its notes show their properties: in a card behind a button, above the text, below the text, in a strip along the bottom, or not at all. Arrange MUST offer these without editing JSON. In every place the values MUST be changed as in the inspector (`REQ-EDT-04`). A note whose properties are not shown MUST still open them when the command asks. A place that is not one of these MUST be reported, and the card is used.
+
+- **Done when:** "puts them where the layout says, and opens the card for hidden ones when asked" in `Editor.test.tsx`, "chooses where a note keeps its properties" in `Arrange.test.tsx`, "tells a note's panel where the properties go, and says nothing of it otherwise" in `layoutProjection.test.ts`, and `a_note_says_where_its_properties_go_and_an_unknown_place_is_reported` pass.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#layouts)
+
 
 ### EXT: Extensions and CLI
 

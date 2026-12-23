@@ -1,7 +1,7 @@
 import { EditorState, Transaction } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { createEffect, createSignal, For, type JSX, Match, on, onCleanup, onMount, Show, Switch, untrack } from "solid-js";
-import { AlertIcon, StyleIcon } from "../icons";
+import { AlertIcon, PropertiesIcon, StyleIcon } from "../icons";
 import type { EditorBackend } from "./contract";
 import { fromDisk, readOnly, noteEditorExtensions } from "./extensions";
 import type { Suggestions } from "./completion";
@@ -11,13 +11,13 @@ import { acquireSession, dropDraft, park, registerEditorFocus, returnParked, tak
 import { EditorSession, fromSession, sessionChange, type EditorBuffer, type EditorStatus } from "./session";
 import { LiveSync, type LiveBackend } from "./liveSync";
 import { collabLabel, type CollabBackend } from "./collab";
-import { host, type FormulaDiagnostic, type TaskStatusDefinition } from "../../host";
+import { host, type FormulaDiagnostic, type NotePropertiesPlace, type TaskStatusDefinition } from "../../host";
 import { mountLiveMirror } from "./mirror";
 import { mountLiveViewBlock, mountStaticViewBlock } from "./viewBlocks";
 import { coreViewBlocksChanged } from "./blocks";
 import { ThreeWayCompare } from "./ThreeWayCompare";
 import { setCursorPosition } from "./cursor";
-import { propertiesShownBeside } from "./shownProperties";
+import { propertiesShownBeside, type ShownPlace } from "./shownProperties";
 import { readFrontMatter } from "./properties";
 import { followNoteRuleStyles, followOwnRuleStyles, liveBlockEnd, type OwnRuleStyles, ruleLineStyles, setRuleLineStyles } from "../rules";
 import { closeLookPanel, hasOwnColors, hasOwnFont, lookOf, lookPanelFor, openLookPanel } from "../looks/looks";
@@ -56,6 +56,10 @@ export interface EditorProps {
   onRename?: (path: string, name: string) => Promise<void>;
   /** Shown under the note's text, scrolling with it (backlinks). */
   footer?: JSX.Element;
+  /** The note's properties, drawn for one place. A panel beside the note takes their place. */
+  properties?: (place: ShownPlace, close: () => void) => JSX.Element;
+  /** Where the layout puts them. Without a word from it, in a card that a button opens. */
+  propertiesPlace?: NotePropertiesPlace;
   /** Put the cursor in the title with the name selected (a note just created). */
   focusTitle?: boolean;
   /** Bumps after the index publishes a saved note revision. */
@@ -271,6 +275,29 @@ export function Editor(props: EditorProps) {
     });
   });
 
+  /** The card with the note's properties stays open from note to note, until it is closed. */
+  const [showing, setShowing] = createSignal(false);
+  let propertiesButton: HTMLButtonElement | undefined;
+  const closeProperties = () => {
+    setShowing(false);
+    // Hidden properties have no button to go back to.
+    if (propertiesButton?.isConnected) propertiesButton.focus();
+    else view?.focus();
+  };
+  const place = () => props.propertiesPlace ?? "card";
+  const inCard = () => place() === "card" || place() === "hidden";
+  const onToggleProperties = (event: Event) => {
+    if ((event as CustomEvent<string>).detail !== (session()?.path() ?? props.path)) return;
+    if (inCard()) setShowing(!showing());
+    // Always in view, so the command goes to them.
+    else surface.closest(".editor")!.querySelector<HTMLElement>(".note-properties :is(input, select, button):not(:disabled)")?.focus();
+  };
+  const propertiesAt = (where: ShownPlace) => (
+    <Show when={place() === where && !beside()}>{props.properties?.(where, closeProperties)}</Show>
+  );
+  window.addEventListener("note:properties", onToggleProperties);
+  onCleanup(() => window.removeEventListener("note:properties", onToggleProperties));
+  const beside = () => propertiesShownBeside(session()?.path() ?? props.path);
   // Visual rule custom properties on this note's blocks, kept current by a live query (W3).
   createEffect(
     on(
@@ -487,7 +514,7 @@ export function Editor(props: EditorProps) {
       role="group"
       aria-label="Editor"
       data-note-path={session()?.path() ?? props.path}
-      data-properties-beside={propertiesShownBeside(session()?.path() ?? props.path) ? "" : undefined}
+      data-properties-shown={props.properties || beside() ? "" : undefined}
       data-title-repeated={titleRepeated() ? "" : undefined}
       data-schema-ids={JSON.stringify(schemaIds())}
       data-schema-id={schemaIds().length === 1 ? schemaIds()[0] : undefined}
@@ -529,6 +556,19 @@ export function Editor(props: EditorProps) {
             </>
           )}
         </Show>
+        <Show when={props.properties && place() === "card" && !beside()}>
+          <button
+            ref={propertiesButton}
+            class="editor-action"
+            data-kind="icon"
+            aria-label="Properties"
+            title="Show this note's properties"
+            aria-expanded={showing()}
+            onClick={() => setShowing(!showing())}
+          >
+            <PropertiesIcon aria-hidden="true" />
+          </button>
+        </Show>
         <Show when={props.onRename}>
           <button
             class="editor-action"
@@ -545,6 +585,8 @@ export function Editor(props: EditorProps) {
           {(notice) => <span class="editor-notice" role="status">{notice()}</span>}
         </Show>
       </header>
+
+      <Show when={showing() && inCard() && !beside()}>{props.properties?.("card", closeProperties)}</Show>
 
       <RuleDiagnostics diagnostics={ruleDiagnostics()} />
 
@@ -604,10 +646,13 @@ export function Editor(props: EditorProps) {
             }}
             onBlur={(ev) => void renameTo(ev.currentTarget)}
           />
+          {propertiesAt("above")}
           <div class="editor-surface" ref={surface} />
+          {propertiesAt("below")}
           {props.footer}
         </div>
       </div>
+      {propertiesAt("strip")}
     </div>
   );
 }

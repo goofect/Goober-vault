@@ -41,7 +41,7 @@ export function SpacePanel(props: {
   close: () => void;
   /** Adds a choice, or takes out the panel that holds it. */
   toggle: (choice: Choice, held: number | null) => void;
-  /** Writes what a panel holds: the text of a heading, or its buttons. */
+  /** Writes what a panel holds: the text of a heading, its buttons, or where notes keep their properties. */
   rewrite: (uid: number, panel: Record<string, unknown>) => void;
   divide: (dir: Direction, count: number) => void;
   /** The directions in which another space could stretch instead. */
@@ -90,7 +90,7 @@ export function SpacePanel(props: {
             )}
           </For>
         </fieldset>
-        <Index each={props.space.items.filter(({ panel }) => panel.kind === "heading" || panel.kind === "buttons")}>
+        <Index each={props.space.items.filter(({ panel }) => ["heading", "buttons", "editor"].includes(String(panel.kind)))}>
           {(item) => <PieceEditor item={item()} change={(panel) => props.rewrite(item().uid, panel)} />}
         </Index>
         <fieldset>

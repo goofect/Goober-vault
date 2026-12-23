@@ -221,7 +221,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-EDT-01 | built | `attachment` tests and `imageInsert.test.ts` pass; checked in the running app on Linux only, not on macOS or Windows |
 | REQ-EDT-02 | verified | `Outline.test.tsx` and the sidebar tab tests |
 | REQ-EDT-03 | verified | `sanitizer_removes_active_content`, `sanitizer_drops_only_the_classes_that_cover_the_window` (CI) |
-| REQ-EDT-04 | verified | `PropertyInspector.test.tsx`, `RecordPanel.test.tsx` (CI) |
+| REQ-EDT-04 | verified | `PropertyInspector.test.tsx`, `RecordPanel.test.tsx`, "shows them in a card behind a button, and leaves them to a panel beside the note" in `Editor.test.tsx` (CI). Tried in the real app on Linux, light and dark |
 | REQ-EDT-05 | verified | `PropertyInspector.slots.test.tsx` (CI) |
 | REQ-EDT-06 | verified | `PropertyInspector.list-items.test.tsx` (CI) |
 | REQ-EDT-07 | verified | `PropertyInspector.slots.test.tsx` (CI) |
@@ -284,6 +284,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-WRK-38 | verified | `rank.test.ts`, `CommandPalette.test.tsx` (CI). Tried in the real app on Linux |
 | REQ-WRK-39 | verified | `StartActions.test.tsx` (CI). Tried in the real app on Linux |
 | REQ-WRK-40 | verified | `iconNames.test.ts` (CI). Tried in the real app on Linux |
+| REQ-WRK-41 | verified | "puts them where the layout says, and opens the card for hidden ones when asked" in `Editor.test.tsx`, `RecordPanel.test.tsx`, "chooses where a note keeps its properties" in `Arrange.test.tsx`, "tells a note's panel where the properties go, and says nothing of it otherwise" in `layoutProjection.test.ts`, `a_note_says_where_its_properties_go_and_an_unknown_place_is_reported` (CI). Tried in the real app on Linux, light and dark |
 
 ## EXT: Extensions and CLI
 
