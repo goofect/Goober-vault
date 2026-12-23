@@ -332,7 +332,13 @@ fn io_error(path: &Path, source: io::Error) -> Error {
 }
 
 pub(crate) fn create_note_if_absent(root: &Path, note: &str, text: &str) -> Result<bool> {
-    let mut created_dirs = create_parent_directories(root, note)?;
+    // A note that is already there, or that a competitor has just written, is
+    // the `false` answer and not an error.
+    let mut created_dirs = match create_parent_directories(root, note) {
+        Ok(created) => created,
+        Err(Error::AlreadyExists(_)) => return Ok(false),
+        Err(error) => return Err(error),
+    };
     let path = root.join(note);
     let parent_path = path
         .parent()

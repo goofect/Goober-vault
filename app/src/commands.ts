@@ -12,15 +12,19 @@ import { editorSessionFor } from "./features/editor/registry";
 import { liveBlockEnd } from "./features/rules/noteRuleStyles";
 import { pickAndOpenFolder, setState, state } from "./state/vault";
 import { notifyAppearanceChanged } from "./state/appearance";
+import { toggleGuard, type Guard } from "./state/guards";
+import { toggleIconNames } from "./state/iconNames";
 import { errorText, host, type KeymapDiagnostic, type ZoomChange } from "./host";
 import { EditorView } from "@codemirror/view";
 import { openMenu } from "./features/file-tree/ContextMenu";
+import { focusNextPart } from "./features/commands/regions";
 import type { BlockMenuRequest } from "./features/editor/extensions";
 import { bringPanelForward } from "./features/workspace/panelsOnScreen";
 import { toggleFill, toggleFold } from "./features/workspace/filledSpace";
 import { toggleArrange } from "./features/arrange/arrangeState";
 import { openLookPanel, styleSpace } from "./features/looks/looks";
 import { LAYOUT_MAKER_ACTIONS, openLayoutMaker, runLayoutMakerAction } from "./features/workspace/layoutMakerState";
+import { goBack, goForward } from "./features/history/noteHistory";
 import { keymapSpecificity, matchesKeymapWhen, type KeymapFocusContext } from "./keymapWhen";
 import { composing } from "./ime";
 
@@ -29,6 +33,8 @@ export interface Command {
   title: string;
   /** "Mod" is Cmd on macOS and Ctrl elsewhere. */
   keys?: string;
+  /** Only moves the focus, so its key works while typing in a field too. */
+  anywhere?: boolean;
   run: () => void;
 }
 
@@ -85,6 +91,12 @@ function switchFreeFormCss(enabled: boolean) {
   );
 }
 
+function switchGuard(guard: Guard) {
+  const on = toggleGuard(guard);
+  const what = guard === "focus" ? "The focus outline is" : "Reduced motion is";
+  setState("notice", on ? `${what} kept, whatever your own CSS says.` : `${what} left to your own CSS on this device.`);
+}
+
 function zoom(change: ZoomChange) {
   host.windowZoom(change).catch((error: unknown) => {
     setState("error", `Zoom could not be saved: ${errorText(error)}`);
@@ -100,6 +112,13 @@ function styleNote() {
   if (state.readOnly) return;
   const note = focusedNotePath(document.activeElement);
   if (note) openLookPanel(note);
+  else setState("notice", "Open a note first.");
+}
+
+/** Shows or hides the card with the note's properties. A note with a panel beside it has no card. */
+function toggleProperties() {
+  const note = focusedNotePath(document.activeElement);
+  if (note) window.dispatchEvent(new CustomEvent("note:properties", { detail: note }));
   else setState("notice", "Open a note first.");
 }
 
@@ -190,10 +209,14 @@ function openPalette(mode: "commands" | "notes" = "commands") {
 export const commands: Command[] = [
   { id: "palette.open", title: "Open command palette", keys: "Mod+P", run: () => openPalette() },
   { id: "note.open", title: "Go to note", keys: "Mod+K", run: () => { if (state.info) openPalette("notes"); } },
+  { id: "note.back", title: "Go back", keys: "Mod+Alt+ArrowLeft", run: goBack },
+  { id: "note.forward", title: "Go forward", keys: "Mod+Alt+ArrowRight", run: goForward },
   { id: "open-folder", title: "Open folder", keys: "Mod+O", run: () => void pickAndOpenFolder() },
   { id: "search", title: "Search the folder", keys: "Mod+Shift+F", run: showSearch },
   { id: "focus-files", title: "Go to files", keys: "Mod+Shift+E", run: () => focus(".tree") },
   { id: "focus-note", title: "Focus the open note", keys: "Mod+Shift+N", run: () => focus(".cm-content") },
+  { id: "focus-next-part", title: "Go to the next part of the window", keys: "F6", anywhere: true, run: () => focusNextPart(1) },
+  { id: "focus-previous-part", title: "Go to the previous part of the window", keys: "Shift+F6", anywhere: true, run: () => focusNextPart(-1) },
   { id: "toggle-sidebar", title: "Show or hide the sidebar", keys: "Mod+\\", run: toggleSidebar },
   { id: "show-tags", title: "Show tags", run: () => showSidebarView("tags") },
   { id: "show-outline", title: "Show outline", run: () => showSidebarView("outline") },
@@ -202,6 +225,13 @@ export const commands: Command[] = [
   { id: "css.free_form.enable", title: "Turn on free-form CSS", run: () => switchFreeFormCss(true) },
   // Always listed: it is the way back from a stylesheet that went wrong (REQ-WRK-21).
   { id: "css.free_form.disable", title: "Turn off free-form CSS", run: () => switchFreeFormCss(false) },
+  { id: "guard.focus.toggle", title: "Keep the focus outline over your own CSS: on or off", run: () => switchGuard("focus") },
+  { id: "guard.motion.toggle", title: "Keep reduced motion over your own CSS: on or off", run: () => switchGuard("motion") },
+  {
+    id: "view.icon_names.toggle",
+    title: "Show icon names: on or off",
+    run: () => setState("notice", toggleIconNames() ? "Icon names are shown." : "Icon names are hidden."),
+  },
   { id: "zoom-in", title: "Zoom in", keys: "Mod+=", run: () => zoom("in") },
   { id: "zoom-out", title: "Zoom out", keys: "Mod+-", run: () => zoom("out") },
   { id: "zoom-reset", title: "Reset zoom", keys: "Mod+0", run: () => zoom("reset") },
@@ -226,6 +256,7 @@ export const commands: Command[] = [
       if (e) void trash(e.path);
     },
   },
+  { id: "note.properties", title: "Go to this note's properties", run: toggleProperties },
   { id: "style.maker.open", title: "Style this note", run: styleNote },
   { id: "layout.style", title: "Style this space, or every space", run: styleThisSpace },
   { id: "layout.fill", title: "Fill the window with this space, or show all", run: () => toggleFill() },
@@ -466,7 +497,7 @@ export function installKeys() {
       .filter((binding): binding is ResolvedKeyBinding & { specificity: number } =>
         binding.specificity !== null && matchesKeymapWhen(binding.when, context))
       // Plain keys belong to the text field; Mod chords do not type, so they still apply.
-      .filter((binding) => !typing || binding.when !== null || binding.chord.startsWith("mod+"))
+      .filter((binding) => !typing || binding.when !== null || binding.chord.startsWith("mod+") || binding.command.anywhere)
       .sort(compareBindings);
     const cmd = candidates.at(-1)?.command;
     if (!cmd) return;
@@ -476,7 +507,18 @@ export function installKeys() {
     if (free) cmd.run();
   };
   window.addEventListener("keydown", onKeyDown);
+  const onSideButton = (e: MouseEvent) => {
+    const direction = e.button === 3 ? "note.back" : e.button === 4 ? "note.forward" : null;
+    if (!direction) return;
+    // Otherwise the web view takes it for its own page history.
+    e.preventDefault();
+    if (e.type === "mouseup" && !behindModal(direction)) commands.find((command) => command.id === direction)?.run();
+  };
+  window.addEventListener("mousedown", onSideButton);
+  window.addEventListener("mouseup", onSideButton);
   return () => {
+    window.removeEventListener("mousedown", onSideButton);
+    window.removeEventListener("mouseup", onSideButton);
     window.removeEventListener("keydown", onKeyDown);
     window.removeEventListener("editor:block-menu", onBlockMenu);
   };

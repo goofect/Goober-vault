@@ -38,12 +38,24 @@ impl Start {
     }
 }
 
-fn read(session: &VaultSession) -> notes_core::Result<Loaded> {
-    free_form::load(session.vault().root(), session.store_dir())
+/// The theme whose own stylesheet applies on this device. A state file that cannot be
+/// read is reported by the theme's own load, and here brings no theme file.
+pub(crate) fn chosen_theme(active: &ActiveVault) -> Option<String> {
+    let choice = active.workspace_state.read().ok()?.active_theme;
+    free_form::chosen_theme(active.session.vault().root(), choice.as_deref())
 }
 
-fn load(session: &VaultSession, run: &str, safe: bool) -> notes_core::Result<FreeFormCssLoad> {
-    let loaded = read(session)?.load;
+fn read(session: &VaultSession, theme: Option<&str>) -> notes_core::Result<Loaded> {
+    free_form::load(session.vault().root(), session.store_dir(), theme)
+}
+
+fn load(
+    session: &VaultSession,
+    theme: Option<&str>,
+    run: &str,
+    safe: bool,
+) -> notes_core::Result<FreeFormCssLoad> {
+    let loaded = read(session, theme)?.load;
     if safe {
         return Ok(FreeFormCssLoad {
             safe_start: loaded.enabled,
@@ -54,14 +66,18 @@ fn load(session: &VaultSession, run: &str, safe: bool) -> notes_core::Result<Fre
         && !loaded.css.is_empty()
         && !free_form::begin(store, run, &loaded.hash)?
     {
-        return Ok(read(session)?.load);
+        return Ok(read(session, theme)?.load);
     }
     Ok(loaded)
 }
 
 async fn load_for(active: ActiveVault, state: &AppState) -> HostResult<FreeFormCssLoad> {
     let (run, safe) = (state.free_form.id.clone(), state.free_form.safe);
-    Ok(spawn_blocking(move || load(&active.session, &run, safe)).await??)
+    Ok(spawn_blocking(move || {
+        let theme = chosen_theme(&active);
+        load(&active.session, theme.as_deref(), &run, safe)
+    })
+    .await??)
 }
 
 /// The stylesheet for the open vault. A file that cannot be read is an error, so the
@@ -166,8 +182,12 @@ fn family_names(found: impl Iterator<Item = String>) -> Vec<String> {
 }
 
 /// What the stylesheet reports, for the diagnostics panel.
-pub(crate) fn problems(session: &VaultSession, refused: &str) -> Vec<WorkspaceProblem> {
-    let loaded = match read(session) {
+pub(crate) fn problems(
+    session: &VaultSession,
+    theme: Option<&str>,
+    refused: &str,
+) -> Vec<WorkspaceProblem> {
+    let loaded = match read(session, theme) {
         Ok(loaded) => loaded,
         Err(error) => {
             return vec![free_form::problem(
@@ -216,15 +236,20 @@ mod tests {
         let store = session.store_dir().unwrap();
         free_form::write_switch(store, true).unwrap();
 
-        let safe = load(&session, "one", true).unwrap();
+        let safe = load(&session, None, "one", true).unwrap();
         assert!(safe.safe_start && !safe.enabled && safe.css.is_empty());
         assert!(!store.join(free_form::BOOT_FILE).exists());
         assert_eq!(free_form::read_switch(store), free_form::Switch::On);
 
-        assert!(load(&session, "one", false).unwrap().css.contains(".item"));
+        assert!(
+            load(&session, None, "one", false)
+                .unwrap()
+                .css
+                .contains(".item")
+        );
         // That start never said it was up, so the next one leaves the CSS off.
-        assert!(!load(&session, "two", false).unwrap().enabled);
-        assert_eq!(problems(&session, "")[0].code, "css.boot_disabled");
+        assert!(!load(&session, None, "two", false).unwrap().enabled);
+        assert_eq!(problems(&session, None, "")[0].code, "css.boot_disabled");
     }
 
     #[test]
@@ -239,14 +264,14 @@ mod tests {
         let data = tempfile::tempdir().unwrap();
         let (vault, session) = vault_with(".item { color: red; }", data.path());
         free_form::write_switch(session.store_dir().unwrap(), true).unwrap();
-        let hash = load(&session, "one", false).unwrap().hash;
-        assert_eq!(problems(&session, &hash)[0].code, "css.height_check");
+        let hash = load(&session, None, "one", false).unwrap().hash;
+        assert_eq!(problems(&session, None, &hash)[0].code, "css.height_check");
         std::fs::write(
             vault.path().join(free_form::STYLESHEET_PATH),
             ".item { color: blue; }",
         )
         .unwrap();
-        assert!(problems(&session, &hash).is_empty());
+        assert!(problems(&session, None, &hash).is_empty());
     }
 
     #[test]
