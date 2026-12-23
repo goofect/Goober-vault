@@ -157,7 +157,7 @@ Three things change how the app looks, from broad to narrow:
    | --- | --- |
    | `--font-text`, `--font-ui`, `--font-heading`, `--font-code` | A CSS family list |
    | `--text-size` | Up to 14 px |
-   | `--radius`, `--border-width` | 0 to 16 px; 0 to 4 px |
+   | `--radius`, `--border-width` | 0 to 48 px; 0 to 8 px |
    | `--space-unit` | 3 to 6 px, the step every gap is a multiple of |
    | `--frame-gap`, `--pane-gap` | 0 to 48 px around the window; 0 to 32 px between spaces |
    | `--shadow-size`, `--shadow-style` | 0 to 32 px; `soft` or `hard` (a solid offset) |
@@ -168,13 +168,18 @@ Three things change how the app looks, from broad to narrow:
    | `--ornament-shape` | `burst`, `circle`, `square` or `none` |
    | `--note-glow` | `soft` or `none`, the shade at the top of a note |
    | `--window-material` | See above |
+   | `--control-radius` | 0 to 999 px, for buttons and fields; a large value makes pills |
+   | `--blur` | 0 to 40 px behind see-through spaces and menus |
+   | `--press-offset` | 0 to 4 px a button moves while held |
+
+   **Painted parts.** In `tokens` or `dark`: `--paint-window`, `--paint-space`, `--paint-sidebar`, `--paint-bar`, `--paint-menu` and `--paint-control` take colors and gradients; `--shadow-space`, `--shadow-menu`, `--shadow-control`, `--shadow-pressed` and `--heading-glow` take shadow lists. They may hold `linear-`, `radial-` and `conic-gradient` (also repeating), `rgb()`, hex colors with or without alpha, lengths, and the words those need. Anything else, such as `url()` or `var()`, rejects the theme. `--border-subtle` and `--border-control` may be see-through hex. A see-through space shows the window's paint behind it. Text over a paint is checked against each of its colors, and a result under 4.5:1 is listed with the theme warnings while the theme still applies.
 2. **Visual rules.** `[[style]]` entries in `rules/*.toml` choose which items look different by setting `--rule-*` tokens and a `style_tag` (`REQ-WRK-15`, `REQ-WRK-16`).
-3. **CSS.** `themes/free-form.css` decides how things are drawn. It never decides which notes a rule matches.
+3. **CSS.** `themes/free-form.css` decides how things are drawn, after the chosen theme's own `themes/<id>.css` when it has one. Neither decides which notes a rule matches.
 
 The full contract for CSS, its makers, limits, diagnostics, and tests is [free-form-css.md](../free-form-css.md). In short:
 
 - "Turn on free-form CSS" and "Turn off free-form CSS" in the palette switch it for this device only (`REQ-WRK-20`). Saving the file shows the change at once.
-- The core filters the file, and the page adopts the result as its last cascade layer (`REQ-WRK-19`).
+- The core filters each file, and the page adopts the result as its last cascade layer (`REQ-WRK-19`).
 - The window, the workbench, the open palette and the height of a note's lines are protected. A version that still makes a line change height with the cursor is not applied, and the diagnostics panel says so (`REQ-WRK-21`).
 - `notes-app --safe`, `notes css disable`, and a guard that notices a start which never finished each lead back to a usable app (`REQ-WRK-21`).
 - Parts carry `data-part` and panels `data-panel-kind`, so a rule can name them (`REQ-WRK-22`).
