@@ -1621,6 +1621,14 @@ A list row or board card MUST NOT repeat the note's name, and shows its folder o
 - **Approval:** provisional
 - **Detail:** [Queries and views](spec/queries-and-views.md#rows-and-cards)
 
+#### REQ-VUE-27: A linking note shows the line that links
+
+Each note in the links list MUST show the first line in it that links here, without its Markdown brackets, with the linked name marked.
+
+- **Done when:** The test "shows the line that links, with the link marked, reading each note once" passes.
+- **Approval:** provisional
+- **Detail:** [Queries and views](spec/queries-and-views.md#linking-notes)
+
 ### EDT: Editor and inspector
 
 #### REQ-EDT-01: Paste and drop images

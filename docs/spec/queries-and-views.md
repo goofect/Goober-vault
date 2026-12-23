@@ -34,6 +34,10 @@ A click opens the note of a list row, a tree row, a board card, or the name cell
 
 A list row shows the note's name, its folder when it is in one, and the view's fields. A board card shows the same, with the fields below. Under 28rem of its own width a list puts the fields below the name (`REQ-VUE-26`). An embedded board and a board panel draw their columns with the same code.
 
+## Linking notes
+
+Under each note that links here the list shows the first linking line, started near the link when the line is long, with the link's name marked (`REQ-VUE-27`). A line is read only when its row is on screen. A note that cannot be read keeps its name and line numbers.
+
 ## Empty, loading and failed lists
 
 A list with no rows says so in one line. A read in progress shows its line only after a fifth of a second, so a quick read does not flash. A failed read shows the reason, a warning sign, and a "Try again" button that reads the same thing again (`REQ-VUE-25`).
