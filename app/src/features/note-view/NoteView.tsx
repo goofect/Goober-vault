@@ -1,5 +1,5 @@
 import { Show } from "solid-js";
-import { host } from "../../host";
+import { host, type NotePropertiesPlace } from "../../host";
 import { Editor, type EmbedContent, hostBackend, type ImageSource, type Suggestions } from "../editor";
 import { conceptsApi } from "../../host/api/concepts";
 import { openNewConcept } from "../definitions/dialogState";
@@ -111,7 +111,7 @@ const suggest: Suggestions = {
 };
 
 /** The open note, in live preview. There is no source mode and no separate reading view. */
-export function NoteView(props: { path?: string } = {}) {
+export function NoteView(props: { path?: string; properties?: NotePropertiesPlace } = {}) {
   return (
     <div class="note-pane">
       <Show
@@ -137,7 +137,8 @@ export function NoteView(props: { path?: string } = {}) {
                 indexVersion={state.indexVersion}
                 line={props.path ? null : state.scrollToLine}
                 backend={hostBackend}
-                properties={<RecordPanel path={path()} inNote />}
+                properties={(place, close) => <RecordPanel path={path()} place={place} onClose={close} />}
+                propertiesPlace={props.properties}
                 onPathChange={notePathChanged}
                 onFollowLink={(target, position) => {
                   const decoded = linkTarget(target);

@@ -103,6 +103,13 @@ function styleNote() {
   else setState("notice", "Open a note first.");
 }
 
+/** Shows or hides the card with the note's properties. A note with a panel beside it has no card. */
+function toggleProperties() {
+  const note = focusedNotePath(document.activeElement);
+  if (note) window.dispatchEvent(new CustomEvent("note:properties", { detail: note }));
+  else setState("notice", "Open a note first.");
+}
+
 function styleThisSpace() {
   if (state.readOnly) return;
   const spaces = [...document.querySelectorAll<HTMLElement>("[data-part='space']")];
@@ -226,6 +233,7 @@ export const commands: Command[] = [
       if (e) void trash(e.path);
     },
   },
+  { id: "note.properties", title: "Go to this note's properties", run: toggleProperties },
   { id: "style.maker.open", title: "Style this note", run: styleNote },
   { id: "layout.style", title: "Style this space, or every space", run: styleThisSpace },
   { id: "layout.fill", title: "Fill the window with this space, or show all", run: () => toggleFill() },

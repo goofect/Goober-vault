@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -9,7 +10,7 @@ vi.mock("../editor/registry", () => registryMock);
 
 import { setState } from "../../state/vault";
 import { setCursorPosition } from "../editor/cursor";
-import { propertiesShownBeside } from "../editor/shownProperties";
+import { propertiesShownBeside, type ShownPlace } from "../editor/shownProperties";
 import { setFilledSpace } from "../workspace/filledSpace";
 import { RecordPanel } from "./RecordPanel";
 
@@ -199,36 +200,51 @@ describe("RecordPanel", () => {
     expect(parents.textContent).toContain("Bravo.md");
   });
 
-  it("shows the properties inside the note, folds them, and adds one from its button", async () => {
-    session.text = "---\nstatus: open\nowner: Bravo\n---\nentry";
+  async function card(onClose = vi.fn(), place: ShownPlace = "card") {
+    const [path, setPath] = createSignal("entry.md");
     root = document.body.appendChild(document.createElement("div"));
-    dispose = render(() => <RecordPanel path="entry.md" inNote />, root);
-    const button = (label: string) => root.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!;
-    // What the note itself says stands in until the declared fields are read, so the text below does not jump.
-    expect([...root.querySelectorAll(".property-inspector-row")].map((row) => row.textContent)).toEqual(["statusopen", "ownerBravo"]);
+    dispose = render(() => <RecordPanel path={path()} place={place} onClose={onClose} />, root);
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(root.querySelector("h2")).toBeNull();
-    // Its own boxes do not count as a panel beside the note.
-    expect(propertiesShownBeside("entry.md")).toBe(false);
+    const button = (label: string) => root.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!;
+    return { button, onClose, setPath };
+  }
 
-    button("Fold properties").click();
-    expect(root.querySelector(".note-properties")!.hasAttribute("data-folded")).toBe(true);
-    expect(root.querySelector(".note-properties-names")!.textContent).toBe("status, owner");
-    expect(localStorage.getItem("notes.propertiesFolded")).toBe("true");
+  it("is a card over the note that adds a property, opens the text, and closes", async () => {
+    session.text = "---\nstatus: open\n---\nentry";
+    const { button, onClose, setPath } = await card();
+    expect(root.querySelector("h2")).toBeNull();
+    // The card is not a panel beside the note, which would take its place.
+    expect(propertiesShownBeside("entry.md")).toBe(false);
 
     button("Add a property").click();
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(root.querySelector(".note-properties")!.hasAttribute("data-folded")).toBe(false);
     expect(root.querySelector<HTMLDetailsElement>(".property-inspector-new")!.open).toBe(true);
     expect(button("Add a property").getAttribute("aria-expanded")).toBe("true");
+    button("Edit YAML").click();
+    expect(registryMock.focusEditorForNote).toHaveBeenCalledWith("Alpha", "entry.md");
+
+    button("Close properties").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    button("Close properties").click();
+    expect(onClose).toHaveBeenCalledTimes(2);
+
+    setPath("other.md");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(button("Add a property").getAttribute("aria-expanded")).toBe("false");
   });
 
-  it("offers a note without properties only the button to add one", async () => {
+  it.each(["above", "below", "strip"] as const)("has nothing to close when it is always in the note (%s)", async (place) => {
+    const { button, onClose } = await card(undefined, place);
+    expect(root.querySelector<HTMLElement>(".note-properties")!.dataset.place).toBe(place);
+    expect(button("Close properties")).toBeNull();
+    button("Add a property").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("says when a note has no properties, and still offers to add one", async () => {
     hostMock.propertyInspector.mockResolvedValue({ ...inspectorData, fields: [] });
-    root = document.body.appendChild(document.createElement("div"));
-    dispose = render(() => <RecordPanel path="entry.md" inNote />, root);
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect([...root.querySelectorAll(".note-properties-tools button")].map((each) => each.getAttribute("aria-label"))).toEqual(["Add a property"]);
-    expect(root.querySelector(".property-inspector-row")).toBeNull();
+    const { button } = await card();
+    expect(root.textContent).toContain("No properties yet.");
+    expect(button("Add a property")).not.toBeNull();
+    expect(button("Edit YAML")).toBeNull();
   });
 });

@@ -1,8 +1,8 @@
-// What a heading says, and what the buttons in a space do (REQ-WRK-32).
+// What a heading says, what the buttons in a space do (REQ-WRK-32), and where notes keep their properties (REQ-WRK-36).
 
 import { For, Match, Switch } from "solid-js";
 import { commandsForCurrentWorkspace } from "../../commands";
-import type { LayoutButton } from "../../host";
+import type { LayoutButton, NotePropertiesPlace } from "../../host";
 import { state } from "../../state/vault";
 import type { Item } from "./arrangeTree";
 
@@ -24,7 +24,44 @@ export function PieceEditor(props: { item: Item; change: (panel: Panel) => void 
       <Match when={props.item.panel.kind === "buttons"}>
         <ButtonList item={props.item} change={props.change} />
       </Match>
+      <Match when={props.item.panel.kind === "editor"}>
+        <PropertiesPlace item={props.item} change={props.change} />
+      </Match>
     </Switch>
+  );
+}
+
+/** Each choice as a small page: its lines of text, and where the properties are on it. */
+const PLACES: ReadonlyArray<{ place: NotePropertiesPlace; label: string; text: string; boxes?: string }> = [
+  { place: "card", label: "Behind an icon", text: "M7 8h3M7 12h3M7 16h10", boxes: "M13 6h5v7h-5z" },
+  { place: "above", label: "Above the text", text: "M7 13h10M7 17h7", boxes: "M7 6h10v3H7z" },
+  { place: "below", label: "Under the text", text: "M7 7h10M7 11h7", boxes: "M7 15h10v3H7z" },
+  { place: "strip", label: "Along the bottom", text: "M7 7h10M7 11h7", boxes: "M3 16h18v5H3z" },
+  { place: "hidden", label: "Not shown", text: "M7 8h10M7 12h10M7 16h7" },
+];
+
+function PropertiesPlace(props: { item: Item; change: (panel: Panel) => void }) {
+  // A place this version does not know shows as the usual one, as it does in the note.
+  const current = () => PLACES.find(({ place }) => place === props.item.panel.properties) ?? PLACES[0];
+  const choose = (place: NotePropertiesPlace) => {
+    const { properties: _properties, ...panel } = props.item.panel;
+    props.change(place === "card" ? panel : { ...panel, properties: place });
+  };
+  return (
+    <fieldset class="arrange-places">
+      <legend>Properties of a note: {current().label.toLowerCase()}</legend>
+      <For each={PLACES}>
+        {({ place, label, text, boxes }) => (
+          <button type="button" aria-label={label} title={label} aria-pressed={current().place === place} onClick={() => choose(place)}>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M3 3h18v18H3z" />
+              <path d={text} />
+              {boxes && <path d={boxes} class="arrange-place" />}
+            </svg>
+          </button>
+        )}
+      </For>
+    </fieldset>
   );
 }
 

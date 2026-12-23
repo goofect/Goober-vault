@@ -355,6 +355,24 @@ describe("Arrange", () => {
     expect(JSON.stringify(json("alpha"))).toContain('"items":[]');
   });
 
+  it("chooses where a note keeps its properties", async () => {
+    await open("alpha");
+    const note = [...root.querySelectorAll<HTMLElement>(".arrange-name")].find((each) => each.textContent === "Note")!;
+    note.click();
+    await settle();
+    const place = (label: string) => root.querySelector<HTMLButtonElement>(`.arrange-places [aria-label="${label}"]`)!;
+    expect(place("Behind an icon").getAttribute("aria-pressed")).toBe("true");
+    place("Along the bottom").click();
+    await settle();
+    expect(JSON.stringify(json("alpha"))).toContain('{"kind":"editor","properties":"strip"}');
+    expect(place("Along the bottom").getAttribute("aria-pressed")).toBe("true");
+    expect(root.querySelector(".arrange-places legend")!.textContent).toBe("Properties of a note: along the bottom");
+    // The usual place is not written.
+    place("Behind an icon").click();
+    await settle();
+    expect(files.get("alpha")).not.toContain('"properties"');
+  });
+
   it("keeps the size of a space drawn too thin to stretch", async () => {
     await open("alpha");
     await stroke(spaceAt(1), [[610, 50], [1190, 50]]);
