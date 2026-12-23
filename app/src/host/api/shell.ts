@@ -36,7 +36,7 @@ export const shellApi = {
   },
   /** One zoom step; the host applies it and keeps it in workspace state (D31). */
   windowZoom: (change: import("../types").ZoomChange) => invoke<number>("window_zoom", { change }),
-  themeActive: () => read<ThemeLoad>("theme_active"),
+  themeActive: (layoutTheme: string | null = null) => read<ThemeLoad>("theme_active", { layoutTheme }),
   /** The vault's own stylesheet, filtered by the core, when this device's switch is on. */
   freeFormCssLoad: () => read<FreeFormCssLoad>("free_form_css_load"),
   freeFormCssSetEnabled: (enabled: boolean) =>

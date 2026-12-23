@@ -1,0 +1,9 @@
+{
+  "format": 2,
+  "id": "quiet",
+  "name": "Quiet page",
+  "theme": "quiet",
+  "note_bar": "hidden",
+  "status": { "place": "hidden" },
+  "root": { "tabs": [{ "kind": "editor" }] }
+}
