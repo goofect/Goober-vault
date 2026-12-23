@@ -4,6 +4,7 @@ import type { QueryRow, SavedViewField, SavedViewSpec } from "../../host";
 import { onAppearanceChange } from "../../state/appearance";
 import { ruleStyleTags, ruleStyleVariables } from "../rules";
 import { fieldLabel, fieldValue, fileName } from "./viewField";
+import { PanelNotice } from "../states/PanelNotice";
 
 type ReadyView = Pick<SavedViewSpec, "name" | "fields">;
 
@@ -110,7 +111,7 @@ export function QueryList(props: {
 
   return (
     <section class="query-list-shell" aria-label={props.view.name}>
-      <Show when={props.rows.length > 0} fallback={<p class="query-list-empty" role="status">No entries.</p>}>
+      <Show when={props.rows.length > 0} fallback={<PanelNotice kind="empty" class="query-list-empty" text="No entries." />}>
         <div
           ref={scroller}
           class="query-list-scroll"

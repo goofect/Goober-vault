@@ -208,6 +208,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-VUE-22 | built | No test sorts a missing value |
 | REQ-VUE-23 | verified | "opens an entry that is clicked" (`QueryList.test.tsx`), "opens an entry whose name is clicked, and only selects other cells" (`QueryTable.test.tsx`), "opens a clicked note, and folds a branch from its arrow without opening it" (`QueryTree.test.tsx`) (CI) |
 | REQ-VUE-24 | verified | `boardDrag.test.tsx`, "moves a card to another column when the view declares the drop" (`BoardPanel.test.tsx`), "lets a card move only on a live, saved board whose view declares the drop" (`ViewBlock.test.tsx`) (CI) |
+| REQ-VUE-25 | verified | "says so and reads again, instead of claiming no note links here" (`Backlinks.test.tsx`), "shows why the headings could not be read, and reads them again" (`Outline.test.tsx`), "reads the board again after it could not be read" (`BoardPanel.test.tsx`), "reads a view again after it could not be read" (`SavedViewPanel.test.tsx`) (CI) |
 
 ## EDT: Editor and inspector
 
@@ -272,6 +273,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-WRK-31 | verified | `spaceDress.test.ts`, "styles the note's space, then every space, and undoes each where it was made" in `LookPanel.test.tsx`, "styles a line, and undoes it" in `Arrange.test.tsx`, "projects the selected registry layout, reloads a refreshed document, and returns to fallback" in `Workspace.test.tsx`, `a_space_can_have_a_look_and_a_line_its_own_style`, `a_look_is_given_to_a_space_and_taken_away`, `arranging_writes_lines_and_leaves_looks_on_their_spaces`, `a_space_and_every_space_have_looks_of_their_own` (CI). Tried in the real app on Linux, light and dark |
 | REQ-WRK-32 | verified | `ButtonsPanel.test.tsx`, "puts a heading and buttons in a space, and says what they do" and "keeps the size of a space drawn too thin to stretch" in `Arrange.test.tsx`, `buttons_and_a_heading_are_panels_and_a_bad_button_is_reported` (CI). Tried in the real app on Linux |
 | REQ-WRK-33 | verified | `tokens.test.mjs`, `contrast_reference_matches_the_shipped_light_and_dark_tokens`, `a_font_only_theme_uses_the_readable_shipped_base_palette`, "carries the tags of rules and the note's own look, and says when the look sets colors or a typeface" in `Editor.test.tsx` (CI). Tried in the real app on Linux, light and dark |
+| REQ-WRK-34 | verified | `tooltip.test.tsx`, `names.test.mjs` (CI). Tried in the real app on Linux, hover and keyboard focus, light and dark. Not tried with a screen reader |
 
 ## EXT: Extensions and CLI
 
