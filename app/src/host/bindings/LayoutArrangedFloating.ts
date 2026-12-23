@@ -7,4 +7,8 @@ export type LayoutArrangedFloating = {
 /**
  * The floating piece or space in the file that this continues.
  */
-from: Array<LayoutPathSegment> | null, panels: Array<LayoutArrangedPanel>, place: LayoutFloatingPlace, };
+from: Array<LayoutPathSegment> | null, panels: Array<LayoutArrangedPanel>, place: LayoutFloatingPlace,
+/**
+ * The look a new piece takes, as a copy of another's does. One that continues keeps its own.
+ */
+look?: string, };
