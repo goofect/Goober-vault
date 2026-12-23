@@ -4,7 +4,7 @@ import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { QueryRow, SavedViewResult } from "../../host";
 
-const hostMock = vi.hoisted(() => ({ layoutPanelViewRun: vi.fn() }));
+const hostMock = vi.hoisted(() => ({ layoutPanelViewRun: vi.fn(), savedViewRead: vi.fn(), noteRead: vi.fn(), savedViewWriteBack: vi.fn() }));
 const openNoteMock = vi.hoisted(() => vi.fn());
 
 vi.mock("../../host", () => ({
@@ -75,6 +75,9 @@ describe("BoardPanel", () => {
     Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 720 });
     document.documentElement.style.setProperty("--row-height", "28px");
     hostMock.layoutPanelViewRun.mockReset();
+    hostMock.savedViewRead.mockReset().mockResolvedValue({ view: { group_by: "status", column_field: null, on_drop: null }, hash: "v" });
+    hostMock.noteRead.mockReset().mockResolvedValue({ revision: { hash: "one" } });
+    hostMock.savedViewWriteBack.mockReset().mockResolvedValue({ outcome: "saved", revision: { hash: "two" } });
     openNoteMock.mockReset();
     openNoteMock.mockResolvedValue(undefined);
   });
@@ -116,6 +119,33 @@ describe("BoardPanel", () => {
       focused_note: null,
       cursor: null,
       page_size: 100,
+    }));
+  });
+
+  it("moves a card to another column when the view declares the drop", async () => {
+    hostMock.savedViewRead.mockResolvedValue({ view: { group_by: "status", column_field: null, on_drop: { set: "status" } }, hash: "v" });
+    hostMock.layoutPanelViewRun.mockResolvedValue({
+      ...result([row("item-a", "item-a.md"), row("item-b", "item-b.md")]),
+      groups: [{ value: "open", entity_ids: ["item-a"] }, { value: "done", entity_ids: ["item-b"] }],
+    });
+
+    mount();
+
+    const card = await vi.waitFor(() => {
+      const element = root.querySelector<HTMLElement>(".workspace-board-card[title='item-a.md']");
+      expect(element?.getAttribute("draggable")).toBe("true");
+      return element!;
+    });
+    expect(hostMock.savedViewRead).toHaveBeenCalledWith("view-a");
+    const done = root.querySelectorAll<HTMLElement>(".workspace-board-column")[1];
+    const dragged = (type: string, target: HTMLElement) => target.dispatchEvent(new Event(type, { bubbles: true, cancelable: true }));
+    dragged("dragstart", card);
+    dragged("dragover", done);
+    dragged("drop", done);
+
+    await vi.waitFor(() => expect(root.textContent).toContain("Moved item-a to done."));
+    expect(hostMock.savedViewWriteBack).toHaveBeenCalledWith(expect.objectContaining({
+      action: "drop", view_id: "view-a", note_path: "item-a.md", value: "done",
     }));
   });
 
