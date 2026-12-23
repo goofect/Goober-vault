@@ -1613,6 +1613,14 @@ A saved view panel, a board panel, the links list, the outline, or the tag list 
 - **Basis:** INV-SAFE-01
 - **Detail:** [Queries and views](spec/queries-and-views.md#empty-loading-and-failed-lists)
 
+#### REQ-VUE-26: Rows and cards say each thing once, at any width
+
+A list row or board card MUST NOT repeat the note's name, and shows its folder only when it is in one. A list narrower than its two columns need MUST put the fields under the name.
+
+- **Done when:** The test "names the folder of an entry in one, and nothing for one at the top" passes, and a narrow list is seen with its values whole in the running app.
+- **Approval:** provisional
+- **Detail:** [Queries and views](spec/queries-and-views.md#rows-and-cards)
+
 ### EDT: Editor and inspector
 
 #### REQ-EDT-01: Paste and drop images

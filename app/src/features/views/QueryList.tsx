@@ -3,7 +3,7 @@ import { createVirtualizer, defaultRangeExtractor } from "@tanstack/solid-virtua
 import type { QueryRow, SavedViewField, SavedViewSpec } from "../../host";
 import { onAppearanceChange } from "../../state/appearance";
 import { ruleStyleTags, ruleStyleVariables } from "../rules";
-import { fieldLabel, fieldValue, fileName } from "./viewField";
+import { fieldLabel, fieldValue, fileName, folderName } from "./viewField";
 import { PanelNotice } from "../states/PanelNotice";
 
 type ReadyView = Pick<SavedViewSpec, "name" | "fields">;
@@ -144,7 +144,7 @@ export function QueryList(props: {
                   >
                     <span class="query-list-entry-cell">
                       <span class="query-list-entry">{fileName(row().note)}</span>
-                      <span class="query-list-path">{row().note}</span>
+                      <Show when={folderName(row().note)}>{(folder) => <span class="query-list-path">{folder()}</span>}</Show>
                     </span>
                     <span class="query-list-fields">
                       <For each={secondaryFields(props.view.fields)}>
