@@ -1,4 +1,4 @@
-// What can be done with several floating pieces at once (REQ-WRK-45): groups, lining them up, spacing
+// What can be done with several floating pieces at once (REQ-WRK-48): groups, lining them up, spacing
 // them out, their order, and copies of them. Places are in pixels of the workbench.
 
 import { createSignal } from "solid-js";

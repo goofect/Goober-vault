@@ -1,4 +1,4 @@
-// The buttons for the floating pieces that are picked (REQ-WRK-45). A picture each, named on hover
+// The buttons for the floating pieces that are picked (REQ-WRK-48). A picture each, named on hover
 // and on focus, with the key that does the same.
 
 import { For, Show } from "solid-js";

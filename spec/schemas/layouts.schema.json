@@ -13,6 +13,30 @@
     },
     "name": { "type": "string" },
     "root": { "$ref": "#/$defs/node" },
+    "theme": { "type": "string", "pattern": "^(?![.])[A-Za-z0-9_.-]{1,128}$" },
+    "note_bar": { "enum": ["shown", "hidden"] },
+    "status": {
+      "type": "object",
+      "properties": {
+        "place": { "enum": ["bottom", "top", "hidden"] },
+        "items": {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              { "enum": ["notes", "layout", "arrange", "position"] },
+              {
+                "type": "object",
+                "properties": {
+                  "label": { "type": "string" },
+                  "command": { "type": "string" },
+                  "layout": { "type": "string" }
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
     "docks": {
       "type": "object",
       "properties": {

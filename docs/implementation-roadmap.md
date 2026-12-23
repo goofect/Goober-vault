@@ -2202,7 +2202,34 @@ A layout MUST be able to hold a few lines of plain text (`text`), an image of th
 - **Basis:** INV-OPEN-01, INV-SAFE-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#layouts)
 
-#### REQ-WRK-45: Floating pieces can be worked on together
+#### REQ-WRK-45: The status bar can be moved and changed
+
+A layout file MUST be able to say that the status bar is at the top, at the bottom, or hidden, which of its items show and in what order, and to add buttons to it. The app MUST offer the place, the items, and their order without editing JSON, and every change of place or items MUST have a command. Errors, warnings, and unsaved notes MUST show wherever the bar is set, hidden included. A value that cannot be used MUST be reported, and that part is left to the app. A change of the status bar MUST NOT reopen the panels.
+
+- **Done when:** `statusSetting.test.tsx`, `the_status_bar_setting_is_read_and_what_cannot_be_is_reported`, and `the_status_bar_is_moved_and_put_back_keeping_what_this_version_does_not_know` pass.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01, INV-SAFE-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#status-bar)
+
+#### REQ-WRK-46: A layout can name its theme
+
+A layout file MUST be able to name a theme, and while that layout is in use the app MUST draw with that theme ahead of the person's own choice. Switching to a layout that names none MUST give their choice back. A theme that is missing or cannot be read MUST leave the app's own look and be reported, and the layout MUST still open. A change of theme MUST NOT reopen the panels.
+
+- **Done when:** `layoutDesign.test.tsx` and `a_layout_names_a_theme_and_hides_the_note_bar` pass.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01, INV-SAFE-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#a-layout-as-a-whole-design)
+
+#### REQ-WRK-47: A layout can hide the bar over a note
+
+A layout file MUST be able to hide the bar over its notes, and a command MUST hide and show it. A hidden bar MUST come back while it holds something to act on, such as a note that cannot be saved.
+
+- **Done when:** `layoutDesign.test.tsx`, `noteBar.test.mjs`, and `a_layout_names_a_theme_and_hides_the_note_bar` pass.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01, INV-SAFE-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#a-layout-as-a-whole-design)
+
+#### REQ-WRK-48: Floating pieces can be worked on together
 
 In Arrange a person MUST be able to pick several floating pieces, group and ungroup them, line them up, space them out, change which lies on which, and duplicate, copy and paste them, each with a button that has a name and most with a key. A group MUST be saved in the layout file, MUST be picked, moved and removed as one, and MUST NOT hold another group. Nothing snaps while a piece is dragged.
 
@@ -2211,7 +2238,7 @@ In Arrange a person MUST be able to pick several floating pieces, group and ungr
 - **Basis:** INV-OPEN-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#floating-pieces)
 
-#### REQ-WRK-46: Floating pieces can be locked, hidden and listed
+#### REQ-WRK-49: Floating pieces can be locked, hidden and listed
 
 A floating piece MUST be able to be locked, so that Arrange does not move, size or remove it by acting on it, and hidden, so that it is not shown and stays in the layout file. Arrange MUST list the floating pieces from the top one down, hidden ones too, and each MUST be able to be picked, locked and hidden from that list. A locked piece MUST hold its group still.
 

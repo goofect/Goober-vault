@@ -106,12 +106,23 @@ export function applyThemeForGeneration(
   return true;
 }
 
+let layoutTheme: string | null = null;
+
+/** The theme the layout in use names, which stands before the person's own choice. */
+export function drawWithTheme(theme: string | null): Promise<void> {
+  layoutTheme = theme;
+  // The theme's own stylesheet is read after its values, so both come from the same theme.
+  return loadActiveTheme()
+    .then(() => import("./freeFormCss"))
+    .then(async (css) => void (await css.loadFreeFormCss()));
+}
+
 /** Loads the current vault theme, ignoring results from an earlier refresh or vault open. */
 export function loadActiveTheme(reset = false): Promise<void> {
   const requestGeneration = ++themeLoadGeneration;
   if (reset) applyTheme(null);
   return host
-    .themeActive()
+    .themeActive(layoutTheme)
     .then((theme) => {
       // The theme's tokens decide the chrome tint, so the material is shown after them.
       if (applyThemeForGeneration(theme, requestGeneration, themeLoadGeneration)) return import("./material").then((m) => m.refreshWindowMaterial());
