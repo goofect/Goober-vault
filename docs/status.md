@@ -216,6 +216,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-VUE-30 | verified | `outgoing_links_name_the_note_and_mark_the_missing_ones`, "lists each linked note once, marks the missing ones and offers to create them", "offers no creation in a read-only folder" (`Outgoing.test.tsx`) (CI); a missing note created from the panel in the running app on Linux |
 | REQ-VUE-31 | verified | "ends an open menu inside its panel" (`SavedViewPanel.test.tsx`) (CI); seen under two test themes in the running app on Linux |
 | REQ-VUE-32 | verified | "draws a list as a table without writing, and save keeps what is shown" (`SavedViewPanel.test.tsx`), `saving_an_expression_panel_resolves_its_source_from_the_layout` (CI) |
+| REQ-VUE-33 | verified | `a_filter_keeps_the_panel_rows_that_hold_its_text`, "narrows a list by typed text through the core, and closing the box restores it" (`SavedViewPanel.test.tsx`) (CI) |
 
 ## EDT: Editor and inspector
 

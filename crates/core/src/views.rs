@@ -249,6 +249,11 @@ pub struct LayoutPanelViewRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub overrides: Option<SavedViewOverrides>,
+    /// Plain text typed over a list or a table. It keeps the rows whose note path or a shown
+    /// value holds it, and is never read as a formula or written anywhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub filter: Option<String>,
 }
 
 /// Saves a declared layout panel as a saved view. The source stays in the layout file,

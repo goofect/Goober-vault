@@ -6,4 +6,9 @@ import type { SavedViewOverrides } from "./SavedViewOverrides";
  * local column/sort overrides; the core reads the panel source, including any expression, from
  * the layout file.
  */
-export type LayoutPanelViewRequest = { layout_id: string, panel_id: string, focused_note: string | null, cursor: string | null, page_size: number, today: string, overrides?: SavedViewOverrides, };
+export type LayoutPanelViewRequest = { layout_id: string, panel_id: string, focused_note: string | null, cursor: string | null, page_size: number, today: string, overrides?: SavedViewOverrides,
+/**
+ * Plain text typed over a list or a table. It keeps the rows whose note path or a shown
+ * value holds it, and is never read as a formula or written anywhere.
+ */
+filter?: string, };

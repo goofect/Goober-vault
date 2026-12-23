@@ -3368,6 +3368,7 @@ fn layout_panel_view_reads_expression_from_layout_file_and_rejects_unknown_ids()
             fields: vec![crate::views::SavedViewField::Property("status".into())],
             sort: Vec::new(),
         }),
+        filter: None,
     };
 
     let result = session.run_layout_panel_view(&request).unwrap();
@@ -3442,6 +3443,7 @@ fn layout_board_panel_reads_saved_view_and_returns_page_local_groups() {
         page_size: 1,
         today: "2026-12-13".into(),
         overrides: None,
+        filter: None,
     };
 
     let first = session.run_layout_panel_view(&request).unwrap();
@@ -10885,6 +10887,7 @@ fn a_tree_panel_that_follows_focus_needs_no_source() {
             page_size: 10,
             today: "2026-12-13".into(),
             overrides: None,
+            filter: None,
         })
         .unwrap();
 
@@ -10916,10 +10919,81 @@ fn a_board_panel_without_a_saved_view_says_it_needs_one() {
         page_size: 10,
         today: "2026-12-13".into(),
         overrides: None,
+        filter: None,
     };
 
     assert!(matches!(
         session.run_layout_panel_view(&request),
         Err(Error::InvalidQuery(message)) if message.contains("needs a saved view")
+    ));
+}
+
+#[test]
+fn a_filter_keeps_the_panel_rows_that_hold_its_text() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join(".notes-app/layouts")).unwrap();
+    fs::write(
+        dir.path().join(".notes-app/layouts/main.json"),
+        r#"{"format":2,"id":"main","root":{"tabs":[{"id":"item-panel","name":"Entries","kind":"list","source":{"folder":"Items"}}]}}"#,
+    )
+    .unwrap();
+    fs::create_dir_all(dir.path().join("Items")).unwrap();
+    for (name, status) in [("Alpha", "Ready"), ("Beta", "waiting"), ("Gamma", "ready")] {
+        fs::write(
+            dir.path().join(format!("Items/{name}.md")),
+            format!("---\nstatus: {status}\n---\nready in the body only.\n"),
+        )
+        .unwrap();
+    }
+    let (_index_dir, session, _events) = open(&dir);
+    let run = |filter: &str, fields: &[&str], page_size: u32, cursor: Option<String>| {
+        session.run_layout_panel_view(&crate::views::LayoutPanelViewRequest {
+            layout_id: "main".into(),
+            panel_id: "item-panel".into(),
+            focused_note: None,
+            cursor,
+            page_size,
+            today: "2026-12-23".into(),
+            overrides: Some(crate::views::SavedViewOverrides {
+                fields: fields
+                    .iter()
+                    .map(|key| crate::views::SavedViewField::Property((*key).into()))
+                    .collect(),
+                sort: Vec::new(),
+            }),
+            filter: Some(filter.into()),
+        })
+    };
+    let notes = |result: &crate::views::SavedViewResult| {
+        let mut notes = result
+            .page
+            .rows
+            .iter()
+            .map(|row| row.note.clone())
+            .collect::<Vec<_>>();
+        notes.sort();
+        notes
+    };
+
+    // A shown value is searched, in either letter case, and the count is of the rows kept.
+    let ready = run("rEADY", &["status"], 10, None).unwrap();
+    assert_eq!(notes(&ready), ["Items/Alpha.md", "Items/Gamma.md"]);
+    assert_eq!(ready.total, Some(2));
+    // A value that is not shown is not searched, and neither is the body or the file ending.
+    assert!(run("ready", &[], 10, None).unwrap().page.rows.is_empty());
+    assert!(run(".md", &[], 10, None).unwrap().page.rows.is_empty());
+    // The folder and name always are.
+    assert_eq!(
+        notes(&run("items/be", &[], 10, None).unwrap()),
+        ["Items/Beta.md"]
+    );
+    // Pages are cut from the kept rows.
+    let first = run("ready", &["status"], 1, None).unwrap();
+    let second = run("ready", &["status"], 1, first.page.next_cursor.clone()).unwrap();
+    assert_eq!(second.page.rows.len(), 1);
+    assert_eq!(second.page.next_cursor, None);
+    assert!(matches!(
+        run(&"a".repeat(257), &[], 10, None),
+        Err(Error::InvalidQuery(message)) if message.contains("at most 256")
     ));
 }
