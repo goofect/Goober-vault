@@ -206,6 +206,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-VUE-20 | verified | `ancestry_and_effective_property_caches_match_views_after_full_and_incremental_sync`, `randomized_edits_match_full_reparse_for_index_caches`, `the_cache_matches_the_oracle_across_random_edits_deletes_and_dangling_links` (CI) |
 | REQ-VUE-21 | built | Write-backs take a target scope; no test drags from a block |
 | REQ-VUE-22 | built | No test sorts a missing value |
+| REQ-VUE-23 | verified | "opens an entry that is clicked" (`QueryList.test.tsx`), "opens an entry whose name is clicked, and only selects other cells" (`QueryTable.test.tsx`), "opens a clicked note, and folds a branch from its arrow without opening it" (`QueryTree.test.tsx`) (CI) |
 
 ## EDT: Editor and inspector
 
