@@ -192,6 +192,22 @@ describe("QueryTable", () => {
     expect(parseFloat(canvas.style.height)).toBe(28_000);
   });
 
+  it("opens an entry whose name is clicked, and only selects other cells", async () => {
+    const open = vi.fn();
+    const edit = vi.fn();
+    dispose = render(() => <QueryTable view={view} rows={[row(0)]} onEditCell={edit} onOpenEntry={open} />, root);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const cells = root.querySelectorAll<HTMLElement>("[role='gridcell']");
+
+    cells[1].click();
+    expect(open).not.toHaveBeenCalled();
+    expect(edit).not.toHaveBeenCalled();
+
+    cells[0].click();
+    expect(open).toHaveBeenCalledOnce();
+    expect(open).toHaveBeenCalledWith(row(0));
+  });
+
   it("opens the focused entry only on Enter and keeps an empty view explicit", async () => {
     const open = vi.fn();
     dispose = render(() => <QueryTable view={view} rows={[row(0)]} onOpenEntry={open} />, root);

@@ -368,9 +368,20 @@ export function QueryTree(props: {
                     onClick={() => {
                       setActiveEntityId(row().entity_id);
                       scroller.focus();
+                      props.onOpenEntry?.(row());
                     }}
                   >
-                    <span class="query-tree-disclosure" aria-hidden="true">
+                    <span
+                      class="query-tree-disclosure"
+                      aria-hidden="true"
+                      onClick={(event) => {
+                        if (!node().hasChildren) return;
+                        event.stopPropagation();
+                        setActiveEntityId(row().entity_id);
+                        scroller.focus();
+                        toggleCollapsed(row().entity_id);
+                      }}
+                    >
                       {node().hasChildren ? isCollapsed() ? "▸" : "▾" : "·"}
                     </span>
                     <span class="query-tree-entry-group">
