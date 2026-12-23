@@ -5,6 +5,7 @@ import { openNote, setExpanded, setState, state } from "../../state/vault";
 import { onAppearanceChange } from "../../state/appearance";
 import { commitRename, moveTo, newFolder, newNote, renaming, setRenaming, trash } from "./actions";
 import { openMenu, type MenuItem } from "./ContextMenu";
+import { openBeside } from "../tabs/noteTabs";
 import { composing } from "../../ime";
 import { lookOf, openLookPanel } from "../looks/looks";
 import { FileIcon, FolderIcon, FolderOpenIcon, ImageIcon, NewFolderIcon, NewNoteIcon, NoteIcon, RenameIcon, TrashIcon } from "../icons";
@@ -14,6 +15,7 @@ export function rowActions(e: TreeEntry | undefined): MenuItem[] {
   if (state.readOnly) return [];
   const folder = e ? (e.kind === "folder" ? e.path : e.path.split("/").slice(0, -1).join("/")) : "";
   const items: MenuItem[] = [
+    ...(e?.kind === "note" ? [{ label: "Open in new tab", run: () => void openBeside(() => openNote(e.path)) }] : []),
     { label: "New note", icon: NewNoteIcon, keys: "Mod+N", run: () => void newNote(folder) },
     { label: "New folder", icon: NewFolderIcon, keys: "Mod+Shift+D", run: () => void newFolder(folder) },
   ];
@@ -146,9 +148,10 @@ export function FileTree() {
     if (i >= 0) virtual.scrollToIndex(i, { align: "auto" });
   });
 
-  function activate(e: TreeEntry) {
+  function activate(e: TreeEntry, inNewTab = false) {
     setState("cursor", e.path);
     if (e.kind === "folder") setExpanded(e.path, !state.expanded[e.path]);
+    else if (inNewTab && e.kind === "note") void openBeside(() => openNote(e.path));
     else void openNote(e.path);
   }
 
@@ -167,7 +170,7 @@ export function FileTree() {
       case "ArrowUp": move(i - 1); break;
       case "Home": move(0); break;
       case "End": move(list.length - 1); break;
-      case "Enter": activate(e); break;
+      case "Enter": activate(e, mod); break;
       case "F2": setRenaming(e.path); break;
       case "Delete": void trash(e.path); break;
       case "Backspace": if (mod) void trash(e.path); else return; break;
@@ -240,7 +243,9 @@ export function FileTree() {
                 aria-setsize={siblings()?.setSize}
                 style={{ transform: `translateY(${item.start}px)`, "--depth": String(e().depth) }}
                 data-drop={dropTarget() === e().path ? "" : undefined}
-                onClick={() => activate(e())}
+                onClick={(ev) => activate(e(), ev.ctrlKey || ev.metaKey)}
+                onMouseDown={(ev) => { if (ev.button === 1) ev.preventDefault(); }}
+                onAuxClick={(ev) => { if (ev.button === 1 && e().kind === "note") activate(e(), true); }}
                 onContextMenu={(ev) => {
                   ev.preventDefault();
                   ev.stopPropagation();

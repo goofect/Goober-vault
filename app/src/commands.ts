@@ -27,6 +27,7 @@ import { LAYOUT_MAKER_ACTIONS, openLayoutMaker, runLayoutMakerAction } from "./f
 import { goBack, goForward } from "./features/history/noteHistory";
 import { toggleNoteBar } from "./features/workspace/layoutSetting";
 import { placeStatus, resetStatus, toggleStatusPart } from "./features/metrics/statusSetting";
+import { closeTab, reopenTab, shiftTab, stepTab } from "./features/tabs/noteTabs";
 import { keymapSpecificity, matchesKeymapWhen, type KeymapFocusContext } from "./keymapWhen";
 import { composing } from "./ime";
 
@@ -213,6 +214,12 @@ export const commands: Command[] = [
   { id: "note.open", title: "Go to note", keys: "Mod+K", run: () => { if (state.info) openPalette("notes"); } },
   { id: "note.back", title: "Go back", keys: "Mod+Alt+ArrowLeft", run: goBack },
   { id: "note.forward", title: "Go forward", keys: "Mod+Alt+ArrowRight", run: goForward },
+  { id: "tab.close", title: "Close this note", keys: "Mod+W", run: () => closeTab() },
+  { id: "tab.reopen", title: "Reopen the last closed note", keys: "Mod+Shift+T", run: reopenTab },
+  { id: "tab.next", title: "Next tab", keys: "Mod+PageDown", run: () => stepTab(1) },
+  { id: "tab.previous", title: "Previous tab", keys: "Mod+PageUp", run: () => stepTab(-1) },
+  { id: "tab.move_right", title: "Move this tab right", keys: "Mod+Shift+PageDown", run: () => shiftTab(1) },
+  { id: "tab.move_left", title: "Move this tab left", keys: "Mod+Shift+PageUp", run: () => shiftTab(-1) },
   { id: "open-folder", title: "Open folder", keys: "Mod+O", run: () => void pickAndOpenFolder() },
   { id: "search", title: "Search the folder", keys: "Mod+Shift+F", run: showSearch },
   { id: "focus-files", title: "Go to files", keys: "Mod+Shift+E", run: () => focus(".tree") },

@@ -55,7 +55,7 @@ describe("FileTree in a read-only vault", () => {
     expect(row.getAttribute("draggable")).toBe("true");
     rightClick(row);
     expect([...document.querySelectorAll("[role='menuitem'] .context-menu-label")].map((label) => label.textContent))
-      .toEqual(["New note", "New folder", "Rename", "Style this note", "Move to trash"]);
+      .toEqual(["Open in new tab", "New note", "New folder", "Rename", "Style this note", "Move to trash"]);
     press(tree, { key: "F2" });
     expect(root.querySelector(".tree-rename")).not.toBeNull();
   });
