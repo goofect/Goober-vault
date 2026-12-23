@@ -1,4 +1,16 @@
+use super::drive::{
+    destination_has_anchor, moved_fingerprints, record_identity_transition, report_for,
+};
+use super::journal::{create_only_hash_after_check, journal_path, save_journal};
+use super::links::mentions_anchor;
+use super::recovery::load_journal;
+use super::spans::{block_fragment, block_span, descendants, hash};
 use super::*;
+use crate::catalog::Catalog;
+use crate::markdown::analyze;
+use crate::vault::Vault;
+use std::fs::OpenOptions;
+use std::path::PathBuf;
 
 struct Fixture {
     _vault_dir: tempfile::TempDir,
