@@ -1468,7 +1468,7 @@ List and table views MUST work in memory over a folder, tag, schema, expression,
 
 A tree view MUST take its predicate from the view or its source, follow incoming edges by default, and stop at the predicate's `max_depth`, or 12.
 
-- **Done when:** `saved_tree_defaults_use_predicate_depth_and_fall_back_to_twelve`, `tree_panel_depth_defaults_to_the_predicate_limit` pass.
+- **Done when:** `saved_tree_defaults_use_predicate_depth_and_fall_back_to_twelve`, `tree_panel_depth_defaults_to_the_predicate_limit`, `a_tree_panel_that_follows_focus_needs_no_source` pass.
 - **Approval:** approved
 - **Detail:** [Queries and views](spec/queries-and-views.md#trees)
 

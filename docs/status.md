@@ -191,7 +191,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-VUE-05 | verified | `loads_valid_views_and_keeps_malformed_specs_as_diagnostics` (CI) |
 | REQ-VUE-06 | verified | `an_inline_spec_needs_only_kind_and_source_and_takes_in_memory_defaults`, `in_memory_panel_defaults_keep_intrinsic_fields_typed_and_refresh_modified_stat` (CI) |
 | REQ-VUE-07 | verified | `in_memory_panel_defaults_keep_intrinsic_fields_typed_and_refresh_modified_stat` (CI) |
-| REQ-VUE-08 | verified | `saved_tree_defaults_use_predicate_depth_and_fall_back_to_twelve`, `tree_panel_depth_defaults_to_the_predicate_limit` (CI) |
+| REQ-VUE-08 | verified | `saved_tree_defaults_use_predicate_depth_and_fall_back_to_twelve`, `tree_panel_depth_defaults_to_the_predicate_limit`, `a_tree_panel_that_follows_focus_needs_no_source` (CI) |
 | REQ-VUE-09 | verified | `saved_tree_view_expands_a_focused_note_through_declared_inverse_edges`, the multiple-parent cases in `QueryTree.test.tsx` (CI) |
 | REQ-VUE-10 | verified | `column_overrides_apply_to_a_saved_view_and_keep_its_own_fields_as_defaults`, the column and sort cases in `app/src/features/views` (`SavedViewPanel.test.tsx`) (CI) |
 | REQ-VUE-11 | verified | `fenced_view_blocks_run_from_live_and_static_editor_sessions`, `a_saved_view_id_stands_alone_on_one_line`, `live_view_block_requests_carry_the_core_note_revision_and_ordinal` (CI) |
