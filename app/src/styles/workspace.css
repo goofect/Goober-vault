@@ -426,3 +426,20 @@
   background: linear-gradient(45deg, transparent 50%, currentColor 50%) right 13px center / 5px 5px no-repeat, linear-gradient(-45deg, transparent 50%, currentColor 50%) right 8px center / 5px 5px no-repeat, var(--surface-overlay);
 }
 }
+
+/* What a layout does to the frame around the panels. Here, with the workbench, so the startup
+   stylesheet stays small: the layout that asks for it is read after this has loaded. */
+@layer shell {
+  .app:has(> .status-bar[data-place="top"]) { grid-template-rows: auto minmax(0, 1fr); grid-template-areas: "status" "workspace"; }
+  /* A hidden bar still comes back to say what is wrong. */
+  .app > .status-bar[data-place="hidden"]:not(:has(> :not(.status-spacer))) { display: none; }
+  .status-bar[data-place="top"] { @apply border-t-0 border-b; }
+  .status-item { @apply inline-flex items-center gap-2; }
+  .status-item:empty { display: none; }
+  .status-item button:not(.link-button) { @apply border-0 bg-transparent p-0 text-label text-fg-muted; }
+  .status-item button:not(.link-button):is(:hover, :focus-visible):not(:disabled) { @apply text-fg underline; }
+}
+@layer editor {
+  /* A layout may hide the bar over its notes. It comes back while it holds something to act on. */
+  .workspace[data-note-bar="hidden"] .editor-bar:not(:has([data-state="read_only"], [data-state="error"], [data-state="conflict"], [data-collab="waiting"], [data-collab="unsupported"], .editor-notice)) { display: none; }
+}
