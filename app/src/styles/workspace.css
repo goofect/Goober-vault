@@ -253,6 +253,7 @@
   }
   .query-table-header-cell.query-table-pinned { z-index: 4; background: var(--surface-elevated); }
   .query-table-header-cell.query-table-sortable { cursor: pointer; }
+  .query-table-cell.query-table-pinned { cursor: pointer; }
   .query-table-header-cell[aria-selected="true"] { outline: var(--focus-ring); outline-offset: var(--focus-inset); }
   .query-table-cell[aria-selected="true"] { box-shadow: inset 0 0 0 var(--border-width) var(--accent); }
   .query-table-active-proxy {
@@ -271,6 +272,7 @@
   .query-list-canvas { @apply relative min-w-full; }
   .query-list-option {
     @apply absolute left-0 top-0 grid min-w-full items-center gap-3 px-3 py-2 border-b border-line bg-bg text-left;
+    cursor: pointer;
     grid-template-columns: minmax(8rem, 0.8fr) minmax(0, 1.2fr);
     height: var(--list-row-height);
   }
@@ -288,6 +290,7 @@
   .query-tree-canvas { @apply relative min-w-full; }
   .query-tree-item {
     @apply absolute left-0 top-0 grid min-w-full items-center gap-2 border-b border-line bg-bg px-2 text-left;
+    cursor: pointer;
     grid-template-columns: 1.25rem minmax(8rem, 0.8fr) minmax(0, 1.2fr);
     height: var(--tree-row-height);
   }
