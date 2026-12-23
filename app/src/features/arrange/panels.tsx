@@ -3,6 +3,8 @@
 import { For, Index, onMount, Show, type JSX } from "solid-js";
 import type { LayoutLine, SavedViewSpec } from "../../host";
 import { composing } from "../../ime";
+import { HiddenIcon, LockIcon, ShownIcon, UnlockIcon } from "../icons";
+import { IconButton } from "../icons/IconButton";
 import { ColorField } from "../looks/ColorField";
 import { NumberField } from "../looks/NumberField";
 import { looks } from "../looks/looks";
@@ -180,6 +182,36 @@ export function FloatPanel(props: Holding & {
         <Show when={props.raise}>{(raise) => <button type="button" onClick={() => raise()()}>Bring to the front</button>}</Show>
         <button type="button" class="arrange-danger" onClick={() => props.remove()}>Remove this piece</button>
       </div>
+    </Panel>
+  );
+}
+
+/** The floating pieces from the top one down, with what can be done to each while it lies out of reach. */
+export function PieceList(props: {
+  pieces: readonly number[];
+  name: (id: number) => string;
+  picked: (id: number) => boolean;
+  locked: (id: number) => boolean;
+  hidden: (id: number) => boolean;
+  pick: (id: number, adding: boolean) => void;
+  lock: (id: number) => void;
+  hide: (id: number) => void;
+  canEdit: boolean;
+  byKey: boolean;
+  style: JSX.CSSProperties;
+}) {
+  return (
+    <Panel label="List of pieces" byKey={props.byKey} style={props.style}>
+      <h2>Pieces</h2>
+      <ul class="arrange-list">
+        <For each={props.pieces}>{(id) => (
+          <li data-hidden={props.hidden(id) ? "" : undefined}>
+            <button type="button" aria-pressed={props.picked(id)} onClick={(event) => props.pick(id, event.shiftKey || event.metaKey || event.ctrlKey)}>{props.name(id)}</button>
+            <IconButton label={`${props.hidden(id) ? "Show" : "Hide"} ${props.name(id)}`} icon={props.hidden(id) ? HiddenIcon : ShownIcon} disabled={!props.canEdit} press={() => props.hide(id)} />
+            <IconButton label={`${props.locked(id) ? "Unlock" : "Lock"} ${props.name(id)}`} icon={props.locked(id) ? LockIcon : UnlockIcon} pressed={props.locked(id)} disabled={!props.canEdit} press={() => props.lock(id)} />
+          </li>
+        )}</For>
+      </ul>
     </Panel>
   );
 }
