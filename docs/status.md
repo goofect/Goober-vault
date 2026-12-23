@@ -215,6 +215,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-VUE-29 | verified | "shows each view control as an icon with its name" (`SavedViewPanel.test.tsx`) (CI); seen in the running app on Linux |
 | REQ-VUE-30 | verified | `outgoing_links_name_the_note_and_mark_the_missing_ones`, "lists each linked note once, marks the missing ones and offers to create them", "offers no creation in a read-only folder" (`Outgoing.test.tsx`) (CI); a missing note created from the panel in the running app on Linux |
 | REQ-VUE-31 | verified | "ends an open menu inside its panel" (`SavedViewPanel.test.tsx`) (CI); seen under two test themes in the running app on Linux |
+| REQ-VUE-32 | verified | "draws a list as a table without writing, and save keeps what is shown" (`SavedViewPanel.test.tsx`), `saving_an_expression_panel_resolves_its_source_from_the_layout` (CI) |
 
 ## EDT: Editor and inspector
 
@@ -299,6 +300,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-WRK-51 | verified | `noteTabs.test.tsx` (CI). Tried in the real app on Linux |
 | REQ-WRK-52 | verified | `themeChoice.test.ts`, `the_themes_that_load_are_listed_by_name`, `choosing_a_theme_keeps_it_through_renderer_writes_until_cleared` (CI) |
 | REQ-WRK-53 | verified | "shows and hides a side from a command, and says when there is none" in `Workspace.test.tsx` (CI). Tried in the real app on Linux |
+| REQ-WRK-54 | verified | "remembers the strip on this device, and opens it when its name is chosen" in `Workspace.test.tsx` (CI). Tried in the real app on Linux |
 
 ## EXT: Extensions and CLI
 
