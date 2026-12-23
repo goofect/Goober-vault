@@ -4,4 +4,16 @@ import type { ThemeDiagnostic } from "./ThemeDiagnostic";
 /**
  * Theme overrides for the semantic CSS variables. Empty overrides mean the base sheet wins.
  */
-export type ThemeLoad = { theme_id: string | null, css_variables: { [key in string]: string }, diagnostics: Array<ThemeDiagnostic>, };
+export type ThemeLoad = { theme_id: string | null,
+/**
+ * Applied in light and dark alike.
+ */
+css_variables: { [key in string]: string },
+/**
+ * Applied in light only, when the theme has a `dark` part.
+ */
+light_css_variables?: { [key in string]: string },
+/**
+ * Applied in dark only.
+ */
+dark_css_variables?: { [key in string]: string }, diagnostics: Array<ThemeDiagnostic>, };
