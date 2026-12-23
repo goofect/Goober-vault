@@ -39,7 +39,7 @@ A list that cannot be read, such as the tags or the notes in "Go to note", says 
 
 A button has either a `command`, by its ID in the command registry, or a `layout`, by its ID. Without a `label` it shows the name of what it does. One whose command or layout is not there is shown but cannot be pressed, and says why. An item with neither, or with both, is left out and reported as `layout_button_invalid`. Alone in a space, neither piece shows a tab. In Arrange, tick "Buttons" or "Heading" in a space's panel and fill them in below the list.
 
-**Words, pictures, lines and ornaments.** Four more pieces hold nothing to work in (`REQ-WRK-43`):
+**Words, pictures, lines and ornaments.** Four more pieces hold nothing to work in (`REQ-WRK-44`):
 
 ```json
 { "kind": "text", "text": "Alpha\nBravo" }
@@ -68,7 +68,7 @@ A dock may carry `size`, its share of the window from 0.02 to 0.9. Without one i
 
 ### Floating pieces
 
-A layout may list pieces that lie over the window and take no room from its spaces (`REQ-WRK-42`):
+A layout may list pieces that lie over the window and take no room from its spaces (`REQ-WRK-43`):
 
 ```json
 "floating": [
@@ -97,7 +97,7 @@ Arrange shows the window as a plan and lets you draw the layout (`REQ-WRK-26`). 
 | Drag a name onto another space | The two swap |
 | Click a space | Choose its panels and saved views, divide it into 2, 3 or 4, swap it or remove it |
 | Choose a small page in a note's space | The note's properties go where the page shows them (`REQ-WRK-41`) |
-| Choose "Float over the window" in a space's panel | What the space holds lies over the window where the space was, and a neighbor takes the room (`REQ-WRK-42`) |
+| Choose "Float over the window" in a space's panel | What the space holds lies over the window where the space was, and a neighbor takes the room (`REQ-WRK-43`) |
 | Choose "Float a piece" | A new empty piece appears in the middle |
 | Drag a floating piece, or pull its corner | It moves or changes size. It is measured from the corner of the window nearest to it |
 | Click a floating piece | Choose what it holds, take off its frame, give it a look, bring it to the front, put it into the space under it, or remove it |
@@ -124,6 +124,8 @@ Every action is a command in one registry, run from the palette or a key. `keyma
 While a modal dialog is open, a key runs no command behind it. Zoom still works, and in the open palette `Mod+P` and `Mod+K` switch between commands and notes.
 
 "Go to note" (`note.open`, `Mod+K`) opens the same palette on the folder's notes, matched by name or alias. Declared concepts are left out (`REQ-WRK-01`).
+
+**Back and forward.** `note.back` and `note.forward` (Ctrl or Cmd, Alt and the left or right arrow) go through the notes you have been on (`REQ-WRK-42`), as do two arrows at the start of the bar over the note and, where the system passes them to the app, the mouse's side buttons (the Linux web view does not). An arrow is off when there is nowhere to go that way. Going back and then opening another note drops the way forward. The last 100 notes are kept in memory, so the history starts empty with the app and with each folder. A note renamed or moved, alone or with its folder, keeps its place. One that is gone is passed over, unless it holds unsaved text.
 
 "Show tags" and "Show outline" open the sidebar if it is hidden or its dock is folded, and move focus to the chosen tab.
 

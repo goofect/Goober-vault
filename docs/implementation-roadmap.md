@@ -2167,8 +2167,16 @@ An `editor` panel MUST be able to say where its notes show their properties: in 
 - **Basis:** INV-OPEN-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#layouts)
 
+#### REQ-WRK-42: You can go back and forward
 
-#### REQ-WRK-42: A piece of a layout can float over the window
+The app MUST let you go back to the note you were on before, and forward again, from the keyboard, from the mouse's side buttons where the system passes them to the app, and from controls on the bar over the note. A renamed or moved note MUST keep its place, and a note that can no longer be opened MUST be passed over. The history MUST NOT be written to the vault and MUST NOT carry over to another folder.
+
+- **Done when:** `noteHistory.test.tsx` passes.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#commands-and-keys)
+
+#### REQ-WRK-43: A piece of a layout can float over the window
 
 A layout MUST be able to hold pieces that lie over the window and take no room from its spaces. A piece MUST be able to be anywhere, at any size from 40 by 16 pixels, and to overlap others, and nothing MUST snap it. It MUST stay inside the window when the window shrinks. It MUST hold what a space holds and take a look as a space does. Arrange MUST lift a space into a piece, move and size a piece by pointer and by keyboard, and put it back, without editing JSON. A piece that cannot be used MUST be reported and left in the file as written.
 
@@ -2177,7 +2185,7 @@ A layout MUST be able to hold pieces that lie over the window and take no room f
 - **Basis:** INV-OPEN-01, INV-SAFE-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#floating-pieces)
 
-#### REQ-WRK-43: A layout can hold words, pictures, lines and ornaments
+#### REQ-WRK-44: A layout can hold words, pictures, lines and ornaments
 
 A layout MUST be able to hold a few lines of plain text (`text`), an image of the folder (`picture`), a rule (`line`) and a drawn shape (`ornament`). What each shows MUST come only from the layout file. Text MUST NOT be read as markup, and a picture MUST NOT come from outside the folder. Arrange MUST offer all four without editing JSON.
 
