@@ -221,7 +221,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-EDT-01 | built | `attachment` tests and `imageInsert.test.ts` pass; checked in the running app on Linux only, not on macOS or Windows |
 | REQ-EDT-02 | verified | `Outline.test.tsx` and the sidebar tab tests |
 | REQ-EDT-03 | verified | `sanitizer_removes_active_content`, `sanitizer_drops_only_the_classes_that_cover_the_window` (CI) |
-| REQ-EDT-04 | verified | `PropertyInspector.test.tsx`, `RecordPanel.test.tsx` (CI) |
+| REQ-EDT-04 | verified | `PropertyInspector.test.tsx`, `RecordPanel.test.tsx`, "shows them in a card behind a button, and leaves them to a panel beside the note" in `Editor.test.tsx` (CI). Tried in the real app on Linux, light and dark |
 | REQ-EDT-05 | verified | `PropertyInspector.slots.test.tsx` (CI) |
 | REQ-EDT-06 | verified | `PropertyInspector.list-items.test.tsx` (CI) |
 | REQ-EDT-07 | verified | `PropertyInspector.slots.test.tsx` (CI) |
@@ -279,6 +279,13 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-WRK-33 | verified | `tokens.test.mjs`, `contrast_reference_matches_the_shipped_light_and_dark_tokens`, `a_font_only_theme_uses_the_readable_shipped_base_palette`, "carries the tags of rules and the note's own look, and says when the look sets colors or a typeface" in `Editor.test.tsx` (CI). Tried in the real app on Linux, light and dark |
 | REQ-WRK-34 | verified | `tooltip.test.tsx`, `names.test.mjs` (CI). Tried in the real app on Linux, hover and keyboard focus, light and dark. Not tried with a screen reader |
 | REQ-WRK-35 | verified | "has a name for every picture, and one control open at a time", "styles the tabs, the status bar and the menus, each once, and comes back to the note", "gives headings a typeface of their own, and puts graphics on the note" in `LookPanel.test.tsx`, `styleHooks.test.tsx`, `each_part_of_the_window_has_one_look_without_a_name`, `a_note_can_have_its_own_headings_and_graphics` (CI). Tried in the real app on Linux, light and dark |
+| REQ-WRK-36 | verified | `regions.test.ts`, `ContextMenu.test.tsx` (CI). F6 and the file tree menu tried in the real app on Linux. Not tried with a screen reader |
+| REQ-WRK-37 | verified | `freeFormProtection.test.mjs`, `guards.test.ts` (CI). The focus guard was tried in the real app on Linux against a file that removes every outline. The motion guard was not tried with the system setting on |
+| REQ-WRK-38 | verified | `rank.test.ts`, `CommandPalette.test.tsx` (CI). Tried in the real app on Linux |
+| REQ-WRK-39 | verified | `StartActions.test.tsx` (CI). Tried in the real app on Linux |
+| REQ-WRK-40 | verified | `iconNames.test.ts` (CI). Tried in the real app on Linux |
+| REQ-WRK-41 | verified | "puts them where the layout says, and opens the card for hidden ones when asked" in `Editor.test.tsx`, `RecordPanel.test.tsx`, "chooses where a note keeps its properties" in `Arrange.test.tsx`, "tells a note's panel where the properties go, and says nothing of it otherwise" in `layoutProjection.test.ts`, `a_note_says_where_its_properties_go_and_an_unknown_place_is_reported` (CI). Tried in the real app on Linux, light and dark |
+| REQ-WRK-42 | verified | `noteHistory.test.tsx` (CI). Arrows and keys tried in the real app on Linux, where the web view does not pass the side buttons on |
 
 ## EXT: Extensions and CLI
 

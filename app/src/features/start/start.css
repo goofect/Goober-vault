@@ -1,0 +1,25 @@
+@layer shell {
+  .start-actions { display: grid; gap: var(--space); width: min(36ch, 100%); margin: 0; padding: 0; list-style: none; }
+  .start-action {
+    display: flex;
+    gap: calc(2 * var(--space));
+    align-items: center;
+    box-sizing: border-box;
+    width: 100%;
+    min-height: var(--row-height);
+    padding: 0 calc(2 * var(--space));
+    border: 0;
+    border-radius: var(--radius-small);
+    background: transparent;
+    color: var(--text-primary);
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+  }
+  .start-action:hover { background: var(--selection); }
+  .start-action-icon { display: grid; flex: none; width: var(--icon-size); color: var(--text-secondary); }
+  .start-action-title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .start-action kbd { flex: none; color: var(--text-secondary); font: inherit; white-space: nowrap; }
+  .start-empty { display: grid; align-content: center; justify-items: center; gap: calc(3 * var(--space)); box-sizing: border-box; height: 100%; overflow: auto; padding: calc(6 * var(--space)); }
+  .start-empty > .empty { margin: 0; }
+}
