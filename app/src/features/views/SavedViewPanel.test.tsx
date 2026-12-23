@@ -267,7 +267,7 @@ describe("SavedViewPanel", () => {
     ), root);
     await settle();
 
-    expect(root.textContent).toContain("Columns");
+    expect(root.querySelector('summary[aria-label="Columns"]')).not.toBeNull();
     const groupCheckbox = [...root.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
       .find((input) => input.parentElement?.textContent?.trim() === "group")!;
     groupCheckbox.checked = true;
@@ -352,8 +352,7 @@ describe("SavedViewPanel", () => {
       ...request,
       overrides: { fields: [{ file: "name" }, "group"], sort: [] },
     });
-    [...root.querySelectorAll<HTMLButtonElement>("button")]
-      .find((button) => button.textContent === "Reset columns")!.click();
+    root.querySelector<HTMLButtonElement>('[aria-label="Reset columns"]')!.click();
     await settle();
     expect(hostMock.layoutPanelViewRun).toHaveBeenLastCalledWith(request);
     expect(onPanelPreferencesChange).toHaveBeenLastCalledWith(null);
@@ -410,8 +409,7 @@ describe("SavedViewPanel", () => {
     const groupCheckbox = [...root.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
       .find((input) => input.parentElement?.textContent?.trim() === "group")!;
     expect(groupCheckbox.checked).toBe(true);
-    const reset = [...root.querySelectorAll<HTMLButtonElement>("button")]
-      .find((button) => button.textContent === "Reset columns")!;
+    const reset = root.querySelector<HTMLButtonElement>('[aria-label="Reset columns"]')!;
     reset.click();
     await settle();
 
@@ -503,9 +501,8 @@ describe("SavedViewPanel", () => {
     ), root);
     await settle();
 
-    const reset = [...root.querySelectorAll<HTMLButtonElement>("button")]
-      .find((button) => button.textContent === "Reset columns")!;
-    expect(reset.disabled).toBe(false);
+    const reset = root.querySelector<HTMLButtonElement>('[aria-label="Reset columns"]')!;
+    expect(reset.getAttribute("aria-disabled")).toBeNull();
     reset.click();
 
     expect(onPanelPreferencesChange).toHaveBeenLastCalledWith(null);
@@ -810,6 +807,20 @@ describe("SavedViewPanel", () => {
     await settle();
     expect(root.textContent).toContain("This source needs a reference note.");
     expect(hostMock.savedViewRead).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows each view control as an icon with its name", async () => {
+    hostMock.savedViewRead.mockResolvedValue(documentFor("Alpha"));
+    hostMock.layoutPanelViewRun.mockResolvedValue(resultFor("Alpha", [row("entry.md")]));
+    dispose = render(() => <TestSavedViewPanel source={{ view: "Alpha" }} followFocus={false} />, root);
+    await settle();
+    const controls = [...root.querySelectorAll(".saved-view-toolbar > .icon-button, .saved-view-toolbar > details > summary")];
+    expect(controls.map((control) => control.getAttribute("aria-label"))).toEqual(["Columns", "Sort", "Reset columns", "Save as view"]);
+    for (const control of controls) {
+      expect(control.textContent).toBe("");
+      expect(control.querySelector("svg")).not.toBeNull();
+      expect(control.getAttribute("data-tip")).toBe(control.getAttribute("aria-label"));
+    }
   });
 
   it("reads a view again after it could not be read", async () => {

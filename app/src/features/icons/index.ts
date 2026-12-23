@@ -23,3 +23,7 @@ export { default as CloseIcon } from "lucide-solid/icons/x";
 export { default as PlusIcon } from "lucide-solid/icons/plus";
 export { default as StyleIcon } from "lucide-solid/icons/palette";
 export { default as FoldIcon } from "lucide-solid/icons/minus";
+export { default as ColumnsIcon } from "lucide-solid/icons/columns-3";
+export { default as SortIcon } from "lucide-solid/icons/arrow-down-up";
+export { default as ResetIcon } from "lucide-solid/icons/rotate-ccw";
+export { default as SaveViewIcon } from "lucide-solid/icons/save";
