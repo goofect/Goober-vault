@@ -4,7 +4,7 @@ import { linkWords, markWords, plainLine, startNear } from "./plainLine";
 describe("a line as it reads", () => {
   it("drops link brackets and leading marks", () => {
     expect(plainLine("- [ ] See [[Alpha#Group one]] and [[Beta|the second]], then [here](Gamma.md)."))
-      .toBe("See Alpha#Group one and the second, then here.");
+      .toBe("See Alpha › Group one and the second, then here.");
     expect(plainLine("> ## Heading")).toBe("Heading");
   });
 

@@ -1629,6 +1629,14 @@ Each note in the links list MUST show the first line in it that links here, with
 - **Approval:** provisional
 - **Detail:** [Queries and views](spec/queries-and-views.md#linking-notes)
 
+#### REQ-VUE-28: Search results are grouped by note, with the words marked
+
+Search MUST show each note once, with its matching lines under its name, and mark the searched words. Up and Down MUST move through the results across notes.
+
+- **Done when:** The test "groups the lines of one note under its name and marks the words" passes.
+- **Approval:** provisional
+- **Detail:** [Queries and views](spec/queries-and-views.md#search-results)
+
 ### EDT: Editor and inspector
 
 #### REQ-EDT-01: Paste and drop images

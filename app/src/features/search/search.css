@@ -1,0 +1,13 @@
+/* Search results: a note, then the lines in it that match. */
+@layer shell {
+  .result-group { padding-block: var(--space); }
+  .results .result-note, .results .result-line { display: flex; align-items: baseline; gap: calc(2 * var(--space)); }
+  .results .result-note { min-width: 0; overflow: hidden; white-space: nowrap; }
+  .results div.result-note { padding: var(--space) calc(2 * var(--space)); }
+  .result-name { overflow: hidden; font-weight: 600; text-overflow: ellipsis; unicode-bidi: plaintext; }
+  .result-folder { overflow: hidden; color: var(--text-secondary); font-size: var(--label-size); text-overflow: ellipsis; }
+  .results .result-line { justify-content: space-between; }
+  .result-line .result-snippet { min-width: 0; }
+  .result-number { flex: none; color: var(--text-secondary); font-size: var(--label-size); font-variant-numeric: tabular-nums; }
+  .results mark { background: var(--selection); color: var(--text-primary); border-radius: 2px; }
+}
