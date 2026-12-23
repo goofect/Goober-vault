@@ -82,7 +82,7 @@ type ProjectionContext = {
 };
 
 const panelKinds = new Set([
-  "file_tree", "editor", "record", "list", "table", "board", "tree", "canvas", "diagnostics", "search", "tags", "outline", "links",
+  "file_tree", "editor", "record", "list", "table", "board", "tree", "canvas", "diagnostics", "search", "tags", "outline", "links", "buttons", "heading",
 ]);
 
 function componentForPanel(kind: string): string {
@@ -285,6 +285,8 @@ function panelId(context: ProjectionContext, panel: LayoutPanelEntry, path: stri
       ...( "follow_focus" in panel ? { followFocus: panel.follow_focus } : {}),
       ...( "target" in panel && panel.target ? { target: panel.target } : {}),
       ...( "view" in panel ? { view: panel.view } : {}),
+      ...( "items" in panel ? { items: panel.items.map((item) => ({ ...item })) } : {}),
+      ...( "text" in panel ? { text: panel.text } : {}),
       ...( "tree" in panel && panel.tree ? { tree: panel.tree } : {}),
     },
   };
