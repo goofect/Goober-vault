@@ -59,7 +59,7 @@
   min-height: var(--bar-height);
 }
 /* Folders give way first, so the note's own name stays readable; the full path is in the title. */
-.editor-path { @apply flex flex-1 min-w-0 whitespace-nowrap; flex-basis: 12rem; }
+.editor-path { @apply flex flex-1 min-w-0 whitespace-nowrap; flex-basis: 6rem; }
 .editor-crumb { @apply mr-1 min-w-0 overflow-hidden text-ellipsis; flex: 0 100 auto; }
 .editor-crumb-current { @apply min-w-0 overflow-hidden text-ellipsis text-fg; flex: 0 1 auto; unicode-bidi: plaintext; }
 .editor-status { @apply whitespace-nowrap text-right; min-width: 110px; }
@@ -159,6 +159,8 @@
   height: var(--button-height);
 }
 .editor-action[data-kind="danger"] { @apply text-danger border-danger; }
+.editor-action[data-kind="icon"] { @apply grid place-items-center p-0 -mr-2 bg-transparent border-0; width: calc(8 * var(--space)); height: calc(8 * var(--space)); }
+.editor-action[data-kind="icon"][aria-expanded="true"] { background: var(--selection); }
 .editor-action[data-kind="link"] { @apply px-1 bg-transparent border-0 text-accent underline; }
 .editor-action:disabled { @apply opacity-50 cursor-not-allowed; }
 @media (any-hover: hover) {
@@ -176,6 +178,11 @@
 }
 .editor-scroll > * { width: 100%; max-width: var(--measure); }
 .editor-surface { @apply min-w-0; }
+/* The graphics a look can put on a note: a burst above it and a curl below its text. Each has room of its own, so
+   neither covers a word, and a size of nothing until a look gives it one. */
+.editor-scroll::before, .editor-surface::after { content: ""; display: block; flex: none; background: var(--ornament); pointer-events: none; }
+.editor-scroll::before { width: var(--graphic-burst, 0px); height: var(--graphic-burst, 0px); margin-left: calc(min(100%, var(--measure)) - var(--graphic-burst, 0px)); clip-path: var(--burst); }
+.editor-surface::after { width: calc(var(--graphic-curl, 0px) * 1.7); height: var(--graphic-curl, 0px); margin-top: calc(var(--graphic-curl, 0px) / 3); mask: var(--curl) center / contain no-repeat; }
 .editor-block-drag-ghost {
   position: fixed;
   left: 0;
