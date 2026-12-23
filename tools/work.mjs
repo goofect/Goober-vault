@@ -116,6 +116,7 @@ function check(flags) {
   const app = path.join(root, 'app');
   const steps = [
     ['spec', 'node', ['tools/check-spec.mjs'], root],
+    ['size', 'node', ['tools/check-size.mjs'], root],
     ['format', 'cargo', ['fmt', '--all', '--', '--check'], root],
     ['rust tests', 'cargo', ['test', '--workspace'], root],
     ['clippy', 'cargo', ['clippy', '--workspace', '--', '-D', 'warnings'], root],
@@ -123,7 +124,7 @@ function check(flags) {
   ];
   if (!flags.includes('--quick')) steps.push(['ui tests', 'npm', ['test'], app]);
   if (flags.includes('--budget')) steps.push(['budget', 'npm', ['run', '--silent', 'budget'], app]);
-  // --only <step>: just that one (spec, format, rust tests, clippy, typecheck, ui tests, budget).
+  // --only <step>: just that one (spec, size, format, rust tests, clippy, typecheck, ui tests, budget).
   const only = flags.includes('--only') ? flags[flags.indexOf('--only') + 1] : null;
   if (only) {
     if (!steps.some((s) => s[0] === only) && only === 'ui tests') steps.push(['ui tests', 'npm', ['test'], app]);
