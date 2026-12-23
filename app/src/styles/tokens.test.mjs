@@ -264,6 +264,13 @@ describe("component styles", () => {
     expect(found).toEqual([]);
   });
 
+  it("keep a board card inside the height the list gives it", () => {
+    // Cards are placed one card height apart, so padding and border must not add to it.
+    const card = sheets.find(({ line }) => /^\s*\.workspace-board-card \{/.test(line));
+    expect(card.line).toContain("box-sizing: border-box;");
+    expect(card.line).toContain("height: calc(var(--workspace-board-card-height) - var(--space));");
+  });
+
   it("take their high layers from the layer tokens", () => {
     expect(sheets.filter(({ line }) => /z-index:\s*\d{2,}/.test(line) && !/property-inspector/.test(line))).toEqual([]);
   });
