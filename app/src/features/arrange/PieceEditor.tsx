@@ -1,5 +1,5 @@
 // What a heading says, what the buttons in a space do (REQ-WRK-32), what a drawn piece shows
-// (REQ-WRK-43), and where notes keep their properties (REQ-WRK-41).
+// (REQ-WRK-44), and where notes keep their properties (REQ-WRK-41).
 
 import { For, Match, Switch } from "solid-js";
 import { commandsForCurrentWorkspace } from "../../commands";

@@ -56,6 +56,8 @@ export interface EditorProps {
   onRename?: (path: string, name: string) => Promise<void>;
   /** Shown under the note's text, scrolling with it (backlinks). */
   footer?: JSX.Element;
+  /** Shown at the start of the bar over the note (back and forward). */
+  leading?: JSX.Element;
   /** The note's properties, drawn for one place. A panel beside the note takes their place. */
   properties?: (place: ShownPlace, close: () => void) => JSX.Element;
   /** Where the layout puts them. Without a word from it, in a card that a button opens. */
@@ -520,6 +522,7 @@ export function Editor(props: EditorProps) {
       data-schema-id={schemaIds().length === 1 ? schemaIds()[0] : undefined}
     >
       <header class="editor-bar" data-part="titlebar">
+        {props.leading}
         <nav class="editor-path" aria-label="Location" title={session()?.path() ?? props.path}>
           <For each={crumbs(session()?.path() ?? props.path)}>
             {(part) => <span class="editor-crumb">{part} /</span>}

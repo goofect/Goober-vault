@@ -545,7 +545,7 @@ export function Workspace() {
   const [shellDimensions, setShellDimensions] = createSignal({ width: 0, height: 0 });
   const [mainAreaVisible, setMainAreaVisible] = createSignal(true);
   const [declaredDockAreas, setDockAreas] = createSignal<DockAreaProjection[]>([]);
-  /** The pieces over the window, as last drawn (REQ-WRK-42). */
+  /** The pieces over the window, as last drawn (REQ-WRK-43). */
   const [floatingPieces, setFloatingPieces] = createSignal<FloatingProjection[]>([]);
   const showAreas = (areas: { docks: DockAreaProjection[]; floating: FloatingProjection[] }) => batch(() => {
     setDockAreas(areas.docks);

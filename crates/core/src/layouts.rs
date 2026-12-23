@@ -105,7 +105,7 @@ pub enum LayoutEdit {
     Arrange {
         root: LayoutArrangement,
         docks: Vec<LayoutArrangedDock>,
-        /// The pieces over the window, from the one underneath to the one on top (REQ-WRK-42). One
+        /// The pieces over the window, from the one underneath to the one on top (REQ-WRK-43). One
         /// in the file that this does not name is removed.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         #[ts(optional, as = "Option<Vec<LayoutArrangedFloating>>")]
@@ -525,7 +525,7 @@ pub struct LayoutSpec {
     pub name: Option<String>,
     pub root: LayoutNode,
     pub docks: Vec<LayoutDock>,
-    /// From the one underneath to the one on top (REQ-WRK-42).
+    /// From the one underneath to the one on top (REQ-WRK-43).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<LayoutFloating>>")]
     pub floating: Vec<LayoutFloating>,
@@ -668,7 +668,7 @@ pub enum LayoutPanelEntry {
         #[ts(type = "unknown")]
         raw: Value,
     },
-    /// A few lines of plain text (REQ-WRK-43).
+    /// A few lines of plain text (REQ-WRK-44).
     Text {
         id: String,
         name: String,

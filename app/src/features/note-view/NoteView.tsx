@@ -9,6 +9,7 @@ import { renameFromTitle, titleFocus } from "../file-tree/actions";
 import { Backlinks } from "../backlinks/Backlinks";
 import { RecordPanel } from "../record/RecordPanel";
 import { panelOnScreen } from "../workspace/panelsOnScreen";
+import { NoteNav } from "../history/NoteNav";
 import { FolderOpenIcon } from "../icons";
 import { StartActions } from "../start/StartActions";
 import { previewBadge, statusBadge } from "./badges";
@@ -142,6 +143,7 @@ export function NoteView(props: { path?: string; properties?: NotePropertiesPlac
             {(path) => (
               <Editor
                 path={path()}
+                leading={props.path ? undefined : <NoteNav />}
                 scope={info().root}
                 vaultKey={state.vaultKey ?? ""}
                 indexVersion={state.indexVersion}

@@ -5,7 +5,7 @@
 @layer shell {
   /* Isolated, so that nothing raised inside it covers a menu of the app or shows through Arrange. */
   .workspace-shell { @apply relative grid h-full; isolation: isolate; }
-  /* Pieces that lie over the window take no room from the spaces (REQ-WRK-42). The layer is above
+  /* Pieces that lie over the window take no room from the spaces (REQ-WRK-43). The layer is above
      Dockview's handles, and lets the pointer through everywhere else. */
   .floating-layer { @apply pointer-events-none absolute inset-0 overflow-hidden; z-index: var(--layer-float); }
   /* With a piece afloat, the spaces keep their own layers, Dockview's handles included, to themselves. */
@@ -13,7 +13,7 @@
   .floating-piece { @apply pointer-events-auto absolute box-border flex flex-col overflow-hidden border border-line bg-bg text-fg; }
   .floating-piece[data-bare] { border-color: transparent; background: transparent; }
   .floating-content { @apply min-h-0 min-w-0 flex-1; }
-  /* Pieces with nothing to work in: words, a picture, a rule, a drawn shape (REQ-WRK-43). Each is
+  /* Pieces with nothing to work in: words, a picture, a rule, a drawn shape (REQ-WRK-44). Each is
      measured by its own space, so it keeps its shape at any size. */
   .layout-text { @apply m-0 h-full overflow-auto whitespace-pre-wrap px-3 py-2; overflow-wrap: anywhere; }
   .layout-picture { @apply block h-full w-full; object-fit: contain; }
