@@ -20,9 +20,30 @@
         "right": { "$ref": "#/$defs/dock" },
         "bottom": { "$ref": "#/$defs/dock" }
       }
+    },
+    "floating": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/floating" }
     }
   },
   "$defs": {
+    "floating": {
+      "type": "object",
+      "required": ["tabs", "x", "y", "width", "height"],
+      "properties": {
+        "tabs": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/panel" }
+        },
+        "x": { "type": "integer", "minimum": 0, "maximum": 10000 },
+        "y": { "type": "integer", "minimum": 0, "maximum": 10000 },
+        "width": { "type": "integer", "minimum": 40, "maximum": 10000 },
+        "height": { "type": "integer", "minimum": 16, "maximum": 10000 },
+        "anchor": { "enum": ["top-left", "top-right", "bottom-left", "bottom-right"] },
+        "bare": { "type": "boolean" },
+        "look": { "type": "string" }
+      }
+    },
     "dock": {
       "type": "object",
       "required": ["tabs"],

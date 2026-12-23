@@ -414,6 +414,102 @@ fn sidebar_lists_are_panel_kinds_that_need_nothing_chosen() {
 }
 
 #[test]
+fn floating_pieces_are_read_and_a_bad_one_is_reported() {
+    let document = parse(json!({
+        "format": 2,
+        "id": "main",
+        "root": { "tabs": [{ "kind": "editor" }] },
+        "floating": [
+            { "tabs": [{ "kind": "outline" }], "x": 12, "y": 0, "width": 200, "height": 100, "anchor": "bottom-right", "bare": true },
+            { "tabs": [{ "kind": "tags" }], "x": -1, "y": 0, "width": 200, "height": 100 }
+        ]
+    }));
+    assert_eq!(document.spec.floating.len(), 1);
+    assert_eq!(
+        document.spec.floating[0].place,
+        LayoutFloatingPlace {
+            x: 12,
+            y: 0,
+            width: 200,
+            height: 100,
+            anchor: LayoutAnchor::BottomRight,
+            bare: true,
+        }
+    );
+    assert_eq!(document.diagnostics.len(), 1);
+    assert_eq!(document.diagnostics[0].code, "layout_floating_invalid");
+}
+
+#[test]
+fn arranging_lifts_a_panel_over_the_window_and_puts_it_back() {
+    let before = serde_json::to_vec(&json!({
+        "format": 2,
+        "id": "main",
+        "root": { "tabs": [{ "kind": "editor" }, { "kind": "outline", "id": "mine" }] },
+        "floating": [{ "tabs": [], "x": "later" }]
+    }))
+    .unwrap();
+    let place = LayoutFloatingPlace {
+        x: 10,
+        y: 20,
+        width: 300,
+        height: 200,
+        anchor: LayoutAnchor::TopRight,
+        bare: false,
+    };
+    let panel = |from: &str, index: usize| LayoutArrangedPanel::Keep {
+        from: vec![
+            LayoutPathSegment::Key(from.into()),
+            LayoutPathSegment::Key("tabs".into()),
+            LayoutPathSegment::Index(index),
+        ],
+    };
+    let lifted = apply_layout_edit(
+        &before,
+        "main",
+        LayoutEdit::Arrange {
+            root: LayoutArrangement::Tabs {
+                from: Some(vec![LayoutPathSegment::Key("root".into())]),
+                panels: vec![panel("root", 0)],
+                keep: None,
+            },
+            docks: Vec::new(),
+            floating: vec![LayoutArrangedFloating {
+                from: None,
+                panels: vec![panel("root", 1)],
+                place,
+            }],
+        },
+    )
+    .unwrap();
+    let raw: Value = serde_json::from_slice(&lifted).unwrap();
+    assert_eq!(raw["floating"][0]["tabs"][0]["id"], "mine");
+    assert_eq!(raw["floating"][0]["anchor"], "top-right");
+    // An entry the app cannot show stays as it was written.
+    assert_eq!(raw["floating"][1]["x"], "later");
+
+    let back = apply_layout_edit(
+        &lifted,
+        "main",
+        LayoutEdit::Arrange {
+            root: LayoutArrangement::Tabs {
+                from: Some(vec![
+                    LayoutPathSegment::Key("floating".into()),
+                    LayoutPathSegment::Index(0),
+                ]),
+                panels: Vec::new(),
+                keep: None,
+            },
+            docks: Vec::new(),
+            floating: Vec::new(),
+        },
+    )
+    .unwrap();
+    let raw: Value = serde_json::from_slice(&back).unwrap();
+    assert_eq!(raw["root"], json!({ "tabs": [] }));
+}
+
+#[test]
 fn a_note_says_where_its_properties_go_and_an_unknown_place_is_reported() {
     let document = parse(json!({
         "format": 2,

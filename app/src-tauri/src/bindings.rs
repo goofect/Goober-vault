@@ -18,9 +18,10 @@ use notes_core::graph::{
 use notes_core::index::{IdentityCandidate, IdentityMatch, IdentityReview};
 use notes_core::keymap::{KeymapBinding, KeymapDiagnostic, KeymapFile};
 use notes_core::layouts::{
-    LayoutArrangedDock, LayoutArrangedPanel, LayoutArrangement, LayoutButton, LayoutChild,
-    LayoutCopyRequest, LayoutDeleteRequest, LayoutDeleteResult, LayoutDiagnostic, LayoutDirection,
-    LayoutDocument, LayoutDraftEditRequest, LayoutDraftEditResult, LayoutEdit, LayoutLine,
+    LayoutAnchor, LayoutArrangedDock, LayoutArrangedFloating, LayoutArrangedPanel,
+    LayoutArrangement, LayoutButton, LayoutChild, LayoutCopyRequest, LayoutDeleteRequest,
+    LayoutDeleteResult, LayoutDiagnostic, LayoutDirection, LayoutDocument, LayoutDraftEditRequest,
+    LayoutDraftEditResult, LayoutEdit, LayoutFloating, LayoutFloatingPlace, LayoutLine,
     LayoutLineStyle, LayoutMakerEditRequest, LayoutMakerEditResult, LayoutNode, LayoutPanelEntry,
     LayoutPanelTarget, LayoutPathSegment, LayoutRegistry, LayoutRestoreTextRequest,
     LayoutSaveRequest, LayoutSaveTextRequest, LayoutSpec, LayoutTextRead, LayoutTreeNodeKind,
@@ -220,7 +221,11 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         LayoutEdit,
         LayoutArrangement,
         LayoutArrangedPanel,
+        LayoutAnchor,
         LayoutArrangedDock,
+        LayoutArrangedFloating,
+        LayoutFloating,
+        LayoutFloatingPlace,
         LayoutLine,
         LayoutLineStyle,
         LayoutPathSegment,
