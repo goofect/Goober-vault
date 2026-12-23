@@ -55,7 +55,7 @@ export interface Dress {
 /** What a space's look sets, so that what is in the space can follow (workspace.css). */
 export const FACETS = [
   ["data-own-colors", ["color", "background-color"]],
-  ["data-own-size", ["--text-size"]],
+  ["data-own-size", ["--text-size", "font-size"]],
   ["data-own-font", ["font-family"]],
 ] as const;
 
