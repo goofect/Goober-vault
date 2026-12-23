@@ -255,7 +255,6 @@ describe("layout JSON editor", () => {
     expect(fallbackDraft.root).toEqual({ tabs: [{ kind: "editor" }] });
     expect(fallbackDraft.docks).toEqual({
       left: { tabs: [{ kind: "file_tree" }] },
-      right: { tabs: [{ kind: "record", follow_focus: true }] },
     });
     expect(hostMock.layoutSaveText).not.toHaveBeenCalled();
 

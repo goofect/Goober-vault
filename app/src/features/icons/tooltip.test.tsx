@@ -109,6 +109,19 @@ describe("tooltips", () => {
     expect(tip()).toBeNull();
   });
 
+  it("does not repeat a name that is written beside the picture, but still gives the key", () => {
+    document.documentElement.setAttribute("data-icon-names", "");
+    dispose = render(() => <><IconButton label="Fold" icon={Icon} press={() => {}} /><IconButton label="New note" icon={Icon} command="new-note" press={() => {}} /></>, root);
+    const [fold, note] = root.querySelectorAll("button");
+    over(fold);
+    vi.advanceTimersByTime(500);
+    expect(tip()).toBeNull();
+    over(note);
+    vi.advanceTimersByTime(500);
+    expect(tip()!.textContent).toBe("New noteCtrl+N");
+    document.documentElement.removeAttribute("data-icon-names");
+  });
+
   it("keeps a button that cannot be used reachable and nameable", () => {
     const run = vi.fn();
     dispose = render(() => <IconButton label="Undo" icon={Icon} disabled press={run} class="extra" />, root);

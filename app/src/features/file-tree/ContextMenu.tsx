@@ -1,5 +1,6 @@
 import { type Component, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { Dynamic } from "solid-js/web";
+import { CheckIcon } from "../icons";
 import { dressOf, surfaceOf } from "../looks/looks";
 
 export interface MenuItem {
@@ -10,13 +11,22 @@ export interface MenuItem {
   keys?: string;
   /** Destroys or removes something: drawn in the danger colour, after a separator. */
   danger?: boolean;
+  /** An item that is on or off. It shows a check mark when on, in place of its icon. */
+  checked?: boolean;
+  /** Shown but not usable now. It can still be reached, so its name can be read. */
+  disabled?: boolean;
+  /** Starts a new group: a line is drawn above it. */
+  separated?: boolean;
 }
 
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
+const ARROWS: Record<string, string> = { left: "←", right: "→", up: "↑", down: "↓" };
 /** "Mod+Shift+N" as this platform writes it. */
 export function keyLabel(keys: string): string {
-  if (!MAC) return keys.replace("Mod", "Ctrl");
-  return keys
+  // The registry writes an arrow key by the browser's name for it, such as "Arrowleft".
+  const written = keys.replace(/Arrow(left|right|up|down)/i, (_, way: string) => ARROWS[way.toLowerCase()]);
+  if (!MAC) return written.replace("Mod", "Ctrl");
+  return written
     .replace("Mod+", "⌘").replace("Shift+", "⇧").replace("Alt+", "⌥").replace("Backspace", "⌫")
     .replace(/\+/g, "");
 }
@@ -35,6 +45,36 @@ export function openMenu(x: number, y: number, items: MenuItem[], returnTo: HTML
   if (items.length) setMenu({ x, y, items, returnTo });
 }
 
+/** Opens a menu on right click, Shift+F10 or the Menu key, for any element. `items` is asked each
+ *  time, so it can follow what is selected. Returns how to take the listeners off again. */
+export function attachContextMenu(element: HTMLElement, items: () => MenuItem[]): () => void {
+  const focused = () => (element.contains(document.activeElement) ? document.activeElement as HTMLElement : element);
+  const onContextMenu = (event: MouseEvent) => {
+    const list = items();
+    if (!list.length) return;
+    event.preventDefault();
+    event.stopPropagation();
+    openMenu(event.clientX, event.clientY, list, focused());
+  };
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key !== "ContextMenu" && !(event.key === "F10" && event.shiftKey)) return;
+    const list = items();
+    if (!list.length) return;
+    // Claimed here, so the webview does not send a second "contextmenu" for the same key.
+    event.preventDefault();
+    event.stopPropagation();
+    const at = focused();
+    const box = at.getBoundingClientRect();
+    openMenu(box.left, box.bottom, list, at);
+  };
+  element.addEventListener("contextmenu", onContextMenu);
+  element.addEventListener("keydown", onKeyDown);
+  return () => {
+    element.removeEventListener("contextmenu", onContextMenu);
+    element.removeEventListener("keydown", onKeyDown);
+  };
+}
+
 function close(restore = true) {
   const m = menu();
   setMenu(null);
@@ -48,6 +88,9 @@ export function ContextMenu() {
       {(m) => {
         let el!: HTMLDivElement;
         onMount(() => {
+          // Kept on screen by its real size, which checks and separators change.
+          el.style.left = `${Math.max(4, Math.min(m().x, window.innerWidth - el.offsetWidth - 4))}px`;
+          el.style.top = `${Math.max(4, Math.min(m().y, window.innerHeight - el.offsetHeight - 4))}px`;
           el.querySelector<HTMLElement>("button")?.focus();
           const away = (e: MouseEvent) => {
             if (!el.contains(e.target as Node)) close(false);
@@ -67,6 +110,13 @@ export function ContextMenu() {
           else if (e.key === "ArrowDown") buttons[(i + 1) % buttons.length]?.focus();
           else if (e.key === "ArrowUp") buttons[(i - 1 + buttons.length) % buttons.length]?.focus();
           else if (e.key === "Tab") close();
+          else if (e.key === "Home") buttons[0]?.focus();
+          else if (e.key === "End") buttons.at(-1)?.focus();
+          else if (e.key.length === 1 && e.key !== " " && !e.ctrlKey && !e.metaKey && !e.altKey) {
+            // A letter goes to the next item that starts with it.
+            const after = [...buttons.slice(i + 1), ...buttons.slice(0, i + 1)];
+            after.find((button) => button.querySelector(".context-menu-label")?.textContent?.trim().toLowerCase().startsWith(e.key.toLowerCase()))?.focus();
+          }
           else return;
           e.preventDefault();
         }
@@ -77,25 +127,30 @@ export function ContextMenu() {
             data-part="menu"
             {...dressOf("menus")}
             role="menu"
-            style={{ "--space-surface": surfaceOf("menus"), left: `${Math.max(4, Math.min(m().x, window.innerWidth - 240))}px`, top: `${Math.max(4, Math.min(m().y, window.innerHeight - 30 * m().items.length - 24))}px` }}
+            style={{ "--space-surface": surfaceOf("menus"), left: `${m().x}px`, top: `${m().y}px` }}
             onKeyDown={onKeyDown}
           >
             <For each={m().items}>
               {(item, i) => (
                 <>
-                  <Show when={item.danger && i() > 0 && !m().items[i() - 1].danger}>
+                  <Show when={i() > 0 && (item.separated || (item.danger && !m().items[i() - 1].danger))}>
                     <hr class="context-menu-separator" role="separator" />
                   </Show>
                   <button
                     class="context-menu-item"
-                    role="menuitem"
+                    role={item.checked === undefined ? "menuitem" : "menuitemcheckbox"}
+                    aria-checked={item.checked}
+                    aria-disabled={item.disabled || undefined}
                     data-danger={item.danger ? "" : undefined}
                     onClick={() => {
+                      if (item.disabled) return;
                       close();
                       item.run();
                     }}
                   >
-                    <Show when={item.icon}>{(icon) => <Dynamic component={icon()} aria-hidden="true" />}</Show>
+                    <Show when={item.checked} fallback={<Show when={item.icon}>{(icon) => <Dynamic component={icon()} aria-hidden="true" />}</Show>}>
+                      <CheckIcon aria-hidden="true" />
+                    </Show>
                     <span class="context-menu-label">{item.label}</span>
                     <Show when={item.keys}>{(k) => <kbd class="context-menu-keys">{keyLabel(k())}</kbd>}</Show>
                   </button>
