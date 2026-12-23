@@ -36,6 +36,11 @@
     --dv-inactivegroup-hiddenpanel-tab-background-color: transparent;
   }
   :root[data-materials~="space"] [data-part="space"] [data-part="sidebar"] { background: transparent; }
+  /* A view's controls and board columns are washes of their own text color there. A table's
+     header stays solid, because rows scroll under it. */
+  :root[data-materials~="space"] [data-part="space"] :is(.saved-view-toolbar, .workspace-board-column) {
+    --surface-elevated: color-mix(in srgb, currentColor 6%, transparent);
+  }
 
   :root[data-materials~="sidebar"] [data-part="sidebar"] { background: var(--sidebar-paint, var(--surface-elevated)); }
   :root[data-materials~="bar"] [data-part="statusbar"] { background: var(--bar-paint, var(--surface-elevated)); }
