@@ -455,9 +455,24 @@ impl WorkspaceStateStore {
         value.window = existing.window;
         value.zoom_percent = existing.zoom_percent;
         // The renderer does not send the override (D113), so absent means unchanged.
-        // shortcut: nothing can clear it through this call; a theme picker needs its own.
+        // Clearing it goes through `choose_theme`.
         value.active_theme = value.active_theme.or(existing.active_theme);
         self.store_locked(value)
+    }
+
+    /// Keeps or clears this device's theme choice and nothing else.
+    pub fn choose_theme(&self, id: Option<String>) -> HostResult<()> {
+        if id.as_deref().is_some_and(|id| !valid_theme_id(id)) {
+            return Err(workspace_error(
+                "invalid_workspace_state",
+                "The theme ID is invalid.".into(),
+            ));
+        }
+        let _disk = self.disk_lock.lock().unwrap();
+        let mut value = self.current_locked()?;
+        value.active_theme = id;
+        self.store_locked(value)?;
+        Ok(())
     }
 
     /// A host change to the host-owned fields. The renderer's fields are read from the
@@ -746,6 +761,18 @@ mod tests {
         assert_eq!(store.read().unwrap(), kept(264.0));
         assert!(store.write(kept(1.0)).is_err());
         assert!(WorkspaceState::default().kept_sizes.is_none());
+    }
+
+    #[test]
+    fn choosing_a_theme_keeps_it_through_renderer_writes_until_cleared() {
+        let root = tempdir().unwrap();
+        let store = WorkspaceStateStore::new(Some(root.path().join(FILE_NAME)));
+        store.choose_theme(Some("alpha".into())).unwrap();
+        store.write(WorkspaceState::default()).unwrap();
+        assert_eq!(store.read().unwrap().active_theme.as_deref(), Some("alpha"));
+        store.choose_theme(None).unwrap();
+        assert_eq!(store.read().unwrap().active_theme, None);
+        assert!(store.choose_theme(Some("../outside".into())).is_err());
     }
 
     #[test]

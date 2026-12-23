@@ -20,13 +20,15 @@ import { openMenu } from "./features/file-tree/ContextMenu";
 import { focusNextPart } from "./features/commands/regions";
 import type { BlockMenuRequest } from "./features/editor/extensions";
 import { bringPanelForward } from "./features/workspace/panelsOnScreen";
-import { toggleFill, toggleFold } from "./features/workspace/filledSpace";
+import { toggleFill, toggleFold, toggleSide } from "./features/workspace/filledSpace";
 import { toggleArrange } from "./features/arrange/arrangeState";
 import { openLookPanel, styleSpace } from "./features/looks/looks";
 import { LAYOUT_MAKER_ACTIONS, openLayoutMaker, runLayoutMakerAction } from "./features/workspace/layoutMakerState";
 import { goBack, goForward } from "./features/history/noteHistory";
 import { toggleNoteBar } from "./features/workspace/layoutSetting";
+import { chooseTheme, themeList } from "./features/theme/themeChoice";
 import { placeStatus, resetStatus, toggleStatusPart } from "./features/metrics/statusSetting";
+import { closeTab, reopenTab, shiftTab, stepTab } from "./features/tabs/noteTabs";
 import { keymapSpecificity, matchesKeymapWhen, type KeymapFocusContext } from "./keymapWhen";
 import { composing } from "./ime";
 
@@ -213,6 +215,12 @@ export const commands: Command[] = [
   { id: "note.open", title: "Go to note", keys: "Mod+K", run: () => { if (state.info) openPalette("notes"); } },
   { id: "note.back", title: "Go back", keys: "Mod+Alt+ArrowLeft", run: goBack },
   { id: "note.forward", title: "Go forward", keys: "Mod+Alt+ArrowRight", run: goForward },
+  { id: "tab.close", title: "Close this note", keys: "Mod+W", run: () => closeTab() },
+  { id: "tab.reopen", title: "Reopen the last closed note", keys: "Mod+Shift+T", run: reopenTab },
+  { id: "tab.next", title: "Next tab", keys: "Mod+PageDown", run: () => stepTab(1) },
+  { id: "tab.previous", title: "Previous tab", keys: "Mod+PageUp", run: () => stepTab(-1) },
+  { id: "tab.move_right", title: "Move this tab right", keys: "Mod+Shift+PageDown", run: () => shiftTab(1) },
+  { id: "tab.move_left", title: "Move this tab left", keys: "Mod+Shift+PageUp", run: () => shiftTab(-1) },
   { id: "open-folder", title: "Open folder", keys: "Mod+O", run: () => void pickAndOpenFolder() },
   { id: "search", title: "Search the folder", keys: "Mod+Shift+F", run: showSearch },
   { id: "focus-files", title: "Go to files", keys: "Mod+Shift+E", run: () => focus(".tree") },
@@ -272,6 +280,9 @@ export const commands: Command[] = [
   { id: "status.toggle.arrange", title: "Status bar: show or hide Arrange", run: () => void toggleStatusPart("arrange") },
   { id: "status.toggle.position", title: "Status bar: show or hide line and column", run: () => void toggleStatusPart("position") },
   { id: "layout.note_bar", title: "Show or hide the bar over notes", run: () => void toggleNoteBar() },
+  { id: "side.left", title: "Show or hide the left side", run: () => toggleSide("left") },
+  { id: "side.right", title: "Show or hide the right side", keys: "Mod+Alt+\\", run: () => toggleSide("right") },
+  { id: "side.bottom", title: "Show or hide the bottom", keys: "Mod+J", run: () => toggleSide("bottom") },
   { id: "layout.arrange", title: "Arrange the layout", run: toggleArrange },
   { id: "layout.maker.open", title: "Open the layout maker", run: openLayoutMaker },
   ...LAYOUT_MAKER_ACTIONS.map((action) => ({
@@ -339,12 +350,20 @@ export function commandsForCurrentWorkspace(target?: Element | null): Command[] 
     () => focusContextFor(focused()),
     () => focusedNotePath(globalThis.document.activeElement),
   );
-  return [...baseCommands, ...dockCommands, ...extensions];
+  return [...baseCommands, ...dockCommands, ...themeCommands(), ...extensions];
+}
+
+/** One command for each theme there is, and the way back once this device has chosen. */
+function themeCommands(): Command[] {
+  const { themes, chosen } = themeList();
+  const offered = themes.map(({ id, name }) => ({ id: `theme.use.${id}`, title: `Use theme: ${name}`, run: () => void chooseTheme(id) }));
+  if (chosen) offered.push({ id: "theme.use_vault", title: "Use the vault's own theme", run: () => void chooseTheme(null) });
+  return offered;
 }
 
 /** Keymap entries that name a command no registry holds; only the UI knows the IDs. */
 export function unknownCommandDiagnostics(): KeymapDiagnostic[] {
-  const known = new Set([...commands.map((command) => command.id), ...extensionCommandIds()]);
+  const known = new Set([...commands.map((command) => command.id), ...themeCommands().map((command) => command.id), "theme.use_vault", ...extensionCommandIds()]);
   for (const layout of state.layoutRegistry?.layouts ?? []) {
     for (const dock of layout.spec.docks) known.add(`dock.toggle.${dock.id}`);
   }

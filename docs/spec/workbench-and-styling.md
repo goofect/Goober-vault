@@ -64,6 +64,8 @@ Any other value is reported as `layout_properties_invalid`, and the card is used
 
 A dock may carry `size`, its share of the window from 0.02 to 0.9. Without one it is 0.2. A value outside that range is reported as `layout_dock_size_invalid` and 0.2 is used. A size this device has set by dragging still wins (`REQ-WRK-09`).
 
+**Sides.** `side.left`, `side.right` and `side.bottom` fold the dock on that side to its strip and open it again (`REQ-WRK-53`; Ctrl or Cmd, Alt and backslash for the right, Ctrl or Cmd and J for the bottom). They change this device only, and say so when the layout has nothing there.
+
 **Keeping a size.** A space or a dock may carry `keep`, such as `"keep": { "width": 240 }`, with a width, a height, or both, from 20 to 10,000 pixels (`REQ-WRK-29`). When the window changes size, it keeps that and the others share the rest in their own proportion. A width kept by one space holds for the whole column it is in, and a height for the whole row. It gives way only when a space that stretches would get under 100 pixels, or when every space in the row keeps its size. A dock uses the direction it is sized in, takes at most half the window, and `keep` goes before `size`. A value that cannot be used is reported as `layout_keep_invalid`, and the space stretches. Dragging a space that keeps its size stores the new pixels in this device's `kept_sizes`.
 
 ### Floating pieces
@@ -155,17 +157,29 @@ A layout says where things are. It may also say what they look like and how much
 
 `note_bar` is `shown` (the usual) or `hidden` (`REQ-WRK-47`). The command `layout.note_bar` changes it. A hidden bar returns while the note cannot be saved, is in conflict, is read only, has stopped syncing or has a notice. Back and forward, and styling the note, keep their commands and keys. Another value is reported as `layout_note_bar_invalid`.
 
-The status bar is set with `status`, and the arrangement with `root` and `docks`. The one design the app writes is below.
+The status bar is set with `status`, and the arrangement with `root` and `docks`. How a folder names its opening layout is below.
 
-### The design a folder starts with
+### The layout a folder opens in
 
-When a folder with no theme and no layout of its own is opened to be written, the app saves these files (`REQ-WRK-50`):
+The app writes no theme and no layout on its own (`REQ-WRK-50`), so a new folder shows the built-in look and layout.
 
-- `themes/minimal-vintage.tokens.json` and `themes/bindings.json`, so layouts the person makes keep the theme.
-- `layouts/minimal-vintage.json`: the files at the left and the note.
-- `layouts.json`, holding `{ "default": "minimal-vintage" }`. It names the layout the folder opens in.
+`layouts.json`, holding `{ "default": "<layout id>" }`, names the layout a folder opens in. A name of a layout that is not there opens the built-in one, and a file that cannot be read is reported as `layout_default_invalid`.
 
-They are ordinary files. `layouts.json` also says the folder is set up, so a theme or layout that is deleted does not come back. A name of a layout that is not there opens the built-in one, and a file that cannot be read is reported as `layout_default_invalid`.
+## Note tabs
+
+One note fills a note space, as before. Asking for a new tab keeps the note in front and opens the other beside it (`REQ-WRK-51`). The row of tabs sits above the bar over the note and shows from two tabs on. Opening a note that already has a tab goes to that tab.
+
+| Do this | And this happens |
+| --- | --- |
+| Ctrl or Cmd and click a link or a file, click it with the middle button, or choose "Open in new tab" in a file's menu | The note opens in a new tab after the one in front. Ctrl or Cmd with Enter does the same in the file tree |
+| Choose a tab, or `tab.next` and `tab.previous` (Ctrl or Cmd with Page Down and Page Up) | That note comes forward |
+| Choose a tab's cross, click it with the middle button, or `tab.close` (Ctrl or Cmd and W) | The tab closes and the one to its right comes forward, or else the one to its left |
+| `tab.reopen` (Ctrl or Cmd, Shift and T) | The last closed note opens in a new tab |
+| Drag a tab, or `tab.move_left` and `tab.move_right` (with Shift and Page Up or Down) | The tab moves |
+
+On a focused tab, the arrow keys, Home and End choose another tab and Delete closes it. A right-click, Shift+F10 or the Menu key offers "Close tab" and "Close other tabs".
+
+The tabs are kept in the app's storage on this device, by folder. With two or more, a folder opens on the note that was in front. The tab of a note that is gone is not shown. Closing the last tab leaves no note open. In a read-only folder the file menu offers nothing, so use Ctrl or Cmd.
 
 ## Commands and keys
 
@@ -266,6 +280,8 @@ Three things change how the app looks, from broad to narrow:
    | `--press-offset` | 0 to 4 px a button moves while held |
 
    **Painted parts.** In `tokens` or `dark`: `--paint-window`, `--paint-space`, `--paint-sidebar`, `--paint-bar`, `--paint-menu` and `--paint-control` take colors and gradients; `--shadow-space`, `--shadow-menu`, `--shadow-control`, `--shadow-pressed` and `--heading-glow` take shadow lists. They may hold `linear-`, `radial-` and `conic-gradient` (also repeating), `rgb()`, hex colors with or without alpha, lengths, and the words those need. Anything else, such as `url()` or `var()`, rejects the theme. `--border-subtle` and `--border-control` may be see-through hex. A see-through space shows the window's paint behind it. Text over a paint is checked against each of its colors, and a result under 4.5:1 is listed with the theme warnings while the theme still applies.
+
+   **Choosing one.** The palette lists "Use theme: <name>" for every theme file that loads, and "Use the vault's own theme" once this device has chosen (`REQ-WRK-52`). The choice is kept outside the vault and comes before `bindings.json`; a layout that names a theme comes before both.
 2. **Visual rules.** `[[style]]` entries in `rules/*.toml` choose which items look different by setting `--rule-*` tokens and a `style_tag` (`REQ-WRK-15`, `REQ-WRK-16`).
 3. **CSS.** `themes/free-form.css` decides how things are drawn, after the chosen theme's own `themes/<id>.css` when it has one. Neither decides which notes a rule matches.
 
@@ -283,13 +299,13 @@ Styles for view blocks and canvas cards are scoped by `data-scope-id`, with `@sc
 
 The chosen sidebar tab is underlined, so color is not its only mark, and the tabs control one tab panel named by it.
 
-### The look the app starts with
+### The built-in look
 
-Minimal vintage: one ruled sheet on blush paper, plum ink, and a red mark (`REQ-WRK-33`). Dark turns it around, with cream ink on plum.
+The look built into the app is plain (`REQ-WRK-33`): neutral gray surfaces, a blue accent, the device's own typefaces, square corners, no mark and no glow. It is what shows where a theme sets nothing.
 
-- **Lines.** A margin of paper goes around the window, and a thin line (`--border-subtle`) around and between everything. Corners are square (`--radius`) and nothing has a shadow (`--shadow`). The folder's name, the note's path, and the head of a properties panel share one height, `--bar-height`, so their line runs across the window. On a narrow window the margin goes.
-- **Typefaces.** IBM Plex Mono for the app's words and for text (`--font-ui`, `--font-text`, `--font-code`), and Poppins for names and headings (`--font-heading`). Both ship with the app under the SIL Open Font License 1.1; the license texts are in `font-licenses.txt` beside the app's page. A letter neither has is drawn in the device's own font.
-- **The mark.** `--ornament` is for shapes and lines and never for text, since it does not reach 4.5:1. The open note is bold with a small burst where its icon was. A link in a note keeps the text's color and has a thick line of `--ornament` under it.
+- **Lines.** A margin goes around the window, and a thin line (`--border-subtle`) around and between everything. Corners are square (`--radius`) and nothing has a shadow (`--shadow`). The folder's name, the note's path, and the head of a properties panel share one height, `--bar-height`, so their line runs across the window. On a narrow window the margin goes.
+- **Typefaces.** IBM Plex Mono and Poppins ship with the app under the SIL Open Font License 1.1, for a theme or a look to name; the license texts are in `font-licenses.txt` beside the app's page. The built-in look uses the device's own typefaces.
+- **The mark.** A theme draws one with `--ornament-shape`. `--ornament` is for shapes and lines and never for text, since it need not reach 4.5:1. The open note is bold, with the mark, where there is one, in place of its icon. A link in a note keeps the text's color and has a thick line of `--ornament` under it.
 - **Changing it.** A theme that sets `--color-accent` moves the mark along with it, and one that sets `--font-text` moves the headings along with the text, as does a look with its own typeface. A look with its own colors draws the mark in a color near its own text.
 
 ### A look for one note
