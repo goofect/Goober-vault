@@ -2,10 +2,11 @@
 import type { LayoutDockSide } from "./LayoutDockSide";
 import type { LayoutDockStrip } from "./LayoutDockStrip";
 import type { LayoutKeep } from "./LayoutKeep";
+import type { LayoutLine } from "./LayoutLine";
 import type { LayoutNode } from "./LayoutNode";
 
 export type LayoutDock = { id: string, side: LayoutDockSide, size: number, strip: LayoutDockStrip,
 /**
  * True when the file sets `hidden: true`. A hidden dock keeps its panels in the file.
  */
-hidden: boolean, keep?: LayoutKeep, root: LayoutNode, };
+hidden: boolean, keep?: LayoutKeep, look?: string, line?: LayoutLine, root: LayoutNode, };

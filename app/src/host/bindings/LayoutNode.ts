@@ -4,4 +4,8 @@ import type { LayoutDirection } from "./LayoutDirection";
 import type { LayoutKeep } from "./LayoutKeep";
 import type { LayoutPanelEntry } from "./LayoutPanelEntry";
 
-export type LayoutNode = { "node_type": "split", id: string, direction: LayoutDirection, children: Array<LayoutChild>, } | { "node_type": "tabs", id: string, panels: Array<LayoutPanelEntry>, keep?: LayoutKeep, } | { "node_type": "placeholder", id: string | null, type_name: string | null, message: string, raw: unknown, };
+export type LayoutNode = { "node_type": "split", id: string, direction: LayoutDirection, children: Array<LayoutChild>, } | { "node_type": "tabs", id: string, panels: Array<LayoutPanelEntry>, keep?: LayoutKeep,
+/**
+ * The style tag of the look it has.
+ */
+look?: string, } | { "node_type": "placeholder", id: string | null, type_name: string | null, message: string, raw: unknown, };

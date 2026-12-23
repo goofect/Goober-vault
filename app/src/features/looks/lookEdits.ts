@@ -1,19 +1,21 @@
-// The style maker's changes to looks (REQ-WRK-23, REQ-WRK-30): shown at once, written when
+// The style maker's changes to looks (REQ-WRK-23, REQ-WRK-30, REQ-WRK-31): shown at once, written when
 // the hand lets go, and undone step by step while the app is open.
 
 import { createEffect, createRoot, createSignal, on } from "solid-js";
-import { errorText, host, type LookChange } from "../../host";
+import { errorText, host, type LayoutPathSegment, type LookChange, type LookTarget } from "../../host";
 import { setState, state } from "../../state/vault";
 import { loadFreeFormCss } from "../theme/freeFormCss";
-import { adoptLooks, lookNamed, lookOf, looks, notesWith, refreshLooks } from "./looks";
+import { FACETS } from "../workspace/spaceDress";
+import { adoptLooks, lookNamed, lookNameOf, looks, notesWith, refreshLooks, type Styled } from "./looks";
 
-/** One change and its way back: a look's values, and the look of some notes. */
+/** One change and its way back: a look's values, and which look some notes or spaces have. */
 interface Step {
   vault: string | null;
+  target: LookTarget;
   name: string | null;
   before: LookChange[];
   after: LookChange[];
-  paths: string[];
+  things: Styled[];
   from: string | null;
   to: string | null;
 }
@@ -30,7 +32,7 @@ export const canRedoLook = () => last(redoSteps()) !== undefined;
 createRoot(() => createEffect(on(() => state.lastFileRename, (renamed) => {
   if (!renamed) return;
   const moved = (steps: Step[]) => steps.map((step) =>
-    ({ ...step, paths: step.paths.map((path) => (path === renamed.from ? renamed.to : path)) }));
+    ({ ...step, things: step.things.map((thing) => (thing.kind === "note" && thing.path === renamed.from ? { ...thing, path: renamed.to } : thing)) }));
   setUndoSteps(moved);
   setRedoSteps(moved);
 }, { defer: true })));
@@ -40,15 +42,28 @@ const reversed = (step: Step): Step =>
 
 let sheet: CSSStyleSheet | null = null;
 
-/** Draws values on the note at `path` before they are written. */
-export function previewLook(path: string, changes: readonly LookChange[]): void {
+const quoted = (text: string) => text.replace(/["\\]/g, "\\$&");
+export const selectorOf = (styled: Styled): string => styled.kind === "note"
+  ? `[data-part="editor"][data-note-path="${quoted(styled.path)}"]`
+  : styled.kind === "space" ? `[data-part="space"][data-space-id="${quoted(styled.id)}"]` : `[data-part="space"]`;
+
+/** Draws values on a note or on spaces before they are written. */
+export function previewLook(styled: Styled, changes: readonly LookChange[]): void {
   endPreview();
-  const quoted = path.replace(/["\\]/g, "\\$&");
   sheet = new CSSStyleSheet();
-  sheet.replaceSync(`@layer user-override { [data-part="editor"][data-note-path="${quoted}"] {} }`);
+  sheet.replaceSync(`@layer user-override { ${selectorOf(styled)} {} }`);
   const rule = (sheet.cssRules[0] as CSSLayerBlockRule).cssRules[0] as CSSStyleRule;
   // One property at a time, so no value can hold more than itself.
   for (const { property, value } of changes) rule.style.setProperty(property, value);
+  if (styled.kind !== "note") {
+    const surface = changes.find(({ property }) => property === "background-color")?.value;
+    // Over the variable that the space's own look set on the element.
+    if (surface) rule.style.setProperty("--space-surface", surface, "important");
+    for (const [attribute, properties] of FACETS) {
+      if (!changes.some(({ property }) => (properties as readonly string[]).includes(property))) continue;
+      document.querySelectorAll(selectorOf(styled)).forEach((space) => space.setAttribute(attribute, ""));
+    }
+  }
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
 }
 
@@ -57,10 +72,26 @@ export function endPreview(): void {
   sheet = null;
 }
 
+/** Writes a space's look to its layout file, as that file is now. */
+async function giveSpace({ layout, id }: Extract<Styled, { kind: "space" }>, look: string | null): Promise<void> {
+  const file = await host.layoutReadText(layout);
+  const node_path: LayoutPathSegment[] = id.slice(layout.length + 2).split("/").map((part) => (/^\d+$/.test(part) ? Number(part) : part));
+  const { document } = await host.layoutMakerEdit({
+    id: layout, edit: { op: "set_look", node_path, look }, expected_hash: file.hash, base_json: file.text,
+  });
+  setState("layoutRegistry", "layouts", (each) => each.spec.id === layout, document);
+}
+
+async function give(things: readonly Styled[], look: string | null): Promise<void> {
+  const paths = things.flatMap((thing) => (thing.kind === "note" ? [thing.path] : []));
+  if (paths.length) adoptLooks(await host.noteLookSet(paths, look));
+  for (const thing of things) if (thing.kind === "space") await giveSpace(thing, look);
+}
+
 async function apply(step: Step): Promise<boolean> {
-  if (step.paths.length && step.from !== step.to) adoptLooks(await host.noteLookSet(step.paths, step.to));
+  if (step.from !== step.to) await give(step.things, step.to);
   if (step.name === null || !step.after.length) return true;
-  adoptLooks(await host.noteLookChange(step.name, step.after));
+  adoptLooks(await host.noteLookChange(step.target, step.name, step.after));
   return loadFreeFormCss();
 }
 
@@ -75,7 +106,7 @@ function run(step: Step): Promise<boolean> {
       setState("notice", "Line heights changed when the cursor moved, so this change was not kept.");
     } catch (error) {
       setState("error", `The look could not be changed: ${errorText(error)}`);
-      if (step.from !== step.to) await host.noteLookSet(step.paths, step.from).catch(() => undefined);
+      if (step.from !== step.to) await give(step.things, step.from).catch(() => undefined);
       await refreshLooks();
     } finally {
       endPreview();
@@ -117,54 +148,50 @@ export function lookName(words: string): string {
   return name || "look";
 }
 
-/** `words` as a name no look has yet. */
-export function freeName(words: string): string {
+/** `words` as a name no look of this kind has yet. */
+export function freeName(words: string, target: LookTarget = "note"): string {
   const base = lookName(words);
-  const taken = new Set(looks().map((look) => look.name));
+  const taken = new Set(looks().filter((look) => look.target === target).map((look) => look.name));
   let name = base;
   for (let count = 2; taken.has(name); count += 1) name = `${base}-${count}`;
   return name;
 }
 
-const noteName = (path: string) => path.split("/").at(-1)!.replace(/\.md$/i, "");
-
-/** Changes the look of the note at `path`. A note without one gets its own. */
-export function changeLook(path: string, changes: LookChange[]): Promise<boolean> {
-  const from = lookOf(path) ?? null;
-  const name = from ?? freeName(noteName(path));
-  const values = lookNamed(name)?.values ?? [];
+/** Changes the look of something. A note or space without one gets its own, named after `title`. */
+export function changeLook(styled: Styled, title: string, changes: LookChange[]): Promise<boolean> {
+  const target = styled.kind;
+  const from = lookNameOf(styled) ?? null;
+  const name = target === "all_spaces" ? "" : from ?? freeName(title, target);
+  const values = lookNamed(name, target)?.values ?? [];
   const before = changes.map(({ property }) =>
     ({ property, value: values.find((value) => value.property === property)?.value ?? null }));
-  return make({ name, before, after: changes, paths: [path], from, to: name });
+  return target === "all_spaces"
+    ? make({ target, name, before, after: changes, things: [], from: null, to: null })
+    : make({ target, name, before, after: changes, things: [styled], from, to: name });
 }
 
-export function giveLook(path: string, to: string | null): Promise<boolean> {
-  return make({ name: null, before: [], after: [], paths: [path], from: lookOf(path) ?? null, to });
+export function giveLook(styled: Styled, to: string | null): Promise<boolean> {
+  return make({ target: styled.kind, name: null, before: [], after: [], things: [styled], from: lookNameOf(styled) ?? null, to });
 }
 
-/** Gives the note a look of its own that starts as a copy of the one it has. */
-export function copyLook(path: string, words: string): Promise<boolean> {
-  const from = lookOf(path) ?? null;
-  const after = (lookNamed(from ?? undefined)?.values ?? []).map(({ property, value }) => ({ property, value }));
+const valuesOf = (name: string | null, target: LookTarget) =>
+  (lookNamed(name ?? undefined, target)?.values ?? []).map(({ property, value }) => ({ property, value }));
+
+/** Gives a note or space a look of its own that starts as a copy of the one it has. */
+export function copyLook(styled: Styled, words: string): Promise<boolean> {
+  const from = lookNameOf(styled) ?? null;
+  const after = valuesOf(from, styled.kind);
+  const name = freeName(words, styled.kind);
   return make({
-    name: freeName(words),
-    before: after.map(({ property }) => ({ property, value: null })),
-    after,
-    paths: [path],
-    from,
-    to: freeName(words),
+    target: styled.kind, name, before: after.map(({ property }) => ({ property, value: null })), after, things: [styled], from, to: name,
   });
 }
 
-/** Takes a look away from every note that has it, and out of the file. */
-export function deleteLook(name: string): Promise<boolean> {
-  const before = (lookNamed(name)?.values ?? []).map(({ property, value }) => ({ property, value }));
-  return make({
-    name,
-    before,
-    after: before.map(({ property }) => ({ property, value: null })),
-    paths: notesWith(name),
-    from: name,
-    to: null,
-  });
+/** Takes a look away from every note that has it, or from this space, and out of the file. */
+export function deleteLook(styled: Styled, name: string): Promise<boolean> {
+  const before = valuesOf(name, styled.kind);
+  const after = before.map(({ property }) => ({ property, value: null }));
+  if (styled.kind === "all_spaces") return make({ target: styled.kind, name, before, after, things: [], from: null, to: null });
+  const things: Styled[] = styled.kind === "note" ? notesWith(name).map((path) => ({ kind: "note", path })) : [styled];
+  return make({ target: styled.kind, name, before, after, things, from: name, to: null });
 }

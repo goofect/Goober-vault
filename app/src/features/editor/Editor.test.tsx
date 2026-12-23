@@ -85,7 +85,7 @@ describe("Editor looks", () => {
     expect(editor.hasAttribute("data-style")).toBe(false);
     ownRules.show({ tags: "late", variables: { "--rule-accent": "red" } });
     adoptLooks({
-      looks: [{ name: "plain", by_hand: null, values: [{ property: "background-color", value: "#102040" }] }],
+      looks: [{ target: "note", name: "plain", by_hand: null, values: [{ property: "background-color", value: "#102040" }] }],
       notes: { "Alpha.md": "plain", "Beta.md": "other" },
     });
     expect(editor.dataset.style).toBe("late plain");

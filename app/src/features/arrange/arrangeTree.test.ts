@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  arrangeEdit, carve, changeSpace, cut, divide, isSplit, join, keepAsDrawn, LEAST, newItem, place, readTree, rebase, remove, settle, slide, space, spacesOf, toggleKeep, trade,
+  arrangeEdit, carve, changeSpace, cut, divide, isSplit, join, keepAsDrawn, LEAST, newItem, place, readTree, rebase, remove, settle, slide, space, spacesOf, styleLine, toggleKeep, trade,
   type Split, type Tree,
 } from "./arrangeTree";
 import { applyArrange } from "./testLayout";
@@ -171,5 +171,36 @@ describe("spaces that keep their size", () => {
     const [first] = spacesOf(dragged);
     expect(first.keep).toEqual({ width: 360 });
     expect(spacesOf(toggleKeep(dragged, first.id, "width", 360))[0].keep).toBeUndefined();
+  });
+});
+
+describe("lines with a style of their own", () => {
+  const DASHED = { width: 2, style: "dashed" as const, color: "#336699" };
+  const lines = (tree: Tree) => place(tree, W, H).lines.map((line) => line.split.line);
+  const written = (tree: Tree) => applyArrange(FILE, arrangeEdit(tree, W, H).edit) as typeof FILE & { root: { children: unknown[] } };
+
+  it("are read, written back to the same line, and taken off again", () => {
+    const tree = read();
+    const [dock, middle] = place(tree, W, H).lines.map((line) => line.split.id);
+    const styled = styleLine(styleLine(tree, dock, DASHED), middle, { width: 0 });
+    const file = written(styled);
+    expect(file.docks.left).toMatchObject({ line: DASHED });
+    expect(file.root.children).toMatchObject([{ tabs: [{ kind: "list" }] }, { line: { width: 0 }, extra: 1 }]);
+    expect(lines(read(file))).toEqual([DASHED, { width: 0 }]);
+    expect(written(styleLine(styled, middle, { width: undefined })).root.children[1]).not.toHaveProperty("line");
+  });
+
+  it("stay on their line when a space before it is divided", () => {
+    const tree = read();
+    const [, middle] = place(tree, W, H).lines.map((line) => line.split.id);
+    const first = spacesOf(tree)[1];
+    const next = cut(styleLine(tree, middle, DASHED), first.id, "row", 110, 225);
+    expect(written(next).root.children.map((child) => (child as { line?: unknown }).line)).toEqual([undefined, undefined, DASHED]);
+  });
+
+  it("leave out what the core cannot use", () => {
+    const file = structuredClone(FILE) as unknown as { root: { children: Array<Record<string, unknown>> } };
+    file.root.children[1].line = { width: 99, style: "wavy", color: "#336699" };
+    expect(lines(read(file))).toEqual([undefined, { color: "#336699" }]);
   });
 });
