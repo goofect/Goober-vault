@@ -68,6 +68,7 @@ const ORNAMENT_SHAPES: [(&str, Option<&str>); 4] = [
     ("square", Some("inset(20%)")),
     ("none", Some("none")),
 ];
+const SOFT_GLOW: &str = "radial-gradient(70% 45% at 55% 0, var(--surface-elevated), transparent)";
 /// The appearances colors are checked against: `false` is light and `true` is dark.
 const BOTH_APPEARANCES: &[bool] = &[false, true];
 const MAX_TEXT_SIZE_PX: f64 =
@@ -717,9 +718,11 @@ fn parse_flat_theme(
                 shared.insert(name.clone(), format!("{gap}px"));
             }
             "--note-glow" => {
-                if flat_word(name, value, &["soft", "none"])? == "none" {
-                    shared.insert(name.clone(), "none".into());
-                }
+                let glow = match flat_word(name, value, &["soft", "none"])? {
+                    "soft" => SOFT_GLOW,
+                    _ => "none",
+                };
+                shared.insert(name.clone(), glow.into());
             }
             "--pane-style" => {
                 let shadow = match flat_word(name, value, &["flat", "raised"])? {
@@ -757,7 +760,12 @@ fn parse_flat_theme(
                 if let Some(clip) = clip {
                     shared.insert("--burst".into(), clip.into());
                 }
-                if shape == "none" {
+                if shape != "none" {
+                    // A theme that draws a mark gets it even where the base draws none.
+                    shared.insert("--ornament-mark".into(), "var(--ornament)".into());
+                    shared.insert("--ornament-icon".into(), "none".into());
+                    shared.insert("--ornament-lead".into(), "block".into());
+                } else {
                     shared.insert("--ornament-mark".into(), "transparent".into());
                     // The open note's own icon comes back, and no space is kept for a mark.
                     shared.insert("--ornament-icon".into(), "inline".into());
@@ -859,6 +867,10 @@ fn parse_colors(
             "--border-subtle" => &["--border-subtle"],
             "--color-accent" => &["--accent"],
             "--color-ornament" => &[],
+            // Each of these is made from the accent when a theme leaves it out.
+            "--color-selection" => &["--selection"],
+            "--color-link-hover" => &["--accent-strong"],
+            "--color-on-accent" => &["--accent-contrast"],
             _ => {
                 return Err(ThemeError::invalid(format!(
                     "Flat theme token `{name}` is not a supported semantic token there."
@@ -868,14 +880,15 @@ fn parse_colors(
         let hex = value.as_str().ok_or_else(|| {
             ThemeError::invalid(format!("Flat theme token `{name}` must be a hex color."))
         })?;
-        // Lines and edges may be see-through; colors that carry text may not.
-        let see_through = matches!(name.as_str(), "--border-subtle" | "--border-control");
-        let linear_rgb = if see_through {
+        // Lines, edges and washes behind text may be see-through; text colors may not.
+        let wash = matches!(name.as_str(), "--color-selection" | "--color-highlight");
+        let see_through = wash || matches!(name.as_str(), "--border-subtle" | "--border-control");
+        let (linear_rgb, alpha) = if see_through {
             hex.strip_prefix('#')
                 .and_then(values::hex)
-                .map(|color| color.srgb.map(srgb_to_linear))
+                .map(|color| (color.srgb.map(srgb_to_linear), color.alpha))
         } else {
-            hex_to_linear_srgb(hex)
+            hex_to_linear_srgb(hex).map(|linear| (linear, 1.0))
         }
         .ok_or_else(|| {
             ThemeError::invalid(format!(
@@ -888,7 +901,7 @@ fn parse_colors(
         let color = ThemeColor {
             css: hex.to_string(),
             linear_rgb,
-            alpha: 1.0,
+            alpha: if wash { alpha } else { 1.0 },
         };
         for &css_name in css_names {
             // A surface named on its own wins over the canvas, whichever comes first.
@@ -902,7 +915,10 @@ fn parse_colors(
             css_variables.insert(css_name.to_string(), hex.to_string());
             color_values.insert(css_name.to_string(), color.clone());
         }
-        if name == "--color-highlight" {
+        if name == "--color-highlight" && color.alpha < 1.0 {
+            css_variables.insert("--mark".into(), color.css.clone());
+            color_values.insert("--mark".into(), color.clone());
+        } else if name == "--color-highlight" {
             tint(
                 &mut css_variables,
                 &mut color_values,
@@ -913,7 +929,9 @@ fn parse_colors(
         }
     }
     // The base selection is made from the base accent, so a new accent brings its own.
-    if let Some(accent) = color_values.get("--accent").cloned() {
+    if !color_values.contains_key("--selection")
+        && let Some(accent) = color_values.get("--accent").cloned()
+    {
         tint(
             &mut css_variables,
             &mut color_values,
@@ -932,19 +950,23 @@ fn parse_colors(
 
     // The flat example omits a text-on-accent token, so derive the readable black or white value.
     if color_values.contains_key("--accent") {
-        let accent_contrast = best_accent_contrast(&color_values, appearances)?;
-        css_variables.insert("--accent-contrast".into(), accent_contrast.css.clone());
-        color_values.insert("--accent-contrast".into(), accent_contrast);
+        if !color_values.contains_key("--accent-contrast") {
+            let accent_contrast = best_accent_contrast(&color_values, appearances)?;
+            css_variables.insert("--accent-contrast".into(), accent_contrast.css.clone());
+            color_values.insert("--accent-contrast".into(), accent_contrast);
+        }
         // The app's marks and drawings take the theme's accent, so none keeps the default red.
         css_variables.insert("--ornament".into(), css_variables["--accent"].clone());
         // The color of a link under the pointer follows the accent too.
-        css_variables.insert(
-            "--accent-strong".into(),
-            format!(
-                "color-mix(in srgb, {} 75%, var(--text-primary))",
-                css_variables["--accent"]
-            ),
-        );
+        if !color_values.contains_key("--accent-strong") {
+            css_variables.insert(
+                "--accent-strong".into(),
+                format!(
+                    "color-mix(in srgb, {} 75%, var(--text-primary))",
+                    css_variables["--accent"]
+                ),
+            );
+        }
     }
     if let Some(ornament) = ornament {
         css_variables.insert("--ornament".into(), ornament);
@@ -1494,8 +1516,13 @@ fn check_contrast(
                 .iter()
                 .map(|(name, color)| (name.clone(), color.clone())),
         );
-        let text_foregrounds = ["--text-primary", "--text-secondary", "--accent", "--danger"];
-        for foreground in text_foregrounds {
+        let mut text_foregrounds =
+            vec!["--text-primary", "--text-secondary", "--accent", "--danger"];
+        // The base mixes a link's hover color from the accent, so only a named one is checked.
+        if colors.contains_key("--accent-strong") {
+            text_foregrounds.push("--accent-strong");
+        }
+        for &foreground in &text_foregrounds {
             let fg = palette
                 .get(foreground)
                 .expect("base palette contains text roles");
@@ -1542,7 +1569,7 @@ fn check_contrast(
         let selection = palette
             .get("--selection")
             .expect("base palette contains selection");
-        for foreground in text_foregrounds {
+        for &foreground in &text_foregrounds {
             let fg = palette
                 .get(foreground)
                 .expect("base palette contains text roles");
