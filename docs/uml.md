@@ -478,7 +478,7 @@ classDiagram
 ## 7. Class diagram: what a vault declares
 
 No note type, property, relation, view or layout is named in code (INV-OPEN-01). They are
-files under `.notes-app/`. Drawn from `layouts.rs`, `views.rs`, `predicates.rs`,
+files under `.notes-app/`. Drawn from `layouts.rs` and `layouts/`, `views.rs`, `predicates.rs`,
 `inference_rules.rs`, `derivations.rs`, `rules.rs`, `keymap.rs` and `metadata/`.
 
 ```mermaid
