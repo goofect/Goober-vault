@@ -220,6 +220,14 @@ pub struct LayoutFloatingPlace {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub group: Option<u32>,
+    /// Arrange does not move, resize or remove it until it is unlocked.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub locked: bool,
+    /// Kept in the file and not shown.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub hidden: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -3169,7 +3177,9 @@ impl LayoutArranger<'_> {
     }
 }
 
-const FLOATING_MEMBERS: [&str; 7] = ["x", "y", "width", "height", "anchor", "bare", "group"];
+const FLOATING_MEMBERS: [&str; 9] = [
+    "x", "y", "width", "height", "anchor", "bare", "group", "locked", "hidden",
+];
 
 fn layout_is_floating(path: &[LayoutPathSegment]) -> bool {
     matches!(path, [LayoutPathSegment::Key(key), LayoutPathSegment::Index(_)] if key == "floating")
@@ -3234,10 +3244,16 @@ fn arrange_floating(
         }
         let anchor = serde_json::to_value(place.anchor).ok()?;
         value.insert("anchor", anchor.into()).ok()?;
-        if place.bare {
-            value.insert("bare", OrderedLayoutValue::Bool(true)).ok()?;
-        } else {
-            value.remove("bare");
+        for (member, on) in [
+            ("bare", place.bare),
+            ("locked", place.locked),
+            ("hidden", place.hidden),
+        ] {
+            if on {
+                value.insert(member, OrderedLayoutValue::Bool(true)).ok()?;
+            } else {
+                value.remove(member);
+            }
         }
         if let Some(group) = place.group {
             value
@@ -4043,9 +4059,9 @@ fn floating_place(value: &Value) -> Option<LayoutFloatingPlace> {
         None => LayoutAnchor::default(),
         Some(anchor) => LayoutAnchor::deserialize(anchor).ok()?,
     };
-    let bare = match object.get("bare") {
-        None => false,
-        Some(bare) => bare.as_bool()?,
+    let flag = |member: &str| match object.get(member) {
+        None => Some(false),
+        Some(value) => value.as_bool(),
     };
     let place = LayoutFloatingPlace {
         x: number("x")?,
@@ -4053,7 +4069,9 @@ fn floating_place(value: &Value) -> Option<LayoutFloatingPlace> {
         width: number("width")?,
         height: number("height")?,
         anchor,
-        bare,
+        bare: flag("bare")?,
+        locked: flag("locked")?,
+        hidden: flag("hidden")?,
         group: match object.get("group") {
             None => None,
             Some(_) => Some(number("group")?),

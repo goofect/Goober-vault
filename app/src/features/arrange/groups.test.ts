@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { newFloat, newItem, rectOf, type Float } from "./arrangeTree";
-import { align, copies, group, reorder, spaceOut, ungroup, unitOf, unitsOf } from "./groups";
+import { align, copies, flagged, group, heldStill, reorder, spaceOut, ungroup, unitOf, unitsOf } from "./groups";
 
 const size = { w: 1000, h: 800 };
 const piece = (left: number, top: number, width = 100, height = 50): Float =>
@@ -57,5 +57,16 @@ describe("groups and picked pieces", () => {
     expect([one.place.group, two.place.group]).toEqual([2, 2]);
     expect(one.items[0].panel).toEqual({ kind: "heading", text: "Alpha" });
     expect(one.items[0].uid).not.toBe(grouped[0].items[0].uid);
+  });
+
+  it("holds a whole group still when one of it is locked, and copies come unlocked and shown", () => {
+    const floats = group([piece(10, 10), piece(200, 100), piece(400, 10)], new Set());
+    const joined = group(floats, new Set([floats[0].id, floats[1].id]));
+    const locked = flagged(joined, new Set([joined[0].id]), "locked", true);
+    expect([...heldStill(locked)]).toEqual([joined[0].id, joined[1].id]);
+    const hidden = flagged(locked, new Set([joined[0].id]), "hidden", true);
+    expect(copies(hidden, [hidden[0]], size)[0].place).not.toHaveProperty("locked");
+    expect(copies(hidden, [hidden[0]], size)[0].place).not.toHaveProperty("hidden");
+    expect(flagged(hidden, new Set([joined[0].id]), "hidden", false)[0].place).not.toHaveProperty("hidden");
   });
 });

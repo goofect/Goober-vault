@@ -435,6 +435,8 @@ fn floating_pieces_are_read_and_a_bad_one_is_reported() {
             anchor: LayoutAnchor::BottomRight,
             bare: true,
             group: None,
+            locked: false,
+            hidden: false,
         }
     );
     assert_eq!(document.diagnostics.len(), 1);
@@ -458,6 +460,8 @@ fn arranging_lifts_a_panel_over_the_window_and_puts_it_back() {
         anchor: LayoutAnchor::TopRight,
         bare: false,
         group: None,
+        locked: false,
+        hidden: false,
     };
     let panel = |from: &str, index: usize| LayoutArrangedPanel::Keep {
         from: vec![
@@ -2652,4 +2656,65 @@ fn a_group_is_kept_with_its_pieces_and_a_new_piece_takes_the_look_it_copies() {
     }));
     assert!(bad.spec.floating.is_empty());
     assert_eq!(bad.diagnostics[0].code, "layout_floating_invalid");
+}
+
+#[test]
+fn a_locked_or_hidden_piece_is_written_so_and_stays_in_the_file() {
+    let before = serde_json::to_vec(&json!({
+        "format": 2,
+        "id": "main",
+        "root": { "tabs": [{ "kind": "editor" }] },
+        "floating": [{ "tabs": [], "x": 0, "y": 0, "width": 200, "height": 100, "note": "mine" }]
+    }))
+    .unwrap();
+    let place = |locked, hidden| LayoutFloatingPlace {
+        x: 0,
+        y: 0,
+        width: 200,
+        height: 100,
+        anchor: LayoutAnchor::TopLeft,
+        bare: false,
+        group: None,
+        locked,
+        hidden,
+    };
+    let arrange = |from: &[u8], place| {
+        let bytes = apply_layout_edit(
+            from,
+            "main",
+            LayoutEdit::Arrange {
+                root: LayoutArrangement::Tabs {
+                    from: Some(vec![LayoutPathSegment::Key("root".into())]),
+                    panels: vec![LayoutArrangedPanel::Keep {
+                        from: vec![
+                            LayoutPathSegment::Key("root".into()),
+                            LayoutPathSegment::Key("tabs".into()),
+                            LayoutPathSegment::Index(0),
+                        ],
+                    }],
+                    keep: None,
+                },
+                docks: Vec::new(),
+                floating: vec![LayoutArrangedFloating {
+                    from: Some(vec![
+                        LayoutPathSegment::Key("floating".into()),
+                        LayoutPathSegment::Index(0),
+                    ]),
+                    panels: Vec::new(),
+                    place,
+                    look: None,
+                }],
+            },
+        )
+        .unwrap();
+        let raw: Value = serde_json::from_slice(&bytes).unwrap();
+        (bytes, raw)
+    };
+    let (kept, raw) = arrange(&before, place(true, true));
+    assert_eq!(raw["floating"][0]["locked"], true);
+    assert_eq!(raw["floating"][0]["hidden"], true);
+    assert_eq!(raw["floating"][0]["note"], "mine");
+    let (_, raw) = arrange(&kept, place(false, false));
+    assert!(raw["floating"][0].get("locked").is_none());
+    assert!(raw["floating"][0].get("hidden").is_none());
 }

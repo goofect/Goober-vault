@@ -448,8 +448,8 @@ export function readFloats(raw: unknown): Float[] {
   return written.flatMap((value, index) => {
     const piece = object(value);
     if (!piece || !Array.isArray(piece.tabs)) return [];
-    const { x, y, width, height, anchor = "top-left", bare = false, group, look } = piece;
-    if (!whole(x, 0) || !whole(y, 0) || !whole(width, FLOAT_LEAST.width) || !whole(height, FLOAT_LEAST.height) || typeof bare !== "boolean" || (group !== undefined && !whole(group, 1))) return [];
+    const { x, y, width, height, anchor = "top-left", bare = false, locked = false, hidden = false, group, look } = piece;
+    if (!whole(x, 0) || !whole(y, 0) || !whole(width, FLOAT_LEAST.width) || !whole(height, FLOAT_LEAST.height) || typeof bare !== "boolean" || typeof locked !== "boolean" || typeof hidden !== "boolean" || (group !== undefined && !whole(group, 1))) return [];
     const corner = ANCHORS.find((each) => each === anchor);
     if (!corner) return [];
     const path: Path = ["floating", index];
@@ -457,7 +457,7 @@ export function readFloats(raw: unknown): Float[] {
       id: serial++,
       from: path,
       items: piece.tabs.map((panel, tab) => ({ uid: serial++, from: [...path, "tabs", tab], panel: object(panel) ?? {} })),
-      place: { x, y, width, height, anchor: corner, bare, ...(group === undefined ? {} : { group }) },
+      place: { x, y, width, height, anchor: corner, bare, ...(group === undefined ? {} : { group }), ...(locked ? { locked } : {}), ...(hidden ? { hidden } : {}) },
       ...(typeof look === "string" ? { look } : {}),
     }];
   });

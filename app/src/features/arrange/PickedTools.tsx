@@ -3,8 +3,8 @@
 
 import { For, Show } from "solid-js";
 import {
-  AlignBottomIcon, AlignCentreIcon, AlignLeftIcon, AlignMiddleIcon, AlignRightIcon, AlignTopIcon, SendToBackIcon, DuplicateIcon,
-  BringToFrontIcon, GroupIcon, SpaceAcrossIcon, SpaceDownIcon, TrashIcon, UngroupIcon,
+  AlignBottomIcon, AlignCentreIcon, AlignLeftIcon, AlignMiddleIcon, AlignRightIcon, AlignTopIcon, BringToFrontIcon, DuplicateIcon, GroupIcon,
+  HiddenIcon, LockIcon, SendToBackIcon, ShownIcon, SpaceAcrossIcon, SpaceDownIcon, TrashIcon, UngroupIcon, UnlockIcon,
 } from "../icons";
 import { IconButton } from "../icons/IconButton";
 import type { Align, Order } from "./groups";
@@ -19,6 +19,11 @@ export function PickedTools(props: {
   units: number;
   canGroup: boolean;
   canUngroup: boolean;
+  /** All that is picked is locked, or hidden. */
+  locked: boolean;
+  hidden: boolean;
+  lock: () => void;
+  hide: () => void;
   align: (how: Align) => void;
   spaceOut: (along: "across" | "down") => void;
   group: () => void;
@@ -44,6 +49,8 @@ export function PickedTools(props: {
         <Show when={props.canUngroup}><IconButton label={`Ungroup (${mod}Shift+G)`} icon={UngroupIcon} press={props.ungroup} /></Show>
         <IconButton label="Bring to front (])" icon={BringToFrontIcon} press={() => props.order("front")} />
         <IconButton label="Send to back ([)" icon={SendToBackIcon} press={() => props.order("back")} />
+        <IconButton label={`${props.locked ? "Unlock" : "Lock"} (${mod}Shift+L)`} icon={props.locked ? UnlockIcon : LockIcon} press={props.lock} />
+        <IconButton label={`${props.hidden ? "Show" : "Hide"} (${mod}Shift+H)`} icon={props.hidden ? ShownIcon : HiddenIcon} press={props.hide} />
         <IconButton label={`Duplicate (${mod}D)`} icon={DuplicateIcon} press={props.duplicate} />
         <IconButton label="Remove (Delete)" icon={TrashIcon} press={props.remove} />
       </div>

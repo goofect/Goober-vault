@@ -526,6 +526,53 @@ describe("Arrange", () => {
     expect(places()).toHaveLength(4);
   });
 
+  it("locks a piece where it is, hides it, and brings it back from the list", async () => {
+    await open("alpha");
+    button("Float a piece").click();
+    await settle();
+    const arrange = () => root.querySelector<HTMLElement>(".arrange")!;
+    const pieces = () => [...root.querySelectorAll<HTMLElement>(".arrange-float")];
+    const press = async (key: string, more: KeyboardEventInit = {}, on: Element = arrange()) => {
+      on.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...more }));
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    };
+    const labelled = async (label: string) => {
+      root.querySelector<HTMLButtonElement>(`button[aria-label^="${label}"]`)!.click();
+      await settle();
+    };
+    const saved = () => (json("alpha").floating as { x: number; locked?: boolean; hidden?: boolean }[])[0];
+
+    await press("a", { ctrlKey: true });
+    await press("l", { ctrlKey: true, shiftKey: true });
+    expect(saved().locked).toBe(true);
+    expect(pieces()[0].hasAttribute("data-locked")).toBe(true);
+    expect(pieces()[0].querySelector(".arrange-corner")).toBeNull();
+    // Neither a key, a drag nor Delete takes it anywhere.
+    const name = () => pieces()[0].querySelector(".arrange-name")!;
+    await press("ArrowLeft", {}, name());
+    expect(hint()).toContain("locked");
+    await stroke(pieces()[0], [[500, 350], [200, 200]]);
+    await press("Delete", {}, name());
+    expect(saved()).toMatchObject({ x: 480, locked: true });
+
+    await press("l", { ctrlKey: true, shiftKey: true });
+    expect(saved().locked).toBeUndefined();
+    await press("h", { ctrlKey: true, shiftKey: true });
+    expect(saved().hidden).toBe(true);
+    expect(pieces()).toHaveLength(0);
+
+    await labelled("List of pieces");
+    await labelled("Show Empty piece");
+    expect(saved().hidden).toBeUndefined();
+    expect(pieces()).toHaveLength(1);
+    // The list stays open, so that the next can be done from it.
+    await labelled("Lock Empty piece");
+    expect(saved().locked).toBe(true);
+    expect(root.querySelector(".arrange-list")).not.toBeNull();
+    await press("Escape");
+    expect(root.querySelector(".arrange-list")).toBeNull();
+  });
+
   it("opens and closes from one command", () => {
     toggleArrange();
     expect(arrangeOpen()).toBe(true);

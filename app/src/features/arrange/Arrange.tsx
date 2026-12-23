@@ -16,8 +16,10 @@ import { closeArrange } from "./arrangeState";
 import { createArrangeSession } from "./arrangeSession";
 import { labelOf, titleOf, type Choice } from "./contents";
 import { draw, newLines, snapped, type Drawn } from "./drawing";
-import { align, boundsOf, copied, copies, group, placed as putAt, reorder, setCopied, spaceOut, tidy, ungroup, unitOf, unitsOf, type Align, type Order } from "./groups";
-import { FloatPanel, LayoutMenu, LinePanel, SpacePanel } from "./panels";
+import { align, boundsOf, copied, copies, flagged, group, heldStill, placed as putAt, reorder, setCopied, spaceOut, tidy, ungroup, unitOf, unitsOf, type Align, type Order } from "./groups";
+import { LockIcon, PiecesIcon } from "../icons";
+import { IconButton } from "../icons/IconButton";
+import { FloatPanel, LayoutMenu, LinePanel, PieceList, SpacePanel } from "./panels";
 import { PickedTools } from "./PickedTools";
 import type { Point } from "./stroke";
 import "./arrange.css";
@@ -32,7 +34,7 @@ type Drag =
   | { kind: "line"; id: number; tree: Tree; gone: number | null }
   | { kind: "float"; rects: ReadonlyMap<number, Rect> };
 
-type Open = { kind: "space"; id: number } | { kind: "line"; id: number } | { kind: "float"; id: number } | { kind: "layout" } | null;
+type Open = { kind: "space"; id: number } | { kind: "line"; id: number } | { kind: "float"; id: number } | { kind: "layout" } | { kind: "list" } | null;
 
 /** A piece that is new, before anything has moved it, in pixels of the workbench. */
 const NEW_PIECE = { width: 240, height: 160 };
@@ -139,7 +141,7 @@ export function Arrange() {
     const was = open();
     setOpen(null);
     if (!byKey || !was) return;
-    const target = was.kind === "layout" ? "[data-layout-current]" : was.kind === "line" ? `[data-line="${was.id}"]` : was.kind === "float" ? `[data-float-name="${was.id}"]` : `[data-name="${was.id}"]`;
+    const target = was.kind === "layout" ? "[data-layout-current]" : was.kind === "list" ? "[data-pieces-button]" : was.kind === "line" ? `[data-line="${was.id}"]` : was.kind === "float" ? `[data-float-name="${was.id}"]` : `[data-name="${was.id}"]`;
     queueMicrotask(() => (section.querySelector<HTMLElement>(target) ?? section).focus({ preventScroll: true }));
   };
 
@@ -280,6 +282,9 @@ export function Arrange() {
   // Floating pieces are kept in pixels of the workbench. The plan shows them at its own scale.
   const bounds = () => ({ w: size().w / session.scale().x, h: size().h / session.scale().y });
   const floatIds = createMemo(() => session.floats().map((piece) => piece.id));
+  /** The pieces the plan draws. A hidden one is found in the list of pieces. */
+  const shownIds = createMemo(() => session.floats().filter((piece) => !piece.place.hidden).map((piece) => piece.id));
+  const still = createMemo(() => heldStill(session.floats()));
   const floatOf = (id: number) => session.floats().find((piece) => piece.id === id);
   const rectFor = (piece: Float) => {
     const held = drag();
@@ -316,12 +321,19 @@ export function Arrange() {
   };
   /** The pieces an action on `id` is about: all that is picked if it is one of them, or else its group. */
   const meant = (id: number) => held().has(id) ? [...held()] : unitOf(session.floats(), id);
+  /** Which of these can be moved, sized or removed: not the locked ones, nor any that is not shown. */
+  const movable = (ids: Iterable<number>) => [...ids].filter((id) => !still().has(id) && floatOf(id)?.place.hidden !== true);
+  /** Closes what is open over the window, but leaves the list of pieces, which these actions are used from. */
+  const closePanel = () => { if (open()?.kind !== "list") setOpen(null); };
   const removeFloats = (ids: readonly number[]) => {
-    const gone = session.floats().filter((piece) => ids.includes(piece.id));
-    if (!gone.length) return;
-    setOpen(null);
+    const gone = session.floats().filter((piece) => ids.includes(piece.id) && !still().has(piece.id));
+    if (!gone.length) {
+      if (ids.some((id) => still().has(id))) session.setSaid("It is locked. Unlock it first.");
+      return;
+    }
+    closePanel();
     session.changePlan(
-      { floats: tidy(session.floats().filter((piece) => !ids.includes(piece.id))) },
+      { floats: tidy(session.floats().filter((piece) => !gone.includes(piece))) },
       gone.length === 1 ? `${nameOfFloat(gone[0])} removed.` : `${gone.length} pieces removed.`,
     );
   };
@@ -336,7 +348,7 @@ export function Arrange() {
   const moveFloats = (rects: ReadonlyMap<number, Rect>, later = false) =>
     session.changePlan({ floats: putAt(session.floats(), rects, bounds()) }, "", later);
   const arranged = (floats: Float[], said = "") => {
-    setOpen(null);
+    closePanel();
     session.changePlan({ floats }, said);
   };
   const addCopies = (source: readonly Float[]) => {
@@ -347,14 +359,18 @@ export function Arrange() {
   };
   const pickedPieces = () => session.floats().filter((piece) => held().has(piece.id));
   const tools = {
-    align: (how: Align) => arranged(align(session.floats(), held(), bounds(), how)),
-    spaceOut: (along: "across" | "down") => arranged(spaceOut(session.floats(), held(), bounds(), along)),
+    align: (how: Align) => arranged(align(session.floats(), new Set(movable(held())), bounds(), how)),
+    spaceOut: (along: "across" | "down") => arranged(spaceOut(session.floats(), new Set(movable(held())), bounds(), along)),
+    lock: () => arranged(flagged(session.floats(), held(), "locked", !allLocked()), allLocked() ? "Unlocked." : "Locked. It stays where it is."),
+    hide: () => arranged(flagged(session.floats(), held(), "hidden", !allHidden()), allHidden() ? "Shown." : "Hidden. The list of pieces brings it back."),
     group: () => arranged(group(session.floats(), held()), "Grouped. They move as one."),
     ungroup: () => arranged(ungroup(session.floats(), held()), "Ungrouped."),
     order: (to: Order) => arranged(reorder(session.floats(), held(), to)),
     duplicate: () => addCopies(pickedPieces()),
     remove: () => removeFloats([...held()]),
   };
+  const allLocked = () => pickedPieces().every((piece) => piece.place.locked === true);
+  const allHidden = () => pickedPieces().every((piece) => piece.place.hidden === true);
   const canGroup = () => units().length > 1;
   const canUngroup = () => pickedPieces().some((piece) => piece.place.group !== undefined);
   /** The keys for pieces: true where one was used. */
@@ -363,7 +379,9 @@ export function Arrange() {
     const mod = event.metaKey || event.ctrlKey;
     const key = event.key.toLowerCase();
     const any = held().size > 0;
-    if (mod && key === "a" && floatIds().length) { setOpen(null); pick(floatIds()); }
+    if (mod && key === "a" && shownIds().length) { closePanel(); pick(shownIds()); }
+    else if (mod && event.shiftKey && key === "l" && any) tools.lock();
+    else if (mod && event.shiftKey && key === "h" && any) tools.hide();
     else if (mod && key === "v" && copied().length) addCopies(copied());
     else if (mod && key === "c" && any) setCopied(pickedPieces());
     else if (mod && key === "x" && any) { setCopied(pickedPieces()); tools.remove(); }
@@ -433,21 +451,24 @@ export function Arrange() {
     const adding = event.shiftKey || event.metaKey || event.ctrlKey;
     const only = event.altKey;
     let next: ReadonlyMap<number, Rect> = new Map([[id, start]]);
+    const tap = () => {
+      if (adding && !corner) { togglePick(id); return; }
+      const unit = only ? [id] : unitOf(session.floats(), id);
+      pick(unit);
+      if (unit.length === 1 && !(wasOpen?.kind === "float" && wasOpen.id === id)) setOpen({ kind: "float", id });
+    };
+    // A locked piece can be picked and opened, but a drag does not take it anywhere.
+    if (still().has(id)) return hold(event, Infinity, () => {}, () => {}, tap);
     hold(event, 3, (at) => {
       const [dx, dy] = [(at[0] - from[0]) / x, (at[1] - from[1]) / y];
       if (corner) {
         next = new Map([[id, { ...start, width: clamp(start.width + dx, FLOAT_LEAST.width, w - start.left), height: clamp(start.height + dy, FLOAT_LEAST.height, h - start.top) }]]);
       } else {
         if (!held().has(id)) pick(only ? [id] : unitOf(session.floats(), id));
-        next = movedBy(only ? [id] : [...held()], dx, dy);
+        next = movedBy(movable(only ? [id] : held()), dx, dy);
       }
       setDrag({ kind: "float", rects: next });
-    }, () => moveFloats(next), () => {
-      if (adding && !corner) { togglePick(id); return; }
-      const unit = only ? [id] : unitOf(session.floats(), id);
-      pick(unit);
-      if (unit.length === 1 && !(wasOpen?.kind === "float" && wasOpen.id === id)) setOpen({ kind: "float", id });
-    });
+    }, () => moveFloats(next), tap);
   };
   const floatKey = (event: KeyboardEvent, id: number) => {
     if (!floatOf(id) || !session.canEdit()) return;
@@ -460,12 +481,13 @@ export function Arrange() {
     const by = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
     if (!by) return;
     event.preventDefault();
+    if (still().has(id)) { session.setSaid("It is locked. Unlock it first."); return; }
     const step = event.shiftKey ? 20 : 1;
     if (event.altKey) {
       const { w, h } = bounds();
       const rect = rectOf(floatOf(id)!.place, w, h);
       moveFloats(new Map([[id, { ...rect, width: clamp(rect.width + by[0] * step, FLOAT_LEAST.width, w - rect.left), height: clamp(rect.height + by[1] * step, FLOAT_LEAST.height, h - rect.top) }]]), true);
-    } else moveFloats(movedBy(meant(id), by[0] * step, by[1] * step), true);
+    } else moveFloats(movedBy(movable(meant(id)), by[0] * step, by[1] * step), true);
   };
   const keep = (id: number, axis: "width" | "height") => {
     const part = spaces().get(id);
@@ -641,7 +663,16 @@ export function Arrange() {
         </div>
         {/* In the bar, where they cover no piece. */}
         <Show when={held().size > 0 && session.canEdit()}>
-          <PickedTools units={units().length} canGroup={canGroup()} canUngroup={canUngroup()} {...tools} />
+          <PickedTools units={units().length} canGroup={canGroup()} canUngroup={canUngroup()} locked={allLocked()} hidden={allHidden()} {...tools} />
+        </Show>
+        <Show when={floatIds().length > 0}>
+          <IconButton
+            label="List of pieces"
+            icon={PiecesIcon}
+            data-pieces-button=""
+            pressed={open()?.kind === "list"}
+            press={() => { setSwapFrom(null); setOpen(open()?.kind === "list" ? null : { kind: "list" }); }}
+          />
         </Show>
         <button type="button" disabled={!session.canEdit()} onClick={() => { setSwapFrom(null); setOpen(null); addFloat(); }}>Float a piece</button>
         <button type="button" disabled={!session.canUndo()} onClick={() => { setOpen(null); void session.undo(); }}>Undo</button>
@@ -751,7 +782,7 @@ export function Arrange() {
               );
             }}
           </For>
-          <For each={floatIds()}>
+          <For each={shownIds()}>
             {(id) => {
               const piece = createMemo<Float>((last) => floatOf(id) ?? last!);
               const box = () => onPlan(rectFor(piece()));
@@ -764,6 +795,7 @@ export function Arrange() {
                   class="arrange-float"
                   data-float={id}
                   data-bare={piece().place.bare ? "" : undefined}
+                  data-locked={still().has(id) ? "" : undefined}
                   data-chosen={chosen() ? "" : undefined}
                   style={{ left: px(box().x), top: px(box().y), width: px(box().w), height: px(box().h) }}
                   onPointerDown={(event) => startFloat(event, id, false)}
@@ -785,7 +817,9 @@ export function Arrange() {
                   >
                     <Show when={drawn(piece())} fallback={nameOfFloat(piece())}>{(shown) => shown()}</Show>
                   </button>
-                  <span class="arrange-corner" aria-hidden="true" onPointerDown={(event) => startFloat(event, id, true)} />
+                  <Show when={!still().has(id)} fallback={<span class="arrange-lock" aria-hidden="true"><LockIcon class="icon" /></span>}>
+                    <span class="arrange-corner" aria-hidden="true" onPointerDown={(event) => startFloat(event, id, true)} />
+                  </Show>
                 </div>
               );
             }}
@@ -866,12 +900,27 @@ export function Arrange() {
                   rewrite={(uid, panel) => changeFloat(piece().id, (each) => ({ ...each, items: rewritten(each.items, uid, panel) }))}
                   frame={(bare) => changeFloat(piece().id, (each) => ({ ...each, place: { ...each.place, bare } }))}
                   look={session.editingId() !== null && piece().items.length > 0 ? () => void styleSpaceOf(piece().id) : undefined}
-                  putBack={under(piece()) ? () => putBack(piece().id) : undefined}
+                  putBack={!still().has(piece().id) && under(piece()) ? () => putBack(piece().id) : undefined}
                   raise={floatIds().at(-1) !== piece().id ? () => raise(piece().id) : undefined}
                   remove={() => removeFloats([piece().id])}
                 />
               );
             }}
+          </Show>
+          <Show when={open()?.kind === "list"}>
+            <PieceList
+              pieces={[...floatIds()].reverse()}
+              name={(id) => { const piece = floatOf(id); return piece ? nameOfFloat(piece) : ""; }}
+              picked={(id) => held().has(id)}
+              locked={(id) => floatOf(id)?.place.locked === true}
+              hidden={(id) => floatOf(id)?.place.hidden === true}
+              pick={(id, adding) => { if (adding) togglePick(id); else pick(unitOf(session.floats(), id)); }}
+              lock={(id) => arranged(flagged(session.floats(), new Set([id]), "locked", !floatOf(id)?.place.locked))}
+              hide={(id) => arranged(flagged(session.floats(), new Set([id]), "hidden", !floatOf(id)?.place.hidden))}
+              canEdit={session.canEdit()}
+              byKey={byKey}
+              style={panelPlace(size().w - PANEL_WIDTH - 8, 8, 460)}
+            />
           </Show>
           <Show when={lineOf(open())}>
             {(line) => (
