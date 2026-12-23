@@ -232,6 +232,7 @@ const STYLE_PROPERTIES: &[&str] = &[
 /// kept. `app/src/styles/reservedClasses.test.mjs` checks the app's CSS against this list;
 /// `cm-announced` is CodeMirror's own, set from JavaScript.
 const RESERVED_CLASSES: &[&str] = &[
+    "app-tooltip",
     "cm-announced",
     "cm-completion-anchor",
     "cm-link-preview-anchor",
