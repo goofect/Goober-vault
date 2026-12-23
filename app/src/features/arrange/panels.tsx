@@ -9,9 +9,11 @@ import { ColorField } from "../looks/ColorField";
 import { NumberField } from "../looks/NumberField";
 import { looks } from "../looks/looks";
 import "../looks/looks.css";
-import type { Direction, Item, Space } from "./arrangeTree";
+import type { Direction, Item, Rect, Space } from "./arrangeTree";
 import { PieceEditor } from "./PieceEditor";
 import { choiceOf, labelOf, PANEL_CHOICES, titleOf, viewChoices, type Choice } from "./contents";
+
+const RECT_FIELDS = [["left", "Left"], ["top", "Top"], ["width", "Width"], ["height", "Height"]] as const;
 
 function Panel(props: { label: string; byKey: boolean; style: JSX.CSSProperties; class?: string; children: JSX.Element }) {
   let panel!: HTMLDivElement;
@@ -159,6 +161,10 @@ export function SpacePanel(props: {
 export function FloatPanel(props: Holding & {
   title: string;
   bare: boolean;
+  /** Where it lies and how big it is, in pixels of the window. */
+  rect: Rect;
+  locked: boolean;
+  setRect: (of: keyof Rect, value: number) => void;
   byKey: boolean;
   style: JSX.CSSProperties;
   frame: (bare: boolean) => void;
@@ -171,6 +177,25 @@ export function FloatPanel(props: Holding & {
   return (
     <Panel label={props.title} byKey={props.byKey} style={props.style}>
       <h2>{props.title}</h2>
+      <div class="arrange-rect" role="group" aria-label="Position and size, in pixels">
+        <For each={RECT_FIELDS}>{([of, label]) => (
+          <label>
+            <span>{label}</span>
+            <input
+              type="number"
+              inputMode="numeric"
+              value={Math.round(props.rect[of])}
+              disabled={props.locked}
+              onChange={(event) => {
+                const value = event.currentTarget.valueAsNumber;
+                if (Number.isFinite(value)) props.setRect(of, Math.round(value));
+                // What was typed may be more than fits: the box says where it ended up.
+                event.currentTarget.value = String(Math.round(props.rect[of]));
+              }}
+            />
+          </label>
+        )}</For>
+      </div>
       <Contents items={props.items} views={props.views} close={props.close} toggle={props.toggle} rewrite={props.rewrite} />
       <label class="arrange-check">
         <input type="checkbox" checked={!props.bare} onChange={(event) => props.frame(!event.currentTarget.checked)} />

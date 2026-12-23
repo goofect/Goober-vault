@@ -142,6 +142,20 @@ describe("layout registry refresh", () => {
     expect(state.problemsVersion).toBeGreaterThan(problemsVersion);
   });
 
+  it("opens in the layout the folder names, and leaves a later choice alone", async () => {
+    const named = { spec: { id: "alpha" } };
+    host.vaultOpen.mockResolvedValue(opened);
+    host.layoutsList.mockResolvedValue({ default: "alpha", layouts: [named], diagnostics: [] });
+    const { handleVaultEvent, openFolder, setState, state } = await load();
+
+    await openFolder("/vaults/Alpha");
+    expect(state.activeLayoutId).toBe("alpha");
+
+    setState("activeLayoutId", null);
+    await handleVaultEvent({ type: "layouts_changed" });
+    expect(state.activeLayoutId).toBeNull();
+  });
+
   it("keeps the newest result when same-vault layout refreshes finish out of order", async () => {
     const initial = { layouts: [], diagnostics: [{ path: "Alpha.json", code: "initial", message: "initial" }] };
     const stale = { layouts: [], diagnostics: [{ path: "Alpha.json", code: "stale", message: "stale" }] };

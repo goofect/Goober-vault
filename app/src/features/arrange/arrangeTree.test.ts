@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   arrangeEdit, carve, changeSpace, cut, divide, isSplit, join, keepAsDrawn, LEAST, newItem, place, readTree, rebase, remove, settle, slide, space, spacesOf, styleLine, toggleKeep, trade,
-  type Split, type Tree,
+  resized, type Split, type Tree,
 } from "./arrangeTree";
 import { applyArrange } from "./testLayout";
 
@@ -202,5 +202,17 @@ describe("lines with a style of their own", () => {
     const file = structuredClone(FILE) as unknown as { root: { children: Array<Record<string, unknown>> } };
     file.root.children[1].line = { width: 99, style: "wavy", color: "#336699" };
     expect(lines(read(file))).toEqual([undefined, { color: "#336699" }]);
+  });
+});
+
+describe("pulling a side or corner", () => {
+  const rect = { left: 100, top: 100, width: 200, height: 100 };
+
+  it("moves only what was pulled, and stops at the least size and at the window", () => {
+    expect(resized(rect, "e", 50, 50, 1000, 800)).toEqual({ ...rect, width: 250 });
+    expect(resized(rect, "nw", -20, -30, 1000, 800)).toEqual({ left: 80, top: 70, width: 220, height: 130 });
+    expect(resized(rect, "w", 500, 0, 1000, 800)).toEqual({ ...rect, left: 260, width: 40 });
+    expect(resized(rect, "n", 0, -500, 1000, 800)).toEqual({ ...rect, top: 0, height: 200 });
+    expect(resized(rect, "se", 5000, 5000, 1000, 800)).toEqual({ ...rect, width: 900, height: 700 });
   });
 });

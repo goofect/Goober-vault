@@ -99,7 +99,8 @@ Arrange shows the window as a plan and lets you draw the layout (`REQ-WRK-26`). 
 | Choose a small page in a note's space | The note's properties go where the page shows them (`REQ-WRK-41`) |
 | Choose "Float over the window" in a space's panel | What the space holds lies over the window where the space was, and a neighbor takes the room (`REQ-WRK-43`) |
 | Choose "Float a piece" | A new empty piece appears in the middle |
-| Drag a floating piece, or pull its corner | It moves or changes size. It is measured from the corner of the window nearest to it |
+| Drag a floating piece, or pull one of its sides or corners | It moves or changes size. It is measured from the corner of the window nearest to it |
+| Type in "Left", "Top", "Width" or "Height" in a floating piece's panel | It goes there, or takes that size, in pixels of the window |
 | Click a floating piece | Choose what it holds, take off its frame, give it a look, bring it to the front, put it into the space under it, or remove it |
 | Shift-click or `Mod`-click floating pieces, or `Mod+A` | Several are picked, and their buttons show over the window |
 | Click a piece of a group | The whole group is picked and moves as one. `Alt`-click picks that piece alone |
@@ -154,7 +155,17 @@ A layout says where things are. It may also say what they look like and how much
 
 `note_bar` is `shown` (the usual) or `hidden` (`REQ-WRK-47`). The command `layout.note_bar` changes it. A hidden bar returns while the note cannot be saved, is in conflict, is read only, has stopped syncing or has a notice. Back and forward, and styling the note, keep their commands and keys. Another value is reported as `layout_note_bar_invalid`.
 
-The status bar is set with `status`, and the arrangement with `root` and `docks`. The app ships no layouts or themes besides its own look.
+The status bar is set with `status`, and the arrangement with `root` and `docks`. The one design the app writes is below.
+
+### The design a folder starts with
+
+When a folder with no theme and no layout of its own is opened to be written, the app saves these files (`REQ-WRK-50`):
+
+- `themes/minimal-vintage.tokens.json` and `themes/bindings.json`, so layouts the person makes keep the theme.
+- `layouts/minimal-vintage.json`: the files at the left and the note.
+- `layouts.json`, holding `{ "default": "minimal-vintage" }`. It names the layout the folder opens in.
+
+They are ordinary files. `layouts.json` also says the folder is set up, so a theme or layout that is deleted does not come back. A name of a layout that is not there opens the built-in one, and a file that cannot be read is reported as `layout_default_invalid`.
 
 ## Commands and keys
 

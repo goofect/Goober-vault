@@ -80,6 +80,19 @@
   .arrange-float[data-chosen] { box-shadow: inset 0 0 0 3px var(--accent); }
   .arrange .arrange-float .arrange-name { width: 100%; height: 100%; min-height: 0; overflow: hidden; padding: 0; white-space: nowrap; text-overflow: ellipsis; cursor: grab; }
   .arrange-float .arrange-name > * { pointer-events: none; }
+  /* The handles lie just outside the piece, so that a thin one can still be taken hold of and moved. */
+  .arrange-edge { position: absolute; --reach: 9px; }
+  .arrange-edge[data-edge="n"], .arrange-edge[data-edge="s"] { inset-inline: 0; height: var(--reach); cursor: ns-resize; }
+  .arrange-edge[data-edge="e"], .arrange-edge[data-edge="w"] { inset-block: 0; width: var(--reach); cursor: ew-resize; }
+  .arrange-edge[data-edge$="e"]:not([data-edge="e"]), .arrange-edge[data-edge$="w"]:not([data-edge="w"]) { width: var(--reach); height: var(--reach); }
+  .arrange-edge[data-edge^="n"] { bottom: calc(100% + 1px); }
+  .arrange-edge[data-edge^="s"] { top: calc(100% + 1px); }
+  .arrange-edge[data-edge$="w"] { right: calc(100% + 1px); }
+  .arrange-edge[data-edge$="e"] { left: calc(100% + 1px); }
+  .arrange-edge[data-edge="nw"], .arrange-edge[data-edge="se"] { cursor: nwse-resize; }
+  .arrange-edge[data-edge="ne"], .arrange-edge[data-edge="sw"] { cursor: nesw-resize; }
+  .arrange-float[data-chosen] .arrange-edge:is([data-edge="nw"], [data-edge="ne"], [data-edge="sw"], [data-edge="se"]) { background: var(--accent); }
+  @media (pointer: coarse) { .arrange-edge { --reach: 22px; } }
   .arrange .arrange-corner { position: absolute; right: -1px; bottom: -1px; width: 16px; height: 16px; min-height: 0; padding: 0; border-radius: 0; background: linear-gradient(135deg, transparent 50%, var(--accent) 50%); cursor: nwse-resize; }
   .arrange-first { position: absolute; inset: 0; display: grid; align-content: center; justify-items: start; padding: 0 12%; pointer-events: none; }
   .arrange-first h2 { margin: 0 0 calc(2 * var(--space)); font-size: clamp(28px, 5vw, 56px); line-height: 1.05; letter-spacing: -0.02em; }
@@ -117,6 +130,11 @@
   .arrange .arrange-actions button { padding: 0 var(--space); text-align: start; }
   .arrange .arrange-actions .arrange-danger { color: var(--danger); }
   .arrange-field { display: grid; gap: var(--space); }
+  .arrange-rect { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space) calc(2 * var(--space)); }
+  .arrange-rect label { display: grid; grid-template-columns: 4em minmax(0, 1fr); align-items: center; gap: var(--space); color: var(--text-secondary); font-size: var(--label-size); }
+  .arrange-rect input { box-sizing: border-box; width: 100%; min-width: 0; min-height: 30px; padding: 0 var(--space); border: 1px solid var(--border-control); border-radius: var(--radius); background: transparent; color: var(--text-primary); font: inherit; font-size: inherit; appearance: textfield; }
+  .arrange-rect input::-webkit-inner-spin-button { display: none; }
+  .arrange-rect input:disabled { opacity: 0.5; }
 
   .arrange-places { display: flex; gap: var(--space); }
   .arrange .arrange-places button { display: grid; place-items: center; width: 40px; height: 40px; padding: 0; }
