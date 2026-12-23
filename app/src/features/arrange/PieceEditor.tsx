@@ -1,10 +1,15 @@
-// What a heading says, what the buttons in a space do (REQ-WRK-32), and where notes keep their properties (REQ-WRK-41).
+// What a heading says, what the buttons in a space do (REQ-WRK-32), what a drawn piece shows
+// (REQ-WRK-44), and where notes keep their properties (REQ-WRK-41).
 
 import { For, Match, Switch } from "solid-js";
 import { commandsForCurrentWorkspace } from "../../commands";
-import type { LayoutButton, NotePropertiesPlace } from "../../host";
+import type { LayoutButton, LayoutLine, NotePropertiesPlace } from "../../host";
 import { state } from "../../state/vault";
 import type { Item } from "./arrangeTree";
+import { ORNAMENTS } from "./contents";
+import { ColorField } from "../looks/ColorField";
+import { NumberField } from "../looks/NumberField";
+import { OrnamentPiece } from "../workspace/Pieces";
 
 type Panel = Record<string, unknown>;
 
@@ -21,6 +26,40 @@ export function PieceEditor(props: { item: Item; change: (panel: Panel) => void 
           />
         </label>
       </Match>
+      <Match when={props.item.panel.kind === "text"}>
+        <label class="arrange-field">
+          <span>Text</span>
+          <textarea
+            rows={3}
+            value={typeof props.item.panel.text === "string" ? props.item.panel.text : ""}
+            onChange={(event) => props.change({ ...props.item.panel, text: event.currentTarget.value })}
+          />
+        </label>
+      </Match>
+      <Match when={props.item.panel.kind === "picture"}>
+        <label class="arrange-field">
+          <span>Name of an image in this folder</span>
+          <input
+            type="text"
+            value={typeof props.item.panel.image === "string" ? props.item.panel.image : ""}
+            onChange={(event) => props.change({ ...props.item.panel, image: event.currentTarget.value.trim() })}
+          />
+        </label>
+        <label class="arrange-check">
+          <input
+            type="checkbox"
+            checked={props.item.panel.fit === "cover"}
+            onChange={(event) => props.change(without(props.item.panel, "fit", event.currentTarget.checked ? "cover" : undefined))}
+          />
+          <span>Fill the space, cutting off what does not fit</span>
+        </label>
+      </Match>
+      <Match when={props.item.panel.kind === "line"}>
+        <LineOptions panel={props.item.panel} change={props.change} />
+      </Match>
+      <Match when={props.item.panel.kind === "ornament"}>
+        <OrnamentOptions panel={props.item.panel} change={props.change} />
+      </Match>
       <Match when={props.item.panel.kind === "buttons"}>
         <ButtonList item={props.item} change={props.change} />
       </Match>
@@ -28,6 +67,72 @@ export function PieceEditor(props: { item: Item; change: (panel: Panel) => void 
         <PropertiesPlace item={props.item} change={props.change} />
       </Match>
     </Switch>
+  );
+}
+
+/** The panel with one member set, or taken out. */
+const without = (panel: Panel, member: string, value: unknown): Panel => {
+  const { [member]: _before, ...rest } = panel;
+  return value === undefined ? rest : { ...rest, [member]: value };
+};
+
+const ownColor = () => getComputedStyle(document.documentElement).getPropertyValue("--border-subtle").trim();
+
+function LineOptions(props: { panel: Panel; change: (panel: Panel) => void }) {
+  const line = () => (props.panel.line ?? {}) as LayoutLine;
+  const set = (change: Partial<LayoutLine>) => {
+    const next = Object.fromEntries(Object.entries({ ...line(), ...change }).filter(([, value]) => value !== undefined));
+    props.change(without(props.panel, "line", Object.keys(next).length ? next : undefined));
+  };
+  return (
+    <>
+      <NumberField
+        label="Thickness" unit="px" min={1} max={20} step={1} value={line().width ?? 1} own={line().width !== undefined} disabled={false}
+        preview={() => undefined}
+        commit={(width) => set({ width: Math.min(40, width) })}
+        clear={() => set({ width: undefined })}
+      />
+      <label class="arrange-field">
+        <span>Style</span>
+        <select onChange={(event) => set({ style: event.currentTarget.value === "solid" ? undefined : event.currentTarget.value as LayoutLine["style"] })}>
+          <For each={["solid", "dashed", "dotted", "double"] as const}>
+            {(style) => <option value={style} selected={(line().style ?? "solid") === style}>{style[0].toUpperCase() + style.slice(1)}</option>}
+          </For>
+        </select>
+      </label>
+      <ColorField
+        label="Color" value={line().color ?? ownColor()} own={line().color !== undefined} used={[]} disabled={false}
+        preview={() => undefined}
+        commit={(color) => set({ color })}
+        clear={() => set({ color: undefined })}
+      />
+    </>
+  );
+}
+
+/** Each shape as it is drawn, so the choice is made by looking. */
+function OrnamentOptions(props: { panel: Panel; change: (panel: Panel) => void }) {
+  return (
+    <>
+      <fieldset class="arrange-ornaments">
+        <legend>Shape</legend>
+        <For each={ORNAMENTS}>
+          {({ ornament, label }) => (
+            <button type="button" aria-label={label} title={label} aria-pressed={props.panel.ornament === ornament} onClick={() => props.change({ ...props.panel, ornament })}>
+              <OrnamentPiece ornament={ornament} />
+            </button>
+          )}
+        </For>
+      </fieldset>
+      <ColorField
+        label="Color"
+        value={typeof props.panel.color === "string" ? props.panel.color : getComputedStyle(document.documentElement).getPropertyValue("--ornament").trim()}
+        own={typeof props.panel.color === "string"} used={[]} disabled={false}
+        preview={() => undefined}
+        commit={(color) => props.change({ ...props.panel, color })}
+        clear={() => props.change(without(props.panel, "color", undefined))}
+      />
+    </>
   );
 }
 

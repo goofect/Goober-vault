@@ -43,6 +43,7 @@ export function spaceLooks(layoutId: string): Record<string, string> {
   if (spec) {
     visit(spec.root);
     for (const dock of spec.docks) if (dock.look && dock.root.node_type === "tabs") found[dock.root.id] = dock.look;
+    spec.floating?.forEach((piece) => visit(piece.root));
   }
   return found;
 }
