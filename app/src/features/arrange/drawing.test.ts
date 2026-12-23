@@ -65,7 +65,7 @@ describe("drawing", () => {
 
   it("divides nothing that would become too small", () => {
     const start = space();
-    const narrow = cut(start, start.id, "row", 150, W) as Split;
-    expect(stroke(narrow, along([70, 50], [70, 700])).next).toBeNull();
+    const narrow = cut(start, start.id, "row", 70, W) as Split;
+    expect(stroke(narrow, along([35, 50], [35, 700])).next).toBeNull();
   });
 });
