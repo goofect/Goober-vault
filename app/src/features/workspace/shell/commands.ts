@@ -3,7 +3,10 @@ import { createEffect, on, type Accessor, type Setter } from "solid-js";
 import { setState, state } from "../../../state/vault";
 import { arrangeOpen } from "../../arrange/arrangeState";
 import { FALLBACK_LAYOUT_KEY } from "../fallbackLayout";
-import { filledSpace, setFilledSpace } from "../filledSpace";
+import { openMenu, type MenuItem } from "../../file-tree/ContextMenu";
+import { FillIcon, FoldIcon, StyleIcon, UnfillIcon } from "../../icons";
+import { styleSpace } from "../../looks/looks";
+import { filledSpace, setFilledSpace, toggleFill, toggleFold } from "../filledSpace";
 import type { DockAreaProjection, FloatingProjection } from "../layoutProjection";
 import { findPanel, findProblems, PROBLEMS_PANEL } from "../problemsDock";
 import { FOLDED_CLASS, foldable } from "../spaceSizes";
@@ -81,6 +84,25 @@ export function createSpaceCommands(deps: {
     showAll();
     const layoutId = state.activeLayoutId ?? FALLBACK_LAYOUT_KEY;
     setDockFolded(layoutId, area.dock.id, !isDockFolded(layoutId, area.dock.id));
+  };
+  /** A right click on a space's tabs or buttons offers what its buttons do (REQ-WRK-53). Its
+   * contents keep their own menus. */
+  const onSpaceMenu = (event: MouseEvent) => {
+    const target = event.target as HTMLElement;
+    if (!target.closest(".dv-tabs-and-actions-container, .workspace-panel-tools")) return;
+    const group = Object.values(areaApis()).flatMap((areaApi) => areaApi.groups)
+      .find((candidate) => (candidate as unknown as { element: HTMLElement }).element.contains(target));
+    const panelId = group?.activePanel?.id;
+    if (!group || !panelId) return;
+    const spaceId = target.closest<HTMLElement>("[data-part='space']")?.dataset.spaceId;
+    const folded = foldedSpaces().includes(group.id);
+    const items: MenuItem[] = [
+      { label: filledSpace() ? "Show all spaces" : "Fill the window", icon: filledSpace() ? UnfillIcon : FillIcon, run: () => toggleFill(panelId) },
+      { label: folded ? "Open this space" : "Fold to a strip", icon: FoldIcon, run: () => toggleFold(panelId) },
+      ...(state.readOnly ? [] : [{ label: "Style this space", icon: StyleIcon, run: () => styleSpace(spaceId) }]),
+    ];
+    event.preventDefault();
+    openMenu(event.clientX, event.clientY, items, target.closest<HTMLElement>("[tabindex], button"));
   };
   /** A strip opens when any name on it is chosen. */
   const openStrip = (event: MouseEvent | KeyboardEvent) => {
@@ -182,7 +204,7 @@ export function createSpaceCommands(deps: {
   /** Remembers the area used last. */
   const focusArea = (areaId: string) => { focus.area = areaId; };
 
-  return { openStrip, onFold, onSide, onShowPanel, onFill, showProblems, floatingPlace, focusArea };
+  return { openStrip, onSpaceMenu, onFold, onSide, onShowPanel, onFill, showProblems, floatingPlace, focusArea };
 }
 
 export type SpaceCommands = ReturnType<typeof createSpaceCommands>;
