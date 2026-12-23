@@ -2117,6 +2117,46 @@ The panel that changes a look MUST have its own place beside what it styles and 
 - **Basis:** INV-OPEN-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#a-look-for-tabs-the-status-bar-and-menus)
 
+#### REQ-WRK-36: The window and its menus work from the keyboard
+
+Commands MUST move the focus to the next and the previous part of the window (`F6` and `Shift+F6`), also while typing, and a part MUST give the focus back to what had it there. A context menu MUST open from the pointer and from the keyboard (`Shift+F10` or the Menu key), MUST be walkable with the arrow keys, `Home`, `End`, and first letters, MUST say which items are on and which cannot be used, and on closing with `Escape` MUST give the focus back.
+
+- **Done when:** `regions.test.ts` and `ContextMenu.test.tsx` pass.
+- **Approval:** approved
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#moving-and-menus-by-keyboard)
+
+#### REQ-WRK-37: The focus outline and reduced motion are guarded
+
+While the vault's CSS is applied, the app MUST keep an outline on what has the keyboard focus, and when the system asks for reduced motion the app MUST stop animations and transitions, whatever that CSS says. Each guard MUST be a switch of this device, kept outside the vault, that starts on and that a command turns off and on.
+
+- **Done when:** `freeFormProtection.test.mjs` and `guards.test.ts` pass.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Free-form CSS](free-form-css.md#13-cascade-and-protected-rules)
+
+#### REQ-WRK-38: The palette finds a command from a few letters
+
+The command palette MUST match typed text against the start of a command's words and their first letters, not only a run of its title, MUST list the better match first and, among equals, the command used last on this device, and MUST show a command's icon where the command has one.
+
+- **Done when:** `rank.test.ts` and `CommandPalette.test.tsx` pass.
+- **Approval:** approved
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#finding-a-command)
+
+#### REQ-WRK-39: An empty window says what to do next
+
+With no folder open, and in a note pane with no note, the app MUST offer the next commands as buttons with the keys in effect for them, taken from the command registry, and MUST NOT offer a command that writes in a read-only folder.
+
+- **Done when:** `StartActions.test.tsx` passes.
+- **Approval:** approved
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#where-to-start)
+
+#### REQ-WRK-40: Icon names can be shown
+
+A command MUST turn on and off the name written beside each picture button. It MUST be a switch of this device that starts off.
+
+- **Done when:** `iconNames.test.ts` passes.
+- **Approval:** approved
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#names-for-picture-buttons)
 
 ### EXT: Extensions and CLI
 

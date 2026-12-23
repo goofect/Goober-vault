@@ -66,6 +66,9 @@ export function installTooltips(keysFor: (command: string) => string = () => "")
     if (!text) return hide();
     const command = element.dataset.command;
     const keys = command ? keysFor(command) : "";
+    // With icon names shown the name is already beside the picture, so only a key is worth adding.
+    const written = text === label && document.documentElement.hasAttribute("data-icon-names") && pictureOnly(element);
+    if (written && !keys) return hide();
 
     box.replaceChildren(text);
     if (keys) {
