@@ -399,6 +399,8 @@ export interface Float {
   from?: Path;
   items: readonly Item[];
   place: LayoutFloatingPlace;
+  /** The name of its look, so that a copy can have the same. */
+  look?: string;
 }
 
 export interface Rect { left: number; top: number; width: number; height: number }
@@ -446,8 +448,8 @@ export function readFloats(raw: unknown): Float[] {
   return written.flatMap((value, index) => {
     const piece = object(value);
     if (!piece || !Array.isArray(piece.tabs)) return [];
-    const { x, y, width, height, anchor = "top-left", bare = false } = piece;
-    if (!whole(x, 0) || !whole(y, 0) || !whole(width, FLOAT_LEAST.width) || !whole(height, FLOAT_LEAST.height) || typeof bare !== "boolean") return [];
+    const { x, y, width, height, anchor = "top-left", bare = false, group, look } = piece;
+    if (!whole(x, 0) || !whole(y, 0) || !whole(width, FLOAT_LEAST.width) || !whole(height, FLOAT_LEAST.height) || typeof bare !== "boolean" || (group !== undefined && !whole(group, 1))) return [];
     const corner = ANCHORS.find((each) => each === anchor);
     if (!corner) return [];
     const path: Path = ["floating", index];
@@ -455,7 +457,8 @@ export function readFloats(raw: unknown): Float[] {
       id: serial++,
       from: path,
       items: piece.tabs.map((panel, tab) => ({ uid: serial++, from: [...path, "tabs", tab], panel: object(panel) ?? {} })),
-      place: { x, y, width, height, anchor: corner, bare },
+      place: { x, y, width, height, anchor: corner, bare, ...(group === undefined ? {} : { group }) },
+      ...(typeof look === "string" ? { look } : {}),
     }];
   });
 }
@@ -529,7 +532,8 @@ export function arrangeEdit(tree: Tree, w: number, h: number, scale: Scale = SAM
   const floating = floats.map((piece, index) => {
     const path: Path = ["floating", index];
     places.set(piece.id, path);
-    return { from: piece.from ?? null, panels: panelsOf(piece.items, path), place: piece.place };
+    const look = piece.from || !piece.look ? {} : { look: piece.look };
+    return { from: piece.from ?? null, panels: panelsOf(piece.items, path), place: piece.place, ...look };
   });
   return { edit: { op: "arrange", root, docks, ...(floating.length ? { floating } : {}) }, places };
 }

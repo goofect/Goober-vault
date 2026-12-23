@@ -216,6 +216,10 @@ pub struct LayoutFloatingPlace {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(optional, as = "Option<bool>")]
     pub bare: bool,
+    /// Pieces with the same number are picked, moved and removed as one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub group: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -225,6 +229,10 @@ pub struct LayoutArrangedFloating {
     pub from: Option<LayoutPath>,
     pub panels: Vec<LayoutArrangedPanel>,
     pub place: LayoutFloatingPlace,
+    /// The look a new piece takes, as a copy of another's does. One that continues keeps its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub look: Option<String>,
 }
 
 /// A space that lies over the window instead of taking a share of it.
@@ -3161,7 +3169,7 @@ impl LayoutArranger<'_> {
     }
 }
 
-const FLOATING_MEMBERS: [&str; 6] = ["x", "y", "width", "height", "anchor", "bare"];
+const FLOATING_MEMBERS: [&str; 7] = ["x", "y", "width", "height", "anchor", "bare", "group"];
 
 fn layout_is_floating(path: &[LayoutPathSegment]) -> bool {
     matches!(path, [LayoutPathSegment::Key(key), LayoutPathSegment::Index(_)] if key == "floating")
@@ -3230,6 +3238,22 @@ fn arrange_floating(
             value.insert("bare", OrderedLayoutValue::Bool(true)).ok()?;
         } else {
             value.remove("bare");
+        }
+        if let Some(group) = place.group {
+            value
+                .insert("group", OrderedLayoutValue::Number(group.into()))
+                .ok()?;
+        } else {
+            value.remove("group");
+        }
+        // Only a piece that is new takes a look from the edit; one already in the file keeps its own.
+        if let Some(look) = piece.look.as_ref().filter(|_| piece.from.is_none()) {
+            if !crate::style_maker::valid_style_tag(look) {
+                return None;
+            }
+            value
+                .insert("look", serde_json::Value::String(look.clone()).into())
+                .ok()?;
         }
         after.push(value);
     }
@@ -4005,6 +4029,9 @@ fn valid_floating_place(place: &LayoutFloatingPlace) -> bool {
         && place.y <= 10_000
         && (40..=10_000).contains(&place.width)
         && (16..=10_000).contains(&place.height)
+        && place
+            .group
+            .is_none_or(|group| (1..=10_000).contains(&group))
 }
 
 /// Where a floating piece is, when its entry says so in a way the app can use.
@@ -4027,6 +4054,10 @@ fn floating_place(value: &Value) -> Option<LayoutFloatingPlace> {
         height: number("height")?,
         anchor,
         bare,
+        group: match object.get("group") {
+            None => None,
+            Some(_) => Some(number("group")?),
+        },
     };
     valid_floating_place(&place).then_some(place)
 }

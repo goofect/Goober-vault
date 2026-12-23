@@ -8,4 +8,8 @@ export type LayoutFloatingPlace = { x: number, y: number, width: number, height:
 /**
  * Without a frame or a background of its own.
  */
-bare?: boolean, };
+bare?: boolean,
+/**
+ * Pieces with the same number are picked, moved and removed as one.
+ */
+group?: number, };

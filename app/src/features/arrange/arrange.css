@@ -136,4 +136,6 @@
     .arrange-line[data-dir="row"] { width: 32px; margin-inline-start: -16px; }
     .arrange-line[data-dir="column"] { height: 32px; margin-block-start: -16px; }
   }
+  .arrange-tools { display: flex; flex-wrap: wrap; gap: calc(3 * var(--space)); margin-inline-start: auto; }
+  .arrange-tools > div { display: flex; }
 }
