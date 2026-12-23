@@ -4,7 +4,7 @@ How the `WRK` rules of [the rulebook](../implementation-roadmap.md#wrk-workbench
 
 ## Layouts
 
-`.notes-app/layouts/<id>.json` declares panes, splits, tabs, and docks over the panel kinds `editor`, `file_tree`, `record`, `list`, `table`, `board`, `tree`, `diagnostics`, `canvas`, `search`, `tags`, `outline`, `links`, `buttons`, and `heading` (`REQ-WRK-03`).
+`.notes-app/layouts/<id>.json` declares panes, splits, tabs, and docks over the panel kinds `editor`, `file_tree`, `record`, `list`, `table`, `board`, `tree`, `diagnostics`, `canvas`, `search`, `tags`, `outline`, `links`, `buttons`, `heading`, `text`, `picture`, `line`, and `ornament` (`REQ-WRK-03`).
 
 | Panel | Carries |
 | --- | --- |
@@ -39,6 +39,17 @@ A list that cannot be read, such as the tags or the notes in "Go to note", says 
 
 A button has either a `command`, by its ID in the command registry, or a `layout`, by its ID. Without a `label` it shows the name of what it does. One whose command or layout is not there is shown but cannot be pressed, and says why. An item with neither, or with both, is left out and reported as `layout_button_invalid`. Alone in a space, neither piece shows a tab. In Arrange, tick "Buttons" or "Heading" in a space's panel and fill them in below the list.
 
+**Words, pictures, lines and ornaments.** Four more pieces hold nothing to work in (`REQ-WRK-43`):
+
+```json
+{ "kind": "text", "text": "Alpha\nBravo" }
+{ "kind": "picture", "image": "alpha.png", "fit": "cover" }
+{ "kind": "line", "line": { "width": 2, "style": "double", "color": "#336699" } }
+{ "kind": "ornament", "ornament": "curl", "color": "#336699" }
+```
+
+`text` is shown as written, never as Markdown or HTML. `image` is the name or path of an image in the folder, found as a link in a note would find it; `fit` is `contain`, the default, or `cover`, which fills the space and cuts off the rest. A line runs along the longer side of its space, and takes the same `width`, `style` and `color` as a line between spaces. `ornament` is one of `burst`, `sparkle`, `curl`, `dots` or `arch`, in the ornament color unless it has its own. Alone in a space, none of them shows a tab. A value of the wrong type shows the panel as unavailable.
+
 **A note's properties.** An `editor` panel may carry `properties`, which says where its notes show them (`REQ-WRK-41`):
 
 | Value | Where |
@@ -54,6 +65,18 @@ Any other value is reported as `layout_properties_invalid`, and the card is used
 A dock may carry `size`, its share of the window from 0.02 to 0.9. Without one it is 0.2. A value outside that range is reported as `layout_dock_size_invalid` and 0.2 is used. A size this device has set by dragging still wins (`REQ-WRK-09`).
 
 **Keeping a size.** A space or a dock may carry `keep`, such as `"keep": { "width": 240 }`, with a width, a height, or both, from 20 to 10,000 pixels (`REQ-WRK-29`). When the window changes size, it keeps that and the others share the rest in their own proportion. A width kept by one space holds for the whole column it is in, and a height for the whole row. It gives way only when a space that stretches would get under 100 pixels, or when every space in the row keeps its size. A dock uses the direction it is sized in, takes at most half the window, and `keep` goes before `size`. A value that cannot be used is reported as `layout_keep_invalid`, and the space stretches. Dragging a space that keeps its size stores the new pixels in this device's `kept_sizes`.
+
+### Floating pieces
+
+A layout may list pieces that lie over the window and take no room from its spaces (`REQ-WRK-42`):
+
+```json
+"floating": [
+  { "tabs": [{ "kind": "outline" }], "x": 12, "y": 24, "width": 260, "height": 320, "anchor": "top-right" }
+]
+```
+
+`x` and `y` are the piece's distances in pixels from the corner `anchor` names: `top-left`, the default, `top-right`, `bottom-left` or `bottom-right`. They run from 0 to 10,000, `width` from 40 and `height` from 16, both to 10,000. A piece is never pushed past a side of the window, and one larger than the window is as large as the window. Later entries lie over earlier ones. `"bare": true` leaves off the frame and background. A piece holds panels as a space does, with names to choose between them when there are several, and may carry a `look`. An entry that cannot be used is reported as `layout_floating_invalid`, is not shown, and stays in the file. A filled space hides the pieces until the others come back.
 
 **Making room.** The arrows button in a panel's corner, or the command `layout.fill`, lets that panel's space fill the window. The same button, now "Show all spaces", or the command again brings the others back. So do changing the layout, opening Arrange, and showing a panel in another space (`REQ-WRK-28`).
 
@@ -74,13 +97,17 @@ Arrange shows the window as a plan and lets you draw the layout (`REQ-WRK-26`). 
 | Drag a name onto another space | The two swap |
 | Click a space | Choose its panels and saved views, divide it into 2, 3 or 4, swap it or remove it |
 | Choose a small page in a note's space | The note's properties go where the page shows them (`REQ-WRK-41`) |
+| Choose "Float over the window" in a space's panel | What the space holds lies over the window where the space was, and a neighbor takes the room (`REQ-WRK-42`) |
+| Choose "Float a piece" | A new empty piece appears in the middle |
+| Drag a floating piece, or pull its corner | It moves or changes size. It is measured from the corner of the window nearest to it |
+| Click a floating piece | Choose what it holds, take off its frame, give it a look, bring it to the front, put it into the space under it, or remove it |
 | Tick "Keep this width" or "Keep this height" in a space's panel | The space keeps the size it is drawn at when the window changes. Moving its line changes the size it keeps |
 | Click a line | Set its thickness, style and color, even out both sides, or rub it out |
 | Choose "Text, color and border" in a space's panel | Arrange closes and the space's look opens beside it (`REQ-WRK-31`) |
 
 Nothing snaps. While Shift is held, a line goes to halves, thirds, quarters and other lines within 16 pixels. A space is at least 40 pixels each way. One under 100 pixels keeps that size when the window changes, because a space that stretches gets no less than 100.
 
-With the keyboard, Tab reaches every name and line. Enter opens what a click opens. Arrow keys move a line by 1 pixel, or 20 with Shift. Delete removes a space or rubs out a line.
+With the keyboard, Tab reaches every name and line. Enter opens what a click opens. Arrow keys move a line or a floating piece by 1 pixel, or 20 with Shift, and size a piece with Alt. Delete removes a space or a piece, or rubs out a line.
 
 **Saving.** Each change is one `arrange` edit that names every part of the new tree by where it is in the file now. The core moves those parts whole, so panel IDs, unknown members and key order stay. It refuses an edit that uses a part twice or names one that is not there. If the file changed since it was read, Arrange reads it again, says so, and writes nothing. Undo puts back the exact earlier text.
 

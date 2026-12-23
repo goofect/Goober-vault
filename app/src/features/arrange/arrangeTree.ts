@@ -393,7 +393,7 @@ function leftShare(docks: Record<string, unknown> | null, device: DeviceSizes): 
   return device.docks.left ?? (typeof left.size === "number" && left.size >= 0.02 && left.size <= 0.9 ? left.size : 0.2);
 }
 
-/** A piece over the window (REQ-WRK-36). Its place is in pixels of the workbench, not of the plan. */
+/** A piece over the window (REQ-WRK-37). Its place is in pixels of the workbench, not of the plan. */
 export interface Float {
   id: number;
   from?: Path;
