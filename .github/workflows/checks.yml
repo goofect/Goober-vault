@@ -20,68 +20,71 @@ permissions:
 jobs:
   rust:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
-
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
           components: clippy, rustfmt
 
-      # Caches are written on main only; pull requests restore them.
-      - uses: Swatinem/rust-cache@v2
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-
+      # First, so that a formatting slip fails in seconds.
       - name: Rust format
         run: cargo fmt --all -- --check
 
+      # Caches are written on main only; pull requests restore them. The action's own key leaves out
+      # the root Cargo.toml, whose build profiles change what is compiled, so `key` adds it.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ hashFiles('Cargo.toml') }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
       - name: Install Tauri Linux dependencies
-        run: |
-          # The runner image's Microsoft repository has returned 403, and nothing here needs it.
-          grep -l packages.microsoft.com /etc/apt/sources.list.d/* | xargs -r sudo rm
-          sudo apt-get update
-          sudo apt-get install --yes \
-            build-essential \
-            curl \
-            file \
-            libayatana-appindicator3-dev \
-            libssl-dev \
-            libwebkit2gtk-4.1-dev \
-            libxdo-dev \
-            librsvg2-dev \
-            wget
+        uses: ./.github/actions/tauri-linux-deps
 
-      - name: Rust tests and bindings
-        run: node tools/work.mjs check --only 'rust tests'
-
+      # Before the tests: it is much quicker than they are.
       - name: Clippy
         run: node tools/work.mjs check --only clippy
 
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+        with:
+          tool: cargo-nextest@0.9.154
+
+      # The release gate tests are left to the `release-gates` job, which runs them in full.
+      # nextest runs the tests of every binary side by side; `cargo test` runs one binary at a
+      # time. It does not run documentation examples, so those have their own line.
+      - name: Rust tests and bindings
+        run: |
+          cargo nextest run --workspace --profile ci \
+            -E 'not (binary(=gate_sqlite_lockfile) | binary(=gate_oracle_fuzz) | binary(=gate_sync_resilience))'
+          cargo test --workspace --doc
+
   ui:
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
           targets: wasm32-unknown-unknown
 
       # Also keeps ~/.cargo/bin, so wasm-bindgen is installed once.
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          key: ${{ hashFiles('Cargo.toml') }}
           workspaces: |
             app/wasm/comrak -> target
             app/wasm/comrak -> ../../target
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: app/package-lock.json
-
-      - name: Install wasm-bindgen-cli
-        run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+      - uses: ./.github/actions/frontend-tools
 
       - name: Install frontend dependencies
         working-directory: app
@@ -100,6 +103,10 @@ jobs:
         run: |
           node tools/work.test.mjs
           node tools/check-spec.test.mjs
+          node tools/check-size.test.mjs
+
+      - name: File sizes
+        run: node tools/check-size.mjs
 
       - name: Rulebook, status and legacy map
         run: node tools/check-spec.mjs --strict-sections
@@ -108,22 +115,40 @@ jobs:
   # Gate 4 (physical-device CJK IME) cannot run in CI; see docs/release-gates.md.
   release-gates:
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ hashFiles('Cargo.toml') }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Gate 1, SQLite version and Cargo lockfile audit
         run: cargo test -p notes-core --test gate_sqlite_lockfile
 
+      # Each long fuzz test uses one core. Two processes of 1000 random cases each cover the 2000
+      # the gate asks for in half the time.
       - name: Gate 2, property-based SQLite oracle fuzzing
-        run: cargo test -p notes-core --test gate_oracle_fuzz
+        run: |
+          cargo test -p notes-core --test gate_oracle_fuzz --no-run
+          pids=()
+          for half in 1 2; do
+            cargo test -p notes-core --test gate_oracle_fuzz > "gate2-$half.log" 2>&1 &
+            pids+=($!)
+          done
+          status=0
+          for pid in "${pids[@]}"; do wait "$pid" || status=1; done
+          cat gate2-1.log gate2-2.log
+          exit "$status"
         env:
-          PROPTEST_CASES: "2000"
+          PROPTEST_CASES: "1000"
 
       - name: Gate 3, sync and eviction resilience fuzzing
         run: cargo test -p notes-core --test gate_sync_resilience
@@ -136,6 +161,7 @@ jobs:
     needs: [rust, ui, release-gates, app-build, windows-storage]
     if: always()
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
       - env:
           NEEDS: ${{ toJSON(needs) }}
@@ -148,56 +174,48 @@ jobs:
   # unoptimised app without installers.
   app-build:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
-
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
           targets: wasm32-unknown-unknown
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          key: ${{ hashFiles('Cargo.toml') }}
           workspaces: |
             . -> target
             app/wasm/comrak -> ../../target
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: app/package-lock.json
+      - uses: ./.github/actions/frontend-tools
 
       - name: Install Tauri Linux dependencies
-        run: |
-          grep -l packages.microsoft.com /etc/apt/sources.list.d/* | xargs -r sudo rm
-          sudo apt-get update
-          sudo apt-get install --yes \
-            build-essential \
-            curl \
-            file \
-            libayatana-appindicator3-dev \
-            libssl-dev \
-            libwebkit2gtk-4.1-dev \
-            libxdo-dev \
-            librsvg2-dev \
-            wget
-
-      - name: Install wasm-bindgen-cli
-        run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+        uses: ./.github/actions/tauri-linux-deps
 
       - name: Build the app
         run: tools/build-app.sh --debug --no-bundle
 
   windows-storage:
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ hashFiles('Cargo.toml') }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Exercise Windows filesystem and attribute checks
