@@ -579,6 +579,8 @@ pub fn run(started: Instant) {
             commands::views::workspace_state_read,
             commands::views::workspace_state_write,
             shell_theme::theme_active,
+            shell_theme::theme_list,
+            shell_theme::theme_choose,
             free_form_css::free_form_css_load,
             free_form_css::free_form_css_set_enabled,
             free_form_css::free_form_css_ready,
