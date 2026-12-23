@@ -1671,9 +1671,9 @@ Raw HTML shown in the app MUST pass the sanitizer, which removes active content.
 
 #### REQ-EDT-04: The inspector leads with what is set here
 
-The inspector MUST show a scope's own properties first, group more than five inherited or computed ones, and keep unused optional fields behind "Add property". While it is on screen, the note it shows MUST NOT show the same properties a second time.
+The inspector MUST show a scope's own properties first, group more than five inherited or computed ones, and keep unused optional fields behind "Add property". Without any layout, a button over the note MUST open the inspector for that note, and the text MUST NOT move or change width for it. While a `record` panel beside the note shows it, the note MUST NOT show the same properties a second time.
 
-- **Done when:** `PropertyInspector.test.tsx` and `RecordPanel.test.tsx` pass.
+- **Done when:** `PropertyInspector.test.tsx`, `RecordPanel.test.tsx`, and "shows them in a card behind a button, and leaves them to a panel beside the note" in `Editor.test.tsx` pass.
 - **Approval:** approved
 - **Detail:** [Editor and inspector](spec/editor-and-inspector.md#the-inspector)
 
@@ -1923,9 +1923,9 @@ New-note constructors MUST come only from declared schema recipes and MUST NOT o
 
 #### REQ-WRK-13: Theme tokens apply whole and readable
 
-Theme tokens MUST come from files, apply only when the whole theme is valid, and fall back when text contrast cannot be met. A theme MAY give dark its own colors, and then each set MUST be checked against its own appearance. Besides colors and text, a theme MAY set the typefaces, shapes, shadow, spacing and window margin, each within fixed bounds, so that a theme need keep nothing of the built-in look. Selection and link colors MUST follow the theme's accent.
+Theme tokens MUST come from files, apply only when the whole theme is valid, and fall back when text contrast cannot be met. A theme MAY give dark its own colors, and then each set MUST be checked against its own appearance. Besides colors and text, a theme MAY set the typefaces, shapes, shadow, spacing and window margin, each within fixed bounds, so that a theme need keep nothing of the built-in look. Selection and link colors MUST follow the theme's accent. A theme MAY paint parts of the window with gradients, blur and shadows, written with a listed set of CSS words so that no value can name a file or an address. Text over a gradient or a see-through paint that is hard to read MUST be reported and MUST NOT refuse the theme.
 
-- **Done when:** `invalid_theme_files_never_apply_partial_tokens`, `shipped_base_palette_passes_every_contrast_pair`, `unrepairable_text_foreground_falls_back_without_partial_tokens`, `each_part_of_a_theme_is_checked_against_its_own_appearance`, `a_theme_sets_typefaces_ornament_and_shapes_within_bounds` pass.
+- **Done when:** `invalid_theme_files_never_apply_partial_tokens`, `shipped_base_palette_passes_every_contrast_pair`, `unrepairable_text_foreground_falls_back_without_partial_tokens`, `each_part_of_a_theme_is_checked_against_its_own_appearance`, `a_theme_sets_typefaces_ornament_and_shapes_within_bounds`, `a_theme_value_cannot_name_a_file_or_an_address`, `text_over_a_hard_to_read_paint_is_reported_and_not_refused` pass.
 - **Approval:** approved
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#look)
 
@@ -1973,15 +1973,15 @@ Styles for view blocks and canvas cards MUST NOT leak between scopes, with or wi
 
 #### REQ-WRK-19: Custom CSS is filtered before use
 
-`free-form.css` MUST reach the renderer only as text the core has parsed and filtered, with every remote address removed, and a file over 256 KiB MUST be skipped whole.
+`free-form.css`, and the stylesheet the chosen theme brings as `themes/<id>.css`, MUST reach the renderer only as text the core has parsed and filtered, with every remote address removed, and a file over 256 KiB MUST be skipped whole. Where both speak, `free-form.css` MUST win. A theme's file that cannot be used MUST be reported by its own path and left out without holding back `free-form.css`.
 
-- **Done when:** `permits_data_and_theme_asset_urls_but_drops_other_addresses`, `decodes_escaped_url_functions_and_rejects_dynamic_addresses`, and `skips_an_oversized_stylesheet_whole` pass, as does "goes into the last layer, and a new version replaces it" in `freeFormCss.test.ts`.
+- **Done when:** `permits_data_and_theme_asset_urls_but_drops_other_addresses`, `decodes_escaped_url_functions_and_rejects_dynamic_addresses`, `skips_an_oversized_stylesheet_whole`, `the_chosen_theme_brings_its_own_file_in_front_of_the_vaults` and `a_themes_file_is_filtered_reported_by_name_and_never_takes_the_vaults_down` pass, as does "goes into the last layer, and a new version replaces it" in `freeFormCss.test.ts`.
 - **Approval:** approved
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#look)
 
 #### REQ-WRK-20: Custom CSS is off until this device turns it on
 
-`free-form.css` MUST apply only when this device has enabled it outside the vault.
+`free-form.css` and a theme's stylesheet MUST apply only when this device has enabled custom CSS outside the vault.
 
 - **Done when:** `a_missing_or_off_switch_applies_nothing_whatever_the_file_holds` and `an_invalid_switch_keeps_the_css_off_and_can_be_repaired` pass.
 - **Approval:** approved
@@ -2117,6 +2117,64 @@ The panel that changes a look MUST have its own place beside what it styles and 
 - **Basis:** INV-OPEN-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#a-look-for-tabs-the-status-bar-and-menus)
 
+#### REQ-WRK-36: The window and its menus work from the keyboard
+
+Commands MUST move the focus to the next and the previous part of the window (`F6` and `Shift+F6`), also while typing, and a part MUST give the focus back to what had it there. A context menu MUST open from the pointer and from the keyboard (`Shift+F10` or the Menu key), MUST be walkable with the arrow keys, `Home`, `End`, and first letters, MUST say which items are on and which cannot be used, and on closing with `Escape` MUST give the focus back.
+
+- **Done when:** `regions.test.ts` and `ContextMenu.test.tsx` pass.
+- **Approval:** approved
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#moving-and-menus-by-keyboard)
+
+#### REQ-WRK-37: The focus outline and reduced motion are guarded
+
+While the vault's CSS is applied, the app MUST keep an outline on what has the keyboard focus, and when the system asks for reduced motion the app MUST stop animations and transitions, whatever that CSS says. Each guard MUST be a switch of this device, kept outside the vault, that starts on and that a command turns off and on.
+
+- **Done when:** `freeFormProtection.test.mjs` and `guards.test.ts` pass.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Free-form CSS](free-form-css.md#13-cascade-and-protected-rules)
+
+#### REQ-WRK-38: The palette finds a command from a few letters
+
+The command palette MUST match typed text against the start of a command's words and their first letters, not only a run of its title, MUST list the better match first and, among equals, the command used last on this device, and MUST show a command's icon where the command has one.
+
+- **Done when:** `rank.test.ts` and `CommandPalette.test.tsx` pass.
+- **Approval:** approved
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#finding-a-command)
+
+#### REQ-WRK-39: An empty window says what to do next
+
+With no folder open, and in a note pane with no note, the app MUST offer the next commands as buttons with the keys in effect for them, taken from the command registry, and MUST NOT offer a command that writes in a read-only folder.
+
+- **Done when:** `StartActions.test.tsx` passes.
+- **Approval:** approved
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#where-to-start)
+
+#### REQ-WRK-40: Icon names can be shown
+
+A command MUST turn on and off the name written beside each picture button. It MUST be a switch of this device that starts off.
+
+- **Done when:** `iconNames.test.ts` passes.
+- **Approval:** approved
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#names-for-picture-buttons)
+
+#### REQ-WRK-41: A layout says where a note keeps its properties
+
+An `editor` panel MUST be able to say where its notes show their properties: in a card behind a button, above the text, below the text, in a strip along the bottom, or not at all. Arrange MUST offer these without editing JSON. In every place the values MUST be changed as in the inspector (`REQ-EDT-04`). A note whose properties are not shown MUST still open them when the command asks. A place that is not one of these MUST be reported, and the card is used.
+
+- **Done when:** "puts them where the layout says, and opens the card for hidden ones when asked" in `Editor.test.tsx`, "chooses where a note keeps its properties" in `Arrange.test.tsx`, "tells a note's panel where the properties go, and says nothing of it otherwise" in `layoutProjection.test.ts`, and `a_note_says_where_its_properties_go_and_an_unknown_place_is_reported` pass.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#layouts)
+
+#### REQ-WRK-42: You can go back and forward
+
+The app MUST let you go back to the note you were on before, and forward again, from the keyboard, from the mouse's side buttons where the system passes them to the app, and from controls on the bar over the note. A renamed or moved note MUST keep its place, and a note that can no longer be opened MUST be passed over. The history MUST NOT be written to the vault and MUST NOT carry over to another folder.
+
+- **Done when:** `noteHistory.test.tsx` passes.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#commands-and-keys)
 
 ### EXT: Extensions and CLI
 

@@ -446,7 +446,7 @@ fn layouts_schema_accepts_unbound_builtin_panels_and_rejects_dead_bindings() {
                     { "kind": "links" },
                     { "kind": "buttons", "items": [{ "label": "Add", "command": "new-note" }, { "layout": "alpha" }] },
                     { "kind": "heading", "text": "Alpha" },
-                    { "kind": "editor" },
+                    { "kind": "editor", "properties": "strip" },
                     { "kind": "record" },
                     { "kind": "list", "source": { "folder": "/" } },
                     { "kind": "table", "source": { "tag": "Alpha" } },
@@ -476,6 +476,12 @@ fn layouts_schema_accepts_unbound_builtin_panels_and_rejects_dead_bindings() {
         ] }
     });
     assert!(!errors("layouts", &invalid).is_empty());
+
+    let nowhere = serde_json::json!({
+        "id": "main",
+        "root": { "tabs": [{ "kind": "editor", "properties": "elsewhere" }] }
+    });
+    assert!(!errors("layouts", &nowhere).is_empty());
 }
 
 /// Writes every Appendix B example into a vault at its own path and loads it with the parsers

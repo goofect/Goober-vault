@@ -163,6 +163,7 @@ Everything below describes the file itself. Part A depends on it, and it stands 
 * Path: `.notes-app/themes/free-form.css`. It syncs with the vault, and the existing backup and watch options for `themes` already cover it.
 * Assets it uses (images, fonts) sit in `.notes-app/themes/free-form/`.
 * Absent file means nothing to apply and no diagnostic.
+* A theme can bring its own stylesheet, `.notes-app/themes/<id>.css`, beside `<id>.tokens.json`. It is read only while that theme's values are in use, and it goes in front of `free-form.css`, so the vault's file wins where both speak. Everything below that holds for `free-form.css` holds for it: the switch, the filter, the size limit, the height check and the boot guard. It is for what theme values cannot say, such as animation, textures and embedded typefaces. A theme named `free-form` has no stylesheet of its own, because that file is the vault's. A theme's file that is too large or cannot be read is reported and left out, and `free-form.css` still applies.
 
 ## 11. Turning it on is per device
 
@@ -179,7 +180,7 @@ Everything below describes the file itself. Part A depends on it, and it stands 
 
 ## 12. Load pipeline
 
-1. The core reads the file, checks the limits (section 15), and parses it with a Rust CSS parser (`cssparser`, see [development.md](development.md)).
+1. The core reads each file, checks the limits (section 15), and parses it with a Rust CSS parser (`cssparser`, see [development.md](development.md)).
 2. The core applies the allow rules (section 14), then serializes the result. The renderer only ever receives this serialized text, never the raw file, so unbalanced braces in the file cannot escape the wrapper.
 3. The renderer wraps it in the last layer and adopts it as one constructed stylesheet:
 
@@ -201,6 +202,11 @@ Protected:
 * **Editor vertical metrics.** Line height, block padding, block margin, `height`, `min-height`, and `max-height` on editor lines and on inline syntax markers. The values come from the base tokens, so the file changes the editor's line height by setting `--editor-line-height`, or `--editor-h1-line-height` to `--editor-h6-line-height` for headings, on `:root`, which applies in every cursor state, and not by targeting one state (D23, D102). Themes cannot set these tokens. Text larger than its line overlaps the next one, so raise both together. The text size of notes is `--note-size`; `--text-size` on `:root` is the size of the app's own words, and notes follow it at 8/7 of that size unless `--note-size` is set.
 * **The way in.** `display`, `visibility`, `opacity`, `pointer-events`, `filter`, `clip-path`, and `transform` on `:root`, `body`, and the workbench root.
 * **The command palette while open.** The palette is a modal `<dialog>` opened with `showModal()`. It lives in the browser's top layer, so no `z-index` or overlay from the file can cover it. The same properties as above are protected on it while it is open.
+
+Two more are guarded, and you can switch each off for this device (REQ-WRK-37). Both start on, and the switch is not in the vault, so a shared vault cannot turn it off.
+
+* **The focus outline**, while the file is applied: what has the keyboard focus keeps a two-pixel outline in the system's highlight color. The command is "Keep the focus outline over your own CSS: on or off".
+* **Reduced motion**, when the system asks for it: no animation or transition runs. The command is "Keep reduced motion over your own CSS: on or off".
 
 Everything else is free, including hiding a panel, recoloring any surface, and replacing fonts.
 
@@ -226,7 +232,7 @@ No network request is possible from the file. The core is what enforces this: it
 
 | Limit | Value |
 | ----- | ----- |
-| File size | 256 KiB. A larger file is skipped whole (`css.too_large`). |
+| File size | 256 KiB for each file. A larger file is skipped whole (`css.too_large`). |
 
 A rule that does not parse is dropped on its own and the rest of the file loads (`css.parse_error`, with the line).
 
@@ -269,7 +275,7 @@ Part of `W5`. These commands read and write only `free-form-css.json`, using a w
 
 * `notes css status <vault> --data-dir <DIR> [--json]`: whether it is on, the file's size, and its diagnostics. `--data-dir` is the app's per-user data folder, as for `notes patch`.
 * `notes css enable` and `notes css disable`, with the same arguments. A folder that holds no data for the vault is refused.
-* `notes css check <vault>`: the static checks of sections 14 and 15, without the height check (that needs a webview).
+* `notes css check <vault>`: the static checks of sections 14 and 15, without the height check (that needs a webview). It reads the stylesheet of the theme the vault binds. This device's own theme choice is not read.
 
 Exit codes follow `W5`: `0` on success, `1` for a failed check or an I/O failure.
 

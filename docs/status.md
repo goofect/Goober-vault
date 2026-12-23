@@ -221,7 +221,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-EDT-01 | built | `attachment` tests and `imageInsert.test.ts` pass; checked in the running app on Linux only, not on macOS or Windows |
 | REQ-EDT-02 | verified | `Outline.test.tsx` and the sidebar tab tests |
 | REQ-EDT-03 | verified | `sanitizer_removes_active_content`, `sanitizer_drops_only_the_classes_that_cover_the_window` (CI) |
-| REQ-EDT-04 | verified | `PropertyInspector.test.tsx`, `RecordPanel.test.tsx` (CI) |
+| REQ-EDT-04 | verified | `PropertyInspector.test.tsx`, `RecordPanel.test.tsx`, "shows them in a card behind a button, and leaves them to a panel beside the note" in `Editor.test.tsx` (CI). Tried in the real app on Linux, light and dark |
 | REQ-EDT-05 | verified | `PropertyInspector.slots.test.tsx` (CI) |
 | REQ-EDT-06 | verified | `PropertyInspector.list-items.test.tsx` (CI) |
 | REQ-EDT-07 | verified | `PropertyInspector.slots.test.tsx` (CI) |
@@ -256,13 +256,13 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-WRK-10 | verified | `commands.test.ts` (CI) |
 | REQ-WRK-11 | verified | `keymapWhen.test.ts` (CI) |
 | REQ-WRK-12 | verified | `schema_files_contribute_only_declared_constructor_recipes`, `constructor_creation_keeps_two_racing_actions_from_overwriting_each_other` (CI) |
-| REQ-WRK-13 | verified | `invalid_theme_files_never_apply_partial_tokens`, `shipped_base_palette_passes_every_contrast_pair`, `unrepairable_text_foreground_falls_back_without_partial_tokens`, `each_part_of_a_theme_is_checked_against_its_own_appearance`, `a_theme_sets_typefaces_ornament_and_shapes_within_bounds` (CI) |
+| REQ-WRK-13 | verified | `invalid_theme_files_never_apply_partial_tokens`, `shipped_base_palette_passes_every_contrast_pair`, `unrepairable_text_foreground_falls_back_without_partial_tokens`, `each_part_of_a_theme_is_checked_against_its_own_appearance`, `a_theme_sets_typefaces_ornament_and_shapes_within_bounds`, `a_theme_value_cannot_name_a_file_or_an_address`, `text_over_a_hard_to_read_paint_is_reported_and_not_refused` (CI) |
 | REQ-WRK-14 | built | `lineBoxes.test.ts` checks the measuring probe with stubbed heights, and `text_size_above_the_fixed_line_height_boundary_falls_back_with_a_diagnostic` one theme limit (CI). No check runs the probe over styled Live Preview in a browser |
 | REQ-WRK-15 | verified | `style_shapes_targets_keys_and_values_are_closed_and_typed`, `values_must_be_valid_css_for_their_property` (CI) |
 | REQ-WRK-16 | verified | `matching_style_tags_accumulate_in_order_deduplicate_and_stop_at_eight`, `style_tag_names_are_validated_without_dropping_the_other_tokens` (CI) |
 | REQ-WRK-17 | verified | `scopeIsolation.test.ts` (CI) |
 | REQ-WRK-18 | verified | `unavailable_materials_and_reduced_transparency_resolve_to_none`, `unknown_window_material_reports_info_and_falls_back_to_none`, `material.test.ts` (CI) |
-| REQ-WRK-19 | verified | `permits_data_and_theme_asset_urls_but_drops_other_addresses`, `decodes_escaped_url_functions_and_rejects_dynamic_addresses`, `skips_an_oversized_stylesheet_whole`, "goes into the last layer, and a new version replaces it" in `freeFormCss.test.ts` (CI). Picture and font files next to the stylesheet pass the filter but are not served to the page yet |
+| REQ-WRK-19 | verified | `permits_data_and_theme_asset_urls_but_drops_other_addresses`, `decodes_escaped_url_functions_and_rejects_dynamic_addresses`, `skips_an_oversized_stylesheet_whole`, `the_chosen_theme_brings_its_own_file_in_front_of_the_vaults`, `a_themes_file_is_filtered_reported_by_name_and_never_takes_the_vaults_down`, "goes into the last layer, and a new version replaces it" in `freeFormCss.test.ts` (CI). Picture and font files next to the stylesheet pass the filter but are not served to the page yet |
 | REQ-WRK-20 | verified | `a_missing_or_off_switch_applies_nothing_whatever_the_file_holds`, `an_invalid_switch_keeps_the_css_off_and_can_be_repaired` (CI) |
 | REQ-WRK-21 | verified | `freeFormProtection.test.mjs`, `heightCheck.test.ts` with stubbed heights, `a_safe_start_applies_nothing_and_writes_nothing`, `a_start_that_never_became_ready_turns_the_css_off`, `a_failed_start_with_a_version_that_worked_before_changes_nothing`, `css_commands_switch_the_device_and_check_the_file` (CI). Tried by hand in the Linux app. Not tried on Windows or macOS |
 | REQ-WRK-22 | verified | `styleHooks.test.tsx`, "names the dock and each tab that Dockview draws, for a person's own CSS" in `DockArea.test.tsx`, and panes and panel kinds in `Workspace.test.tsx` (CI) |
@@ -279,6 +279,13 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-WRK-33 | verified | `tokens.test.mjs`, `contrast_reference_matches_the_shipped_light_and_dark_tokens`, `a_font_only_theme_uses_the_readable_shipped_base_palette`, "carries the tags of rules and the note's own look, and says when the look sets colors or a typeface" in `Editor.test.tsx` (CI). Tried in the real app on Linux, light and dark |
 | REQ-WRK-34 | verified | `tooltip.test.tsx`, `names.test.mjs` (CI). Tried in the real app on Linux, hover and keyboard focus, light and dark. Not tried with a screen reader |
 | REQ-WRK-35 | verified | "has a name for every picture, and one control open at a time", "styles the tabs, the status bar and the menus, each once, and comes back to the note", "gives headings a typeface of their own, and puts graphics on the note" in `LookPanel.test.tsx`, `styleHooks.test.tsx`, `each_part_of_the_window_has_one_look_without_a_name`, `a_note_can_have_its_own_headings_and_graphics` (CI). Tried in the real app on Linux, light and dark |
+| REQ-WRK-36 | verified | `regions.test.ts`, `ContextMenu.test.tsx` (CI). F6 and the file tree menu tried in the real app on Linux. Not tried with a screen reader |
+| REQ-WRK-37 | verified | `freeFormProtection.test.mjs`, `guards.test.ts` (CI). The focus guard was tried in the real app on Linux against a file that removes every outline. The motion guard was not tried with the system setting on |
+| REQ-WRK-38 | verified | `rank.test.ts`, `CommandPalette.test.tsx` (CI). Tried in the real app on Linux |
+| REQ-WRK-39 | verified | `StartActions.test.tsx` (CI). Tried in the real app on Linux |
+| REQ-WRK-40 | verified | `iconNames.test.ts` (CI). Tried in the real app on Linux |
+| REQ-WRK-41 | verified | "puts them where the layout says, and opens the card for hidden ones when asked" in `Editor.test.tsx`, `RecordPanel.test.tsx`, "chooses where a note keeps its properties" in `Arrange.test.tsx`, "tells a note's panel where the properties go, and says nothing of it otherwise" in `layoutProjection.test.ts`, `a_note_says_where_its_properties_go_and_an_unknown_place_is_reported` (CI). Tried in the real app on Linux, light and dark |
+| REQ-WRK-42 | verified | `noteHistory.test.tsx` (CI). Arrows and keys tried in the real app on Linux, where the web view does not pass the side buttons on |
 
 ## EXT: Extensions and CLI
 

@@ -1,5 +1,5 @@
 import { Show } from "solid-js";
-import { host } from "../../host";
+import { host, type NotePropertiesPlace } from "../../host";
 import { Editor, type EmbedContent, hostBackend, type ImageSource, type Suggestions } from "../editor";
 import { conceptsApi } from "../../host/api/concepts";
 import { openNewConcept } from "../definitions/dialogState";
@@ -7,8 +7,11 @@ import { followLink, notePathChanged, pickAndOpenFolder, runSearch, setState, st
 import { openConstructorCreation } from "../constructors/actions";
 import { renameFromTitle, titleFocus } from "../file-tree/actions";
 import { Backlinks } from "../backlinks/Backlinks";
+import { RecordPanel } from "../record/RecordPanel";
 import { panelOnScreen } from "../workspace/panelsOnScreen";
+import { NoteNav } from "../history/NoteNav";
 import { FolderOpenIcon } from "../icons";
+import { StartActions } from "../start/StartActions";
 import { previewBadge, statusBadge } from "./badges";
 
 /** Markdown link destinations may be percent-encoded; wikilinks are not. */
@@ -110,7 +113,7 @@ const suggest: Suggestions = {
 };
 
 /** The open note, in live preview. There is no source mode and no separate reading view. */
-export function NoteView(props: { path?: string } = {}) {
+export function NoteView(props: { path?: string; properties?: NotePropertiesPlace } = {}) {
   return (
     <div class="note-pane">
       <Show
@@ -123,19 +126,31 @@ export function NoteView(props: { path?: string } = {}) {
             <button class="button" data-kind="primary" onClick={() => void pickAndOpenFolder()}>
               Open folder…
             </button>
+            <StartActions commands={["palette.open"]} />
           </div>
         }
       >
         {(info) => (
-          <Show when={props.path ?? state.current} fallback={<p class="empty">No note open.</p>}>
+          <Show
+            when={props.path ?? state.current}
+            fallback={
+              <div class="start-empty">
+                <p class="empty">No note open.</p>
+                <StartActions commands={["new-note", "note.open", "palette.open"]} />
+              </div>
+            }
+          >
             {(path) => (
               <Editor
                 path={path()}
+                leading={props.path ? undefined : <NoteNav />}
                 scope={info().root}
                 vaultKey={state.vaultKey ?? ""}
                 indexVersion={state.indexVersion}
                 line={props.path ? null : state.scrollToLine}
                 backend={hostBackend}
+                properties={(place, close) => <RecordPanel path={path()} place={place} onClose={close} />}
+                propertiesPlace={props.properties}
                 onPathChange={notePathChanged}
                 onFollowLink={(target, position) => {
                   const decoded = linkTarget(target);

@@ -1,5 +1,7 @@
 // The app's icons: Lucide (ISC licence), imported one file per icon so only these ship.
 // Drawn at the text size in the current text colour (`.icon` in components.css).
+export { default as BackIcon } from "lucide-solid/icons/arrow-left";
+export { default as ForwardIcon } from "lucide-solid/icons/arrow-right";
 export { default as AlertIcon } from "lucide-solid/icons/circle-exclamation-point";
 export { default as FileIcon } from "lucide-solid/icons/file";
 export { default as FilesIcon } from "lucide-solid/icons/files";
@@ -47,7 +49,19 @@ export { default as CheckIcon } from "lucide-solid/icons/check";
 export { default as ResetIcon } from "lucide-solid/icons/rotate-ccw";
 export { default as PickIcon } from "lucide-solid/icons/pipette";
 export { default as WarningIcon } from "lucide-solid/icons/triangle-exclamation-point";
+export { default as CodeIcon } from "lucide-solid/icons/code";
+export { default as PropertiesIcon } from "lucide-solid/icons/list";
 export { default as FoldIcon } from "lucide-solid/icons/minus";
+export { default as ArrangeIcon } from "lucide-solid/icons/layout-dashboard";
+export { default as BackupIcon } from "lucide-solid/icons/archive";
+export { default as DarkLightIcon } from "lucide-solid/icons/sun-moon";
+export { default as ExportIcon } from "lucide-solid/icons/upload";
+export { default as GoToNoteIcon } from "lucide-solid/icons/file-search";
+export { default as ImportIcon } from "lucide-solid/icons/download";
+export { default as SidebarIcon } from "lucide-solid/icons/panel-left";
+export { default as ZoomInIcon } from "lucide-solid/icons/zoom-in";
+export { default as ZoomOutIcon } from "lucide-solid/icons/zoom-out";
+export { default as CommandsIcon } from "lucide-solid/icons/terminal";
 export { default as ColumnsIcon } from "lucide-solid/icons/columns-3";
 export { default as SortIcon } from "lucide-solid/icons/arrow-down-up";
 export { default as SaveViewIcon } from "lucide-solid/icons/save";
