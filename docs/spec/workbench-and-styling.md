@@ -111,6 +111,13 @@ Rule: REQ-WRK-37.
 - **Used last.** The last eight commands run from the palette are kept on this device and come first among equals.
 - **Icons.** `features/commands/commandIcons.ts` holds the icon of each command that has one. A menu or button for the same action uses the same icon.
 
+### Where to start
+
+Rule: REQ-WRK-38.
+
+- **No folder open.** The "Open folder" button, and under it the command palette with its key.
+- **No note open.** "New note", "Go to note", and the command palette, each with its key.
+
 ## Constructors
 
 A schema can declare how to make a new note of its kind. The picker offers those recipes, with range schemas preselected for an unresolved typed link (`REQ-WRK-12`).

@@ -33,3 +33,4 @@ export { default as ImportIcon } from "lucide-solid/icons/download";
 export { default as SidebarIcon } from "lucide-solid/icons/panel-left";
 export { default as ZoomInIcon } from "lucide-solid/icons/zoom-in";
 export { default as ZoomOutIcon } from "lucide-solid/icons/zoom-out";
+export { default as CommandsIcon } from "lucide-solid/icons/terminal";
