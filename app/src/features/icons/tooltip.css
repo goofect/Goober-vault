@@ -1,0 +1,23 @@
+/* In a layer, so the vault's own CSS still wins over it. Loaded with tooltip.ts. */
+@layer shell {
+  .app-tooltip {
+    position: fixed;
+    inset: auto;
+    z-index: var(--layer-popover, 100);
+    display: flex;
+    gap: calc(2 * var(--space));
+    align-items: baseline;
+    box-sizing: border-box;
+    max-width: min(320px, calc(100vw - 8px));
+    margin: 0;
+    padding: var(--space) calc(2 * var(--space));
+    border: var(--border-width) solid var(--text-primary);
+    border-radius: var(--radius-small);
+    overflow: visible;
+    background: var(--surface-overlay);
+    color: var(--text-primary);
+    font: var(--label-size) / 1.5 var(--font-ui);
+    overflow-wrap: anywhere;
+  }
+  .app-tooltip kbd { color: var(--text-secondary); font: inherit; white-space: nowrap; }
+}
