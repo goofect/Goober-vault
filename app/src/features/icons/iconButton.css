@@ -1,0 +1,23 @@
+/* A square button around one icon. Loaded with IconButton.tsx, so it ships with the chunk that
+   uses it and stays out of the startup styles. The focus ring is the app's own. */
+@layer shell {
+  .icon-button {
+    display: inline-grid;
+    place-content: center;
+    flex: none;
+    box-sizing: border-box;
+    width: var(--control-size, 32px);
+    height: var(--control-size, 32px);
+    padding: 0;
+    border: var(--border-width) solid transparent;
+    border-radius: var(--radius);
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+  }
+  .icon-button:hover { background: var(--surface-hover, color-mix(in srgb, currentColor 10%, transparent)); }
+  .icon-button:is(:active, [aria-pressed="true"], [aria-expanded="true"]) { background: var(--surface-pressed, var(--selection)); }
+  .icon-button[aria-pressed="true"] { border-color: var(--border-control); }
+  .icon-button[aria-disabled="true"] { background: transparent; opacity: var(--disabled-opacity, 0.4); cursor: default; }
+  @media (any-pointer: coarse) { .icon-button { width: var(--control-size, 44px); height: var(--control-size, 44px); } }
+}

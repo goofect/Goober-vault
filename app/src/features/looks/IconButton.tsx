@@ -1,7 +1,8 @@
-// A button that is a picture. Its name shows when it is pointed at or reached with the keyboard.
+// The style panel's picture button: the app's own (features/icons), which gives it its name and
+// tooltip, with the panel's colors and the small mark that says a look sets the control.
 
 import { type Component, type JSX, Show } from "solid-js";
-import { Dynamic } from "solid-js/web";
+import { IconButton as PictureButton } from "../icons/IconButton";
 
 export function IconButton(props: {
   tip: string;
@@ -17,21 +18,20 @@ export function IconButton(props: {
   onPoint?: (over: boolean) => void;
 }) {
   return (
-    <button
-      type="button"
+    <PictureButton
       class="look-icon"
-      aria-label={props.tip}
-      aria-pressed={props.on}
+      label={props.tip}
+      icon={props.icon}
+      pressed={props.on}
       disabled={props.disabled}
-      onClick={() => props.press()}
+      press={() => props.press()}
       onPointerEnter={() => props.onPoint?.(true)}
       onPointerLeave={() => props.onPoint?.(false)}
     >
-      <Show when={props.icon} fallback={props.children}>{(icon) => <Dynamic component={icon()} aria-hidden="true" />}</Show>
+      {props.children}
       <Show when={props.mark}>
         {(mark) => <span class="look-mark" data-color={typeof mark() === "string" ? "" : undefined} style={typeof mark() === "string" ? { background: mark() as string } : undefined} />}
       </Show>
-      <span class="look-tip" aria-hidden="true">{props.tip}</span>
-    </button>
+    </PictureButton>
   );
 }

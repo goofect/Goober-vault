@@ -24,24 +24,18 @@
   /* Ruled cells: each draws the line at its right and below, and the block cuts the last ones off. */
   .look-cells { display: grid; flex: none; grid-template-columns: repeat(6, minmax(0, 1fr)); }
   .look-cells[data-few] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .look-cells > .look-icon { width: auto; height: 46px; border: solid var(--look-line); border-width: 0 1px 1px 0; }
-  .look-cells > .look-icon:nth-child(6n), .look-cells[data-few] > .look-icon:nth-child(4n) { border-right-width: 0; }
-  .look-cells[data-few] > .look-icon:nth-child(6) { border-right-width: 1px; }
+  .look-panel .look-cells > .look-icon { width: auto; height: 46px; border: solid var(--look-line); border-width: 0 1px 1px 0; }
+  .look-panel .look-cells > .look-icon:nth-child(6n), .look-panel .look-cells[data-few] > .look-icon:nth-child(4n) { border-right-width: 0; }
+  .look-panel .look-cells[data-few] > .look-icon:nth-child(6) { border-right-width: 1px; }
   .look-inner { grid-template-columns: repeat(5, minmax(0, 1fr)); border: solid var(--look-line); border-width: 1px 0 0 1px; }
-  .look-inner > .look-icon:nth-child(n) { height: 42px; border-right-width: 1px; }
+  .look-panel .look-inner > .look-icon:nth-child(n) { height: 42px; border-right-width: 1px; }
 
-  .look-icon { position: relative; display: grid; flex: none; place-items: center; box-sizing: border-box; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 0; background: transparent; color: inherit; }
-  .look-icon > .lucide { width: 18px; height: 18px; }
-  .look-icon[aria-pressed="true"] { background: var(--ornament); }
-  .look-icon:disabled > :not(.look-tip) { opacity: 0.35; }
-  @media (any-hover: hover) { .look-icon:hover:not(:disabled, [aria-pressed="true"], .look-warning) { background: color-mix(in srgb, currentColor 14%, transparent); } }
+  .look-panel .look-icon { position: relative; display: grid; flex: none; place-items: center; box-sizing: border-box; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 0; background: transparent; color: inherit; }
+  .look-panel .look-icon > .lucide { width: 18px; height: 18px; }
+  .look-panel .look-icon[aria-pressed="true"] { background: var(--ornament); }
+  @media (any-hover: hover) { .look-panel .look-icon:hover:not([aria-disabled="true"], [aria-pressed="true"], .look-warning) { background: color-mix(in srgb, currentColor 14%, transparent); } }
   .look-mark { position: absolute; bottom: 5px; left: 50%; width: 4px; height: 3px; transform: translateX(-50%); background: currentColor; }
   .look-mark[data-color] { width: 18px; box-shadow: 0 0 0 1px var(--look-line); }
-  .look-tip { position: absolute; top: calc(100% + 3px); left: 50%; z-index: 9; padding: 2px 8px; border: 1px solid var(--text-primary); transform: translateX(-50%); background: var(--surface-overlay); color: var(--text-primary); font: var(--label-size)/1.5 var(--font-ui); white-space: nowrap; pointer-events: none; visibility: hidden; }
-  .look-icon:is(:hover, :focus-visible) > .look-tip { visibility: visible; transition: visibility 0s 0.35s; }
-  /* Near an edge a name opens inward, so none is cut off. */
-  .look-cells > .look-icon:first-child > .look-tip { left: 0; transform: none; }
-  :is(.look-cells > .look-icon:is(:nth-child(6n), :last-child), .look-cells > .look-icon:nth-child(5), .look-cells[data-few] > .look-icon:nth-child(4n), .look-row > .look-icon) > .look-tip { left: auto; right: 0; transform: none; }
 
   .look-note { flex: none; margin: 0; padding: calc(2.5 * var(--space)) calc(3 * var(--space)); border-bottom: 1px solid var(--look-line); font-size: var(--label-size); line-height: 1.5; }
   .look-note button { padding: 0; border: 0; background: transparent; color: inherit; text-decoration: underline 2px var(--ornament); text-underline-offset: 0.2em; }
@@ -100,7 +94,7 @@
     .look-menu { right: auto; left: calc(4 * var(--space)); }
   }
   @media (pointer: coarse) {
-    .look-icon, .look-box { min-height: 44px; }
-    .look-row > .look-icon, .look-used button { width: 44px; height: 44px; }
+    .look-panel .look-icon, .look-box { min-height: 44px; }
+    .look-panel .look-row > .look-icon, .look-used button { width: 44px; height: 44px; }
   }
 }

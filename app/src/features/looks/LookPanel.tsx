@@ -1,5 +1,5 @@
 // The style maker for the look of a note, a space, every space and parts of the window (REQ-WRK-23,
-// REQ-WRK-30, REQ-WRK-31, REQ-WRK-34). It has a place of its own beside what it styles, so every change
+// REQ-WRK-30, REQ-WRK-31, REQ-WRK-35). It has a place of its own beside what it styles, so every change
 // is seen in place, and it is made of icons: one control is open at a time.
 
 import { type Component, createEffect, createMemo, createResource, createSignal, createUniqueId, For, on, onCleanup, onMount, Show } from "solid-js";
@@ -423,7 +423,7 @@ export function LookPanel(props: { styled: Styled }) {
                     value={freeName(name() ?? title(), styled().kind)}
                     onChange={(event) => { event.currentTarget.value = lookName(event.currentTarget.value); }}
                   />
-                  <button type="submit" class="look-icon" aria-label="Copy"><CheckIcon aria-hidden="true" /><span class="look-tip" aria-hidden="true">Copy</span></button>
+                  <button type="submit" class="look-icon" aria-label="Copy"><CheckIcon aria-hidden="true" /></button>
                 </form>
               </Show>
             </div>

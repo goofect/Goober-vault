@@ -1,4 +1,4 @@
-// Which note, space and part of the window has which look (REQ-WRK-30, REQ-WRK-31, REQ-WRK-34). Small enough for startup: the panel that changes
+// Which note, space and part of the window has which look (REQ-WRK-30, REQ-WRK-31, REQ-WRK-35). Small enough for startup: the panel that changes
 // looks loads on demand.
 
 import { createSignal } from "solid-js";

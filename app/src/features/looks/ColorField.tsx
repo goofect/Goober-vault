@@ -107,7 +107,7 @@ export function ColorField(props: {
           onChange={(event) => { if (!pick(event.currentTarget.value)) event.currentTarget.value = code(); }}
         />
         <Show when={props.warning}>
-          {(warning) => <span class="look-icon look-warning" role="img" tabIndex={0} aria-label={warning()}><WarningIcon aria-hidden="true" /><span class="look-tip" aria-hidden="true">{warning()}</span></span>}
+          {(warning) => <span class="look-icon look-warning" role="img" tabIndex={0} aria-label={warning()} data-tip={warning()}><WarningIcon aria-hidden="true" /></span>}
         </Show>
         <span class="look-gap" />
         <Show when={eyeDropper}>

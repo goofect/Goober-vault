@@ -2068,7 +2068,15 @@ The look the app starts with MUST be the same on every device, so the typefaces 
 - **Basis:** INV-OPEN-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#the-look-the-app-starts-with)
 
-#### REQ-WRK-34: The style panel is made of icons and reaches the tabs, the status bar, and the menus
+#### REQ-WRK-34: A picture button says its name
+
+A control that shows a picture and no words MUST have an accessible name, and the app MUST show that name when the control is pointed at or reached with the keyboard, with the key where the control runs a command that has one. The name shown MUST be dismissible with Escape without moving the pointer or the focus, MUST stay while the pointer is on it, and MUST stay until the pointer or the focus leaves.
+
+- **Done when:** `tooltip.test.tsx` and `names.test.mjs` pass.
+- **Approval:** approved
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#names-for-picture-buttons)
+
+#### REQ-WRK-35: The style panel is made of icons and reaches the tabs, the status bar, and the menus
 
 The panel that changes a look MUST have its own place beside what it styles and MUST NOT cover it on a wide window. Its controls MUST be icons, each with a name that shows on hover and on focus and that a screen reader reads, and one control MUST be open at a time. From the same panel a person MUST be able to choose a look for the tabs, the status bar, and the menus, with the same undo as for a note (`REQ-WRK-30`). Each of these looks MUST be a style maker block (`REQ-WRK-23`).
 
@@ -2076,6 +2084,7 @@ The panel that changes a look MUST have its own place beside what it styles and 
 - **Approval:** approved
 - **Basis:** INV-OPEN-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#a-look-for-tabs-the-status-bar-and-menus)
+
 
 ### EXT: Extensions and CLI
 
