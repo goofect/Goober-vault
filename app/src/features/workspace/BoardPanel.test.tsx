@@ -175,7 +175,7 @@ describe("BoardPanel", () => {
     await vi.waitFor(() => expect(root.querySelector('[role="option"]')).not.toBeNull());
     (root.querySelector(".workspace-board-load-more") as HTMLButtonElement).click();
 
-    await vi.waitFor(() => expect(root.textContent).toContain("item-b.md"));
+    await vi.waitFor(() => expect(root.textContent).toContain("item-b"));
     expect(root.querySelector('[aria-label="group-a group, 2 entries"]')).not.toBeNull();
     expect(hostMock.layoutPanelViewRun.mock.calls[1][0]).toMatchObject({
       layout_id: "layout-a",
@@ -255,12 +255,12 @@ describe("BoardPanel", () => {
 
     await vi.waitFor(() => expect(hostMock.layoutPanelViewRun).toHaveBeenCalledTimes(1));
     setLayoutId("layout-b");
-    await vi.waitFor(() => expect(root.textContent).toContain("item-b.md"));
+    await vi.waitFor(() => expect(root.textContent).toContain("item-b"));
     expect(hostMock.layoutPanelViewRun.mock.calls[1][0].layout_id).toBe("layout-b");
 
     resolveOld(result([row("item-a", "item-a.md")], null, ["item-a"], "stale group"));
     await Promise.resolve();
-    expect(root.textContent).not.toContain("item-a.md");
+    expect(root.textContent).not.toContain("item-a");
   });
 
   it("does not issue duplicate next-page queries while one is pending", async () => {

@@ -430,7 +430,6 @@
     @apply block w-full text-left px-2 py-1 bg-transparent border-0 rounded-md cursor-pointer;
   }
   @media (any-hover: hover) { .result:hover { @apply bg-selection; } }
-  .result-path { @apply block truncate; unicode-bidi: plaintext; }
   .result-snippet { @apply block truncate text-fg-muted; unicode-bidi: plaintext; }
   .results > .empty { overflow-wrap: anywhere; }
 

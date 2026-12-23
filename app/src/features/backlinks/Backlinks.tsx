@@ -1,9 +1,11 @@
-import { createMemo, createResource, createSignal, createEffect, For, Show } from "solid-js";
+import { createMemo, createResource, createSignal, createEffect, For, on, Show } from "solid-js";
 import { createVirtualizer, defaultRangeExtractor } from "@tanstack/solid-virtual";
 import { errorText, host, type Backlink } from "../../host";
 import { openNote, state } from "../../state/vault";
 import { onAppearanceChange } from "../../state/appearance";
 import { PanelNotice } from "../states/PanelNotice";
+import { LinkLine, lineReader } from "./LinkLine";
+import "./backlinks.css";
 
 let nextTreeId = 0;
 
@@ -38,9 +40,12 @@ export function Backlinks(props: { path: string }) {
     }
     return [...groups.entries()];
   });
+  // A new reader after every index change, so an edited line is read again.
+  const lines = createMemo(on(() => [props.path, state.indexVersion], () => lineReader()));
   const focusedIndex = createMemo(() => bySource().findIndex(([source]) => source === focusedSource()));
+  // Two lines: the note, and the line in it that links.
   const rowHeight = () =>
-    parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--row-height")) || 28;
+    2 * (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--row-height")) || 28);
   const virtual = createVirtualizer({
     get count() {
       return bySource().length;
@@ -137,7 +142,7 @@ export function Backlinks(props: { path: string }) {
               const group = () => bySource()[item.index];
               const source = () => group()?.[0] ?? "";
               const refs = () => group()?.[1] ?? [];
-              const lines = () => {
+              const numbers = () => {
                 const values = refs().map((link) => link.line);
                 if (values.length === 1) return `line ${values[0]}`;
                 if (values.length > 4) return `lines ${values.slice(0, 3).join(", ")}… (${values.length})`;
@@ -155,8 +160,13 @@ export function Backlinks(props: { path: string }) {
                   style={{ transform: `translateY(${item.start}px)` }}
                   onClick={() => openAt(item.index)}
                 >
-                  <span class="backlink-path" title={source()}>{source().replace(/\.md$/i, "")}</span>
-                  <span class="backlink-lines">{lines()}</span>
+                  <span class="backlink-head">
+                    <span class="backlink-path" title={source()}>{source().replace(/\.md$/i, "")}</span>
+                    <span class="backlink-lines">{numbers()}</span>
+                  </span>
+                  <Show when={refs()[0]}>
+                    {(first) => <LinkLine read={lines()} source={source()} line={first().line} target={first().target} />}
+                  </Show>
                 </div>
               );
             }}
