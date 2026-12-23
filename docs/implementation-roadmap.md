@@ -1915,9 +1915,9 @@ New-note constructors MUST come only from declared schema recipes and MUST NOT o
 
 #### REQ-WRK-13: Theme tokens apply whole and readable
 
-Theme tokens MUST come from files, apply only when the whole theme is valid, and fall back when text contrast cannot be met.
+Theme tokens MUST come from files, apply only when the whole theme is valid, and fall back when text contrast cannot be met. A theme MAY give dark its own colors, and then each set MUST be checked against its own appearance. Besides colors and text, a theme MAY set the typefaces, shapes, shadow, spacing and window margin, each within fixed bounds, so that a theme need keep nothing of the built-in look. Selection and link colors MUST follow the theme's accent.
 
-- **Done when:** `invalid_theme_files_never_apply_partial_tokens`, `shipped_base_palette_passes_every_contrast_pair`, `unrepairable_text_foreground_falls_back_without_partial_tokens` pass.
+- **Done when:** `invalid_theme_files_never_apply_partial_tokens`, `shipped_base_palette_passes_every_contrast_pair`, `unrepairable_text_foreground_falls_back_without_partial_tokens`, `each_part_of_a_theme_is_checked_against_its_own_appearance`, `a_theme_sets_typefaces_ornament_and_shapes_within_bounds` pass.
 - **Approval:** approved
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#look)
 
