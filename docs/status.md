@@ -292,6 +292,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-WRK-45 | verified | `statusSetting.test.tsx`, `the_status_bar_setting_is_read_and_what_cannot_be_is_reported`, `the_status_bar_is_moved_and_put_back_keeping_what_this_version_does_not_know` (CI). Tried in the real app on Linux |
 | REQ-WRK-46 | verified | `layoutDesign.test.tsx`, `a_layout_names_a_theme_and_hides_the_note_bar` (CI) |
 | REQ-WRK-47 | verified | `layoutDesign.test.tsx`, `noteBar.test.mjs`, `a_layout_names_a_theme_and_hides_the_note_bar` (CI) |
+| REQ-WRK-48 | verified | `themeChoice.test.ts`, `the_themes_that_load_are_listed_by_name`, `choosing_a_theme_keeps_it_through_renderer_writes_until_cleared` (CI) |
 
 ## EXT: Extensions and CLI
 
