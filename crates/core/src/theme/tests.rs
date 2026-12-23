@@ -1916,3 +1916,83 @@ fn text_over_a_hard_to_read_paint_is_reported_and_not_refused() {
     assert_eq!(loaded.diagnostics[0].kind, ThemeDiagnosticKind::Contrast);
     assert!(loaded.diagnostics[0].message.contains("--paint-space"));
 }
+
+/// Reads a stylesheet color as red, green, blue and alpha out of 255.
+fn channels(color: &str) -> Option<[i64; 4]> {
+    if let Some(digits) = color.strip_prefix('#') {
+        let byte = |at: usize| i64::from_str_radix(digits.get(at..at + 2)?, 16).ok();
+        let alpha = if digits.len() == 8 { byte(6)? } else { 255 };
+        return Some([byte(0)?, byte(2)?, byte(4)?, alpha]);
+    }
+    let body = color.strip_prefix("rgb(")?.strip_suffix(')')?;
+    let (rgb, alpha) = body.split_once('/')?;
+    let mut parts = rgb.split_whitespace().map(|part| part.parse().ok());
+    let alpha: f64 = alpha.trim().parse().ok()?;
+    Some([
+        parts.next()??,
+        parts.next()??,
+        parts.next()??,
+        (alpha * 255.0).round() as i64,
+    ])
+}
+
+/// The custom properties of the first block that follows `selector`.
+fn declared(css: &str, selector: &str) -> BTreeMap<String, String> {
+    let start = css.find(selector).expect("the block is declared");
+    let body = &css[start..];
+    let body = &body[body.find('{').unwrap() + 1..body.find('}').unwrap()];
+    let mut uncommented = String::new();
+    for (at, part) in body.split("/*").enumerate() {
+        let code = match at {
+            0 => part,
+            _ => part.split_once("*/").map_or("", |(_, rest)| rest),
+        };
+        uncommented.push_str(code);
+    }
+    uncommented
+        .split(';')
+        .filter_map(|line| line.trim().split_once(':'))
+        .map(|(name, value)| (name.to_string(), value.trim().to_string()))
+        .collect()
+}
+
+#[test]
+fn the_starter_theme_is_the_look_the_app_had_built_in() {
+    let loaded = load_theme(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("starter/themes"),
+        Some("minimal-vintage"),
+    );
+    assert_eq!(loaded.diagnostics, []);
+
+    let light = declared(
+        include_str!("../../../../app/src/styles/tokens.css"),
+        ":root {",
+    );
+    let mut dark = light.clone();
+    dark.extend(declared(
+        include_str!("../../../../app/src/styles/tokens-dark.css"),
+        ":root[data-theme=\"dark\"]",
+    ));
+    for (base, part) in [
+        (&light, &loaded.light_css_variables),
+        (&dark, &loaded.dark_css_variables),
+    ] {
+        let resolved = |value: &str| {
+            value
+                .strip_prefix("var(")
+                .and_then(|name| base.get(name.trim_end_matches(')')))
+                .map_or(value.to_string(), Clone::clone)
+        };
+        for (name, value) in loaded.css_variables.iter().chain(part.as_ref().unwrap()) {
+            let was = resolved(
+                base.get(name)
+                    .unwrap_or_else(|| panic!("{name} has no base")),
+            );
+            let now = resolved(value);
+            match channels(&was) {
+                Some(was) => assert_eq!(channels(&now), Some(was), "{name}"),
+                None => assert_eq!(now.replace("0px", "0"), was, "{name}"),
+            }
+        }
+    }
+}
