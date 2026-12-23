@@ -155,13 +155,14 @@ pub(crate) fn copy_bytes(source: &[u8], id: &str, name: &str) -> Result<Vec<u8>,
     encode(&raw, source, id)
 }
 
-/// A theme that sets nothing yet.
+/// A theme that sets nothing yet. Dark starts with its own colors, so that a color chosen for
+/// one appearance does not have to be readable in the other.
 pub(crate) fn empty_bytes(id: &str, name: &str) -> Result<Vec<u8>, String> {
     let empty = ThemeDocument {
         id: id.into(),
         name: name.into(),
         tokens: BTreeMap::new(),
-        dark: None,
+        dark: Some(BTreeMap::new()),
     };
     copy_bytes(empty.value().to_string().as_bytes(), id, name)
 }

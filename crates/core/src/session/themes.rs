@@ -208,7 +208,14 @@ mod tests {
         let fixture = fixture();
         let first = fixture.session.create_theme("My Theme!", None).unwrap();
         assert_eq!(first.id, "my-theme");
-        assert!(first.tokens.is_empty() && first.dark.is_none());
+        assert!(first.tokens.is_empty() && first.dark == Some(Default::default()));
+
+        // A light page with no dark one of its own is readable only because dark has its own.
+        let mut after = first.clone();
+        after
+            .tokens
+            .insert("--surface-canvas".into(), "#fdf1ee".into());
+        fixture.session.save_theme(&first, &after).unwrap();
         let loaded = crate::theme::load_theme(&fixture.path(""), Some("my-theme"));
         assert_eq!(loaded.theme_id.as_deref(), Some("my-theme"));
         assert!(loaded.diagnostics.is_empty());

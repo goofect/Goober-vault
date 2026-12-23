@@ -40,6 +40,8 @@ const SHAPE_ICONS: Record<string, Icon> = {
 };
 const FONT_ICONS: Record<string, Icon> = { "--font-ui": LineSpacingIcon, "--font-text": NoteIcon, "--font-heading": HeadingIcon, "--font-code": CodeIcon };
 
+const NAMES = new Map([...COLORS, ...SIZES, ...CHOICES, ...FONTS, ...PAINTS].map((each) => [each.token, each.tip]));
+
 const showsDark = () => {
   const chosen = document.documentElement.dataset.theme;
   return chosen ? chosen === "dark" : window.matchMedia?.("(prefers-color-scheme: dark)").matches === true;
@@ -74,6 +76,15 @@ export function ThemeEditor() {
     );
   }));
 
+  /** Why a change was not saved, in the panel's words. */
+  const refusal = (error: unknown) => {
+    // The core names a value by its token; the panel names it as its button does.
+    const words = errorText(error).replace(/^invalid query: /, "").replace(/^Flat theme token `(--[\w-]+)`/, (found, token) => NAMES.get(token) ?? found);
+    if (!words.includes("contrast")) return words;
+    const help = theme()?.dark === null ? " The moon button gives light and dark their own colors." : "";
+    return `Not saved: text would be too hard to read with that color.${help}`;
+  };
+
   /** Draws what a change would give, without writing it. */
   const preview = (change: (now: ThemeDocument) => ThemeDocument) => {
     const now = theme();
@@ -96,7 +107,7 @@ export function ThemeEditor() {
         setTheme(after);
         setProblem(null);
       } catch (error) {
-        setProblem(errorText(error));
+        setProblem(refusal(error));
       }
       // Draws the file as it is, which also takes back a refused preview.
       await loadActiveTheme();
@@ -338,7 +349,7 @@ export function ThemeEditor() {
           </div>
         </Show>
 
-        <div class="look-cells" role="group" aria-label="Themes and steps">
+        <div class="look-cells theme-steps" role="group" aria-label="Themes and steps">
           <IconButton tip="Undo" icon={UndoIcon} disabled={!past().length || locked()} press={() => void undo()} />
           <IconButton tip="Redo" icon={RedoIcon} disabled={!future().length || locked()} press={() => void redo()} />
           <IconButton
