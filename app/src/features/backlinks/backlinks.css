@@ -1,0 +1,13 @@
+/* A linking note: its name, then the line that links. */
+@layer editor {
+  .backlinks .backlink { display: grid; grid-template-rows: auto auto; align-content: center; gap: 0; height: calc(2 * var(--row-height)); }
+  .backlink-head { display: flex; gap: calc(3 * var(--space)); min-width: 0; }
+  .backlink-text {
+    overflow: hidden;
+    color: var(--text-secondary);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    unicode-bidi: plaintext;
+  }
+  .backlink-text mark { background: transparent; color: var(--text-primary); font-weight: 600; }
+}
