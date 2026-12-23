@@ -22,6 +22,10 @@ Graph views also draw inferred note-to-note edges, one per predicate, source, an
 
 `predicate` is required unless it comes from `source.view`. `dir` is `incoming` or `outgoing`, and defaults to `incoming`. `depth` defaults to the predicate's `max_depth`, or 12 (`REQ-VUE-08`). A node with several parents shows "also under N" (`REQ-VUE-09`).
 
+## Opening entries
+
+A click opens the note of a list row, a tree row, a board card, or the name cell of a table row (`REQ-VUE-23`). Other table cells are only selected, which matches Enter. A tree row's arrow folds the branch.
+
 ## View blocks
 
 A fenced `view` block holds a saved view ID on one line, or an inline JSON spec:
