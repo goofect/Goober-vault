@@ -2,6 +2,8 @@ import { createRoot } from "solid-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../commands/CatalogStatus", () => ({ CatalogStatus: () => null }));
+const stylesheet = vi.hoisted(() => ({ loadFreeFormCss: vi.fn(async () => true) }));
+vi.mock("../theme/freeFormCss", () => stylesheet);
 
 import { host, type LayoutDocument } from "../../host";
 import { setState, state } from "../../state/vault";
@@ -30,6 +32,8 @@ describe("a layout as a whole design", () => {
     setState("activeLayoutId", "quiet");
     await tick();
     expect(themeActive).toHaveBeenLastCalledWith("quiet");
+    // The theme's own stylesheet is read again, after the host has the layout's theme.
+    await vi.waitFor(() => expect(stylesheet.loadFreeFormCss).toHaveBeenCalledTimes(1));
     setState("activeLayoutId", "plain");
     await tick();
     expect(themeActive).toHaveBeenLastCalledWith(null);

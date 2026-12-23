@@ -6,13 +6,15 @@ import { errorText, host, type LayoutDocument } from "../../host";
 import { setState, state } from "../../state/vault";
 import { deviceDockSizes, deviceKeptSizes, deviceSplitWeights, forgetDeviceSizes, workbenchSize } from "../workspace/deviceSplitWeights";
 import { FALLBACK_LAYOUT_KEY, fallbackLayoutRaw } from "../workspace/fallbackLayout";
-import { arrangeEdit, keepAsDrawn, readTree, rebase, space, type Tree } from "./arrangeTree";
+import { arrangeEdit, keepAsDrawn, readFloats, readTree, rebase, rebaseFloats, space, type Float, type Tree } from "./arrangeTree";
 
 const HISTORY_LIMIT = 80;
 /** Arrow keys repeat faster than a file should be written. */
 const NUDGE_DELAY = 250;
 
 interface Entry { before: string; after: string }
+/** What is on the plan: the spaces, and the pieces over them. */
+export interface Plan { tree: Tree; floats: readonly Float[] }
 
 const object = (value: unknown): Record<string, unknown> => value as Record<string, unknown>;
 
@@ -22,7 +24,8 @@ const slug = (name: string) =>
 const showsSomething = (document: LayoutDocument): boolean => {
   const shows = (node: LayoutDocument["spec"]["root"]): boolean =>
     node.node_type === "split" ? node.children.some((child) => shows(child.node)) : node.node_type !== "tabs" || node.panels.length > 0;
-  return shows(document.spec.root) || document.spec.docks.some((dock) => !dock.hidden && shows(dock.root));
+  return shows(document.spec.root) || document.spec.docks.some((dock) => !dock.hidden && shows(dock.root))
+    || (document.spec.floating?.some((piece) => shows(piece.root)) ?? false);
 };
 
 export type ArrangeSession = ReturnType<typeof createArrangeSession>;
@@ -31,7 +34,8 @@ export function createArrangeSession(size: Accessor<{ w: number; h: number }>) {
   /** Null while the arrangement the app falls back to is on screen. It has no file. */
   const [editingId, setEditingId] = createSignal<string | null>(state.activeLayoutId);
   const [base, setBase] = createSignal<{ text: string; hash: string } | null>(null);
-  const [tree, setTree] = createSignal<Tree>(space());
+  const [plan, setPlan] = createSignal<Plan>({ tree: space(), floats: [] });
+  const tree = () => plan().tree;
   const [ready, setReady] = createSignal(false);
   const [said, setSaid] = createSignal("");
   const [problem, setProblem] = createSignal("");
@@ -44,7 +48,7 @@ export function createArrangeSession(size: Accessor<{ w: number; h: number }>) {
   let running: Promise<void> | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   /** The layout as first shown, when this device's sizes differ from the file's. */
-  let asFound: Tree | null = null;
+  let asFound: Plan | null = null;
 
   const current = () => state.vaultKey === vaultKey;
   const layouts = () => state.layoutRegistry?.layouts ?? [];
@@ -62,10 +66,11 @@ export function createArrangeSession(size: Accessor<{ w: number; h: number }>) {
   const show = (text: string, layoutId: string, asOnDevice: boolean) => {
     const { w, h } = size();
     const device = { splits: deviceSplitWeights()[layoutId] ?? {}, docks: deviceDockSizes()[layoutId] ?? {}, kept: deviceKeptSizes()[layoutId] ?? {} };
-    const next = readTree(JSON.parse(text), layoutId, w, h, asOnDevice ? device : undefined, scale());
+    const raw: unknown = JSON.parse(text);
+    const next = { tree: readTree(raw, layoutId, w, h, asOnDevice ? device : undefined, scale()), floats: readFloats(raw) };
     const differs = asOnDevice && (Object.keys(device.splits).length > 0 || Object.keys(device.docks).length > 0 || Object.keys(device.kept).length > 0);
     asFound = differs ? next : null;
-    setTree(next);
+    setPlan(next);
   };
 
   const load = async (note = "") => {
@@ -87,7 +92,7 @@ export function createArrangeSession(size: Accessor<{ w: number; h: number }>) {
       setSaid(note);
     } catch (error: unknown) {
       if (seq !== loads || !current()) return;
-      setTree(space());
+      setPlan({ tree: space(), floats: [] });
       setProblem(`This layout can't be read, so nothing will be written. ${errorText(error)}`);
       setReady(true);
     }
@@ -148,19 +153,19 @@ export function createArrangeSession(size: Accessor<{ w: number; h: number }>) {
     asFound = null;
     // Undo then goes back to the sizes that were on screen, not to older ones in the file.
     if (found) await write(found, false);
-    await write(tree(), true);
+    await write(plan(), true);
   };
 
-  const write = async (sent: Tree, undoable: boolean) => {
+  const write = async (sent: Plan, undoable: boolean) => {
     const id = editingId();
     const from = base();
     if (id === null || !from || !current()) return;
-    const { edit, places } = arrangeEdit(sent, size().w, size().h, scale());
+    const { edit, places } = arrangeEdit(sent.tree, size().w, size().h, scale(), sent.floats);
     const result = await host.layoutMakerEdit({ id, edit, expected_hash: from.hash, base_json: from.text });
     if (!current() || editingId() !== id) return;
     setBase({ text: result.text, hash: result.document.hash });
     if (!result.changed) return;
-    setTree((now) => rebase(now, places, sent));
+    setPlan((now) => ({ tree: rebase(now.tree, places, sent.tree), floats: rebaseFloats(now.floats, places) }));
     if (undoable) {
       setUndoStack((stack) => [...stack, { before: result.previous_text, after: result.text }].slice(-HISTORY_LIMIT));
       setRedoStack([]);
@@ -188,16 +193,22 @@ export function createArrangeSession(size: Accessor<{ w: number; h: number }>) {
     return running;
   };
 
-  const change = (next: Tree, message = "", later = false) => {
-    if (!canEdit() || next === tree()) return;
+  const changePlan = (next: Partial<Plan>, message = "", later = false) => {
+    const now = plan();
+    if (!canEdit() || ((next.tree ?? now.tree) === now.tree && (next.floats ?? now.floats) === now.floats)) return;
     dirty = true;
-    setTree(keepAsDrawn(next, size().w, size().h));
+    setPlan({
+      tree: next.tree && next.tree !== now.tree ? keepAsDrawn(next.tree, size().w, size().h) : now.tree,
+      floats: next.floats ?? now.floats,
+    });
     setSaid(message);
     setDeleted(null);
     clearTimeout(timer);
     if (later) timer = setTimeout(() => void flush(), NUDGE_DELAY);
     else void flush();
   };
+
+  const change = (next: Tree, message = "", later = false) => changePlan({ tree: next }, message, later);
 
   const step = async (direction: "undo" | "redo") => {
     await flush();
@@ -305,7 +316,7 @@ export function createArrangeSession(size: Accessor<{ w: number; h: number }>) {
   onCleanup(() => void flush());
 
   return {
-    editingId, tree, ready, said, setSaid, problem, canEdit, deleted, layouts, nameOf,
+    editingId, tree, floats: () => plan().floats, ready, said, setSaid, problem, canEdit, deleted, layouts, nameOf, scale, changePlan,
     canUndo: () => undoStack().length > 0,
     canRedo: () => redoStack().length > 0,
     change, flush, undo: () => step("undo"), redo: () => step("redo"),
