@@ -15,6 +15,9 @@ import type { Docks } from "./docks";
 import type { SavedState } from "./savedState";
 import type { Spaces } from "./spaces";
 
+/** Where the web view's or the content's own right-click menu is the useful one. */
+const KEEPS_ITS_MENU = "input, textarea, select, [contenteditable]:not([contenteditable='false']), .cm-editor, a[href], img, video, audio";
+
 /** What the rest of the app asks of the spaces: show a panel or Problems, fold, fill the window. */
 export function createSpaceCommands(deps: {
   shell: () => HTMLDivElement;
@@ -85,11 +88,11 @@ export function createSpaceCommands(deps: {
     const layoutId = state.activeLayoutId ?? FALLBACK_LAYOUT_KEY;
     setDockFolded(layoutId, area.dock.id, !isDockFolded(layoutId, area.dock.id));
   };
-  /** A right click on a space's tabs or buttons offers what its buttons do (REQ-WRK-53). Its
-   * contents keep their own menus. */
+  /** A right click on a space's tabs, buttons or background offers what its buttons do
+   * (REQ-WRK-54). Text, links, pictures and anything with a menu of its own keep theirs. */
   const onSpaceMenu = (event: MouseEvent) => {
     const target = event.target as HTMLElement;
-    if (!target.closest(".dv-tabs-and-actions-container, .workspace-panel-tools")) return;
+    if (event.defaultPrevented || target.closest(KEEPS_ITS_MENU) || window.getSelection()?.toString()) return;
     const group = Object.values(areaApis()).flatMap((areaApi) => areaApi.groups)
       .find((candidate) => (candidate as unknown as { element: HTMLElement }).element.contains(target));
     const panelId = group?.activePanel?.id;
