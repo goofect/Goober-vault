@@ -1,9 +1,0 @@
-{
-  "format": 2,
-  "id": "minimal-vintage",
-  "name": "Minimal Vintage",
-  "root": { "tabs": [{ "kind": "editor" }] },
-  "docks": {
-    "left": { "tabs": [{ "kind": "file_tree" }] }
-  }
-}
