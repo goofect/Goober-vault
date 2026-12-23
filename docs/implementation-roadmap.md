@@ -1662,6 +1662,15 @@ The buttons, checkboxes and menus of a saved view MUST be drawn from the theme's
 - **Basis:** INV-OPEN-01
 - **Detail:** [Queries and views](spec/queries-and-views.md#view-controls)
 
+#### REQ-VUE-32: A list and a table can be swapped on screen
+
+A list view MUST offer to be drawn as a table, and a table as a list, without writing anything or running the query again. "Save as view" MUST keep the kind shown. No other kind may be saved in place of a list or table.
+
+- **Done when:** The tests "draws a list as a table without writing, and save keeps what is shown" and `saving_an_expression_panel_resolves_its_source_from_the_layout` pass.
+- **Approval:** provisional
+- **Basis:** INV-SAFE-01
+- **Detail:** [Queries and views](spec/queries-and-views.md#view-controls)
+
 ### EDT: Editor and inspector
 
 #### REQ-EDT-01: Paste and drop images
