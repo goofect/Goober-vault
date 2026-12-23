@@ -21,6 +21,7 @@ export function applyArrange(file: Json, edit: LayoutEdit): Json {
   };
   const tabs = (panels: LayoutArrangedPanel[]) => panels.map((panel) => panel.panel === "keep" ? once(panel.from as Path) : panel.value);
   const withKeep = ({ keep: _before, ...rest }: Json, keep: unknown): Json => keep ? { ...rest, keep } : rest;
+  const withLine = ({ line: _before, ...rest }: Json, line: unknown): Json => line ? { ...rest, line } : rest;
   const node = (part: LayoutArrangement): Json => {
     if (part.node === "unknown") return once(part.from as Path);
     const kept: Json = part.from ? { ...once(part.from as Path) } : {};
@@ -28,10 +29,10 @@ export function applyArrange(file: Json, edit: LayoutEdit): Json {
     if (part.node === "tabs") return withKeep({ ...kept, tabs: tabs(part.panels) }, part.keep);
     if (part.children.length < 2) throw new Error("a split needs two parts");
     const total = part.weights.reduce((sum, weight) => sum + weight, 0);
-    return { ...kept, type: part.direction, weights: part.weights.map((weight) => weight / total), children: part.children.map(node) };
+    return { ...kept, type: part.direction, weights: part.weights.map((weight) => weight / total), children: part.children.map((child, index) => withLine(node(child), index ? part.lines?.[index - 1] : undefined)) };
   };
   const old = (file.docks ?? {}) as Record<string, Json>;
   const docks = Object.fromEntries(Object.entries(old).filter(([, dock]) => dock.hidden === true));
-  for (const dock of edit.docks) docks[dock.side] = withKeep({ ...old[dock.side], size: dock.size, tabs: tabs(dock.panels) }, dock.keep);
+  for (const dock of edit.docks) docks[dock.side] = withLine(withKeep({ ...old[dock.side], size: dock.size, tabs: tabs(dock.panels) }, dock.keep), dock.line);
   return { ...file, root: node(edit.root), docks };
 }

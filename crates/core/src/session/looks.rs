@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::free_form::STYLESHEET_PATH;
-use crate::looks::{LookChange, NoteLooks, change_look, read_looks, read_stylesheet};
+use crate::looks::{LookChange, LookTarget, NoteLooks, change_look, read_looks, read_stylesheet};
 
 impl VaultSession {
     /// Every look, and the note paths that have one.
@@ -49,8 +49,13 @@ impl VaultSession {
 
     /// Changes some properties of one look in the stylesheet as it is now. Every other byte
     /// of the file stays, and a file that changes meanwhile is read and changed again.
-    pub fn change_look(&self, name: &str, changes: &[LookChange]) -> Result<NoteLooks> {
-        self.write_stylesheet(|source| change_look(source, name, changes))?;
+    pub fn change_look(
+        &self,
+        target: LookTarget,
+        name: &str,
+        changes: &[LookChange],
+    ) -> Result<NoteLooks> {
+        self.write_stylesheet(|source| change_look(source, target, name, changes))?;
         self.note_looks()
     }
 
@@ -132,7 +137,7 @@ mod tests {
     fn a_look_stays_out_of_the_note_and_follows_a_rename() {
         let Fixture { vault, session, .. } = &fixture();
         session
-            .change_look("plain", &[set("font-size", "18px")])
+            .change_look(LookTarget::Note, "plain", &[set("font-size", "18px")])
             .unwrap();
         let looks = session.set_note_look(&["Alpha.md"], Some("plain")).unwrap();
         assert_eq!(paths(&looks), [("Alpha.md", "plain")]);
@@ -184,7 +189,7 @@ mod tests {
         fs::create_dir_all(sheet.parent().unwrap()).unwrap();
         fs::write(&sheet, ".mine { color: red; }\n").unwrap();
         session
-            .change_look("plain", &[set("color", "red")])
+            .change_look(LookTarget::Note, "plain", &[set("color", "red")])
             .unwrap();
         let both = ["Alpha.md", "Beta.md"];
         assert_eq!(
@@ -201,7 +206,9 @@ mod tests {
             value: None,
         };
         assert_eq!(
-            session.change_look("plain", &[gone]).unwrap(),
+            session
+                .change_look(LookTarget::Note, "plain", &[gone])
+                .unwrap(),
             NoteLooks::default()
         );
         assert_eq!(

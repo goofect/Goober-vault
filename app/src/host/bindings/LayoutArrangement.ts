@@ -2,10 +2,15 @@
 import type { LayoutArrangedPanel } from "./LayoutArrangedPanel";
 import type { LayoutDirection } from "./LayoutDirection";
 import type { LayoutKeep } from "./LayoutKeep";
+import type { LayoutLine } from "./LayoutLine";
 import type { LayoutPathSegment } from "./LayoutPathSegment";
 
 /**
  * One node of an arrangement. `from` names the node in the file that it continues, whose other
  * members it keeps; a node without one is new.
  */
-export type LayoutArrangement = { "node": "split", from: Array<LayoutPathSegment> | null, direction: LayoutDirection, weights: Array<number>, children: Array<LayoutArrangement>, } | { "node": "tabs", from: Array<LayoutPathSegment> | null, panels: Array<LayoutArrangedPanel>, keep?: LayoutKeep, } | { "node": "unknown", from: Array<LayoutPathSegment>, };
+export type LayoutArrangement = { "node": "split", from: Array<LayoutPathSegment> | null, direction: LayoutDirection, weights: Array<number>, children: Array<LayoutArrangement>,
+/**
+ * The line before each child after the first, or none for the app's own.
+ */
+lines?: Array<LayoutLine | null>, } | { "node": "tabs", from: Array<LayoutPathSegment> | null, panels: Array<LayoutArrangedPanel>, keep?: LayoutKeep, } | { "node": "unknown", from: Array<LayoutPathSegment>, };

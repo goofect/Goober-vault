@@ -16,11 +16,13 @@ import { ProblemsPanel } from "../problems/ProblemsPanel";
 import { SavedViewPanel } from "../views/SavedViewPanel";
 import { CanvasPanel } from "../canvas/CanvasPanel";
 import { BoardPanel } from "./BoardPanel";
-import { FillIcon, FoldIcon, GripVerticalIcon, UnfillIcon } from "../icons";
+import { FillIcon, FoldIcon, StyleIcon, GripVerticalIcon, UnfillIcon } from "../icons";
 import { docksToFold } from "./dockRoom";
 import { filledSpace, setFilledSpace, toggleFill, toggleFold } from "./filledSpace";
 import type { Keep } from "./fitSizes";
+import { dressSpaces } from "./spaceDress";
 import { FOLDED_CLASS, foldable, SpaceSizes } from "./spaceSizes";
+import { lookNamed, spaceLooks, styleSpace } from "../looks/looks";
 import { panelStateHashes, projectLayoutAreas, type DockAreaProjection } from "./layoutProjection";
 import { captureLayoutWeights } from "./layoutWeights";
 import { publishDeviceDockSizes, publishDeviceKeptSizes, publishDeviceSplitWeights, publishWorkbenchSize } from "./deviceSplitWeights";
@@ -266,7 +268,7 @@ function panelContent(
         return <p role="status">This panel is unavailable.</p>;
       };
       dispose = render(() => (
-        <div class="workspace-panel-shell">
+        <div class="workspace-panel-shell" data-panel-name={panelName}>
           <div class="workspace-panel-tools" classList={{ "workspace-panel-tools-shown": filledSpace() !== null }}>
             <button
               type="button"
@@ -280,6 +282,15 @@ function panelContent(
               }}
               onDragEnd={() => document.querySelectorAll(".workspace-drag-ghost").forEach((ghost) => ghost.remove())}
             ><GripVerticalIcon class="icon" aria-hidden="true" /></button>
+            <Show when={!state.readOnly}>
+              <button
+                type="button"
+                class="workspace-panel-style"
+                aria-label={`Style the space with ${panelName}`}
+                title={`Style the space with ${panelName}`}
+                onClick={() => styleSpace(element.closest<HTMLElement>("[data-part='space']")?.dataset.spaceId)}
+              ><StyleIcon class="icon" aria-hidden="true" /></button>
+            </Show>
             <button
               type="button"
               class="workspace-panel-fold"
@@ -423,6 +434,18 @@ function pruneFoldedSpaces(
   return count(next) === count(current) ? current : next;
 }
 
+/** A layout's text, and the same without what only changes how it is drawn. */
+const shapeOf = (raw: unknown) => {
+  const plain = (node: unknown): unknown => {
+    if (node === null || typeof node !== "object" || Array.isArray(node)) return node;
+    const { look: _look, line: _line, ...rest } = node as Record<string, unknown>;
+    return Array.isArray(rest.children) ? { ...rest, children: rest.children.map(plain) } : rest;
+  };
+  const { root, docks, ...rest } = raw as Record<string, unknown>;
+  const sides = docks !== null && typeof docks === "object" ? Object.entries(docks).map(([side, dock]) => [side, plain(dock)]) : docks;
+  return { whole: JSON.stringify(raw), plain: JSON.stringify([rest, plain(root), sides]) };
+};
+
 /** Drops this device's sizes for spaces and docks that no longer keep theirs. */
 function pruneKeptSizes(
   current: NonNullable<WorkspaceState["kept_sizes"]>,
@@ -553,6 +576,7 @@ export function Workspace() {
   let fallbackLayout: SerializedDockview | null = null;
   let appliedLayoutKey = FALLBACK_LAYOUT_KEY;
   let appliedLayoutHash: string | null = null;
+  let appliedShape: ReturnType<typeof shapeOf> | null = null;
   let activeLayoutProjection: SerializedDockview | null = null;
   let layoutWriteTimer: ReturnType<typeof setTimeout> | undefined;
   let layoutWriteMove: PendingLayoutWrite | undefined;
@@ -648,6 +672,19 @@ export function Workspace() {
     areaApis();
     untrack(() => areaSizes.forEach((sizes) => applySizes(sizes)));
   });
+  /** Each space's look and the lines between them, as the layout file and the stylesheet say. */
+  const dress = () => {
+    const layoutId = state.activeLayoutId;
+    dressSpaces(shell, Object.values(areaApis()), {
+      spec: state.layoutRegistry?.layouts.find((layout) => layout.spec.id === layoutId)?.spec,
+      given: layoutId === null ? {} : spaceLooks(layoutId),
+      look: lookNamed,
+    });
+  };
+  createEffect(() => {
+    dockAreas();
+    dress();
+  });
   /** An area's layout as declared and sized, with no strip and no added Problems panel. */
   const areaPicture = (areaId: string, areaApi: DockviewApi) => withoutProblems(areaSizes.get(areaId)?.picture() ?? areaApi.toJSON());
 
@@ -661,7 +698,11 @@ export function Workspace() {
       });
       areaSizes.set(areaId, sizes);
       // Both end with the area itself, when it is disposed.
-      areaApi.onDidLayoutFromJSON(() => applySizes(sizes, true));
+      areaApi.onDidLayoutFromJSON(() => {
+        applySizes(sizes, true);
+        queueMicrotask(() => { if (areaSizes.get(areaId) === sizes) untrack(dress); });
+      });
+      areaApi.onDidAddGroup(() => queueMicrotask(() => { if (areaSizes.get(areaId) === sizes) untrack(dress); }));
       areaApi.onDidRemoveGroup(() => queueMicrotask(() => { if (areaSizes.get(areaId) === sizes) applySizes(sizes); }));
     }
     setAreaApis((current) => {
@@ -961,6 +1002,7 @@ export function Workspace() {
         const currentDocument = current?.layouts.find((layout) => layout.spec.id === layoutId);
         if (!current || !currentDocument || currentDocument.hash !== document.hash) return;
         appliedLayoutHash = saved.hash;
+        appliedShape = shapeOf(saved.raw);
         if (areaId === "root") activeLayoutProjection = snapshot;
         setState("layoutRegistry", {
           ...current,
@@ -1177,6 +1219,7 @@ export function Workspace() {
         rememberActivePanels(dock);
         appliedLayoutKey = FALLBACK_LAYOUT_KEY;
         appliedLayoutHash = null;
+        appliedShape = null;
         setDockAreas(projection.docks);
       } catch (error: unknown) {
         setDockAreas([]);
@@ -1197,6 +1240,13 @@ export function Workspace() {
       return;
     }
     if (appliedLayoutKey === key && appliedLayoutHash === document.hash) return;
+    const shape = shapeOf(document.raw);
+    if (appliedLayoutKey === key && appliedShape?.plain === shape.plain && appliedShape.whole !== shape.whole) {
+      // Only looks or lines changed. The panels stay as they are, with their cursors and scrolling.
+      appliedLayoutHash = document.hash;
+      appliedShape = shape;
+      return;
+    }
 
     cancelLayoutWrite();
     activeLayoutProjection = null;
@@ -1228,6 +1278,7 @@ export function Workspace() {
       }
       appliedLayoutKey = key;
       appliedLayoutHash = document.hash;
+      appliedShape = shape;
       activeLayoutProjection = projection.main;
       setDockAreas(projection.docks);
       if (projection.diagnostics.length > 0) {

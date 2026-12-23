@@ -19,7 +19,7 @@ import type { BlockMenuRequest } from "./features/editor/extensions";
 import { bringPanelForward } from "./features/workspace/panelsOnScreen";
 import { toggleFill, toggleFold } from "./features/workspace/filledSpace";
 import { toggleArrange } from "./features/arrange/arrangeState";
-import { openLookPanel } from "./features/looks/looks";
+import { openLookPanel, styleSpace } from "./features/looks/looks";
 import { LAYOUT_MAKER_ACTIONS, openLayoutMaker, runLayoutMakerAction } from "./features/workspace/layoutMakerState";
 import { keymapSpecificity, matchesKeymapWhen, type KeymapFocusContext } from "./keymapWhen";
 import { composing } from "./ime";
@@ -101,6 +101,14 @@ function styleNote() {
   const note = focusedNotePath(document.activeElement);
   if (note) openLookPanel(note);
   else setState("notice", "Open a note first.");
+}
+
+function styleThisSpace() {
+  if (state.readOnly) return;
+  const spaces = [...document.querySelectorAll<HTMLElement>("[data-part='space']")];
+  const used = document.activeElement?.closest<HTMLElement>("[data-part='space']")
+    ?? spaces.find((space) => space.classList.contains("dv-active-group"));
+  styleSpace((used ?? spaces[0])?.dataset.spaceId);
 }
 
 function fillProperties() {
@@ -219,6 +227,7 @@ export const commands: Command[] = [
     },
   },
   { id: "style.maker.open", title: "Style this note", run: styleNote },
+  { id: "layout.style", title: "Style this space, or every space", run: styleThisSpace },
   { id: "layout.fill", title: "Fill the window with this space, or show all", run: () => toggleFill() },
   { id: "layout.fold", title: "Fold this space to a strip, or open it", run: () => toggleFold() },
   { id: "layout.arrange", title: "Arrange the layout", run: toggleArrange },

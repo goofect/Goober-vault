@@ -4,7 +4,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { ask, message, open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { read, adopt, generation, setEventChannel } from "../transport";
-import type { AppliedWindowMaterial, FreeFormCssLoad, LookChange, Metrics, NoteLooks, ThemeLoad, VaultEnvelope, VaultEvent } from "../types";
+import type { AppliedWindowMaterial, FreeFormCssLoad, LookChange, LookTarget, Metrics, NoteLooks, ThemeLoad, VaultEnvelope, VaultEvent } from "../types";
 
 export const shellApi = {
   async pickFolder(title = "Open folder"): Promise<string | null> {
@@ -48,8 +48,8 @@ export const shellApi = {
   noteLooks: () => read<NoteLooks>("note_looks"),
   noteLookSet: (paths: string[], look: string | null) =>
     invoke<NoteLooks>("note_look_set", { paths, look, generation }),
-  noteLookChange: (name: string, changes: LookChange[]) =>
-    invoke<NoteLooks>("note_look_change", { name, changes, generation }),
+  noteLookChange: (target: LookTarget, name: string, changes: LookChange[]) =>
+    invoke<NoteLooks>("note_look_change", { target, name, changes, generation }),
   /** The font families installed on this device. */
   deviceFonts: () => invoke<string[]>("device_fonts"),
   /** The native material the window shows now, resolved again by the shell (D154). */
