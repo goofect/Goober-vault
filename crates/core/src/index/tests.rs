@@ -790,6 +790,37 @@ fn backlinks_resolve_names_fragments_and_markdown_targets() {
 }
 
 #[test]
+fn outgoing_links_name_the_note_and_mark_the_missing_ones() {
+    let dir = sample();
+    fs::write(
+        dir.path().join("Other.md"),
+        "See [[Entry#Section]] and [[Missing|one]].\n\n[more](Release%201.2) ![[gone.png]] [[ref:work/article]] [[Other]] [site](https://example.com)\n",
+    )
+    .unwrap();
+    let vault = Vault::open(dir.path()).unwrap();
+    let (_index_dir, mut index) = index_for(&dir);
+    index.sync(&vault).unwrap();
+
+    let links = index
+        .reader()
+        .unwrap()
+        .outgoing(&vault, "Other.md")
+        .unwrap();
+    let got: Vec<_> = links
+        .iter()
+        .map(|link| (link.path.as_str(), link.missing, link.line))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("Group/Entry.md", false, 1),
+            ("Missing.md", true, 1),
+            ("Release 1.2.md", true, 3),
+        ]
+    );
+}
+
+#[test]
 fn typed_queries_filter_pages_and_evaluate_schema_formulas_and_relations() {
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
