@@ -22,6 +22,8 @@ Graph views also draw inferred note-to-note edges, one per predicate, source, an
 
 `predicate` is required unless it comes from `source.view`. `dir` is `incoming` or `outgoing`, and defaults to `incoming`. `depth` defaults to the predicate's `max_depth`, or 12 (`REQ-VUE-08`). A node with several parents shows "also under N" (`REQ-VUE-09`).
 
+A `tree` panel that follows focus may omit `source`; it then shows the tree under the open note.
+
 ## View blocks
 
 A fenced `view` block holds a saved view ID on one line, or an inline JSON spec:
