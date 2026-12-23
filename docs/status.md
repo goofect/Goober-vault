@@ -213,6 +213,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-VUE-27 | verified | "shows the line that links, with the link marked, reading each note once" (`Backlinks.test.tsx`) (CI) |
 | REQ-VUE-28 | verified | "groups the lines of one note under its name and marks the words" (`Search.test.tsx`) (CI) |
 | REQ-VUE-29 | verified | "shows each view control as an icon with its name" (`SavedViewPanel.test.tsx`) (CI); seen in the running app on Linux |
+| REQ-VUE-30 | verified | `outgoing_links_name_the_note_and_mark_the_missing_ones`, "lists each linked note once, marks the missing ones and offers to create them", "offers no creation in a read-only folder" (`Outgoing.test.tsx`) (CI); a missing note created from the panel in the running app on Linux |
 
 ## EDT: Editor and inspector
 
