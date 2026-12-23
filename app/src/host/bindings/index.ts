@@ -152,6 +152,7 @@ export type * from "./NoteOverlay";
 export type * from "./NoteSource";
 export type * from "./NoteState";
 export type * from "./OpenedVault";
+export type * from "./OutgoingLink";
 export type * from "./OverlayAssertion";
 export type * from "./OverlayConcept";
 export type * from "./OverlayDirection";

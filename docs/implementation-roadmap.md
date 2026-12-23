@@ -1645,6 +1645,14 @@ The controls above a saved view (columns, sort, reset and save) MUST show an ico
 - **Approval:** provisional
 - **Detail:** [Queries and views](spec/queries-and-views.md#view-controls)
 
+#### REQ-VUE-30: The links panel lists the notes a note links to
+
+The links panel MUST list, once each, the notes the open note links to, and MUST mark a link that matches no file. Choosing a marked one MUST offer to create that note and MUST NOT create it unasked. A read-only vault offers no creation.
+
+- **Done when:** The tests `outgoing_links_name_the_note_and_mark_the_missing_ones`, "lists each linked note once, marks the missing ones and offers to create them" and "offers no creation in a read-only folder" pass, and a missing note is created from the panel in the running app.
+- **Approval:** provisional
+- **Detail:** [Queries and views](spec/queries-and-views.md#notes-linked-to)
+
 ### EDT: Editor and inspector
 
 #### REQ-EDT-01: Paste and drop images
