@@ -95,6 +95,28 @@
         },
         {
           "properties": {
+            "kind": { "const": "buttons" },
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "label": { "type": "string", "pattern": "\\S" },
+                  "command": { "type": "string", "pattern": "\\S" },
+                  "layout": { "type": "string", "pattern": "\\S" }
+                },
+                "oneOf": [{ "required": ["command"] }, { "required": ["layout"] }]
+              }
+            }
+          },
+          "required": ["kind"]
+        },
+        {
+          "properties": { "kind": { "const": "heading" }, "text": { "type": "string" } },
+          "required": ["kind"]
+        },
+        {
+          "properties": {
             "kind": { "enum": ["editor", "record"] },
             "follow_focus": { "type": "boolean" },
             "target": { "$ref": "#/$defs/panelTarget" }

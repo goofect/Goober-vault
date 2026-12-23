@@ -571,6 +571,21 @@ pub enum LayoutPanelEntry {
         #[ts(type = "unknown")]
         raw: Value,
     },
+    /// A row of buttons that run commands or go to a layout.
+    Buttons {
+        id: String,
+        name: String,
+        items: Vec<LayoutButton>,
+        #[ts(type = "unknown")]
+        raw: Value,
+    },
+    Heading {
+        id: String,
+        name: String,
+        text: String,
+        #[ts(type = "unknown")]
+        raw: Value,
+    },
     Editor {
         id: String,
         name: String,
@@ -649,6 +664,21 @@ pub enum LayoutPanelEntry {
     },
 }
 
+/// One button of a `buttons` panel. It holds a command ID or a layout ID, never both. Whether
+/// either exists is for the UI to say, since only it knows every command.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct LayoutButton {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub label: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub command: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub layout: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 pub struct LayoutPanelTarget {
     /// Catalog note entity ID, so the target follows an in-app rename (D52).
@@ -668,6 +698,8 @@ impl LayoutPanelEntry {
             Self::Tags { .. } => "tags",
             Self::Outline { .. } => "outline",
             Self::Links { .. } => "links",
+            Self::Buttons { .. } => "buttons",
+            Self::Heading { .. } => "heading",
             Self::Editor { .. } => "editor",
             Self::Record { .. } => "record",
             Self::List { .. } => "list",
@@ -687,6 +719,8 @@ impl LayoutPanelEntry {
             | Self::Tags { id, .. }
             | Self::Outline { id, .. }
             | Self::Links { id, .. }
+            | Self::Buttons { id, .. }
+            | Self::Heading { id, .. }
             | Self::Editor { id, .. }
             | Self::Record { id, .. }
             | Self::List { id, .. }
@@ -706,6 +740,8 @@ impl LayoutPanelEntry {
             | Self::Tags { name, .. }
             | Self::Outline { name, .. }
             | Self::Links { name, .. }
+            | Self::Buttons { name, .. }
+            | Self::Heading { name, .. }
             | Self::Editor { name, .. }
             | Self::Record { name, .. }
             | Self::List { name, .. }
@@ -725,6 +761,8 @@ impl LayoutPanelEntry {
             | Self::Tags { raw, .. }
             | Self::Outline { raw, .. }
             | Self::Links { raw, .. }
+            | Self::Buttons { raw, .. }
+            | Self::Heading { raw, .. }
             | Self::Editor { raw, .. }
             | Self::Record { raw, .. }
             | Self::List { raw, .. }
@@ -765,6 +803,8 @@ impl LayoutPanelEntry {
             | Self::Tags { name, .. }
             | Self::Outline { name, .. }
             | Self::Links { name, .. }
+            | Self::Buttons { name, .. }
+            | Self::Heading { name, .. }
             | Self::Editor { name, .. }
             | Self::Record { name, .. }
             | Self::List { name, .. }
@@ -4038,6 +4078,46 @@ fn parse_panel(
                 _ => unreachable!(),
             }
         }
+        "buttons" => {
+            let items = match object.get("items") {
+                None => Vec::new(),
+                Some(Value::Array(items)) => {
+                    let mut buttons = Vec::with_capacity(items.len());
+                    for (index, item) in items.iter().enumerate() {
+                        match read_button(item) {
+                            Some(button) => buttons.push(button),
+                            None => diagnostics.push(LayoutDiagnostic {
+                                path: format!("{path}/items/{index}"),
+                                code: "layout_button_invalid".into(),
+                                message: "A button needs either a command or a layout, and its label must be text. This one is left out."
+                                    .into(),
+                            }),
+                        }
+                    }
+                    buttons
+                }
+                Some(_) => return binding_invalid(),
+            };
+            LayoutPanelEntry::Buttons {
+                id,
+                name,
+                items,
+                raw,
+            }
+        }
+        "heading" => {
+            let text = match object.get("text") {
+                None => String::new(),
+                Some(Value::String(text)) => text.clone(),
+                Some(_) => return binding_invalid(),
+            };
+            LayoutPanelEntry::Heading {
+                id,
+                name,
+                text,
+                raw,
+            }
+        }
         "editor" | "record" => {
             if ["source", "scope", "view"]
                 .iter()
@@ -4237,6 +4317,21 @@ fn parse_panel(
     }
 }
 
+fn read_button(item: &Value) -> Option<LayoutButton> {
+    let item = item.as_object()?;
+    let text = |key: &str| match item.get(key) {
+        None => Some(None),
+        Some(Value::String(text)) if !text.trim().is_empty() => Some(Some(text.clone())),
+        Some(_) => None,
+    };
+    let button = LayoutButton {
+        label: text("label")?,
+        command: text("command")?,
+        layout: text("layout")?,
+    };
+    (button.command.is_some() != button.layout.is_some()).then_some(button)
+}
+
 fn panel_label(kind: &str) -> Option<&'static str> {
     match kind {
         "editor" => Some("Note"),
@@ -4251,6 +4346,8 @@ fn panel_label(kind: &str) -> Option<&'static str> {
         "tags" => Some("Tags"),
         "outline" => Some("Outline"),
         "links" => Some("Links"),
+        "buttons" => Some("Buttons"),
+        "heading" => Some("Heading"),
         "canvas" => Some("Canvas"),
         _ => None,
     }
