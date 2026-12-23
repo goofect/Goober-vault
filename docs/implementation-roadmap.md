@@ -2052,7 +2052,7 @@ A layout MUST be able to hold a row of buttons (`buttons`) and a line of text (`
 
 #### REQ-WRK-33: You can go back and forward
 
-The app MUST let you go back to the note you were on before, and forward again, from the keyboard, from the mouse's side buttons, and from controls on the bar over the note. A renamed or moved note MUST keep its place, and a note that can no longer be opened MUST be passed over. The history MUST NOT be written to the vault and MUST NOT carry over to another folder.
+The app MUST let you go back to the note you were on before, and forward again, from the keyboard, from the mouse's side buttons where the system passes them to the app, and from controls on the bar over the note. A renamed or moved note MUST keep its place, and a note that can no longer be opened MUST be passed over. The history MUST NOT be written to the vault and MUST NOT carry over to another folder.
 
 - **Done when:** `noteHistory.test.tsx` passes.
 - **Approval:** approved

@@ -91,6 +91,25 @@ describe("back and forward", () => {
     expect(app.canGoBack()).toBe(false);
   });
 
+  it("goes back and forward with the mouse's side buttons", async () => {
+    const app = await load("Alpha.md", "Bravo.md");
+    const { installKeys } = await import("../../commands");
+    const remove = installKeys();
+    const press = (button: number) => {
+      const events = ["mousedown", "mouseup"].map((type) => new MouseEvent(type, { button, cancelable: true }));
+      events.forEach((event) => window.dispatchEvent(event));
+      return events.every((event) => event.defaultPrevented);
+    };
+    await app.openNote("Alpha.md");
+    await app.openNote("Bravo.md");
+    expect(press(3)).toBe(true);
+    expect(app.state.current).toBe("Alpha.md");
+    expect(press(4)).toBe(true);
+    expect(app.state.current).toBe("Bravo.md");
+    expect(press(0)).toBe(false);
+    remove();
+  });
+
   it("has icon buttons that are off when there is nowhere to go", async () => {
     const app = await load("Alpha.md", "Bravo.md");
     const { NoteNav } = await import("./NoteNav");
