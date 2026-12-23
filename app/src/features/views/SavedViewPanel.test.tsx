@@ -809,6 +809,34 @@ describe("SavedViewPanel", () => {
     expect(hostMock.savedViewRead).toHaveBeenCalledTimes(2);
   });
 
+  it("draws a list as a table without writing, and save keeps what is shown", async () => {
+    hostMock.savedViewRead.mockResolvedValue(documentFor("Alpha", "list"));
+    hostMock.layoutPanelViewRun.mockResolvedValue(resultFor("Alpha", [row("entry.md")]));
+    hostMock.layoutPanelViewSave.mockResolvedValue({ view: makeView("alpha"), hash: "saved-hash" });
+    dispose = render(() => <TestSavedViewPanel source={{ view: "Alpha" }} followFocus={false} />, root);
+    await settle();
+    const runs = hostMock.layoutPanelViewRun.mock.calls.length;
+    const control = (label: string) => root.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!;
+    expect(root.querySelector(".query-list-shell")).not.toBeNull();
+
+    control("Show as table").click();
+    await settle();
+    expect(root.querySelector(".query-list-shell")).toBeNull();
+    expect(root.querySelector(".saved-view-panel-host")!.getAttribute("data-view-kind")).toBe("table");
+    expect(hostMock.layoutPanelViewRun.mock.calls.length).toBe(runs);
+    expect(hostMock.layoutPanelViewSave).not.toHaveBeenCalled();
+
+    control("Save as view").click();
+    await settle();
+    root.querySelector<HTMLButtonElement>('.saved-view-save-form button[type="submit"]')!.click();
+    await settle();
+    expect(hostMock.layoutPanelViewSave.mock.calls[0][0].kind).toBe("table");
+
+    control("Show as list").click();
+    await settle();
+    expect(root.querySelector(".query-list-shell")).not.toBeNull();
+  });
+
   it("ends an open menu inside its panel", async () => {
     hostMock.savedViewRead.mockResolvedValue(documentFor("Alpha"));
     hostMock.layoutPanelViewRun.mockResolvedValue(resultFor("Alpha", [row("entry.md")]));
@@ -829,7 +857,7 @@ describe("SavedViewPanel", () => {
     dispose = render(() => <TestSavedViewPanel source={{ view: "Alpha" }} followFocus={false} />, root);
     await settle();
     const controls = [...root.querySelectorAll(".saved-view-toolbar > .icon-button, .saved-view-toolbar > details > summary")];
-    expect(controls.map((control) => control.getAttribute("aria-label"))).toEqual(["Columns", "Sort", "Reset columns", "Save as view"]);
+    expect(controls.map((control) => control.getAttribute("aria-label"))).toEqual(["Columns", "Sort", "Show as list", "Reset columns", "Save as view"]);
     for (const control of controls) {
       expect(control.textContent).toBe("");
       expect(control.querySelector("svg")).not.toBeNull();

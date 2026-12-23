@@ -262,6 +262,10 @@ pub struct LayoutPanelViewSaveRequest {
     pub name: String,
     pub fields: Vec<SavedViewField>,
     pub sort: Vec<SavedViewSort>,
+    /// Save a list as a table, or a table as a list. Left out to keep the panel's kind.
+    #[serde(default)]
+    #[ts(optional)]
+    pub kind: Option<SavedViewKind>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

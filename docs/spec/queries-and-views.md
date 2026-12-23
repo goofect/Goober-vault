@@ -54,6 +54,8 @@ A list with no rows says so in one line. A read in progress shows its line only 
 
 A saved view carries its controls in one row: columns, sort, reset columns and save as view. Each is an icon, with its name in the tooltip and as its accessible label (`REQ-VUE-29`). Columns and sort open a small menu under the icon. Save opens a form for the name and ID. These take the theme's menu, control and accent values, and a menu scrolls rather than run past the bottom of its panel (`REQ-VUE-31`).
 
+A list or a table also has a switch to the other one (`REQ-VUE-32`). It redraws the rows already read and writes nothing. The choice lasts while the panel shows that view; "Save as view" writes it as the new view's kind.
+
 ## View blocks
 
 A fenced `view` block holds a saved view ID on one line, or an inline JSON spec:
