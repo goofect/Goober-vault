@@ -358,20 +358,23 @@
   .saved-view-menu { @apply relative; }
   .saved-view-menu summary::-webkit-details-marker { display: none; }
   .saved-view-menu[open] > summary { background: var(--surface-pressed, var(--selection)); }
-  .saved-view-menu-content { @apply absolute left-0 top-full z-20 mt-1 flex max-h-72 min-w-52 flex-col gap-2 overflow-auto rounded-md border border-line bg-bg-raised p-2 shadow-lg; }
+  .saved-view-menu-content { @apply absolute left-0 top-full z-20 mt-1 flex max-h-72 min-w-52 flex-col gap-2 overflow-auto rounded-md border border-line p-2; background: var(--menu-paint, var(--surface-overlay)); box-shadow: var(--shadow); }
+  .saved-view-menu-content input { accent-color: var(--accent); }
   .saved-view-menu-content fieldset { @apply m-0 flex flex-col gap-1 border-0 p-0; }
   .saved-view-menu-content legend { @apply mb-1 font-semibold text-fg; }
   .saved-view-menu-content label { @apply flex items-center gap-2 whitespace-nowrap; }
   .saved-view-column-order { @apply flex items-center gap-1; }
   .saved-view-column-order span { @apply min-w-24 flex-1; }
   .saved-view-column-order button,
-  .saved-view-save-form button { @apply rounded-md border border-line px-2 py-1; }
+  .saved-view-save-form button { @apply cursor-pointer rounded-md border bg-bg px-2 py-1 text-fg; border-color: var(--border-control); }
+  .saved-view-column-order button:disabled,
+  .saved-view-save-form button:disabled { cursor: default; opacity: var(--disabled-opacity); }
   .saved-view-toolbar select,
   .saved-view-save-form input { @apply rounded-md border bg-bg px-2 py-1 text-fg; border-color: var(--border-control); }
   .saved-view-save-form { @apply flex shrink-0 flex-wrap items-end gap-2 border-b border-line bg-bg-raised px-2 py-2; }
   .saved-view-save-form label { @apply flex flex-col gap-1 text-label text-fg-muted; }
   .saved-view-panel-host > p { @apply m-3 text-fg-muted; }
-  .saved-view-load-more { @apply self-center my-2 px-3 py-1 bg-bg-raised border border-line rounded-md; }
+  .saved-view-load-more { @apply self-center my-2 cursor-pointer px-3 py-1 bg-bg-raised text-fg border border-line rounded-md; }
   .query-table-row,
   .query-list-option,
   .query-tree-item,
@@ -425,4 +428,21 @@
   appearance: none;
   background: linear-gradient(45deg, transparent 50%, currentColor 50%) right 13px center / 5px 5px no-repeat, linear-gradient(-45deg, transparent 50%, currentColor 50%) right 8px center / 5px 5px no-repeat, var(--surface-overlay);
 }
+}
+
+/* What a layout does to the frame around the panels. Here, with the workbench, so the startup
+   stylesheet stays small: the layout that asks for it is read after this has loaded. */
+@layer shell {
+  .app:has(> .status-bar[data-place="top"]) { grid-template-rows: auto minmax(0, 1fr); grid-template-areas: "status" "workspace"; }
+  /* A hidden bar still comes back to say what is wrong. */
+  .app > .status-bar[data-place="hidden"]:not(:has(> :not(.status-spacer))) { display: none; }
+  .status-bar[data-place="top"] { @apply border-t-0 border-b; }
+  .status-item { @apply inline-flex items-center gap-2; }
+  .status-item:empty { display: none; }
+  .status-item button:not(.link-button) { @apply border-0 bg-transparent p-0 text-label text-fg-muted; }
+  .status-item button:not(.link-button):is(:hover, :focus-visible):not(:disabled) { @apply text-fg underline; }
+}
+@layer editor {
+  /* A layout may hide the bar over its notes. It comes back while it holds something to act on. */
+  .workspace[data-note-bar="hidden"] .editor-bar:not(:has([data-state="read_only"], [data-state="error"], [data-state="conflict"], [data-collab="waiting"], [data-collab="unsupported"], .editor-notice)) { display: none; }
 }

@@ -54,6 +54,13 @@ impl VaultSession {
         self.shared.reader.lock().unwrap().backlinks(&vault, path)
     }
 
+    /// Lists the notes the note at `path` links to, including ones that don't exist yet.
+    pub fn outgoing_links(&self, path: &str) -> Result<Vec<OutgoingLink>> {
+        let _published = self.shared.published.read().unwrap();
+        let vault = self.vault();
+        self.shared.reader.lock().unwrap().outgoing(&vault, path)
+    }
+
     pub fn tags(&self) -> Result<Vec<TagCount>> {
         self.shared.reader.lock().unwrap().tags()
     }
