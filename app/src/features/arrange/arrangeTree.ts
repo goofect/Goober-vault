@@ -2,7 +2,7 @@
 // the window being arranged. The core writes the file; this only works out where things go and says
 // it as one `arrange` edit (REQ-WRK-26). Nothing here names a panel, view or layout (INV-OPEN-01).
 
-import type { LayoutArrangedDock, LayoutArrangedPanel, LayoutArrangement, LayoutEdit, LayoutLine, LayoutPathSegment } from "../../host";
+import type { LayoutArrangedDock, LayoutArrangedPanel, LayoutArrangement, LayoutEdit, LayoutFloatingPlace, LayoutLine, LayoutPathSegment } from "../../host";
 import { fit, type Fitted, type Keep, type Part } from "../workspace/fitSizes";
 import { resolveSplitWeights } from "../workspace/splitWeights";
 
@@ -393,6 +393,73 @@ function leftShare(docks: Record<string, unknown> | null, device: DeviceSizes): 
   return device.docks.left ?? (typeof left.size === "number" && left.size >= 0.02 && left.size <= 0.9 ? left.size : 0.2);
 }
 
+/** A piece over the window (REQ-WRK-43). Its place is in pixels of the workbench, not of the plan. */
+export interface Float {
+  id: number;
+  from?: Path;
+  items: readonly Item[];
+  place: LayoutFloatingPlace;
+}
+
+export interface Rect { left: number; top: number; width: number; height: number }
+
+/** The smallest a floating piece may be, as the core says it. */
+export const FLOAT_LEAST = { width: 40, height: 16 };
+const FAR = 10_000;
+const ANCHORS = ["top-left", "top-right", "bottom-left", "bottom-right"] as const;
+
+export const newFloat = (items: readonly Item[], place: LayoutFloatingPlace): Float => ({ id: serial++, items, place });
+
+/** Where a piece shows in a window of `w` by `h`. It is never pushed past a side. */
+export function rectOf({ x, y, width, height, anchor }: LayoutFloatingPlace, w: number, h: number): Rect {
+  const shown = { width: Math.min(width, w), height: Math.min(height, h) };
+  const fromLeft = clamp(x, 0, w - shown.width);
+  const fromTop = clamp(y, 0, h - shown.height);
+  return {
+    ...shown,
+    left: anchor.endsWith("right") ? w - shown.width - fromLeft : fromLeft,
+    top: anchor.startsWith("bottom") ? h - shown.height - fromTop : fromTop,
+  };
+}
+
+/** Says a rectangle from the corner nearest to it, so that it stays with that corner when the window changes. */
+export function placeFrom(rect: Rect, w: number, h: number, bare: boolean): LayoutFloatingPlace {
+  const width = clamp(Math.round(rect.width), FLOAT_LEAST.width, FAR);
+  const height = clamp(Math.round(rect.height), FLOAT_LEAST.height, FAR);
+  const right = rect.left + width / 2 > w / 2;
+  const bottom = rect.top + height / 2 > h / 2;
+  return {
+    x: clamp(Math.round(right ? w - rect.left - width : rect.left), 0, FAR),
+    y: clamp(Math.round(bottom ? h - rect.top - height : rect.top), 0, FAR),
+    width,
+    height,
+    anchor: `${bottom ? "bottom" : "top"}-${right ? "right" : "left"}`,
+    bare,
+  };
+}
+
+/** The pieces over the window that the app can show, as the core reads them. The rest stay in the file. */
+export function readFloats(raw: unknown): Float[] {
+  const written = object(raw)?.floating;
+  if (!Array.isArray(written)) return [];
+  const whole = (value: unknown, low: number): value is number => Number.isInteger(value) && (value as number) >= low && (value as number) <= FAR;
+  return written.flatMap((value, index) => {
+    const piece = object(value);
+    if (!piece || !Array.isArray(piece.tabs)) return [];
+    const { x, y, width, height, anchor = "top-left", bare = false } = piece;
+    if (!whole(x, 0) || !whole(y, 0) || !whole(width, FLOAT_LEAST.width) || !whole(height, FLOAT_LEAST.height) || typeof bare !== "boolean") return [];
+    const corner = ANCHORS.find((each) => each === anchor);
+    if (!corner) return [];
+    const path: Path = ["floating", index];
+    return [{
+      id: serial++,
+      from: path,
+      items: piece.tabs.map((panel, tab) => ({ uid: serial++, from: [...path, "tabs", tab], panel: object(panel) ?? {} })),
+      place: { x, y, width, height, anchor: corner, bare },
+    }];
+  });
+}
+
 /** Where every node and panel of a tree is once the edit is written. */
 export type Places = ReadonlyMap<number, Path>;
 
@@ -412,7 +479,7 @@ function takeDock(tree: Tree, side: DockSide): { dock: Space; size: number; line
 }
 
 /** Says a tree of `w` by `h` as one edit, and where each part of it lands in the file. */
-export function arrangeEdit(tree: Tree, w: number, h: number, scale: Scale = SAME): { edit: LayoutEdit; places: Places } {
+export function arrangeEdit(tree: Tree, w: number, h: number, scale: Scale = SAME, floats: readonly Float[] = []): { edit: LayoutEdit; places: Places } {
   const places = new Map<number, Path>();
   const docks: LayoutArrangedDock[] = [];
   const keepOf = ({ keep }: Space) => keep ? { keep: scaled(keep, 1 / scale.x, 1 / scale.y) } : {};
@@ -459,8 +526,23 @@ export function arrangeEdit(tree: Tree, w: number, h: number, scale: Scale = SAM
     };
   };
   const root = write(rest, ["root"]);
-  return { edit: { op: "arrange", root, docks }, places };
+  const floating = floats.map((piece, index) => {
+    const path: Path = ["floating", index];
+    places.set(piece.id, path);
+    return { from: piece.from ?? null, panels: panelsOf(piece.items, path), place: piece.place };
+  });
+  return { edit: { op: "arrange", root, docks, ...(floating.length ? { floating } : {}) }, places };
 }
+
+/** After a save, points the floating pieces at the file as it is now. */
+export const rebaseFloats = (floats: readonly Float[], places: Places): Float[] => floats.map((piece) => {
+  const at = <T extends { from?: Path }>(node: T, id: number): T => {
+    const { from: _from, ...rest } = node;
+    const path = places.get(id);
+    return (path ? { ...rest, from: path } : rest) as T;
+  };
+  return { ...at(piece, piece.id), items: piece.items.map((item) => at(item, item.uid)) };
+});
 
 /** After a save, points a tree at the file as it is now. The tree may have been edited since. */
 export function rebase(tree: Tree, places: Places, saved: Tree): Tree {
