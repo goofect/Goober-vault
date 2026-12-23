@@ -816,11 +816,13 @@ fn parse_flat_theme(
                     shared.insert("--ornament-mark".into(), "var(--ornament)".into());
                     shared.insert("--ornament-icon".into(), "none".into());
                     shared.insert("--ornament-lead".into(), "block".into());
+                    shared.insert("--ornament-clip".into(), "var(--burst)".into());
                 } else {
                     shared.insert("--ornament-mark".into(), "transparent".into());
                     // The open note's own icon comes back, and no space is kept for a mark.
                     shared.insert("--ornament-icon".into(), "inline".into());
                     shared.insert("--ornament-lead".into(), "none".into());
+                    shared.insert("--ornament-clip".into(), "none".into());
                 }
             }
             _ => colors.push((name, value)),
@@ -1723,31 +1725,31 @@ fn relative_luminance(rgb: [f64; 3]) -> f64 {
 fn base_palette(dark: bool) -> HashMap<String, ThemeColor> {
     let colors = if dark {
         [
-            ("--surface-base", "#25202f"),
-            ("--surface-elevated", "#2f2633"),
-            ("--surface-overlay", "#342b3c"),
-            ("--text-primary", "#f4eae3"),
-            ("--text-secondary", "#bfb0b8"),
+            ("--surface-base", "#1e1e20"),
+            ("--surface-elevated", "#27272a"),
+            ("--surface-overlay", "#2d2d31"),
+            ("--text-primary", "#ececee"),
+            ("--text-secondary", "#b4b4bc"),
             ("--danger", "#ffa3b8"),
             ("--danger-bg", "#4a2036"),
             ("--danger-contrast", "#ffffff"),
-            ("--accent", "#ff9a7a"),
-            ("--accent-contrast", "#25202f"),
-            ("--code-bg", "#312a3a"),
+            ("--accent", "#93b4fd"),
+            ("--accent-contrast", "#14161f"),
+            ("--code-bg", "#2f2f33"),
         ]
     } else {
         [
-            ("--surface-base", "#f8f1ec"),
-            ("--surface-elevated", "#f5e6dd"),
-            ("--surface-overlay", "#fcf8f5"),
-            ("--text-primary", "#25202f"),
-            ("--text-secondary", "#5f5460"),
+            ("--surface-base", "#ffffff"),
+            ("--surface-elevated", "#f4f4f5"),
+            ("--surface-overlay", "#ffffff"),
+            ("--text-primary", "#1f1f23"),
+            ("--text-secondary", "#55555e"),
             ("--danger", "#9b1440"),
             ("--danger-bg", "#fbe3e6"),
-            ("--danger-contrast", "#25202f"),
-            ("--accent", "#a53115"),
+            ("--danger-contrast", "#1f1f23"),
+            ("--accent", "#1d4ed8"),
             ("--accent-contrast", "#ffffff"),
-            ("--code-bg", "#efe1d8"),
+            ("--code-bg", "#efeff1"),
         ]
     };
     let mut palette: HashMap<String, ThemeColor> = colors
@@ -1766,9 +1768,9 @@ fn base_palette(dark: bool) -> HashMap<String, ThemeColor> {
         })
         .collect();
     let (selection_hex, selection_alpha, selection_css) = if dark {
-        ("#ff9a7a", 0.13, "rgb(255 154 122 / 0.13)")
+        ("#93b4fd", 0.14, "rgb(147 180 253 / 0.14)")
     } else {
-        ("#a53115", 0.09, "rgb(165 49 21 / 0.09)")
+        ("#1d4ed8", 0.09, "rgb(29 78 216 / 0.09)")
     };
     palette.insert(
         "--selection".into(),
@@ -1780,9 +1782,9 @@ fn base_palette(dark: bool) -> HashMap<String, ThemeColor> {
         },
     );
     let (mark_hex, mark_alpha, mark_css) = if dark {
-        ("#f7af48", 0.28, "rgb(247 175 72 / 0.28)")
+        ("#facc15", 0.26, "rgb(250 204 21 / 0.26)")
     } else {
-        ("#f7af48", 0.45, "rgb(247 175 72 / 0.45)")
+        ("#facc15", 0.4, "rgb(250 204 21 / 0.4)")
     };
     palette.insert(
         "--mark".into(),
