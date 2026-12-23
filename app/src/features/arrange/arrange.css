@@ -136,4 +136,12 @@
     .arrange-line[data-dir="row"] { width: 32px; margin-inline-start: -16px; }
     .arrange-line[data-dir="column"] { height: 32px; margin-block-start: -16px; }
   }
+  .arrange-lock { position: absolute; inset-inline-end: var(--space); inset-block-end: var(--space); display: flex; color: var(--text-secondary); pointer-events: none; }
+  .arrange-list { display: grid; gap: var(--space); margin: 0; padding: 0; list-style: none; }
+  .arrange-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: var(--space); }
+  .arrange .arrange-list li > button:first-child { overflow: hidden; padding: 0 var(--space); text-align: start; text-overflow: ellipsis; white-space: nowrap; }
+  .arrange .arrange-list li > button[aria-pressed="true"]:first-child { background: var(--selection); }
+  .arrange-list li[data-hidden] > button:first-child { color: var(--text-secondary); }
+  .arrange-tools { display: flex; flex-wrap: wrap; gap: calc(3 * var(--space)); margin-inline-start: auto; }
+  .arrange-tools > div { display: flex; }
 }

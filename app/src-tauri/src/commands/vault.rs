@@ -114,7 +114,7 @@ pub(crate) async fn vault_open(
             }
             error => HostError::from(error),
         })?;
-        // A folder with no design of its own gets one as ordinary files (REQ-WRK-48).
+        // A folder with no design of its own gets one as ordinary files (REQ-WRK-50).
         if !read_only && let Err(error) = notes_core::starter::write_once(session.vault().root()) {
             eprintln!("Could not write the starting design: {error}");
         }
