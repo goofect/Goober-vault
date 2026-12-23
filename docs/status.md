@@ -296,7 +296,8 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-WRK-48 | verified | "picks several pieces, groups them, moves them as one, and copies them with the keys" in `Arrange.test.tsx`, `groups.test.ts`, `a_group_is_kept_with_its_pieces_and_a_new_piece_takes_the_look_it_copies` (CI). Tried in the real app on Linux. Not tried on macOS or Windows |
 | REQ-WRK-49 | verified | "locks a piece where it is, hides it, and brings it back from the list" in `Arrange.test.tsx`, "holds a whole group still when one of it is locked, and copies come unlocked and shown" in `groups.test.ts`, `a_locked_or_hidden_piece_is_written_so_and_stays_in_the_file` (CI). Tried in the real app on Linux |
 | REQ-WRK-50 | verified | `an_empty_folder_gets_the_starting_design_with_nothing_to_report`, `a_starting_file_that_is_deleted_or_changed_stays_that_way`, `a_folder_with_a_theme_or_a_layout_of_its_own_is_left_alone`, "opens in the layout the folder names, and leaves a later choice alone" in `vault.test.ts` (CI). Tried in the real app on Linux |
-| REQ-WRK-51 | verified | `themeChoice.test.ts`, `the_themes_that_load_are_listed_by_name`, `choosing_a_theme_keeps_it_through_renderer_writes_until_cleared` (CI) |
+| REQ-WRK-51 | verified | `noteTabs.test.tsx` (CI). Tried in the real app on Linux |
+| REQ-WRK-52 | verified | `themeChoice.test.ts`, `the_themes_that_load_are_listed_by_name`, `choosing_a_theme_keeps_it_through_renderer_writes_until_cleared` (CI) |
 
 ## EXT: Extensions and CLI
 
