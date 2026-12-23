@@ -227,10 +227,6 @@ describe("default theme contrast (WCAG 2.1 AA)", () => {
 
 describe("the app's own typefaces", () => {
   const faces = [...`${read("./fonts.css")}${read("./fonts-more.css")}`.matchAll(/@font-face\s*\{([^}]*)\}/g)].map((match) => match[1]);
-  // The design a folder starts with names them; the plain built-in look uses the device's.
-  const starter = JSON.parse(read("../../../crates/core/starter/themes/minimal-vintage.tokens.json"));
-  const family = (name) => starter.tokens[`--${name}`].match(/^"?([^",]+)/)[1];
-
   it("ship with the app, with their licenses", () => {
     for (const face of faces) {
       const file = face.match(/url\("([^"]+)"\)/)?.[1];
@@ -240,9 +236,9 @@ describe("the app's own typefaces", () => {
     expect(licenses.match(/SIL OPEN FONT LICENSE Version 1\.1/g)).toHaveLength(2);
   });
 
-  it("cover the weights the starting design draws text and headings in", () => {
+  it("cover the weights of text and of headings", () => {
     const has = (name, weight) => faces.some((face) => face.includes(`"${name}"`) && face.includes(`font-weight: ${weight}`) && face.includes("-latin-"));
-    for (const [name, weights] of [[family("font-ui"), [400, 600]], [family("font-heading"), [600, 700]]]) {
+    for (const [name, weights] of [["IBM Plex Mono", [400, 600]], ["Poppins", [600, 700]]]) {
       for (const weight of weights) expect(has(name, weight), `${name} ${weight}`).toBe(true);
     }
   });

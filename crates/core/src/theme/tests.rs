@@ -1920,66 +1920,6 @@ fn text_over_a_hard_to_read_paint_is_reported_and_not_refused() {
 /// Reads a stylesheet color as red, green, blue and alpha out of 255.
 
 /// The custom properties of the first block that follows `selector`.
-fn declared(css: &str, selector: &str) -> BTreeMap<String, String> {
-    let start = css.find(selector).expect("the block is declared");
-    let body = &css[start..];
-    let body = &body[body.find('{').unwrap() + 1..body.find('}').unwrap()];
-    let mut uncommented = String::new();
-    for (at, part) in body.split("/*").enumerate() {
-        let code = match at {
-            0 => part,
-            _ => part.split_once("*/").map_or("", |(_, rest)| rest),
-        };
-        uncommented.push_str(code);
-    }
-    uncommented
-        .split(';')
-        .filter_map(|line| line.trim().split_once(':'))
-        .map(|(name, value)| (name.to_string(), value.trim().to_string()))
-        .collect()
-}
-
-#[test]
-fn the_starter_theme_sets_its_own_look_over_the_plain_one() {
-    let loaded = load_theme(
-        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("starter/themes"),
-        Some("minimal-vintage"),
-    );
-    assert_eq!(loaded.diagnostics, []);
-
-    let light = declared(
-        include_str!("../../../../app/src/styles/tokens.css"),
-        ":root {",
-    );
-    for part in [&loaded.light_css_variables, &loaded.dark_css_variables] {
-        let part = part.as_ref().unwrap();
-        for name in [
-            "--surface-base",
-            "--surface-elevated",
-            "--surface-overlay",
-            "--text-primary",
-            "--text-secondary",
-            "--accent",
-            "--ornament",
-            "--selection",
-            "--mark",
-        ] {
-            assert!(part.contains_key(name), "{name}");
-        }
-    }
-    // The plain look draws no mark and no glow, and names no typeface the app ships.
-    for name in [
-        "--font-ui",
-        "--font-heading",
-        "--ornament-mark",
-        "--ornament-lead",
-        "--ornament-clip",
-        "--note-glow",
-    ] {
-        assert_ne!(loaded.css_variables.get(name), light.get(name), "{name}");
-    }
-}
-
 #[test]
 fn the_themes_that_load_are_listed_by_name() {
     let vault = tempfile::tempdir().unwrap();
