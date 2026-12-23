@@ -40,6 +40,14 @@ describe("active theme application", () => {
     expect(rule.style.getPropertyValue("--accent")).toBe("#2b5b84");
   });
 
+  it("flags what a theme paints and clears the flags with the theme", () => {
+    applyTheme({ ...theme("paper", { "--blur": "blur(8px)", "--accent": "#2b5b84" }), dark_css_variables: { "--space-paint": "#101418" } });
+    expect(document.documentElement.dataset.materials?.split(" ").sort()).toEqual(["blur", "space"]);
+
+    applyTheme(theme("paper", { "--accent": "#2b5b84" }));
+    expect(document.documentElement.dataset.materials).toBeUndefined();
+  });
+
   it("gives a theme's light and dark colors each to their own appearance", () => {
     applyTheme({
       ...theme("paper", { "--text-size": "13px" }),
