@@ -4,9 +4,10 @@
 const PARTS = "[data-part='space'], [data-part='dock'], [data-part='statusbar']";
 /** Without a declared part, the panes that are always there. */
 const FALLBACK = "[data-part='sidebar'], [data-part='editor']";
-/** What a part puts in focus the first time, most wanted first. */
-const WANTED = [".cm-content", "[role='tree'], [role='listbox'], [role='grid'], [role='tablist'] [aria-selected='true']", "[tabindex='0']",
-  "a[href], button, input, select, textarea, summary"];
+/** What a part puts in focus the first time, most wanted first. Each line is looked for on its own,
+ *  so an earlier line wins wherever it is in the part. */
+const WANTED = [".cm-content", "[role='tree'], [role='listbox'], [role='grid']", "input:not([type='hidden']), select, textarea",
+  "[tabindex='0']", "a[href], button, summary"];
 
 const lastIn = new WeakMap<Element, HTMLElement>();
 

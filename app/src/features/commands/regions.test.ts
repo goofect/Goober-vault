@@ -33,4 +33,14 @@ describe("moving between the parts of the window", () => {
     focusNextPart(1);
     expect(focused()).toBe("text");
   });
+
+  it("prefers the content of a part to the buttons above it", () => {
+    document.body.innerHTML = `
+      <div data-part="space"><button aria-selected="true" id="tool">t</button><button tabindex="0" id="tab">v</button><div role="tree" tabindex="0" id="tree"></div></div>
+      <div data-part="dock"><button id="drag">d</button><input id="field"></div>`;
+    focusNextPart(1);
+    expect(focused()).toBe("tree");
+    focusNextPart(1);
+    expect(focused()).toBe("field");
+  });
 });

@@ -274,7 +274,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-WRK-32 | verified | `ButtonsPanel.test.tsx`, "puts a heading and buttons in a space, and says what they do" and "keeps the size of a space drawn too thin to stretch" in `Arrange.test.tsx`, `buttons_and_a_heading_are_panels_and_a_bad_button_is_reported` (CI). Tried in the real app on Linux |
 | REQ-WRK-33 | verified | `tokens.test.mjs`, `contrast_reference_matches_the_shipped_light_and_dark_tokens`, `a_font_only_theme_uses_the_readable_shipped_base_palette`, "carries the tags of rules and the note's own look, and says when the look sets colors or a typeface" in `Editor.test.tsx` (CI). Tried in the real app on Linux, light and dark |
 | REQ-WRK-34 | verified | `tooltip.test.tsx`, `names.test.mjs` (CI). Tried in the real app on Linux, hover and keyboard focus, light and dark. Not tried with a screen reader |
-| REQ-WRK-35 | verified | `regions.test.ts`, `ContextMenu.test.tsx` (CI). Not tried in the real app yet |
+| REQ-WRK-35 | verified | `regions.test.ts`, `ContextMenu.test.tsx` (CI). F6 and the file tree menu tried in the real app on Linux. Not tried with a screen reader |
 
 ## EXT: Extensions and CLI
 
