@@ -11,8 +11,11 @@ export type LayoutProjection =
   | { ok: false; diagnostic: LayoutDiagnostic };
 
 export type DockAreaProjection = { dock: LayoutDock; layout: SerializedDockview };
+export type FloatingTab = { id: string; component: string; title: string; params: Record<string, unknown> };
+/** One piece that lies over the window. Its `id` is its space's, as the layout file names it. */
+export type FloatingProjection = { id: string; tabs: FloatingTab[]; active: string };
 export type LayoutAreasProjection =
-  | { ok: true; main: SerializedDockview | null; docks: DockAreaProjection[]; diagnostics: LayoutDiagnostic[] }
+  | { ok: true; main: SerializedDockview | null; docks: DockAreaProjection[]; floating: FloatingProjection[]; diagnostics: LayoutDiagnostic[] }
   | { ok: false; diagnostic: LayoutDiagnostic };
 
 function stableJson(value: unknown): string {
@@ -64,6 +67,7 @@ export function panelStateHashes(document: LayoutDocument): Record<string, strin
   };
   visit(document.spec.root);
   document.spec.docks.forEach((dock) => visit(dock.root));
+  document.spec.floating?.forEach((piece) => visit(piece.root));
   return hashes;
 }
 
@@ -82,7 +86,7 @@ type ProjectionContext = {
 };
 
 const panelKinds = new Set([
-  "file_tree", "editor", "record", "list", "table", "board", "tree", "canvas", "diagnostics", "search", "tags", "outline", "links", "buttons", "heading",
+  "file_tree", "editor", "record", "list", "table", "board", "tree", "canvas", "diagnostics", "search", "tags", "outline", "links", "buttons", "heading", "text", "picture", "line", "ornament",
 ]);
 
 function componentForPanel(kind: string): string {
@@ -205,6 +209,7 @@ function allPanelIds(document: LayoutDocument): Set<string> {
   const ids = new Set<string>();
   collectPanelIds(document.spec.root, ids);
   document.spec.docks.forEach((dock) => collectPanelIds(dock.root, ids));
+  document.spec.floating?.forEach((piece) => collectPanelIds(piece.root, ids));
   return ids;
 }
 
@@ -287,6 +292,11 @@ function panelId(context: ProjectionContext, panel: LayoutPanelEntry, path: stri
       ...( "view" in panel ? { view: panel.view } : {}),
       ...( "items" in panel ? { items: panel.items.map((item) => ({ ...item })) } : {}),
       ...( "text" in panel ? { text: panel.text } : {}),
+      ...( "image" in panel ? { image: panel.image } : {}),
+      ...( "fit" in panel && panel.fit ? { fit: panel.fit } : {}),
+      ...( "line" in panel && panel.line ? { line: panel.line } : {}),
+      ...( "ornament" in panel ? { ornament: panel.ornament } : {}),
+      ...( "color" in panel && panel.color ? { color: panel.color } : {}),
       ...( "properties" in panel && panel.properties ? { properties: panel.properties } : {}),
       ...( "tree" in panel && panel.tree ? { tree: panel.tree } : {}),
     },
@@ -462,7 +472,8 @@ export function projectLayoutAreas(
   const shownDocks = document.spec.docks.filter((dock) => !dock.hidden);
   const visibleDocks = shownDocks.filter((dock) => hasVisiblePanel(dock.root));
   const emptyDocks = shownDocks.filter((dock) => !hasVisiblePanel(dock.root));
-  if (!hasVisiblePanel(rootNode) && visibleDocks.length === 0) {
+  const visiblePieces = (document.spec.floating ?? []).filter((piece) => hasVisiblePanel(piece.root));
+  if (!hasVisiblePanel(rootNode) && visibleDocks.length === 0 && visiblePieces.length === 0) {
     return {
       ok: false,
       diagnostic: diagnostic("/root", "layout_root_empty", "The selected layout has no visible panels; the code fallback remains active."),
@@ -527,11 +538,34 @@ export function projectLayoutAreas(
     diagnostics.push(...projection.diagnostics);
     projectedDocks.push({ dock, layout: projection.layout });
   }
-  if (!main && projectedDocks.length === 0) {
+  const floating: FloatingProjection[] = [];
+  for (const piece of visiblePieces) {
+    const scopedDocument: LayoutDocument = {
+      ...document,
+      spec: { ...document.spec, root: piece.root, docks: [], floating: [] },
+      diagnostics: [],
+    };
+    const projection = projectLayoutToDockview(scopedDocument, piece.place.width, piece.place.height, activeTabs, usedPanelIds, reservedPanelIds);
+    if (!projection.ok) {
+      diagnostics.push(projection.diagnostic);
+      continue;
+    }
+    const tabs = Object.values(projection.layout.panels).map((panel) => ({
+      id: panel.id,
+      component: panel.contentComponent ?? "layout-placeholder",
+      title: panel.title ?? panel.id,
+      params: (panel.params ?? {}) as Record<string, unknown>,
+    }));
+    tabs.forEach((tab) => usedPanelIds.add(tab.id));
+    diagnostics.push(...projection.diagnostics);
+    const saved = activeTabs[piece.root.id ?? ""];
+    floating.push({ id: piece.root.id ?? tabs[0].id, tabs, active: tabs.some((tab) => tab.id === saved) ? saved : tabs[0].id });
+  }
+  if (!main && projectedDocks.length === 0 && floating.length === 0) {
     return {
       ok: false,
       diagnostic: diagnostic("/root", "layout_root_empty", "The selected layout has no visible panels; the code fallback remains active."),
     };
   }
-  return { ok: true, main, docks: projectedDocks, diagnostics };
+  return { ok: true, main, docks: projectedDocks, floating, diagnostics };
 }

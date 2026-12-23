@@ -26,6 +26,7 @@ export function applyArrange(file: Json, edit: LayoutEdit): Json {
     if (part.node === "unknown") return once(part.from as Path);
     const kept: Json = part.from ? { ...once(part.from as Path) } : {};
     if (part.from?.[0] === "docks") delete kept.size;
+    if (part.from?.[0] === "floating") for (const member of ["x", "y", "width", "height", "anchor", "bare"]) delete kept[member];
     if (part.node === "tabs") return withKeep({ ...kept, tabs: tabs(part.panels) }, part.keep);
     if (part.children.length < 2) throw new Error("a split needs two parts");
     const total = part.weights.reduce((sum, weight) => sum + weight, 0);
@@ -34,5 +35,11 @@ export function applyArrange(file: Json, edit: LayoutEdit): Json {
   const old = (file.docks ?? {}) as Record<string, Json>;
   const docks = Object.fromEntries(Object.entries(old).filter(([, dock]) => dock.hidden === true));
   for (const dock of edit.docks) docks[dock.side] = withLine(withKeep({ ...old[dock.side], size: dock.size, tabs: tabs(dock.panels) }, dock.keep), dock.line);
-  return { ...file, root: node(edit.root), docks };
+  const root = node(edit.root);
+  const floating = (edit.floating ?? []).map(({ from, panels, place: { bare, ...place } }) => {
+    const { bare: _before, keep: _keep, size: _size, ...kept } = from ? once(from as Path) : {} as Json;
+    return { ...kept, tabs: tabs(panels), ...place, ...(bare ? { bare } : {}) };
+  });
+  const { floating: _floating, ...rest } = file;
+  return { ...rest, root, docks, ...(floating.length ? { floating } : {}) };
 }
