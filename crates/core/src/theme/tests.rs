@@ -1732,12 +1732,12 @@ fn a_theme_sets_typefaces_ornament_and_shapes_within_bounds() {
     assert_eq!(values(shared, "--ornament"), Some("#336699"));
 
     for body in [
-        r##""tokens":{"--radius":"17px"}"##,
+        r##""tokens":{"--radius":"49px"}"##,
         r##""tokens":{"--radius":"NaNpx"}"##,
         r##""tokens":{"--space-unit":"2px"}"##,
         r##""tokens":{"--ornament-shape":"star"}"##,
         r##""tokens":{"--frame-gap":"49px"}"##,
-        r##""tokens":{"--border-width":"5px"}"##,
+        r##""tokens":{"--border-width":"9px"}"##,
         r##""tokens":{"--radius":"2px"},"dark":{"--radius":"2px"}"##,
         r##""tokens":{"--radius":"2px"},"dark":[]"##,
     ] {
@@ -1785,7 +1785,15 @@ fn a_theme_leaves_none_of_the_base_looks_colors_or_shapes_behind() {
 fn contrasting_designs_each_load_whole_with_a_light_and_a_dark() {
     let themes =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/designs/themes");
-    for id in ["quiet", "workbench", "cards", "poster"] {
+    for id in [
+        "quiet",
+        "workbench",
+        "cards",
+        "poster",
+        "glass",
+        "soft",
+        "clay",
+    ] {
         let loaded = load_theme(&themes, Some(id));
         assert!(
             loaded.diagnostics.is_empty(),
@@ -1800,13 +1808,17 @@ fn contrasting_designs_each_load_whole_with_a_light_and_a_dark() {
             "--border-width",
             "--space",
             "--frame-gap",
-            "--shadow",
         ] {
             assert!(
                 loaded.css_variables.contains_key(name),
                 "{id} leaves {name}"
             );
         }
+        assert!(
+            loaded.css_variables.contains_key("--shadow")
+                || values(loaded.light_css_variables.as_ref(), "--shadow").is_some(),
+            "{id} leaves --shadow"
+        );
         for variables in [&loaded.light_css_variables, &loaded.dark_css_variables] {
             for name in [
                 "--surface-base",
@@ -1846,4 +1858,61 @@ fn a_hard_shadow_and_case_choices_become_page_values() {
         rejected.diagnostics[0].kind,
         ThemeDiagnosticKind::InvalidTheme
     );
+}
+
+#[test]
+fn gradients_and_shadow_lists_are_applied_as_written() {
+    let paint = "radial-gradient(circle at 0% 0%, #00ffff55, transparent 70%), linear-gradient(160deg, #3b1a8a, rgb(0 40 120 / 0.9))";
+    let shadow = "-10px -10px 30px #ffffff, inset 0 1px 0 rgba(255,255,255,0.3)";
+    let loaded = bound_theme(&format!(
+        r##""tokens":{{"--surface-canvas":"#1a1040","--surface-sidebar":"#1a1040","--color-accent":"#9fd0ff","--ink-primary":"#ffffff","--ink-muted":"#d8d0ff",
+            "--paint-window":"{paint}","--shadow-space":"{shadow}","--border-subtle":"#ffffff33",
+            "--blur":"20px","--control-radius":"999px"}},"dark":{{}}"##
+    ));
+    assert!(loaded.diagnostics.is_empty(), "{:?}", loaded.diagnostics);
+    let light = loaded.light_css_variables.as_ref();
+    assert_eq!(values(light, "--surface-window"), Some(paint));
+    assert_eq!(values(light, "--pane-shadow"), Some(shadow));
+    assert_eq!(values(light, "--border-subtle"), Some("#ffffff33"));
+    let shared = Some(&loaded.css_variables);
+    assert_eq!(values(shared, "--blur"), Some("blur(20px)"));
+    assert_eq!(values(shared, "--control-radius"), Some("999px"));
+}
+
+#[test]
+fn a_theme_value_cannot_name_a_file_or_an_address() {
+    for value in [
+        "url(https://example.invalid/a.png)",
+        "linear-gradient(red, url(a))",
+        "image-set(a)",
+        "var(--accent)",
+        "linear-gradient(#fff, #000); color: red",
+        "linear-gradient(#fff, #000) }",
+        "u\\rl(a)",
+        "linear-gradient(\"a\")",
+        "linear-gradient(#fff",
+        "#12345",
+        "",
+    ] {
+        let body = serde_json::json!({ "--paint-window": value }).to_string();
+        let loaded = bound_theme(&format!(r##""tokens":{body}"##));
+        assert_eq!(
+            loaded.diagnostics[0].kind,
+            ThemeDiagnosticKind::InvalidTheme,
+            "{value}"
+        );
+        assert!(loaded.css_variables.is_empty(), "{value}");
+    }
+}
+
+#[test]
+fn text_over_a_hard_to_read_paint_is_reported_and_not_refused() {
+    let loaded = bound_theme(
+        r##""tokens":{"--surface-canvas":"#101010","--surface-sidebar":"#101010","--color-accent":"#9fd0ff","--ink-primary":"#ffffff","--ink-muted":"#dddddd",
+            "--paint-window":"linear-gradient(#0080ff, #ff1493)","--paint-space":"rgba(255,255,255,0.15)"},"dark":{}"##,
+    );
+    assert_eq!(loaded.theme_id.as_deref(), Some("alpha"));
+    assert_eq!(loaded.diagnostics.len(), 1, "{:?}", loaded.diagnostics);
+    assert_eq!(loaded.diagnostics[0].kind, ThemeDiagnosticKind::Contrast);
+    assert!(loaded.diagnostics[0].message.contains("--paint-space"));
 }
