@@ -131,6 +131,7 @@ pub(crate) async fn vault_open(
             vault_identity,
             workspace_state,
             extension_log: Default::default(),
+            layout_theme: Arc::default(),
             generation: 0,
         })
     })

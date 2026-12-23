@@ -2,9 +2,18 @@
 import type { LayoutDock } from "./LayoutDock";
 import type { LayoutFloating } from "./LayoutFloating";
 import type { LayoutNode } from "./LayoutNode";
+import type { LayoutStatus } from "./LayoutStatus";
 
 export type LayoutSpec = { format: number, id: string, name: string | null, root: LayoutNode, docks: Array<LayoutDock>,
 /**
  * From the one underneath to the one on top (REQ-WRK-43).
  */
-floating?: Array<LayoutFloating>, };
+floating?: Array<LayoutFloating>, status?: LayoutStatus,
+/**
+ * The theme this layout is drawn with.
+ */
+theme?: string,
+/**
+ * Some when the layout hides the bar over each note.
+ */
+note_bar_hidden?: boolean, };
