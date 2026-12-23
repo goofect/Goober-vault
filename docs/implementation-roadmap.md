@@ -2084,6 +2084,15 @@ Commands MUST move the focus to the next and the previous part of the window (`F
 - **Approval:** approved
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#moving-and-menus-by-keyboard)
 
+#### REQ-WRK-36: The focus outline and reduced motion are guarded
+
+While the vault's CSS is applied, the app MUST keep an outline on what has the keyboard focus, and when the system asks for reduced motion the app MUST stop animations and transitions, whatever that CSS says. Each guard MUST be a switch of this device, kept outside the vault, that starts on and that a command turns off and on.
+
+- **Done when:** `freeFormProtection.test.mjs` and `guards.test.ts` pass.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Free-form CSS](free-form-css.md#13-cascade-and-protected-rules)
+
 ### EXT: Extensions and CLI
 
 #### REQ-EXT-01: Extensions run in a sandbox with limits

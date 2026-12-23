@@ -38,3 +38,13 @@ describe("protected rules", () => {
     for (const [, token] of css.matchAll(/var\((--editor-[a-z0-9-]+)\)/g)) expect(tokens).toMatch(new RegExp(`${token}: [\\d.]+px;`));
   });
 });
+
+describe("guards a person can switch off", () => {
+  it.each(["focus", "motion"])("hold the %s guard unless this device turned it off", (guard) => {
+    const held = rules.filter(({ selector }) => selector.includes(`[data-guard-${guard}="off"]`));
+    expect(held.length).toBeGreaterThan(0);
+    for (const { selector } of held) {
+      for (const one of selector.split(/,\s*\n/)) expect(one).toContain(`:root`);
+    }
+  });
+});

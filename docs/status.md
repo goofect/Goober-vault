@@ -275,6 +275,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-WRK-33 | verified | `tokens.test.mjs`, `contrast_reference_matches_the_shipped_light_and_dark_tokens`, `a_font_only_theme_uses_the_readable_shipped_base_palette`, "carries the tags of rules and the note's own look, and says when the look sets colors or a typeface" in `Editor.test.tsx` (CI). Tried in the real app on Linux, light and dark |
 | REQ-WRK-34 | verified | `tooltip.test.tsx`, `names.test.mjs` (CI). Tried in the real app on Linux, hover and keyboard focus, light and dark. Not tried with a screen reader |
 | REQ-WRK-35 | verified | `regions.test.ts`, `ContextMenu.test.tsx` (CI). F6 and the file tree menu tried in the real app on Linux. Not tried with a screen reader |
+| REQ-WRK-36 | verified | `freeFormProtection.test.mjs`, `guards.test.ts` (CI). The focus guard was tried in the real app on Linux against a file that removes every outline. The motion guard was not tried with the system setting on |
 
 ## EXT: Extensions and CLI
 
