@@ -573,6 +573,39 @@ describe("Arrange", () => {
     expect(root.querySelector(".arrange-list")).toBeNull();
   });
 
+  it("sizes a piece from any side, and takes its place and size as numbers", async () => {
+    await open("alpha");
+    button("Float a piece").click();
+    await settle();
+    const piece = () => root.querySelector<HTMLElement>(".arrange-float")!;
+    const saved = () => (json("alpha").floating as { x: number; y: number; width: number; height: number; anchor: string }[])[0];
+    const before = saved();
+    expect([...piece().querySelectorAll(".arrange-edge")].map((edge) => edge.getAttribute("data-edge"))).toEqual(["n", "e", "s", "w", "ne", "se", "sw", "nw"]);
+
+    // Pulled from the left, the right side stays where it was.
+    await stroke(piece().querySelector('[data-edge="w"]')!, [[480, 400], [380, 400]]);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(saved().width).toBe(before.width + 100);
+    expect(saved().x).toBe(before.x - 100);
+
+    piece().querySelector<HTMLElement>(".arrange-name")!.click();
+    await settle();
+    const field = (label: string) => [...root.querySelectorAll<HTMLLabelElement>(".arrange-rect label")].find((each) => each.textContent === label)!.querySelector("input")!;
+    const type = async (label: string, value: string) => {
+      field(label).value = value;
+      field(label).dispatchEvent(new Event("change", { bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    };
+    await type("Left", "10");
+    await type("Top", "20");
+    await type("Width", "300");
+    expect(saved()).toMatchObject({ x: 10, y: 20, width: 300, anchor: "top-left" });
+    // No size is under the least, and the box says what was kept.
+    await type("Height", "1");
+    expect(saved().height).toBe(16);
+    expect(field("Height").value).toBe("16");
+  });
+
   it("opens and closes from one command", () => {
     toggleArrange();
     expect(arrangeOpen()).toBe(true);

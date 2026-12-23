@@ -8,8 +8,8 @@ import { state } from "../../state/vault";
 import { layoutMakerOpen } from "../workspace/layoutMakerState";
 import { LinePiece, OrnamentPiece, PicturePiece } from "../workspace/Pieces";
 import {
-  changeSpace, divide, findSpace, findSplit, FLOAT_LEAST, isSplit, join, LEAST, LEAST_STRETCHING, newFloat, newItem, place, placeFrom, rectOf, remove, settle, slide, space, styleLine, toggleKeep, trade,
-  type Direction, type Float, type Item, type PlacedLine, type PlacedSpace, type Rect, type Space, type Tree,
+  changeSpace, divide, findSpace, findSplit, isSplit, join, LEAST, LEAST_STRETCHING, EDGES, newFloat, newItem, place, placeFrom, rectOf, resized, remove, settle, slide, space, styleLine, toggleKeep, trade,
+  type Direction, type Float, type Item, type PlacedLine, type PlacedSpace, type Rect, type Space, type Tree, type Edge,
 } from "./arrangeTree";
 import { styleThis } from "../looks/looks";
 import { closeArrange } from "./arrangeState";
@@ -437,8 +437,8 @@ export function Arrange() {
     if (piece) session.changePlan({ floats: [...session.floats().filter((each) => each.id !== id), piece] });
   };
 
-  /** Drags the picked pieces, or pulls one's corner. Nothing snaps. */
-  const startFloat = (event: PointerEvent, id: number, corner: boolean) => {
+  /** Drags the picked pieces, or pulls a side or corner of one. Nothing snaps. */
+  const startFloat = (event: PointerEvent, id: number, edge?: Edge) => {
     byKey = false;
     const piece = floatOf(id);
     if (!piece) return;
@@ -452,7 +452,7 @@ export function Arrange() {
     const only = event.altKey;
     let next: ReadonlyMap<number, Rect> = new Map([[id, start]]);
     const tap = () => {
-      if (adding && !corner) { togglePick(id); return; }
+      if (adding && !edge) { togglePick(id); return; }
       const unit = only ? [id] : unitOf(session.floats(), id);
       pick(unit);
       if (unit.length === 1 && !(wasOpen?.kind === "float" && wasOpen.id === id)) setOpen({ kind: "float", id });
@@ -461,8 +461,8 @@ export function Arrange() {
     if (still().has(id)) return hold(event, Infinity, () => {}, () => {}, tap);
     hold(event, 3, (at) => {
       const [dx, dy] = [(at[0] - from[0]) / x, (at[1] - from[1]) / y];
-      if (corner) {
-        next = new Map([[id, { ...start, width: clamp(start.width + dx, FLOAT_LEAST.width, w - start.left), height: clamp(start.height + dy, FLOAT_LEAST.height, h - start.top) }]]);
+      if (edge) {
+        next = new Map([[id, resized(start, edge, dx, dy, w, h)]]);
       } else {
         if (!held().has(id)) pick(only ? [id] : unitOf(session.floats(), id));
         next = movedBy(movable(only ? [id] : held()), dx, dy);
@@ -486,7 +486,7 @@ export function Arrange() {
     if (event.altKey) {
       const { w, h } = bounds();
       const rect = rectOf(floatOf(id)!.place, w, h);
-      moveFloats(new Map([[id, { ...rect, width: clamp(rect.width + by[0] * step, FLOAT_LEAST.width, w - rect.left), height: clamp(rect.height + by[1] * step, FLOAT_LEAST.height, h - rect.top) }]]), true);
+      moveFloats(new Map([[id, resized(rect, "se", by[0] * step, by[1] * step, w, h)]]), true);
     } else moveFloats(movedBy(movable(meant(id)), by[0] * step, by[1] * step), true);
   };
   const keep = (id: number, axis: "width" | "height") => {
@@ -545,7 +545,7 @@ export function Arrange() {
     if (session.said()) return session.said();
     if (state.readOnly) return "This folder is read-only here, so its layouts can't be changed.";
     if (blank()) return "Your window is one empty space.";
-    if (open()?.kind === "float") return "Drag the piece anywhere, or pull its corner. Arrow keys move it, and with Alt they size it.";
+    if (open()?.kind === "float") return "Drag the piece anywhere, or pull a side or corner. Arrow keys move it, and with Alt they size it.";
     return placed().spaces.some(({ space: part }) => part.items.length === 0 && !part.unknown)
       ? "Click a space to fill it. An empty one is left out when you are done."
       : "Draw a line, a corner or a box. Scribble over a line to rub it out. Drag a name onto another space to swap them.";
@@ -798,7 +798,7 @@ export function Arrange() {
                   data-locked={still().has(id) ? "" : undefined}
                   data-chosen={chosen() ? "" : undefined}
                   style={{ left: px(box().x), top: px(box().y), width: px(box().w), height: px(box().h) }}
-                  onPointerDown={(event) => startFloat(event, id, false)}
+                  onPointerDown={(event) => startFloat(event, id)}
                 >
                   <button
                     type="button"
@@ -818,7 +818,8 @@ export function Arrange() {
                     <Show when={drawn(piece())} fallback={nameOfFloat(piece())}>{(shown) => shown()}</Show>
                   </button>
                   <Show when={!still().has(id)} fallback={<span class="arrange-lock" aria-hidden="true"><LockIcon class="icon" /></span>}>
-                    <span class="arrange-corner" aria-hidden="true" onPointerDown={(event) => startFloat(event, id, true)} />
+                    <For each={EDGES}>{(edge) => <span class="arrange-edge" data-edge={edge} aria-hidden="true" onPointerDown={(event) => startFloat(event, id, edge)} />}</For>
+                    <span class="arrange-corner" aria-hidden="true" onPointerDown={(event) => startFloat(event, id, "se")} />
                   </Show>
                 </div>
               );
@@ -893,6 +894,17 @@ export function Arrange() {
                   items={piece().items}
                   views={views()}
                   bare={piece().place.bare ?? false}
+                  rect={rectFor(piece())}
+                  locked={still().has(piece().id)}
+                  setRect={(edge, value) => {
+                    const { w, h } = bounds();
+                    const rect = rectFor(piece());
+                    const next = edge === "left" ? { ...rect, left: clamp(value, 0, w - rect.width) }
+                      : edge === "top" ? { ...rect, top: clamp(value, 0, h - rect.height) }
+                      : edge === "width" ? resized(rect, "e", value - rect.width, 0, w, h)
+                      : resized(rect, "s", 0, value - rect.height, w, h);
+                    moveFloats(new Map([[piece().id, next]]));
+                  }}
                   byKey={byKey}
                   style={panelPlace(box().x + box().w + 12 + PANEL_WIDTH > size().w ? box().x - PANEL_WIDTH - 12 : box().x + box().w + 12, box().y, 460)}
                   close={shut}
