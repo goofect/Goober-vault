@@ -1,0 +1,28 @@
+/* Loaded with the lists that use it, so none of it is in the startup CSS. */
+@layer shell {
+  .panel-state {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: calc(2 * var(--space));
+    min-width: 0;
+    padding: calc(3 * var(--space));
+    color: var(--text-secondary);
+  }
+  .panel-state > p { margin: 0; padding: 0; min-width: 0; overflow-wrap: anywhere; }
+  .panel-state > .icon { flex: none; }
+  .panel-state[data-kind="error"] > .icon { color: var(--danger); }
+  .panel-state-retry {
+    min-height: var(--button-height);
+    padding: 0 calc(2.5 * var(--space));
+    border: 1px solid var(--border-control);
+    border-radius: var(--radius);
+    background: transparent;
+    color: var(--text-primary);
+    font: inherit;
+  }
+  .panel-state-retry:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+  /* Only a read that takes a moment shows that it is one. */
+  .panel-state[data-kind="loading"] { animation: panel-state-late 0.2s step-end; }
+}
+@keyframes panel-state-late { from { visibility: hidden; } }
