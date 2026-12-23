@@ -1,9 +1,10 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
 import { createVirtualizer, defaultRangeExtractor } from "@tanstack/solid-virtual";
 import type { QueryRow, SavedViewField, SavedViewGroup, SavedViewResult } from "../../host";
 import { errorText, host } from "../../host";
 import { openNote, state } from "../../state/vault";
 import { ruleStyleTags, ruleStyleVariables } from "../rules";
+import { claimLanding, createCardMoves, movableField, writeCardMove, type CardMoves } from "../views/boardDrag";
 import { fieldLabel, fieldValue, fileName } from "../views/viewField";
 
 type PanelState =
@@ -20,6 +21,8 @@ type PanelState =
     loadingMore: boolean;
     indexVersion: number;
     viewId: string;
+    /** The view declares a drop that this board's columns can give a value to. */
+    movable: boolean;
   };
 
 const PAGE_SIZE = 100;
@@ -86,7 +89,16 @@ function boardAccessibleName(row: QueryRow, fields: readonly SavedViewField[]): 
   return [fileName(row.note), row.note, ...fields.map((field) => `${fieldLabel(field)}: ${fieldValue(row, field)}`)].join(", ");
 }
 
-function BoardColumn(props: { label: string; count: number; partial: boolean; fields: SavedViewField[]; rows: QueryRow[] }) {
+function BoardColumn(props: {
+  label: string;
+  value: unknown;
+  count: number;
+  partial: boolean;
+  fields: SavedViewField[];
+  rows: QueryRow[];
+  board: string;
+  moves: CardMoves;
+}) {
   let scroller!: HTMLDivElement;
   const listId = `workspace-board-${++nextBoardColumnId}`;
   const [focusedEntityId, setFocusedEntityId] = createSignal<string | null>(null);
@@ -136,6 +148,13 @@ function BoardColumn(props: { label: string; count: number; partial: boolean; fi
     virtual.scrollToIndex(index, { align: "auto" });
   });
 
+  createEffect(() => {
+    const landed = claimLanding(props.board, props);
+    if (!landed) return;
+    setFocusedEntityId(landed);
+    queueMicrotask(() => scroller.focus());
+  });
+
   function optionId(entityId: string): string {
     return `${listId}-option-${encodeURIComponent(entityId)}`;
   }
@@ -149,6 +168,7 @@ function BoardColumn(props: { label: string; count: number; partial: boolean; fi
     const rows = props.rows;
     if (!rows.length) return;
     const index = Math.max(0, focusedIndex());
+    if (props.moves.keyDown(event, rows[index], props)) return;
     switch (event.key) {
       case "ArrowDown": moveFocus(Math.min(rows.length - 1, index + 1)); break;
       case "ArrowUp": moveFocus(Math.max(0, index - 1)); break;
@@ -193,6 +213,10 @@ function BoardColumn(props: { label: string; count: number; partial: boolean; fi
                     aria-posinset={item.index + 1}
                     aria-setsize={props.partial ? -1 : props.count}
                     aria-selected={focusedEntityId() === row().entity_id}
+                    aria-keyshortcuts={props.moves.enabled() ? "Alt+ArrowLeft Alt+ArrowRight" : undefined}
+                    draggable={props.moves.enabled()}
+                    onDragStart={(event) => props.moves.dragStart(event, row())}
+                    onDragEnd={() => props.moves.dragEnd()}
                     aria-label={boardAccessibleName(row(), props.fields)}
                     title={row().note}
                     data-style={ruleStyleTags(row().rules, "card")}
@@ -235,6 +259,8 @@ export function BoardPanel(props: {
 }) {
   const [panel, setPanel] = createSignal<PanelState>({ status: "loading" });
   let requestSequence = 0;
+  const [moveStatus, setMoveStatus] = createSignal<string | null>(null);
+  createEffect(on(() => state.vaultKey, () => setMoveStatus(null), { defer: true }));
 
   createEffect(() => {
     const layoutId = props.layoutId;
@@ -263,7 +289,9 @@ export function BoardPanel(props: {
       focused_note: focusedNote,
       cursor: null,
       page_size: PAGE_SIZE,
-    }).then((result: SavedViewResult) => {
+    }).then(async (result: SavedViewResult) => {
+      // The result names the view but not its drop; an unreadable view moves nothing.
+      const movable = await host.savedViewRead(result.view_id).then((document) => movableField(document.view) !== null, () => false);
       if (sequence !== requestSequence) return;
       setPanel({
         status: "ready",
@@ -275,6 +303,7 @@ export function BoardPanel(props: {
         loadingMore: false,
         indexVersion,
         viewId: result.view_id,
+        movable,
       });
     }).catch((error: unknown) => {
       if (sequence === requestSequence) {
@@ -289,6 +318,7 @@ export function BoardPanel(props: {
     const byId = new Map(current.rows.map((row) => [row.entity_id, row]));
     return current.groups.map((group) => ({
       key: groupKey(group.value),
+      value: group.value,
       label: groupLabel(group.value),
       count: group.entity_ids.length,
       rows: rowsForGroup(group, byId),
@@ -305,6 +335,13 @@ export function BoardPanel(props: {
   const error = createMemo(() => {
     const current = panel();
     return current.status === "error" ? current.text : undefined;
+  });
+
+  const board = () => `${props.layoutId}/${props.panelId}`;
+  const moves = createCardMoves(board, columns, () => {
+    const current = ready();
+    if (!current?.movable || state.readOnly) return undefined;
+    return (row, value) => void writeCardMove(current.viewId, row, value).then(setMoveStatus);
   });
 
   async function loadMore(current: Extract<PanelState, { status: "ready" }>) {
@@ -351,6 +388,9 @@ export function BoardPanel(props: {
       <Show when={error()}>
         {(text) => <p class="workspace-board-status" role="alert">{text()}</p>}
       </Show>
+      <Show when={moveStatus()}>
+        {(text) => <p class="workspace-board-status" role="status">{text()}</p>}
+      </Show>
       <Show when={ready()}>
         {(current) => (
           <>
@@ -359,13 +399,22 @@ export function BoardPanel(props: {
                 <div class="workspace-board-columns" role="group" aria-label={`${props.name} groups`}>
                   <For each={columns()}>
                     {(column) => (
-                      <section class="workspace-board-column" role="group" aria-label={`${column.label} group, ${entryCountLabel(column.count, current().nextCursor !== null)}`}>
+                      <section
+                        class="workspace-board-column"
+                        role="group"
+                        aria-label={`${column.label} group, ${entryCountLabel(column.count, current().nextCursor !== null)}`}
+                        onDragOver={(event) => moves.dragOver(event, column)}
+                        onDrop={(event) => moves.drop(event, column)}
+                      >
                         <h3 class="workspace-board-heading">
                           <span class="workspace-board-group-label">{column.label}</span>
                           <span class="workspace-board-count">{countFormat.format(column.count)}{current().nextCursor !== null ? "+" : ""}</span>
                         </h3>
                         <BoardColumn
                           label={column.label}
+                          value={column.value}
+                          board={board()}
+                          moves={moves}
                           count={column.count}
                           partial={current().nextCursor !== null}
                           fields={current().fields}

@@ -1595,6 +1595,15 @@ A click on a list or tree row, on the name in a table row, or on a board card MU
 - **Approval:** approved
 - **Detail:** [Queries and views](spec/queries-and-views.md#opening-entries)
 
+#### REQ-VUE-24: Board cards move between columns
+
+When a saved board view's `on_drop` sets the field its columns are grouped by, dragging a card to another column, or pressing Alt with Left or Right on it, MUST write that column's value to the note. A column with no value takes no card. An inline view, a static view block, and a read-only vault move nothing. A card that could not be written MUST say why.
+
+- **Done when:** `boardDrag.test.tsx`, the test "moves a card to another column when the view declares the drop", and the test "lets a card move only on a live, saved board whose view declares the drop" pass.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Queries and views](spec/queries-and-views.md#write-backs)
+
 ### EDT: Editor and inspector
 
 #### REQ-EDT-01: Paste and drop images

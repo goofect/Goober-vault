@@ -3,11 +3,13 @@ import { createVirtualizer, defaultRangeExtractor } from "@tanstack/solid-virtua
 import type { QueryRow, SavedViewField, SavedViewGroup, SavedViewSpec } from "../../host";
 import { onAppearanceChange } from "../../state/appearance";
 import { ruleStyleTags, ruleStyleVariables } from "../rules";
+import { claimLanding, createCardMoves, type CardMoves } from "./boardDrag";
 import { fieldKey, fieldLabel, fieldValue, fileName } from "./viewField";
 
 type BoardView = Pick<SavedViewSpec, "name" | "fields" | "group_by" | "column_field">;
 
 type BoardColumnData = {
+  value: unknown;
   label: string;
   count: number;
   rows: QueryRow[];
@@ -60,6 +62,7 @@ function boardColumns(
     });
     if (visibleRows.length === 0) return [];
     return [{
+      value: group.value,
       label: `${fieldLabel(field)}: ${groupLabel(group.value)}`,
       count: visibleRows.length,
       rows: visibleRows,
@@ -80,6 +83,8 @@ function BoardColumn(props: {
   partial: boolean;
   readOnly: boolean;
   onOpenEntry?: (row: QueryRow) => void;
+  board: string;
+  moves: CardMoves;
 }) {
   let scroller!: HTMLDivElement;
   const listId = `view-board-${++nextBoardColumnId}`;
@@ -129,6 +134,13 @@ function BoardColumn(props: {
     virtual.scrollToIndex(index, { align: "auto" });
   });
 
+  createEffect(() => {
+    const landed = claimLanding(props.board, props.column);
+    if (!landed) return;
+    setFocusedEntityId(landed);
+    queueMicrotask(() => scroller.focus());
+  });
+
   function optionId(entityId: string): string {
     return `${listId}-option-${encodeURIComponent(entityId)}`;
   }
@@ -137,6 +149,7 @@ function BoardColumn(props: {
     const rows = props.column.rows;
     if (props.readOnly || rows.length === 0) return;
     const index = Math.max(0, focusedIndex());
+    if (props.moves.keyDown(event, rows[index], props.column)) return;
     switch (event.key) {
       case "ArrowDown": setFocusedEntityId(rows[Math.min(rows.length - 1, index + 1)].entity_id); break;
       case "ArrowUp": setFocusedEntityId(rows[Math.max(0, index - 1)].entity_id); break;
@@ -176,6 +189,10 @@ function BoardColumn(props: {
                   aria-posinset={item.index + 1}
                   aria-setsize={props.partial ? -1 : props.column.count}
                   aria-selected={props.readOnly ? undefined : focusedEntityId() === row().entity_id}
+                  aria-keyshortcuts={props.moves.enabled() ? "Alt+ArrowLeft Alt+ArrowRight" : undefined}
+                  draggable={props.moves.enabled()}
+                  onDragStart={(event) => props.moves.dragStart(event, row())}
+                  onDragEnd={() => props.moves.dragEnd()}
                   aria-label={boardAccessibleName(row(), props.fields)}
                   title={row().note}
                   data-style={ruleStyleTags(row().rules, "card")}
@@ -216,10 +233,16 @@ export function QueryBoard(props: {
   partial: boolean;
   readOnly?: boolean;
   onOpenEntry?: (row: QueryRow) => void;
+  /** Tells one board from another when focus follows a moved card. */
+  boardKey?: string;
+  /** Present when cards can be moved to another column. */
+  onMove?: (row: QueryRow, value: unknown) => void;
 }) {
   const columns = createMemo(() => boardColumns(props.view, props.groups, props.rows));
   const fields = () => props.view.fields;
   const readOnly = () => props.readOnly ?? false;
+  const board = () => props.boardKey ?? "";
+  const moves = createCardMoves(board, columns, () => (readOnly() ? undefined : props.onMove));
 
   return (
     <section
@@ -235,6 +258,8 @@ export function QueryBoard(props: {
                   class="workspace-board-column"
                   role="group"
                   aria-label={`${column.label} group, ${entryCountLabel(column.count, props.partial)}`}
+                  onDragOver={(event) => moves.dragOver(event, column)}
+                  onDrop={(event) => moves.drop(event, column)}
                 >
                   <h3 class="workspace-board-heading">
                     <span class="workspace-board-group-label">{column.label}</span>
@@ -246,6 +271,8 @@ export function QueryBoard(props: {
                     partial={props.partial}
                     readOnly={readOnly()}
                     onOpenEntry={props.onOpenEntry}
+                    board={board()}
+                    moves={moves}
                   />
                 </section>
               )}
