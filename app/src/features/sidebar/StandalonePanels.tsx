@@ -8,12 +8,13 @@ import { SearchField, SearchResults } from "../search/Search";
 import { markPanelOnScreen, panelOnScreen, type StandalonePanel } from "../workspace/panelsOnScreen";
 import { Outline } from "./Outline";
 import { TagList } from "./TagList";
+import { PanelNotice } from "../states/PanelNotice";
 
 function Frame(props: { kind: StandalonePanel; label: string; children: JSX.Element }) {
   markPanelOnScreen(props.kind);
   return (
     <section class="side-panel" data-side-panel={props.kind} aria-label={props.label}>
-      <Show when={state.info} fallback={<p class="empty">No folder open.</p>}>{props.children}</Show>
+      <Show when={state.info} fallback={<PanelNotice kind="empty" class="empty" text="No folder open." />}>{props.children}</Show>
     </section>
   );
 }
@@ -22,7 +23,7 @@ export function SearchPanel() {
   return (
     <Frame kind="search" label="Search">
       <SearchField />
-      <Show when={state.query.trim()} fallback={<p class="empty">Results show here as you type.</p>}>
+      <Show when={state.query.trim()} fallback={<PanelNotice kind="empty" class="empty" text="Results show here as you type." />}>
         <SearchResults />
       </Show>
     </Frame>
@@ -49,7 +50,7 @@ export function OutlinePanel() {
 export function LinksPanel() {
   return (
     <Frame kind="links" label="Links">
-      <Show when={state.current} fallback={<p class="empty">No note open.</p>}>
+      <Show when={state.current} fallback={<PanelNotice kind="empty" class="empty" text="No note open." />}>
         {(path) => <Backlinks path={path()} />}
       </Show>
     </Frame>

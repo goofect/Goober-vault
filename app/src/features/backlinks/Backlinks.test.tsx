@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Backlink } from "../../host";
 
 const hostMock = vi.hoisted(() => ({ linkBacklinks: vi.fn() }));
-vi.mock("../../host", () => ({ host: hostMock }));
+vi.mock("../../host", () => ({ host: hostMock, errorText: (error: { message?: string }) => error.message ?? String(error) }));
 
 import { Backlinks } from "./Backlinks";
 import { setState } from "../../state/vault";
@@ -198,5 +198,19 @@ describe("Backlinks", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(root.textContent).toContain("No notes link here");
     expect(root.querySelectorAll("[role='treeitem']")).toHaveLength(0);
+  });
+});
+
+describe("Backlinks that cannot be read", () => {
+  it("says so and reads again, instead of claiming no note links here", async () => {
+    hostMock.linkBacklinks.mockRejectedValueOnce({ message: "index is busy" })
+      .mockResolvedValue([{ source_path: "Other.md", target: "item", line: 2 }]);
+    dispose = render(() => <Backlinks path="item.md" />, root);
+    await vi.waitFor(() => expect(root.querySelector("[role='alert']")?.textContent).toContain("index is busy"));
+    expect(root.textContent).not.toContain("No notes link here");
+
+    root.querySelector<HTMLButtonElement>(".panel-state-retry")!.click();
+    await vi.waitFor(() => expect(root.textContent).toContain("Linked from 1 note"));
+    expect(root.querySelector("[role='alert']")).toBeNull();
   });
 });

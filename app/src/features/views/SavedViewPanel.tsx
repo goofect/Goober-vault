@@ -8,6 +8,7 @@ import { QueryList } from "./QueryList";
 import { QueryTable } from "./QueryTable";
 import { QueryTree } from "./QueryTree";
 import { fieldKey, fieldLabel } from "./viewField";
+import { PanelNotice } from "../states/PanelNotice";
 
 type ListOrTableView = Omit<SavedViewSpec, "kind"> & { kind: "list" | "table" };
 type TreeView = Omit<SavedViewSpec, "kind" | "tree"> & {
@@ -608,9 +609,9 @@ export function SavedViewPanel(props: {
 
   const content = createMemo(() => {
     const current = panelState();
-    if (current.status === "loading") return <p role="status">Loading view…</p>;
-    if (current.status === "message") return <p role="status">{current.text}</p>;
-    if (current.status === "error") return <p role="alert">{current.text}</p>;
+    if (current.status === "loading") return <PanelNotice kind="loading" text="Loading view…" />;
+    if (current.status === "message") return <PanelNotice kind="empty" text={current.text} />;
+    if (current.status === "error") return <PanelNotice kind="error" text={current.text} retry={() => setReload((count) => count + 1)} />;
 
     const renderer = current.view.kind === "table"
       ? <QueryTable
