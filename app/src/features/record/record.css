@@ -4,7 +4,8 @@
 
 @layer editor {
   .record-panel { @apply flex flex-col min-h-0 min-w-0 h-full overflow-x-hidden overflow-y-auto px-4 pt-4 pb-10 font-ui; }
-  .record-panel-header { @apply flex flex-wrap items-center gap-2 mb-3; }
+  /* Level with the bar above the note, over the same line. */
+  .record-panel-header { @apply flex flex-wrap items-center gap-2 px-4 -mx-4 -mt-4 mb-3 border-b border-line; box-sizing: border-box; min-height: var(--bar-height); }
   .record-panel-header h2 { @apply m-0 flex-1 text-base font-semibold text-fg; }
   .record-panel-yaml { @apply p-0 bg-transparent border-0 text-label text-fg-muted cursor-pointer; }
   .record-panel-yaml:is(:hover, :focus-visible) { @apply text-fg underline; }

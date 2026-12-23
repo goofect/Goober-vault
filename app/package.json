@@ -30,6 +30,8 @@
     "@codemirror/search": "6.7.3",
     "@codemirror/state": "6.7.6",
     "@codemirror/view": "6.44.2",
+    "@fontsource/ibm-plex-mono": "5.3.2",
+    "@fontsource/poppins": "5.3.1",
     "@lezer/common": "1.5.7",
     "@lezer/highlight": "1.2.5",
     "@lezer/markdown": "1.8.3",
