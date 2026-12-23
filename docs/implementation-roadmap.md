@@ -2058,7 +2058,7 @@ A layout file MUST be able to say that a space or dock keeps a width or height i
 
 #### REQ-WRK-30: A single note can have its own look
 
-A person MUST be able to choose a look for one note without writing CSS: typeface, text size, line spacing, text width, colors, weight, space around the text, and border. Changes MUST show on the note itself and MUST be undoable. A look is one style maker block in the vault's stylesheet (`REQ-WRK-23`) for a style tag. The catalog MUST record which note has which look by the note's ID, so that the look follows a rename, and it MUST NOT be a property of the note or be written into its Markdown. A look MAY be given to several notes. Colors MUST NOT be limited to a list, and a color that is hard to read MUST be pointed out and MUST NOT be refused. `data-style` on the open note MUST carry the note's look after the tags its rules give it.
+A person MUST be able to choose a look for one note without writing CSS: typeface, a typeface for the headings, text size, line spacing, text width, colors, weight, space around the text, border, and graphics. Changes MUST show on the note itself and MUST be undoable. A look is one style maker block in the vault's stylesheet (`REQ-WRK-23`) for a style tag. The catalog MUST record which note has which look by the note's ID, so that the look follows a rename, and it MUST NOT be a property of the note or be written into its Markdown. A look MAY be given to several notes. Colors MUST NOT be limited to a list, and a color that is hard to read MUST be pointed out and MUST NOT be refused. `data-style` on the open note MUST carry the note's look after the tags its rules give it.
 
 - **Done when:** `LookPanel.test.tsx`, `color.test.ts`, "carries the tags of rules and the note's own look, and says when the look sets colors or a typeface" in `Editor.test.tsx`, `a_look_is_one_block_and_the_rest_of_the_file_stays`, `a_look_stays_out_of_the_note_and_follows_a_rename`, `a_note_with_only_a_look_is_asked_about_when_it_is_moved_outside_the_app`, and `a_checkpoint_keeps_the_newest_look_of_each_note` pass.
 - **Approval:** approved
@@ -2100,7 +2100,16 @@ A control that shows a picture and no words MUST have an accessible name, and th
 - **Approval:** approved
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#names-for-picture-buttons)
 
-#### REQ-WRK-35: The window and its menus work from the keyboard
+#### REQ-WRK-35: The style panel is made of icons and reaches the tabs, the status bar, and the menus
+
+The panel that changes a look MUST have its own place beside what it styles and MUST NOT cover it on a wide window. Its controls MUST be icons, each with a name that shows on hover and on focus and that a screen reader reads, and one control MUST be open at a time. From the same panel a person MUST be able to choose a look for the tabs, the status bar, and the menus, with the same undo as for a note (`REQ-WRK-30`). Each of these looks MUST be a style maker block (`REQ-WRK-23`).
+
+- **Done when:** "has a name for every picture, and one control open at a time", "styles the tabs, the status bar and the menus, each once, and comes back to the note", and "gives headings a typeface of their own, and puts graphics on the note" in `LookPanel.test.tsx`, `styleHooks.test.tsx`, `each_part_of_the_window_has_one_look_without_a_name`, and `a_note_can_have_its_own_headings_and_graphics` pass.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#a-look-for-tabs-the-status-bar-and-menus)
+
+#### REQ-WRK-36: The window and its menus work from the keyboard
 
 Commands MUST move the focus to the next and the previous part of the window (`F6` and `Shift+F6`), also while typing, and a part MUST give the focus back to what had it there. A context menu MUST open from the pointer and from the keyboard (`Shift+F10` or the Menu key), MUST be walkable with the arrow keys, `Home`, `End`, and first letters, MUST say which items are on and which cannot be used, and on closing with `Escape` MUST give the focus back.
 
@@ -2108,7 +2117,7 @@ Commands MUST move the focus to the next and the previous part of the window (`F
 - **Approval:** approved
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#moving-and-menus-by-keyboard)
 
-#### REQ-WRK-36: The focus outline and reduced motion are guarded
+#### REQ-WRK-37: The focus outline and reduced motion are guarded
 
 While the vault's CSS is applied, the app MUST keep an outline on what has the keyboard focus, and when the system asks for reduced motion the app MUST stop animations and transitions, whatever that CSS says. Each guard MUST be a switch of this device, kept outside the vault, that starts on and that a command turns off and on.
 
@@ -2117,7 +2126,7 @@ While the vault's CSS is applied, the app MUST keep an outline on what has the k
 - **Basis:** INV-SAFE-01
 - **Detail:** [Free-form CSS](free-form-css.md#13-cascade-and-protected-rules)
 
-#### REQ-WRK-37: The palette finds a command from a few letters
+#### REQ-WRK-38: The palette finds a command from a few letters
 
 The command palette MUST match typed text against the start of a command's words and their first letters, not only a run of its title, MUST list the better match first and, among equals, the command used last on this device, and MUST show a command's icon where the command has one.
 
@@ -2125,7 +2134,7 @@ The command palette MUST match typed text against the start of a command's words
 - **Approval:** approved
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#finding-a-command)
 
-#### REQ-WRK-38: An empty window says what to do next
+#### REQ-WRK-39: An empty window says what to do next
 
 With no folder open, and in a note pane with no note, the app MUST offer the next commands as buttons with the keys in effect for them, taken from the command registry, and MUST NOT offer a command that writes in a read-only folder.
 
@@ -2133,7 +2142,7 @@ With no folder open, and in a note pane with no note, the app MUST offer the nex
 - **Approval:** approved
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#where-to-start)
 
-#### REQ-WRK-39: Icon names can be shown
+#### REQ-WRK-40: Icon names can be shown
 
 A command MUST turn on and off the name written beside each picture button. It MUST be a switch of this device that starts off.
 

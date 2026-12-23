@@ -1,4 +1,4 @@
-// What to do where there is nothing yet: a few commands with their keys (REQ-WRK-38). They come
+// What to do where there is nothing yet: a few commands with their keys (REQ-WRK-39). They come
 // from the registry, so a changed keymap shows here and a read-only folder offers no writing.
 
 import { For, Show } from "solid-js";

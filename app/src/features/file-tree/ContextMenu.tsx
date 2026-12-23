@@ -1,6 +1,7 @@
 import { type Component, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import { CheckIcon } from "../icons";
+import { dressOf, surfaceOf } from "../looks/looks";
 
 export interface MenuItem {
   label: string;
@@ -123,8 +124,10 @@ export function ContextMenu() {
           <div
             ref={el}
             class="context-menu"
+            data-part="menu"
+            {...dressOf("menus")}
             role="menu"
-            style={{ left: `${m().x}px`, top: `${m().y}px` }}
+            style={{ "--space-surface": surfaceOf("menus"), left: `${m().x}px`, top: `${m().y}px` }}
             onKeyDown={onKeyDown}
           >
             <For each={m().items}>
