@@ -198,6 +198,31 @@ pub(super) fn saved_view_spec_field_value(
     }
 }
 
+/// Whether the note's folder and name, or one of the shown values, holds the lowercased `text`.
+/// The modified time is left out: it is drawn in the reader's own date format.
+pub(super) fn saved_view_row_holds(
+    row: &QueryRow,
+    fields: &[crate::views::SavedViewField],
+    text: &str,
+) -> bool {
+    fn holds(value: &Value, text: &str) -> bool {
+        match value {
+            Value::Null => false,
+            Value::String(value) => value.to_lowercase().contains(text),
+            Value::Array(items) => items.iter().any(|item| holds(item, text)),
+            other => other.to_string().to_lowercase().contains(text),
+        }
+    }
+    let path = row.note.strip_suffix(".md").unwrap_or(&row.note);
+    path.to_lowercase().contains(text)
+        || fields.iter().any(|field| match field {
+            crate::views::SavedViewField::Property(_) => {
+                saved_view_spec_field_value(row, field).is_some_and(|value| holds(&value, text))
+            }
+            crate::views::SavedViewField::File { .. } => false,
+        })
+}
+
 pub(super) fn formula_properties(
     properties: &[EffectiveProperty],
 ) -> BTreeMap<String, FormulaValue> {
