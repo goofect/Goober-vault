@@ -2093,6 +2093,14 @@ While the vault's CSS is applied, the app MUST keep an outline on what has the k
 - **Basis:** INV-SAFE-01
 - **Detail:** [Free-form CSS](free-form-css.md#13-cascade-and-protected-rules)
 
+#### REQ-WRK-37: The palette finds a command from a few letters
+
+The command palette MUST match typed text against the start of a command's words and their first letters, not only a run of its title, MUST list the better match first and, among equals, the command used last on this device, and MUST show a command's icon where the command has one.
+
+- **Done when:** `rank.test.ts` and `CommandPalette.test.tsx` pass.
+- **Approval:** approved
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#finding-a-command)
+
 ### EXT: Extensions and CLI
 
 #### REQ-EXT-01: Extensions run in a sandbox with limits
