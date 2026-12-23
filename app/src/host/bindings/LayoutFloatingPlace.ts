@@ -12,4 +12,12 @@ bare?: boolean,
 /**
  * Pieces with the same number are picked, moved and removed as one.
  */
-group?: number, };
+group?: number,
+/**
+ * Arrange does not move, resize or remove it until it is unlocked.
+ */
+locked?: boolean,
+/**
+ * Kept in the file and not shown.
+ */
+hidden?: boolean, };

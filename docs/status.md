@@ -289,6 +289,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-WRK-43 | verified | `floating_pieces_are_read_and_a_bad_one_is_reported`, `arranging_lifts_a_panel_over_the_window_and_puts_it_back`, `FloatingPieces.test.tsx`, "floats what a space holds, moves and sizes it, and puts it back" and "makes a new floating piece, fills it, and takes its frame off" in `Arrange.test.tsx`, "draws a floating piece over the spaces and brings its panel forward when asked" in `Workspace.test.tsx` (CI). Tried in the real app on Linux, light and dark |
 | REQ-WRK-44 | verified | `Pieces.test.tsx`, "says what a text, a line and an ornament show" in `Arrange.test.tsx`, `text_pictures_lines_and_ornaments_are_read_and_a_wrong_one_is_reported` (CI). Tried in the real app on Linux |
 | REQ-WRK-45 | verified | "picks several pieces, groups them, moves them as one, and copies them with the keys" in `Arrange.test.tsx`, `groups.test.ts`, `a_group_is_kept_with_its_pieces_and_a_new_piece_takes_the_look_it_copies` (CI). Tried in the real app on Linux. Not tried on macOS or Windows |
+| REQ-WRK-46 | verified | "locks a piece where it is, hides it, and brings it back from the list" in `Arrange.test.tsx`, "holds a whole group still when one of it is locked, and copies come unlocked and shown" in `groups.test.ts`, `a_locked_or_hidden_piece_is_written_so_and_stays_in_the_file` (CI). Tried in the real app on Linux |
 
 ## EXT: Extensions and CLI
 

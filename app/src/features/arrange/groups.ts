@@ -145,3 +145,18 @@ export function copies(floats: readonly Float[], source: readonly Float[], size:
 
 /** What Copy holds, until the app closes. It can be pasted into another layout. */
 export const [copied, setCopied] = createSignal<readonly Float[]>([]);
+
+/** The pieces that do not move: a locked one, and every other in its group. */
+export function heldStill(floats: readonly Float[]): ReadonlySet<number> {
+  const groups = new Set(floats.flatMap(({ place }) => place.locked && place.group !== undefined ? [place.group] : []));
+  return new Set(floats.filter(({ place }) => place.locked || (place.group !== undefined && groups.has(place.group))).map((piece) => piece.id));
+}
+
+/** Locks or hides pieces, or takes that off them. */
+export function flagged(floats: readonly Float[], picked: ReadonlySet<number>, flag: "locked" | "hidden", on: boolean): Float[] {
+  return floats.map((piece) => {
+    if (!picked.has(piece.id)) return piece;
+    const { [flag]: _before, ...place } = piece.place;
+    return { ...piece, place: on ? { ...place, [flag]: true } : place };
+  });
+}

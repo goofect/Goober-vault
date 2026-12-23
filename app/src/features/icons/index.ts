@@ -78,3 +78,8 @@ export { default as UngroupIcon } from "lucide-solid/icons/ungroup";
 export { default as BringToFrontIcon } from "lucide-solid/icons/bring-to-front";
 export { default as SendToBackIcon } from "lucide-solid/icons/send-to-back";
 export { default as DuplicateIcon } from "lucide-solid/icons/copy-plus";
+export { default as LockIcon } from "lucide-solid/icons/lock";
+export { default as UnlockIcon } from "lucide-solid/icons/lock-open";
+export { default as ShownIcon } from "lucide-solid/icons/eye";
+export { default as HiddenIcon } from "lucide-solid/icons/eye-off";
+export { default as PiecesIcon } from "lucide-solid/icons/layers";

@@ -2203,6 +2203,15 @@ In Arrange a person MUST be able to pick several floating pieces, group and ungr
 - **Basis:** INV-OPEN-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#floating-pieces)
 
+#### REQ-WRK-46: Floating pieces can be locked, hidden and listed
+
+A floating piece MUST be able to be locked, so that Arrange does not move, size or remove it by acting on it, and hidden, so that it is not shown and stays in the layout file. Arrange MUST list the floating pieces from the top one down, hidden ones too, and each MUST be able to be picked, locked and hidden from that list. A locked piece MUST hold its group still.
+
+- **Done when:** "locks a piece where it is, hides it, and brings it back from the list" in `Arrange.test.tsx`, "holds a whole group still when one of it is locked, and copies come unlocked and shown" in `groups.test.ts`, and `a_locked_or_hidden_piece_is_written_so_and_stays_in_the_file` pass.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01, INV-SAFE-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#floating-pieces)
+
 ### EXT: Extensions and CLI
 
 #### REQ-EXT-01: Extensions run in a sandbox with limits
