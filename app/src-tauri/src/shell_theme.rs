@@ -1,4 +1,4 @@
-use notes_core::theme::{ThemeLoad, WindowMaterial, load_theme};
+use notes_core::theme::{ThemeList, ThemeLoad, WindowMaterial, list_themes, load_theme};
 use serde::Serialize;
 use std::sync::{
     Mutex,
@@ -125,6 +125,30 @@ pub(crate) async fn theme_active(
         apply_window_material(&app, theme.window_material);
     });
     Ok(theme)
+}
+
+/// The themes of the open vault, and this device's choice.
+#[tauri::command]
+pub(crate) async fn theme_list(state: State<'_, crate::AppState>) -> crate::HostResult<ThemeList> {
+    let active = state.active_vault()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let chosen = active.workspace_state.read()?.active_theme;
+        let themes = list_themes(&active.session.vault().root().join(".notes-app/themes"));
+        Ok::<_, crate::HostError>(ThemeList { themes, chosen })
+    })
+    .await?
+}
+
+/// Keeps a theme as this device's choice; none gives the vault's own theme back.
+#[tauri::command]
+pub(crate) async fn theme_choose(
+    id: Option<String>,
+    generation: u64,
+    state: State<'_, crate::AppState>,
+) -> crate::HostResult<()> {
+    let active = state.active_vault()?;
+    crate::require_current_generation(active.generation, generation)?;
+    tauri::async_runtime::spawn_blocking(move || active.workspace_state.choose_theme(id)).await?
 }
 
 /// Resolves the active theme's material again (for example after the person turned OS

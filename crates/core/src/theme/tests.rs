@@ -1996,3 +1996,33 @@ fn the_starter_theme_is_the_look_the_app_had_built_in() {
         }
     }
 }
+
+#[test]
+fn the_themes_that_load_are_listed_by_name() {
+    let vault = tempfile::tempdir().unwrap();
+    let themes = vault.path().join(".notes-app/themes");
+    std::fs::create_dir_all(&themes).unwrap();
+    let write = |file: &str, text: &str| std::fs::write(themes.join(file), text).unwrap();
+    let theme = |id: &str, name: &str| {
+        format!(r#"{{ "id": "{id}", "name": "{name}", "tokens": {{ "--radius": "0px" }} }}"#)
+    };
+    write("beta.tokens.json", &theme("beta", "alpha first"));
+    write("alpha.tokens.json", &theme("alpha", "Beta second"));
+    write("wrong.tokens.json", &theme("other", "Wrong id"));
+    write("broken.tokens.json", "{");
+    write("free-form.css", ".item {}");
+    write("bindings.json", r#"{ "default": "alpha" }"#);
+
+    let listed: Vec<_> = super::list_themes(&themes)
+        .into_iter()
+        .map(|theme| (theme.id, theme.name))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("beta".into(), "alpha first".into()),
+            ("alpha".into(), "Beta second".into())
+        ]
+    );
+    assert_eq!(super::list_themes(&vault.path().join("none")), []);
+}

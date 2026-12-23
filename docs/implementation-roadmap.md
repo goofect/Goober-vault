@@ -2274,7 +2274,16 @@ Opening a note MUST take the place of the note in front, unless the person asks 
 - **Basis:** INV-SYNC-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#note-tabs)
 
-#### REQ-WRK-52: A side can be shown or hidden from a command
+#### REQ-WRK-52: A theme can be chosen in the app
+
+A person MUST be able to choose any of the vault's themes that loads, and to give the choice back, without editing a file. The choice MUST be this device's, kept outside the vault. While the layout in use names a theme (`REQ-WRK-46`), the app MUST say that the layout's theme stands before the choice.
+
+- **Done when:** `themeChoice.test.ts`, `the_themes_that_load_are_listed_by_name` and `choosing_a_theme_keeps_it_through_renderer_writes_until_cleared` pass.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#look)
+
+#### REQ-WRK-53: A side can be shown or hidden from a command
 
 A command for the left, the right and the bottom MUST fold the dock on that side and open it again, and MUST say so when the layout has nothing there. It MUST change this device only, not the layout file.
 
