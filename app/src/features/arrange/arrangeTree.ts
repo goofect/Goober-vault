@@ -424,6 +424,25 @@ export function rectOf({ x, y, width, height, anchor }: LayoutFloatingPlace, w: 
   };
 }
 
+/** A side or a corner of a piece, by the points of the compass. */
+export type Edge = "n" | "e" | "s" | "w" | "ne" | "se" | "sw" | "nw";
+export const EDGES: readonly Edge[] = ["n", "e", "s", "w", "ne", "se", "sw", "nw"];
+
+/** A rectangle with one side or corner pulled by so much. What lies across from it stays where it is,
+ *  and neither goes past a side of the window. */
+export function resized(rect: Rect, edge: Edge, dx: number, dy: number, w: number, h: number): Rect {
+  const right = rect.left + rect.width;
+  const bottom = rect.top + rect.height;
+  const left = edge.includes("w") ? clamp(rect.left + dx, 0, right - FLOAT_LEAST.width) : rect.left;
+  const top = edge.startsWith("n") ? clamp(rect.top + dy, 0, bottom - FLOAT_LEAST.height) : rect.top;
+  return {
+    left,
+    top,
+    width: edge.includes("e") ? clamp(rect.width + dx, FLOAT_LEAST.width, w - left) : right - left,
+    height: edge.startsWith("s") ? clamp(rect.height + dy, FLOAT_LEAST.height, h - top) : bottom - top,
+  };
+}
+
 /** Says a rectangle from the corner nearest to it, so that it stays with that corner when the window changes. */
 export function placeFrom(rect: Rect, w: number, h: number, bare: boolean): LayoutFloatingPlace {
   const width = clamp(Math.round(rect.width), FLOAT_LEAST.width, FAR);
