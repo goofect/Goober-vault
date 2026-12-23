@@ -39,6 +39,9 @@ file and parallel work rarely meets in the same file.
   work is in `block_ops/`: `plan`, `extract`, `recovery`, `drive`, `journal`, `links`,
   `spans`, `structure` and `note_fs` (which holds the Windows folder handles). These
   import what they use by name instead of `use super::*`.
+- **Layout files by concern.** `layouts.rs` keeps the types; the work is in `layouts/`:
+  `ordered`, `registry`, `edit`, `tree_edits`, `arrange`, `directory`, `parse` and
+  `parse_panel`. These import what they use by name instead of `use super::*`.
 - **Host commands by feature.** Command bodies live in `app/src-tauri/src/commands/`, one
   file per feature (`vault`, `editor`, `properties`, `views`, `catalog`, `drafts`,
   `lookup`, `files`, `blocks`, `schemas`, `definitions`, `migrations`, `overlay`,
