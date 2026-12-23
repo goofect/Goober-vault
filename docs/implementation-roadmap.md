@@ -1645,6 +1645,14 @@ The controls above a saved view (columns, sort, reset and save) MUST show an ico
 - **Approval:** provisional
 - **Detail:** [Queries and views](spec/queries-and-views.md#view-controls)
 
+#### REQ-VUE-30: The links panel lists the notes a note links to
+
+The links panel MUST list, once each, the notes the open note links to, and MUST mark a link that matches no file. Choosing a marked one MUST offer to create that note and MUST NOT create it unasked. A read-only vault offers no creation.
+
+- **Done when:** The tests `outgoing_links_name_the_note_and_mark_the_missing_ones`, "lists each linked note once, marks the missing ones and offers to create them" and "offers no creation in a read-only folder" pass, and a missing note is created from the panel in the running app.
+- **Approval:** provisional
+- **Detail:** [Queries and views](spec/queries-and-views.md#notes-linked-to)
+
 ### EDT: Editor and inspector
 
 #### REQ-EDT-01: Paste and drop images
@@ -2193,6 +2201,33 @@ A layout MUST be able to hold a few lines of plain text (`text`), an image of th
 - **Approval:** approved
 - **Basis:** INV-OPEN-01, INV-SAFE-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#layouts)
+
+#### REQ-WRK-45: The status bar can be moved and changed
+
+A layout file MUST be able to say that the status bar is at the top, at the bottom, or hidden, which of its items show and in what order, and to add buttons to it. The app MUST offer the place, the items, and their order without editing JSON, and every change of place or items MUST have a command. Errors, warnings, and unsaved notes MUST show wherever the bar is set, hidden included. A value that cannot be used MUST be reported, and that part is left to the app. A change of the status bar MUST NOT reopen the panels.
+
+- **Done when:** `statusSetting.test.tsx`, `the_status_bar_setting_is_read_and_what_cannot_be_is_reported`, and `the_status_bar_is_moved_and_put_back_keeping_what_this_version_does_not_know` pass.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01, INV-SAFE-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#status-bar)
+
+#### REQ-WRK-46: A layout can name its theme
+
+A layout file MUST be able to name a theme, and while that layout is in use the app MUST draw with that theme ahead of the person's own choice. Switching to a layout that names none MUST give their choice back. A theme that is missing or cannot be read MUST leave the app's own look and be reported, and the layout MUST still open. A change of theme MUST NOT reopen the panels.
+
+- **Done when:** `layoutDesign.test.tsx` and `a_layout_names_a_theme_and_hides_the_note_bar` pass.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01, INV-SAFE-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#a-layout-as-a-whole-design)
+
+#### REQ-WRK-47: A layout can hide the bar over a note
+
+A layout file MUST be able to hide the bar over its notes, and a command MUST hide and show it. A hidden bar MUST come back while it holds something to act on, such as a note that cannot be saved.
+
+- **Done when:** `layoutDesign.test.tsx`, `noteBar.test.mjs`, and `a_layout_names_a_theme_and_hides_the_note_bar` pass.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01, INV-SAFE-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#a-layout-as-a-whole-design)
 
 ### EXT: Extensions and CLI
 

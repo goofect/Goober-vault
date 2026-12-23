@@ -10,28 +10,31 @@ export function ButtonsPanel(props: { items: readonly LayoutButton[] }) {
   return (
     <div class="layout-buttons" role="toolbar" aria-label="Layout buttons">
       <For each={props.items} fallback={<p class="empty">No buttons yet. Add them in Arrange.</p>}>
-        {(item) => {
-          const command = () => commandsForCurrentWorkspace().find(({ id }) => id === item.command);
-          const layout = () => state.layoutRegistry?.layouts.find(({ spec }) => spec.id === item.layout)?.spec;
-          const found = () => item.layout === undefined ? command()?.title : layout() && (layout()!.name ?? layout()!.id);
-          return (
-            <button
-              type="button"
-              disabled={found() === undefined}
-              title={found() ?? (item.layout === undefined ? `There is no command "${item.command}" here.` : `There is no layout "${item.layout}".`)}
-              aria-pressed={item.layout === undefined ? undefined : state.activeLayoutId === item.layout}
-              // The command acts on what is in use, so the button must not take the focus from it.
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => {
-                if (item.layout === undefined) command()?.run();
-                else setState("activeLayoutId", item.layout);
-              }}
-            >
-              {item.label ?? found() ?? item.command ?? item.layout}
-            </button>
-          );
-        }}
+        {(item) => <LayoutButtonView item={item} />}
       </For>
     </div>
+  );
+}
+
+/** One button from a layout file, in a panel or on the status bar. */
+export function LayoutButtonView(props: { item: LayoutButton }) {
+  const command = () => commandsForCurrentWorkspace().find(({ id }) => id === props.item.command);
+  const layout = () => state.layoutRegistry?.layouts.find(({ spec }) => spec.id === props.item.layout)?.spec;
+  const found = () => props.item.layout === undefined ? command()?.title : layout() && (layout()!.name ?? layout()!.id);
+  return (
+    <button
+      type="button"
+      disabled={found() === undefined}
+      title={found() ?? (props.item.layout === undefined ? `There is no command "${props.item.command}" here.` : `There is no layout "${props.item.layout}".`)}
+      aria-pressed={props.item.layout === undefined ? undefined : state.activeLayoutId === props.item.layout}
+      // The command acts on what is in use, so the button must not take the focus from it.
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={() => {
+        if (props.item.layout === undefined) command()?.run();
+        else setState("activeLayoutId", props.item.layout);
+      }}
+    >
+      {props.item.label ?? found() ?? props.item.command ?? props.item.layout}
+    </button>
   );
 }

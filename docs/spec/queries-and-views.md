@@ -38,6 +38,10 @@ A list row shows the note's name, its folder when it is in one, and the view's f
 
 Under each note that links here the list shows the first linking line, started near the link when the line is long, with the link's name marked (`REQ-VUE-27`). A line is read only when its row is on screen. A note that cannot be read keeps its name and line numbers.
 
+## Notes linked to
+
+In the links panel, under the linking notes, is each note the open note links to, in the order first written, with its folder. A link no file matches is marked as not created yet; choosing it opens the create dialog, and the new note takes the link's name. Attachments, `ref:` links, web addresses and links to the note itself are left out. The foot of a note lists only the linking notes, since its own links are already in its text (`REQ-VUE-30`).
+
 ## Search results
 
 Hits are gathered by note, in the order each note's first hit came: the note's name and folder, then its matching lines without their Markdown brackets, each with its line number (`REQ-VUE-28`). A word is marked where it starts one in the text, whatever its case.
