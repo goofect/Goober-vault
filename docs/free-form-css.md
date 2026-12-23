@@ -259,7 +259,7 @@ These attributes are the supported way to select app parts. The build provides t
 
 | Attribute | Values |
 | ----- | ----- |
-| `data-part` | `workbench`, `titlebar`, `sidebar`, `dock`, `pane`, `tab`, `statusbar`, `palette`, `editor`, `space`, `menu` |
+| `data-part` | `workbench`, `titlebar`, `sidebar`, `dock`, `pane`, `tab`, `statusbar`, `palette`, `editor`, `space`, `menu`, `tooltip` (the name of a picture button), `start` (the buttons on an empty screen) |
 | `data-panel-kind` | The closed panel kinds: `editor`, `file_tree`, `record`, `list`, `table`, `board`, `tree`, `diagnostics`, `canvas`, `search`, `tags`, `outline`, `links`, `buttons`, `heading` (D31) |
 | `data-active-theme` | The active theme's id, on `:root`. Absent for the built-in look |
 | `data-theme` | `light` or `dark`, on `:root`, once a person has chosen one. Absent while the app follows the system |
