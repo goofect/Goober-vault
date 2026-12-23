@@ -38,7 +38,7 @@
   @media (forced-colors: active) { :is(.cm-lp-task, .property-inspector-control[type="checkbox"]) { appearance: auto; } }
 
   /* Lucide icons: text-sized, in the text's colour. */
-  .lucide { @apply shrink-0; width: var(--icon-size); height: var(--icon-size); stroke-width: 1.75; }
+  .lucide { @apply shrink-0; width: var(--icon-size); height: var(--icon-size); stroke-width: var(--icon-stroke); }
 
   /* The window is one ruled sheet: a margin of paper, then a thin line around everything. */
   #root { box-sizing: border-box; padding: calc(3 * var(--space)); }

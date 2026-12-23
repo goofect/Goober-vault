@@ -93,6 +93,8 @@ A schema can declare how to make a new note of its kind. The picker offers those
 
 ## Look
 
+**Shared values.** `app/src/styles/tokens.css` and `tokens-dark.css` hold the values every part is drawn from: colors, spacing (multiples of `--space`), type sizes, radius and border, icon size and stroke, the side of an icon button (`--control-size`, 44 px for a coarse pointer), hover and pressed surfaces, motion times (zero under reduced motion), and layers. Component styles use these and hold no colors of their own; the color picker is the exception.
+
 Three things change how the app looks, from broad to narrow:
 
 1. **Theme tokens.** `themes/bindings.json` picks a `.tokens.json` file. A theme applies whole or not at all, and contrast and line height are checked (`REQ-WRK-13`, `REQ-WRK-14`). `--window-material` is `none`, `auto`, `vibrancy`, `mica`, or `acrylic`; reduced transparency means `none` (`REQ-WRK-18`).
