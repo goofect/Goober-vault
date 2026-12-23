@@ -157,17 +157,13 @@ A layout says where things are. It may also say what they look like and how much
 
 `note_bar` is `shown` (the usual) or `hidden` (`REQ-WRK-47`). The command `layout.note_bar` changes it. A hidden bar returns while the note cannot be saved, is in conflict, is read only, has stopped syncing or has a notice. Back and forward, and styling the note, keep their commands and keys. Another value is reported as `layout_note_bar_invalid`.
 
-The status bar is set with `status`, and the arrangement with `root` and `docks`. The one design the app writes is below.
+The status bar is set with `status`, and the arrangement with `root` and `docks`. How a folder names its opening layout is below.
 
-### The design a folder starts with
+### The layout a folder opens in
 
-When a folder with no theme and no layout of its own is opened to be written, the app saves these files (`REQ-WRK-50`):
+The app writes no theme and no layout on its own (`REQ-WRK-50`), so a new folder shows the built-in look and layout.
 
-- `themes/minimal-vintage.tokens.json` and `themes/bindings.json`, so layouts the person makes keep the theme.
-- `layouts/minimal-vintage.json`: the files at the left and the note.
-- `layouts.json`, holding `{ "default": "minimal-vintage" }`. It names the layout the folder opens in.
-
-They are ordinary files. `layouts.json` also says the folder is set up, so a theme or layout that is deleted does not come back. A name of a layout that is not there opens the built-in one, and a file that cannot be read is reported as `layout_default_invalid`.
+`layouts.json`, holding `{ "default": "<layout id>" }`, names the layout a folder opens in. A name of a layout that is not there opens the built-in one, and a file that cannot be read is reported as `layout_default_invalid`.
 
 ## Note tabs
 
@@ -303,13 +299,13 @@ Styles for view blocks and canvas cards are scoped by `data-scope-id`, with `@sc
 
 The chosen sidebar tab is underlined, so color is not its only mark, and the tabs control one tab panel named by it.
 
-### The look the app starts with
+### The built-in look
 
-Minimal vintage: one ruled sheet on blush paper, plum ink, and a red mark (`REQ-WRK-33`). Dark turns it around, with cream ink on plum.
+The look built into the app is plain (`REQ-WRK-33`): neutral gray surfaces, a blue accent, the device's own typefaces, square corners, no mark and no glow. It is what shows where a theme sets nothing.
 
-- **Lines.** A margin of paper goes around the window, and a thin line (`--border-subtle`) around and between everything. Corners are square (`--radius`) and nothing has a shadow (`--shadow`). The folder's name, the note's path, and the head of a properties panel share one height, `--bar-height`, so their line runs across the window. On a narrow window the margin goes.
-- **Typefaces.** IBM Plex Mono for the app's words and for text (`--font-ui`, `--font-text`, `--font-code`), and Poppins for names and headings (`--font-heading`). Both ship with the app under the SIL Open Font License 1.1; the license texts are in `font-licenses.txt` beside the app's page. A letter neither has is drawn in the device's own font.
-- **The mark.** `--ornament` is for shapes and lines and never for text, since it does not reach 4.5:1. The open note is bold with a small burst where its icon was. A link in a note keeps the text's color and has a thick line of `--ornament` under it.
+- **Lines.** A margin goes around the window, and a thin line (`--border-subtle`) around and between everything. Corners are square (`--radius`) and nothing has a shadow (`--shadow`). The folder's name, the note's path, and the head of a properties panel share one height, `--bar-height`, so their line runs across the window. On a narrow window the margin goes.
+- **Typefaces.** IBM Plex Mono and Poppins ship with the app under the SIL Open Font License 1.1, for a theme or a look to name; the license texts are in `font-licenses.txt` beside the app's page. The built-in look uses the device's own typefaces.
+- **The mark.** A theme draws one with `--ornament-shape`. `--ornament` is for shapes and lines and never for text, since it need not reach 4.5:1. The open note is bold, with the mark, where there is one, in place of its icon. A link in a note keeps the text's color and has a thick line of `--ornament` under it.
 - **Changing it.** A theme that sets `--color-accent` moves the mark along with it, and one that sets `--font-text` moves the headings along with the text, as does a look with its own typeface. A look with its own colors draws the mark in a color near its own text.
 
 ### A look for one note
