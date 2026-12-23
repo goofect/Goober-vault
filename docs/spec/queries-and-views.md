@@ -24,6 +24,8 @@ A `board` panel needs a saved view, because a layout panel declares no grouping 
 
 `predicate` is required unless it comes from `source.view`. `dir` is `incoming` or `outgoing`, and defaults to `incoming`. `depth` defaults to the predicate's `max_depth`, or 12 (`REQ-VUE-08`). A node with several parents shows "also under N" (`REQ-VUE-09`).
 
+A `tree` panel that follows focus may omit `source`; it then shows the tree under the open note.
+
 ## Opening entries
 
 A click opens the note of a list row, a tree row, a board card, or the name cell of a table row (`REQ-VUE-23`). Other table cells are only selected, which matches Enter. A tree row's arrow folds the branch.
