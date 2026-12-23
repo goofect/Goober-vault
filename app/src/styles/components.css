@@ -21,7 +21,7 @@
     min-height: 0;
     padding: 0;
     border: 1.5px solid var(--border-control);
-    border-radius: 3px;
+    border-radius: var(--radius-small);
     background: transparent;
     color: inherit;
     cursor: pointer;
@@ -40,8 +40,16 @@
   /* Lucide icons: text-sized, in the text's colour. */
   .lucide { @apply shrink-0; width: var(--icon-size); height: var(--icon-size); stroke-width: 1.75; }
 
+  /* The window is one ruled sheet: a margin of paper, then a thin line around everything. */
+  #root { box-sizing: border-box; padding: calc(3 * var(--space)); }
+  @media (max-width: 40rem) { #root { padding: 0; } }
+
+  /* The heavy plain face for names and headings. Its two weights ship with the app. */
+  :is(.vault-switch-name, .welcome-title, .command-palette h2, .layout-editor h2) { font-family: var(--font-heading); }
+
   .app {
-    @apply grid h-full;
+    @apply grid h-full border border-line;
+    box-sizing: border-box;
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) auto;
     grid-template-areas: "workspace" "status";
@@ -312,14 +320,16 @@
   .sidebar-label {
     @apply text-label font-semibold text-fg-muted;
   }
-  .sidebar-head { @apply flex items-center; }
+  /* A cell of its own, level with the bar above the note. */
+  .sidebar-head { @apply flex items-center border-b border-line; box-sizing: border-box; min-height: var(--bar-height); margin: calc(-3 * var(--space)) calc(-2 * var(--space)) 0; padding-inline: calc(2 * var(--space)); }
   .vault-switch {
     @apply flex flex-1 min-w-0 items-center gap-2 px-2 bg-transparent font-semibold text-left border-0 rounded-md cursor-pointer;
     height: var(--row-height);
   }
   .vault-switch-name { @apply flex-1 truncate; unicode-bidi: plaintext; }
+  .vault-switch::before { content: ""; flex: none; width: calc(5 * var(--space)); height: calc(5 * var(--space)); background: var(--ornament); clip-path: var(--burst); }
   .vault-switch .lucide { @apply text-fg-muted; }
-  @media (any-hover: hover) { .vault-switch:hover { @apply bg-bg; } }
+  @media (any-hover: hover) { .vault-switch:hover { background: var(--selection); } }
 
   .search { @apply flex flex-col gap-1; }
   .search-box { @apply relative flex items-center; }
@@ -345,7 +355,7 @@
   }
   .sidebar-view .lucide { display: none; }
   /* The rule as well: the two text colours differ too little to carry it alone (WCAG 1.4.1). */
-  .sidebar-view[aria-selected="true"] { @apply text-fg font-semibold; border-bottom-color: currentColor; }
+  .sidebar-view[aria-selected="true"] { @apply text-fg font-semibold; border-bottom-color: var(--ornament); }
   .sidebar-panel { @apply flex flex-col flex-1 min-h-0; }
   .side-panel { @apply flex flex-col gap-3 h-full min-h-0 min-w-0 overflow-hidden; padding: calc(3 * var(--space)) calc(2 * var(--space)); }
   .side-panel-back { align-self: flex-start; }
@@ -374,13 +384,15 @@
   .tree-name { @apply flex-1 min-w-0 truncate; unicode-bidi: plaintext; }
   .tree-empty { overflow-wrap: anywhere; }
   .tree-row[data-kind="attachment"] { @apply text-fg-muted; }
-  .tree-row[aria-current="page"] { @apply bg-selection text-fg font-semibold; }
-  .tree-row[aria-current="page"] .lucide { @apply text-accent; }
+  /* The open note is bold, with a burst where its icon was, so color is not its only mark. */
+  .tree-row[aria-current="page"] { @apply text-fg font-semibold; }
+  .tree-row[aria-current="page"] .lucide { background: var(--ornament); clip-path: var(--burst); }
+  .tree-row[aria-current="page"] .lucide > * { display: none; }
   /* The ring sits on the keyboard row; with no row yet, it sits on the tree itself. */
   .tree:focus-visible { outline: none; }
   .tree:focus-visible:not(:has([aria-selected="true"])) { outline: var(--focus-ring); outline-offset: -2px; }
   .tree:focus-visible .tree-row[aria-selected="true"] { outline: var(--focus-ring); outline-offset: -2px; }
-  @media (any-hover: hover) { .tree-row:hover { @apply bg-bg; } .tree-row[aria-current="page"]:hover { @apply bg-selection; } }
+  @media (any-hover: hover) { .tree-row:hover { @apply bg-selection; } }
 
   .tree-rename {
     @apply flex-1 min-w-0 px-1 bg-bg text-fg text-base font-ui border-0 rounded-sm;
@@ -399,7 +411,7 @@
   .tag-row .lucide { @apply text-fg-muted; }
   .tag-name { @apply flex-1 min-w-0 truncate; unicode-bidi: plaintext; }
   .tag-count { @apply shrink-0 text-fg-muted; font-variant-numeric: tabular-nums; }
-  @media (any-hover: hover) { .tag-row:hover { @apply bg-bg; } }
+  @media (any-hover: hover) { .tag-row:hover { @apply bg-selection; } }
 
   .outline-list { @apply flex-1 min-h-0 overflow-auto; }
   .outline-list ul { @apply m-0 list-none p-0; }
@@ -409,7 +421,7 @@
     padding-left: calc(var(--depth) * var(--indent) + 2 * var(--space));
     unicode-bidi: plaintext;
   }
-  @media (any-hover: hover) { .outline-row:hover { @apply bg-bg; } }
+  @media (any-hover: hover) { .outline-row:hover { @apply bg-selection; } }
   .outline-row[aria-current] { @apply bg-selection font-semibold; }
 
   /* Search results */
@@ -417,7 +429,7 @@
   .result {
     @apply block w-full text-left px-2 py-1 bg-transparent border-0 rounded-md cursor-pointer;
   }
-  @media (any-hover: hover) { .result:hover { @apply bg-bg; } }
+  @media (any-hover: hover) { .result:hover { @apply bg-selection; } }
   .result-path { @apply block truncate; unicode-bidi: plaintext; }
   .result-snippet { @apply block truncate text-fg-muted; unicode-bidi: plaintext; }
   .results > .empty { overflow-wrap: anywhere; }

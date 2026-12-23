@@ -21,8 +21,8 @@ const hex = (value: string): Rgb => [
 ];
 
 // The shipped light and dark chrome tokens (styles/tokens.css, styles/tokens-dark.css).
-const light = { surface: hex("#f3f3f1"), texts: [hex("#1d1d1b"), hex("#66665f")] };
-const dark = { surface: hex("#1e1e1e"), texts: [hex("#e8e8e6"), hex("#a0a09b")] };
+const light = { surface: hex("#f5e6dd"), texts: [hex("#25202f"), hex("#5f5460")] };
+const dark = { surface: hex("#2f2633"), texts: [hex("#f4eae3"), hex("#bfb0b8")] };
 
 const over = (top: Rgb, alpha: number, backdrop: number): Rgb =>
   top.map((channel) => channel * alpha + backdrop * (1 - alpha)) as unknown as Rgb;
@@ -83,9 +83,9 @@ describe("showing the applied material", () => {
 
   it("uses the theme's chrome colours to choose the tint", () => {
     const colours: Record<string, string> = {
-      "var(--surface-elevated)": "rgb(243, 243, 241)",
-      "var(--text-primary)": "rgb(29, 29, 27)",
-      "var(--text-secondary)": "rgb(102, 102, 95)",
+      "var(--surface-elevated)": "rgb(245, 230, 221)",
+      "var(--text-primary)": "rgb(37, 32, 47)",
+      "var(--text-secondary)": "rgb(95, 84, 96)",
     };
     vi.spyOn(window, "getComputedStyle").mockImplementation((element) => ({
       color: colours[(element as HTMLElement).style.color] ?? "",
