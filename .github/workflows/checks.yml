@@ -55,11 +55,13 @@ jobs:
         with:
           tool: cargo-nextest@0.9.154
 
+      # The release gate tests are left to the `release-gates` job, which runs them in full.
       # nextest runs the tests of every binary side by side; `cargo test` runs one binary at a
       # time. It does not run documentation examples, so those have their own line.
       - name: Rust tests and bindings
         run: |
-          cargo nextest run --workspace --profile ci
+          cargo nextest run --workspace --profile ci \
+            -E 'not (binary(=gate_sqlite_lockfile) | binary(=gate_oracle_fuzz) | binary(=gate_sync_resilience))'
           cargo test --workspace --doc
 
       - name: Clippy
