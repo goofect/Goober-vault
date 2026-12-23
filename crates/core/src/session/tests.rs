@@ -3483,6 +3483,7 @@ fn saving_an_expression_panel_resolves_its_source_from_the_layout() {
         name: "Item copy".into(),
         fields: Vec::new(),
         sort: Vec::new(),
+        kind: None,
     };
     let request_json = serde_json::to_value(&request).unwrap();
     assert!(!request_json.to_string().contains(expression));
@@ -3496,13 +3497,28 @@ fn saving_an_expression_panel_resolves_its_source_from_the_layout() {
             .is_err()
     );
 
-    let saved = session.save_layout_panel_view(request).unwrap();
+    let saved = session.save_layout_panel_view(request.clone()).unwrap();
     assert!(matches!(
         saved.view.source,
         crate::views::SavedViewSource::Selector(selector)
             if selector.expression.as_deref() == Some(expression)
     ));
     assert_eq!(saved.view.id, "item-copy");
+
+    // A list can be kept as a table, but not as a kind that draws other things.
+    let as_table = crate::views::LayoutPanelViewSaveRequest {
+        id: "item-table".into(),
+        kind: Some(crate::views::SavedViewKind::Table),
+        ..request.clone()
+    };
+    let saved_as_table = session.save_layout_panel_view(as_table).unwrap();
+    assert_eq!(saved_as_table.view.kind, crate::views::SavedViewKind::Table);
+    let as_board = crate::views::LayoutPanelViewSaveRequest {
+        id: "item-board".into(),
+        kind: Some(crate::views::SavedViewKind::Board),
+        ..request
+    };
+    assert!(session.save_layout_panel_view(as_board).is_err());
 }
 
 #[test]
