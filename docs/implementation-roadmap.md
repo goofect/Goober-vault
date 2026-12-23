@@ -2092,6 +2092,14 @@ The look the app starts with MUST be the same on every device, so the typefaces 
 - **Basis:** INV-OPEN-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#the-look-the-app-starts-with)
 
+#### REQ-WRK-34: A picture button says its name
+
+A control that shows a picture and no words MUST have an accessible name, and the app MUST show that name when the control is pointed at or reached with the keyboard, with the key where the control runs a command that has one. The name shown MUST be dismissible with Escape without moving the pointer or the focus, MUST stay while the pointer is on it, and MUST stay until the pointer or the focus leaves.
+
+- **Done when:** `tooltip.test.tsx` and `names.test.mjs` pass.
+- **Approval:** approved
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#names-for-picture-buttons)
+
 ### EXT: Extensions and CLI
 
 #### REQ-EXT-01: Extensions run in a sandbox with limits
