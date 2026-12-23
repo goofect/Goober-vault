@@ -48,3 +48,6 @@ export { default as ResetIcon } from "lucide-solid/icons/rotate-ccw";
 export { default as PickIcon } from "lucide-solid/icons/pipette";
 export { default as WarningIcon } from "lucide-solid/icons/triangle-exclamation-point";
 export { default as FoldIcon } from "lucide-solid/icons/minus";
+export { default as ColumnsIcon } from "lucide-solid/icons/columns-3";
+export { default as SortIcon } from "lucide-solid/icons/arrow-down-up";
+export { default as SaveViewIcon } from "lucide-solid/icons/save";
