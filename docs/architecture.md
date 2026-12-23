@@ -49,6 +49,10 @@ file and parallel work rarely meets in the same file.
   file per Rust command module, plus a few for single surfaces (`canvas`, `context`,
   `extensions`, `identityLinks`). `app/src/host/index.ts` spreads them into the single
   `host` object that screens use.
+- **The property panel by part.** `features/editor/PropertyInspector.tsx` loads a note's
+  properties and lays the panel out; `features/editor/inspector/` holds the value helpers,
+  the note link picker, the writes, the field controls, the transitions, the rows and the
+  lower sections.
 - **Layers in the core.** The top-level modules form a DAG with one enforced layer at each
   end:
   - *Domain*: pure logic with no files, SQLite or threads (`constructors`, `css`,
