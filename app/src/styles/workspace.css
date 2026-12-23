@@ -287,6 +287,13 @@
   .query-list-field-name { @apply shrink-0 text-label text-fg-muted; }
   .query-list-field > span:last-child { @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap; }
   .query-list-empty { @apply m-3 text-fg-muted; }
+  /* A narrow list puts the fields under the name, so their values stay readable. */
+  .query-list-shell { container-type: inline-size; }
+  @container (max-width: 28rem) {
+    .query-list-option { grid-template-columns: minmax(0, 1fr); align-content: center; row-gap: 2px; }
+    .query-list-entry-cell { @apply flex-row items-baseline gap-2; }
+    .query-list-entry { @apply shrink-0; max-width: 100%; }
+  }
   .query-tree-shell { @apply flex h-full min-h-0 min-w-0 flex-col overflow-hidden; }
   .query-tree-scroll { @apply relative min-h-0 min-w-0 flex-1 overflow-auto bg-bg; }
   .query-tree-canvas { @apply relative min-w-full; }
