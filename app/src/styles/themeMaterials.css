@@ -1,0 +1,52 @@
+/* The parts a theme paints (REQ-WRK-13). Loaded only when the active theme asks for one, and
+   each rule waits for its own flag in the root's data-materials, so none of it changes the
+   built-in look. */
+@layer shell {
+  /* A painted window, or space between spaces, shows through the frame. */
+  :root:is([data-materials~="window"], [data-materials~="gap"]) :is(.app, .workspace-dock, .workspace-theme, .dv-dockview) {
+    background: transparent;
+    border-color: transparent;
+    --dv-group-view-background-color: transparent;
+  }
+
+  :root:is([data-materials~="gap"], [data-materials~="space"], [data-materials~="space-shadow"]) [data-part="space"] {
+    box-sizing: border-box;
+    margin: calc(var(--pane-gap) / 2);
+    /* The panel library writes each space's size on the element, so only !important fits it in. */
+    width: calc(100% - var(--pane-gap)) !important;
+    height: calc(100% - var(--pane-gap)) !important;
+    overflow: hidden;
+    border: var(--border-width) solid var(--border-subtle);
+    border-radius: var(--radius);
+    background: var(--space-paint, var(--app-surface));
+    box-shadow: var(--pane-shadow);
+  }
+  /* A see-through space: what is in it lets the space's paint show. */
+  :root[data-materials~="space"] [data-part="space"] {
+    --surface-base: transparent;
+    --dv-group-view-background-color: transparent;
+    --dv-tabs-and-actions-container-background-color: transparent;
+    --dv-activegroup-visiblepanel-tab-background-color: transparent;
+    --dv-activegroup-hiddenpanel-tab-background-color: transparent;
+    --dv-inactivegroup-visiblepanel-tab-background-color: transparent;
+    --dv-inactivegroup-hiddenpanel-tab-background-color: transparent;
+  }
+  :root[data-materials~="space"] [data-part="space"] [data-part="sidebar"] { background: transparent; }
+
+  :root[data-materials~="sidebar"] [data-part="sidebar"] { background: var(--sidebar-paint, var(--surface-elevated)); }
+  :root[data-materials~="bar"] [data-part="statusbar"] { background: var(--bar-paint, var(--surface-elevated)); }
+  :root[data-materials~="menu"] :is(.context-menu, .command-palette, [data-part="palette"]) { background: var(--menu-paint, var(--surface-overlay)); }
+  :root[data-materials~="blur"] :is([data-part="space"], [data-part="statusbar"], [data-part="palette"], .context-menu) {
+    -webkit-backdrop-filter: var(--blur);
+    backdrop-filter: var(--blur);
+  }
+
+  /* Controls: the things drawn with an edge of their own. */
+  :root[data-materials~="control-radius"] :is(button:not(.tree-row, .sidebar-view, .dv-tab, [role="tab"]), input, select, .search-field) { border-radius: var(--control-radius); }
+  :root[data-materials~="control-paint"] :is(.layout-buttons button, .search-field, .icon-button, .editor-action:not([data-kind="link"]), .view-block-save) { background-image: var(--control-paint); }
+  :root[data-materials~="control-shadow"] :is(.layout-buttons button, .search-field, .icon-button, .editor-action:not([data-kind="link"]), .view-block-save) { box-shadow: var(--control-shadow); }
+  :root[data-materials~="pressed"] :is(.layout-buttons button, .icon-button, .editor-action:not([data-kind="link"]), .view-block-save):is(:active, [aria-pressed="true"]) { box-shadow: var(--pressed-shadow); }
+  :root[data-materials~="press"] :is(.layout-buttons button, .icon-button, .editor-action, .view-block-save):active { transform: translate(var(--press-offset), var(--press-offset)); }
+
+  :root[data-materials~="glow"] :is(.editor :is(.editor-title, .cm-lp-heading), .layout-heading, .vault-switch-name) { text-shadow: var(--heading-glow); }
+}
