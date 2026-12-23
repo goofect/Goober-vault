@@ -1,7 +1,7 @@
 import { EditorState, Transaction } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { createEffect, createSignal, For, type JSX, Match, on, onCleanup, onMount, Show, Switch, untrack } from "solid-js";
-import { AlertIcon } from "../icons";
+import { AlertIcon, StyleIcon } from "../icons";
 import type { EditorBackend } from "./contract";
 import { fromDisk, readOnly, noteEditorExtensions } from "./extensions";
 import type { Suggestions } from "./completion";
@@ -20,7 +20,7 @@ import { setCursorPosition } from "./cursor";
 import { propertiesShownBeside } from "./shownProperties";
 import { readFrontMatter } from "./properties";
 import { followNoteRuleStyles, followOwnRuleStyles, liveBlockEnd, type OwnRuleStyles, ruleLineStyles, setRuleLineStyles } from "../rules";
-import { hasOwnColors, hasOwnFont, lookOf, openLookPanel } from "../looks/looks";
+import { closeLookPanel, hasOwnColors, hasOwnFont, lookOf, lookPanelFor, openLookPanel } from "../looks/looks";
 import { RuleDiagnostics } from "./RuleDiagnostics";
 import { onAppearanceChange } from "../../state/appearance";
 import { composing } from "../../ime";
@@ -469,6 +469,11 @@ export function Editor(props: EditorProps) {
     ),
   );
 
+  const styling = () => {
+    const styled = lookPanelFor();
+    return styled?.kind === "note" && styled.path === (session()?.path() ?? props.path);
+  };
+
   async function copyMine() {
     await navigator.clipboard.writeText(view!.state.doc.toString());
   }
@@ -528,8 +533,15 @@ export function Editor(props: EditorProps) {
           )}
         </Show>
         <Show when={props.onRename}>
-          <button class="editor-action" data-kind="link" title="Change how this note looks" onClick={() => openLookPanel(session()?.path() ?? props.path)}>
-            Style
+          <button
+            class="editor-action"
+            data-kind="icon"
+            aria-label="Style this note"
+            title="Change how this note looks"
+            aria-expanded={styling()}
+            onClick={() => (styling() ? closeLookPanel() : openLookPanel(session()?.path() ?? props.path))}
+          >
+            <StyleIcon aria-hidden="true" />
           </button>
         </Show>
         <Show when={session()?.historyNotice()}>

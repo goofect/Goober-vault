@@ -26,6 +26,28 @@ const THEME_TEXT_FOREGROUNDS: [&str; 4] =
 const FIXED_EDITOR_LINE_HEIGHT_TENTHS_PX: u32 = 224;
 const LARGEST_HEADING_FACTOR_TENTHS: u32 = 16;
 const ROOT_FONT_SIZE_PX: f64 = 16.0;
+const MAX_RADIUS_PX: f64 = 16.0;
+const MAX_BORDER_WIDTH_PX: f64 = 4.0;
+const MIN_SPACE_PX: f64 = 3.0;
+const MAX_SPACE_PX: f64 = 6.0;
+const MAX_FRAME_GAP_PX: f64 = 48.0;
+const MAX_SHADOW_PX: f64 = 32.0;
+const MAX_PANE_GAP_PX: f64 = 32.0;
+const MAX_LABEL_TRACKING_EM: f64 = 0.2;
+const MIN_DISPLAY_EM: f64 = 1.0;
+const MAX_DISPLAY_EM: f64 = 4.0;
+/// Alpha of the selection and highlight tints a theme's own colors make.
+const SELECTION_ALPHA: f64 = 0.09;
+const MARK_ALPHA: f64 = 0.35;
+/// The shape of the small marks a look draws. `None` draws no mark.
+const ORNAMENT_SHAPES: [(&str, Option<&str>); 4] = [
+    ("burst", None),
+    ("circle", Some("circle(50%)")),
+    ("square", Some("inset(20%)")),
+    ("none", Some("none")),
+];
+/// The appearances colors are checked against: `false` is light and `true` is dark.
+const BOTH_APPEARANCES: &[bool] = &[false, true];
 const MAX_TEXT_SIZE_PX: f64 =
     (FIXED_EDITOR_LINE_HEIGHT_TENTHS_PX / LARGEST_HEADING_FACTOR_TENTHS) as f64;
 const MAX_TEXT_SIZE_REM: f64 = MAX_TEXT_SIZE_PX / ROOT_FONT_SIZE_PX;
@@ -64,7 +86,16 @@ pub struct ThemeDiagnostic {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 pub struct ThemeLoad {
     pub theme_id: Option<String>,
+    /// Applied in light and dark alike.
     pub css_variables: BTreeMap<String, String>,
+    /// Applied in light only, when the theme has a `dark` part.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub light_css_variables: Option<BTreeMap<String, String>>,
+    /// Applied in dark only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub dark_css_variables: Option<BTreeMap<String, String>>,
     pub diagnostics: Vec<ThemeDiagnostic>,
     /// Native shell selection; intentionally excluded from the Host API and CSS.
     #[serde(skip)]
@@ -120,6 +151,8 @@ fn fallback(diagnostics: Vec<ThemeDiagnostic>) -> ThemeLoad {
     ThemeLoad {
         theme_id: None,
         css_variables: BTreeMap::new(),
+        light_css_variables: None,
+        dark_css_variables: None,
         diagnostics,
         window_material: WindowMaterial::None,
     }
@@ -232,9 +265,11 @@ pub fn load_theme(theme_directory: &Path, active_theme_override: Option<&str>) -
     }
     let result = parsed.and_then(|document| parse_theme(&document, &selected_id));
     match result {
-        Ok(css_variables) => ThemeLoad {
+        Ok(variables) => ThemeLoad {
             theme_id: Some(selected_id),
-            css_variables,
+            css_variables: variables.shared,
+            light_css_variables: variables.light,
+            dark_css_variables: variables.dark,
             diagnostics,
             window_material,
         },
@@ -531,10 +566,13 @@ struct ThemeColor {
     alpha: f64,
 }
 
-fn parse_theme(
-    document: &Value,
-    selected_id: &str,
-) -> Result<BTreeMap<String, String>, ThemeError> {
+struct ThemeVariables {
+    shared: BTreeMap<String, String>,
+    light: Option<BTreeMap<String, String>>,
+    dark: Option<BTreeMap<String, String>>,
+}
+
+fn parse_theme(document: &Value, selected_id: &str) -> Result<ThemeVariables, ThemeError> {
     let root = document
         .as_object()
         .ok_or_else(|| ThemeError::invalid("A theme file must contain a JSON object."))?;
@@ -544,13 +582,13 @@ fn parse_theme(
 fn parse_flat_theme(
     root: &Map<String, Value>,
     selected_id: &str,
-) -> Result<BTreeMap<String, String>, ThemeError> {
+) -> Result<ThemeVariables, ThemeError> {
     if root
         .keys()
-        .any(|key| !matches!(key.as_str(), "id" | "name" | "tokens"))
+        .any(|key| !matches!(key.as_str(), "id" | "name" | "tokens" | "dark"))
     {
         return Err(ThemeError::invalid(
-            "A flat theme may contain only `id`, `name`, and `tokens`.",
+            "A flat theme may contain only `id`, `name`, `tokens`, and `dark`.",
         ));
     }
     if root.get("id").and_then(Value::as_str) != Some(selected_id) {
@@ -566,39 +604,189 @@ fn parse_flat_theme(
         .get("tokens")
         .and_then(Value::as_object)
         .ok_or_else(|| ThemeError::invalid("A flat theme must contain a `tokens` object."))?;
-    if tokens.len() > MAX_THEME_TOKENS {
+    let dark = match root.get("dark") {
+        None => None,
+        Some(Value::Object(dark)) => Some(dark),
+        Some(_) => {
+            return Err(ThemeError::invalid(
+                "A theme's `dark` part must be an object.",
+            ));
+        }
+    };
+    if tokens.len() + dark.map_or(0, Map::len) > MAX_THEME_TOKENS {
         return Err(ThemeError::invalid(format!(
             "The theme contains more than {MAX_THEME_TOKENS} tokens."
         )));
     }
 
-    let mut css_variables = BTreeMap::new();
-    let mut color_values = BTreeMap::new();
+    let mut shared = BTreeMap::new();
+    let mut colors = Vec::new();
+    let mut shadow_size = None;
+    let mut hard_shadow = false;
     for (name, value) in tokens {
         if name == "--window-material" {
             continue;
         }
-        if name == "--text-size" {
-            css_variables.insert(name.clone(), flat_dimension_css(value)?);
-            continue;
+        match name.as_str() {
+            "--text-size" => {
+                shared.insert(name.clone(), flat_dimension_css(value)?);
+            }
+            "--font-text" => {
+                let family = flat_font_family_css(value)?;
+                // One typeface chosen for a note's text is for its headings too.
+                if !tokens.contains_key("--font-heading") {
+                    shared.insert("--font-heading".into(), family.clone());
+                }
+                shared.insert(name.clone(), family);
+            }
+            "--font-ui" | "--font-heading" | "--font-code" => {
+                shared.insert(name.clone(), flat_font_family_css(value)?);
+            }
+            "--radius" => {
+                let radius = flat_pixels(name, value, 0.0, MAX_RADIUS_PX)?;
+                shared.insert(name.clone(), format!("{radius}px"));
+                shared.insert("--radius-small".into(), format!("{}px", radius / 2.0));
+            }
+            "--border-width" => {
+                let width = flat_pixels(name, value, 0.0, MAX_BORDER_WIDTH_PX)?;
+                shared.insert(name.clone(), format!("{width}px"));
+            }
+            "--frame-gap" => {
+                let gap = flat_pixels(name, value, 0.0, MAX_FRAME_GAP_PX)?;
+                shared.insert(name.clone(), format!("{gap}px"));
+            }
+            "--space-unit" => {
+                let space = flat_pixels(name, value, MIN_SPACE_PX, MAX_SPACE_PX)?;
+                shared.insert(
+                    "--space".into(),
+                    format!("calc({space}px * var(--density-scale))"),
+                );
+            }
+            "--shadow-size" => {
+                shadow_size = Some(flat_pixels(name, value, 0.0, MAX_SHADOW_PX)?);
+            }
+            "--shadow-style" => hard_shadow = flat_word(name, value, &["soft", "hard"])? == "hard",
+            "--pane-gap" => {
+                let gap = flat_pixels(name, value, 0.0, MAX_PANE_GAP_PX)?;
+                shared.insert(name.clone(), format!("{gap}px"));
+            }
+            "--note-glow" => {
+                if flat_word(name, value, &["soft", "none"])? == "none" {
+                    shared.insert(name.clone(), "none".into());
+                }
+            }
+            "--pane-style" => {
+                let shadow = match flat_word(name, value, &["flat", "raised"])? {
+                    "raised" => "var(--shadow)",
+                    _ => "none",
+                };
+                shared.insert("--pane-shadow".into(), shadow.into());
+            }
+            "--heading-weight" => {
+                let weight = flat_word(name, value, &["400", "500", "600", "700"])?;
+                shared.insert(name.clone(), weight.into());
+            }
+            "--heading-case" | "--label-case" => {
+                let case = flat_word(name, value, &["none", "uppercase"])?;
+                let css_name = name.replace("case", "transform");
+                shared.insert(css_name, case.into());
+            }
+            "--label-tracking" => {
+                let tracking = flat_amount(name, value, "em", 0.0, MAX_LABEL_TRACKING_EM)?;
+                shared.insert("--label-spacing".into(), format!("{tracking}em"));
+            }
+            "--display-size" => {
+                let size = flat_amount(name, value, "em", MIN_DISPLAY_EM, MAX_DISPLAY_EM)?;
+                shared.insert(name.clone(), format!("{size}em"));
+            }
+            "--ornament-shape" => {
+                let (shape, clip) = ORNAMENT_SHAPES
+                    .into_iter()
+                    .find(|(shape, _)| value.as_str() == Some(shape))
+                    .ok_or_else(|| {
+                        ThemeError::invalid(
+                            "`--ornament-shape` must be `burst`, `circle`, `square`, or `none`.",
+                        )
+                    })?;
+                if let Some(clip) = clip {
+                    shared.insert("--burst".into(), clip.into());
+                }
+                if shape == "none" {
+                    shared.insert("--ornament-mark".into(), "transparent".into());
+                    // The open note's own icon comes back, and no space is kept for a mark.
+                    shared.insert("--ornament-icon".into(), "inline".into());
+                    shared.insert("--ornament-lead".into(), "none".into());
+                }
+            }
+            _ => colors.push((name, value)),
         }
-        if name == "--font-text" {
-            let family = flat_font_family_css(value)?;
-            // One typeface chosen for a note's text is for its headings too.
-            css_variables.insert("--font-heading".into(), family.clone());
-            css_variables.insert(name.clone(), family);
-            continue;
+    }
+    if let Some(size) = shadow_size {
+        let shadow = if size == 0.0 {
+            "none".into()
+        } else if hard_shadow {
+            // A hard shadow is a solid offset in the text color, so it follows light and dark.
+            format!("{size}px {size}px 0 var(--text-primary)")
+        } else {
+            format!("0 {}px {size}px rgb(0 0 0 / 0.18)", size / 3.0)
+        };
+        shared.insert("--shadow".into(), shadow);
+    }
+
+    let (light, dark) = match dark {
+        None => {
+            shared.extend(parse_colors(&colors, BOTH_APPEARANCES)?);
+            (None, None)
         }
+        Some(dark) => {
+            let dark: Vec<_> = dark.iter().collect();
+            (
+                Some(parse_colors(&colors, &[false])?),
+                Some(parse_colors(&dark, &[true])?),
+            )
+        }
+    };
+    let sets_nothing = shared.is_empty()
+        && light.as_ref().is_none_or(BTreeMap::is_empty)
+        && dark.as_ref().is_none_or(BTreeMap::is_empty);
+    if sets_nothing && !tokens.contains_key("--window-material") {
+        return Err(ThemeError::invalid(
+            "The token file does not define any supported semantic theme tokens.",
+        ));
+    }
+    Ok(ThemeVariables {
+        shared,
+        light,
+        dark,
+    })
+}
+
+/// Reads color tokens and keeps their text readable in each of the `appearances`.
+fn parse_colors(
+    tokens: &[(&String, &Value)],
+    appearances: &[bool],
+) -> Result<BTreeMap<String, String>, ThemeError> {
+    let mut css_variables = BTreeMap::new();
+    let mut color_values = BTreeMap::new();
+    let mut ornament = None;
+    for &(name, value) in tokens {
         let css_names: &[&str] = match name.as_str() {
             "--surface-canvas" => &["--surface-base", "--surface-overlay", "--code-bg"],
+            "--surface-menu" => &["--surface-overlay"],
+            "--surface-code" => &["--code-bg"],
+            "--border-control" => &["--border-control"],
+            // Behind the frame and between spaces. No text is set on it.
+            "--surface-backdrop" => &["--surface-window"],
+            "--color-highlight" => &["--mark"],
             "--surface-sidebar" => &["--surface-elevated"],
             "--ink-primary" => &["--text-primary"],
             "--ink-muted" => &["--text-secondary"],
             "--border-subtle" => &["--border-subtle"],
             "--color-accent" => &["--accent"],
+            "--color-ornament" => &[],
             _ => {
                 return Err(ThemeError::invalid(format!(
-                    "Flat theme token `{name}` is not a supported semantic token."
+                    "Flat theme token `{name}` is not a supported semantic token there."
                 )));
             }
         };
@@ -610,23 +798,48 @@ fn parse_flat_theme(
                 "Flat theme token `{name}` must be a six-digit hex color."
             ))
         })?;
+        if name == "--color-ornament" {
+            ornament = Some(hex.to_string());
+        }
         let color = ThemeColor {
             css: hex.to_string(),
             linear_rgb,
             alpha: 1.0,
         };
-        for css_name in css_names {
-            css_variables.insert((*css_name).to_string(), hex.to_string());
-            color_values.insert((*css_name).to_string(), color.clone());
+        for &css_name in css_names {
+            // A surface named on its own wins over the canvas, whichever comes first.
+            let from_canvas = name == "--surface-canvas" && css_name != "--surface-base";
+            if from_canvas && css_variables.contains_key(css_name) {
+                continue;
+            }
+            if css_name == "--mark" {
+                continue;
+            }
+            css_variables.insert(css_name.to_string(), hex.to_string());
+            color_values.insert(css_name.to_string(), color.clone());
+        }
+        if name == "--color-highlight" {
+            tint(
+                &mut css_variables,
+                &mut color_values,
+                "--mark",
+                &color,
+                MARK_ALPHA,
+            );
         }
     }
-    if css_variables.is_empty() && !tokens.contains_key("--window-material") {
-        return Err(ThemeError::invalid(
-            "The token file does not define any supported semantic theme tokens.",
-        ));
+    // The base selection is made from the base accent, so a new accent brings its own.
+    if let Some(accent) = color_values.get("--accent").cloned() {
+        tint(
+            &mut css_variables,
+            &mut color_values,
+            "--selection",
+            &accent,
+            SELECTION_ALPHA,
+        );
     }
 
-    adjust_theme_text_contrast(&mut color_values)?;
+    adjust_theme_text_contrast(&mut color_values, appearances)?;
     for foreground in THEME_TEXT_FOREGROUNDS {
         if let Some(color) = color_values.get(foreground) {
             css_variables.insert(foreground.to_string(), color.css.clone());
@@ -635,14 +848,84 @@ fn parse_flat_theme(
 
     // The flat example omits a text-on-accent token, so derive the readable black or white value.
     if color_values.contains_key("--accent") {
-        let accent_contrast = best_accent_contrast(&color_values)?;
+        let accent_contrast = best_accent_contrast(&color_values, appearances)?;
         css_variables.insert("--accent-contrast".into(), accent_contrast.css.clone());
         color_values.insert("--accent-contrast".into(), accent_contrast);
         // The app's marks and drawings take the theme's accent, so none keeps the default red.
         css_variables.insert("--ornament".into(), css_variables["--accent"].clone());
+        // The color of a link under the pointer follows the accent too.
+        css_variables.insert(
+            "--accent-strong".into(),
+            format!(
+                "color-mix(in srgb, {} 75%, var(--text-primary))",
+                css_variables["--accent"]
+            ),
+        );
     }
-    check_contrast(&color_values)?;
+    if let Some(ornament) = ornament {
+        css_variables.insert("--ornament".into(), ornament);
+    }
+    check_contrast(&color_values, appearances)?;
     Ok(css_variables)
+}
+
+/// Sets `name` to `color` at `alpha`, both for the page and for the contrast checks.
+fn tint(
+    css_variables: &mut BTreeMap<String, String>,
+    color_values: &mut BTreeMap<String, ThemeColor>,
+    name: &str,
+    color: &ThemeColor,
+    alpha: f64,
+) {
+    let [red, green, blue] = color
+        .linear_rgb
+        .map(|channel| (linear_to_srgb(channel) * 255.0).round());
+    let css = format!("rgb({red} {green} {blue} / {alpha})");
+    css_variables.insert(name.to_string(), css.clone());
+    color_values.insert(
+        name.to_string(),
+        ThemeColor {
+            css,
+            linear_rgb: color.linear_rgb,
+            alpha,
+        },
+    );
+}
+
+fn flat_pixels(name: &str, value: &Value, minimum: f64, maximum: f64) -> Result<f64, ThemeError> {
+    flat_amount(name, value, "px", minimum, maximum)
+}
+
+fn flat_amount(
+    name: &str,
+    value: &Value,
+    unit: &str,
+    minimum: f64,
+    maximum: f64,
+) -> Result<f64, ThemeError> {
+    value
+        .as_str()
+        .and_then(|value| value.strip_suffix(unit))
+        .and_then(|amount| amount.parse::<f64>().ok())
+        .filter(|amount| (minimum..=maximum).contains(amount))
+        .ok_or_else(|| {
+            ThemeError::invalid(format!(
+                "Flat theme token `{name}` must be a {unit} string from {minimum} to {maximum}."
+            ))
+        })
+}
+
+fn flat_word<'a>(name: &str, value: &Value, words: &[&'a str]) -> Result<&'a str, ThemeError> {
+    words
+        .iter()
+        .copied()
+        .find(|word| value.as_str() == Some(word))
+        .ok_or_else(|| {
+            ThemeError::invalid(format!(
+                "Flat theme token `{name}` must be one of {}.",
+                words.join(", ")
+            ))
+        })
 }
 
 fn flat_dimension_css(value: &Value) -> Result<String, ThemeError> {
@@ -865,12 +1148,15 @@ fn is_css_name_char(character: char) -> bool {
     is_css_name_start(character) || character == '-' || character.is_ascii_digit()
 }
 
-fn adjust_theme_text_contrast(colors: &mut BTreeMap<String, ThemeColor>) -> Result<(), ThemeError> {
+fn adjust_theme_text_contrast(
+    colors: &mut BTreeMap<String, ThemeColor>,
+    appearances: &[bool],
+) -> Result<(), ThemeError> {
     for foreground in THEME_TEXT_FOREGROUNDS {
         let Some(original) = colors.get(foreground).cloned() else {
             continue;
         };
-        if theme_text_foreground_passes(foreground, &original, colors) {
+        if theme_text_foreground_passes(foreground, &original, colors, appearances) {
             continue;
         }
 
@@ -878,7 +1164,7 @@ fn adjust_theme_text_contrast(colors: &mut BTreeMap<String, ThemeColor>) -> Resu
         'steps: for step in 1..=CONTRAST_ADJUSTMENT_STEPS {
             for target in [0.0, 1.0] {
                 let candidate = adjusted_srgb_color(&original, target, step);
-                if theme_text_foreground_passes(foreground, &candidate, colors) {
+                if theme_text_foreground_passes(foreground, &candidate, colors, appearances) {
                     adjusted = Some(candidate);
                     break 'steps;
                 }
@@ -916,8 +1202,9 @@ fn theme_text_foreground_passes(
     foreground: &str,
     candidate: &ThemeColor,
     colors: &BTreeMap<String, ThemeColor>,
+    appearances: &[bool],
 ) -> bool {
-    for dark in [false, true] {
+    for &dark in appearances {
         let mut palette = base_palette(dark);
         palette.extend(
             colors
@@ -980,7 +1267,10 @@ fn theme_text_foreground_passes(
     true
 }
 
-fn best_accent_contrast(colors: &BTreeMap<String, ThemeColor>) -> Result<ThemeColor, ThemeError> {
+fn best_accent_contrast(
+    colors: &BTreeMap<String, ThemeColor>,
+    appearances: &[bool],
+) -> Result<ThemeColor, ThemeError> {
     let candidates = [
         ThemeColor {
             css: "#ffffff".into(),
@@ -997,7 +1287,7 @@ fn best_accent_contrast(colors: &BTreeMap<String, ThemeColor>) -> Result<ThemeCo
         .into_iter()
         .map(|candidate| {
             let mut minimum = f64::INFINITY;
-            for dark in [false, true] {
+            for &dark in appearances {
                 let mut palette = base_palette(dark);
                 palette.extend(
                     colors
@@ -1040,7 +1330,10 @@ fn inherited_status_color(
     foreground == "--danger" && colors.contains_key(background)
 }
 
-fn check_contrast(colors: &BTreeMap<String, ThemeColor>) -> Result<(), ThemeError> {
+fn check_contrast(
+    colors: &BTreeMap<String, ThemeColor>,
+    appearances: &[bool],
+) -> Result<(), ThemeError> {
     for name in ["--surface-base", "--surface-elevated", "--surface-overlay"] {
         if colors.get(name).is_some_and(|color| color.alpha != 1.0) {
             return Err(ThemeError {
@@ -1050,7 +1343,8 @@ fn check_contrast(colors: &BTreeMap<String, ThemeColor>) -> Result<(), ThemeErro
         }
     }
 
-    for dark in [false, true] {
+    for &dark in appearances {
+        let mode = if dark { "dark" } else { "light" };
         let mut palette = base_palette(dark);
         palette.extend(
             colors
@@ -1079,7 +1373,7 @@ fn check_contrast(colors: &BTreeMap<String, ThemeColor>) -> Result<(), ThemeErro
                     return Err(ThemeError {
                         kind: ThemeDiagnosticKind::Contrast,
                         message: format!(
-                            "Theme contrast between `{foreground}` and `{background}` is {ratio:.2}:1; at least 4.5:1 is required in both light and dark appearances."
+                            "Theme contrast between `{foreground}` and `{background}` is {ratio:.2}:1; at least 4.5:1 is required in {mode} appearance."
                         ),
                     });
                 }
@@ -1097,7 +1391,7 @@ fn check_contrast(colors: &BTreeMap<String, ThemeColor>) -> Result<(), ThemeErro
             return Err(ThemeError {
                 kind: ThemeDiagnosticKind::Contrast,
                 message: format!(
-                    "Theme contrast between `--danger-contrast` and `--danger-bg` is {danger_ratio:.2}:1; at least 4.5:1 is required in both light and dark appearances."
+                    "Theme contrast between `--danger-contrast` and `--danger-bg` is {danger_ratio:.2}:1; at least 4.5:1 is required in {mode} appearance."
                 ),
             });
         }
@@ -1126,7 +1420,7 @@ fn check_contrast(colors: &BTreeMap<String, ThemeColor>) -> Result<(), ThemeErro
                     return Err(ThemeError {
                         kind: ThemeDiagnosticKind::Contrast,
                         message: format!(
-                            "Theme contrast between `{foreground}` and `--selection` over `{background}` is {selected_ratio:.2}:1; at least 4.5:1 is required in both light and dark appearances."
+                            "Theme contrast between `{foreground}` and `--selection` over `{background}` is {selected_ratio:.2}:1; at least 4.5:1 is required in {mode} appearance."
                         ),
                     });
                 }
@@ -1150,7 +1444,7 @@ fn check_contrast(colors: &BTreeMap<String, ThemeColor>) -> Result<(), ThemeErro
                 return Err(ThemeError {
                     kind: ThemeDiagnosticKind::Contrast,
                     message: format!(
-                        "Theme contrast between `--text-primary` and `--mark` over `{surface}` is {ratio:.2}:1; at least 4.5:1 is required in both light and dark appearances."
+                        "Theme contrast between `--text-primary` and `--mark` over `{surface}` is {ratio:.2}:1; at least 4.5:1 is required in {mode} appearance."
                     ),
                 });
             }
@@ -1175,7 +1469,7 @@ fn check_contrast(colors: &BTreeMap<String, ThemeColor>) -> Result<(), ThemeErro
                 return Err(ThemeError {
                     kind: ThemeDiagnosticKind::Contrast,
                     message: format!(
-                        "Theme contrast between `--accent-contrast` and `--accent` on `{surface}` is {ratio:.2}:1; at least 4.5:1 is required in both light and dark appearances."
+                        "Theme contrast between `--accent-contrast` and `--accent` on `{surface}` is {ratio:.2}:1; at least 4.5:1 is required in {mode} appearance."
                     ),
                 });
             }

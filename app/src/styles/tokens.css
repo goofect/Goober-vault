@@ -15,6 +15,7 @@
   --accent-contrast: #ffffff;
   --ornament: #e7522c;        /* marks and lines, never text: it reaches 3:1, not 4.5:1 */
   --burst: polygon(50% 0%, 54% 31%, 69% 4%, 61% 34%, 85% 15%, 66% 39%, 96% 31%, 69% 46%, 100% 50%, 69% 54%, 96% 69%, 66% 61%, 85% 85%, 61% 66%, 69% 96%, 54% 69%, 50% 100%, 46% 69%, 31% 96%, 39% 66%, 15% 85%, 34% 61%, 4% 69%, 31% 54%, 0% 50%, 31% 46%, 4% 31%, 34% 39%, 15% 15%, 39% 34%, 31% 4%, 46% 31%);
+  --curl: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 102 60' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='M3 45c9 14 27 12 33-3 5-13-7-19-11-9-4 12 12 21 25 11 12-9 12-27 3-27-10 0-7 20 8 19 14-1 17-20 29-23 5-1 8 1 9 5'/%3E%3C/svg%3E");
   --focus-ring: 2px solid var(--accent);
   --backdrop-scrim: rgb(0 0 0 / 45%);
   --density-scale: 1;
@@ -60,12 +61,38 @@
   --editor-h6-line-height: 19.8px;
 
   --space: calc(4px * var(--density-scale)); /* every gap is a multiple of this */
+  --frame-gap: calc(3 * var(--space)); /* paper around the window */
+  --ornament-mark: var(--ornament);    /* fill of the small marks; a look may draw none */
+  --surface-window: var(--surface-base); /* behind the frame and between spaces */
+  --pane-gap: 0px;            /* between spaces */
+  --pane-shadow: none;        /* under each space */
+  --heading-weight: 600;
+  --heading-transform: none;
+  --label-transform: none;    /* status bar and tabs */
+  --label-spacing: normal;
+  --display-size: 1.6em;      /* a layout's heading */
+  --ornament-icon: none;      /* whether the open note keeps its icon under the mark */
+  --ornament-lead: block;     /* the mark before the folder's name */
+  --note-glow: radial-gradient(70% 45% at 55% 0, var(--surface-elevated), transparent);
   --radius: 0;
   --radius-small: 0;
   --row-height: 28px;         /* shared workspace row baseline; virtualizers parse this token */
   --field-height: calc(32px * var(--density-scale));
   --button-height: calc(30px * var(--density-scale));
   --icon-size: 16px;
+  --icon-size-large: 20px;    /* an icon that stands alone in a bar or rail */
+  --icon-stroke: 1.75;
+  --control-size: calc(32px * var(--density-scale)); /* side of a square icon button */
+  --surface-hover: var(--selection);   /* under the pointer */
+  --surface-pressed: var(--code-bg);   /* held down or switched on */
+  --disabled-opacity: 0.45;
+  --motion-fast: 90ms;        /* hover and press */
+  --motion-slow: 180ms;       /* something opening or closing */
+  --motion-ease: cubic-bezier(0.2, 0, 0, 1);
+  --layer-raised: 10;         /* pinned headers and handles */
+  --layer-float: 30;          /* floating layout pieces */
+  --layer-popover: 100;       /* menus and tooltips, above Dockview's handles at 99 */
+  --layer-dialog: 1000;
   --bar-height: calc(13 * var(--space));  /* the ruled row at the top: the folder's name, the note's path */
   --dock-strip-size: 36px;
   --dock-sash-size: 4px;
@@ -85,4 +112,10 @@
 :root[data-density="compact"] {
   --density-scale: 0.875;
   --row-height: 24.5px;
+}
+@media (pointer: coarse) {
+  :root { --control-size: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root { --motion-fast: 0ms; --motion-slow: 0ms; }
 }
