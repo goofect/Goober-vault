@@ -9,5 +9,5 @@
   .results .result-line { justify-content: space-between; }
   .result-line .result-snippet { min-width: 0; }
   .result-number { flex: none; color: var(--text-secondary); font-size: var(--label-size); font-variant-numeric: tabular-nums; }
-  .results mark { background: var(--selection); color: var(--text-primary); border-radius: 2px; }
+  .results mark { background: var(--selection); color: var(--text-primary); border-radius: 2px; font-weight: 600; }
 }
