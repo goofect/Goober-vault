@@ -2,9 +2,14 @@
 import type { LayoutArrangedPanel } from "./LayoutArrangedPanel";
 import type { LayoutDockSide } from "./LayoutDockSide";
 import type { LayoutKeep } from "./LayoutKeep";
+import type { LayoutLine } from "./LayoutLine";
 
 export type LayoutArrangedDock = { side: LayoutDockSide,
 /**
  * The share of the window's width (left, right) or height (bottom).
  */
-size: number, panels: Array<LayoutArrangedPanel>, keep?: LayoutKeep, };
+size: number, panels: Array<LayoutArrangedPanel>, keep?: LayoutKeep,
+/**
+ * The line between the dock and the rest of the window.
+ */
+line?: LayoutLine, };
