@@ -12,6 +12,8 @@ const LABELS: Readonly<Record<string, string>> = {
   tags: "Tags",
   outline: "Outline",
   links: "Links",
+  buttons: "Buttons",
+  heading: "Heading",
   diagnostics: "Problems",
   list: "List",
   table: "Table",
@@ -32,6 +34,8 @@ export const PANEL_CHOICES: readonly Choice[] = [
   { key: "record", label: LABELS.record, panel: { kind: "record", follow_focus: true } },
   ...["search", "tags", "outline", "links"].map((kind) => ({ key: kind, label: LABELS[kind], panel: { kind } })),
   { key: "diagnostics", label: LABELS.diagnostics, panel: { kind: "diagnostics" } },
+  { key: "buttons", label: LABELS.buttons, panel: { kind: "buttons", items: [] } },
+  { key: "heading", label: LABELS.heading, panel: { kind: "heading", text: "Heading" } },
 ];
 
 export function viewChoices(views: readonly SavedViewSpec[]): Choice[] {
@@ -60,8 +64,9 @@ export function choiceOf(panel: Readonly<Record<string, unknown>>): string | nul
 }
 
 export function labelOf(item: Item): string {
-  const { name, kind } = item.panel;
+  const { name, kind, text } = item.panel;
   if (typeof name === "string" && name.trim()) return name.trim();
+  if (kind === "heading" && typeof text === "string" && text.trim()) return text.trim();
   return (typeof kind === "string" && LABELS[kind]) || "Unavailable panel";
 }
 
