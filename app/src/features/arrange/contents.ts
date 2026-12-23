@@ -1,7 +1,7 @@
 // What a space can hold: the panel kinds that need nothing chosen, and the saved views of the folder.
 // Labels are for the kinds the app supplies (REQ-WRK-03); names come from the person's own files.
 
-import type { SavedViewSpec } from "../../host";
+import type { LayoutOrnament, SavedViewSpec } from "../../host";
 import type { Item, Space } from "./arrangeTree";
 
 const LABELS: Readonly<Record<string, string>> = {
@@ -14,6 +14,10 @@ const LABELS: Readonly<Record<string, string>> = {
   links: "Links",
   buttons: "Buttons",
   heading: "Heading",
+  text: "Text",
+  picture: "Picture",
+  line: "Line",
+  ornament: "Ornament",
   diagnostics: "Problems",
   list: "List",
   table: "Table",
@@ -21,6 +25,15 @@ const LABELS: Readonly<Record<string, string>> = {
   tree: "Tree",
   canvas: "Canvas",
 };
+
+/** The drawn shapes the app supplies, by the names a person picks them by. */
+export const ORNAMENTS: ReadonlyArray<{ ornament: LayoutOrnament; label: string }> = [
+  { ornament: "burst", label: "Starburst" },
+  { ornament: "sparkle", label: "Sparkle" },
+  { ornament: "curl", label: "Curl" },
+  { ornament: "dots", label: "Dots" },
+  { ornament: "arch", label: "Arch" },
+];
 
 export interface Choice {
   key: string;
@@ -36,6 +49,10 @@ export const PANEL_CHOICES: readonly Choice[] = [
   { key: "diagnostics", label: LABELS.diagnostics, panel: { kind: "diagnostics" } },
   { key: "buttons", label: LABELS.buttons, panel: { kind: "buttons", items: [] } },
   { key: "heading", label: LABELS.heading, panel: { kind: "heading", text: "Heading" } },
+  { key: "text", label: LABELS.text, panel: { kind: "text", text: "Text" } },
+  { key: "picture", label: LABELS.picture, panel: { kind: "picture", image: "" } },
+  { key: "line", label: LABELS.line, panel: { kind: "line" } },
+  { key: "ornament", label: LABELS.ornament, panel: { kind: "ornament", ornament: "burst" } },
 ];
 
 export function viewChoices(views: readonly SavedViewSpec[]): Choice[] {
@@ -63,10 +80,17 @@ export function choiceOf(panel: Readonly<Record<string, unknown>>): string | nul
   return PANEL_CHOICES.some((choice) => choice.key === kind) ? String(kind) : null;
 }
 
+/** What a panel is called on the plan: its own name, or else what it shows. */
 export function labelOf(item: Item): string {
-  const { name, kind, text } = item.panel;
+  const { name, kind, text, image, ornament } = item.panel;
   if (typeof name === "string" && name.trim()) return name.trim();
   if (kind === "heading" && typeof text === "string" && text.trim()) return text.trim();
+  if (kind === "text" && typeof text === "string" && text.trim()) {
+    const line = text.trim().split("\n")[0];
+    return line.length > 24 ? `${line.slice(0, 23)}…` : line;
+  }
+  if (kind === "picture" && typeof image === "string" && image) return image.slice(image.lastIndexOf("/") + 1);
+  if (kind === "ornament") return ORNAMENTS.find((each) => each.ornament === ornament)?.label ?? LABELS.ornament;
   return (typeof kind === "string" && LABELS[kind]) || "Unavailable panel";
 }
 

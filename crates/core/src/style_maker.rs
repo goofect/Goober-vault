@@ -72,7 +72,7 @@ const HOOK_PARTS: [&str; 11] = [
 ];
 
 /// Values of `data-panel-kind`: the closed panel kinds (D31).
-const HOOK_PANEL_KINDS: [&str; 15] = [
+const HOOK_PANEL_KINDS: [&str; 19] = [
     "editor",
     "file_tree",
     "record",
@@ -88,6 +88,10 @@ const HOOK_PANEL_KINDS: [&str; 15] = [
     "links",
     "buttons",
     "heading",
+    "text",
+    "picture",
+    "line",
+    "ornament",
 ];
 
 /// Parts whose visibility is protected (section 13), so the maker never hides them.

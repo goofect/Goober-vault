@@ -7,7 +7,7 @@ import { ColorField } from "../looks/ColorField";
 import { NumberField } from "../looks/NumberField";
 import { looks } from "../looks/looks";
 import "../looks/looks.css";
-import type { Direction, Space } from "./arrangeTree";
+import type { Direction, Item, Space } from "./arrangeTree";
 import { PieceEditor } from "./PieceEditor";
 import { choiceOf, labelOf, PANEL_CHOICES, titleOf, viewChoices, type Choice } from "./contents";
 
@@ -32,30 +32,22 @@ function Panel(props: { label: string; byKey: boolean; style: JSX.CSSProperties;
   );
 }
 
-export function SpacePanel(props: {
-  space: Space;
+interface Holding {
+  items: readonly Item[];
   views: readonly SavedViewSpec[];
-  alone: boolean;
-  byKey: boolean;
-  style: JSX.CSSProperties;
   close: () => void;
   /** Adds a choice, or takes out the panel that holds it. */
   toggle: (choice: Choice, held: number | null) => void;
   /** Writes what a panel holds: the text of a heading, its buttons, or where notes keep their properties. */
   rewrite: (uid: number, panel: Record<string, unknown>) => void;
-  divide: (dir: Direction, count: number) => void;
-  /** The directions in which another space could stretch instead. */
-  keepable: readonly ("width" | "height")[];
-  keep: (axis: "width" | "height") => void;
-  swap: () => void;
-  /** Opens the look of this space in the window. Absent where a look has no file to be kept in. */
-  look?: () => void;
-  remove: () => void;
-}) {
-  const heldBy = (key: string) => props.space.items.find((item) => choiceOf(item.panel) === key)?.uid ?? null;
+}
+
+/** What a space or a floating piece holds. */
+function Contents(props: Holding) {
+  const heldBy = (key: string) => props.items.find((item) => choiceOf(item.panel) === key)?.uid ?? null;
   const viewKeys = () => new Set(viewChoices(props.views).map((choice) => choice.key));
   /** Panels set up by hand, or for a view that is gone. They can be taken out, not added. */
-  const others = () => props.space.items.filter((item) => {
+  const others = () => props.items.filter((item) => {
     const key = choiceOf(item.panel);
     return key === null || (key.startsWith("view:") && !viewKeys().has(key));
   });
@@ -75,28 +67,55 @@ export function SpacePanel(props: {
     </label>
   );
   return (
+    <>
+      <Index each={props.items.filter(({ panel }) => ["heading", "text", "picture", "line", "ornament", "buttons", "editor"].includes(String(panel.kind)))}>
+        {(item) => <PieceEditor item={item()} change={(panel) => props.rewrite(item().uid, panel)} />}
+      </Index>
+      <fieldset>
+        <legend>Tick more than one to get tabs</legend>
+        <For each={PANEL_CHOICES}>{check}</For>
+        <For each={others()}>
+          {(item) => (
+            <label class="arrange-check">
+              <input type="checkbox" checked onChange={() => props.toggle({ key: "", label: "", panel: item.panel }, item.uid)} />
+              <span>{labelOf(item)}</span>
+            </label>
+          )}
+        </For>
+      </fieldset>
+      <fieldset>
+        <legend>Your saved views</legend>
+        <For each={viewChoices(props.views)} fallback={<p>Views you save will be listed here.</p>}>{check}</For>
+      </fieldset>
+    </>
+  );
+}
+
+export function SpacePanel(props: {
+  space: Space;
+  views: readonly SavedViewSpec[];
+  alone: boolean;
+  byKey: boolean;
+  style: JSX.CSSProperties;
+  close: () => void;
+  toggle: Holding["toggle"];
+  rewrite: Holding["rewrite"];
+  divide: (dir: Direction, count: number) => void;
+  /** The directions in which another space could stretch instead. */
+  keepable: readonly ("width" | "height")[];
+  keep: (axis: "width" | "height") => void;
+  swap: () => void;
+  /** Opens the look of this space in the window. Absent where a look has no file to be kept in. */
+  look?: () => void;
+  /** Lifts what the space holds over the window. Absent while it holds nothing. */
+  float?: () => void;
+  remove: () => void;
+}) {
+  return (
     <Panel label={props.space.items.length ? titleOf(props.space) : "What goes here?"} byKey={props.byKey} style={props.style}>
       <h2>{props.space.items.length || props.space.unknown ? titleOf(props.space) : "What goes here?"}</h2>
       <Show when={!props.space.unknown} fallback={<p>This version of the app can't show or change this part. You can move it or take it out.</p>}>
-        <fieldset>
-          <legend>Tick more than one to get tabs</legend>
-          <For each={PANEL_CHOICES}>{check}</For>
-          <For each={others()}>
-            {(item) => (
-              <label class="arrange-check">
-                <input type="checkbox" checked onChange={() => props.toggle({ key: "", label: "", panel: item.panel }, item.uid)} />
-                <span>{labelOf(item)}</span>
-              </label>
-            )}
-          </For>
-        </fieldset>
-        <Index each={props.space.items.filter(({ panel }) => ["heading", "buttons", "editor"].includes(String(panel.kind)))}>
-          {(item) => <PieceEditor item={item()} change={(panel) => props.rewrite(item().uid, panel)} />}
-        </Index>
-        <fieldset>
-          <legend>Your saved views</legend>
-          <For each={viewChoices(props.views)} fallback={<p>Views you save will be listed here.</p>}>{check}</For>
-        </fieldset>
+        <Contents items={props.space.items} views={props.views} close={props.close} toggle={props.toggle} rewrite={props.rewrite} />
         <For each={[["row", "Side by side"], ["column", "Stacked"]] as const}>
           {([dir, label]) => (
             <div class="arrange-parts" role="group" aria-label={`Divide, ${label.toLowerCase()}`}>
@@ -125,10 +144,41 @@ export function SpacePanel(props: {
       </Show>
       <div class="arrange-actions">
         <Show when={props.look}>{(look) => <button type="button" onClick={() => look()()}>Text, color and border</button>}</Show>
+        <Show when={props.float}>{(float) => <button type="button" onClick={() => float()()}>Float over the window</button>}</Show>
         <Show when={!props.alone}>
           <button type="button" onClick={() => props.swap()}>Swap with another space</button>
           <button type="button" class="arrange-danger" onClick={() => props.remove()}>Remove this space</button>
         </Show>
+      </div>
+    </Panel>
+  );
+}
+
+export function FloatPanel(props: Holding & {
+  title: string;
+  bare: boolean;
+  byKey: boolean;
+  style: JSX.CSSProperties;
+  frame: (bare: boolean) => void;
+  look?: () => void;
+  /** Puts what it holds into the space under it. Absent where there is none that can take it. */
+  putBack?: () => void;
+  raise?: () => void;
+  remove: () => void;
+}) {
+  return (
+    <Panel label={props.title} byKey={props.byKey} style={props.style}>
+      <h2>{props.title}</h2>
+      <Contents items={props.items} views={props.views} close={props.close} toggle={props.toggle} rewrite={props.rewrite} />
+      <label class="arrange-check">
+        <input type="checkbox" checked={!props.bare} onChange={(event) => props.frame(!event.currentTarget.checked)} />
+        <span>Frame and background</span>
+      </label>
+      <div class="arrange-actions">
+        <Show when={props.look}>{(look) => <button type="button" onClick={() => look()()}>Text, color and border</button>}</Show>
+        <Show when={props.putBack}>{(putBack) => <button type="button" onClick={() => putBack()()}>Put into the space under it</button>}</Show>
+        <Show when={props.raise}>{(raise) => <button type="button" onClick={() => raise()()}>Bring to the front</button>}</Show>
+        <button type="button" class="arrange-danger" onClick={() => props.remove()}>Remove this piece</button>
       </div>
     </Panel>
   );
