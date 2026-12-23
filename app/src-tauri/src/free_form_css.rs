@@ -6,7 +6,7 @@ use std::sync::Mutex;
 
 use notes_core::VaultSession;
 use notes_core::free_form::{self, FreeFormCssLoad, Loaded};
-use notes_core::looks::{LookChange, NoteLooks};
+use notes_core::looks::{LookChange, LookTarget, NoteLooks};
 use notes_core::metadata::WorkspaceProblem;
 use tauri::State;
 use tauri::async_runtime::spawn_blocking;
@@ -129,6 +129,7 @@ pub(crate) async fn note_look_set(
 /// The style maker's write for a look: the named properties, in its own block only.
 #[tauri::command]
 pub(crate) async fn note_look_change(
+    target: LookTarget,
     name: String,
     changes: Vec<LookChange>,
     generation: u64,
@@ -136,7 +137,7 @@ pub(crate) async fn note_look_change(
 ) -> HostResult<NoteLooks> {
     let active = state.active_vault()?;
     require_current_generation(active.generation, generation)?;
-    Ok(spawn_blocking(move || active.session.change_look(&name, &changes)).await??)
+    Ok(spawn_blocking(move || active.session.change_look(target, &name, &changes)).await??)
 }
 
 /// The names of the font families on this device, for choosing one.

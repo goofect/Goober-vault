@@ -2,14 +2,15 @@
 // It stands in for the workbench while open, and every change saves itself. Loaded on demand.
 
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
-import { host, type SavedViewSpec } from "../../host";
+import { host, type LayoutLine, type SavedViewSpec } from "../../host";
 import { composing } from "../../ime";
 import { state } from "../../state/vault";
 import { layoutMakerOpen } from "../workspace/layoutMakerState";
 import {
-  changeSpace, divide, findSpace, findSplit, isSplit, join, LEAST, newItem, place, remove, settle, slide, space, toggleKeep, trade,
+  changeSpace, divide, findSpace, findSplit, isSplit, join, LEAST, newItem, place, remove, settle, slide, space, styleLine, toggleKeep, trade,
   type Direction, type PlacedLine, type PlacedSpace, type Space, type Tree,
 } from "./arrangeTree";
+import { styleThis } from "../looks/looks";
 import { closeArrange } from "./arrangeState";
 import { createArrangeSession } from "./arrangeSession";
 import { labelOf, titleOf, type Choice } from "./contents";
@@ -273,6 +274,26 @@ export function Arrange() {
     if (length < count * LEAST) session.setSaid(`This space is too small to divide into ${count} that way.`);
     else session.change(divide(settled(), id, dir, count, length), `Divided into ${count} equal parts. Drag a line to change that.`);
   };
+  /** A line as it is while its thickness or color is dragged. */
+  const [lineInHand, setLineInHand] = createSignal<{ id: number; change: Partial<LayoutLine> } | null>(null);
+  const lineLook = (line: PlacedLine): LayoutLine => {
+    const held = lineInHand();
+    return { ...line.split.line, ...(held?.id === line.split.id ? held.change : {}) };
+  };
+  const changeLine = (id: number, change: Partial<LayoutLine>) => {
+    setLineInHand(null);
+    session.change(styleLine(settled(), id, change));
+  };
+  /** The look is seen on the space itself, so this goes back to the window. */
+  const styleSpaceOf = async (id: number) => {
+    setOpen(null);
+    await session.flush();
+    const from = findSpace(session.tree(), id)?.from;
+    const layout = session.editingId();
+    if (!from || layout === null || session.problem()) return;
+    closeArrange();
+    styleThis({ kind: "space", layout, id: `${layout}:/${from.join("/")}` });
+  };
   const evenOut = (id: number) => {
     const base = settled();
     const node = findSplit(base, id);
@@ -492,6 +513,7 @@ export function Arrange() {
                   data-held={inHand() ? "" : undefined}
                   data-level={level(line()) ? "" : undefined}
                   data-rub={rubbing() ? "" : undefined}
+                  data-styled={Object.keys(lineLook(line())).length ? "" : undefined}
                   role="separator"
                   tabIndex={0}
                   aria-orientation={row() ? "vertical" : "horizontal"}
@@ -499,9 +521,15 @@ export function Arrange() {
                   aria-valuemax={line().a + line().b}
                   aria-valuenow={line().a}
                   aria-label={`Line between ${nameOfSide(line().split.a)} and ${nameOfSide(line().split.b)}. Arrow keys move it, Enter shows what you can do, Delete rubs it out.`}
-                  style={row()
-                    ? { left: px(line().x), top: px(line().y), height: px(line().length) }
-                    : { left: px(line().x), top: px(line().y), width: px(line().length) }}
+                  style={{
+                    left: px(line().x),
+                    top: px(line().y),
+                    height: row() ? px(line().length) : undefined,
+                    width: row() ? undefined : px(line().length),
+                    "--line-width": lineLook(line()).width === undefined ? undefined : px(lineLook(line()).width!),
+                    "--line-style": lineLook(line()).style,
+                    "--line-color": lineLook(line()).color,
+                  }}
                   onPointerDown={(event) => startLine(event, line())}
                   onKeyDown={(event) => lineKey(event, line())}
                 />
@@ -560,6 +588,7 @@ export function Arrange() {
                   ...(part().h < size().h ? ["height"] as const : []),
                 ]}
                 keep={(axis) => keep(part().space.id, axis)}
+                look={session.editingId() !== null && part().space.items.length > 0 ? () => void styleSpaceOf(part().space.id) : undefined}
                 swap={() => { setSwapFrom(part().space.id); setOpen(null); }}
                 remove={() => removeSpace(part().space.id)}
               />
@@ -570,9 +599,12 @@ export function Arrange() {
               <LinePanel
                 byKey={byKey}
                 style={line().split.dir === "row"
-                  ? panelPlace(line().x + 14, line().y + line().length / 2 - 60, 120)
-                  : panelPlace(line().x + line().length / 2 - PANEL_WIDTH / 2, line().y + 14, 120)}
+                  ? panelPlace(line().x + 14, line().y + line().length / 2 - 130, 420)
+                  : panelPlace(line().x + line().length / 2 - PANEL_WIDTH / 2, line().y + 14, 420)}
                 close={shut}
+                line={line().split.line ?? {}}
+                preview={(change) => setLineInHand({ id: line().split.id, change })}
+                change={(change) => changeLine(line().split.id, change)}
                 evenOut={() => evenOut(line().split.id)}
                 rubOut={() => rubOut(line().split.id)}
               />

@@ -108,10 +108,12 @@ function makeDock() {
       return panel;
     }),
     get panels() { return [...panels.values()]; },
+    groups: [],
     getPanel: vi.fn((id: string) => panels.get(id)),
     getGroup: vi.fn((id: string) => id === group.id ? group : undefined),
     layout: vi.fn(),
     onDidLayoutFromJSON: vi.fn(() => ({ dispose: vi.fn() })),
+    onDidAddGroup: vi.fn(() => ({ dispose: vi.fn() })),
     onDidRemoveGroup: vi.fn(() => ({ dispose: vi.fn() })),
     onDidLayoutChange: vi.fn((callback: (event: { reasons: ReadonlySet<string> }) => void) => {
       dock.layoutCallback = callback;
@@ -144,6 +146,7 @@ function makeDock() {
     const areaApi = {
       fromJSON: vi.fn(),
       panels: [],
+      groups: [],
       clear: vi.fn(),
       toJSON: vi.fn(() => ({
         grid: {
@@ -158,6 +161,7 @@ function makeDock() {
       getGroup: vi.fn(() => undefined),
       layout: vi.fn(),
       onDidLayoutFromJSON: vi.fn(() => ({ dispose: vi.fn() })),
+      onDidAddGroup: vi.fn(() => ({ dispose: vi.fn() })),
       onDidRemoveGroup: vi.fn(() => ({ dispose: vi.fn() })),
       onDidLayoutChange: vi.fn(() => ({ dispose: vi.fn() })),
       onDidMovePanel: vi.fn(() => ({ dispose: vi.fn() })),
@@ -956,11 +960,17 @@ describe("fallback workspace", () => {
     expect(dock.api.fromJSON.mock.calls[0][0].panels["panel-note"].title).toBe("Alpha");
     expect(dock.api.fromJSON.mock.calls[0][0].panels["panel-note"].contentComponent).toBe("note");
 
-    const edited = declaredLayout("Bravo");
+    const edited = { ...declaredLayout("Bravo"), raw: { id: "alpha", root: { tabs: [] } } };
     setState("layoutRegistry", { layouts: [edited], diagnostics: [] });
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(dock.api.fromJSON).toHaveBeenCalledTimes(2);
     expect(dock.api.fromJSON.mock.calls[1][0].panels["panel-note"].title).toBe("Bravo");
+
+    // A look or a line changes how the layout is drawn, so the panels stay where they are.
+    const drawn = { ...edited, hash: "drawn", raw: { id: "alpha", root: { tabs: [], look: "quiet" } } };
+    setState("layoutRegistry", { layouts: [drawn], diagnostics: [] });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(dock.api.fromJSON).toHaveBeenCalledTimes(2);
 
     setState("activeLayoutId", null);
     await new Promise((resolve) => setTimeout(resolve, 0));

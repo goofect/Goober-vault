@@ -23,6 +23,8 @@
   --fg: var(--text-primary);
   --fg-muted: var(--text-secondary);
   --line: var(--border-subtle);
+  --app-surface: var(--surface-base);
+  --app-line: var(--line);     /* the line between spaces, where a space has its own colors */
   --app-accent: var(--accent); /* the accent as set for the app, where a note mixes its own */
   --accent-strong: #1f45a3;  /* a link under the pointer */
   --danger: #b42318;
