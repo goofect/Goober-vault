@@ -301,13 +301,15 @@ Styles for view blocks and canvas cards are scoped by `data-scope-id`, with `@sc
 
 The chosen sidebar tab is underlined, so color is not its only mark, and the tabs control one tab panel named by it.
 
-### The look the app starts with
+### The built-in look
 
-Minimal vintage: one ruled sheet on blush paper, plum ink, and a red mark (`REQ-WRK-33`). Dark turns it around, with cream ink on plum.
+The look built into the app is plain (`REQ-WRK-33`): neutral gray surfaces, a blue accent, the device's own typefaces, square corners, no mark and no glow. It is what shows where a theme sets nothing, so it is also what a folder shows when it has a theme or a layout of its own and names no theme, or after the starting files are removed.
 
-- **Lines.** A margin of paper goes around the window, and a thin line (`--border-subtle`) around and between everything. Corners are square (`--radius`) and nothing has a shadow (`--shadow`). The folder's name, the note's path, and the head of a properties panel share one height, `--bar-height`, so their line runs across the window. On a narrow window the margin goes.
-- **Typefaces.** IBM Plex Mono for the app's words and for text (`--font-ui`, `--font-text`, `--font-code`), and Poppins for names and headings (`--font-heading`). Both ship with the app under the SIL Open Font License 1.1; the license texts are in `font-licenses.txt` beside the app's page. A letter neither has is drawn in the device's own font.
-- **The mark.** `--ornament` is for shapes and lines and never for text, since it does not reach 4.5:1. The open note is bold with a small burst where its icon was. A link in a note keeps the text's color and has a thick line of `--ornament` under it.
+The design a folder starts with is Minimal Vintage, saved as ordinary files (`REQ-WRK-50`): one ruled sheet on blush paper, plum ink, and a red mark. Dark turns it around, with cream ink on plum.
+
+- **Lines.** A margin goes around the window, and a thin line (`--border-subtle`) around and between everything. Corners are square (`--radius`) and nothing has a shadow (`--shadow`). The folder's name, the note's path, and the head of a properties panel share one height, `--bar-height`, so their line runs across the window. On a narrow window the margin goes.
+- **Typefaces.** The starting design names IBM Plex Mono for the app's words and for text (`--font-ui`, `--font-text`, `--font-code`), and Poppins for names and headings (`--font-heading`). Both ship with the app under the SIL Open Font License 1.1; the license texts are in `font-licenses.txt` beside the app's page. A letter neither has is drawn in the device's own font.
+- **The mark.** A theme draws one with `--ornament-shape`; the starting design draws a small burst. `--ornament` is for shapes and lines and never for text, since it need not reach 4.5:1. The open note is bold, with the mark where its icon was. A link in a note keeps the text's color and has a thick line of `--ornament` under it.
 - **Changing it.** A theme that sets `--color-accent` moves the mark along with it, and one that sets `--font-text` moves the headings along with the text, as does a look with its own typeface. A look with its own colors draws the mark in a color near its own text.
 
 ### A look for one note

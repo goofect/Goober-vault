@@ -2108,14 +2108,14 @@ A layout MUST be able to hold a row of buttons (`buttons`) and a line of text (`
 - **Basis:** INV-OPEN-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#layouts)
 
-#### REQ-WRK-33: The app ships its own look, typefaces included
+#### REQ-WRK-33: A plain look is built in, and the starting typefaces ship
 
-The look the app starts with MUST be the same on every device, so the typefaces it names MUST ship with the app, with their licenses, and MUST NOT be fetched. It MUST exist in light and dark with the contrast of `REQ-WRK-13`. A mark that color alone would carry MUST have a shape or a weight as well. A theme, a look, or the vault's own CSS MUST be able to replace all of it, and a typeface chosen for a note or for all notes MUST reach the headings too.
+The look built into the app MUST be plain: neutral surfaces, one accent, the device's own typefaces, and no marks or glow. It MUST exist in light and dark with the contrast of `REQ-WRK-13`. The design a folder starts with (`REQ-WRK-50`) MUST look the same on every device, so the typefaces it names MUST ship with the app, with their licenses, and MUST NOT be fetched. A mark that color alone would carry MUST have a shape or a weight as well. A theme, a look, or the vault's own CSS MUST be able to replace all of it, and a typeface chosen for a note or for all notes MUST reach the headings too.
 
-- **Done when:** `tokens.test.mjs`, `contrast_reference_matches_the_shipped_light_and_dark_tokens`, `a_font_only_theme_uses_the_readable_shipped_base_palette`, and "carries the tags of rules and the note's own look, and says when the look sets colors or a typeface" in `Editor.test.tsx` pass.
+- **Done when:** `tokens.test.mjs`, `contrast_reference_matches_the_shipped_light_and_dark_tokens`, `the_starter_theme_sets_its_own_look_over_the_plain_one`, `a_font_only_theme_uses_the_readable_shipped_base_palette`, and "carries the tags of rules and the note's own look, and says when the look sets colors or a typeface" in `Editor.test.tsx` pass.
 - **Approval:** approved
 - **Basis:** INV-OPEN-01
-- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#the-look-the-app-starts-with)
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#the-built-in-look)
 
 #### REQ-WRK-34: A picture button says its name
 

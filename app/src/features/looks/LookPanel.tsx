@@ -143,7 +143,7 @@ export function LookPanel(props: { styled: Styled }) {
   const [painting, setPainting] = createSignal(false);
 
   // What it looks like now, read from the window, so that a control starts where it is.
-  const [now, setNow] = createSignal({ font: "", heading: "", size: 16, spacing: 1.6, width: 660, color: "#25202f", background: "#f8f1ec", ornament: "#e7522c", weight: 400 });
+  const [now, setNow] = createSignal({ font: "", heading: "", size: 16, spacing: 1.6, width: 660, color: "#1f1f23", background: "#ffffff", ornament: "#1d4ed8", weight: 400 });
   const measure = () => {
     setSeen((count) => count + 1);
     const thing = element();
@@ -161,7 +161,7 @@ export function LookPanel(props: { styled: Styled }) {
       width: Math.round(Number.parseFloat(column ? getComputedStyle(column).maxWidth : "") || 660),
       color: style.color,
       background: behind(thing) || style.backgroundColor,
-      ornament: style.getPropertyValue("--ornament").trim() || "#e7522c",
+      ornament: style.getPropertyValue("--ornament").trim() || "#1d4ed8",
       weight: Number(style.fontWeight) || 400,
     });
   };
