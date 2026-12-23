@@ -77,9 +77,9 @@ The style maker opens from the palette (`style.maker.open`) as a sheet. It never
 
 **Picking a target.** Hover outlines the part under the pointer, and a click chooses it. The target is also available from a list. A target is always built from the hook attributes in section 18 (`data-part`, `data-panel-kind`, `data-style`), never from class names, so what it writes keeps working across releases.
 
-**Controls** (closed list): text color, background color, font family, font size, font weight, padding, margin, gap, border width, border style, border color, border radius, opacity, hide, and for a note also text width and line spacing. A value must be valid CSS for its property, and the maker rejects the rest. The editor's vertical metrics are protected (section 13), so line spacing writes the tokens that set them: `--editor-line-height` and `--editor-h1-line-height` to `--editor-h6-line-height`. Text width writes `--measure`. The text size of a space writes `--text-size`.
+**Controls** (closed list): text color, background color, font family, font size, font weight, padding, margin, gap, border width, border style, border color, border radius, opacity, hide, and for a note also text width, line spacing, the heading typeface, and graphics. A value must be valid CSS for its property, and the maker rejects the rest. The editor's vertical metrics are protected (section 13), so line spacing writes the tokens that set them: `--editor-line-height` and `--editor-h1-line-height` to `--editor-h6-line-height`. Text width writes `--measure`. The text size of a space writes `--text-size`. The heading typeface writes `--font-heading`, and graphics write `--graphic-burst`, `--graphic-curl`, and `--ornament`.
 
-**Built so far.** The app offers the maker for a note's look, from "Style this note", and for the look of one space or every space of a layout, from "Style this space, or every space" ([details](spec/workbench-and-styling.md#a-look-for-spaces-and-lines)). Picking another part of the window, and the global look, are not built.
+**Built so far.** The app offers the maker for a note's look, from "Style this note", for the look of one space or every space of a layout, from "Style this space, or every space" ([details](spec/workbench-and-styling.md#a-look-for-spaces-and-lines)), and for the tabs, the status bar, and the menus from the same panel ([details](spec/workbench-and-styling.md#a-look-for-tabs-the-status-bar-and-menus)). Picking a target by pointing at it, other parts of the window, and the global look are not built.
 
 **Where a change goes.**
 
@@ -254,7 +254,7 @@ These attributes are the supported way to select app parts. The build provides t
 
 | Attribute | Values |
 | ----- | ----- |
-| `data-part` | `workbench`, `titlebar`, `sidebar`, `dock`, `pane`, `tab`, `statusbar`, `palette`, `editor`, `space` |
+| `data-part` | `workbench`, `titlebar`, `sidebar`, `dock`, `pane`, `tab`, `statusbar`, `palette`, `editor`, `space`, `menu` |
 | `data-panel-kind` | The closed panel kinds: `editor`, `file_tree`, `record`, `list`, `table`, `board`, `tree`, `diagnostics`, `canvas`, `search`, `tags`, `outline`, `links`, `buttons`, `heading` (D31) |
 | `data-active-theme` | The active theme's id, on `:root`. Absent for the built-in look |
 | `data-theme` | `light` or `dark`, on `:root`, once a person has chosen one. Absent while the app follows the system |

@@ -1,5 +1,6 @@
 import { type Component, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { Dynamic } from "solid-js/web";
+import { dressOf, surfaceOf } from "../looks/looks";
 
 export interface MenuItem {
   label: string;
@@ -73,8 +74,10 @@ export function ContextMenu() {
           <div
             ref={el}
             class="context-menu"
+            data-part="menu"
+            {...dressOf("menus")}
             role="menu"
-            style={{ left: `${Math.max(4, Math.min(m().x, window.innerWidth - 240))}px`, top: `${Math.max(4, Math.min(m().y, window.innerHeight - 30 * m().items.length - 24))}px` }}
+            style={{ "--space-surface": surfaceOf("menus"), left: `${Math.max(4, Math.min(m().x, window.innerWidth - 240))}px`, top: `${Math.max(4, Math.min(m().y, window.innerHeight - 30 * m().items.length - 24))}px` }}
             onKeyDown={onKeyDown}
           >
             <For each={m().items}>
