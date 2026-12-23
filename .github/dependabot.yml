@@ -1,0 +1,12 @@
+# Keeps the commit pins in .github/ current: one pull request a week for all actions together.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directories:
+      - /
+      - /.github/actions/*
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
