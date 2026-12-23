@@ -32,6 +32,7 @@ export function installTooltips(keysFor: (command: string) => string = () => "")
   const box = document.createElement("div");
   box.className = "app-tooltip";
   box.id = "app-tooltip";
+  box.setAttribute("data-part", "tooltip");
   box.setAttribute("role", "tooltip");
   box.setAttribute("popover", "manual");
 
