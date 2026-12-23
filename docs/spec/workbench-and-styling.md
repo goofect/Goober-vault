@@ -299,6 +299,19 @@ Styles for view blocks and canvas cards are scoped by `data-scope-id`, with `@sc
 
 The chosen sidebar tab is underlined, so color is not its only mark, and the tabs control one tab panel named by it.
 
+### Editing a theme
+
+"Edit theme" in the palette opens a panel beside the workspace for the theme drawn now (`REQ-WRK-54`). It takes the style panel's place, and the style panel takes it back while open.
+
+- **What it changes.** Colors, through the app's own color picker, with an opacity for lines, the selection and the highlight. Shapes and spacing. The four typefaces. Gradients and shadow lists, typed as text.
+- **Saving.** Each change is one save. The core checks the whole result with the reader that loads themes, and refuses a value it would not load, with its reason. A file that changed since the editor read it is left as it is, and the panel reads it again.
+- **The file.** Only what changed is rewritten. Members keep their order, and a byte order mark and CRLF line endings are kept. The file is written as indented JSON.
+- **Light and dark.** A theme has one set of colors for both, or its own set for dark. The moon button gives dark its own, starting from the shared ones, or takes it away. Colors then go to whichever is shown.
+- **A new theme** is empty and looks plain. A copy takes the theme's stylesheet with it. Neither replaces a file, and the new one becomes this device's choice (`REQ-WRK-52`). With no theme drawn, the panel offers to make one.
+- **Undo and redo** last while the panel is open on the same theme.
+
+A theme is deleted by deleting its file.
+
 ### The built-in look
 
 The look built into the app is plain (`REQ-WRK-33`): neutral gray surfaces, a blue accent, the device's own typefaces, square corners, no mark and no glow. It is what shows where a theme sets nothing.

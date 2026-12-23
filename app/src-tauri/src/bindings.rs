@@ -47,8 +47,8 @@ use notes_core::query::{
 use notes_core::rules::{RuleEvaluation, RuleStyleDescriptor, RuleStyleTokens, RuleTarget};
 use notes_core::source_offset::SourceEdit;
 use notes_core::theme::{
-    ThemeChoice, ThemeDiagnostic, ThemeDiagnosticKind, ThemeDiagnosticSeverity, ThemeList,
-    ThemeLoad,
+    ThemeChoice, ThemeDiagnostic, ThemeDiagnosticKind, ThemeDiagnosticSeverity, ThemeDocument,
+    ThemeList, ThemeLoad,
 };
 use notes_core::transfer::{
     BackupOptions, BackupReport, ImportReport, ManifestEntry, TransferItem,
@@ -342,6 +342,7 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         ThemeLoad,
         ThemeChoice,
         ThemeList,
+        ThemeDocument,
         TreeEntry,
         VaultEnvelope,
         VaultEvent,

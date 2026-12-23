@@ -35,6 +35,7 @@ pub mod metadata;
 pub mod migrate;
 pub mod note;
 pub mod ops;
+mod ordered_json;
 mod platform;
 pub mod predicates;
 pub mod query;

@@ -1,0 +1,15 @@
+/* What the theme editor adds to the style panel's look (looks.css). Loaded with the editor. */
+@layer shell {
+  .theme-editor .look-block { overflow: hidden auto; }
+  .theme-name { padding: calc(3 * var(--space)); }
+  .theme-editor .look-drawer { flex: 1; align-content: start; }
+  .theme-swatches { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: calc(2 * var(--space)); }
+  .look-panel .theme-swatches > .look-icon { width: auto; height: 42px; padding: 4px; border: 1px solid var(--look-line); }
+  .look-panel .theme-swatches > .look-icon[aria-pressed="true"] { background: var(--ornament); }
+  .theme-swatch { width: 100%; height: 100%; box-shadow: 0 0 0 1px color-mix(in srgb, currentColor 50%, transparent); }
+  .theme-swatches .look-mark { bottom: 1px; }
+  .theme-choices { display: flex; flex-wrap: wrap; gap: calc(1.5 * var(--space)); }
+  .theme-choices button { padding: var(--space) calc(2.5 * var(--space)); border: 1px solid var(--look-line); border-radius: 0; background: transparent; color: inherit; }
+  .theme-choices button[aria-pressed="true"] { background: var(--ornament); }
+  .theme-paint { text-align: start; }
+}

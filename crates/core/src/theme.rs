@@ -15,7 +15,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use ts_rs::TS;
 
+mod edit;
 mod values;
+
+pub use edit::{ThemeDocument, preview_theme};
+pub(crate) use edit::{copy_bytes, empty_bytes, read_document, rewrite, theme_bytes};
 
 const MAX_BINDINGS_BYTES: u64 = 64 * 1024;
 const MAX_THEME_BYTES: u64 = 1_048_576;
@@ -857,7 +861,8 @@ fn parse_flat_theme(
     let sets_nothing = shared.is_empty()
         && light.as_ref().is_none_or(BTreeMap::is_empty)
         && dark.as_ref().is_none_or(BTreeMap::is_empty);
-    if sets_nothing && !tokens.contains_key("--window-material") {
+    // An empty theme is the plain look, which is where a new one starts (REQ-WRK-54).
+    if sets_nothing && !tokens.is_empty() && !tokens.contains_key("--window-material") {
         return Err(ThemeError::invalid(
             "The token file does not define any supported semantic theme tokens.",
         ));
