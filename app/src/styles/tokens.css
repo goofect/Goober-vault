@@ -3,17 +3,17 @@
 :root {
   color-scheme: light;
 
-  --surface-base: #f8f1ec;
-  --surface-elevated: #f5e6dd;
-  --surface-overlay: #fcf8f5;
-  --border-subtle: #7a6e79;  /* the thin ruled line around and between everything */
-  --border-control: #7d7180;  /* edge of a text field or menu: 3:1 against every surface (WCAG 1.4.11) */
+  --surface-base: #ffffff;
+  --surface-elevated: #f4f4f5;
+  --surface-overlay: #ffffff;
+  --border-subtle: #d4d4d8;  /* the thin ruled line around and between everything */
+  --border-control: #7a7a82;  /* edge of a text field or menu: 3:1 against every surface (WCAG 1.4.11) */
   --border-width: 1px;
-  --text-primary: #25202f;
-  --text-secondary: #5f5460;
-  --accent: #a53115;
+  --text-primary: #1f1f23;
+  --text-secondary: #55555e;
+  --accent: #1d4ed8;
   --accent-contrast: #ffffff;
-  --ornament: #e7522c;        /* marks and lines, never text: it reaches 3:1, not 4.5:1 */
+  --ornament: #1d4ed8;        /* marks and lines, never text: it reaches 3:1, not 4.5:1 */
   --burst: polygon(50% 0%, 54% 31%, 69% 4%, 61% 34%, 85% 15%, 66% 39%, 96% 31%, 69% 46%, 100% 50%, 69% 54%, 96% 69%, 66% 61%, 85% 85%, 61% 66%, 69% 96%, 54% 69%, 50% 100%, 46% 69%, 31% 96%, 39% 66%, 15% 85%, 34% 61%, 4% 69%, 31% 54%, 0% 50%, 31% 46%, 4% 31%, 34% 39%, 15% 15%, 39% 34%, 31% 4%, 46% 31%);
   --curl: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 102 60' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='M3 45c9 14 27 12 33-3 5-13-7-19-11-9-4 12 12 21 25 11 12-9 12-27 3-27-10 0-7 20 8 19 14-1 17-20 29-23 5-1 8 1 9 5'/%3E%3C/svg%3E");
   --focus-ring: 2px solid var(--accent);
@@ -29,20 +29,20 @@
   --app-surface: var(--surface-base);
   --app-line: var(--line);     /* the line between spaces, where a space has its own colors */
   --app-accent: var(--accent); /* the accent as set for the app, where a note mixes its own */
-  --accent-strong: #7d230d;  /* a link under the pointer */
+  --accent-strong: #1e3a8a;  /* a link under the pointer */
   --danger: #9b1440;
   --danger-bg: #fbe3e6;
-  --danger-contrast: #25202f;
-  --selection: rgb(165 49 21 / 0.09);
-  --mark: rgb(247 175 72 / 0.45);   /* ==highlight== */
-  --code-bg: #efe1d8;
+  --danger-contrast: #1f1f23;
+  --selection: rgb(29 78 216 / 0.09);
+  --mark: rgb(250 204 21 / 0.4);   /* ==highlight== */
+  --code-bg: #efeff1;
   --tag-surface: var(--code-bg);  /* one value of several: a tag in a list of values */
   --shadow: none;             /* a ruled edge sets a menu apart, not a shadow */
 
-  --font-ui: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --font-ui: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-text: var(--font-ui);
-  --font-heading: Poppins, "Avenir Next", "Century Gothic", system-ui, sans-serif;
-  --font-code: var(--font-ui);
+  --font-heading: var(--font-ui);
+  --font-code: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --text-size: 14px;
   --label-size: 12px;         /* section labels and the status bar */
   --code-size: 13px;
@@ -61,8 +61,8 @@
   --editor-h6-line-height: 19.8px;
 
   --space: calc(4px * var(--density-scale)); /* every gap is a multiple of this */
-  --frame-gap: calc(3 * var(--space)); /* paper around the window */
-  --ornament-mark: var(--ornament);    /* fill of the small marks; a look may draw none */
+  --frame-gap: calc(3 * var(--space)); /* room around the window */
+  --ornament-mark: transparent;    /* fill of the small marks; a look may draw none */
   --surface-window: var(--surface-base); /* behind the frame and between spaces */
   --pane-gap: 0px;            /* between spaces */
   --pane-shadow: none;        /* under each space */
@@ -71,9 +71,10 @@
   --label-transform: none;    /* status bar and tabs */
   --label-spacing: normal;
   --display-size: 1.6em;      /* a layout's heading */
-  --ornament-icon: none;      /* whether the open note keeps its icon under the mark */
-  --ornament-lead: block;     /* the mark before the folder's name */
-  --note-glow: radial-gradient(70% 45% at 55% 0, var(--surface-elevated), transparent);
+  --ornament-icon: inline;      /* whether the open note keeps its icon under the mark */
+  --ornament-lead: none;     /* the mark before the folder's name */
+  --ornament-clip: none;     /* the shape cut out of the open note's icon; a theme with a mark sets it */
+  --note-glow: none;
   --radius: 0;
   --radius-small: 0;
   --row-height: 28px;         /* shared workspace row baseline; virtualizers parse this token */

@@ -66,6 +66,8 @@ A dock may carry `size`, its share of the window from 0.02 to 0.9. Without one i
 
 **Sides.** `side.left`, `side.right` and `side.bottom` fold the dock on that side to its strip and open it again (`REQ-WRK-53`; Ctrl or Cmd, Alt and backslash for the right, Ctrl or Cmd and J for the bottom). They change this device only, and say so when the layout has nothing there.
 
+**A space's menu.** A right click on a space's tabs, buttons or background offers what the buttons do: fill the window, fold to a strip and, in a vault that can be written, style the space (`REQ-WRK-54`). A right click on a text field, the editor, selected text, a link, a picture or anything with a menu of its own is left to it.
+
 **Keeping a size.** A space or a dock may carry `keep`, such as `"keep": { "width": 240 }`, with a width, a height, or both, from 20 to 10,000 pixels (`REQ-WRK-29`). When the window changes size, it keeps that and the others share the rest in their own proportion. A width kept by one space holds for the whole column it is in, and a height for the whole row. It gives way only when a space that stretches would get under 100 pixels, or when every space in the row keeps its size. A dock uses the direction it is sized in, takes at most half the window, and `keep` goes before `size`. A value that cannot be used is reported as `layout_keep_invalid`, and the space stretches. Dragging a space that keeps its size stores the new pixels in this device's `kept_sizes`.
 
 ### Floating pieces
@@ -157,17 +159,13 @@ A layout says where things are. It may also say what they look like and how much
 
 `note_bar` is `shown` (the usual) or `hidden` (`REQ-WRK-47`). The command `layout.note_bar` changes it. A hidden bar returns while the note cannot be saved, is in conflict, is read only, has stopped syncing or has a notice. Back and forward, and styling the note, keep their commands and keys. Another value is reported as `layout_note_bar_invalid`.
 
-The status bar is set with `status`, and the arrangement with `root` and `docks`. The one design the app writes is below.
+The status bar is set with `status`, and the arrangement with `root` and `docks`. How a folder names its opening layout is below.
 
-### The design a folder starts with
+### The layout a folder opens in
 
-When a folder with no theme and no layout of its own is opened to be written, the app saves these files (`REQ-WRK-50`):
+The app writes no theme and no layout on its own (`REQ-WRK-50`), so a new folder shows the built-in look and layout.
 
-- `themes/minimal-vintage.tokens.json` and `themes/bindings.json`, so layouts the person makes keep the theme.
-- `layouts/minimal-vintage.json`: the files at the left and the note.
-- `layouts.json`, holding `{ "default": "minimal-vintage" }`. It names the layout the folder opens in.
-
-They are ordinary files. `layouts.json` also says the folder is set up, so a theme or layout that is deleted does not come back. A name of a layout that is not there opens the built-in one, and a file that cannot be read is reported as `layout_default_invalid`.
+`layouts.json`, holding `{ "default": "<layout id>" }`, names the layout a folder opens in. A name of a layout that is not there opens the built-in one, and a file that cannot be read is reported as `layout_default_invalid`.
 
 ## Note tabs
 
@@ -303,13 +301,13 @@ Styles for view blocks and canvas cards are scoped by `data-scope-id`, with `@sc
 
 The chosen sidebar tab is underlined, so color is not its only mark, and the tabs control one tab panel named by it.
 
-### The look the app starts with
+### The built-in look
 
-Minimal vintage: one ruled sheet on blush paper, plum ink, and a red mark (`REQ-WRK-33`). Dark turns it around, with cream ink on plum.
+The look built into the app is plain (`REQ-WRK-33`): neutral gray surfaces, a blue accent, the device's own typefaces, square corners, no mark and no glow. It is what shows where a theme sets nothing.
 
-- **Lines.** A margin of paper goes around the window, and a thin line (`--border-subtle`) around and between everything. Corners are square (`--radius`) and nothing has a shadow (`--shadow`). The folder's name, the note's path, and the head of a properties panel share one height, `--bar-height`, so their line runs across the window. On a narrow window the margin goes.
-- **Typefaces.** IBM Plex Mono for the app's words and for text (`--font-ui`, `--font-text`, `--font-code`), and Poppins for names and headings (`--font-heading`). Both ship with the app under the SIL Open Font License 1.1; the license texts are in `font-licenses.txt` beside the app's page. A letter neither has is drawn in the device's own font.
-- **The mark.** `--ornament` is for shapes and lines and never for text, since it does not reach 4.5:1. The open note is bold with a small burst where its icon was. A link in a note keeps the text's color and has a thick line of `--ornament` under it.
+- **Lines.** A margin goes around the window, and a thin line (`--border-subtle`) around and between everything. Corners are square (`--radius`) and nothing has a shadow (`--shadow`). The folder's name, the note's path, and the head of a properties panel share one height, `--bar-height`, so their line runs across the window. On a narrow window the margin goes.
+- **Typefaces.** IBM Plex Mono and Poppins ship with the app under the SIL Open Font License 1.1, for a theme or a look to name; the license texts are in `font-licenses.txt` beside the app's page. The built-in look uses the device's own typefaces.
+- **The mark.** A theme draws one with `--ornament-shape`. `--ornament` is for shapes and lines and never for text, since it need not reach 4.5:1. The open note is bold, with the mark, where there is one, in place of its icon. A link in a note keeps the text's color and has a thick line of `--ornament` under it.
 - **Changing it.** A theme that sets `--color-accent` moves the mark along with it, and one that sets `--font-text` moves the headings along with the text, as does a look with its own typeface. A look with its own colors draws the mark in a color near its own text.
 
 ### A look for one note

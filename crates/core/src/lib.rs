@@ -45,7 +45,6 @@ pub mod session;
 pub mod source_offset;
 #[cfg(test)]
 mod spec_schemas;
-pub mod starter;
 pub mod storage;
 pub mod style_maker;
 pub mod theme;
