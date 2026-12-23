@@ -1778,4 +1778,72 @@ fn a_theme_leaves_none_of_the_base_looks_colors_or_shapes_behind() {
     );
     assert_eq!(values(shared, "--burst"), Some("none"));
     assert_eq!(values(shared, "--ornament-mark"), Some("transparent"));
+    assert_eq!(values(shared, "--ornament-icon"), Some("inline"));
+}
+
+#[test]
+fn contrasting_designs_each_load_whole_with_a_light_and_a_dark() {
+    let themes =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/designs/themes");
+    for id in ["quiet", "workbench", "cards", "poster"] {
+        let loaded = load_theme(&themes, Some(id));
+        assert!(
+            loaded.diagnostics.is_empty(),
+            "{id}: {:?}",
+            loaded.diagnostics
+        );
+        // Nothing a theme can set is left to the built-in look.
+        for name in [
+            "--font-ui",
+            "--font-heading",
+            "--radius",
+            "--border-width",
+            "--space",
+            "--frame-gap",
+            "--shadow",
+        ] {
+            assert!(
+                loaded.css_variables.contains_key(name),
+                "{id} leaves {name}"
+            );
+        }
+        for variables in [&loaded.light_css_variables, &loaded.dark_css_variables] {
+            for name in [
+                "--surface-base",
+                "--text-primary",
+                "--border-subtle",
+                "--accent",
+                "--ornament",
+                "--selection",
+                "--mark",
+            ] {
+                assert!(
+                    values(variables.as_ref(), name).is_some(),
+                    "{id} leaves {name}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_hard_shadow_and_case_choices_become_page_values() {
+    let loaded = bound_theme(
+        r##""tokens":{"--shadow-size":"6px","--shadow-style":"hard","--heading-case":"uppercase",
+            "--label-tracking":"0.08em","--pane-style":"raised"}"##,
+    );
+    assert!(loaded.diagnostics.is_empty(), "{:?}", loaded.diagnostics);
+    let shared = Some(&loaded.css_variables);
+    assert_eq!(
+        values(shared, "--shadow"),
+        Some("6px 6px 0 var(--text-primary)")
+    );
+    assert_eq!(values(shared, "--heading-transform"), Some("uppercase"));
+    assert_eq!(values(shared, "--label-spacing"), Some("0.08em"));
+    assert_eq!(values(shared, "--pane-shadow"), Some("var(--shadow)"));
+    let rejected = bound_theme(r##""tokens":{"--heading-case":"url(x)"}"##);
+    assert_eq!(
+        rejected.diagnostics[0].kind,
+        ThemeDiagnosticKind::InvalidTheme
+    );
 }
