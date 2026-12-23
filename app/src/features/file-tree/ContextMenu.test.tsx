@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { render } from "solid-js/web";
 import { describe, expect, it, vi } from "vitest";
-import { attachContextMenu, ContextMenu, openMenu } from "./ContextMenu";
+import { attachContextMenu, ContextMenu, keyLabel, openMenu } from "./ContextMenu";
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const escape = () => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
@@ -82,4 +82,9 @@ describe("context menu items and keys", () => {
     dispose();
     document.body.replaceChildren();
   });
+});
+
+it("writes arrow keys as arrows", () => {
+  expect(keyLabel("Mod+Alt+Arrowleft")).toBe("Ctrl+Alt+←");
+  expect(keyLabel("Alt+ArrowDown")).toBe("Alt+↓");
 });

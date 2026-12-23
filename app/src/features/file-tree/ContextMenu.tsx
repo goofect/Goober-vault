@@ -19,10 +19,13 @@ export interface MenuItem {
 }
 
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
+const ARROWS: Record<string, string> = { left: "←", right: "→", up: "↑", down: "↓" };
 /** "Mod+Shift+N" as this platform writes it. */
 export function keyLabel(keys: string): string {
-  if (!MAC) return keys.replace("Mod", "Ctrl");
-  return keys
+  // The registry writes an arrow key by the browser's name for it, such as "Arrowleft".
+  const written = keys.replace(/Arrow(left|right|up|down)/i, (_, way: string) => ARROWS[way.toLowerCase()]);
+  if (!MAC) return written.replace("Mod", "Ctrl");
+  return written
     .replace("Mod+", "⌘").replace("Shift+", "⇧").replace("Alt+", "⌥").replace("Backspace", "⌫")
     .replace(/\+/g, "");
 }
