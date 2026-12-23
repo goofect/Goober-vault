@@ -51,8 +51,16 @@ jobs:
             librsvg2-dev \
             wget
 
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest@0.9.154
+
+      # nextest runs the tests of every binary side by side; `cargo test` runs one binary at a
+      # time. It does not run documentation examples, so those have their own line.
       - name: Rust tests and bindings
-        run: node tools/work.mjs check --only 'rust tests'
+        run: |
+          cargo nextest run --workspace --profile ci
+          cargo test --workspace --doc
 
       - name: Clippy
         run: node tools/work.mjs check --only clippy
