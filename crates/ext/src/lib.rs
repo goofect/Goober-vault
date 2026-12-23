@@ -2053,7 +2053,9 @@ mod tests {
                 Limits {
                     memory_mib: Some(1),
                     fuel: None,
-                    timeout_ms: Some(1),
+                    // The same limit also covers the clean call below, which a busy runner can
+                    // hold for more than a millisecond; the endless loop times out at any limit.
+                    timeout_ms: Some(250),
                 },
                 "extension.timeout",
                 Some(u64::MAX),
