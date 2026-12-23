@@ -25,6 +25,8 @@ import { toggleArrange } from "./features/arrange/arrangeState";
 import { openLookPanel, styleSpace } from "./features/looks/looks";
 import { LAYOUT_MAKER_ACTIONS, openLayoutMaker, runLayoutMakerAction } from "./features/workspace/layoutMakerState";
 import { goBack, goForward } from "./features/history/noteHistory";
+import { toggleNoteBar } from "./features/workspace/layoutSetting";
+import { placeStatus, resetStatus, toggleStatusPart } from "./features/metrics/statusSetting";
 import { keymapSpecificity, matchesKeymapWhen, type KeymapFocusContext } from "./keymapWhen";
 import { composing } from "./ime";
 
@@ -261,6 +263,15 @@ export const commands: Command[] = [
   { id: "layout.style", title: "Style this space, or every space", run: styleThisSpace },
   { id: "layout.fill", title: "Fill the window with this space, or show all", run: () => toggleFill() },
   { id: "layout.fold", title: "Fold this space to a strip, or open it", run: () => toggleFold() },
+  { id: "status.top", title: "Status bar: move to the top", run: () => void placeStatus("top") },
+  { id: "status.bottom", title: "Status bar: move to the bottom", run: () => void placeStatus("bottom") },
+  { id: "status.hide", title: "Status bar: hide", run: () => void placeStatus("hidden") },
+  { id: "status.reset", title: "Status bar: reset", run: () => void resetStatus() },
+  { id: "status.toggle.notes", title: "Status bar: show or hide the note count", run: () => void toggleStatusPart("notes") },
+  { id: "status.toggle.layout", title: "Status bar: show or hide the layout list", run: () => void toggleStatusPart("layout") },
+  { id: "status.toggle.arrange", title: "Status bar: show or hide Arrange", run: () => void toggleStatusPart("arrange") },
+  { id: "status.toggle.position", title: "Status bar: show or hide line and column", run: () => void toggleStatusPart("position") },
+  { id: "layout.note_bar", title: "Show or hide the bar over notes", run: () => void toggleNoteBar() },
   { id: "layout.arrange", title: "Arrange the layout", run: toggleArrange },
   { id: "layout.maker.open", title: "Open the layout maker", run: openLayoutMaker },
   ...LAYOUT_MAKER_ACTIONS.map((action) => ({

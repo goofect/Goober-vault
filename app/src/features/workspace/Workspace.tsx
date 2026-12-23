@@ -37,6 +37,7 @@ import { attachWorkspaceTransitionRoot, runWorkspaceTransition, skipWorkspaceTra
 import { frameTask } from "./frameTask";
 import { acceptsPanelDrop, createPanelGroupDragGhost, draggedPanelId, setPanelDragPayload } from "./workspaceDnd";
 import { FALLBACK_LAYOUT_KEY, FALLBACK_PANEL_IDS, fallbackLayoutDocument } from "./fallbackLayout";
+import { activeLayout } from "./layoutSetting";
 import { findPanel, findProblems, PROBLEMS_DOCK, PROBLEMS_PANEL, withoutProblems, withProblems } from "./problemsDock";
 import { nameTabs } from "./tabHooks";
 
@@ -455,12 +456,13 @@ const shapeOf = (raw: unknown) => {
     const { look: _look, line: _line, ...rest } = node as Record<string, unknown>;
     return Array.isArray(rest.children) ? { ...rest, children: rest.children.map(plain) } : rest;
   };
+  // The status bar, the theme and the note bar are drawn around the panels, so they rebuild none.
   const unplaced = (piece: unknown) => {
     if (piece === null || typeof piece !== "object") return piece;
     const { x: _x, y: _y, width: _width, height: _height, anchor: _anchor, bare: _bare, ...rest } = plain(piece) as Record<string, unknown>;
     return rest;
   };
-  const { root, docks, floating, ...rest } = raw as Record<string, unknown>;
+  const { root, docks, floating, status: _status, theme: _theme, note_bar: _noteBar, ...rest } = raw as Record<string, unknown>;
   const sides = docks !== null && typeof docks === "object" ? Object.entries(docks).map(([side, dock]) => [side, plain(dock)]) : docks;
   const pieces = Array.isArray(floating) ? floating.map(unplaced) : floating;
   return { whole: JSON.stringify(raw), plain: JSON.stringify([rest, plain(root), sides, pieces]) };
@@ -1709,6 +1711,8 @@ export function Workspace() {
       class="workspace workspace-shell"
       aria-label="Workspace"
       data-fallback={fallbackProtected() ? "" : undefined}
+      data-layout={state.activeLayoutId ?? undefined}
+      data-note-bar={activeLayout()?.spec.note_bar_hidden ? "hidden" : undefined}
       inert={arrangeOpen()}
       ref={shell}
       onClick={openStrip}
