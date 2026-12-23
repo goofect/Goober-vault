@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 const index = readFileSync("src/styles/index.css", "utf8");
-const css = readFileSync("src/styles/protected.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+const css = ["protected.css", "guards.css"].map((name) => readFileSync(`src/styles/${name}`, "utf8")).join("\n").replace(/\/\*[\s\S]*?\*\//g, "");
 const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, selector, body]) => ({
   selector: selector.trim(),
   declarations: body.split(";").map((part) => part.trim()).filter(Boolean),
@@ -18,6 +18,8 @@ describe("protected rules", () => {
     expect(index).toContain('@import "./protected.css" layer(tokens);');
     expect(layers.at(-1)).toBe("user-override");
     expect(layers.indexOf("tokens")).toBeLessThan(layers.indexOf("shell"));
+    // Loaded later than the others, so it names its layer itself.
+    expect(readFileSync("src/styles/guards.css", "utf8")).toContain("@layer tokens {");
     expect(rules.length).toBeGreaterThan(5);
     for (const { declarations } of rules) {
       for (const declaration of declarations) expect(declaration).toMatch(/ !important$/);
@@ -36,5 +38,15 @@ describe("protected rules", () => {
     ));
     const tokens = readFileSync("src/styles/tokens.css", "utf8");
     for (const [, token] of css.matchAll(/var\((--editor-[a-z0-9-]+)\)/g)) expect(tokens).toMatch(new RegExp(`${token}: [\\d.]+px;`));
+  });
+});
+
+describe("guards a person can switch off", () => {
+  it.each(["focus", "motion"])("hold the %s guard unless this device turned it off", (guard) => {
+    const held = rules.filter(({ selector }) => selector.includes(`[data-guard-${guard}="off"]`));
+    expect(held.length).toBeGreaterThan(0);
+    for (const { selector } of held) {
+      for (const one of selector.split(/,\s*\n/)) expect(one).toContain(`:root`);
+    }
   });
 });

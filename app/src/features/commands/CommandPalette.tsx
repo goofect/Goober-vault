@@ -4,6 +4,9 @@ import { errorText, host, type LinkSuggestion } from "../../host";
 import { openNote } from "../../state/vault";
 import { composing } from "../../ime";
 import { registerPaletteOpener, type PaletteMode } from "./paletteState";
+import { commandUsed, matching } from "./rank";
+import { commandIcons, type CommandIcon } from "./commandIcons";
+import { Dynamic } from "solid-js/web";
 
 interface CommandPaletteProps {
   commands?: readonly Command[];
@@ -37,15 +40,19 @@ export function CommandPalette(props: CommandPaletteProps = {}) {
       keys: keyLabelsForCommand(command.id, registry).join(" · ") || undefined,
     }));
   });
-  const visibleCommands = createMemo(() => {
-    const term = query().trim().toLocaleLowerCase();
-    return availableCommands().filter((command) => command.id !== "palette.open")
-      .filter((command) => `${command.title} ${command.id}`.toLocaleLowerCase().includes(term));
-  });
+  const visibleCommands = createMemo(() =>
+    matching(availableCommands().filter((command) => command.id !== "palette.open"), query()));
 
   /** The rows shown: commands, or notes to open. */
-  const items = createMemo<readonly { title: string; detail?: string; keys?: string; run(): void }[]>(() => {
-    if (mode() === "commands") return visibleCommands();
+  const items = createMemo<readonly { title: string; detail?: string; keys?: string; icon?: CommandIcon; run(): void }[]>(() => {
+    if (mode() === "commands") {
+      return visibleCommands().map((command) => ({
+        title: command.title,
+        keys: command.keys,
+        icon: commandIcons[command.id],
+        run: () => { commandUsed(command.id); command.run(); },
+      }));
+    }
     return (found()?.notes ?? []).map((note) => {
       const folder = note.path.includes("/") ? note.path : undefined;
       return {
@@ -163,6 +170,11 @@ export function CommandPalette(props: CommandPaletteProps = {}) {
                   runActive();
                 }}
               >
+                <Show when={mode() === "commands"}>
+                  <span class="command-palette-icon" aria-hidden="true">
+                    <Show when={item.icon}>{(icon) => <Dynamic component={icon()} />}</Show>
+                  </span>
+                </Show>
                 <span class="command-palette-title">{item.title}</span>
                 <Show when={item.detail}><span class="command-palette-detail">{item.detail}</span></Show>
                 <Show when={item.keys}><kbd>{item.keys}</kbd></Show>
