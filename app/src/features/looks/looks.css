@@ -1,0 +1,79 @@
+/* The panel that styles one note. Loaded with the panel, so none of it is in the startup CSS. */
+@layer shell {
+  .look-panel {
+    position: fixed;
+    z-index: 40;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: calc(2 * var(--space));
+    align-content: start;
+    box-sizing: border-box;
+    width: 300px;
+    max-height: calc(100vh - 16px);
+    padding: calc(3 * var(--space));
+    overflow: auto;
+    border: 1px solid var(--border-control);
+    border-radius: calc(2 * var(--radius));
+    background: var(--surface-overlay);
+    color: var(--text-primary);
+    box-shadow: var(--shadow);
+    font-size: var(--text-size);
+    outline: none;
+  }
+  .look-panel :is(button, input, select, summary, .look-square):focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+  .look-panel button:not(.link-button, .look-swatch, .look-used button) {
+    min-height: var(--button-height);
+    padding: 0 calc(2.5 * var(--space));
+    border: 0;
+    border-radius: var(--radius);
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+  }
+  .look-panel button:not(.link-button, .look-swatch, .look-used button):hover:not(:disabled) { background: var(--selection); }
+  .look-panel :disabled { opacity: 0.55; cursor: default; }
+  .look-head { display: flex; align-items: center; gap: var(--space); cursor: move; touch-action: none; }
+  .look-head h2 { flex: 1; min-width: 0; margin: 0; overflow: hidden; font-size: 1.1em; text-overflow: ellipsis; white-space: nowrap; }
+  .look-note { margin: 0; color: var(--text-secondary); }
+  .look-row { display: flex; align-items: center; gap: calc(2 * var(--space)); min-height: 30px; }
+  .look-row > :is(label, span:first-child):first-child { flex: none; width: 88px; }
+  .look-row :is(select, .look-text, input[type="number"]) {
+    flex: 1;
+    box-sizing: border-box;
+    min-width: 0;
+    height: var(--button-height);
+    padding: 0 calc(1.5 * var(--space));
+    border: 1px solid var(--border-control);
+    border-radius: var(--radius);
+    background: var(--surface-base);
+    color: inherit;
+    font: inherit;
+  }
+  .look-number { flex-wrap: wrap; column-gap: calc(1.5 * var(--space)); }
+  .look-number input[type="range"] { flex: 1; min-width: 40px; accent-color: var(--accent); }
+  .look-row input[type="number"] { flex: none; width: 54px; padding-inline: var(--space) 0; appearance: textfield; }
+  .look-row input[type="number"]::-webkit-inner-spin-button { display: none; }
+  .look-unit { color: var(--text-secondary); font-size: var(--label-size); }
+  .look-unit:empty { display: none; }
+  .look-panel .link-button { flex: none; font-size: var(--label-size); white-space: nowrap; }
+  .look-actions { display: flex; flex-wrap: wrap; gap: calc(3 * var(--space)); }
+  .look-panel details { border-top: 1px solid var(--border-subtle); padding-top: calc(2 * var(--space)); }
+  .look-panel details > :not(summary) { margin-top: calc(2 * var(--space)); }
+  .look-panel summary { cursor: pointer; }
+
+  .look-swatch { display: flex; flex: 1; align-items: center; gap: calc(2 * var(--space)); height: var(--button-height); padding: 0 var(--space); border: 1px solid var(--border-control); border-radius: var(--radius); background: transparent; color: inherit; font: inherit; font-variant-numeric: tabular-nums; cursor: pointer; }
+  .look-swatch-color { width: 32px; height: 18px; border-radius: 3px; box-shadow: inset 0 0 0 1px rgb(128 128 128 / 50%); }
+  .look-picker { display: grid; grid-template-columns: minmax(0, 1fr); gap: calc(2 * var(--space)); margin-top: calc(2 * var(--space)); }
+  .look-square { position: relative; height: 150px; border-radius: var(--radius); background: linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, var(--look-hue)); cursor: crosshair; touch-action: none; }
+  .look-point { position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1px rgb(0 0 0 / 60%); pointer-events: none; }
+  .look-hue { width: 100%; height: 14px; margin: 0; border-radius: 99px; background: linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00); appearance: none; cursor: pointer; }
+  .look-hue::-webkit-slider-thumb { width: 18px; height: 18px; border: 2px solid #fff; border-radius: 50%; background: transparent; box-shadow: 0 0 0 1px rgb(0 0 0 / 60%); appearance: none; }
+  .look-used { display: flex; flex-wrap: wrap; gap: calc(1.5 * var(--space)); }
+  .look-used button { width: 24px; height: 24px; padding: 0; border: 1px solid var(--border-control); border-radius: var(--radius-small); cursor: pointer; }
+
+  @media (pointer: coarse) {
+    .look-panel button, .look-row, .look-row :is(select, input) { min-height: 44px; }
+    .look-used button { width: 44px; }
+  }
+}

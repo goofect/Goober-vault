@@ -1,11 +1,49 @@
 /* Note editor and live preview. App-owned classes are styled in the editor layer. */
 /* In a note, "text size" is the size of the note's text. The app's own words keep --ui-size. */
-.editor { @apply flex flex-col min-h-0 min-w-0 h-full; --text-size: var(--note-size); font-size: var(--text-size); }
-.editor-bar, .editor-banner, .editor-rule-diagnostics, .editor-scroll > :not(.editor-title, .editor-surface) { font-size: var(--ui-size); }
+.editor { @apply flex flex-col min-h-0 min-w-0 h-full; --text-size: var(--note-size); font-size: var(--text-size); background-color: var(--surface-base); --editor-surface: transparent; }
 .note-extension { display: none; }
 /* A note's text has one size wherever the note shows, and a look on the note may change it. */
 .cm-editor { font-size: var(--note-size); }
-.editor .cm-editor { font-size: inherit; }
+.editor, .cm-editor { color: var(--text-primary); font-family: var(--font-text); }
+.editor .cm-editor { color: inherit; font-family: inherit; font-size: inherit; }
+/* A look is for the note's text. What the app says around it keeps the app's own type. */
+.editor-bar, .editor-banner, .editor-rule-diagnostics, .editor-scroll > :not(.editor-title, .editor-surface) {
+  font-family: var(--font-ui);
+  font-size: var(--ui-size);
+}
+/* A look with its own colors: the shades the app draws in follow the look's text color. */
+.editor[data-own-colors] {
+  --text-primary: currentColor;
+  --text-secondary: color-mix(in srgb, currentColor 72%, transparent);
+  --border-subtle: color-mix(in srgb, currentColor 20%, transparent);
+  --border-control: color-mix(in srgb, currentColor 55%, transparent);
+  --selection: color-mix(in srgb, currentColor 16%, transparent);
+  --code-bg: color-mix(in srgb, currentColor 9%, transparent);
+  --surface-elevated: color-mix(in srgb, currentColor 6%, transparent);
+  --accent: color-mix(in srgb, var(--app-accent) 40%, currentColor);
+  --bg-raised: var(--surface-elevated);
+  --fg: var(--text-primary);
+  --fg-muted: var(--text-secondary);
+  --line: var(--border-subtle);
+}
+/* The tick is drawn in the accent, since no color is sure to show on an accent made from the look's text color. */
+.editor[data-own-colors] .cm-lp-task:checked { background: transparent; }
+.editor[data-own-colors] .cm-lp-task:checked::before { background: var(--accent); }
+/* What a rule says about the whole note is drawn on the note, and not on what is in it. */
+.editor[style*="--rule-surface"] { background-color: var(--rule-surface); }
+.editor[style*="--rule-ink"] { color: var(--rule-ink); }
+.editor[style*="--rule-border"], .editor[style*="--rule-accent"] { border-inline-start: 2px solid var(--rule-border, var(--rule-accent)); }
+.editor[style*="--rule-opacity"] { opacity: var(--rule-opacity); }
+.editor > * {
+  --rule-accent: initial;
+  --rule-surface: initial;
+  --rule-ink: initial;
+  --rule-border: initial;
+  --rule-badge-text: initial;
+  --rule-badge-icon: initial;
+  --rule-opacity: initial;
+  --rule-strikethrough: initial;
+}
 
 
 .editor-bar {
@@ -152,7 +190,9 @@
   transform: translateX(-200%);
 }
 .editor-title {
-  @apply block mb-4 p-0 bg-transparent text-fg font-text font-bold border-0 min-w-0 text-ellipsis;
+  @apply block mb-4 p-0 bg-transparent font-bold border-0 min-w-0 text-ellipsis;
+  color: inherit;
+  font-family: inherit;
   unicode-bidi: plaintext;
   font-size: var(--title-size);
   line-height: 1.2;

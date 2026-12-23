@@ -21,7 +21,9 @@ const host = vi.hoisted(() => ({
   propertyInspector: vi.fn(async () => ({ task_statuses: [{ character: "v", label: "Verified", counts: "complete" }] })),
 }));
 vi.mock("../../host", () => ({ host, errorText: (error: unknown) => String(error) }));
+const ownRules = vi.hoisted(() => ({ show: (_: { tags?: string; variables: Record<string, string> }) => {} }));
 vi.mock("../rules", () => ({
+  followOwnRuleStyles: (_host: unknown, _path: string, apply: typeof ownRules.show) => { ownRules.show = apply; return () => {}; },
   followNoteRuleStyles: () => () => {},
   liveBlockEnd: () => null,
   ruleLineStyles: () => [],
@@ -30,6 +32,7 @@ vi.mock("../rules", () => ({
 
 import type { EditorBackend } from "./contract";
 import { Editor, type EditorProps } from "./Editor";
+import { adoptLooks } from "../looks/looks";
 
 let dispose: (() => void) | undefined;
 afterEach(() => {
@@ -72,6 +75,26 @@ describe("Editor landmarks", () => {
     expect(editor.tagName).toBe("DIV");
     expect(editor.getAttribute("role")).toBe("group");
     expect(editor.getAttribute("aria-label")).toBe("Editor");
+  });
+});
+
+describe("Editor looks", () => {
+  it("carries the tags of rules and the note's own look, and says when the look sets colors", async () => {
+    await open("Alpha.md", "a");
+    const editor = document.querySelector<HTMLElement>(".editor")!;
+    expect(editor.hasAttribute("data-style")).toBe(false);
+    ownRules.show({ tags: "late", variables: { "--rule-accent": "red" } });
+    adoptLooks({
+      looks: [{ name: "plain", by_hand: null, values: [{ property: "background-color", value: "#102040" }] }],
+      notes: { "Alpha.md": "plain", "Beta.md": "other" },
+    });
+    expect(editor.dataset.style).toBe("late plain");
+    expect(editor.hasAttribute("data-own-colors")).toBe(true);
+    expect(editor.style.getPropertyValue("--rule-accent")).toBe("red");
+    adoptLooks({ looks: [], notes: {} });
+    ownRules.show({ variables: {} });
+    expect(editor.hasAttribute("data-style")).toBe(false);
+    expect(editor.hasAttribute("data-own-colors")).toBe(false);
   });
 });
 

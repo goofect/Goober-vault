@@ -238,6 +238,7 @@ const RESERVED_CLASSES: &[&str] = &[
     "cm-link-preview-rect-fallback",
     "context-menu",
     "editor-block-drag-ghost",
+    "look-panel",
     "query-table-active-proxy",
     "theme-status-diagnostics",
     "workspace-drag-ghost",

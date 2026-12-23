@@ -19,6 +19,7 @@ import type { BlockMenuRequest } from "./features/editor/extensions";
 import { bringPanelForward } from "./features/workspace/panelsOnScreen";
 import { toggleFill, toggleFold } from "./features/workspace/filledSpace";
 import { toggleArrange } from "./features/arrange/arrangeState";
+import { openLookPanel } from "./features/looks/looks";
 import { LAYOUT_MAKER_ACTIONS, openLayoutMaker, runLayoutMakerAction } from "./features/workspace/layoutMakerState";
 import { keymapSpecificity, matchesKeymapWhen, type KeymapFocusContext } from "./keymapWhen";
 import { composing } from "./ime";
@@ -93,6 +94,13 @@ function zoom(change: ZoomChange) {
 function focusedNotePath(element: Element | null): string | null {
   // A pane that shows one note marks it; anywhere else the focused note is the open one.
   return element?.closest<HTMLElement>("[data-note-path]")?.dataset.notePath ?? state.current;
+}
+
+function styleNote() {
+  if (state.readOnly) return;
+  const note = focusedNotePath(document.activeElement);
+  if (note) openLookPanel(note);
+  else setState("notice", "Open a note first.");
 }
 
 function fillProperties() {
@@ -210,6 +218,7 @@ export const commands: Command[] = [
       if (e) void trash(e.path);
     },
   },
+  { id: "style.maker.open", title: "Style this note", run: styleNote },
   { id: "layout.fill", title: "Fill the window with this space, or show all", run: () => toggleFill() },
   { id: "layout.fold", title: "Fold this space to a strip, or open it", run: () => toggleFold() },
   { id: "layout.arrange", title: "Arrange the layout", run: toggleArrange },

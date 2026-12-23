@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { QueryDelta, QueryRow, RuleEvaluation } from "../../host";
 import { deliverQueryDelta } from "./queryDeltas";
 import type { LineStyles } from "./lineStyles";
-import { followNoteRuleStyles, liveBlockEnd, type RuleStyleBackend } from "./noteRuleStyles";
+import { followNoteRuleStyles, followOwnRuleStyles, liveBlockEnd, type OwnRuleStyles, type RuleStyleBackend } from "./noteRuleStyles";
 
 const rules = (value: string): RuleEvaluation => ({
   styles: [{ target: "block", set: { accent: value } }],
@@ -45,6 +45,31 @@ function backend(initial: QueryRow[]) {
   };
   return { api, unsubscribed };
 }
+
+describe("following what rules say about the note itself", () => {
+  it("applies the note target only, follows changes, and ends clean", async () => {
+    const entry = (value: string | null): QueryRow => ({
+      ...row("Record.md", null),
+      rules: value === null ? undefined : {
+        styles: [{ target: "note", set: { accent: value, style_tag: ["late"] } }, { target: "row", set: { ink: "blue" } }],
+        diagnostics: [],
+      },
+    });
+    const { api, unsubscribed } = backend([entry("red")]);
+    const applied: OwnRuleStyles[] = [];
+    const stop = followOwnRuleStyles(api, "Record.md", (styles) => applied.push(styles));
+    await flush();
+    expect(api.requests[0]).toMatchObject({ scope: "notes", note: "Record.md" });
+    expect(applied.at(-1)).toEqual({ tags: "late", variables: { "--rule-accent": "red" } });
+    const delta = { subscription_id: "sub-1", added: [], changed: [entry("green")], removed: [], refreshing: [] } as unknown as QueryDelta;
+    deliverQueryDelta(delta);
+    expect(applied.at(-1)?.variables).toEqual({ "--rule-accent": "green" });
+    deliverQueryDelta({ ...delta, changed: [entry(null)] });
+    expect(applied.at(-1)).toEqual({ tags: undefined, variables: {} });
+    stop();
+    expect(unsubscribed).toEqual(["sub-1"]);
+  });
+});
 
 describe("following a note's rule styles", () => {
   it("asks for the note's blocks, maps their styles to lines and follows deltas", async () => {

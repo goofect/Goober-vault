@@ -796,6 +796,7 @@ pub(super) fn holds_piped_id(event: &CatalogEvent) -> bool {
             | "identity.link"
             | "identity.unlink"
             | "note.identity.orphan"
+            | "note.look"
             | "revision.record"
     );
     (entity_is_id && event.entity.contains('|')) || payload_holds_piped_id(&event.payload)

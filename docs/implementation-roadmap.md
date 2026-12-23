@@ -1950,7 +1950,7 @@ The app MUST put the `data-part` and `data-panel-kind` hooks on its parts.
 
 A style maker write MUST change only its own marked block, and MUST write nothing while a marker is unpaired.
 
-- **Done when:** `text_outside_the_markers_and_custom_blocks_is_untouched_by_a_write` and `an_unpaired_marker_gives_css_maker_unbalanced_and_blocks_every_write` pass, and a test to write drives the style maker in the app.
+- **Done when:** `text_outside_the_markers_and_custom_blocks_is_untouched_by_a_write` and `an_unpaired_marker_gives_css_maker_unbalanced_and_blocks_every_write` pass, as does "gives the note its own look with the first change, and undoes it" in `LookPanel.test.tsx`, which drives the style maker in the app.
 - **Approval:** approved
 - **Basis:** INV-SAFE-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#look)
@@ -2005,6 +2005,15 @@ A layout file MUST be able to say that a space or dock keeps a width or height i
 - **Approval:** approved
 - **Basis:** INV-SYNC-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#layouts)
+
+#### REQ-WRK-30: A single note can have its own look
+
+A person MUST be able to choose a look for one note without writing CSS: typeface, text size, line spacing, text width, colors, weight, space around the text, and border. Changes MUST show on the note itself and MUST be undoable. A look is one style maker block in the vault's stylesheet (`REQ-WRK-23`) for a style tag. The catalog MUST record which note has which look by the note's ID, so that the look follows a rename, and it MUST NOT be a property of the note or be written into its Markdown. A look MAY be given to several notes. Colors MUST NOT be limited to a list, and a color that is hard to read MUST be pointed out and MUST NOT be refused. `data-style` on the open note MUST carry the note's look after the tags its rules give it.
+
+- **Done when:** `LookPanel.test.tsx`, `color.test.ts`, "carries the tags of rules and the note's own look, and says when the look sets colors" in `Editor.test.tsx`, `a_look_is_one_block_and_the_rest_of_the_file_stays`, `a_look_stays_out_of_the_note_and_follows_a_rename`, `a_note_with_only_a_look_is_asked_about_when_it_is_moved_outside_the_app`, and `a_checkpoint_keeps_the_newest_look_of_each_note` pass.
+- **Approval:** approved
+- **Basis:** INV-IDX-01, INV-OPEN-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#a-look-for-one-note)
 
 ### EXT: Extensions and CLI
 

@@ -131,6 +131,54 @@ export function followNoteRuleStyles(options: FollowOptions): () => void {
   };
 }
 
+/** What rules with `target = "note"` say about one note. */
+export interface OwnRuleStyles {
+  tags?: string;
+  variables: Record<string, string>;
+}
+
+/** Follows the rules about the note itself through a live query of its one entry. */
+export function followOwnRuleStyles(
+  backend: Pick<RuleStyleBackend, "querySubscribe" | "queryUnsubscribe">,
+  path: string,
+  apply: (styles: OwnRuleStyles) => void,
+): () => void {
+  let stopped = false;
+  let subscriptionId: string | null = null;
+  let stopDeltas: (() => void) | null = null;
+  const capture = captureQueryDeltas();
+  const show = (row: QueryRow | undefined) =>
+    apply({ tags: ruleStyleTags(row?.rules, "note"), variables: ruleStyleVariables(row?.rules, "note") });
+
+  void Promise.resolve()
+    .then(() => backend.querySubscribe({ scope: "notes", filters: [], formula_ids: [], cursor: null, page_size: 1, note: path }))
+    .then((subscription) => {
+      if (stopped) {
+        void backend.queryUnsubscribe(subscription.subscription_id);
+        return;
+      }
+      subscriptionId = subscription.subscription_id;
+      show(subscription.initial.rows[0]);
+      stopDeltas = capture.attach(subscriptionId, (delta) => {
+        const row = [...delta.added, ...delta.changed].at(-1);
+        if (row) show(row);
+        else if (delta.removed.length) show(undefined);
+      });
+    })
+    .catch(() => {
+      capture.cancel();
+      if (!stopped) show(undefined);
+    });
+
+  return () => {
+    stopped = true;
+    capture.cancel();
+    stopDeltas?.();
+    show(undefined);
+    if (subscriptionId) void backend.queryUnsubscribe(subscriptionId);
+  };
+}
+
 /** The last line of the live-parse block of kind that starts on line, or null when the
  *  live parse has no such block (it may be a revision behind the editor). */
 export function liveBlockEnd(

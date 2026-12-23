@@ -17,6 +17,7 @@ notes-core.workspace = true
 notes-ext = { path = "../../crates/ext" }
 notes-library = { path = "../../crates/library" }
 percent-encoding = "2.3"
+fontdb = "0.24.0"
 serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2.13.0", features = [] }
