@@ -444,6 +444,8 @@ fn layouts_schema_accepts_unbound_builtin_panels_and_rejects_dead_bindings() {
                     { "kind": "tags" },
                     { "kind": "outline" },
                     { "kind": "links" },
+                    { "kind": "buttons", "items": [{ "label": "Add", "command": "new-note" }, { "layout": "alpha" }] },
+                    { "kind": "heading", "text": "Alpha" },
                     { "kind": "editor" },
                     { "kind": "record" },
                     { "kind": "list", "source": { "folder": "/" } },

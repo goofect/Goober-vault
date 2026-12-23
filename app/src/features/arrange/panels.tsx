@@ -1,6 +1,6 @@
 // The small panels of Arrange: what goes in a space, what to do with a line, and the layout's own menu.
 
-import { For, onMount, Show, type JSX } from "solid-js";
+import { For, Index, onMount, Show, type JSX } from "solid-js";
 import type { LayoutLine, SavedViewSpec } from "../../host";
 import { composing } from "../../ime";
 import { ColorField } from "../looks/ColorField";
@@ -8,6 +8,7 @@ import { NumberField } from "../looks/NumberField";
 import { looks } from "../looks/looks";
 import "../looks/looks.css";
 import type { Direction, Space } from "./arrangeTree";
+import { PieceEditor } from "./PieceEditor";
 import { choiceOf, labelOf, PANEL_CHOICES, titleOf, viewChoices, type Choice } from "./contents";
 
 function Panel(props: { label: string; byKey: boolean; style: JSX.CSSProperties; class?: string; children: JSX.Element }) {
@@ -40,6 +41,8 @@ export function SpacePanel(props: {
   close: () => void;
   /** Adds a choice, or takes out the panel that holds it. */
   toggle: (choice: Choice, held: number | null) => void;
+  /** Writes what a panel holds: the text of a heading, or its buttons. */
+  rewrite: (uid: number, panel: Record<string, unknown>) => void;
   divide: (dir: Direction, count: number) => void;
   /** The directions in which another space could stretch instead. */
   keepable: readonly ("width" | "height")[];
@@ -87,6 +90,9 @@ export function SpacePanel(props: {
             )}
           </For>
         </fieldset>
+        <Index each={props.space.items.filter(({ panel }) => panel.kind === "heading" || panel.kind === "buttons")}>
+          {(item) => <PieceEditor item={item()} change={(panel) => props.rewrite(item().uid, panel)} />}
+        </Index>
         <fieldset>
           <legend>Your saved views</legend>
           <For each={viewChoices(props.views)} fallback={<p>Views you save will be listed here.</p>}>{check}</For>

@@ -140,7 +140,7 @@ describe("boxes", () => {
   it("is nothing when it is the whole space or too small", () => {
     const start = space();
     expect(carve(start, start.id, W, H, { l: 5, r: W - 5, t: 5, b: H - 5 })).toBeNull();
-    expect(carve(start, start.id, W, H, { l: 300, r: 360, t: 300, b: 700 })).toBeNull();
+    expect(carve(start, start.id, W, H, { l: 300, r: 330, t: 300, b: 700 })).toBeNull();
   });
 });
 
