@@ -40,6 +40,30 @@ describe("active theme application", () => {
     expect(rule.style.getPropertyValue("--accent")).toBe("#2b5b84");
   });
 
+  it("gives a theme's light and dark colors each to their own appearance", () => {
+    applyTheme({
+      ...theme("paper", { "--text-size": "13px" }),
+      light_css_variables: { "--surface-base": "#ffffff" },
+      dark_css_variables: { "--surface-base": "#101418" },
+    });
+    // jsdom does not cascade rules inside a layer, so the rules themselves are read.
+    const rules = () => {
+      const style = document.getElementById("active-theme-tokens") as HTMLStyleElement;
+      return [...(style.sheet!.cssRules[0] as CSSGroupingRule).cssRules].map((rule) => rule.cssText.replace(/\s+/g, " "));
+    };
+    const [shared, light, systemLight, dark, systemDark, ...rest] = rules();
+    expect(rest).toEqual([]);
+    expect(shared).toContain("--text-size: 13px");
+    expect(shared).not.toContain("--surface-base");
+    expect(light).toMatch(/^:root\[data-active-theme\]\[data-theme="light"\] \{ --surface-base: #ffffff/);
+    expect(dark).toMatch(/^:root\[data-active-theme\]\[data-theme="dark"\] \{ --surface-base: #101418/);
+    expect(systemLight).toMatch(/^@media \(prefers-color-scheme: light\) \{ ?:root\[data-active-theme\]:not\(\[data-theme\]\) \{ --surface-base: #ffffff/);
+    expect(systemDark).toMatch(/^@media \(prefers-color-scheme: dark\) \{ ?:root\[data-active-theme\]:not\(\[data-theme\]\) \{ --surface-base: #101418/);
+
+    applyTheme(theme("paper", { "--accent": "#2b5b84" }));
+    expect((document.getElementById("active-theme-tokens") as HTMLStyleElement).sheet!.cssRules[0]!.cssText).not.toContain("#101418");
+  });
+
   it("sets the error banner message color from its contrast token", () => {
     applyTheme(theme("paper", { "--text-primary": "#1f1d1a" }));
     const editorStyles = document.createElement("style");
