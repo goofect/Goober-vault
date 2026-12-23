@@ -106,6 +106,10 @@
   .arrange .arrange-actions .arrange-danger { color: var(--danger); }
   .arrange-field { display: grid; gap: var(--space); }
 
+  .arrange-buttons { display: grid; gap: calc(2 * var(--space)); }
+  .arrange-buttons > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space); }
+  .arrange-buttons select { grid-column: 1 / -1; min-width: 0; }
+
   .arrange-hint { display: flex; gap: calc(2 * var(--space)); margin: 0; padding: calc(2 * var(--space)) 0; color: var(--text-secondary); min-height: 1.6em; }
   .arrange-problem { margin: calc(4 * var(--space)); color: var(--danger); }
 
