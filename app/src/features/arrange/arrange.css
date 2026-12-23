@@ -49,7 +49,12 @@
   .arrange-line::before { content: ""; background: var(--border-control); }
   .arrange-line[data-dir="row"]::before { width: 3px; height: 100%; }
   .arrange-line[data-dir="column"]::before { width: 100%; height: 3px; }
-  .arrange-line:is(:hover, [data-held], [data-level])::before { background: var(--accent); }
+  /* A line drawn in its own way shows that here too. One of no thickness stays thin, so it can still be held. */
+  .arrange-line[data-styled]::before { background: none; }
+  .arrange-line[data-styled][data-dir="row"]::before { width: 0; border-left: max(1px, var(--line-width, 3px)) var(--line-style, solid) var(--line-color, var(--border-control)); }
+  .arrange-line[data-styled][data-dir="column"]::before { height: 0; border-top: max(1px, var(--line-width, 3px)) var(--line-style, solid) var(--line-color, var(--border-control)); }
+  .arrange-line[data-styled]:is(:hover, [data-level])::before { outline: 1px solid var(--accent); }
+  .arrange-line:not([data-styled]):is(:hover, [data-held], [data-level])::before { background: var(--accent); }
   .arrange-line[data-rub]::before { background: repeating-linear-gradient(135deg, var(--danger) 0 4px, transparent 4px 8px); }
   .arrange-board[data-drawing] :is(.arrange-line, .arrange-space) { cursor: crosshair; }
 
