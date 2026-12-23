@@ -1,0 +1,15 @@
+# Keeps the commit pins in .github/ current: one pull request a week for all actions together.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directories:
+      - /
+      - /.github/actions/*
+    schedule:
+      interval: weekly
+    # Wait a week before taking a new release, so that a bad one is found by others first.
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
