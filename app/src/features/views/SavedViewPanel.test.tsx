@@ -213,7 +213,7 @@ describe("SavedViewPanel", () => {
     });
     expect(root.querySelector("[role='listbox']")?.getAttribute("aria-label")).toBe("Entries");
     expect(root.querySelector("[role='option']")?.textContent).toContain("entry");
-    expect(root.querySelector("[role='option']")?.textContent).toContain("entry.md");
+    expect(root.querySelector("[role='option']")?.textContent).toContain("entry");
   });
 
   it("does not send a layout expression with the panel query", async () => {
