@@ -66,6 +66,19 @@
   --field-height: calc(32px * var(--density-scale));
   --button-height: calc(30px * var(--density-scale));
   --icon-size: 16px;
+  --icon-size-large: 20px;    /* an icon that stands alone in a bar or rail */
+  --icon-stroke: 1.75;
+  --control-size: calc(32px * var(--density-scale)); /* side of a square icon button */
+  --surface-hover: var(--selection);   /* under the pointer */
+  --surface-pressed: var(--code-bg);   /* held down or switched on */
+  --disabled-opacity: 0.45;
+  --motion-fast: 90ms;        /* hover and press */
+  --motion-slow: 180ms;       /* something opening or closing */
+  --motion-ease: cubic-bezier(0.2, 0, 0, 1);
+  --layer-raised: 10;         /* pinned headers and handles */
+  --layer-float: 30;          /* floating layout pieces */
+  --layer-popover: 100;       /* menus and tooltips, above Dockview's handles at 99 */
+  --layer-dialog: 1000;
   --bar-height: calc(13 * var(--space));  /* the ruled row at the top: the folder's name, the note's path */
   --dock-strip-size: 36px;
   --dock-sash-size: 4px;
@@ -85,4 +98,10 @@
 :root[data-density="compact"] {
   --density-scale: 0.875;
   --row-height: 24.5px;
+}
+@media (pointer: coarse) {
+  :root { --control-size: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root { --motion-fast: 0ms; --motion-slow: 0ms; }
 }

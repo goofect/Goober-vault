@@ -78,6 +78,8 @@
     --border-subtle: color-mix(in srgb, currentColor 45%, transparent);
     --border-control: color-mix(in srgb, currentColor 55%, transparent);
     --selection: color-mix(in srgb, currentColor 16%, transparent);
+    --surface-hover: var(--selection);
+    --surface-pressed: var(--code-bg);
     --code-bg: color-mix(in srgb, currentColor 9%, transparent);
     --tag-surface: var(--code-bg);
     --surface-base: var(--space-surface, var(--app-surface));

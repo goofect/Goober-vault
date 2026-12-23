@@ -22,6 +22,8 @@
   --border-subtle: color-mix(in srgb, currentColor 45%, transparent);
   --border-control: color-mix(in srgb, currentColor 55%, transparent);
   --selection: color-mix(in srgb, currentColor 16%, transparent);
+  --surface-hover: var(--selection);
+  --surface-pressed: var(--code-bg);
   --code-bg: color-mix(in srgb, currentColor 9%, transparent);
   --surface-elevated: color-mix(in srgb, currentColor 6%, transparent);
   --accent: color-mix(in srgb, var(--app-accent) 40%, currentColor);
@@ -110,7 +112,7 @@
 .cm-link-hover-preview:has(.cm-lp-view-block) { max-height: min(28rem, 60vh); }
 
 .cm-link-hover-preview {
-  z-index: 1000;
+  z-index: var(--layer-dialog);
   box-sizing: border-box;
   width: min(22rem, calc(100vw - 1rem));
   max-height: min(12rem, 30vh);
@@ -178,7 +180,7 @@
   position: fixed;
   left: 0;
   top: 0;
-  z-index: 50;
+  z-index: var(--layer-popover);
   max-width: min(var(--measure), calc(100vw - 4 * var(--space)));
   overflow: hidden;
   padding: var(--space) calc(2 * var(--space));
