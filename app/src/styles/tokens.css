@@ -62,6 +62,17 @@
   --space: calc(4px * var(--density-scale)); /* every gap is a multiple of this */
   --frame-gap: calc(3 * var(--space)); /* paper around the window */
   --ornament-mark: var(--ornament);    /* fill of the small marks; a look may draw none */
+  --surface-window: var(--surface-base); /* behind the frame and between spaces */
+  --pane-gap: 0px;            /* between spaces */
+  --pane-shadow: none;        /* under each space */
+  --heading-weight: 600;
+  --heading-transform: none;
+  --label-transform: none;    /* status bar and tabs */
+  --label-spacing: normal;
+  --display-size: 1.6em;      /* a layout's heading */
+  --ornament-icon: none;      /* whether the open note keeps its icon under the mark */
+  --ornament-lead: block;     /* the mark before the folder's name */
+  --note-glow: radial-gradient(70% 45% at 55% 0, var(--surface-elevated), transparent);
   --radius: 0;
   --radius-small: 0;
   --row-height: 28px;         /* shared workspace row baseline; virtualizers parse this token */

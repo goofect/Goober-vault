@@ -1,7 +1,8 @@
 /* Named shell components, built from semantic tokens. */
   html, body, #root { @apply h-full; }
   body {
-    @apply m-0 bg-bg text-fg font-ui text-base overflow-hidden;
+    @apply m-0 text-fg font-ui text-base overflow-hidden;
+    background: var(--surface-window);
     line-height: var(--line-height);
   }
   ::selection { background: var(--selection); }
@@ -45,7 +46,10 @@
   @media (max-width: 40rem) { #root { padding: 0; } }
 
   /* The heavy plain face for names and headings. Its two weights ship with the app. */
-  :is(.vault-switch-name, .welcome-title, .command-palette h2, .layout-editor h2) { font-family: var(--font-heading); }
+  :is(.vault-switch-name, .welcome-title, .command-palette h2, .layout-editor h2) { font-family: var(--font-heading); text-transform: var(--heading-transform); }
+  :is(.status-bar, .status-bar button, .sidebar-view, .dv-tab) { text-transform: var(--label-transform); letter-spacing: var(--label-spacing); }
+  /* The window's own paper, so a backdrop color shows only around and between things. */
+  .app { background: var(--surface-base); }
 
   .app {
     @apply grid h-full border border-line;
@@ -327,7 +331,7 @@
     height: var(--row-height);
   }
   .vault-switch-name { @apply flex-1 truncate; unicode-bidi: plaintext; }
-  .vault-switch::before { content: ""; flex: none; width: calc(5 * var(--space)); height: calc(5 * var(--space)); background: var(--ornament-mark); clip-path: var(--burst); }
+  .vault-switch::before { content: ""; display: var(--ornament-lead); flex: none; width: calc(5 * var(--space)); height: calc(5 * var(--space)); background: var(--ornament-mark); clip-path: var(--burst); }
   .vault-switch .lucide { @apply text-fg-muted; }
   @media (any-hover: hover) { .vault-switch:hover { background: var(--selection); } }
 
@@ -387,7 +391,7 @@
   /* The open note is bold, with a burst where its icon was, so color is not its only mark. */
   .tree-row[aria-current="page"] { @apply text-fg font-semibold; }
   .tree-row[aria-current="page"] .lucide { background: var(--ornament-mark); clip-path: var(--burst); }
-  .tree-row[aria-current="page"] .lucide > * { display: none; }
+  .tree-row[aria-current="page"] .lucide > * { display: var(--ornament-icon); }
   /* The ring sits on the keyboard row; with no row yet, it sits on the tree itself. */
   .tree:focus-visible { outline: none; }
   .tree:focus-visible:not(:has([aria-selected="true"])) { outline: var(--focus-ring); outline-offset: -2px; }

@@ -7,7 +7,7 @@
 .editor, .cm-editor { color: var(--text-primary); font-family: var(--font-text); }
 .editor .cm-editor { color: inherit; font-family: inherit; font-size: inherit; }
 /* A blush at the top of the paper, unless the note or its space has colors of its own. */
-.editor:not([data-own-colors], [data-own-colors] .editor, [style*="--rule-surface"]) { background-image: radial-gradient(70% 45% at 55% 0, var(--surface-elevated), transparent); }
+.editor:not([data-own-colors], [data-own-colors] .editor, [style*="--rule-surface"]) { background-image: var(--note-glow); }
 /* Names and headings are set in the heavy plain face, unless the note's look chose one for all of it. */
 .editor:not([data-own-font]) :is(.editor-title, .cm-lp-heading, :is(.cm-lp-embed-body, .cm-lp-html-block) :is(h1, h2, h3, h4, h5, h6)) { font-family: var(--font-heading); }
 /* A look is for the note's text. What the app says around it keeps the app's own type. */
@@ -245,6 +245,7 @@
 /* Live preview (classes from livePreview.ts). Syntax is hidden off the edited line. */
 .editor .cm-lp-heading { @apply font-semibold; }
 .editor .cm-lp-heading { padding-top: calc(3 * var(--space)); }
+.editor :is(.editor-title, .cm-lp-heading) { font-weight: var(--heading-weight); text-transform: var(--heading-transform); }
 .editor .cm-lp-h1 { font-size: var(--h1-size); line-height: var(--editor-h1-line-height); }
 .editor .cm-lp-h2 { font-size: var(--h2-size); line-height: var(--editor-h2-line-height); }
 .editor .cm-lp-h3 { font-size: var(--h3-size); line-height: var(--editor-h3-line-height); }

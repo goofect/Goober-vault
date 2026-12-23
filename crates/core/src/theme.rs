@@ -32,6 +32,10 @@ const MIN_SPACE_PX: f64 = 3.0;
 const MAX_SPACE_PX: f64 = 6.0;
 const MAX_FRAME_GAP_PX: f64 = 48.0;
 const MAX_SHADOW_PX: f64 = 32.0;
+const MAX_PANE_GAP_PX: f64 = 32.0;
+const MAX_LABEL_TRACKING_EM: f64 = 0.2;
+const MIN_DISPLAY_EM: f64 = 1.0;
+const MAX_DISPLAY_EM: f64 = 4.0;
 /// Alpha of the selection and highlight tints a theme's own colors make.
 const SELECTION_ALPHA: f64 = 0.09;
 const MARK_ALPHA: f64 = 0.35;
@@ -617,6 +621,8 @@ fn parse_flat_theme(
 
     let mut shared = BTreeMap::new();
     let mut colors = Vec::new();
+    let mut shadow_size = None;
+    let mut hard_shadow = false;
     for (name, value) in tokens {
         if name == "--window-material" {
             continue;
@@ -657,13 +663,41 @@ fn parse_flat_theme(
                 );
             }
             "--shadow-size" => {
-                let size = flat_pixels(name, value, 0.0, MAX_SHADOW_PX)?;
-                let shadow = if size == 0.0 {
-                    "none".into()
-                } else {
-                    format!("0 {}px {size}px rgb(0 0 0 / 0.18)", size / 3.0)
+                shadow_size = Some(flat_pixels(name, value, 0.0, MAX_SHADOW_PX)?);
+            }
+            "--shadow-style" => hard_shadow = flat_word(name, value, &["soft", "hard"])? == "hard",
+            "--pane-gap" => {
+                let gap = flat_pixels(name, value, 0.0, MAX_PANE_GAP_PX)?;
+                shared.insert(name.clone(), format!("{gap}px"));
+            }
+            "--note-glow" => {
+                if flat_word(name, value, &["soft", "none"])? == "none" {
+                    shared.insert(name.clone(), "none".into());
+                }
+            }
+            "--pane-style" => {
+                let shadow = match flat_word(name, value, &["flat", "raised"])? {
+                    "raised" => "var(--shadow)",
+                    _ => "none",
                 };
-                shared.insert("--shadow".into(), shadow);
+                shared.insert("--pane-shadow".into(), shadow.into());
+            }
+            "--heading-weight" => {
+                let weight = flat_word(name, value, &["400", "500", "600", "700"])?;
+                shared.insert(name.clone(), weight.into());
+            }
+            "--heading-case" | "--label-case" => {
+                let case = flat_word(name, value, &["none", "uppercase"])?;
+                let css_name = name.replace("case", "transform");
+                shared.insert(css_name, case.into());
+            }
+            "--label-tracking" => {
+                let tracking = flat_amount(name, value, "em", 0.0, MAX_LABEL_TRACKING_EM)?;
+                shared.insert("--label-spacing".into(), format!("{tracking}em"));
+            }
+            "--display-size" => {
+                let size = flat_amount(name, value, "em", MIN_DISPLAY_EM, MAX_DISPLAY_EM)?;
+                shared.insert(name.clone(), format!("{size}em"));
             }
             "--ornament-shape" => {
                 let (shape, clip) = ORNAMENT_SHAPES
@@ -679,10 +713,24 @@ fn parse_flat_theme(
                 }
                 if shape == "none" {
                     shared.insert("--ornament-mark".into(), "transparent".into());
+                    // The open note's own icon comes back, and no space is kept for a mark.
+                    shared.insert("--ornament-icon".into(), "inline".into());
+                    shared.insert("--ornament-lead".into(), "none".into());
                 }
             }
             _ => colors.push((name, value)),
         }
+    }
+    if let Some(size) = shadow_size {
+        let shadow = if size == 0.0 {
+            "none".into()
+        } else if hard_shadow {
+            // A hard shadow is a solid offset in the text color, so it follows light and dark.
+            format!("{size}px {size}px 0 var(--text-primary)")
+        } else {
+            format!("0 {}px {size}px rgb(0 0 0 / 0.18)", size / 3.0)
+        };
+        shared.insert("--shadow".into(), shadow);
     }
 
     let (light, dark) = match dark {
@@ -727,6 +775,8 @@ fn parse_colors(
             "--surface-menu" => &["--surface-overlay"],
             "--surface-code" => &["--code-bg"],
             "--border-control" => &["--border-control"],
+            // Behind the frame and between spaces. No text is set on it.
+            "--surface-backdrop" => &["--surface-window"],
             "--color-highlight" => &["--mark"],
             "--surface-sidebar" => &["--surface-elevated"],
             "--ink-primary" => &["--text-primary"],
@@ -843,14 +893,37 @@ fn tint(
 }
 
 fn flat_pixels(name: &str, value: &Value, minimum: f64, maximum: f64) -> Result<f64, ThemeError> {
+    flat_amount(name, value, "px", minimum, maximum)
+}
+
+fn flat_amount(
+    name: &str,
+    value: &Value,
+    unit: &str,
+    minimum: f64,
+    maximum: f64,
+) -> Result<f64, ThemeError> {
     value
         .as_str()
-        .and_then(|value| value.strip_suffix("px"))
+        .and_then(|value| value.strip_suffix(unit))
         .and_then(|amount| amount.parse::<f64>().ok())
         .filter(|amount| (minimum..=maximum).contains(amount))
         .ok_or_else(|| {
             ThemeError::invalid(format!(
-                "Flat theme token `{name}` must be a px string from {minimum} to {maximum}."
+                "Flat theme token `{name}` must be a {unit} string from {minimum} to {maximum}."
+            ))
+        })
+}
+
+fn flat_word<'a>(name: &str, value: &Value, words: &[&'a str]) -> Result<&'a str, ThemeError> {
+    words
+        .iter()
+        .copied()
+        .find(|word| value.as_str() == Some(word))
+        .ok_or_else(|| {
+            ThemeError::invalid(format!(
+                "Flat theme token `{name}` must be one of {}.",
+                words.join(", ")
             ))
         })
 }
