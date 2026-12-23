@@ -6,6 +6,8 @@ describe("sidebar view tabs styles", () => {
     const styles = readFileSync("src/styles/components.css", "utf8");
     const selected = styles.match(/\.sidebar-view\[aria-selected="true"\]\s*\{([^}]*)\}/)?.[1] ?? "";
 
-    expect(selected).toContain("text-decoration-line: underline");
+    // A rule under the chosen name, which the others leave empty.
+    expect(selected).toContain("border-bottom-color: currentColor;");
+    expect(styles.match(/\.sidebar-view\s*\{([^}]*)\}/)?.[1]).toContain("border-bottom: 2px solid transparent;");
   });
 });

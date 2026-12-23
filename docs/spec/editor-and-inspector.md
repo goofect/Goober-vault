@@ -6,9 +6,12 @@ How the `EDT` rules of [the rulebook](../implementation-roadmap.md#edt-editor-an
 
 The `record` panel follows the active note or block.
 
-- Its own properties come first. More than five inherited or computed properties collapse into a muted group. Optional fields that nothing asserts stay behind "Add property" (`REQ-EDT-04`).
+- Its own properties come first. Those a type declares follow the type's order, and the rest follow the order in the note. Every value starts at the same place, whatever the length of the names. A link shows the name of its note, not its brackets.
+- Where a value comes from shows only when that is not the note itself: "Kept in the app", "Default", "Computed", or the scope it was set in.
+- "Edit YAML" puts the cursor in the properties at the top of the note, which opens them as text.
+- More than five inherited or computed properties collapse into a muted group. Optional fields that nothing asserts stay behind "Add property" (`REQ-EDT-04`).
 - A `required` or `x-notes.prompt: true` field with no value is an empty slot. It is reachable by Tab, writes nothing, and does not take focus when the note opens (`REQ-EDT-05`).
-- Array controls follow the schema's `items`: `type`, `enum`, `format`, `minimum`, `maximum`, `x-notes.widget`, and `x-notes.kind` (`REQ-EDT-06`).
+- Array controls follow the schema's `items`: `type`, `enum`, `format`, `minimum`, `maximum`, `x-notes.widget`, and `x-notes.kind`. A list that no type describes gets text, link, number, or yes-or-no controls when all its items are of that one kind, and is read-only when they are mixed (`REQ-EDT-06`).
 - A link slot's picker ranks and labels like `[[` completion and stays inside the predicate's `range` (`REQ-EDT-07`).
 - A muted default has "Set value". A field with no default has no such action (`REQ-EDT-08`).
 - A failed load says why. The message goes when a later load succeeds.
@@ -24,6 +27,8 @@ A mirror checks each edit with Comrak compiled to WebAssembly (the content secur
 Live Preview combines `Decoration.replace`, a `StateField`, and `EditorView.atomicRanges` (not the deprecated `PluginField.atomicRanges`), rebuilt for changed ranges and a margin around the viewport (`REQ-EDT-14`, `REQ-EDT-15`).
 
 Before block widgets grow, the spike in [stage-4-editor.md](../spikes/stage-4-editor.md) checks, on each engine: boundaries between block replacements and point widgets, drag-selection flicker, viewport clipping in find and print, view-tree corruption signs (`ChildCursor.findPos`, `measureVisibleLineHeights`, `drawForLine`, `posAtCoords`), and Chinese and Korean input, including WebView2 issues `#5475` and `#5637` (`REQ-EDT-18`).
+
+A note's properties are drawn as one plain line at its top. While a `record` panel on screen shows the same note, the line is left out, so no value is on screen twice (`REQ-EDT-04`). A note that opens with its own name as a level-one heading is drawn without its title above it. That is decided when the note is opened or renamed, never while a person types.
 
 ## Pasted and dropped images
 
