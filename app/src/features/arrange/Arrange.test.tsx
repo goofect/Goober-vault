@@ -322,6 +322,45 @@ describe("Arrange", () => {
     expect(json("alpha").root.children[0].type).toBe("column");
   });
 
+  it("puts a heading and buttons in a space, and says what they do", async () => {
+    await open("alpha");
+    const pick = async (label: string) => {
+      const check = [...root.querySelectorAll(".arrange-check")].find((each) => each.textContent === label)!;
+      check.querySelector("input")!.click();
+      await settle();
+    };
+    const set = async (field: HTMLInputElement | HTMLSelectElement, value: string) => {
+      field.value = value;
+      field.dispatchEvent(new Event("change", { bubbles: true }));
+      await settle();
+    };
+    root.querySelector<HTMLElement>(".arrange-name")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await settle();
+    if (!root.querySelector(".arrange-panel")) { root.querySelector<HTMLElement>(".arrange-name")!.click(); await settle(); }
+    await pick("Files");
+    await pick("Heading");
+    await set(root.querySelector<HTMLInputElement>(".arrange-field input")!, "Today");
+    expect(names()[0]).toBe("Today");
+    await pick("Buttons");
+    button("Add a button").click();
+    await settle();
+    await set(root.querySelector<HTMLSelectElement>(".arrange-buttons select")!, "layout:alpha");
+    await set(root.querySelector<HTMLInputElement>(".arrange-buttons input")!, "Home");
+    expect(json("alpha").root.children[0]).toEqual({ tabs: [
+      { kind: "heading", text: "Today" },
+      { kind: "buttons", items: [{ label: "Home", layout: "alpha" }] },
+    ] });
+    root.querySelector<HTMLButtonElement>("[aria-label='Take out button 1']")!.click();
+    await settle();
+    expect(JSON.stringify(json("alpha"))).toContain('"items":[]');
+  });
+
+  it("keeps the size of a space drawn too thin to stretch", async () => {
+    await open("alpha");
+    await stroke(spaceAt(1), [[610, 50], [1190, 50]]);
+    expect(JSON.stringify(json("alpha").root)).toContain('"keep":{"height":50}');
+  });
+
   it("styles a line, and undoes it", async () => {
     await open("alpha");
     const line = root.querySelector<HTMLElement>(".arrange-line")!;

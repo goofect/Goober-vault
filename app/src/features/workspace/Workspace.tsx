@@ -4,10 +4,11 @@ import { render } from "solid-js/web";
 import "../../styles/workspace.css";
 import "../../styles/workspace-vendor.css";
 import { errorText, host } from "../../host";
-import type { LayoutDock, LayoutNode, PanelViewState, SavedViewTree, WorkspaceState } from "../../host";
+import type { LayoutButton, LayoutDock, LayoutNode, PanelViewState, SavedViewTree, WorkspaceState } from "../../host";
 import { DockArea } from "./DockArea";
 import { setState, state } from "../../state/vault";
 import { Sidebar } from "../sidebar/Sidebar";
+import { ButtonsPanel } from "./ButtonsPanel";
 import { LinksPanel, OutlinePanel, SearchPanel, TagsPanel } from "../sidebar/StandalonePanels";
 import { restoreSidebarState, setSidebarHidden, sidebarHidden, sidebarWidth, storeSidebarWidth } from "../sidebar/sidebarState";
 import { NoteView } from "../note-view/NoteView";
@@ -207,6 +208,8 @@ function panelContent(
         if (name === "tags") return <TagsPanel />;
         if (name === "outline") return <OutlinePanel />;
         if (name === "links") return <LinksPanel />;
+        if (name === "buttons") return <ButtonsPanel items={params?.items as LayoutButton[] | undefined ?? []} />;
+        if (name === "heading") return <h2 class="layout-heading">{typeof params?.text === "string" ? params.text : ""}</h2>;
         if (name === "layout-placeholder") {
           const message = typeof params?.message === "string"
             ? params.message

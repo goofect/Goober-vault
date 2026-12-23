@@ -2032,6 +2032,15 @@ A person MUST be able to choose a look for one space of a layout, or for every s
 - **Basis:** INV-OPEN-01, INV-SAFE-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#a-look-for-spaces-and-lines)
 
+#### REQ-WRK-32: A layout can hold buttons and headings
+
+A layout MUST be able to hold a row of buttons (`buttons`) and a line of text (`heading`). A button MUST run one command from the registry or go to one layout, and MUST say so when that command or layout does not exist. Which buttons there are and what they say MUST come only from the layout file. Pressing one MUST NOT take the focus from what the command acts on. Arrange MUST offer both without editing JSON, and a space drawn too thin to stretch MUST keep its size, so that a thin strip can hold them.
+
+- **Done when:** `ButtonsPanel.test.tsx`, "puts a heading and buttons in a space, and says what they do", "keeps the size of a space drawn too thin to stretch", and `buttons_and_a_heading_are_panels_and_a_bad_button_is_reported` pass.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#layouts)
+
 ### EXT: Extensions and CLI
 
 #### REQ-EXT-01: Extensions run in a sandbox with limits
