@@ -6,6 +6,7 @@ import { openNote, state } from "../../state/vault";
 import { ruleStyleTags, ruleStyleVariables } from "../rules";
 import { claimLanding, createCardMoves, movableField, writeCardMove, type CardMoves } from "../views/boardDrag";
 import { fieldLabel, fieldValue, fileName } from "../views/viewField";
+import { PanelNotice } from "../states/PanelNotice";
 
 type PanelState =
   | { status: "loading" }
@@ -261,6 +262,8 @@ export function BoardPanel(props: {
   let requestSequence = 0;
   const [moveStatus, setMoveStatus] = createSignal<string | null>(null);
   createEffect(on(() => state.vaultKey, () => setMoveStatus(null), { defer: true }));
+  /** Bumped to read the board again after it could not be read. */
+  const [reload, setReload] = createSignal(0);
 
   createEffect(() => {
     const layoutId = props.layoutId;
@@ -268,6 +271,7 @@ export function BoardPanel(props: {
     const vaultKey = state.vaultKey;
     const focusedNote = props.followFocus ? state.current : null;
     const indexVersion = state.indexVersion;
+    reload();
     const sequence = ++requestSequence;
     onCleanup(() => {
       if (sequence === requestSequence) requestSequence += 1;
@@ -380,13 +384,13 @@ export function BoardPanel(props: {
   return (
     <section class="workspace-board-shell" aria-label={props.name}>
       <Show when={panel().status === "loading"}>
-        <p class="workspace-board-status" role="status">Loading board…</p>
+        <PanelNotice kind="loading" class="workspace-board-status" text="Loading board…" />
       </Show>
       <Show when={message()}>
-        {(text) => <p class="workspace-board-status" role="status">{text()}</p>}
+        {(text) => <PanelNotice kind="empty" class="workspace-board-status" text={text()} />}
       </Show>
       <Show when={error()}>
-        {(text) => <p class="workspace-board-status" role="alert">{text()}</p>}
+        {(text) => <PanelNotice kind="error" class="workspace-board-status" text={text()} retry={() => setReload((count) => count + 1)} />}
       </Show>
       <Show when={moveStatus()}>
         {(text) => <p class="workspace-board-status" role="status">{text()}</p>}

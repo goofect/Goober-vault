@@ -200,6 +200,17 @@ describe("BoardPanel", () => {
     expect(listbox.getAttribute("aria-activedescendant")).toBe(options[0]?.id);
   });
 
+  it("reads the board again after it could not be read", async () => {
+    hostMock.layoutPanelViewRun.mockRejectedValueOnce(new Error("index is busy"))
+      .mockResolvedValue(result([], null, []));
+
+    mount();
+
+    await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toContain("index is busy"));
+    root.querySelector<HTMLButtonElement>(".panel-state-retry")!.click();
+    await vi.waitFor(() => expect(root.textContent).toContain("No entries."));
+  });
+
   it("shows the empty state when there are no board groups", async () => {
     hostMock.layoutPanelViewRun.mockResolvedValue(result([], null, []));
 
