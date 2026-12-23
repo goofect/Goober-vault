@@ -10828,3 +10828,29 @@ fn a_new_scheme_does_not_take_the_id_of_a_vocabulary_pack_scheme() {
     assert!(found.schemes.is_empty(), "a pack takes no new concept");
     assert_eq!(found.scheme_id, "shared-2");
 }
+
+#[test]
+fn a_board_panel_without_a_saved_view_says_it_needs_one() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join(".notes-app/layouts")).unwrap();
+    fs::write(
+        dir.path().join(".notes-app/layouts/main.json"),
+        r#"{"format":2,"id":"main","root":{"tabs":[{"id":"item-panel","name":"item","kind":"board","source":{"folder":"Items"}}]}}"#,
+    )
+    .unwrap();
+    let (_index_dir, session, _events) = open(&dir);
+    let request = crate::views::LayoutPanelViewRequest {
+        layout_id: "main".into(),
+        panel_id: "item-panel".into(),
+        focused_note: None,
+        cursor: None,
+        page_size: 10,
+        today: "2026-12-13".into(),
+        overrides: None,
+    };
+
+    assert!(matches!(
+        session.run_layout_panel_view(&request),
+        Err(Error::InvalidQuery(message)) if message.contains("needs a saved view")
+    ));
+}

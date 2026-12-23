@@ -4,6 +4,7 @@ import { setState, state } from "../../state/vault";
 import { LayoutPreviewView } from "./LayoutPreviewView";
 import { layoutPreview } from "./layoutPreview";
 import { fallbackLayoutDocument, fallbackLayoutRaw } from "./fallbackLayout";
+import { VIEW_SOURCES, viewSources } from "./layoutMakerModel";
 import {
   addLayoutNode,
   deleteLayoutNode,
@@ -23,7 +24,6 @@ type LayoutEditRequest = { layoutId?: unknown };
 const PANEL_KINDS = [
   "editor", "file_tree", "record", "list", "table", "board", "tree", "diagnostics", "canvas", "search", "tags", "outline", "links",
 ] as const;
-const VIEW_SOURCES = ["view", "folder", "tag", "schema", "expression", "focus"] as const;
 const VIEW_PANEL_KINDS = new Set(["list", "table", "board", "tree"]);
 
 function object(value: unknown): Record<string, unknown> | null {
@@ -741,7 +741,7 @@ export function LayoutEditor() {
                                 disabled={!canEdit()}
                               >
                                 <option value="">Choose a source</option>
-                                <For each={VIEW_SOURCES}>{(source) => <option value={source}>{source}</option>}</For>
+                                <For each={VIEW_SOURCES.filter((source) => source === selectedSourceMode() || viewSources(panel().kind).includes(source))}>{(source) => <option value={source}>{source}</option>}</For>
                               </select>
                             </label>
                             <Show when={selectedSourceMode() && selectedSourceMode() !== "focus"}>
