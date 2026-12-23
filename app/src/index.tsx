@@ -1,6 +1,7 @@
 import { render } from "solid-js/web";
 import { App } from "./App";
-import { installKeys } from "./commands";
+import { installKeys, keyLabelsForCommand } from "./commands";
+import { keyLabel } from "./features/file-tree/ContextMenu";
 import { errorText, host } from "./host";
 import { handleCatalogEvent, loadCatalog, resetCatalog } from "./features/catalog";
 import { dispatchToEditors, flushEditors, loadDrafts } from "./features/editor/registry";
@@ -33,6 +34,10 @@ setVaultLifecycle({
 
 installKeys();
 guardFileDrops(window);
+// Tooltips load apart from the startup bundle: nothing is pointed at before the first paint.
+void import("./features/icons/tooltip").then(({ installTooltips }) =>
+  installTooltips((command) => keyLabelsForCommand(command).map(keyLabel).join(" · ")),
+);
 // `notes css` changes the switch outside the vault, where no vault event reports it.
 window.addEventListener("focus", () => {
   if (state.info) void import("./features/theme/freeFormCss").then((css) => css.loadFreeFormCss());
