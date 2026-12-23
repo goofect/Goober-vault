@@ -18,12 +18,13 @@ use notes_core::graph::{
 use notes_core::index::{IdentityCandidate, IdentityMatch, IdentityReview};
 use notes_core::keymap::{KeymapBinding, KeymapDiagnostic, KeymapFile};
 use notes_core::layouts::{
-    LayoutArrangedDock, LayoutArrangedPanel, LayoutArrangement, LayoutChild, LayoutCopyRequest,
-    LayoutDeleteRequest, LayoutDeleteResult, LayoutDiagnostic, LayoutDirection, LayoutDocument,
-    LayoutDraftEditRequest, LayoutDraftEditResult, LayoutEdit, LayoutLine, LayoutLineStyle,
-    LayoutMakerEditRequest, LayoutMakerEditResult, LayoutNode, LayoutPanelEntry, LayoutPanelTarget,
-    LayoutPathSegment, LayoutRegistry, LayoutRestoreTextRequest, LayoutSaveRequest,
-    LayoutSaveTextRequest, LayoutSpec, LayoutTextRead, LayoutTreeNodeKind, LayoutUndeleteRequest,
+    LayoutArrangedDock, LayoutArrangedPanel, LayoutArrangement, LayoutButton, LayoutChild,
+    LayoutCopyRequest, LayoutDeleteRequest, LayoutDeleteResult, LayoutDiagnostic, LayoutDirection,
+    LayoutDocument, LayoutDraftEditRequest, LayoutDraftEditResult, LayoutEdit, LayoutLine,
+    LayoutLineStyle, LayoutMakerEditRequest, LayoutMakerEditResult, LayoutNode, LayoutPanelEntry,
+    LayoutPanelTarget, LayoutPathSegment, LayoutRegistry, LayoutRestoreTextRequest,
+    LayoutSaveRequest, LayoutSaveTextRequest, LayoutSpec, LayoutTextRead, LayoutTreeNodeKind,
+    LayoutUndeleteRequest,
 };
 use notes_core::live::{LiveBlock, LiveParse};
 use notes_core::looks::{LookChange, LookTarget, LookValue, NoteLook, NoteLooks};
@@ -225,6 +226,7 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         LayoutPathSegment,
         LayoutTreeNodeKind,
         LayoutNode,
+        LayoutButton,
         LayoutPanelEntry,
         LayoutPanelTarget,
         LayoutPanelViewRequest,

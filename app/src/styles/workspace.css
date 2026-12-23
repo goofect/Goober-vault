@@ -12,6 +12,13 @@
   .workspace-dock .dv-tabs-and-actions-container.dv-single-tab { display: none; }
   /* A note names itself on its own page, so a space with only the note in it needs no tab either. */
   .workspace-main .dv-groupview:not(.workspace-space-folded):has([data-panel-kind="editor"]) > .dv-tabs-and-actions-container.dv-single-tab { display: none; }
+  /* Buttons and headings say what they are, so they need no tab, and they fill a thin strip. */
+  .dv-groupview:not(.workspace-space-folded):has(> .dv-content-container :is([data-panel-kind="buttons"], [data-panel-kind="heading"])) > .dv-tabs-and-actions-container.dv-single-tab { display: none; }
+  .layout-buttons { @apply flex h-full flex-wrap content-center items-center gap-1 overflow-auto px-2; }
+  .layout-buttons button { min-height: var(--button-height); max-width: 100%; padding: 0 calc(2.5 * var(--space)); border: 1px solid var(--border-control); border-radius: var(--radius); background: transparent; color: inherit; font: inherit; }
+  .layout-buttons button:hover:not(:disabled), .layout-buttons button[aria-pressed="true"] { background: var(--selection); }
+  .layout-buttons button:disabled { opacity: 0.55; }
+  .layout-heading { @apply m-0 flex h-full items-center overflow-hidden px-3; font-size: 1.6em; font-weight: 600; line-height: 1.2; overflow-wrap: anywhere; }
   /* The dock draws the line between it and the note. */
   .workspace-dock .sidebar { border-right: 0; }
   .search .sidebar-label { @apply sr-only; }
