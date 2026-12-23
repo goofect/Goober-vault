@@ -23,3 +23,8 @@ wat = "1"
 # grows target/ by tens of GB. Set to true temporarily to use a debugger.
 [profile.dev]
 debug = false
+
+# The tests spend much of their time inside SQLite, which an unoptimised build compiles from C
+# without optimisation. This costs a slower first build of this one crate and nothing after.
+[profile.dev.package.libsqlite3-sys]
+opt-level = 3
