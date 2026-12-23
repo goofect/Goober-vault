@@ -9,6 +9,7 @@ import { backupAndRecreateVaultIdentity, chooseDataFolder, openUnsaved, refreshM
 import type { Diagnostic, KeymapDiagnostic, LayoutDiagnostic, LayoutRegistry } from "../../host";
 import { arrangeOpen, toggleArrange } from "../arrange/arrangeState";
 import { ActiveLayoutSelect } from "../workspace/ActiveLayoutSelect";
+import { dressOf, surfaceOf } from "../looks/looks";
 
 // The sync and identity status is not needed for first paint.
 const CatalogStatus = lazy(() => import("../catalog/CatalogStatus").then(({ CatalogStatus: component }) => ({ default: component })));
@@ -85,7 +86,7 @@ export function StatusBar() {
   });
 
   return (
-    <footer class="status-bar" data-part="statusbar">
+    <footer class="status-bar" data-part="statusbar" {...dressOf("status_bar")} style={{ "--space-surface": surfaceOf("status_bar") }}>
       <Show when={state.readOnly && state.info}>
         <Show when={identityIssue()}>
           {(issue) => (

@@ -29,6 +29,7 @@ export function App() {
       aria-busy={state.opening}
       data-library-open={libraryOpen() ? "" : undefined}
       data-layout-maker-open={layoutMakerOpen() ? "" : undefined}
+      data-look-open={lookPanelFor() ? "" : undefined}
     >
       <Suspense fallback={<div class="workspace" aria-label="Workspace" aria-busy="true" />}>
         <Workspace />
