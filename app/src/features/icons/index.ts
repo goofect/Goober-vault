@@ -58,3 +58,6 @@ export { default as SidebarIcon } from "lucide-solid/icons/panel-left";
 export { default as ZoomInIcon } from "lucide-solid/icons/zoom-in";
 export { default as ZoomOutIcon } from "lucide-solid/icons/zoom-out";
 export { default as CommandsIcon } from "lucide-solid/icons/terminal";
+export { default as ColumnsIcon } from "lucide-solid/icons/columns-3";
+export { default as SortIcon } from "lucide-solid/icons/arrow-down-up";
+export { default as SaveViewIcon } from "lucide-solid/icons/save";
