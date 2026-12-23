@@ -317,7 +317,7 @@ pub fn load_theme(theme_directory: &Path, active_theme_override: Option<&str>) -
     }
 }
 
-fn valid_theme_id(id: &str) -> bool {
+pub(crate) fn valid_theme_id(id: &str) -> bool {
     !id.is_empty()
         && !id.starts_with('.')
         && id.len() <= 128

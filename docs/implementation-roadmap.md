@@ -1965,15 +1965,15 @@ Styles for view blocks and canvas cards MUST NOT leak between scopes, with or wi
 
 #### REQ-WRK-19: Custom CSS is filtered before use
 
-`free-form.css` MUST reach the renderer only as text the core has parsed and filtered, with every remote address removed, and a file over 256 KiB MUST be skipped whole.
+`free-form.css`, and the stylesheet the chosen theme brings as `themes/<id>.css`, MUST reach the renderer only as text the core has parsed and filtered, with every remote address removed, and a file over 256 KiB MUST be skipped whole. Where both speak, `free-form.css` MUST win. A theme's file that cannot be used MUST be reported by its own path and left out without holding back `free-form.css`.
 
-- **Done when:** `permits_data_and_theme_asset_urls_but_drops_other_addresses`, `decodes_escaped_url_functions_and_rejects_dynamic_addresses`, and `skips_an_oversized_stylesheet_whole` pass, as does "goes into the last layer, and a new version replaces it" in `freeFormCss.test.ts`.
+- **Done when:** `permits_data_and_theme_asset_urls_but_drops_other_addresses`, `decodes_escaped_url_functions_and_rejects_dynamic_addresses`, `skips_an_oversized_stylesheet_whole`, `the_chosen_theme_brings_its_own_file_in_front_of_the_vaults` and `a_themes_file_is_filtered_reported_by_name_and_never_takes_the_vaults_down` pass, as does "goes into the last layer, and a new version replaces it" in `freeFormCss.test.ts`.
 - **Approval:** approved
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#look)
 
 #### REQ-WRK-20: Custom CSS is off until this device turns it on
 
-`free-form.css` MUST apply only when this device has enabled it outside the vault.
+`free-form.css` and a theme's stylesheet MUST apply only when this device has enabled custom CSS outside the vault.
 
 - **Done when:** `a_missing_or_off_switch_applies_nothing_whatever_the_file_holds` and `an_invalid_switch_keeps_the_css_off_and_can_be_repaired` pass.
 - **Approval:** approved
