@@ -11,13 +11,24 @@ export function currentThemeWarnings(): ThemeDiagnostic[] {
   return activeThemeWarnings();
 }
 
-function tokenRule(style: HTMLStyleElement): CSSStyleRule {
+/** The rules that hold one appearance's colors: chosen by the person, or else by the system. */
+const APPEARANCES = [
+  ["light", `${SELECTOR}[data-theme="light"]`, `@media (prefers-color-scheme: light) { ${SELECTOR}:not([data-theme]) {} }`],
+  ["dark", `${SELECTOR}[data-theme="dark"]`, `@media (prefers-color-scheme: dark) { ${SELECTOR}:not([data-theme]) {} }`],
+] as const;
+
+function tokenLayer(style: HTMLStyleElement): CSSGroupingRule {
   const sheet = style.sheet;
   if (!sheet) throw new Error("The active theme stylesheet is unavailable.");
   if (sheet.cssRules.length === 0) sheet.insertRule("@layer tokens {}", 0);
-  const layer = sheet.cssRules[0] as CSSGroupingRule;
-  if (layer.cssRules.length === 0) layer.insertRule(`${SELECTOR} {}`, 0);
-  return layer.cssRules[0] as CSSStyleRule;
+  return sheet.cssRules[0] as CSSGroupingRule;
+}
+
+/** Appends one rule to the layer and sets its values through the CSS object model. */
+function addRule(layer: CSSGroupingRule, text: string, variables: { [name: string]: string }): void {
+  const added = layer.cssRules[layer.insertRule(text, layer.cssRules.length)]!;
+  const rule = ("style" in added ? added : (added as CSSGroupingRule).cssRules[0]) as CSSStyleRule;
+  for (const [name, value] of Object.entries(variables)) rule.style.setProperty(name, value);
 }
 
 /** Installs Rust-validated tokens in the tokens layer, then selects them with one root attribute. */
@@ -26,7 +37,8 @@ export function applyTheme(theme: ThemeLoad | null): void {
     theme?.diagnostics.filter((issue) => issue.severity === "warning") ?? [],
   );
   const root = document.documentElement;
-  if (!theme?.theme_id || Object.keys(theme.css_variables).length === 0) {
+  const sets = [theme?.css_variables, theme?.light_css_variables, theme?.dark_css_variables];
+  if (!theme?.theme_id || sets.every((set) => Object.keys(set ?? {}).length === 0)) {
     root.removeAttribute("data-active-theme");
     document.getElementById(STYLE_ID)?.remove();
     return;
@@ -38,10 +50,16 @@ export function applyTheme(theme: ThemeLoad | null): void {
     style.id = STYLE_ID;
     document.head.append(style);
   }
-  const rule = tokenRule(style);
-  rule.style.cssText = "";
+  const layer = tokenLayer(style);
+  while (layer.cssRules.length > 0) layer.deleteRule(0);
   // Typography tokens apply too: editor line boxes are fixed lengths (D23, D102).
-  for (const [name, value] of Object.entries(theme.css_variables)) rule.style.setProperty(name, value);
+  addRule(layer, `${SELECTOR} {}`, theme.css_variables);
+  for (const [appearance, chosen, system] of APPEARANCES) {
+    const variables = theme[`${appearance}_css_variables`];
+    if (!variables) continue;
+    addRule(layer, `${chosen} {}`, variables);
+    addRule(layer, system, variables);
+  }
   root.setAttribute("data-active-theme", theme.theme_id);
 }
 

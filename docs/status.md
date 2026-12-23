@@ -251,7 +251,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-WRK-10 | verified | `commands.test.ts` (CI) |
 | REQ-WRK-11 | verified | `keymapWhen.test.ts` (CI) |
 | REQ-WRK-12 | verified | `schema_files_contribute_only_declared_constructor_recipes`, `constructor_creation_keeps_two_racing_actions_from_overwriting_each_other` (CI) |
-| REQ-WRK-13 | verified | `invalid_theme_files_never_apply_partial_tokens`, `shipped_base_palette_passes_every_contrast_pair`, `unrepairable_text_foreground_falls_back_without_partial_tokens` (CI) |
+| REQ-WRK-13 | verified | `invalid_theme_files_never_apply_partial_tokens`, `shipped_base_palette_passes_every_contrast_pair`, `unrepairable_text_foreground_falls_back_without_partial_tokens`, `each_part_of_a_theme_is_checked_against_its_own_appearance`, `a_theme_sets_typefaces_ornament_and_shapes_within_bounds` (CI) |
 | REQ-WRK-14 | built | `lineBoxes.test.ts` checks the measuring probe with stubbed heights, and `text_size_above_the_fixed_line_height_boundary_falls_back_with_a_diagnostic` one theme limit (CI). No check runs the probe over styled Live Preview in a browser |
 | REQ-WRK-15 | verified | `style_shapes_targets_keys_and_values_are_closed_and_typed`, `values_must_be_valid_css_for_their_property` (CI) |
 | REQ-WRK-16 | verified | `matching_style_tags_accumulate_in_order_deduplicate_and_stop_at_eight`, `style_tag_names_are_validated_without_dropping_the_other_tokens` (CI) |

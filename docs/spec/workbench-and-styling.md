@@ -98,6 +98,16 @@ A schema can declare how to make a new note of its kind. The picker offers those
 Three things change how the app looks, from broad to narrow:
 
 1. **Theme tokens.** `themes/bindings.json` picks a `.tokens.json` file. A theme applies whole or not at all, and contrast and line height are checked (`REQ-WRK-13`, `REQ-WRK-14`). `--window-material` is `none`, `auto`, `vibrancy`, `mica`, or `acrylic`; reduced transparency means `none` (`REQ-WRK-18`).
+
+   A theme file has `id`, `name`, `tokens`, and optionally `dark`:
+
+   ```json
+   { "id": "alpha", "name": "Alpha",
+     "tokens": { "--surface-canvas": "#ffffff", "--radius": "8px" },
+     "dark": { "--surface-canvas": "#101418" } }
+   ```
+
+   Without `dark`, `tokens` apply in light and dark, and their colors must be readable in both. With `dark`, the colors in `tokens` apply in light only and those in `dark` in dark only; `dark` holds colors and nothing else, and `{}` leaves dark as the app draws it. Colors are `--surface-canvas`, `--surface-sidebar`, `--ink-primary`, `--ink-muted`, `--border-subtle`, `--color-accent` and `--color-ornament`, as six-digit hex. The rest are `--text-size` (up to 14 px), `--font-text`, `--font-ui`, `--font-heading`, `--radius` (0 to 16 px), `--border-width` (1 to 4 px) and `--window-material`.
 2. **Visual rules.** `[[style]]` entries in `rules/*.toml` choose which items look different by setting `--rule-*` tokens and a `style_tag` (`REQ-WRK-15`, `REQ-WRK-16`).
 3. **CSS.** `themes/free-form.css` decides how things are drawn. It never decides which notes a rule matches.
 

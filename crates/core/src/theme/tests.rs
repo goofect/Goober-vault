@@ -127,7 +127,8 @@ fn text_foreground_adjustment_reports_unrepairable_contrast() {
         },
     )]);
 
-    let error = super::adjust_theme_text_contrast(&mut colors).unwrap_err();
+    let error =
+        super::adjust_theme_text_contrast(&mut colors, super::BOTH_APPEARANCES).unwrap_err();
 
     assert_eq!(error.kind, ThemeDiagnosticKind::Contrast);
     assert!(error.message.contains("--text-primary"));
@@ -297,10 +298,11 @@ fn a_muted_color_below_contrast_is_repaired() {
         },
     );
 
-    super::adjust_theme_text_contrast(&mut colors).unwrap();
+    super::adjust_theme_text_contrast(&mut colors, super::BOTH_APPEARANCES).unwrap();
 
     assert_ne!(colors["--text-secondary"].css, "#808080");
-    check_contrast(&colors).expect("repaired muted text passes contrast checks");
+    check_contrast(&colors, super::BOTH_APPEARANCES)
+        .expect("repaired muted text passes contrast checks");
 }
 
 #[test]
@@ -898,7 +900,7 @@ fn loads_theme_selected_by_spec_bindings_fixture() {
 #[test]
 fn error_banner_foreground_contrast_is_checked_against_its_background() {
     let mut colors = contrast_colors(0.99);
-    assert!(super::check_contrast(&colors).is_ok());
+    assert!(super::check_contrast(&colors, super::BOTH_APPEARANCES).is_ok());
     colors.insert(
         "--danger-bg".into(),
         ThemeColor {
@@ -916,7 +918,7 @@ fn error_banner_foreground_contrast_is_checked_against_its_background() {
         },
     );
 
-    let error = super::check_contrast(&colors).unwrap_err();
+    let error = super::check_contrast(&colors, super::BOTH_APPEARANCES).unwrap_err();
     assert_eq!(error.kind, ThemeDiagnosticKind::Contrast);
     assert!(error.message.contains("--danger-contrast"));
     assert!(error.message.contains("--danger-bg"));
@@ -1009,7 +1011,7 @@ fn accent_text_contrast_is_checked_against_dark_base_surfaces() {
         },
     );
 
-    let error = check_contrast(&colors).unwrap_err();
+    let error = check_contrast(&colors, super::BOTH_APPEARANCES).unwrap_err();
     assert_eq!(error.kind, ThemeDiagnosticKind::Contrast);
     assert!(error.message.contains("--accent"));
     assert!(error.message.contains("--surface-base"));
@@ -1120,10 +1122,11 @@ fn contrast_boundary_accepts_four_point_five_and_rejects_just_below() {
         }
     }
     let surface_boundary = decode_srgb((lower + upper) / 2.0);
-    assert!(check_contrast(&contrast_colors(surface_boundary)).is_ok());
+    assert!(check_contrast(&contrast_colors(surface_boundary), super::BOTH_APPEARANCES).is_ok());
 
     let below_boundary = decode_srgb((lower + upper) / 2.0 - 0.0001);
-    let error = check_contrast(&contrast_colors(below_boundary)).unwrap_err();
+    let error =
+        check_contrast(&contrast_colors(below_boundary), super::BOTH_APPEARANCES).unwrap_err();
     assert_eq!(error.kind, ThemeDiagnosticKind::Contrast);
 }
 
@@ -1135,7 +1138,7 @@ fn selection_contrast_uses_css_srgb_compositing() {
         colors.get_mut(surface).unwrap().linear_rgb = gray;
     }
 
-    let error = check_contrast(&colors).unwrap_err();
+    let error = check_contrast(&colors, super::BOTH_APPEARANCES).unwrap_err();
     assert_eq!(error.kind, ThemeDiagnosticKind::Contrast);
     assert!(error.message.contains("--selection"));
 }
@@ -1152,7 +1155,7 @@ fn code_text_contrast_is_checked_against_code_background() {
         },
     );
 
-    let error = super::check_contrast(&colors).unwrap_err();
+    let error = super::check_contrast(&colors, super::BOTH_APPEARANCES).unwrap_err();
     assert_eq!(error.kind, ThemeDiagnosticKind::Contrast);
     assert!(error.message.contains("--code-bg"));
 }
@@ -1177,7 +1180,7 @@ fn highlighted_primary_text_contrast_is_checked_against_mark() {
         },
     );
 
-    let error = check_contrast(&colors).unwrap_err();
+    let error = check_contrast(&colors, super::BOTH_APPEARANCES).unwrap_err();
     assert_eq!(error.kind, ThemeDiagnosticKind::Contrast);
     assert!(error.message.contains("--mark"));
 }
@@ -1191,7 +1194,7 @@ fn selected_row_text_contrast_checks_selection_over_every_surface() {
             .expect("test palette contains every surface")
             .linear_rgb = [0.18; 3];
 
-        let error = check_contrast(&colors).unwrap_err();
+        let error = check_contrast(&colors, super::BOTH_APPEARANCES).unwrap_err();
         assert_eq!(error.kind, ThemeDiagnosticKind::Contrast);
         assert!(error.message.contains("--selection"));
         assert!(error.message.contains(surface));
@@ -1489,7 +1492,8 @@ fn flat_theme_rejects_the_unapproved_danger_color_override() {
 
 #[test]
 fn shipped_base_palette_passes_every_contrast_pair() {
-    check_contrast(&BTreeMap::new()).expect("shipped light and dark tokens must be readable");
+    check_contrast(&BTreeMap::new(), super::BOTH_APPEARANCES)
+        .expect("shipped light and dark tokens must be readable");
 
     let styles = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/src/styles");
     for (dark, file) in [(false, "tokens.css"), (true, "tokens-dark.css")] {
@@ -1651,4 +1655,96 @@ fn refuses_a_declaration_replaced_with_a_symlink_during_read() {
         result.unwrap_err(),
         "The declaration file could not be read."
     );
+}
+
+fn bound_theme(body: &str) -> super::ThemeLoad {
+    themes(
+        &[
+            ("bindings.json", &write_binding("alpha")),
+            (
+                "alpha.tokens.json",
+                &format!(r##"{{"id":"alpha","name":"Alpha",{body}}}"##),
+            ),
+        ],
+        None,
+    )
+}
+
+fn values<'a>(variables: Option<&'a BTreeMap<String, String>>, name: &str) -> Option<&'a str> {
+    variables?.get(name).map(String::as_str)
+}
+
+#[test]
+fn a_two_part_theme_colors_light_and_dark_separately() {
+    let loaded = bound_theme(
+        r##""tokens":{"--surface-canvas":"#ffffff","--color-accent":"#2b5b84","--text-size":"13px"},
+            "dark":{"--surface-canvas":"#101418","--color-accent":"#9fd0ff"}"##,
+    );
+    assert!(loaded.diagnostics.is_empty(), "{:?}", loaded.diagnostics);
+    assert_eq!(
+        loaded.css_variables.keys().collect::<Vec<_>>(),
+        ["--text-size"]
+    );
+    let light = loaded.light_css_variables.as_ref();
+    let dark = loaded.dark_css_variables.as_ref();
+    assert_eq!(values(light, "--surface-base"), Some("#ffffff"));
+    assert_eq!(values(light, "--accent-contrast"), Some("#ffffff"));
+    assert_eq!(values(dark, "--surface-base"), Some("#101418"));
+    assert_eq!(values(dark, "--ornament"), Some("#9fd0ff"));
+}
+
+#[test]
+fn each_part_of_a_theme_is_checked_against_its_own_appearance() {
+    // White paper alone cannot be read in dark, where the text stays light.
+    let one_part = bound_theme(r##""tokens":{"--surface-canvas":"#ffffff"}"##);
+    assert_eq!(one_part.diagnostics[0].kind, ThemeDiagnosticKind::Contrast);
+    let light_only = bound_theme(r##""tokens":{"--surface-canvas":"#ffffff"},"dark":{}"##);
+    assert!(
+        light_only.diagnostics.is_empty(),
+        "{:?}",
+        light_only.diagnostics
+    );
+
+    let unreadable_dark = bound_theme(
+        r##""tokens":{"--surface-canvas":"#ffffff"},"dark":{"--surface-canvas":"#ffffff"}"##,
+    );
+    assert_eq!(
+        unreadable_dark.diagnostics[0].kind,
+        ThemeDiagnosticKind::Contrast
+    );
+    assert!(unreadable_dark.light_css_variables.is_none());
+    assert!(unreadable_dark.css_variables.is_empty());
+}
+
+#[test]
+fn a_theme_sets_typefaces_ornament_and_shapes_within_bounds() {
+    let loaded = bound_theme(
+        r##""tokens":{"--font-ui":"Georgia, serif","--font-heading":"Verdana","--font-text":"Arial",
+            "--radius":"8px","--border-width":"2px","--color-ornament":"#336699"}"##,
+    );
+    assert!(loaded.diagnostics.is_empty(), "{:?}", loaded.diagnostics);
+    let shared = Some(&loaded.css_variables);
+    assert_eq!(values(shared, "--font-ui"), Some("Georgia, serif"));
+    assert_eq!(values(shared, "--font-heading"), Some("Verdana"));
+    assert_eq!(values(shared, "--radius"), Some("8px"));
+    assert_eq!(values(shared, "--radius-small"), Some("4px"));
+    assert_eq!(values(shared, "--border-width"), Some("2px"));
+    assert_eq!(values(shared, "--ornament"), Some("#336699"));
+
+    for body in [
+        r##""tokens":{"--radius":"17px"}"##,
+        r##""tokens":{"--radius":"NaNpx"}"##,
+        r##""tokens":{"--border-width":"0px"}"##,
+        r##""tokens":{"--border-width":"5px"}"##,
+        r##""tokens":{"--radius":"2px"},"dark":{"--radius":"2px"}"##,
+        r##""tokens":{"--radius":"2px"},"dark":[]"##,
+    ] {
+        let rejected = bound_theme(body);
+        assert_eq!(
+            rejected.diagnostics[0].kind,
+            ThemeDiagnosticKind::InvalidTheme,
+            "{body}"
+        );
+        assert!(rejected.css_variables.is_empty(), "{body}");
+    }
 }
