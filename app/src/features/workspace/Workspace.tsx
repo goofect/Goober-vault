@@ -129,6 +129,7 @@ export function Workspace() {
       inert={arrangeOpen()}
       ref={shell}
       onClick={commands.openStrip}
+      onContextMenu={commands.onSpaceMenu}
       onKeyDown={commands.openStrip}
       onFocusIn={(event) => commands.focusArea(event.target.closest<HTMLElement>("[data-dock-id]")?.dataset.dockId ?? "root")}
       style={{
