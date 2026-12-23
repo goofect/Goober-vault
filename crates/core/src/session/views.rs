@@ -691,7 +691,7 @@ impl VaultSession {
                 "panel '{panel_id}' in layout '{layout_id}' has no name"
             ))
         })?;
-        let source = panel.raw().get("source").ok_or_else(|| {
+        let source = panel.source().ok_or_else(|| {
             Error::InvalidQuery(format!(
                 "panel '{panel_id}' in layout '{layout_id}' has an invalid source"
             ))

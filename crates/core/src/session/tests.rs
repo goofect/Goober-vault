@@ -10830,6 +10830,50 @@ fn a_new_scheme_does_not_take_the_id_of_a_vocabulary_pack_scheme() {
 }
 
 #[test]
+fn a_tree_panel_that_follows_focus_needs_no_source() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join(".notes-app/layouts")).unwrap();
+    fs::write(
+        dir.path().join(".notes-app/predicates.json"),
+        r#"{"part_of":{}}"#,
+    )
+    .unwrap();
+    // What the layout maker writes for a tree that follows the open note.
+    fs::write(
+        dir.path().join(".notes-app/layouts/main.json"),
+        r#"{"format":2,"id":"main","root":{"tabs":[{"id":"item-panel","name":"item","kind":"tree","predicate":"part_of","follow_focus":true}]}}"#,
+    )
+    .unwrap();
+    fs::write(dir.path().join("Alpha.md"), "Entry.\n").unwrap();
+    fs::write(
+        dir.path().join("Beta.md"),
+        "---\npart_of: \"[[Alpha]]\"\n---\nEntry.\n",
+    )
+    .unwrap();
+    let (_index_dir, session, _events) = open(&dir);
+    let result = session
+        .run_layout_panel_view(&crate::views::LayoutPanelViewRequest {
+            layout_id: "main".into(),
+            panel_id: "item-panel".into(),
+            focused_note: Some("Alpha.md".into()),
+            cursor: None,
+            page_size: 10,
+            today: "2026-12-13".into(),
+            overrides: None,
+        })
+        .unwrap();
+
+    let mut notes: Vec<&str> = result
+        .page
+        .rows
+        .iter()
+        .map(|row| row.note.as_str())
+        .collect();
+    notes.sort();
+    assert_eq!(notes, ["Alpha.md", "Beta.md"]);
+}
+
+#[test]
 fn a_board_panel_without_a_saved_view_says_it_needs_one() {
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir_all(dir.path().join(".notes-app/layouts")).unwrap();
