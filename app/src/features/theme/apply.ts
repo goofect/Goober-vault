@@ -17,6 +17,36 @@ const APPEARANCES = [
   ["dark", `${SELECTOR}[data-theme="dark"]`, `@media (prefers-color-scheme: dark) { ${SELECTOR}:not([data-theme]) {} }`],
 ] as const;
 
+/** Theme values that need rules of their own (themeMaterials.css), and the flag for each. */
+const MATERIALS: Readonly<Record<string, string>> = {
+  "--surface-window": "window",
+  "--pane-gap": "gap",
+  "--space-paint": "space",
+  "--pane-shadow": "space-shadow",
+  "--sidebar-paint": "sidebar",
+  "--bar-paint": "bar",
+  "--menu-paint": "menu",
+  "--blur": "blur",
+  "--control-radius": "control-radius",
+  "--control-paint": "control-paint",
+  "--control-shadow": "control-shadow",
+  "--pressed-shadow": "pressed",
+  "--press-offset": "press",
+  "--heading-glow": "glow",
+};
+
+/** Flags the root with what the theme paints, and loads the rules only then. */
+function showMaterials(sets: (Record<string, string> | undefined)[]): void {
+  const flags = new Set(sets.flatMap((set) => Object.keys(set ?? {})).flatMap((name) => MATERIALS[name] ?? []));
+  const root = document.documentElement;
+  if (flags.size === 0) {
+    delete root.dataset.materials;
+    return;
+  }
+  root.dataset.materials = [...flags].join(" ");
+  void import("../../styles/themeMaterials.css");
+}
+
 function tokenLayer(style: HTMLStyleElement): CSSGroupingRule {
   const sheet = style.sheet;
   if (!sheet) throw new Error("The active theme stylesheet is unavailable.");
@@ -37,10 +67,11 @@ export function applyTheme(theme: ThemeLoad | null): void {
     theme?.diagnostics.filter((issue) => issue.severity === "warning") ?? [],
   );
   const root = document.documentElement;
-  const sets = [theme?.css_variables, theme?.light_css_variables, theme?.dark_css_variables];
+  const sets = [theme?.css_variables, theme?.light_css_variables, theme?.dark_css_variables] as (Record<string, string> | undefined)[];
   if (!theme?.theme_id || sets.every((set) => Object.keys(set ?? {}).length === 0)) {
     root.removeAttribute("data-active-theme");
     document.getElementById(STYLE_ID)?.remove();
+    showMaterials([]);
     return;
   }
 
@@ -61,6 +92,7 @@ export function applyTheme(theme: ThemeLoad | null): void {
     addRule(layer, system, variables);
   }
   root.setAttribute("data-active-theme", theme.theme_id);
+  showMaterials(sets);
 }
 
 /** Ignores a response from a vault-open callback that has since been superseded. */
