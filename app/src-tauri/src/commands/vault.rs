@@ -293,12 +293,18 @@ pub(crate) async fn workspace_problems(
 ) -> HostResult<Vec<notes_core::metadata::WorkspaceProblem>> {
     let active = state.active_vault()?;
     let session = active.session.clone();
+    let theme_of = active.clone();
     let extensions = extensions::Extensions::new(active.session, active.extension_log);
     let refused_css = state.free_form.refused();
     Ok(spawn_blocking(move || {
         let mut problems = session.workspace_problems(&today)?;
         problems.extend(extensions.problems());
-        problems.extend(crate::free_form_css::problems(&session, &refused_css));
+        let theme = crate::free_form_css::chosen_theme(&theme_of);
+        problems.extend(crate::free_form_css::problems(
+            &session,
+            theme.as_deref(),
+            &refused_css,
+        ));
         Ok::<_, notes_core::Error>(problems)
     })
     .await??)

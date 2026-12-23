@@ -10,12 +10,14 @@ use ts_rs::TS;
 
 use crate::css::{MAX_FREE_FORM_CSS_BYTES, read_free_form_css};
 use crate::metadata::{DiagnosticSeverity, WorkspaceProblem};
+use crate::theme::{load_theme, valid_theme_id};
 use crate::{Error, Result};
 
 /// The stylesheet, relative to the vault root.
 pub const STYLESHEET_PATH: &str = ".notes-app/themes/free-form.css";
 pub const SWITCH_FILE: &str = "free-form-css.json";
 pub const BOOT_FILE: &str = "free-form-css-boot.json";
+const THEMES_DIR: &str = ".notes-app/themes";
 const MAX_STATE_BYTES: u64 = 4 * 1024;
 
 /// What the renderer receives: serialized text only, never the raw file.
@@ -65,6 +67,18 @@ struct BootRecord {
     /// The guard turned the CSS off, and nobody turned it on since.
     #[serde(default)]
     disabled: bool,
+}
+
+/// The theme whose own stylesheet applies: the one whose values are in use, so this
+/// device's choice or else the one the vault binds.
+pub fn chosen_theme(root: &Path, device_choice: Option<&str>) -> Option<String> {
+    load_theme(&root.join(THEMES_DIR), device_choice).theme_id
+}
+
+/// The stylesheet a theme brings, beside its values. A theme named `free-form` has none
+/// of its own, because that file is the vault's.
+fn theme_stylesheet_path(theme: &str) -> Option<String> {
+    (valid_theme_id(theme) && theme != "free-form").then(|| format!("{THEMES_DIR}/{theme}.css"))
 }
 
 pub fn problem(code: &str, message: String) -> WorkspaceProblem {
@@ -219,16 +233,16 @@ pub fn ready(store: &Path, hash: &str, applied: bool) -> Result<()> {
     write_state(store, BOOT_FILE, &record)
 }
 
-/// Loads the stylesheet when this device's switch is on. With the switch off the file is
-/// not read. A file that cannot be read now is an error and not an empty stylesheet, so
+/// Loads the stylesheets when this device's switch is on. With the switch off no file is
+/// read. A vault file that cannot be read now is an error and not an empty stylesheet, so
 /// the caller keeps what it applied before.
-pub fn load(root: &Path, store: Option<&Path>) -> Result<Loaded> {
+pub fn load(root: &Path, store: Option<&Path>, theme: Option<&str>) -> Result<Loaded> {
     let Some(store) = store else {
         return Ok(Loaded::default());
     };
     match read_switch(store) {
         Switch::On => {
-            let mut loaded = check(root)?;
+            let mut loaded = check(root, theme)?;
             loaded.load.enabled = true;
             Ok(loaded)
         }
@@ -255,9 +269,41 @@ pub fn load(root: &Path, store: Option<&Path>) -> Result<Loaded> {
     }
 }
 
-/// Reads and filters the file whatever the switch says.
-pub fn check(root: &Path) -> Result<Loaded> {
-    let path = root.join(STYLESHEET_PATH);
+/// Reads and filters the stylesheets whether or not the switch is on: the chosen theme's
+/// own file, then the vault's, so that the vault's rules win where both speak.
+pub fn check(root: &Path, theme: Option<&str>) -> Result<Loaded> {
+    let mut loaded = check_file(root, STYLESHEET_PATH)?;
+    let Some(path) = theme.and_then(theme_stylesheet_path) else {
+        return Ok(loaded);
+    };
+    // A theme's file that cannot be used is left out, and the vault's still applies.
+    let own = match check_file(root, &path) {
+        Ok(own) => own,
+        Err(error) => {
+            let mut found = problem(
+                "css.unreadable",
+                format!("The file cannot be read now: {error}"),
+            );
+            found.path = path;
+            loaded.problems.push(found);
+            return Ok(loaded);
+        }
+    };
+    if !own.load.css.is_empty() {
+        loaded.load.css = own.load.css + &loaded.load.css;
+        loaded.load.hash = if loaded.load.hash.is_empty() {
+            own.load.hash
+        } else {
+            let both = own.load.hash + &loaded.load.hash;
+            blake3::hash(both.as_bytes()).to_hex().to_string()
+        };
+    }
+    loaded.problems.extend(own.problems);
+    Ok(loaded)
+}
+
+fn check_file(root: &Path, relative: &str) -> Result<Loaded> {
+    let path = root.join(relative);
     let bytes = match read_bounded(&path, MAX_FREE_FORM_CSS_BYTES as u64) {
         Ok(bytes) => bytes,
         // No file means nothing to apply and nothing to report.
@@ -270,7 +316,7 @@ pub fn check(root: &Path) -> Result<Loaded> {
     let source = if keep_previous {
         String::from_utf8_lossy(&bytes).into_owned()
     } else {
-        String::from_utf8(bytes).map_err(|_| Error::InvalidEncoding(STYLESHEET_PATH.into()))?
+        String::from_utf8(bytes).map_err(|_| Error::InvalidEncoding(relative.into()))?
     };
     let read = read_free_form_css(&source);
     Ok(Loaded {
@@ -284,13 +330,14 @@ pub fn check(root: &Path) -> Result<Loaded> {
             .diagnostics
             .into_iter()
             .map(|found| {
-                problem(
-                    &found.code,
-                    match found.line {
-                        Some(line) => format!("Line {line}: {}", found.message),
-                        None => found.message,
-                    },
-                )
+                let message = match found.line {
+                    Some(line) => format!("Line {line}: {}", found.message),
+                    None => found.message,
+                };
+                WorkspaceProblem {
+                    path: relative.to_owned(),
+                    ..problem(&found.code, message)
+                }
             })
             .collect(),
         size: Some(size),
@@ -326,7 +373,7 @@ mod tests {
             self.store.path()
         }
         fn load(&self) -> Loaded {
-            load(self.vault.path(), Some(self.store())).unwrap()
+            load(self.vault.path(), Some(self.store()), None).unwrap()
         }
     }
 
@@ -345,7 +392,7 @@ mod tests {
         write_switch(fixture.store(), false).unwrap();
         assert_eq!(fixture.load().load, FreeFormCssLoad::default());
         assert!(fixture.load().problems.is_empty());
-        let without_store = load(fixture.vault.path(), None).unwrap();
+        let without_store = load(fixture.vault.path(), None, None).unwrap();
         assert_eq!(without_store.load, FreeFormCssLoad::default());
     }
 
@@ -398,7 +445,76 @@ mod tests {
 
         let invalid = Fixture::new(Some(&[0xff, 0xfe, b'{']));
         write_switch(invalid.store(), true).unwrap();
-        assert!(load(invalid.vault.path(), Some(invalid.store())).is_err());
+        assert!(load(invalid.vault.path(), Some(invalid.store()), None).is_err());
+    }
+
+    #[test]
+    fn the_chosen_theme_brings_its_own_file_in_front_of_the_vaults() {
+        let fixture = Fixture::new(Some(SHEET.as_bytes()));
+        let themes = fixture.vault.path().join(THEMES_DIR);
+        fs::write(
+            themes.join("alpha.tokens.json"),
+            r#"{ "id": "alpha", "name": "Alpha", "tokens": { "--radius": "0px" } }"#,
+        )
+        .unwrap();
+        fs::write(themes.join("alpha.css"), ".entry { color: blue; }").unwrap();
+        fs::write(themes.join("bindings.json"), r#"{ "default": "alpha" }"#).unwrap();
+        write_switch(fixture.store(), true).unwrap();
+        let alone = fixture.load().load;
+
+        let root = fixture.vault.path();
+        let theme = chosen_theme(root, None);
+        assert_eq!(theme.as_deref(), Some("alpha"));
+        let both = load(root, Some(fixture.store()), theme.as_deref()).unwrap();
+        let own = both.load.css.find(".entry").unwrap();
+        assert!(own < both.load.css.find(".item").unwrap());
+        assert_ne!(both.load.hash, alone.hash);
+
+        // This device's choice wins, and a theme with no values brings nothing.
+        assert_eq!(chosen_theme(root, Some("beta")), None);
+
+        // The switch holds the theme's file back too.
+        write_switch(fixture.store(), false).unwrap();
+        let off = load(root, Some(fixture.store()), Some("alpha")).unwrap();
+        assert!(off.load.css.is_empty() && off.problems.is_empty());
+    }
+
+    #[test]
+    fn a_themes_file_is_filtered_reported_by_name_and_never_takes_the_vaults_down() {
+        let fixture = Fixture::new(Some(SHEET.as_bytes()));
+        let own = fixture.vault.path().join(THEMES_DIR).join("alpha.css");
+        write_switch(fixture.store(), true).unwrap();
+        let load_it = || load(fixture.vault.path(), Some(fixture.store()), Some("alpha")).unwrap();
+
+        fs::write(
+            &own,
+            "@import url(\"https://example.test/a.css\");\n.entry { color: blue; }",
+        )
+        .unwrap();
+        let loaded = load_it();
+        assert!(!loaded.load.css.contains("example.test"));
+        assert_eq!(codes(&loaded), ["css.blocked_at_rule"]);
+        assert_eq!(loaded.problems[0].path, ".notes-app/themes/alpha.css");
+
+        for (bytes, code) in [
+            (vec![b' '; MAX_FREE_FORM_CSS_BYTES + 1], "css.too_large"),
+            (vec![0xff, 0xfe, b'{'], "css.unreadable"),
+        ] {
+            fs::write(&own, bytes).unwrap();
+            let loaded = load_it();
+            assert!(loaded.load.css.contains(".item") && !loaded.load.keep_previous);
+            assert_eq!(codes(&loaded), [code]);
+            assert_eq!(loaded.problems[0].path, ".notes-app/themes/alpha.css");
+        }
+
+        // The vault's file is not read a second time as a theme's.
+        let same = load(
+            fixture.vault.path(),
+            Some(fixture.store()),
+            Some("free-form"),
+        )
+        .unwrap();
+        assert_eq!(same.load.css.matches(".item").count(), 1);
     }
 
     #[test]
