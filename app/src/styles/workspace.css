@@ -10,6 +10,10 @@
   .workspace-shell[data-fallback] .dv-tab .dv-default-tab-action { display: none; }
   /* A dock with one panel needs no tab strip: the panel's own heading names it. */
   .workspace-dock .dv-tabs-and-actions-container.dv-single-tab { display: none; }
+  /* A note names itself on its own page, so a space with only the note in it needs no tab either. */
+  .workspace-main .dv-groupview:not(.workspace-space-folded):has([data-panel-kind="editor"]) > .dv-tabs-and-actions-container.dv-single-tab { display: none; }
+  /* The dock draws the line between it and the note. */
+  .workspace-dock .sidebar { border-right: 0; }
   .search .sidebar-label { @apply sr-only; }
   /* Mixed from the theme's own accent and ink, so it stays readable on a themed surface. */
   .tree .tree-row[aria-current="page"] { color: color-mix(in srgb, var(--accent) 75%, var(--text-primary)); }
@@ -24,13 +28,17 @@
   .workspace-dock-left .workspace-dock-strip, .workspace-dock-right .workspace-dock-strip { @apply flex-col; }
   .workspace-dock-top .workspace-dock-strip, .workspace-dock-bottom .workspace-dock-strip { @apply flex-row; }
   .workspace-dock:not(.workspace-dock-folded):not(.workspace-dock-strip-always) .workspace-dock-strip { display: none; }
-  .workspace-dock-strip-item { @apply relative flex items-center justify-center rounded-sm border border-line bg-bg text-label text-fg; min-height: var(--row-height); min-width: var(--row-height); }
+  .workspace-dock-strip-item { @apply relative flex items-center justify-center rounded-sm border-0 bg-transparent px-2 text-label text-fg-muted cursor-pointer; min-height: var(--row-height); min-width: var(--row-height); }
+  :is(.workspace-dock-left, .workspace-dock-right) > .workspace-dock-strip > .workspace-dock-strip-item { @apply px-0 py-2; }
+  :is(.workspace-dock-left, .workspace-dock-right) > .workspace-dock-strip > .workspace-dock-strip-item > span { writing-mode: vertical-rl; }
+  .workspace-dock-strip-item > span { @apply overflow-hidden whitespace-nowrap; max-inline-size: calc(40 * var(--space)); text-overflow: ellipsis; }
+  @media (any-hover: hover) { .workspace-dock-strip-item:hover { @apply text-fg; background: var(--selection); } }
   .workspace-dock-strip-item:focus-visible, .workspace-dock-fold:focus-visible { outline: var(--focus-ring); }
   .workspace-dock-badge { @apply absolute -right-1 -top-1 min-w-4 rounded-full bg-accent px-1 text-center text-label; color: var(--accent-contrast); }
   .workspace-dock-fold { @apply absolute z-20 rounded-sm border border-line bg-bg-raised px-1 py-0.5 text-label text-fg; }
   .workspace-dock-left .workspace-dock-fold, .workspace-dock-right .workspace-dock-fold { left: var(--space); bottom: var(--space); }
   /* The strip is barely wider than the word, so the button takes all of it. */
-  .workspace-dock-left.workspace-dock-folded .workspace-dock-fold, .workspace-dock-right.workspace-dock-folded .workspace-dock-fold { left: 1px; right: 1px; padding-inline: 0; text-align: center; }
+  .workspace-dock-left.workspace-dock-folded .workspace-dock-fold, .workspace-dock-right.workspace-dock-folded .workspace-dock-fold { left: 1px; right: 1px; padding-inline: 0; border-color: transparent; background: transparent; text-align: center; }
   .workspace-dock-top .workspace-dock-fold { right: var(--space); top: var(--space); }
   .workspace-dock-bottom .workspace-dock-fold { right: var(--space); top: var(--space); }
   @media (any-hover: hover) {

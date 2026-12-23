@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { blockDecorations, blockPreview } from "./blocks";
 import { buildDecorations, changedLineSpans, focusEffect, focusedField, replaceRanges, type PreviewHooks, previewHooks, previewOf } from "./livePreview";
 import { obsidianMarkdown } from "./markdownSyntax";
-import { readFrontMatter } from "./properties";
+import { plainLinks, readFrontMatter } from "./properties";
 
 let hooks: PreviewHooks = {};
 
@@ -275,6 +275,11 @@ describe("properties", () => {
     ]);
     expect(fm.properties[3].items).toEqual(["phase-0", "editor"]);
     expect(fm.properties[4].items).toEqual(["Notes", "App: main"]);
+  });
+
+  it("says a link the way a person would", () => {
+    expect(plainLinks("[[Group/Alpha]], [[Bravo|the other]] and [[Entry#part]]")).toBe("Alpha, the other and Entry#part");
+    expect(plainLinks("[one] [[two")).toBe("[one] [[two");
   });
 
   it("is not front matter without a closing line", () => {

@@ -9,6 +9,8 @@ vi.mock("../editor/registry", () => registryMock);
 
 import { setState } from "../../state/vault";
 import { setCursorPosition } from "../editor/cursor";
+import { propertiesShownBeside } from "../editor/shownProperties";
+import { setFilledSpace } from "../workspace/filledSpace";
 import { RecordPanel } from "./RecordPanel";
 
 const revision = { size: 5, mtime_ms: 1, hash: "revision-a" };
@@ -127,7 +129,7 @@ describe("RecordPanel", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(hostMock.propertyInspector).toHaveBeenLastCalledWith("other.md", undefined, undefined);
-    expect(root.querySelector(".record-panel")?.textContent).toContain("Record");
+    expect(root.querySelector(".record-panel")?.textContent).toContain("Properties");
   });
 
   it("returns source editing focus to the editor for the active note", async () => {
@@ -159,6 +161,32 @@ describe("RecordPanel", () => {
     expect(hostMock.propertyInspector).toHaveBeenLastCalledWith("group/entry.md", undefined, undefined);
     expect(root.querySelector<HTMLSelectElement>('[aria-label="Add property"]')?.disabled).toBe(true);
     expect(hostMock.propertyPatchPreview).not.toHaveBeenCalled();
+  });
+
+  it("keeps properties that no type declares in the order the note has them", async () => {
+    const row = (key: string) => ({ key, value_type: "text", value: "Alpha", source_block_id: null, origin: "frontmatter", inheritance_depth: 0, conflicted: false, diagnostics: [] });
+    hostMock.propertyInspector.mockResolvedValue({ ...inspectorData, fields: [], properties: [row("group"), row("owner"), row("status")] });
+    registryMock.editorSessionFor.mockReturnValue({ ...session, text: "---\nstatus: Alpha\ngroup: Alpha\nowner: Alpha\n---\n" });
+    await mount();
+
+    expect([...root.querySelectorAll(".property-inspector-list .property-inspector-key")].map((key) => key.textContent)).toEqual(["status", "group", "owner"]);
+  });
+
+  it("tells the note when its properties are on screen beside it", async () => {
+    let seen!: (entries: { isIntersecting: boolean }[]) => void;
+    vi.stubGlobal("IntersectionObserver", class { constructor(report: typeof seen) { seen = report; } observe() {} disconnect() {} });
+    try {
+      await mount();
+      expect(propertiesShownBeside("entry.md")).toBe(false);
+      seen([{ isIntersecting: true }]);
+      expect([propertiesShownBeside("entry.md"), propertiesShownBeside("other.md")]).toEqual([true, false]);
+      // While one space fills the window, the panel is out of sight.
+      setFilledSpace({ areaId: "main", groupId: "group" });
+      expect(propertiesShownBeside("entry.md")).toBe(false);
+      setFilledSpace(null);
+      seen([{ isIntersecting: false }]);
+      expect(propertiesShownBeside("entry.md")).toBe(false);
+    } finally { vi.unstubAllGlobals(); }
   });
 
   it("lists other parents for the selected tree note", async () => {

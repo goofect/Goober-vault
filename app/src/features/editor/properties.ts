@@ -132,3 +132,9 @@ function splitFlow(s: string): string[] {
   out.push(cur);
   return out.map(unquote).filter((v) => v !== "");
 }
+
+/** Text with each `[[link]]` as a person would say it: its alias, or the note's name. */
+export function plainLinks(text: string): string {
+  return text.replace(/\[\[([^[\]|]+)(?:\|([^[\]]+))?\]\]/g, (_link, target: string, alias?: string) =>
+    alias?.trim() || target.split("/").pop()!.trim());
+}

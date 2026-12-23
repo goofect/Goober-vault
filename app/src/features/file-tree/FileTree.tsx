@@ -271,7 +271,7 @@ export function FileTree() {
                 title={e().path}
               >
                 <RowIcon entry={e()} open={!!state.expanded[e().path]} />
-                <Show when={renaming() === e().path} fallback={<span class="tree-name">{e().name}</span>}>
+                <Show when={renaming() === e().path} fallback={<span class="tree-name">{e().name.replace(/\.md$/i, "")}<span class="note-extension">{/\.md$/i.exec(e().name)?.[0]}</span></span>}>
                   <RenameField entry={e()} />
                 </Show>
               </div>

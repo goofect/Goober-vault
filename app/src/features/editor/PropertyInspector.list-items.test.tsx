@@ -183,6 +183,47 @@ describe("PropertyInspector list items", () => {
     );
   });
 
+  it("edits a list that no type describes, by what it holds", async () => {
+    const undeclared = (value: unknown[]) => {
+      const data = snapshot("tags", undefined, value);
+      return { ...data, fields: [] };
+    };
+    host.propertyInspector.mockResolvedValue(undeclared(["alpha", "bravo"]));
+    mount();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    root.querySelector<HTMLButtonElement>('[aria-label="Add to tags"]')!.click();
+    const added = root.querySelector<HTMLInputElement>('[aria-label="tags item 3"]')!;
+    expect(document.activeElement).toBe(added);
+    added.value = "third";
+    added.dispatchEvent(new Event("input", { bubbles: true }));
+    added.dispatchEvent(new Event("blur"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(applyMarkdownPatch).toHaveBeenCalledWith(target, "tags", { kind: "set_list_item", value: { index: 2, value: "third" } }, revision);
+    dispose?.();
+
+    host.propertyInspector.mockResolvedValue(undeclared(["[[Group/Alpha]]", "[[Bravo|B]]"]));
+    mount();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect([...root.querySelectorAll<HTMLInputElement>('[role="combobox"]')].map((input) => input.value)).toEqual(["Alpha", "B"]);
+    dispose?.();
+
+    // Two kinds of item in one list: which control fits is not ours to guess.
+    host.propertyInspector.mockResolvedValue(undeclared(["alpha", 2]));
+    mount();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(root.querySelector(".property-inspector-list-readonly")!.textContent).toContain("alpha2");
+  });
+
+  it("takes an empty box for a new item away again", async () => {
+    host.propertyInspector.mockResolvedValue(snapshot("entry", { type: "string" }, ["Alpha"]));
+    mount();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    root.querySelector<HTMLButtonElement>(".property-inspector-add-item")!.click();
+    root.querySelector<HTMLInputElement>('[aria-label="entry item 2"]')!.dispatchEvent(new Event("blur"));
+    expect(root.querySelector('[aria-label="entry item 2"]')).toBeNull();
+    expect(applyMarkdownPatch).not.toHaveBeenCalled();
+  });
+
   it("removes one Markdown item through the revision-checked patcher", async () => {
     host.propertyInspector.mockResolvedValue(snapshot("status", { type: "string", enum: ["Alpha", "Bravo"] }, ["Alpha", "Bravo"]));
     mount();

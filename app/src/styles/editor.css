@@ -1,10 +1,16 @@
 /* Note editor and live preview. App-owned classes are styled in the editor layer. */
-.editor { @apply flex flex-col min-h-0 min-w-0 h-full; }
+/* In a note, "text size" is the size of the note's text. The app's own words keep --ui-size. */
+.editor { @apply flex flex-col min-h-0 min-w-0 h-full; --text-size: var(--note-size); font-size: var(--text-size); }
+.editor-bar, .editor-banner, .editor-rule-diagnostics, .editor-scroll > :not(.editor-title, .editor-surface) { font-size: var(--ui-size); }
+.note-extension { display: none; }
+/* A note's text has one size wherever the note shows, and a look on the note may change it. */
+.cm-editor { font-size: var(--note-size); }
+.editor .cm-editor { font-size: inherit; }
 
 
 .editor-bar {
   @apply flex flex-wrap items-center gap-4 px-6 border-b border-line text-fg-muted;
-  padding-block: calc(2.5 * var(--space));
+  padding-block: calc(3.75 * var(--space));
 }
 /* Folders give way first, so the note's own name stays readable; the full path is in the title. */
 .editor-path { @apply flex flex-1 min-w-0 whitespace-nowrap; flex-basis: 12rem; }
@@ -120,7 +126,7 @@
 /* The text column: the measure wide, centred, with the page's padding around it. */
 .editor-scroll {
   @apply flex flex-col flex-1 min-w-0 min-h-0 overflow-auto items-center;
-  padding: calc(12 * var(--space)) calc(8 * var(--space));
+  padding: calc(8 * var(--space)) calc(8 * var(--space)) calc(16 * var(--space));
 }
 .editor-scroll > * { width: 100%; max-width: var(--measure); }
 .editor-surface { @apply min-w-0; }
@@ -151,6 +157,7 @@
   font-size: var(--title-size);
   line-height: 1.2;
 }
+.editor[data-title-repeated] .editor-title { display: none; }
 .editor-title::placeholder { @apply text-fg-muted; }
 .editor-title:focus-visible { outline: var(--focus-ring); outline-offset: calc(var(--space) / 2); }
 .editor-compare { @apply flex flex-col flex-1 min-w-0 min-h-0 border-l border-line bg-bg-raised; }
@@ -208,31 +215,33 @@
 @media (any-hover: hover) { .editor .cm-lp-link:hover { color: var(--accent); } }
 .editor .cm-lp-embed { @apply text-fg-muted; }
 .editor .cm-lp-highlight { background: var(--mark); }
-.editor .cm-lp-quote { @apply border-l-2 border-line text-fg-muted; padding-left: calc(3 * var(--space)); }
-.editor .cm-lp-callout { @apply border-l-2 border-accent bg-bg-raised; padding-left: calc(3 * var(--space)); }
+/* CodeMirror sets a line's own padding, so a line says how far in its text starts (extensions.ts). */
+.editor .cm-lp-quote { @apply border-l-2 border-line text-fg-muted; --line-inset: calc(4 * var(--space)); }
+.editor .cm-lp-callout { @apply border-l-2 border-accent bg-bg-raised; --line-inset: calc(4 * var(--space)); }
 .editor .cm-lp-callout-title,
 .editor .cm-lp-callout-label { @apply font-semibold; }
 /* Lists: a hanging indent, so wrapped lines start under the text, not the marker. */
 .editor .cm-live-preview { --lp-col: 0.5em; --lp-marker: 1.5em; }
 .editor .cm-lp-list {
-  padding-left: calc(var(--lp-indent) * var(--lp-col) + var(--lp-marker));
+  --line-inset: calc(var(--lp-indent) * var(--lp-col) + var(--lp-marker));
   text-indent: calc(-1 * (var(--lp-indent) * var(--lp-col) + var(--lp-marker)));
 }
 .editor .cm-lp-indent { @apply inline-block overflow-hidden align-bottom; width: calc(var(--lp-indent) * var(--lp-col)); text-indent: 0; }
 .editor .cm-lp-bullet { @apply inline-block text-fg-muted; width: var(--lp-marker); text-indent: 0; }
 .editor .cm-lp-number { @apply inline-block text-fg-muted; min-width: var(--lp-marker); text-indent: 0; font-variant-numeric: tabular-nums; }
-.editor .cm-lp-task { width: 1em; height: 1em; margin: 0 0.5em 0 0; vertical-align: middle; accent-color: var(--accent); }
+.editor .cm-lp-task { position: relative; top: -0.1em; margin: 0 0.5em 0 0; vertical-align: middle; font-size: inherit; }
 .editor .cm-lp-task-done { @apply text-fg-muted; }
 .editor .cm-lp-hr { @apply inline-block w-full border-t border-line align-middle; }
 .editor .cm-lp-codeblock,
 .editor .cm-lp-table { @apply font-code; }
-.editor .cm-lp-codeblock { @apply bg-code-bg text-code; padding-left: calc(3 * var(--space)); }
+.editor .cm-lp-codeblock .tok-code { padding: 0; background: none; }
+.editor .cm-lp-codeblock { @apply bg-code-bg text-code; --line-inset: calc(4 * var(--space)); }
 .editor .cm-lp-frontmatter { @apply font-code text-code text-fg-muted; }
 .editor .cm-lp-frontmatter :is(.tok-heading, .tok-rule, .tok-mark) { @apply font-normal text-fg-muted; }
 .editor .cm-lp-blockid { @apply text-fg-muted; }
 
 /* Tags, comments, footnotes, math */
-.editor .cm-lp-tag { @apply text-accent cursor-pointer; }
+.editor .cm-lp-tag, .editor .cm-lp-tag * { @apply text-accent cursor-pointer; }
 .editor .cm-lp-comment { @apply text-fg-muted; }
 .editor .cm-lp-footnote { @apply text-accent; vertical-align: super; font-size: 0.75em; line-height: 0; }
 .editor .cm-lp-footnote-def { @apply text-fg-muted; }
@@ -333,58 +342,21 @@
 /* Block widgets carry no vertical margin: CodeMirror does not measure it, so a margin
    shifts every click below the block onto the wrong line. Spacing is padding instead. */
 .editor .cm-lp-properties {
-  @apply flex flex-wrap items-center gap-2 font-ui;
-  padding-bottom: 2rem;
-  /* The divider sits 1rem above the bottom, where the border was before the margin. */
-  background: linear-gradient(var(--color-line), var(--color-line)) left bottom 1rem / 100% var(--border-width) no-repeat;
+  @apply flex flex-wrap items-baseline font-ui;
+  gap: var(--space) calc(5 * var(--space));
+  padding-bottom: calc(6 * var(--space));
+  font-size: var(--ui-size);
+  line-height: 1.6;
   white-space: normal;
   text-indent: 0;
 }
-.editor .cm-lp-facet {
-  @apply relative inline-flex flex-wrap items-center gap-1 pl-3 pr-1 border border-line rounded-full bg-bg-raised;
-  min-height: var(--button-height);
-  max-width: 100%;
-}
-.editor .cm-lp-facet[data-empty] { @apply bg-transparent border-dashed; }
-.editor .cm-lp-facet:focus-within { border-color: var(--accent); outline: var(--focus-ring); outline-offset: 1px; }
-.editor .cm-lp-facet-key {
-  @apply text-label font-semibold uppercase text-fg-muted mr-1;
-  letter-spacing: var(--label-tracking);
-}
-.editor .cm-lp-property-value { @apply min-w-0 text-fg; }
-.editor .cm-lp-facet-value,
-.editor .cm-lp-facet-add,
-.editor .cm-lp-facet-new {
-  @apply p-0 px-1 bg-transparent text-fg border-0 font-ui text-base rounded-sm;
-  height: calc(var(--button-height) - 8px);
-  min-width: 0;
-}
-.editor :is(.cm-lp-facet-value, .cm-lp-facet-add, .cm-lp-facet-new)::placeholder { @apply text-fg-muted; }
-.editor :is(.cm-lp-facet-value, .cm-lp-facet-add, .cm-lp-facet-new):focus { outline: none; }
-.editor .cm-lp-facet-value[type="date"],
-.editor .cm-lp-facet-value[type="datetime-local"] { color-scheme: inherit; }
-.editor .cm-lp-facet-value[type="number"] { width: 7ch; }
-.editor .cm-lp-facet-check { @apply m-0 mx-1; accent-color: var(--accent); }
-.editor .cm-lp-facet-raw { @apply px-1 bg-transparent border-0 font-code text-code text-fg-muted cursor-pointer truncate; max-width: 40ch; }
-.editor .cm-lp-chip {
-  @apply inline-flex items-center gap-1 pl-2 pr-1 rounded-full bg-selection text-fg;
-  height: calc(var(--button-height) - 8px);
-}
-.editor .cm-lp-facet[data-type="tags"] .cm-lp-chip { @apply text-accent cursor-pointer; }
-.editor .cm-lp-chip-remove,
-.editor .cm-lp-facet-remove {
-  @apply inline-flex items-center justify-center p-0 bg-transparent border-0 rounded-full text-fg-muted cursor-pointer;
-  width: 18px;
-  height: 18px;
-  line-height: 1;
-}
-.editor .cm-lp-facet-remove { visibility: hidden; }
-.editor .cm-lp-facet:is(:hover, :focus-within) .cm-lp-facet-remove { visibility: visible; }
-@media (any-hover: hover) {
-  .editor :is(.cm-lp-chip-remove, .cm-lp-facet-remove):hover { @apply bg-bg text-fg; }
-}
-.editor .cm-lp-facet-new { @apply px-3 border border-dashed border-line rounded-full; height: var(--button-height); }
-.editor .cm-lp-facet-yaml { @apply px-2 bg-transparent border-0 text-label text-fg-muted underline cursor-pointer; }
+/* A panel beside the note already shows them. The box stays, with no height, so the text around it can be measured. */
+.editor[data-properties-beside] .cm-lp-properties { @apply h-0 p-0 overflow-hidden; visibility: hidden; }
+.editor .cm-lp-facet { @apply inline-flex items-baseline min-w-0; gap: calc(1.5 * var(--space)); max-width: 100%; }
+.editor .cm-lp-facet-key { @apply text-fg-muted; }
+.editor .cm-lp-property-value { @apply min-w-0 text-fg; overflow-wrap: anywhere; }
+.editor .cm-lp-facet-raw { @apply p-0 bg-transparent border-0 font-code text-code text-fg-muted cursor-pointer truncate; max-width: 40ch; }
+.editor .cm-lp-facet-yaml { @apply p-0 bg-transparent border-0 text-fg-muted underline cursor-pointer; }
 
 /* Images: as large as the text column at most, never stretched. */
 .cm-lp-image { @apply inline-block align-bottom; }
@@ -394,8 +366,8 @@
 /* Notes that link to this one, under its text */
 .backlinks { @apply mt-8 pt-4 border-t border-line; }
 .backlinks-title {
-  @apply m-0 mb-2 text-label font-semibold uppercase text-fg-muted;
-  letter-spacing: var(--label-tracking);
+  @apply m-0 mb-2 font-normal text-fg-muted;
+  font-size: var(--ui-size);
 }
 .backlinks-scroll { height: min(15rem, 40vh); overflow: auto; }
 .backlinks-canvas { position: relative; min-width: 0; }
@@ -414,7 +386,8 @@
   border: 0;
 }
 .backlink {
-  @apply flex w-full gap-3 px-0 bg-transparent text-fg text-base font-ui text-left border-0 cursor-pointer;
+  font-size: var(--ui-size);
+  @apply flex w-full gap-3 px-0 bg-transparent text-fg font-ui text-left border-0 cursor-pointer;
   position: absolute;
   top: 0;
   left: 0;

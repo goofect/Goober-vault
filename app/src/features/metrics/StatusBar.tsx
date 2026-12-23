@@ -151,7 +151,7 @@ export function StatusBar() {
       <Show when={state.info}>
         {(i) => (
           <span title={metricsText(i().note_count, i().scan_ms)}>
-            {state.opening ? "Indexing…" : "Index up to date"}
+            {state.opening ? "Indexing…" : `${i().note_count.toLocaleString()} ${i().note_count === 1 ? "note" : "notes"}`}
           </span>
         )}
       </Show>

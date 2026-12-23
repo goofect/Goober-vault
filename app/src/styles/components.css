@@ -10,6 +10,32 @@
 
   .visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 
+  /* A box to tick, drawn the same on every system and in both themes. */
+  :is(.cm-lp-task, .property-inspector-control[type="checkbox"]) {
+    appearance: none;
+    box-sizing: border-box;
+    display: inline-grid;
+    place-content: center;
+    width: 1em;
+    height: 1em;
+    min-height: 0;
+    padding: 0;
+    border: 1.5px solid var(--border-control);
+    border-radius: 3px;
+    background: transparent;
+    cursor: pointer;
+  }
+  :is(.cm-lp-task, .property-inspector-control[type="checkbox"]):checked { border-color: var(--accent); background: var(--accent); }
+  :is(.cm-lp-task, .property-inspector-control[type="checkbox"]):checked::before {
+    content: "";
+    width: 0.62em;
+    height: 0.62em;
+    background: var(--accent-contrast);
+    clip-path: polygon(14% 47%, 3% 60%, 39% 92%, 98% 20%, 85% 9%, 37% 67%);
+  }
+  :is(.cm-lp-task, .property-inspector-control[type="checkbox"]):disabled { opacity: 0.6; cursor: default; }
+  @media (forced-colors: active) { :is(.cm-lp-task, .property-inspector-control[type="checkbox"]) { appearance: auto; } }
+
   /* Lucide icons: text-sized, in the text's colour. */
   .lucide { @apply shrink-0; width: var(--icon-size); height: var(--icon-size); stroke-width: 1.75; }
 
@@ -283,8 +309,7 @@
   }
   .sidebar[hidden] { display: none; }
   .sidebar-label {
-    @apply text-label font-semibold uppercase text-fg-muted;
-    letter-spacing: var(--label-tracking);
+    @apply text-label font-semibold text-fg-muted;
   }
   .sidebar-head { @apply flex items-center; }
   .vault-switch {
@@ -309,15 +334,17 @@
   .search-field::placeholder { @apply text-fg-muted; }
   .search-field:focus-visible { outline: var(--focus-ring); outline-offset: -1px; }
 
-  .sidebar-views { @apply flex flex-wrap gap-1 pt-1; }
+  /* Three words on one rule; the chosen one carries a thicker piece of it. */
+  .sidebar-views { @apply flex flex-wrap border-b border-line; column-gap: calc(4 * var(--space)); margin-inline: calc(2 * var(--space)); }
   .sidebar-view {
-    @apply flex items-center gap-1 px-2 bg-transparent border-0 rounded-md text-label font-semibold uppercase text-fg-muted cursor-pointer;
-    letter-spacing: var(--label-tracking);
-    height: calc(6 * var(--space));
+    @apply flex items-center p-0 bg-transparent border-0 text-base text-fg-muted cursor-pointer;
+    height: calc(8 * var(--space));
+    margin-bottom: -1px;
+    border-bottom: 2px solid transparent;
   }
-  .sidebar-view .lucide { width: 14px; height: 14px; }
-  /* Underlined as well: the two text colours differ too little to carry it alone (WCAG 1.4.1). */
-  .sidebar-view[aria-selected="true"] { @apply text-fg; text-decoration-line: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; }
+  .sidebar-view .lucide { display: none; }
+  /* The rule as well: the two text colours differ too little to carry it alone (WCAG 1.4.1). */
+  .sidebar-view[aria-selected="true"] { @apply text-fg font-semibold; border-bottom-color: currentColor; }
   .sidebar-panel { @apply flex flex-col flex-1 min-h-0; }
   .side-panel { @apply flex flex-col gap-3 h-full min-h-0 min-w-0 overflow-hidden; padding: calc(3 * var(--space)) calc(2 * var(--space)); }
   .side-panel-back { align-self: flex-start; }
@@ -448,17 +475,18 @@
     /* The tallest item (the layout select) sets the height, so the bar never resizes the
        workspace above it as items arrive: index status, layout select, notices. */
     box-sizing: border-box;
-    min-height: calc(var(--field-height) + 2 * var(--space) + var(--border-width));
+    min-height: calc(var(--row-height) + 2 * var(--space) + var(--border-width));
   }
   .status-bar > * { min-width: 0; }
   .status-bar > span:not(.status-spacer) { overflow-wrap: anywhere; white-space: normal; }
-  .status-bar .link-button { @apply text-label; }
+  .status-bar .link-button { @apply text-label text-fg-muted no-underline; }
+  .status-bar .link-button:is(:hover, :focus-visible) { @apply text-fg underline; }
   .status-bar .lucide { width: 12px; height: 12px; }
   .status-layout-select { @apply inline-flex items-center gap-1; }
   .status-layout-select select {
     @apply max-w-48 rounded-sm border bg-bg px-1 text-fg;
     border-color: var(--border-control);
-    min-height: var(--field-height);
+    min-height: calc(6 * var(--space));
     font: inherit;
   }
   .status-spacer { @apply flex-1; }

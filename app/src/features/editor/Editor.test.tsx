@@ -95,6 +95,19 @@ describe("Editor title", () => {
     await open("Alpha.md", "a");
     expect(document.querySelector<HTMLInputElement>(".editor-title")!.readOnly).toBe(true);
   });
+
+  it("is marked as repeated when the note opens with its own name as a heading", async () => {
+    const repeated = () => document.querySelector(".editor")!.hasAttribute("data-title-repeated");
+    await open("Group/Alpha.md", "---\nstatus: open\n---\n\n# Alpha\n\nText");
+    expect(repeated()).toBe(true);
+    dispose?.();
+    document.body.replaceChildren();
+    const { view } = await open("Bravo.md", "Text\n\n# Bravo");
+    expect(repeated()).toBe(false);
+    // Typing never moves the page under the person.
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: "# Bravo" } });
+    expect(repeated()).toBe(false);
+  });
 });
 
 describe("Editor constructor triggers", () => {

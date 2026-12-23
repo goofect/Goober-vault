@@ -214,7 +214,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-EDT-01 | built | `attachment` tests and `imageInsert.test.ts` pass; checked in the running app on Linux only, not on macOS or Windows |
 | REQ-EDT-02 | verified | `Outline.test.tsx` and the sidebar tab tests |
 | REQ-EDT-03 | verified | `sanitizer_removes_active_content`, `sanitizer_drops_only_the_classes_that_cover_the_window` (CI) |
-| REQ-EDT-04 | verified | `PropertyInspector.test.tsx` (CI) |
+| REQ-EDT-04 | verified | `PropertyInspector.test.tsx`, `RecordPanel.test.tsx` (CI) |
 | REQ-EDT-05 | verified | `PropertyInspector.slots.test.tsx` (CI) |
 | REQ-EDT-06 | verified | `PropertyInspector.list-items.test.tsx` (CI) |
 | REQ-EDT-07 | verified | `PropertyInspector.slots.test.tsx` (CI) |
