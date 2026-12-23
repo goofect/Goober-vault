@@ -4,6 +4,7 @@ export { default as BackIcon } from "lucide-solid/icons/arrow-left";
 export { default as ForwardIcon } from "lucide-solid/icons/arrow-right";
 export { default as AlertIcon } from "lucide-solid/icons/circle-exclamation-point";
 export { default as FileIcon } from "lucide-solid/icons/file";
+export { default as FilterIcon } from "lucide-solid/icons/list-filter";
 export { default as FilesIcon } from "lucide-solid/icons/files";
 export { default as FolderIcon } from "lucide-solid/icons/folder";
 export { default as GripVerticalIcon } from "lucide-solid/icons/grip-vertical";

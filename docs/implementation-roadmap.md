@@ -1671,6 +1671,15 @@ A list view MUST offer to be drawn as a table, and a table as a list, without wr
 - **Basis:** INV-SAFE-01
 - **Detail:** [Queries and views](spec/queries-and-views.md#view-controls)
 
+#### REQ-VUE-33: A list or a table can be narrowed by typing
+
+A list or a table view MUST offer a box whose text narrows its rows to those whose note folder and name, or a value in a shown column, holds it, in either letter case. The core MUST search every row of the view, not only the page on screen. The text MUST be plain text of at most 256 characters, never read as a formula, and MUST NOT be written or saved with a view.
+
+- **Done when:** The tests `a_filter_keeps_the_panel_rows_that_hold_its_text` and "narrows a list by typed text through the core, and closing the box restores it" pass.
+- **Approval:** provisional
+- **Basis:** INV-SAFE-01
+- **Detail:** [Queries and views](spec/queries-and-views.md#view-controls)
+
 ### EDT: Editor and inspector
 
 #### REQ-EDT-01: Paste and drop images
