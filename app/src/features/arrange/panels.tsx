@@ -1,8 +1,12 @@
 // The small panels of Arrange: what goes in a space, what to do with a line, and the layout's own menu.
 
 import { For, onMount, Show, type JSX } from "solid-js";
-import type { SavedViewSpec } from "../../host";
+import type { LayoutLine, SavedViewSpec } from "../../host";
 import { composing } from "../../ime";
+import { ColorField } from "../looks/ColorField";
+import { NumberField } from "../looks/NumberField";
+import { looks } from "../looks/looks";
+import "../looks/looks.css";
 import type { Direction, Space } from "./arrangeTree";
 import { choiceOf, labelOf, PANEL_CHOICES, titleOf, viewChoices, type Choice } from "./contents";
 
@@ -41,6 +45,8 @@ export function SpacePanel(props: {
   keepable: readonly ("width" | "height")[];
   keep: (axis: "width" | "height") => void;
   swap: () => void;
+  /** Opens the look of this space in the window. Absent where a look has no file to be kept in. */
+  look?: () => void;
   remove: () => void;
 }) {
   const heldBy = (key: string) => props.space.items.find((item) => choiceOf(item.panel) === key)?.uid ?? null;
@@ -112,6 +118,7 @@ export function SpacePanel(props: {
         </fieldset>
       </Show>
       <div class="arrange-actions">
+        <Show when={props.look}>{(look) => <button type="button" onClick={() => look()()}>Text, color and border</button>}</Show>
         <Show when={!props.alone}>
           <button type="button" onClick={() => props.swap()}>Swap with another space</button>
           <button type="button" class="arrange-danger" onClick={() => props.remove()}>Remove this space</button>
@@ -121,10 +128,40 @@ export function SpacePanel(props: {
   );
 }
 
-export function LinePanel(props: { byKey: boolean; style: JSX.CSSProperties; close: () => void; evenOut: () => void; rubOut: () => void }) {
+export function LinePanel(props: { byKey: boolean; style: JSX.CSSProperties; close: () => void; evenOut: () => void; rubOut: () => void;
+  line: LayoutLine;
+  /** Shows a change while it is dragged. */
+  preview: (change: Partial<LayoutLine>) => void;
+  change: (change: Partial<LayoutLine>) => void;
+}) {
+  const used = () => [...new Set(looks().flatMap((look) => look.values).filter(({ property }) => property.endsWith("color")).map(({ value }) => value))].slice(0, 16);
   return (
     <Panel label="This line" byKey={props.byKey} style={props.style}>
       <h2>This line</h2>
+      <NumberField
+        label="Thickness" unit="px" min={0} max={20} step={1} value={props.line.width ?? 1} own={props.line.width !== undefined} disabled={false}
+        preview={(width) => props.preview({ width })}
+        commit={(width) => props.change({ width: Math.min(40, width) })}
+        clear={() => props.change({ width: undefined })}
+      />
+      <div class="look-row">
+        <label for="arrange-line-style">Style</label>
+        <select
+          id="arrange-line-style"
+          onChange={(event) => props.change({ style: event.currentTarget.value === "solid" ? undefined : event.currentTarget.value as LayoutLine["style"] })}
+        >
+          <For each={["solid", "dashed", "dotted", "double"] as const}>
+            {(style) => <option value={style} selected={(props.line.style ?? "solid") === style}>{style[0].toUpperCase() + style.slice(1)}</option>}
+          </For>
+        </select>
+      </div>
+      <ColorField
+        label="Color" value={props.line.color ?? getComputedStyle(document.documentElement).getPropertyValue("--border-subtle").trim()}
+        own={props.line.color !== undefined} used={used()} disabled={false}
+        preview={(color) => props.preview({ color })}
+        commit={(color) => props.change({ color })}
+        clear={() => props.change({ color: undefined })}
+      />
       <div class="arrange-actions">
         <button type="button" onClick={() => props.evenOut()}>Even out both sides</button>
         <button type="button" class="arrange-danger" onClick={() => props.rubOut()}>Rub out</button>

@@ -21,6 +21,7 @@ import type { LayoutDocument, LayoutEdit } from "../../host";
 import { setState, state } from "../../state/vault";
 import { publishDeviceDockSizes, publishDeviceSplitWeights } from "../workspace/deviceSplitWeights";
 import { Arrange } from "./Arrange";
+import { closeLookPanel, lookPanelFor } from "../looks/looks";
 import { arrangeOpen, closeArrange, toggleArrange } from "./arrangeState";
 import { applyArrange } from "./testLayout";
 
@@ -319,6 +320,39 @@ describe("Arrange", () => {
     await settle();
     await stroke(spaceAt(0), [[100, 500], [590, 500]]);
     expect(json("alpha").root.children[0].type).toBe("column");
+  });
+
+  it("styles a line, and undoes it", async () => {
+    await open("alpha");
+    const line = root.querySelector<HTMLElement>(".arrange-line")!;
+    line.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    const style = root.querySelector<HTMLSelectElement>("#arrange-line-style")!;
+    style.value = "dashed";
+    style.dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+    const thick = root.querySelector<HTMLInputElement>(".arrange-panel input[type='number']")!;
+    thick.value = "4";
+    thick.dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+    expect(JSON.stringify(json("alpha"))).toContain('"line":{"style":"dashed","width":4}');
+    expect(root.querySelector<HTMLElement>(".arrange-line")!.style.getPropertyValue("--line-width")).toBe("4px");
+    expect(root.querySelector<HTMLElement>(".arrange-line")!.style.height).not.toBe("");
+    button("Undo").click();
+    await settle();
+    button("Undo").click();
+    await settle();
+    expect(files.get("alpha")).not.toContain('"line"');
+  });
+
+  it("goes back to the window to style a space", async () => {
+    toggleArrange();
+    await open("alpha");
+    (root.querySelectorAll<HTMLElement>("[data-name]")[1]).click();
+    button("Text, color and border").click();
+    await settle();
+    expect(arrangeOpen()).toBe(false);
+    expect(lookPanelFor()).toMatchObject({ kind: "space", layout: "alpha", id: expect.stringMatching(/^alpha:\/(root|docks)\b/) });
+    closeLookPanel();
   });
 
   it("opens and closes from one command", () => {

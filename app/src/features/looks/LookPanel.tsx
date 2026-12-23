@@ -1,5 +1,5 @@
-// "Style this note": the style maker for one note's look (REQ-WRK-23, REQ-WRK-30). It stays
-// beside the note, so every change is seen on the note itself.
+// The style maker for the look of a note, a space or every space (REQ-WRK-23, REQ-WRK-30,
+// REQ-WRK-31). It stays beside what it styles, so every change is seen in place.
 
 import { createEffect, createMemo, createResource, createSignal, createUniqueId, For, on, onCleanup, onMount, Show } from "solid-js";
 import { errorText, host, type LookChange } from "../../host";
@@ -7,11 +7,12 @@ import { composing } from "../../ime";
 import { openNote, setState, state } from "../../state/vault";
 import { freeFormCssOn, setFreeFormCssEnabled } from "../theme/freeFormCss";
 import { ColorField } from "./ColorField";
+import { NumberField } from "./NumberField";
 import { contrast, parseColor, textOn } from "./color";
 import {
-  canRedoLook, canUndoLook, changeLook, copyLook, deleteLook, endPreview, freeName, giveLook, lookName, previewLook, redoLook, undoLook,
+  canRedoLook, canUndoLook, changeLook, copyLook, deleteLook, endPreview, freeName, giveLook, lookName, previewLook, redoLook, selectorOf, undoLook,
 } from "./lookEdits";
-import { closeLookPanel, lookNamed, lookOf, looks, notesWith } from "./looks";
+import { closeLookPanel, countWith, lookNamed, lookNameOf, looks, styleThis, type Styled } from "./looks";
 import "./looks.css";
 
 const PANEL = 300;
@@ -28,69 +29,49 @@ const lineValues = (spacing: number): LookChange[] => [
 ];
 const cleared = (properties: readonly string[]): LookChange[] => properties.map((property) => ({ property, value: null }));
 
-function NumberField(props: {
-  label: string;
-  unit: string;
-  min: number;
-  max: number;
-  step: number;
-  value: number;
-  own: boolean;
-  disabled: boolean;
-  preview: (value: number) => void;
-  commit: (value: number) => void;
-  clear: () => void;
-}) {
-  const id = createUniqueId();
-  const typed = (event: { currentTarget: HTMLInputElement }) => {
-    const value = event.currentTarget.valueAsNumber;
-    // Any size may be typed; the strip only covers the usual ones.
-    if (Number.isFinite(value) && value >= 0) props.commit(value);
-    else event.currentTarget.value = String(props.value);
-  };
-  return (
-    <div class="look-row look-number">
-      <label for={id}>{props.label}</label>
-      <input
-        type="range"
-        aria-label={props.label}
-        min={props.min}
-        max={props.max}
-        step={props.step}
-        value={props.value}
-        disabled={props.disabled}
-        onInput={(event) => props.preview(event.currentTarget.valueAsNumber)}
-        onChange={(event) => props.commit(event.currentTarget.valueAsNumber)}
-      />
-      <input id={id} type="number" min={0} step="any" value={props.value} disabled={props.disabled} onChange={typed} />
-      <span class="look-unit">{props.unit}</span>
-      <Show when={props.own && !props.disabled}>
-        <button type="button" class="link-button" aria-label={`Clear ${props.label.toLowerCase()}`} onClick={() => props.clear()}>Clear</button>
-      </Show>
-    </div>
-  );
-}
+const nameOfNote = (path: string) => path.split("/").at(-1)!.replace(/\.md$/i, "");
+const shownAs = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)]
+  .find((element) => element.getClientRects().length > 0);
 
-export function LookPanel(props: { path: string }) {
+export function LookPanel(props: { styled: Styled }) {
   let panel!: HTMLElement;
   const id = createUniqueId();
-  const title = () => props.path.split("/").at(-1)!.replace(/\.md$/i, "");
-  const name = () => lookOf(props.path);
-  const look = createMemo(() => lookNamed(name()));
+  const styled = () => props.styled;
+  const isNote = () => styled().kind === "note";
+  const element = () => shownAs(selectorOf(styled()));
+  const title = createMemo(() => {
+    const thing = styled();
+    if (thing.kind === "note") return nameOfNote(thing.path);
+    if (thing.kind === "all_spaces") return "every space";
+    return element()?.querySelector<HTMLElement>("[data-panel-name]")?.dataset.panelName ?? "this space";
+  });
+  /** The note, its space, and every space: one click apart, as each covers the one before. */
+  const choices = createMemo(() => {
+    const thing = styled();
+    const here = element();
+    const space = thing.kind === "all_spaces" ? undefined : here?.closest<HTMLElement>("[data-part='space']")?.dataset.spaceId;
+    const note = thing.kind === "note" ? thing.path
+      : thing.kind === "space" ? here?.querySelector<HTMLElement>("[data-part='editor'][data-note-path]")?.dataset.notePath : undefined;
+    const layout = state.activeLayoutId;
+    return [
+      ...(note ? [{ label: "This note", styled: { kind: "note", path: note } as Styled }] : []),
+      ...(space && layout !== null ? [{ label: "This space", styled: { kind: "space", layout, id: space } as Styled }] : []),
+      { label: "Every space", styled: { kind: "all_spaces" } as Styled },
+    ];
+  });
+  const name = () => lookNameOf(styled());
+  const look = createMemo(() => lookNamed(name(), styled().kind));
   const own = (property: string) => look()?.values.find((value) => value.property === property)?.value;
-  const others = () => (name() ? notesWith(name()!).length - 1 : 0);
+  const others = () => (name() ? countWith(name()!, styled().kind) - 1 : 0);
   const locked = () => state.readOnly || !freeFormCssOn() || Boolean(look()?.by_hand);
   const [fonts] = createResource(() => host.deviceFonts().catch(() => [] as string[]));
   const [naming, setNaming] = createSignal(false);
   const [place, setPlace] = createSignal<{ left: number; top: number }>({ left: GAP, top: GAP });
 
-  const editor = () => [...document.querySelectorAll<HTMLElement>('[data-part="editor"][data-note-path]')]
-    .find((element) => element.dataset.notePath === props.path && element.getClientRects().length > 0);
-
   // What the note looks like now, read from the note, so that a control starts where it is.
   const [now, setNow] = createSignal({ font: "", size: 16, spacing: 1.6, width: 660, color: "#1d1d1b", background: "#fbfbfa", weight: 400 });
   const measure = () => {
-    const note = editor();
+    const note = element();
     if (!note) return;
     const style = getComputedStyle(note);
     const line = note.querySelector<HTMLElement>(".cm-line:not([class*='cm-lp-h'])") ?? note.querySelector<HTMLElement>(".cm-scroller");
@@ -106,13 +87,16 @@ export function LookPanel(props: { path: string }) {
       weight: Number(style.fontWeight) || 400,
     });
   };
-  createEffect(on([() => props.path, look, freeFormCssOn], () => requestAnimationFrame(measure)));
+  createEffect(on([styled, look, freeFormCssOn], () => requestAnimationFrame(measure)));
 
-  const preview = (changes: LookChange[]) => previewLook(props.path, changes);
-  const change = (changes: LookChange[]) => void changeLook(props.path, changes).then(() => requestAnimationFrame(measure));
+  const preview = (changes: LookChange[]) => previewLook(styled(), changes);
+  const change = (changes: LookChange[]) => void changeLook(styled(), title(), changes).then(() => requestAnimationFrame(measure));
 
+  // A space's size reaches everything in it, each in its own proportion.
+  const sizeProperty = () => (isNote() ? "font-size" : "--text-size");
+  const clearSize = () => change(cleared([sizeProperty(), ...(isNote() ? [] : lineValues(1).map((value) => value.property))]));
   const setSize = (size: number): LookChange[] => [
-    { property: "font-size", value: `${round(size)}px` },
+    { property: sizeProperty(), value: `${round(size)}px` },
     // Lines have a fixed height until a look says otherwise, so bigger text brings its own.
     ...(own("--editor-line-height") ? [] : lineValues(1.6)),
   ];
@@ -140,12 +124,12 @@ export function LookPanel(props: { path: string }) {
   const onFont = (field: HTMLInputElement) => {
     const family = field.value.trim().replace(/["\\;{}]/g, "");
     if (!family) return void (own("font-family") && change(cleared(["font-family"])));
-    change([{ property: "font-family", value: `"${family}", var(--font-text)` }]);
+    change([{ property: "font-family", value: `"${family}", var(${isNote() ? "--font-text" : "--font-ui"})` }]);
   };
 
   /** Beside the note where there is room, so it covers as little of the text as it can. */
   const settle = () => {
-    const note = editor()?.getBoundingClientRect();
+    const note = styled().kind === "all_spaces" ? undefined : element()?.getBoundingClientRect();
     const height = panel.offsetHeight;
     const right = window.innerWidth - PANEL - GAP;
     const left = !note ? right
@@ -156,7 +140,8 @@ export function LookPanel(props: { path: string }) {
   let held: { x: number; y: number } | null = null;
 
   onMount(() => {
-    if (!editor()) void openNote(props.path);
+    const thing = styled();
+    if (thing.kind === "note" && !element()) void openNote(thing.path);
     settle();
     panel.focus({ preventScroll: true });
     window.addEventListener("resize", settle);
@@ -207,6 +192,12 @@ export function LookPanel(props: { path: string }) {
         <button type="button" onClick={closeLookPanel}>Done</button>
       </header>
 
+      <div class="look-row">
+        <label for={`${id}-for`}>Changes</label>
+        <select id={`${id}-for`} onChange={(event) => styleThis(choices()[event.currentTarget.selectedIndex].styled)}>
+          <For each={choices()}>{(choice) => <option selected={choice.styled.kind === styled().kind}>{choice.label}</option>}</For>
+        </select>
+      </div>
       <Show when={!freeFormCssOn()}>
         <p class="look-note">
           Looks are kept in your vault's CSS file, which is off on this device.{" "}
@@ -214,20 +205,22 @@ export function LookPanel(props: { path: string }) {
         </p>
       </Show>
 
-      <div class="look-row">
-        <label for={`${id}-look`}>Look</label>
-        <select
-          id={`${id}-look`}
-          disabled={state.readOnly}
-          onChange={(event) => void giveLook(props.path, event.currentTarget.value || null)}
-        >
-          <option value="" selected={!name()}>The app's own</option>
-          <For each={looks()}>{(each) => <option value={each.name} selected={each.name === name()}>{each.name}</option>}</For>
-          <Show when={name() && !look()}><option value={name()} selected>{name()} (empty)</option></Show>
-        </select>
-      </div>
+      <Show when={styled().kind !== "all_spaces"}>
+        <div class="look-row">
+          <label for={`${id}-look`}>Look</label>
+          <select
+            id={`${id}-look`}
+            disabled={state.readOnly}
+            onChange={(event) => void giveLook(styled(), event.currentTarget.value || null)}
+          >
+            <option value="" selected={!name()}>The app's own</option>
+            <For each={looks().filter((each) => each.target === styled().kind)}>{(each) => <option value={each.name} selected={each.name === name()}>{each.name}</option>}</For>
+            <Show when={name() && !look()}><option value={name()} selected>{name()} (empty)</option></Show>
+          </select>
+        </div>
+      </Show>
       <Show when={others() > 0}>
-        <p class="look-note" role="status">{others() === 1 ? "Another note has" : `${others()} other notes have`} this look too, and will change with this one.</p>
+        <p class="look-note" role="status">{others() === 1 ? `Another ${isNote() ? "note" : "space"} has` : `${others()} other ${isNote() ? "notes" : "spaces"} have`} this look too, and will change with this one.</p>
       </Show>
       <Show when={look()?.by_hand}>
         {(reason) => <p class="look-note">Change this look in your CSS file: {reason()}.</p>}
@@ -237,8 +230,10 @@ export function LookPanel(props: { path: string }) {
           when={naming()}
           fallback={(
             <div class="look-actions">
-              <button type="button" class="link-button" onClick={() => setNaming(true)}>Copy to a new look</button>
-              <button type="button" class="link-button" onClick={() => void deleteLook(name()!)}>Delete this look</button>
+              <Show when={styled().kind !== "all_spaces"}>
+                <button type="button" class="link-button" onClick={() => setNaming(true)}>Copy to a new look</button>
+              </Show>
+              <button type="button" class="link-button" onClick={() => void deleteLook(styled(), name()!)}>Delete this look</button>
             </div>
           )}
         >
@@ -248,7 +243,7 @@ export function LookPanel(props: { path: string }) {
               event.preventDefault();
               const words = new FormData(event.currentTarget).get("name");
               setNaming(false);
-              void copyLook(props.path, typeof words === "string" ? words : "");
+              void copyLook(styled(), typeof words === "string" ? words : "");
             }}
           >
             <label for={`${id}-name`}>Name</label>
@@ -257,7 +252,7 @@ export function LookPanel(props: { path: string }) {
               id={`${id}-name`}
               name="name"
               class="look-text"
-              value={freeName(name() ?? title())}
+              value={freeName(name() ?? title(), styled().kind)}
               onChange={(event) => { event.currentTarget.value = lookName(event.currentTarget.value); }}
             />
             <button type="submit">Copy</button>
@@ -280,24 +275,26 @@ export function LookPanel(props: { path: string }) {
         <datalist id={`${id}-fonts`}><For each={fonts()}>{(font) => <option value={font} />}</For></datalist>
       </div>
       <NumberField
-        label="Size" unit="px" min={10} max={40} step={0.5} value={Number.parseFloat(own("font-size") ?? "") || now().size}
-        own={own("font-size") !== undefined} disabled={locked()}
+        label="Size" unit="px" min={10} max={40} step={0.5} value={Number.parseFloat(own(sizeProperty()) ?? "") || now().size}
+        own={own(sizeProperty()) !== undefined} disabled={locked()}
         preview={(size) => preview(setSize(size))} commit={(size) => change(setSize(size))}
-        clear={() => change(cleared(["font-size"]))}
+        clear={clearSize}
       />
-      <NumberField
-        label="Line spacing" unit="×" min={1} max={3} step={0.05} value={Number.parseFloat(own("--editor-line-height") ?? "") || now().spacing}
-        own={own("--editor-line-height") !== undefined} disabled={locked()}
-        preview={(spacing) => preview(lineValues(spacing))} commit={(spacing) => change(lineValues(spacing))}
-        clear={() => change(cleared(lineValues(1).map((value) => value.property)))}
-      />
-      <NumberField
-        label="Text width" unit="px" min={300} max={1600} step={10} value={Number.parseFloat(own("--measure") ?? "") || now().width}
-        own={own("--measure") !== undefined} disabled={locked()}
-        preview={(width) => preview([{ property: "--measure", value: `${width}px` }])}
-        commit={(width) => change([{ property: "--measure", value: `${width}px` }])}
-        clear={() => change(cleared(["--measure"]))}
-      />
+      <Show when={isNote()}>
+        <NumberField
+          label="Line spacing" unit="×" min={1} max={3} step={0.05} value={Number.parseFloat(own("--editor-line-height") ?? "") || now().spacing}
+          own={own("--editor-line-height") !== undefined} disabled={locked()}
+          preview={(spacing) => preview(lineValues(spacing))} commit={(spacing) => change(lineValues(spacing))}
+          clear={() => change(cleared(lineValues(1).map((value) => value.property)))}
+        />
+        <NumberField
+          label="Text width" unit="px" min={300} max={1600} step={10} value={Number.parseFloat(own("--measure") ?? "") || now().width}
+          own={own("--measure") !== undefined} disabled={locked()}
+          preview={(width) => preview([{ property: "--measure", value: `${width}px` }])}
+          commit={(width) => change([{ property: "--measure", value: `${width}px` }])}
+          clear={() => change(cleared(["--measure"]))}
+        />
+      </Show>
       <ColorField
         label="Text color" value={own("color") ?? now().color} own={own("color") !== undefined} used={used()} disabled={locked()}
         preview={(color) => preview([{ property: "color", value: color }])}

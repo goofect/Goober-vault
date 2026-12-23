@@ -52,7 +52,8 @@ Arrange shows the window as a plan and lets you draw the layout (`REQ-WRK-26`). 
 | Drag a name onto another space | The two swap |
 | Click a space | Choose its panels and saved views, divide it into 2, 3 or 4, swap it or remove it |
 | Tick "Keep this width" or "Keep this height" in a space's panel | The space keeps the size it is drawn at when the window changes. Moving its line changes the size it keeps |
-| Click a line | Even out both sides, or rub it out |
+| Click a line | Set its thickness, style and color, even out both sides, or rub it out |
+| Choose "Text, color and border" in a space's panel | Arrange closes and the space's look opens beside it (`REQ-WRK-31`) |
 
 Nothing snaps. While Shift is held, a line goes to halves, thirds, quarters and other lines within 16 pixels. A space is at least 100 pixels each way.
 
@@ -96,7 +97,7 @@ The full contract for CSS, its makers, limits, diagnostics, and tests is [free-f
 - `notes-app --safe`, `notes css disable`, and a guard that notices a start which never finished each lead back to a usable app (`REQ-WRK-21`).
 - Parts carry `data-part` and panels `data-panel-kind`, so a rule can name them (`REQ-WRK-22`).
 
-The style maker writes marked blocks in that file (`REQ-WRK-23`). In the app it styles notes, as described below; parts of the window still need CSS by hand. Layout maker actions are commands (`REQ-WRK-24`).
+The style maker writes marked blocks in that file (`REQ-WRK-23`). In the app it styles notes and spaces, as described below; other parts of the window still need CSS by hand. Layout maker actions are commands (`REQ-WRK-24`).
 
 Styles for view blocks and canvas cards are scoped by `data-scope-id`, with `@scope` where the webview has it (`REQ-WRK-17`).
 
@@ -116,3 +117,27 @@ Rule: REQ-WRK-30.
 - **Colors.** The picker has a square for shade, a strip for hue, a field for the code, the colors already in use, and a way to pick from the screen where the system offers one. With a new background the text turns near black or near white, until its own color is chosen. A look that sets a color also moves the note's quieter text, lines, and links toward its text color.
 - **The switch.** Looks need free-form CSS to be on for this device (`REQ-WRK-20`). While it is off the panel says so and offers to turn it on.
 - **Fonts.** The list holds the fonts on this device. The look names one, so a device without it shows the app's own.
+
+### A look for spaces and lines
+
+Rule: REQ-WRK-31.
+
+"Style this space, or every space" (`layout.style`) and the button in a panel's corner open the same panel as for a note. Its "Changes" list switches between this note, this space, and every space.
+
+```json
+{
+  "type": "row",
+  "children": [
+    { "tabs": [{ "kind": "editor" }], "look": "quiet" },
+    { "tabs": [{ "kind": "outline" }], "line": { "width": 3, "style": "dashed", "color": "#336699" } }
+  ]
+}
+```
+
+- **One space.** `look` on a tab group or a dock names the style maker block `space-<name>`, for `[data-part="space"][data-style~="<name>"]`. Several spaces can share one.
+- **Every space.** The block `all-spaces`, for `[data-part="space"]`, reaches every layout. A space's own look comes after it and wins.
+- **Size.** Text size writes `--text-size`, and the lists, labels, and notes in the space grow with it. Line spacing and text width belong to a note, so a space does not offer them.
+- **Colors.** With a color of its own, a space also moves its quieter text, borders, and marks toward its text color.
+- **Lines.** `line` on a part of a row or column is the line before it, and on a dock it is the line between the dock and the middle. `width` is 0 to 40 pixels, `style` is `solid`, `dashed`, `dotted`, or `double`, and `color` is a code like `#336699`. Each may be left out. The line before the first part is not drawn, nor is one beside an empty space. A line of no width can still be dragged.
+- **Problems.** A line that cannot be used is reported as `layout_line_invalid`, and a look's name as `layout_look_invalid`.
+- **The switch.** A look needs free-form CSS to be on for this device. Lines are part of the layout and do not.
