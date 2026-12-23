@@ -8,6 +8,7 @@ vi.mock("./features/workspace/Workspace", () => ({ Workspace: () => <div class="
 
 import { App } from "./App";
 import { Sidebar } from "./features/sidebar/Sidebar";
+import { ContextMenu, openMenu } from "./features/file-tree/ContextMenu";
 import { Editor } from "./features/editor/Editor";
 import { setState } from "./state/vault";
 
@@ -34,4 +35,10 @@ it.each([
   dispose = render(view, root);
   expect(root.querySelectorAll(`[data-part="${part}"]`)).toHaveLength(1);
   expect(root.querySelector(selector)!.getAttribute("data-part")).toBe(part);
+});
+
+it("names the menu", () => {
+  dispose = render(() => <ContextMenu />, root);
+  openMenu(0, 0, [{ label: "Item", run: () => {} }]);
+  expect(root.querySelector("[role='menu']")!.getAttribute("data-part")).toBe("menu");
 });

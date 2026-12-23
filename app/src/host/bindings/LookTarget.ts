@@ -3,4 +3,4 @@
 /**
  * What a look is for.
  */
-export type LookTarget = "note" | "space" | "all_spaces";
+export type LookTarget = "note" | "space" | "all_spaces" | "tabs" | "status_bar" | "menus";

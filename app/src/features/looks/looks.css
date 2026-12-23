@@ -1,80 +1,106 @@
-/* The panel that styles one note. Loaded with the panel, so none of it is in the startup CSS. */
+/* The panel that styles a note, a space or a part of the window. Loaded with the panel, so none of it is in
+   the startup CSS. It is the page turned around: the text's color behind, the paper's color for its icons. */
 @layer shell {
-  .look-panel {
-    position: fixed;
-    /* Above the handles between spaces, which Dockview puts at 99. */
-    z-index: 100;
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: calc(2 * var(--space));
-    align-content: start;
-    box-sizing: border-box;
-    width: 300px;
-    max-height: calc(100vh - 16px);
-    padding: calc(3 * var(--space));
-    overflow: auto;
-    border: 1px solid var(--border-control);
-    border-radius: calc(2 * var(--radius));
-    background: var(--surface-overlay);
-    color: var(--text-primary);
-    box-shadow: var(--shadow);
-    font-size: var(--text-size);
-    outline: none;
-  }
-  .look-panel :is(button, input, select, summary, .look-square):focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
-  .look-panel button:not(.link-button, .look-swatch, .look-used button) {
-    min-height: var(--button-height);
-    padding: 0 calc(2.5 * var(--space));
-    border: 0;
-    border-radius: var(--radius);
-    background: transparent;
-    color: inherit;
-    font: inherit;
-    cursor: pointer;
-  }
-  .look-panel button:not(.link-button, .look-swatch, .look-used button):hover:not(:disabled) { background: var(--selection); }
-  .look-panel :disabled { opacity: 0.55; cursor: default; }
-  .look-head { display: flex; align-items: center; gap: var(--space); cursor: move; touch-action: none; }
-  .look-head h2 { flex: 1; min-width: 0; margin: 0; overflow: hidden; font-size: 1.1em; text-overflow: ellipsis; white-space: nowrap; }
-  .look-note { margin: 0; color: var(--text-secondary); }
-  .look-row { display: flex; align-items: center; gap: calc(2 * var(--space)); min-height: 30px; }
-  .look-row > :is(label, span:first-child):first-child { flex: none; width: 88px; }
-  .look-row :is(select, .look-text, input[type="number"]) {
-    flex: 1;
-    box-sizing: border-box;
-    min-width: 0;
-    height: var(--button-height);
-    padding: 0 calc(1.5 * var(--space));
-    border: 1px solid var(--border-control);
-    border-radius: var(--radius);
-    background: var(--surface-base);
-    color: inherit;
-    font: inherit;
-  }
-  .look-number { flex-wrap: wrap; column-gap: calc(1.5 * var(--space)); }
-  .look-number input[type="range"] { flex: 1; min-width: 40px; accent-color: var(--accent); }
-  .look-row input[type="number"] { flex: none; width: 54px; padding-inline: var(--space) 0; appearance: textfield; }
-  .look-row input[type="number"]::-webkit-inner-spin-button { display: none; }
-  .look-unit { color: var(--text-secondary); font-size: var(--label-size); }
-  .look-unit:empty { display: none; }
-  .look-panel .link-button { flex: none; font-size: var(--label-size); white-space: nowrap; }
-  .look-actions { display: flex; flex-wrap: wrap; gap: calc(3 * var(--space)); }
-  .look-panel details { border-top: 1px solid var(--border-subtle); padding-top: calc(2 * var(--space)); }
-  .look-panel details > :not(summary) { margin-top: calc(2 * var(--space)); }
-  .look-panel summary { cursor: pointer; }
+  .app[data-look-open] { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "workspace look" "status status"; }
+  .app[data-look-open][data-library-open] { grid-template-columns: minmax(0, 1fr) auto var(--library-width, min(26rem, 30vw)); grid-template-areas: "workspace look library" "status status status"; }
+  .app[data-look-open][data-layout-maker-open] { grid-template-columns: minmax(0, 1fr) auto var(--layout-maker-width, min(24rem, 40vw)); grid-template-areas: "workspace look maker" "status status status"; }
+  .app[data-look-open][data-layout-maker-open][data-library-open] { grid-template-columns: minmax(0, 1fr) auto var(--layout-maker-width, min(24rem, 30vw)) var(--library-width, min(26rem, 30vw)); grid-template-areas: "workspace look maker library" "status status status status"; }
 
-  .look-swatch { display: flex; flex: 1; align-items: center; gap: calc(2 * var(--space)); height: var(--button-height); padding: 0 var(--space); border: 1px solid var(--border-control); border-radius: var(--radius); background: transparent; color: inherit; font: inherit; font-variant-numeric: tabular-nums; cursor: pointer; }
-  .look-swatch-color { width: 32px; height: 18px; border-radius: var(--radius-small); box-shadow: inset 0 0 0 1px rgb(128 128 128 / 50%); }
-  .look-picker { display: grid; grid-template-columns: minmax(0, 1fr); gap: calc(2 * var(--space)); margin-top: calc(2 * var(--space)); }
-  .look-square { position: relative; height: 150px; border-radius: var(--radius); background: linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, var(--look-hue)); cursor: crosshair; touch-action: none; }
+  .look-panel { grid-area: look; box-sizing: border-box; width: 300px; min-height: 0; padding: calc(2 * var(--space)); border-left: 1px solid var(--border-subtle); outline: none; }
+  .look-block {
+    --look-line: color-mix(in srgb, currentColor 30%, transparent);
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    overflow: hidden auto;
+    background: var(--text-primary);
+    color: var(--surface-base);
+    font-size: var(--ui-size);
+  }
+  .look-panel :is(button, input, .look-square, .look-warning):focus-visible { outline: 2px solid var(--ornament); outline-offset: -2px; z-index: 1; }
+  .look-panel button { font: inherit; cursor: pointer; }
+  .look-panel button:disabled { cursor: default; }
+
+  /* Ruled cells: each draws the line at its right and below, and the block cuts the last ones off. */
+  .look-cells { display: grid; flex: none; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .look-cells[data-few] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .look-cells > .look-icon { width: auto; height: 46px; border: solid var(--look-line); border-width: 0 1px 1px 0; }
+  .look-cells > .look-icon:nth-child(6n), .look-cells[data-few] > .look-icon:nth-child(4n) { border-right-width: 0; }
+  .look-cells[data-few] > .look-icon:nth-child(6) { border-right-width: 1px; }
+  .look-inner { grid-template-columns: repeat(5, minmax(0, 1fr)); border: solid var(--look-line); border-width: 1px 0 0 1px; }
+  .look-inner > .look-icon:nth-child(n) { height: 42px; border-right-width: 1px; }
+
+  .look-icon { position: relative; display: grid; flex: none; place-items: center; box-sizing: border-box; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 0; background: transparent; color: inherit; }
+  .look-icon > .lucide { width: 18px; height: 18px; }
+  .look-icon[aria-pressed="true"] { background: var(--ornament); }
+  .look-icon:disabled > :not(.look-tip) { opacity: 0.35; }
+  @media (any-hover: hover) { .look-icon:hover:not(:disabled, [aria-pressed="true"], .look-warning) { background: color-mix(in srgb, currentColor 14%, transparent); } }
+  .look-mark { position: absolute; bottom: 5px; left: 50%; width: 4px; height: 3px; transform: translateX(-50%); background: currentColor; }
+  .look-mark[data-color] { width: 18px; box-shadow: 0 0 0 1px var(--look-line); }
+  .look-tip { position: absolute; top: calc(100% + 3px); left: 50%; z-index: 9; padding: 2px 8px; border: 1px solid var(--text-primary); transform: translateX(-50%); background: var(--surface-overlay); color: var(--text-primary); font: var(--label-size)/1.5 var(--font-ui); white-space: nowrap; pointer-events: none; visibility: hidden; }
+  .look-icon:is(:hover, :focus-visible) > .look-tip { visibility: visible; transition: visibility 0s 0.35s; }
+  /* Near an edge a name opens inward, so none is cut off. */
+  .look-cells > .look-icon:first-child > .look-tip { left: 0; transform: none; }
+  :is(.look-cells > .look-icon:is(:nth-child(6n), :last-child), .look-cells > .look-icon:nth-child(5), .look-cells[data-few] > .look-icon:nth-child(4n), .look-row > .look-icon) > .look-tip { left: auto; right: 0; transform: none; }
+
+  .look-note { flex: none; margin: 0; padding: calc(2.5 * var(--space)) calc(3 * var(--space)); border-bottom: 1px solid var(--look-line); font-size: var(--label-size); line-height: 1.5; }
+  .look-note button { padding: 0; border: 0; background: transparent; color: inherit; text-decoration: underline 2px var(--ornament); text-underline-offset: 0.2em; }
+  .look-drawer { display: grid; flex: none; grid-template-columns: minmax(0, 1fr); gap: calc(2.5 * var(--space)); padding: calc(3 * var(--space)); border-bottom: 1px solid var(--look-line); }
+  .look-row { display: flex; align-items: center; gap: calc(1.5 * var(--space)); }
+  .look-gap { flex: 1; }
+  .look-box { flex: none; box-sizing: border-box; width: 62px; height: 32px; padding: 0 var(--space); border: 1px solid color-mix(in srgb, currentColor 60%, transparent); border-radius: 0; background: transparent; color: inherit; font: inherit; text-align: center; appearance: textfield; }
+  .look-box::-webkit-inner-spin-button { display: none; }
+  .look-box::placeholder { color: inherit; opacity: 0.75; }
+  .look-box:disabled { opacity: 0.5; }
+  .look-code { width: 90px; }
+  .look-wide { flex: 1; min-width: 0; padding-inline: calc(2 * var(--space)); text-align: start; }
+
+  .look-row input[type="range"] { flex: 1; min-width: 40px; height: 32px; margin: 0; background: linear-gradient(currentColor 0 0) center / 100% 1px no-repeat; appearance: none; cursor: pointer; }
+  .look-row input[type="range"]::-webkit-slider-thumb { width: 12px; height: 22px; border: 0; border-radius: 0; background: var(--ornament); appearance: none; }
+  .look-row input[type="range"]:disabled { opacity: 0.5; cursor: default; }
+
+  .look-picker { display: grid; grid-template-columns: minmax(0, 1fr); gap: calc(2 * var(--space)); }
+  .look-picker[inert] { opacity: 0.5; }
+  .look-square { position: relative; height: 148px; background: linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, var(--look-hue)); cursor: crosshair; touch-action: none; }
+  .look-inner + .look-picker .look-square { height: 96px; }
   .look-point { position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1px rgb(0 0 0 / 60%); pointer-events: none; }
-  .look-hue { width: 100%; height: 14px; margin: 0; border-radius: var(--radius); background: linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00); appearance: none; cursor: pointer; }
-  .look-hue::-webkit-slider-thumb { width: 18px; height: 18px; border: 2px solid #fff; border-radius: 50%; background: transparent; box-shadow: 0 0 0 1px rgb(0 0 0 / 60%); appearance: none; }
+  .look-hue { width: 100%; height: 14px; margin: 0; background: linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00); appearance: none; cursor: pointer; }
+  .look-hue::-webkit-slider-thumb { width: 10px; height: 20px; border: 3px solid #fff; border-radius: 0; background: transparent; box-shadow: 0 0 0 1px rgb(0 0 0 / 60%); appearance: none; }
+  .look-now { flex: none; width: 22px; height: 22px; box-shadow: 0 0 0 1px currentColor; }
   .look-used { display: flex; flex-wrap: wrap; gap: calc(1.5 * var(--space)); }
-  .look-used button { width: 24px; height: 24px; padding: 0; border: 1px solid var(--border-control); border-radius: var(--radius-small); cursor: pointer; }
+  .look-used button { width: 24px; height: 24px; padding: 0; border: 1px solid color-mix(in srgb, currentColor 60%, transparent); border-radius: 0; }
 
+  .look-line { width: 24px; }
+  .look-burst { display: block; background: currentColor; clip-path: var(--burst); }
+  .look-both { display: flex; align-items: center; gap: 2px; }
+
+  .look-fonts { max-height: 260px; overflow: auto; border: 1px solid var(--look-line); }
+  .look-fonts button { display: block; box-sizing: border-box; width: 100%; height: 36px; padding: 0 calc(3 * var(--space)); overflow: hidden; border: 0; border-bottom: 1px solid var(--look-line); border-radius: 0; background: transparent; color: inherit; font-size: 16px; text-align: start; text-overflow: ellipsis; white-space: nowrap; content-visibility: auto; contain-intrinsic-size: auto 36px; }
+  .look-fonts button:last-child { border-bottom: 0; }
+  .look-fonts button[aria-pressed="true"] { background: var(--ornament); }
+  @media (any-hover: hover) { .look-fonts button:hover:not(:disabled, [aria-pressed="true"]) { background: color-mix(in srgb, currentColor 14%, transparent); } }
+
+  .look-saved { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: calc(2.5 * var(--space)); max-height: 240px; padding: 3px; overflow: auto; }
+  .look-saved button { height: 46px; padding: 0; border: 1px solid var(--look-line); border-radius: 0; background: var(--surface-base); color: var(--text-primary); font: 18px var(--font-heading); }
+  .look-saved button[aria-pressed="true"] { outline: 3px solid var(--ornament); outline-offset: -1px; }
+
+  /* Room for the last row's names, and a drawing where there is more. */
+  .look-foot { display: flex; flex: 1 0 calc(7 * var(--space)); align-items: flex-end; justify-content: flex-end; min-height: 0; padding: 0 calc(4 * var(--space)); overflow: hidden; color: var(--ornament); container-type: size; }
+  .look-foot svg { margin-bottom: calc(4 * var(--space)); }
+  @container (max-height: 80px) { .look-foot svg { display: none; } }
+
+  .look-ring { position: fixed; z-index: 100; box-sizing: border-box; border: 2px solid var(--ornament); pointer-events: none; }
+  .look-menu { top: calc(20 * var(--space)); right: 340px; z-index: 100; }
+
+  /* Too narrow for a place of its own: it lies over the bottom of the window. */
+  @media (max-width: 52rem) {
+    .app[data-look-open]:not([data-library-open], [data-layout-maker-open]) { grid-template-columns: minmax(0, 1fr); grid-template-areas: "workspace" "status"; }
+    .app[data-look-open] > .look-panel { position: fixed; right: 0; bottom: 0; left: 0; z-index: 100; width: auto; max-height: 60vh; padding: 0; border: 0; }
+    .look-panel > .look-block { max-height: 60vh; height: auto; }
+    .look-menu { right: auto; left: calc(4 * var(--space)); }
+  }
   @media (pointer: coarse) {
-    .look-panel button, .look-row, .look-row :is(select, input) { min-height: 44px; }
-    .look-used button { width: 44px; }
+    .look-icon, .look-box { min-height: 44px; }
+    .look-row > .look-icon, .look-used button { width: 44px; height: 44px; }
   }
 }

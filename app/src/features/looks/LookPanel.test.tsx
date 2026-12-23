@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { Show } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LayoutDocument, LookChange, LookTarget, LookValue, NoteLooks } from "../../host";
@@ -24,7 +25,7 @@ vi.mock("../workspace/Workspace", () => ({ lineHeightsMove: () => moves.next }))
 import { setState, state } from "../../state/vault";
 import { loadFreeFormCss } from "../theme/freeFormCss";
 import { LookPanel } from "./LookPanel";
-import { closeLookPanel, handleLooksEvent, lookOf, looks, openLookPanel, lookPanelFor, refreshLooks } from "./looks";
+import { closeLookPanel, dressOf, handleLooksEvent, hasOwnFont, lookOf, looks, openLookPanel, lookPanelFor, refreshLooks } from "./looks";
 
 /** A small stand-in for the core: looks by name, and the notes that have them. */
 let sheet: Map<string, LookValue[]>;
@@ -32,7 +33,7 @@ let notes: Record<string, string>;
 let on: boolean;
 const answer = (): NoteLooks => structuredClone({
   looks: [...sheet].map(([key, values]) => {
-    const [, kind, name] = /^(?:(space|all_spaces):)?(.*)$/.exec(key)!;
+    const [, kind, name] = /^(?:(space|all_spaces|tabs|status_bar|menus):)?(.*)$/.exec(key)!;
     return { target: (kind ?? "note") as LookTarget, name, values, by_hand: null };
   }),
   notes,
@@ -57,28 +58,29 @@ let dispose: () => void;
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
 const button = (label: string) => [...root.querySelectorAll("button")].find((each) =>
   each.textContent?.trim() === label || each.getAttribute("aria-label") === label)!;
-const field = (label: string) => {
-  const found = [...root.querySelectorAll("label")].find((each) => each.textContent === label)!;
-  return root.querySelector<HTMLInputElement>(`[id="${found.htmlFor}"]`)!;
-};
-async function type(label: string, value: string) {
-  const input = field(label);
-  input.value = value;
-  input.dispatchEvent(new Event("change", { bubbles: true }));
-  await settle();
-}
 async function press(label: string) {
   button(label).click();
   await settle();
 }
-async function code(label: string, value: string) {
-  const row = [...root.querySelectorAll<HTMLElement>(".look-color")].find((each) => each.querySelector("span")?.textContent === label)!;
-  if (!row.querySelector(".look-picker")) row.querySelector<HTMLButtonElement>(".look-swatch")!.click();
-  const input = row.querySelector<HTMLInputElement>(".look-text")!;
-  input.value = value;
-  input.dispatchEvent(new Event("change", { bubbles: true }));
+/** Opens a control, if it is not the one that is open. */
+async function open(tool: string) {
+  if (button(tool).getAttribute("aria-pressed") !== "true") await press(tool);
+}
+const box = () => root.querySelector<HTMLInputElement>(".look-drawer .look-box")!;
+async function type(tool: string, value: string) {
+  await open(tool);
+  box().value = value;
+  box().dispatchEvent(new Event("change", { bubbles: true }));
   await settle();
 }
+async function font(tool: string, name: string) {
+  await open(tool);
+  box().value = name;
+  box().dispatchEvent(new Event("input", { bubbles: true }));
+  box().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  await settle();
+}
+const code = type;
 
 beforeEach(async () => {
   vi.stubGlobal("CSSStyleSheet", FakeSheet);
@@ -128,10 +130,10 @@ afterEach(() => {
 
 describe("Style this note", () => {
   it("gives the note its own look with the first change, and undoes it", async () => {
-    await type("Typeface", "Beta Serif");
+    await font("Typeface", "beta");
     expect(valuesOf("alpha-item")).toEqual({ "font-family": '"Beta Serif", var(--font-text)' });
     expect(notes).toEqual({ "Notes/Alpha item.md": "alpha-item" });
-    await type("Size", "21.5");
+    await type("Text size", "21.5");
     expect(valuesOf("alpha-item")).toMatchObject({
       "font-size": "21.5px", "--editor-line-height": "1.6em", "--editor-h1-line-height": "1.3em",
     });
@@ -144,7 +146,7 @@ describe("Style this note", () => {
   });
 
   it("undoes a change to a note that was renamed since, and nothing from another vault", async () => {
-    await type("Size", "20");
+    await type("Text size", "20");
     notes = { "Gamma.md": "alpha-item" };
     setState("lastFileRename", { from: "Notes/Alpha item.md", to: "Gamma.md", inApp: true });
     const vault = state.vaultKey;
@@ -163,7 +165,7 @@ describe("Style this note", () => {
     await code("Text color", "#e8d8a0");
     await code("Background", "#ffffff");
     expect(valuesOf("alpha-item")).toEqual({ "background-color": "#ffffff", color: "#e8d8a0" });
-    expect(root.textContent).toMatch(/may be hard to read/);
+    expect(root.querySelector(".look-warning")!.getAttribute("aria-label")).toMatch(/^Hard to read: /);
     expect([...root.querySelectorAll(".look-used button")].map((each) => each.getAttribute("title"))).toContain("#e8d8a0");
   });
 
@@ -196,8 +198,8 @@ describe("Style this note", () => {
     await settle();
     expect(root.textContent).toMatch(/Another note has this look too/);
     await press("Copy to a new look");
-    field("Name").value = "Quiet Reading!";
-    field("Name").form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    box().value = "Quiet Reading!";
+    box().form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     await settle();
     expect(notes).toEqual({ "Notes/Alpha item.md": "quiet-reading", "Beta.md": "plain" });
     expect(valuesOf("quiet-reading")).toEqual({ "font-size": "20px" });
@@ -217,7 +219,7 @@ describe("Style this note", () => {
 
   it("takes back a change that would move lines, and says so", async () => {
     moves.next = true;
-    await type("Size", "30");
+    await type("Text size", "30");
     expect([sheet.size, notes]).toEqual([0, {}]);
     expect(state.notice).toMatch(/was not kept/);
     expect(button("Undo").disabled).toBe(true);
@@ -225,7 +227,7 @@ describe("Style this note", () => {
 
   it("leaves nothing behind when the core refuses a value", async () => {
     hostMock.noteLookChange.mockRejectedValueOnce({ code: "invalid", message: "That is not a size." });
-    await type("Size", "30");
+    await type("Text size", "30");
     expect([looks().length, notes]).toEqual([0, {}]);
     expect(state.error).toMatch(/That is not a size/);
   });
@@ -236,9 +238,10 @@ describe("Style this note", () => {
     await loadFreeFormCss();
     dispose = render(() => <LookPanel styled={{ kind: "note", path: "Notes/Alpha item.md" }} />, root);
     await settle();
-    expect(field("Size").disabled).toBe(true);
+    await open("Text size");
+    expect(box().disabled).toBe(true);
     await press("Turn it on");
-    expect(field("Size").disabled).toBe(false);
+    expect(box().disabled).toBe(false);
   });
 
   it("follows a rename, and closes when another vault opens", async () => {
@@ -280,20 +283,14 @@ describe("Style this note", () => {
     openLookPanel("Notes/Alpha item.md");
     dispose = render(() => <LookPanel styled={lookPanelFor()!} />, root);
     await settle();
-    const pick = async (label: string) => {
-      const choices = field("Changes") as unknown as HTMLSelectElement;
-      choices.selectedIndex = [...choices.options].findIndex((option) => option.text === label);
-      choices.dispatchEvent(new Event("change", { bubbles: true }));
-      await settle();
-    };
-    await pick("This space");
+    await press("This space");
     expect(root.querySelector("h2")!.textContent).toBe("Style Notes");
-    await type("Size", "17");
+    await type("Text size", "17");
     expect(hostMock.layoutMakerEdit).toHaveBeenLastCalledWith(expect.objectContaining({
       id: "alpha", expected_hash: "one", edit: { op: "set_look", node_path: ["root", "children", 1], look: "notes" },
     }));
     expect(valuesOf("space:notes")).toMatchObject({ "--text-size": "17px", "--editor-line-height": "1.6em" });
-    await pick("Every space");
+    await press("Every space");
     await code("Background", "#102040");
     expect(valuesOf("all_spaces:")).toEqual({ "background-color": "#102040", color: "#f5f5f5" });
     expect(notes).toEqual({});
@@ -304,5 +301,69 @@ describe("Style this note", () => {
     dispose = () => undefined;
     closeLookPanel();
     setState({ activeLayoutId: null, layoutRegistry: null });
+  });
+
+  it("gives headings a typeface of their own, and puts graphics on the note", async () => {
+    await font("Heading typeface", "alpha");
+    await font("Typeface", "Poppins");
+    expect(valuesOf("alpha-item")).toEqual({
+      "--font-heading": '"Alpha Sans", var(--font-ui)', "font-family": '"Poppins", var(--font-text)',
+    });
+    expect(hasOwnFont("alpha-item")).toBe(false);
+    await open("Graphic");
+    await press("Both");
+    await press("Graphic color");
+    const color = root.querySelector<HTMLInputElement>(".look-code")!;
+    color.value = "#336699";
+    color.dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+    expect(valuesOf("alpha-item")).toMatchObject({ "--graphic-burst": "64px", "--graphic-curl": "56px", "--ornament": "#336699" });
+    await press("Curl");
+    expect(valuesOf("alpha-item")).not.toHaveProperty("--graphic-burst");
+    await press("None");
+    expect(valuesOf("alpha-item")).not.toHaveProperty("--graphic-curl");
+    await press("Heading typeface");
+    await press("Reset");
+    expect(hasOwnFont("alpha-item")).toBe(true);
+  });
+
+  it("styles the tabs, the status bar and the menus, each once, and comes back to the note", async () => {
+    dispose();
+    openLookPanel("Notes/Alpha item.md");
+    dispose = render(() => <Show when={lookPanelFor()}>{(styled) => <LookPanel styled={styled()} />}</Show>, root);
+    await settle();
+    await open("Graphic");
+    await press("Status bar");
+    // What only a note has is not offered, so another control is open.
+    expect([button("Graphic"), button("Text size").getAttribute("aria-pressed")]).toEqual([undefined, "true"]);
+    await type("Text size", "15");
+    await type("Space around", "20");
+    expect(valuesOf("status_bar:")).toEqual({ "font-size": "15px", "padding-inline": "20px" });
+    expect(root.querySelector("[data-part='menu']")).toBeNull();
+    await press("Menus");
+    await code("Background", "#102040");
+    expect(dressOf("menus")).toEqual({ "data-own-colors": "", "data-own-size": undefined });
+    expect(root.querySelector("[data-part='menu']")!.hasAttribute("data-own-colors")).toBe(true);
+    await press("Tabs");
+    await type("Corners", "6");
+    expect(valuesOf("tabs:")).toEqual({ "border-radius": "6px" });
+    expect(notes).toEqual({});
+    expect([button("Looks").disabled, button("Copy to a new look").disabled]).toEqual([true, true]);
+    await press("Delete this look");
+    expect(sheet.has("tabs:")).toBe(false);
+    await press("This note");
+    expect(lookPanelFor()).toEqual({ kind: "note", path: "Notes/Alpha item.md" });
+    closeLookPanel();
+  });
+
+  it("has a name for every picture, and one control open at a time", async () => {
+    for (const each of root.querySelectorAll("button")) expect(each.getAttribute("aria-label") ?? each.textContent).toBeTruthy();
+    await open("Text color");
+    await open("Border");
+    expect([button("Text color"), button("Border")].map((each) => each.getAttribute("aria-pressed"))).toEqual(["false", "true"]);
+    await press("Dashed");
+    expect(valuesOf("alpha-item")).toEqual({ "border-style": "dashed", "border-width": "1px" });
+    await press("Border");
+    expect(root.querySelector(".look-drawer")).toBeNull();
   });
 });

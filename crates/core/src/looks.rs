@@ -1,4 +1,4 @@
-//! Looks for single notes, for spaces and for every space (REQ-WRK-30, REQ-WRK-31). A look is one style-maker block in the vault's own
+//! Looks for single notes, for spaces and for parts of the window (REQ-WRK-30, REQ-WRK-31, REQ-WRK-34). A look is one style-maker block in the vault's own
 //! stylesheet, whose selector is the note with that style tag:
 //!
 //! ```css
@@ -10,7 +10,8 @@
 //! ```
 //!
 //! The catalog says which note has which look, so nothing is written into a note. A layout file
-//! says which space has which look, and the look of every space needs no name.
+//! says which space has which look. The look of every space, of the tabs, of the status bar and
+//! of the menus needs no name, since there is one of each.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -32,44 +33,74 @@ use crate::{Error, Result};
 pub enum LookTarget {
     Note,
     Space,
-    /// Every space at once. Its look has no name.
+    /// Every space at once. Like the ones below, its look has no name.
     AllSpaces,
+    Tabs,
+    StatusBar,
+    Menus,
 }
 
 impl LookTarget {
+    const ALL: [Self; 6] = [
+        Self::Note,
+        Self::Space,
+        Self::AllSpaces,
+        Self::Tabs,
+        Self::StatusBar,
+        Self::Menus,
+    ];
+
+    /// The block id and the part, for a look there is only one of.
+    fn only(self) -> Option<(&'static str, &'static str)> {
+        match self {
+            Self::Note | Self::Space => None,
+            Self::AllSpaces => Some(("all-spaces", "space")),
+            Self::Tabs => Some(("tabs", "tab")),
+            Self::StatusBar => Some(("status-bar", "statusbar")),
+            Self::Menus => Some(("menus", "menu")),
+        }
+    }
+
+    /// What a block id starts with, for a look with a name.
+    fn prefix(self) -> &'static str {
+        if self == Self::Note {
+            "look-"
+        } else {
+            "space-"
+        }
+    }
+
     /// The look's name in a block id, when the block is for this target.
     fn name_in(self, id: &str) -> Option<&str> {
-        match self {
-            Self::Note => id
-                .strip_prefix("look-")
+        match self.only() {
+            Some((only, _)) => (id == only).then_some(""),
+            None => id
+                .strip_prefix(self.prefix())
                 .filter(|name| valid_style_tag(name)),
-            Self::Space => id
-                .strip_prefix("space-")
-                .filter(|name| valid_style_tag(name)),
-            Self::AllSpaces => (id == "all-spaces").then_some(""),
         }
     }
 
     fn takes(self, name: &str) -> bool {
-        match self {
-            Self::AllSpaces => name.is_empty(),
-            _ => valid_style_tag(name),
+        match self.only() {
+            Some(_) => name.is_empty(),
+            None => valid_style_tag(name),
         }
     }
 
     fn block_id(self, name: &str) -> String {
-        match self {
-            Self::Note => format!("look-{name}"),
-            Self::Space => format!("space-{name}"),
-            Self::AllSpaces => "all-spaces".into(),
-        }
+        self.only().map_or_else(
+            || format!("{}{name}", self.prefix()),
+            |(id, _)| id.to_owned(),
+        )
     }
 
     fn selector(self, name: &str) -> String {
-        match self {
-            Self::Note => format!("[data-part=\"editor\"][data-style~=\"{name}\"]"),
-            Self::Space => format!("[data-part=\"space\"][data-style~=\"{name}\"]"),
-            Self::AllSpaces => "[data-part=\"space\"]".into(),
+        match self.only() {
+            Some((_, part)) => format!("[data-part=\"{part}\"]"),
+            None if self == Self::Note => {
+                format!("[data-part=\"editor\"][data-style~=\"{name}\"]")
+            }
+            None => format!("[data-part=\"space\"][data-style~=\"{name}\"]"),
         }
     }
 }
@@ -91,7 +122,7 @@ pub struct LookChange {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 pub struct NoteLook {
     pub target: LookTarget,
-    /// The style tag, which is also the look's name. Empty for the look of every space.
+    /// The style tag, which is also the look's name. Empty for a look there is only one of.
     pub name: String,
     pub values: Vec<LookValue>,
     /// Why only the stylesheet itself can change this look. Absent when the controls can.
@@ -127,7 +158,7 @@ pub fn read_looks(source: &str) -> Vec<NoteLook> {
     let blocks = read_blocks(source);
     let mut looks = Vec::<NoteLook>::new();
     for block in &blocks.blocks {
-        let Some((target, name)) = [LookTarget::Note, LookTarget::Space, LookTarget::AllSpaces]
+        let Some((target, name)) = LookTarget::ALL
             .into_iter()
             .find_map(|target| Some((target, target.name_in(&block.id)?)))
         else {
@@ -418,5 +449,60 @@ mod tests {
         );
         assert!(change_look("", LookTarget::AllSpaces, "alpha", &[set("color", "red")]).is_err());
         assert!(change_look("", LookTarget::Space, "", &[set("color", "red")]).is_err());
+    }
+
+    #[test]
+    fn each_part_of_the_window_has_one_look_without_a_name() {
+        let mut css = String::new();
+        for (target, id, part) in [
+            (LookTarget::Tabs, "tabs", "tab"),
+            (LookTarget::StatusBar, "status-bar", "statusbar"),
+            (LookTarget::Menus, "menus", "menu"),
+        ] {
+            css = change_look(&css, target, "", &[set("color", "red")]).unwrap();
+            assert!(css.contains(&format!(
+                "begin {id} */\n[data-part=\"{part}\"] {{\n  color: red;"
+            )));
+            assert!(change_look("", target, "alpha", &[set("color", "red")]).is_err());
+        }
+        assert_eq!(
+            read_looks(&css)
+                .iter()
+                .map(|look| (look.target, look.name.as_str(), look.by_hand.is_none()))
+                .collect::<Vec<_>>(),
+            [
+                (LookTarget::Tabs, "", true),
+                (LookTarget::StatusBar, "", true),
+                (LookTarget::Menus, "", true),
+            ]
+        );
+        // A block of the same name that a person made for something else is theirs.
+        let mine = css.replace("[data-part=\"tab\"]", "[data-part=\"tab\"]:hover");
+        assert!(change_look(&mine, LookTarget::Tabs, "", &[set("color", "blue")]).is_err());
+    }
+
+    #[test]
+    fn a_note_can_have_its_own_headings_and_graphics() {
+        let css = change_look(
+            "",
+            LookTarget::Note,
+            "alpha",
+            &[
+                set("--font-heading", "\"Alpha Serif\", var(--font-ui)"),
+                set("--graphic-burst", "64px"),
+                set("--graphic-curl", "0px"),
+                set("--ornament", "#336699"),
+            ],
+        )
+        .unwrap();
+        assert_eq!(read_looks(&css)[0].values.len(), 4);
+        for (property, value) in [
+            ("--font-heading", "url(a)"),
+            ("--graphic-burst", "-4px"),
+            ("--graphic-curl", "big"),
+            ("--ornament", "12px"),
+        ] {
+            assert!(change_look("", LookTarget::Note, "alpha", &[set(property, value)]).is_err());
+        }
     }
 }
