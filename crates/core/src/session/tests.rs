@@ -16,6 +16,15 @@ fn open(dir: &tempfile::TempDir) -> (tempfile::TempDir, VaultSession, Receiver<V
 }
 
 #[test]
+fn opening_an_empty_folder_saves_no_theme_or_layout() {
+    let dir = tempfile::tempdir().unwrap();
+    let _open = open(&dir);
+    for name in ["themes", "layouts", "layouts.json"] {
+        assert!(!dir.path().join(".notes-app").join(name).exists(), "{name}");
+    }
+}
+
+#[test]
 fn constructor_creation_expands_the_declared_recipe_and_uses_free_paths() {
     let dir = tempfile::tempdir().unwrap();
     let schemas = dir.path().join(".notes-app/schemas");

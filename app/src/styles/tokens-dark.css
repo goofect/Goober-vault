@@ -2,44 +2,44 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --surface-base: #25202f;
-    --surface-elevated: #2f2633;
-    --surface-overlay: #342b3c;
-    --border-subtle: #776b80;
-    --border-control: #95889b;
+    --surface-base: #1e1e20;
+    --surface-elevated: #27272a;
+    --surface-overlay: #2d2d31;
+    --border-subtle: #3f3f46;
+    --border-control: #8b8b95;
     --border-width: 1px;
-    --text-primary: #f4eae3;
-    --text-secondary: #bfb0b8;
-    --accent: #ff9a7a;
-    --accent-contrast: #25202f;
-    --accent-strong: #ffc0ab;
+    --text-primary: #ececee;
+    --text-secondary: #b4b4bc;
+    --accent: #93b4fd;
+    --accent-contrast: #14161f;
+    --accent-strong: #c3d5fe;
     --danger: #ffa3b8;
     --danger-bg: #4a2036;
     --danger-contrast: #ffffff;
-    --selection: rgb(255 154 122 / 0.13);
-    --mark: rgb(247 175 72 / 0.28);
-    --code-bg: #312a3a;
-    --ornament: #f0623c;
+    --selection: rgb(147 180 253 / 0.14);
+    --mark: rgb(250 204 21 / 0.26);
+    --code-bg: #2f2f33;
+    --ornament: #93b4fd;
   }
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --surface-base: #25202f;
-  --surface-elevated: #2f2633;
-  --surface-overlay: #342b3c;
-  --border-subtle: #776b80;
-  --border-control: #95889b;
+  --surface-base: #1e1e20;
+  --surface-elevated: #27272a;
+  --surface-overlay: #2d2d31;
+  --border-subtle: #3f3f46;
+  --border-control: #8b8b95;
   --border-width: 1px;
-  --text-primary: #f4eae3;
-  --text-secondary: #bfb0b8;
-  --accent: #ff9a7a;
-  --accent-contrast: #25202f;
-  --accent-strong: #ffc0ab;
+  --text-primary: #ececee;
+  --text-secondary: #b4b4bc;
+  --accent: #93b4fd;
+  --accent-contrast: #14161f;
+  --accent-strong: #c3d5fe;
   --danger: #ffa3b8;
   --danger-bg: #4a2036;
   --danger-contrast: #ffffff;
-  --selection: rgb(255 154 122 / 0.13);
-  --mark: rgb(247 175 72 / 0.28);
-  --code-bg: #312a3a;
-  --ornament: #f0623c;
+  --selection: rgb(147 180 253 / 0.14);
+  --mark: rgb(250 204 21 / 0.26);
+  --code-bg: #2f2f33;
+  --ornament: #93b4fd;
 }
