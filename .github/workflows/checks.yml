@@ -35,9 +35,11 @@ jobs:
       - name: Rust format
         run: cargo fmt --all -- --check
 
-      # Caches are written on main only; pull requests restore them.
+      # Caches are written on main only; pull requests restore them. The action's own key leaves out
+      # the root Cargo.toml, whose build profiles change what is compiled, so `key` adds it.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          key: ${{ hashFiles('Cargo.toml') }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install Tauri Linux dependencies
@@ -76,6 +78,7 @@ jobs:
       # Also keeps ~/.cargo/bin, so wasm-bindgen is installed once.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          key: ${{ hashFiles('Cargo.toml') }}
           workspaces: |
             app/wasm/comrak -> target
             app/wasm/comrak -> ../../target
@@ -120,6 +123,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          key: ${{ hashFiles('Cargo.toml') }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Gate 1, SQLite version and Cargo lockfile audit
@@ -179,6 +183,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          key: ${{ hashFiles('Cargo.toml') }}
           workspaces: |
             . -> target
             app/wasm/comrak -> ../../target
@@ -206,6 +211,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          key: ${{ hashFiles('Cargo.toml') }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Exercise Windows filesystem and attribute checks
