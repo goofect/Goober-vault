@@ -64,12 +64,7 @@ jobs:
 
       - name: Install Tauri Linux dependencies
         if: runner.os == 'Linux'
-        run: |
-          grep -l packages.microsoft.com /etc/apt/sources.list.d/* | xargs -r sudo rm
-          sudo apt-get update
-          sudo apt-get install --yes \
-            build-essential curl file libayatana-appindicator3-dev libssl-dev \
-            libwebkit2gtk-4.1-dev libxdo-dev librsvg2-dev wget
+        uses: ./.github/actions/tauri-linux-deps
 
       - name: Install wasm-bindgen-cli
         run: cargo install wasm-bindgen-cli --version 0.2.130 --locked

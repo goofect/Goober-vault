@@ -37,20 +37,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install Tauri Linux dependencies
-        run: |
-          # The runner image's Microsoft repository has returned 403, and nothing here needs it.
-          grep -l packages.microsoft.com /etc/apt/sources.list.d/* | xargs -r sudo rm
-          sudo apt-get update
-          sudo apt-get install --yes \
-            build-essential \
-            curl \
-            file \
-            libayatana-appindicator3-dev \
-            libssl-dev \
-            libwebkit2gtk-4.1-dev \
-            libxdo-dev \
-            librsvg2-dev \
-            wget
+        uses: ./.github/actions/tauri-linux-deps
 
       # Before the tests: it is much quicker than they are.
       - name: Clippy
@@ -193,19 +180,7 @@ jobs:
           cache-dependency-path: app/package-lock.json
 
       - name: Install Tauri Linux dependencies
-        run: |
-          grep -l packages.microsoft.com /etc/apt/sources.list.d/* | xargs -r sudo rm
-          sudo apt-get update
-          sudo apt-get install --yes \
-            build-essential \
-            curl \
-            file \
-            libayatana-appindicator3-dev \
-            libssl-dev \
-            libwebkit2gtk-4.1-dev \
-            libxdo-dev \
-            librsvg2-dev \
-            wget
+        uses: ./.github/actions/tauri-linux-deps
 
       - name: Install wasm-bindgen-cli
         run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
