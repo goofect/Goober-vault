@@ -21,7 +21,7 @@
     align-items: center;
     gap: var(--space);
     padding: var(--space) calc(2 * var(--space));
-    border-bottom: 1px solid var(--border-subtle);
+    border-bottom: var(--border-width) solid var(--border-subtle);
   }
   .library-tabs [role="tab"] {
     padding: var(--space) calc(2 * var(--space));
@@ -48,7 +48,7 @@
     flex: 1;
     width: 100%;
     min-height: 20rem;
-    border: 1px solid var(--border-subtle);
+    border: var(--border-width) solid var(--border-subtle);
     border-radius: var(--radius);
     background: var(--surface-base);
   }
@@ -80,7 +80,7 @@
   .library-estimate {
     margin-bottom: calc(2 * var(--space));
     padding: calc(2 * var(--space));
-    border: 1px solid var(--border-subtle);
+    border: var(--border-width) solid var(--border-subtle);
     border-radius: var(--radius);
     background: var(--surface-base);
   }
@@ -101,7 +101,7 @@
   .library-variant + .library-variant {
     margin-top: var(--space);
     padding-top: var(--space);
-    border-top: 1px solid var(--border-subtle);
+    border-top: var(--border-width) solid var(--border-subtle);
   }
   .library-work,
   .library-work-meta,
@@ -113,7 +113,7 @@
   .library-reasons { display: flex; flex-wrap: wrap; gap: var(--space); margin-top: var(--space); }
   .library-reason {
     padding: 0 var(--space);
-    border: 1px solid var(--border-subtle);
+    border: var(--border-width) solid var(--border-subtle);
     border-radius: var(--radius);
     color: var(--text-secondary);
     font-size: 0.85em;

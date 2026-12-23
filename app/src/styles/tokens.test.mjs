@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 const read = (name) => readFileSync(new URL(name, import.meta.url), "utf8");
@@ -243,5 +243,28 @@ describe("the app's own typefaces", () => {
     for (const [name, weights] of [[family("font-ui"), [400, 600]], [family("font-heading"), [600, 700]]]) {
       for (const weight of weights) expect(has(name, weight), `${name} ${weight}`).toBe(true);
     }
+  });
+});
+
+describe("component styles", () => {
+  const sheets = readdirSync("src", { recursive: true })
+    .map((name) => String(name).replaceAll("\\", "/"))
+    .filter((name) => name.endsWith(".css") && !/^styles\/tokens[^/]*\.css$/.test(name))
+    .flatMap((name) =>
+      readFileSync(`src/${name}`, "utf8")
+        .replace(/\/\*[\s\S]*?\*\//g, "")
+        .split("\n")
+        .map((line) => ({ name, line })),
+    );
+
+  it("take their colors from tokens", () => {
+    // The color picker draws the colors themselves, so it is the one exception.
+    const literal = /#(?:[\da-f]{8}|[\da-f]{6}|[\da-f]{3,4})\b|\b(?:rgba?|hsla?|oklch|oklab)\(/i;
+    const found = sheets.filter(({ name, line }) => literal.test(line) && !(name === "features/looks/looks.css" && /^\s*\.look-/.test(line)));
+    expect(found).toEqual([]);
+  });
+
+  it("take their high layers from the layer tokens", () => {
+    expect(sheets.filter(({ line }) => /z-index:\s*\d{2,}/.test(line) && !/property-inspector/.test(line))).toEqual([]);
   });
 });
