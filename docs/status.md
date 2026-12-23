@@ -292,7 +292,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-WRK-45 | verified | `statusSetting.test.tsx`, `the_status_bar_setting_is_read_and_what_cannot_be_is_reported`, `the_status_bar_is_moved_and_put_back_keeping_what_this_version_does_not_know` (CI). Tried in the real app on Linux |
 | REQ-WRK-46 | verified | `layoutDesign.test.tsx`, `a_layout_names_a_theme_and_hides_the_note_bar` (CI) |
 | REQ-WRK-47 | verified | `layoutDesign.test.tsx`, `noteBar.test.mjs`, `a_layout_names_a_theme_and_hides_the_note_bar` (CI) |
-| REQ-WRK-48 | verified | `an_empty_folder_gets_the_starting_design_with_nothing_to_report`, `a_starting_file_that_is_deleted_or_changed_stays_that_way`, `a_folder_with_a_theme_or_a_layout_of_its_own_is_left_alone`, "opens in the layout the folder names, and leaves a later choice alone" in `vault.test.ts` (CI) |
+| REQ-WRK-48 | verified | `an_empty_folder_gets_the_starting_design_with_nothing_to_report`, `a_starting_file_that_is_deleted_or_changed_stays_that_way`, `a_folder_with_a_theme_or_a_layout_of_its_own_is_left_alone`, "opens in the layout the folder names, and leaves a later choice alone" in `vault.test.ts` (CI). Tried in the real app on Linux |
 
 ## EXT: Extensions and CLI
 
