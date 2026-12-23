@@ -19,9 +19,10 @@ use std::collections::HashSet;
 
 use cssparser::{BasicParseErrorKind, ParseError, ParseErrorKind, Parser, Token};
 
-/// The properties the style maker's controls can write. The last nine are the app's own
-/// lengths: how big text is, how wide a note's text runs and how tall its lines are.
-pub const MAKER_PROPERTIES: [&str; 27] = [
+/// The properties the style maker's controls can write. The ones after `display` are
+/// the app's own: how big text is, how wide a note's text runs, how tall its lines are, and its
+/// headings and graphics.
+pub const MAKER_PROPERTIES: [&str; 31] = [
     "color",
     "background-color",
     "font-family",
@@ -49,10 +50,14 @@ pub const MAKER_PROPERTIES: [&str; 27] = [
     "--editor-h4-line-height",
     "--editor-h5-line-height",
     "--editor-h6-line-height",
+    "--font-heading",
+    "--ornament",
+    "--graphic-burst",
+    "--graphic-curl",
 ];
 
 /// Values of `data-part` the hook contract publishes (section 18).
-const HOOK_PARTS: [&str; 10] = [
+const HOOK_PARTS: [&str; 11] = [
     "workbench",
     "titlebar",
     "sidebar",
@@ -63,6 +68,7 @@ const HOOK_PARTS: [&str; 10] = [
     "statusbar",
     "palette",
     "editor",
+    "menu",
 ];
 
 /// Values of `data-panel-kind`: the closed panel kinds (D31).
@@ -891,7 +897,9 @@ pub fn validate_declaration(property: &str, value: &str) -> Result<(), String> {
         keywords: &[],
     };
     let ok = match property {
-        "color" | "background-color" => count_in(&parts, 1, 1) && parts.iter().all(color_ok),
+        "color" | "background-color" | "--ornament" => {
+            count_in(&parts, 1, 1) && parts.iter().all(color_ok)
+        }
         "border-color" => count_in(&parts, 1, 4) && parts.iter().all(color_ok),
         "padding" | "border-radius" => all(&positive, 1, 4),
         "padding-block" | "padding-inline" => all(&positive, 1, 2),
@@ -922,7 +930,9 @@ pub fn validate_declaration(property: &str, value: &str) -> Result<(), String> {
         | "--editor-h3-line-height"
         | "--editor-h4-line-height"
         | "--editor-h5-line-height"
-        | "--editor-h6-line-height" => all(&positive, 1, 1),
+        | "--editor-h6-line-height"
+        | "--graphic-burst"
+        | "--graphic-curl" => all(&positive, 1, 1),
         "border-width" => {
             let rules = LengthRules {
                 percent: false,
@@ -967,7 +977,7 @@ pub fn validate_declaration(property: &str, value: &str) -> Result<(), String> {
                 })
         }
         "display" => parts.len() == 1 && matches!(&parts[0], Part::Ident(name) if name == "none"),
-        "font-family" => font_family_ok(&parts),
+        "font-family" | "--font-heading" => font_family_ok(&parts),
         _ => false,
     };
     if ok { Ok(()) } else { bad() }

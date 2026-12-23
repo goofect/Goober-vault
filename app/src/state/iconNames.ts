@@ -1,4 +1,4 @@
-// "Show icon names": writes each picture button's name beside its picture (REQ-WRK-39). A switch
+// "Show icon names": writes each picture button's name beside its picture (REQ-WRK-40). A switch
 // of this device that starts off. The rules that draw the names are in features/icons/tooltip.css.
 
 const KEY = "notes.iconNames";

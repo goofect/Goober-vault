@@ -93,20 +93,20 @@ Rule: REQ-WRK-34.
 
 - **One tooltip.** The app draws one tooltip for everything (`features/icons/tooltip.ts`). An element asks for it with `data-tip="…"`, and `data-command="id"` adds that command's key. A button, summary, tab, or `role="button"` element that holds a picture and no words gets it from its `title`, or else its `aria-label`, without asking. While the tooltip is open the `title` is set aside, so the system's own tooltip does not cover it.
 - **When.** On hover after half a second, at once on a neighbor, and at once on keyboard focus. Not on touch, and not on the focus a click gives.
-- **Names shown.** The command "Show icon names: on or off" writes each name beside its picture, on this device (`REQ-WRK-39`).
+- **Names shown.** The command "Show icon names: on or off" writes each name beside its picture, on this device (`REQ-WRK-40`).
 - **Leaving.** Escape closes the tooltip and nothing behind it. A press, a scroll of the control, or losing the window closes it too.
 - **The button.** `IconButton` (`features/icons/IconButton.tsx`) is the component for a new picture button. One that cannot be used takes `aria-disabled`, so it can still be reached and its name read.
 
 ### Moving and menus by keyboard
 
-Rule: REQ-WRK-35.
+Rule: REQ-WRK-36.
 
 - **Parts.** `F6` goes to the next space, dock, or the status bar, and `Shift+F6` to the one before (`features/commands/regions.ts`). They are found by `data-part`. A part with nothing that takes focus is passed over.
 - **Menus.** `attachContextMenu(element, items)` gives any element one menu for right click, `Shift+F10`, and the Menu key. An item may be checked, unusable, or start a new group. There are no submenus.
 
 ### Finding a command
 
-Rule: REQ-WRK-37.
+Rule: REQ-WRK-38.
 
 - **Matching.** In order: the title starts with the text; each typed word starts a word of the title ("sho pro"); the first letters ("sp"); the text is anywhere in the title or id.
 - **Used last.** The last eight commands run from the palette are kept on this device and come first among equals.
@@ -114,7 +114,7 @@ Rule: REQ-WRK-37.
 
 ### Where to start
 
-Rule: REQ-WRK-38.
+Rule: REQ-WRK-39.
 
 - **No folder open.** The "Open folder" button, and under it the command palette with its key.
 - **No note open.** "New note", "Go to note", and the command palette, each with its key.
@@ -198,8 +198,9 @@ Minimal vintage: one ruled sheet on blush paper, plum ink, and a red mark (`REQ-
 
 Rule: REQ-WRK-30.
 
-"Style this note" is in the palette, in the note's menu in the file tree, and beside the note's path. It opens a small panel next to the note, so every change is seen on the note itself. A value is drawn while it is dragged, and written when it is let go. Undo and Redo go through up to 50 changes, until the app closes.
+"Style this note" is in the palette, in the note's menu in the file tree, and beside the note's path. It opens a panel with its own place in the window's frame, so every change is seen on the note itself. On a narrow window the panel is a sheet at the bottom. A value is drawn while it is dragged, and written when it is let go. Undo and Redo go through up to 50 changes, until the app closes.
 
+- **Icons.** The panel is made of icon buttons (`REQ-WRK-35`): what is styled, then the controls, then what can be done with the look. One control is open at a time. A button's name shows when the pointer rests on it or it has the focus, a dot marks a control the look sets, and the two color buttons show their color.
 - **What a look is.** A style maker block named `look-<name>` in `themes/free-form.css`, for `[data-part="editor"][data-style~="<name>"]`. The first change to a note without a look makes one named after the note. Its name is a style tag, so it has at most 32 lowercase letters, digits, and hyphens.
 - **Who has it.** The catalog event `note.look` holds the note's ID and the look's name, or no name when the look is taken away. The newest event of a note counts, and a checkpoint keeps only that one. A note with a look counts as one that holds something a person would miss, so moving it outside the app asks which note it is now.
 - **Several notes.** Another note can be given the same look, and the panel says how many notes a change reaches. "Copy to a new look" makes one that only this note has. "Delete this look" takes it from every note and out of the file, and Undo brings it back.
@@ -207,13 +208,14 @@ Rule: REQ-WRK-30.
 - **Lines.** Text size and line spacing also write `--editor-line-height` and the six heading heights in `em`, so lines grow with the text and still keep one height wherever the cursor is. Text width writes `--measure`.
 - **Colors.** The picker has a square for shade, a strip for hue, a field for the code, the colors already in use, and a way to pick from the screen where the system offers one. With a new background the text turns near black or near white, until its own color is chosen. A look that sets a color also moves the note's quieter text, lines, and links toward its text color.
 - **The switch.** Looks need free-form CSS to be on for this device (`REQ-WRK-20`). While it is off the panel says so and offers to turn it on.
-- **Fonts.** The list holds the fonts on this device. The look names one, so a device without it shows the app's own. Headings use it too.
+- **Fonts.** The list holds the fonts on this device. The two the app ships come first. The look names one, so a device without it shows the app's own. Headings use it too, unless the look names one for them (`--font-heading`).
+- **Graphics.** A note can have a burst at its top, a curl at its end, both, or none, in a color of their own. The look writes their sizes (`--graphic-burst`, `--graphic-curl`) and `--ornament`. They are drawn around the text and are not part of it.
 
 ### A look for spaces and lines
 
 Rule: REQ-WRK-31.
 
-"Style this space, or every space" (`layout.style`) and the button in a panel's corner open the same panel as for a note. Its "Changes" list switches between this note, this space, and every space.
+"Style this space, or every space" (`layout.style`) and the button in a panel's corner open the same panel as for a note. Its first row switches between this note, this space, every space, and the parts below. Pointing at a button there draws a line around what it styles.
 
 ```json
 {
@@ -227,8 +229,24 @@ Rule: REQ-WRK-31.
 
 - **One space.** `look` on a tab group or a dock names the style maker block `space-<name>`, for `[data-part="space"][data-style~="<name>"]`. Several spaces can share one.
 - **Every space.** The block `all-spaces`, for `[data-part="space"]`, reaches every layout. A space's own look comes after it and wins.
-- **Size.** Text size writes `--text-size`, and the lists, labels, and notes in the space grow with it. Line spacing and text width belong to a note, so a space does not offer them.
+- **Size.** Text size writes `--text-size`, and the lists, labels, and notes in the space grow with it. Line spacing, text width, the heading typeface, and graphics belong to a note, so a space does not offer them.
 - **Colors.** With a color of its own, a space also moves its quieter text, borders, and marks toward its text color.
 - **Lines.** `line` on a part of a row or column is the line before it, and on a dock it is the line between the dock and the middle. `width` is 0 to 40 pixels, `style` is `solid`, `dashed`, `dotted`, or `double`, and `color` is a code like `#336699`. Each may be left out. The line before the first part is not drawn, nor is one beside an empty space. A line of no width can still be dragged.
 - **Problems.** A line that cannot be used is reported as `layout_line_invalid`, and a look's name as `layout_look_invalid`.
 - **The switch.** A look needs free-form CSS to be on for this device. Lines are part of the layout and do not.
+
+### A look for tabs, the status bar, and menus
+
+Rule: REQ-WRK-35.
+
+The first row of the same panel also has the tabs, the status bar, and the menus. There is one of each look, so it has no name, cannot be given or copied, and reaches the whole window.
+
+| What | Block | Selector |
+| --- | --- | --- |
+| Tabs | `tabs` | `[data-part="tab"]` |
+| Status bar | `status-bar` | `[data-part="statusbar"]` |
+| Menus | `menus` | `[data-part="menu"]` |
+
+- **Controls.** The ones a space has: typeface, text size, weight, both colors, space around, corners, and border. "Space around" on tabs and the status bar is the space at their sides (`padding-inline`), since their height follows their text.
+- **Menus.** A menu closes when something else is pressed, so the panel shows a sample while menus are chosen. The sample does nothing.
+- **Going back.** The note and the space that were being styled stay in the row.
