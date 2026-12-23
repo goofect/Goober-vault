@@ -325,7 +325,11 @@ export async function handleVaultEvent(event: VaultEvent) {
   }
   if (event.type === "themes_changed") {
     // The vault's own stylesheet lives in the themes folder too.
-    await Promise.all([loadActiveTheme(), import("../features/theme/freeFormCss").then((css) => css.loadFreeFormCss())]);
+    await Promise.all([
+      loadActiveTheme(),
+      import("../features/theme/themeChoice").then((themes) => themes.refreshThemes()),
+      import("../features/theme/freeFormCss").then((css) => css.loadFreeFormCss()),
+    ]);
     return;
   }
   if (event.type === "file_changed" || event.type === "note_saved") {
