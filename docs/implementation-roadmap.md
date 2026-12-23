@@ -54,7 +54,7 @@ It rests on three promises:
 2. Choose "Define" on it. The app asks simple questions and writes the file.
 3. Edit that file by hand, if you want full control.
 
-The ontology is part of the notes app, not an add-on. There is no "Ontology Mode," no separate "Concept Manager," and no parallel set of panels. The app writes only what the user chose, and ships no starter content.
+The ontology is part of the notes app, not an add-on. There is no "Ontology Mode," no separate "Concept Manager," and no parallel set of panels. The app writes only what the user chose, and ships no starter content beyond one design it saves as ordinary files (`REQ-WRK-50`).
 
 ### What this app is not
 
@@ -2195,9 +2195,9 @@ The app MUST let you go back to the note you were on before, and forward again, 
 
 #### REQ-WRK-43: A piece of a layout can float over the window
 
-A layout MUST be able to hold pieces that lie over the window and take no room from its spaces. A piece MUST be able to be anywhere, at any size from 40 by 16 pixels, and to overlap others, and nothing MUST snap it. It MUST stay inside the window when the window shrinks. It MUST hold what a space holds and take a look as a space does. Arrange MUST lift a space into a piece, move and size a piece by pointer and by keyboard, and put it back, without editing JSON. A piece that cannot be used MUST be reported and left in the file as written.
+A layout MUST be able to hold pieces that lie over the window and take no room from its spaces. A piece MUST be able to be anywhere, at any size from 40 by 16 pixels, and to overlap others, and nothing MUST snap it. It MUST stay inside the window when the window shrinks. It MUST hold what a space holds and take a look as a space does. Arrange MUST lift a space into a piece, move a piece by pointer and by keyboard, size it from any side or corner, take its place and size as typed numbers, and put it back, without editing JSON. A piece that cannot be used MUST be reported and left in the file as written.
 
-- **Done when:** `floating_pieces_are_read_and_a_bad_one_is_reported`, `arranging_lifts_a_panel_over_the_window_and_puts_it_back`, `FloatingPieces.test.tsx`, "floats what a space holds, moves and sizes it, and puts it back" and "makes a new floating piece, fills it, and takes its frame off" in `Arrange.test.tsx`, and "draws a floating piece over the spaces and brings its panel forward when asked" in `Workspace.test.tsx` pass.
+- **Done when:** `floating_pieces_are_read_and_a_bad_one_is_reported`, `arranging_lifts_a_panel_over_the_window_and_puts_it_back`, `FloatingPieces.test.tsx`, "floats what a space holds, moves and sizes it, and puts it back", "makes a new floating piece, fills it, and takes its frame off" and "sizes a piece from any side, and takes its place and size as numbers" in `Arrange.test.tsx`, "moves only what was pulled, and stops at the least size and at the window" in `arrangeTree.test.ts`, and "draws a floating piece over the spaces and brings its panel forward when asked" in `Workspace.test.tsx` pass.
 - **Approval:** approved
 - **Basis:** INV-OPEN-01, INV-SAFE-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#floating-pieces)
@@ -2255,6 +2255,15 @@ A floating piece MUST be able to be locked, so that Arrange does not move, size 
 - **Approval:** approved
 - **Basis:** INV-OPEN-01, INV-SAFE-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#floating-pieces)
+
+#### REQ-WRK-50: A folder starts with a design in ordinary files
+
+A folder that has no theme or layout of its own MUST get the starting design as a theme file and a layout file, and MUST open in that layout. The files MUST be written once: one that the person changes or deletes MUST stay that way. An existing file MUST NOT be replaced, and a folder opened read-only MUST NOT be written to.
+
+- **Done when:** `an_empty_folder_gets_the_starting_design_with_nothing_to_report`, `a_starting_file_that_is_deleted_or_changed_stays_that_way`, `a_folder_with_a_theme_or_a_layout_of_its_own_is_left_alone`, and "opens in the layout the folder names, and leaves a later choice alone" in `vault.test.ts` pass.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01, INV-SAFE-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#the-design-a-folder-starts-with)
 
 ### EXT: Extensions and CLI
 
