@@ -181,6 +181,57 @@ fn fallback(diagnostics: Vec<ThemeDiagnostic>) -> ThemeLoad {
     }
 }
 
+/// A theme a person can choose: one whose file loads.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct ThemeChoice {
+    pub id: String,
+    pub name: String,
+}
+
+/// What a person can choose from, and what this device chose.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, TS)]
+pub struct ThemeList {
+    pub themes: Vec<ThemeChoice>,
+    /// This device's choice. Without one, the theme the vault binds applies.
+    pub chosen: Option<String>,
+}
+
+/// More files than this in the themes folder are not listed.
+const MAX_LISTED_THEMES: usize = 200;
+
+/// Every theme whose file loads, by name. A file that does not load is left out; choosing
+/// it by hand reports why.
+pub fn list_themes(theme_directory: &Path) -> Vec<ThemeChoice> {
+    if theme_directory_problem(theme_directory).is_some() {
+        return Vec::new();
+    }
+    let Ok(entries) = fs::read_dir(theme_directory) else {
+        return Vec::new();
+    };
+    let mut ids: Vec<String> = entries
+        .filter_map(|entry| {
+            let name = entry.ok()?.file_name().into_string().ok()?;
+            let id = name.strip_suffix(".tokens.json")?;
+            valid_theme_id(id).then(|| id.to_string())
+        })
+        .collect();
+    ids.sort();
+    ids.truncate(MAX_LISTED_THEMES);
+    let mut themes: Vec<ThemeChoice> = ids
+        .into_iter()
+        .filter_map(|id| {
+            let path = theme_directory.join(format!("{id}.tokens.json"));
+            let bytes = read_json_bytes(&path, MAX_THEME_BYTES).ok()??;
+            let document = serde_json::from_slice::<Value>(json_payload(&bytes)).ok()?;
+            parse_theme(&document, &id).ok()?;
+            let name = document.get("name")?.as_str()?.to_string();
+            Some(ThemeChoice { id, name })
+        })
+        .collect();
+    themes.sort_by_key(|theme| theme.name.to_lowercase());
+    themes
+}
+
 /// Loads the selected `.notes-app/themes/<id>.tokens.json` file.
 ///
 /// A valid device-local override wins over `bindings.json`. Any invalid or missing selection
