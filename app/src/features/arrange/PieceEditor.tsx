@@ -1,4 +1,4 @@
-// What a heading says, what the buttons in a space do (REQ-WRK-32), and where notes keep their properties (REQ-WRK-36).
+// What a heading says, what the buttons in a space do (REQ-WRK-32), and where notes keep their properties (REQ-WRK-41).
 
 import { For, Match, Switch } from "solid-js";
 import { commandsForCurrentWorkspace } from "../../commands";

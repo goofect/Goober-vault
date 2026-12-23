@@ -1,0 +1,24 @@
+/* Loaded by state/guards.ts and not at startup, which has a size budget. They are protected rules
+   like those in protected.css, so they sit in the same layer. */
+@layer tokens {
+  /* Guards a person can switch off for this device (REQ-WRK-37, state/guards.ts).
+
+     The focus outline, while the vault's CSS is applied. The system's highlight color, which no
+     token can make transparent. The places that show focus on something else than the focused
+     element are listed, so the guard draws where the app does. A note's text shows its caret. */
+  :root[data-free-css]:not([data-guard-focus="off"]) :focus-visible:not(.cm-content, .tree, .context-menu-item, .layout-editor-tree-item, .layout-maker-item),
+  :root[data-free-css]:not([data-guard-focus="off"]) :is(.tree:focus-visible:not(:has([aria-selected="true"])), .tree:focus-visible [aria-selected="true"], .context-menu-item:focus-visible, .layout-editor-tree-item:focus-visible > .layout-editor-tree-label, .layout-maker-item:focus-visible) {
+    outline: 2px solid Highlight !important;
+  }
+
+  /* No animation when the system asks for less motion. */
+  @media (prefers-reduced-motion: reduce) {
+    :root:not([data-guard-motion="off"]) *,
+    :root:not([data-guard-motion="off"]) *::before,
+    :root:not([data-guard-motion="off"]) *::after {
+      animation: none !important;
+      transition: none !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
