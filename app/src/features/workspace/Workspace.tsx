@@ -5,9 +5,10 @@ import "../../styles/fonts-more.css";
 import "../../styles/workspace.css";
 import "../../styles/workspace-vendor.css";
 import { errorText, host } from "../../host";
-import type { LayoutButton, LayoutDock, LayoutNode, NotePropertiesPlace, PanelViewState, SavedViewTree, WorkspaceState } from "../../host";
+import type { LayoutButton, LayoutDock, LayoutLine, LayoutNode, LayoutOrnament, NotePropertiesPlace, PanelViewState, SavedViewTree, WorkspaceState } from "../../host";
 import { DockArea } from "./DockArea";
 import { FloatingPieces } from "./FloatingPieces";
+import { LinePiece, OrnamentPiece, PicturePiece, TextPiece } from "./Pieces";
 import { setState, state } from "../../state/vault";
 import { Sidebar } from "../sidebar/Sidebar";
 import { ButtonsPanel } from "./ButtonsPanel";
@@ -211,6 +212,12 @@ function panelContent(
         if (name === "outline") return <OutlinePanel />;
         if (name === "links") return <LinksPanel />;
         if (name === "buttons") return <ButtonsPanel items={params?.items as LayoutButton[] | undefined ?? []} />;
+        if (name === "text") return <TextPiece text={typeof params?.text === "string" ? params.text : ""} />;
+        if (name === "picture") return <PicturePiece image={typeof params?.image === "string" ? params.image : ""} cover={params?.fit === "cover"} />;
+        if (name === "line") return <LinePiece line={params?.line as LayoutLine | undefined} />;
+        if (name === "ornament") {
+          return <OrnamentPiece ornament={params?.ornament as LayoutOrnament} color={typeof params?.color === "string" ? params.color : undefined} />;
+        }
         if (name === "heading") return <h2 class="layout-heading">{typeof params?.text === "string" ? params.text : ""}</h2>;
         if (name === "layout-placeholder") {
           const message = typeof params?.message === "string"

@@ -115,6 +115,40 @@
           "not": { "anyOf": [{ "required": ["source"] }, { "required": ["scope"] }, { "required": ["follow_focus"] }, { "required": ["target"] }, { "required": ["view"] }] }
         },
         {
+          "properties": { "kind": { "const": "text" }, "text": { "type": "string" } },
+          "required": ["kind"]
+        },
+        {
+          "properties": {
+            "kind": { "const": "picture" },
+            "image": { "type": "string" },
+            "fit": { "enum": ["contain", "cover"] }
+          },
+          "required": ["kind"]
+        },
+        {
+          "properties": {
+            "kind": { "const": "line" },
+            "line": {
+              "type": "object",
+              "properties": {
+                "width": { "type": "number", "minimum": 0, "maximum": 40 },
+                "style": { "enum": ["solid", "dashed", "dotted", "double"] },
+                "color": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" }
+              }
+            }
+          },
+          "required": ["kind"]
+        },
+        {
+          "properties": {
+            "kind": { "const": "ornament" },
+            "ornament": { "enum": ["burst", "sparkle", "curl", "dots", "arch"] },
+            "color": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" }
+          },
+          "required": ["kind", "ornament"]
+        },
+        {
           "properties": {
             "kind": { "const": "buttons" },
             "items": {

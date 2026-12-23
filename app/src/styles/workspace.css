@@ -11,6 +11,25 @@
   .floating-piece { @apply pointer-events-auto absolute flex flex-col overflow-hidden border border-line bg-bg text-fg; }
   .floating-piece[data-bare] { border-color: transparent; background: transparent; }
   .floating-content { @apply min-h-0 min-w-0 flex-1; }
+  /* Pieces with nothing to work in: words, a picture, a rule, a drawn shape (REQ-WRK-37). Each is
+     measured by its own space, so it keeps its shape at any size. */
+  .layout-text { @apply m-0 h-full overflow-auto whitespace-pre-wrap px-3 py-2; overflow-wrap: anywhere; }
+  .layout-picture { @apply block h-full w-full; object-fit: contain; }
+  .layout-picture[data-cover] { object-fit: cover; }
+  .layout-empty { @apply m-0 flex h-full items-center justify-center overflow-hidden p-2 text-center text-label text-fg-muted; }
+  .layout-line { container-type: size; @apply h-full w-full; color: var(--border-subtle); }
+  [data-own-colors] .layout-line { color: inherit; }
+  .layout-line > span { display: block; width: 100%; margin-top: calc(50cqh - var(--line-width, 1px) / 2); border-top: var(--line-width, 1px) var(--line-style, solid) var(--line-color, currentColor); }
+  @container (orientation: portrait) {
+    .layout-line > span { width: 0; height: 100%; margin-top: 0; margin-left: calc(50cqw - var(--line-width, 1px) / 2); border-top: 0; border-left: var(--line-width, 1px) var(--line-style, solid) var(--line-color, currentColor); }
+  }
+  .layout-ornament { container-type: size; @apply grid h-full w-full place-items-center overflow-hidden; color: var(--ornament); }
+  .layout-ornament > span { width: 100cqmin; height: 100cqmin; background: currentColor; }
+  .layout-ornament[data-ornament="burst"] > span { clip-path: var(--burst); }
+  .layout-ornament[data-ornament="sparkle"] > span { clip-path: polygon(50% 0%, 58% 42%, 100% 50%, 58% 58%, 50% 100%, 42% 58%, 0% 50%, 42% 42%); }
+  .layout-ornament[data-ornament="curl"] > span { width: 100cqw; height: 100cqh; -webkit-mask: var(--curl) center / contain no-repeat; mask: var(--curl) center / contain no-repeat; }
+  .layout-ornament[data-ornament="dots"] > span { width: 100cqw; height: 100cqh; background: radial-gradient(circle, currentColor 2px, transparent 2.5px) center / 14px 14px; }
+  .layout-ornament[data-ornament="arch"] > span { box-sizing: border-box; width: 100cqw; height: 100cqh; border: 2px solid currentColor; border-radius: 50cqw 50cqw 0 0; background: none; }
   .floating-tabs { @apply flex shrink-0 gap-1 overflow-x-auto border-b border-line px-1 py-0.5 text-label; }
   .floating-tabs button { @apply shrink-0 rounded-sm px-2 text-fg-muted; }
   .floating-tabs button[aria-selected="true"] { background: var(--selection); color: var(--text-primary); }
@@ -23,8 +42,8 @@
   .workspace-dock .dv-tabs-and-actions-container.dv-single-tab { display: none; }
   /* A note names itself on its own page, so a space with only the note in it needs no tab either. */
   .workspace-main .dv-groupview:not(.workspace-space-folded):has([data-panel-kind="editor"]) > .dv-tabs-and-actions-container.dv-single-tab { display: none; }
-  /* Buttons and headings say what they are, so they need no tab, and they fill a thin strip. */
-  .dv-groupview:not(.workspace-space-folded):has(> .dv-content-container :is([data-panel-kind="buttons"], [data-panel-kind="heading"])) > .dv-tabs-and-actions-container.dv-single-tab { display: none; }
+  /* Buttons, headings and the drawn pieces say what they are, so they need no tab, and they fill a thin strip. */
+  .dv-groupview:not(.workspace-space-folded):has(> .dv-content-container :is([data-panel-kind="buttons"], [data-panel-kind="heading"], [data-panel-kind="text"], [data-panel-kind="picture"], [data-panel-kind="line"], [data-panel-kind="ornament"])) > .dv-tabs-and-actions-container.dv-single-tab { display: none; }
   .layout-buttons { @apply flex h-full flex-wrap content-center items-center gap-1 overflow-auto px-2; }
   .layout-buttons button { min-height: var(--button-height); max-width: 100%; padding: 0 calc(2.5 * var(--space)); border: var(--border-width) solid var(--border-control); border-radius: var(--radius); background: transparent; color: inherit; font: inherit; }
   .layout-buttons button:hover:not(:disabled), .layout-buttons button[aria-pressed="true"] { background: var(--selection); }

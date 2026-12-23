@@ -539,6 +539,33 @@ fn arranging_lifts_a_panel_over_the_window_and_puts_it_back() {
 }
 
 #[test]
+fn text_pictures_lines_and_ornaments_are_read_and_a_wrong_one_is_reported() {
+    let document = parse(json!({
+        "format": 2,
+        "id": "main",
+        "root": { "tabs": [
+            { "kind": "text", "text": "Alpha" },
+            { "kind": "picture", "image": "alpha.png", "fit": "cover" },
+            { "kind": "line", "line": { "width": 2 } },
+            { "kind": "ornament", "ornament": "curl", "color": "#336699" },
+            { "kind": "ornament", "ornament": "comet" }
+        ] }
+    }));
+    let LayoutNode::Tabs { panels, .. } = &document.spec.root else {
+        panic!("tabs");
+    };
+    assert_eq!(
+        panels
+            .iter()
+            .map(LayoutPanelEntry::kind)
+            .collect::<Vec<_>>(),
+        ["text", "picture", "line", "ornament", "placeholder"]
+    );
+    assert_eq!(panels[2].name(), Some("Line"));
+    assert_eq!(document.diagnostics.len(), 1);
+}
+
+#[test]
 fn a_note_says_where_its_properties_go_and_an_unknown_place_is_reported() {
     let document = parse(json!({
         "format": 2,

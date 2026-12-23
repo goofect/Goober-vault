@@ -461,6 +461,32 @@ describe("Arrange", () => {
     expect(json("alpha").floating).toBeUndefined();
   });
 
+  it("says what a text, a line and an ornament show", async () => {
+    await open("alpha");
+    button("Float a piece").click();
+    await settle();
+    const panel = () => root.querySelector<HTMLElement>(".arrange-panel")!;
+    const tick = async (label: string) => {
+      [...panel().querySelectorAll("label")].find((each) => each.textContent === label)!.querySelector("input")!.click();
+      await settle();
+    };
+    const change = async (field: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement, value: string) => {
+      field.value = value;
+      field.dispatchEvent(new Event("change", { bubbles: true }));
+      await settle();
+    };
+    await tick("Text");
+    await change(panel().querySelector("textarea")!, "Alpha");
+    await tick("Line");
+    await change(panel().querySelector<HTMLSelectElement>("select:not([id])")!, "double");
+    await tick("Ornament");
+    panel().querySelector<HTMLButtonElement>('[aria-label="Curl"]')!.click();
+    await settle();
+    expect(json("alpha").floating).toMatchObject([{
+      tabs: [{ kind: "text", text: "Alpha" }, { kind: "line", line: { style: "double" } }, { kind: "ornament", ornament: "curl" }],
+    }]);
+  });
+
   it("opens and closes from one command", () => {
     toggleArrange();
     expect(arrangeOpen()).toBe(true);

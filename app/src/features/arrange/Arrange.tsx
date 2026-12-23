@@ -2,10 +2,11 @@
 // It stands in for the workbench while open, and every change saves itself. Loaded on demand.
 
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
-import { host, type LayoutLine, type SavedViewSpec } from "../../host";
+import { host, type LayoutLine, type LayoutOrnament, type SavedViewSpec } from "../../host";
 import { composing } from "../../ime";
 import { state } from "../../state/vault";
 import { layoutMakerOpen } from "../workspace/layoutMakerState";
+import { LinePiece, OrnamentPiece, PicturePiece } from "../workspace/Pieces";
 import {
   changeSpace, divide, findSpace, findSplit, FLOAT_LEAST, isSplit, join, LEAST, LEAST_STRETCHING, newFloat, newItem, place, placeFrom, rectOf, remove, settle, slide, space, styleLine, toggleKeep, trade,
   type Direction, type Float, type Item, type PlacedLine, type PlacedSpace, type Rect, type Space, type Tree,
@@ -284,6 +285,16 @@ export function Arrange() {
     return { x: rect.left * x, y: rect.top * y, w: rect.width * x, h: rect.height * y };
   };
   const nameOfFloat = (piece: Float) => piece.items.length ? piece.items.map(labelOf).join(" + ") : "Empty piece";
+  /** A piece that is only a picture, a line or a shape shows as itself. */
+  const drawn = (piece: Float) => {
+    const [item, more] = piece.items;
+    if (!item || more) return null;
+    const { kind, image, fit, line, ornament, color } = item.panel;
+    if (kind === "line") return <LinePiece line={line as LayoutLine | undefined} />;
+    if (kind === "ornament") return <OrnamentPiece ornament={ornament as LayoutOrnament} color={color as string | undefined} />;
+    if (kind === "picture" && image) return <PicturePiece image={String(image)} cover={fit === "cover"} />;
+    return null;
+  };
   const changeFloat = (id: number, by: (piece: Float) => Float, said = "", later = false) =>
     session.changePlan({ floats: session.floats().map((piece) => piece.id === id ? by(piece) : piece) }, said, later);
   const moveFloat = (id: number, rect: Rect, later = false) =>
@@ -682,7 +693,7 @@ export function Arrange() {
                     }}
                     onKeyDown={(event) => floatKey(event, id)}
                   >
-                    {nameOfFloat(piece())}
+                    <Show when={drawn(piece())} fallback={nameOfFloat(piece())}>{(shown) => shown()}</Show>
                   </button>
                   <span class="arrange-corner" aria-hidden="true" onPointerDown={(event) => startFloat(event, id, true)} />
                 </div>
