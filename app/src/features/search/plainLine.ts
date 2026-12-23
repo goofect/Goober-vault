@@ -4,7 +4,7 @@
 export function plainLine(line: string): string {
   return line
     .replace(/!?\[\[([^\]|]*)\|([^\]]*)\]\]/g, "$2")
-    .replace(/!?\[\[([^\]]*)\]\]/g, "$1")
+    .replace(/!?\[\[([^\]]*)\]\]/g, (_, target: string) => target.replace(/^#/, "").replace("#", " › "))
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/^\s*(?:(?:>|#{1,6}|[-*+]|\d+[.)])\s+)*(?:\[[ xX]\]\s+)?/, "")
     .trim();
@@ -15,12 +15,13 @@ export function linkWords(target: string): string {
   return target.split("#")[0]!.split("/").pop()!.replace(/\.md$/i, "");
 }
 
-/** The text from shortly before `find`, so that it is not cut off at the end. */
-export function startNear(text: string, find: string): string {
+/** The text from shortly before `find` when more than `room` comes first, so that
+ *  cutting the end of the line does not cut off the word. */
+export function startNear(text: string, find: string, room = 40): string {
   const at = find ? text.toLowerCase().indexOf(find.toLowerCase()) : -1;
-  if (at <= 40) return text;
-  const from = text.lastIndexOf(" ", at - 20);
-  return `…${text.slice(from > 0 ? from + 1 : at - 20)}`;
+  if (at <= room) return text;
+  const from = text.lastIndexOf(" ", at - room / 2);
+  return `…${text.slice(from > 0 ? from + 1 : at - room / 2)}`;
 }
 
 /** The text in pieces, those that start a word with one of `words` marked. */

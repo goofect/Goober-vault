@@ -38,6 +38,10 @@ A list row shows the note's name, its folder when it is in one, and the view's f
 
 Under each note that links here the list shows the first linking line, started near the link when the line is long, with the link's name marked (`REQ-VUE-27`). A line is read only when its row is on screen. A note that cannot be read keeps its name and line numbers.
 
+## Search results
+
+Hits are gathered by note, in the order each note's first hit came: the note's name and folder, then its matching lines without their Markdown brackets, each with its line number (`REQ-VUE-28`). A word is marked where it starts one in the text, whatever its case.
+
 ## Empty, loading and failed lists
 
 A list with no rows says so in one line. A read in progress shows its line only after a fifth of a second, so a quick read does not flash. A failed read shows the reason, a warning sign, and a "Try again" button that reads the same thing again (`REQ-VUE-25`).
