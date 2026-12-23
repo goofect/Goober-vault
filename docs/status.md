@@ -278,6 +278,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-WRK-36 | verified | `freeFormProtection.test.mjs`, `guards.test.ts` (CI). The focus guard was tried in the real app on Linux against a file that removes every outline. The motion guard was not tried with the system setting on |
 | REQ-WRK-37 | verified | `rank.test.ts`, `CommandPalette.test.tsx` (CI). Tried in the real app on Linux |
 | REQ-WRK-38 | verified | `StartActions.test.tsx` (CI). Tried in the real app on Linux |
+| REQ-WRK-39 | verified | `iconNames.test.ts` (CI). Tried in the real app on Linux |
 
 ## EXT: Extensions and CLI
 

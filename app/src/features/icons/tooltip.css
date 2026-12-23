@@ -21,3 +21,22 @@
   }
   .app-tooltip kbd { color: var(--text-secondary); font: inherit; white-space: nowrap; }
 }
+
+/* "Show icon names" (state/iconNames.ts): the name beside each picture, for buttons that already
+   had only a picture. A row of them wraps rather than run off its space. */
+@layer shell {
+  :root[data-icon-names] :is(button, summary, [role="button"], [role="tab"])[aria-label]:has(> svg:only-child)::after,
+  :root[data-icon-names] .icon-button::after {
+    content: attr(aria-label);
+    margin-inline-start: var(--space);
+    font: var(--label-size) / 1.5 var(--font-ui);
+  }
+  :root[data-icon-names] :is(button, summary, [role="button"], [role="tab"])[aria-label]:has(> svg:only-child),
+  :root[data-icon-names] .icon-button {
+    display: inline-flex;
+    align-items: center;
+    width: auto;
+    padding-inline: var(--space);
+  }
+  :root[data-icon-names] .workspace-panel-tools { flex-wrap: wrap; justify-content: flex-end; max-width: calc(100% - 2 * var(--space)); }
+}

@@ -13,6 +13,7 @@ import { liveBlockEnd } from "./features/rules/noteRuleStyles";
 import { pickAndOpenFolder, setState, state } from "./state/vault";
 import { notifyAppearanceChanged } from "./state/appearance";
 import { toggleGuard, type Guard } from "./state/guards";
+import { toggleIconNames } from "./state/iconNames";
 import { errorText, host, type KeymapDiagnostic, type ZoomChange } from "./host";
 import { EditorView } from "@codemirror/view";
 import { openMenu } from "./features/file-tree/ContextMenu";
@@ -216,6 +217,11 @@ export const commands: Command[] = [
   { id: "css.free_form.disable", title: "Turn off free-form CSS", run: () => switchFreeFormCss(false) },
   { id: "guard.focus.toggle", title: "Keep the focus outline over your own CSS: on or off", run: () => switchGuard("focus") },
   { id: "guard.motion.toggle", title: "Keep reduced motion over your own CSS: on or off", run: () => switchGuard("motion") },
+  {
+    id: "view.icon_names.toggle",
+    title: "Show icon names: on or off",
+    run: () => setState("notice", toggleIconNames() ? "Icon names are shown." : "Icon names are hidden."),
+  },
   { id: "zoom-in", title: "Zoom in", keys: "Mod+=", run: () => zoom("in") },
   { id: "zoom-out", title: "Zoom out", keys: "Mod+-", run: () => zoom("out") },
   { id: "zoom-reset", title: "Reset zoom", keys: "Mod+0", run: () => zoom("reset") },

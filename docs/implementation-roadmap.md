@@ -2109,6 +2109,14 @@ With no folder open, and in a note pane with no note, the app MUST offer the nex
 - **Approval:** approved
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#where-to-start)
 
+#### REQ-WRK-39: Icon names can be shown
+
+A command MUST turn on and off the name written beside each picture button. It MUST be a switch of this device that starts off.
+
+- **Done when:** `iconNames.test.ts` passes.
+- **Approval:** approved
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#names-for-picture-buttons)
+
 ### EXT: Extensions and CLI
 
 #### REQ-EXT-01: Extensions run in a sandbox with limits
