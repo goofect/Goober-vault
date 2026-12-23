@@ -773,7 +773,9 @@ impl LayoutPanelEntry {
         }
     }
 
-    fn source(&self) -> Option<&Value> {
+    /// The panel's source as the reader took it: a tree that follows focus has one even when
+    /// the file omits it.
+    pub(crate) fn source(&self) -> Option<&Value> {
         match self {
             Self::List { source, .. }
             | Self::Table { source, .. }

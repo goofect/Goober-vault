@@ -22,7 +22,7 @@ import {
   PANEL_KINDS,
   saveSizeEdits,
   valueAtPath,
-  VIEW_SOURCES,
+  viewSources,
   type NewPanelFields,
 } from "./layoutMakerModel";
 import type { LayoutOutlineNode } from "./layoutTree";
@@ -683,7 +683,7 @@ export function LayoutMaker() {
                 <span>Items come from</span>
                 <select value={fields().sourceMode} onChange={(event) => setField("sourceMode", event.currentTarget.value as NewPanelFields["sourceMode"])}>
                   <option value="">Choose</option>
-                  <For each={VIEW_SOURCES}>{(mode) => <option value={mode}>{mode}</option>}</For>
+                  <For each={viewSources(kind())}>{(mode) => <option value={mode}>{mode}</option>}</For>
                 </select>
               </label>
               <Show when={fields().sourceMode !== "" && fields().sourceMode !== "focus"}>
