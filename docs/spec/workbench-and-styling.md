@@ -98,6 +98,8 @@ While a modal dialog is open, a key runs no command behind it. Zoom still works,
 
 "Go to note" (`note.open`, `Mod+K`) opens the same palette on the folder's notes, matched by name or alias. Declared concepts are left out (`REQ-WRK-01`).
 
+**Back and forward.** `note.back` and `note.forward` (Ctrl or Cmd, Alt and the left or right arrow) go through the notes you have been on (`REQ-WRK-42`), as do two arrows at the start of the bar over the note and, where the system passes them to the app, the mouse's side buttons (the Linux web view does not). An arrow is off when there is nowhere to go that way. Going back and then opening another note drops the way forward. The last 100 notes are kept in memory, so the history starts empty with the app and with each folder. A note renamed or moved, alone or with its folder, keeps its place. One that is gone is passed over, unless it holds unsaved text.
+
 "Show tags" and "Show outline" open the sidebar if it is hidden or its dock is folded, and move focus to the chosen tab.
 
 ### Names for picture buttons

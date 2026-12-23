@@ -362,6 +362,12 @@ export async function reopenLastFolder() {
   if (last) await openFolder(last);
 }
 
+/** Whether the folder's tree has a note at this path. */
+export function noteInTree(path: string): boolean {
+  const id = idByPath.get(path);
+  return id !== undefined && state.entries[id]?.kind === "note";
+}
+
 export async function openNote(path: string, line: number | null = null) {
   const id = idByPath.get(path);
   const entry = id === undefined ? undefined : state.entries[id];
