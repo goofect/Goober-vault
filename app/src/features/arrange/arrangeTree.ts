@@ -47,8 +47,10 @@ export interface PlacedSpace { space: Space; x: number; y: number; w: number; h:
 export interface PlacedLine { split: Split; x: number; y: number; length: number; start: number; a: number; b: number }
 export interface Placed { spaces: PlacedSpace[]; lines: PlacedLine[] }
 
-/** The least a space may measure: the workbench gives a panel no less. */
-export const LEAST = 100;
+/** The least a space may be drawn. */
+export const LEAST = 40;
+/** The workbench gives a space that stretches no less than this, so a smaller one keeps its size. */
+export const LEAST_STRETCHING = 100;
 
 let serial = 1;
 export const isSplit = (tree: Tree): tree is Split => "dir" in tree;
@@ -125,13 +127,16 @@ export function settle(tree: Tree, w: number, h: number): Tree {
   return put(tree, fit(partOf(tree), w, h));
 }
 
-/** After an edit, a space that keeps its size keeps the one it has now. */
+/** After an edit, a space that keeps its size keeps the one it has now. One too small to stretch keeps its size too. */
 export function keepAsDrawn(tree: Tree, w: number, h: number): Tree {
   let next = tree;
   for (const part of place(tree, w, h).spaces) {
-    const { keep } = part.space;
-    if (!keep) continue;
-    const now = { ...(keep.width === undefined ? {} : { width: part.w }), ...(keep.height === undefined ? {} : { height: part.h }) };
+    if (part.space.unknown) continue;
+    const { keep = {} } = part.space;
+    const now = {
+      ...(keep.width === undefined && (part.w >= LEAST_STRETCHING || part.w === w) ? {} : { width: part.w }),
+      ...(keep.height === undefined && (part.h >= LEAST_STRETCHING || part.h === h) ? {} : { height: part.h }),
+    };
     if (now.width !== keep.width || now.height !== keep.height) next = changeSpace(next, part.space.id, (space) => ({ ...space, keep: now }));
   }
   return next;
@@ -270,8 +275,8 @@ export interface Box { l: number; r: number; t: number; b: number }
 
 /** Cuts a box out of a space with straight lines. What was there moves to the largest part around it. */
 export function carve(tree: Tree, id: number, w: number, h: number, box: Box): { tree: Tree; inner: number; x: number; y: number; w: number; h: number } | null {
-  const low = (value: number) => value < LEAST ? 0 : Math.round(value);
-  const high = (value: number, total: number) => value > total - LEAST ? total : Math.round(value);
+  const low = (value: number) => value < LEAST_STRETCHING ? 0 : Math.round(value);
+  const high = (value: number, total: number) => value > total - LEAST_STRETCHING ? total : Math.round(value);
   const [l, r, t, b] = [low(box.l), high(box.r, w), low(box.t), high(box.b, h)];
   if (r - l < LEAST || b - t < LEAST || (l === 0 && t === 0 && r === w && b === h)) return null;
   const inner = space();
