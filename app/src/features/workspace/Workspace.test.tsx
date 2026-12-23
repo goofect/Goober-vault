@@ -391,20 +391,22 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const showProblems = () => commandsForCurrentWorkspace().find((command) => command.id === "show-problems")!.run();
+
 describe("fallback workspace", () => {
-  it("renders three labeled regions when no layouts are declared", () => {
+  it("renders two labeled regions when no layouts are declared, and a third for Problems", () => {
     setState({ layoutRegistry: { layouts: [], diagnostics: [] }, activeLayoutId: null });
     mount(480, 600);
 
     expect([...root.querySelectorAll('[role="region"], [role="main"]')].map((region) => region.getAttribute("aria-label"))).toEqual([
       "Dock left",
       "Editor",
-      "Dock right",
     ]);
+    showProblems();
     // Both sides fold by themselves here, and open when asked (REQ-WRK-28).
     const columns = () => root.querySelector<HTMLElement>(".workspace-shell")!.style.gridTemplateColumns;
     expect(columns()).toBe("var(--dock-strip-size) minmax(0, 1fr) var(--dock-strip-size)");
-    for (const side of ["left", "right"]) root.querySelector<HTMLButtonElement>(`[aria-label="Open dock ${side}"]`)!.click();
+    for (const side of ["left", "problems"]) root.querySelector<HTMLButtonElement>(`[aria-label="Open dock ${side}"]`)!.click();
     const dockWidths = [...columns().matchAll(/([\d.]+)%/g)]
       .map(([, width]) => Number(width));
     expect(dockWidths).toHaveLength(2);
@@ -432,8 +434,9 @@ describe("fallback workspace", () => {
   it("keeps a center editor share when both fallback docks are resized to their individual maximum", () => {
     setState({ layoutRegistry: { layouts: [], diagnostics: [] }, activeLayoutId: null });
     mount(1000, 600);
+    showProblems();
 
-    for (const [dockId, delta] of [["left", 220], ["right", -220]] as const) {
+    for (const [dockId, delta] of [["left", 220], ["problems", -220]] as const) {
       const sash = root.querySelector<HTMLElement>(`[data-dock-id="${dockId}"] .workspace-dock-sash`)!;
       Object.defineProperty(sash, "setPointerCapture", { configurable: true, value: vi.fn() });
       const pointerDown = new MouseEvent("pointerdown", { bubbles: true, clientX: 100 });
@@ -449,7 +452,7 @@ describe("fallback workspace", () => {
     const editorShare = 100 - dockShares[0]! - dockShares[1]!;
     expect(editorShare).toBeGreaterThanOrEqual(100 / 3 - 0.01);
 
-    const sashes = ["left", "right"].map((dockId) => root.querySelector<HTMLElement>(`[data-dock-id="${dockId}"] .workspace-dock-sash`)!);
+    const sashes = ["left", "problems"].map((dockId) => root.querySelector<HTMLElement>(`[data-dock-id="${dockId}"] .workspace-dock-sash`)!);
     expect(sashes.every((sash) => Number(sash.getAttribute("aria-valuemax")) < 50)).toBe(true);
     sashes[0]!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
     sashes[1]!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
@@ -486,31 +489,25 @@ describe("fallback workspace", () => {
     expect([...root.querySelectorAll('[role="region"], [role="main"]')].map((region) => region.getAttribute("aria-label"))).toEqual([
       "Dock left",
       "Editor",
-      "Dock right",
     ]);
     expect(dock.api.addPanel).toHaveBeenCalledWith(expect.objectContaining({
       id: "fallback-note",
       component: "note",
     }));
     expect(projectedDockPanel("left", "fallback-file-tree")).toBeDefined();
-    expect(projectedDockPanel("right", "fallback-record")).toBeDefined();
     expect(state.layoutRegistry?.diagnostics[0]?.path).toBe(".notes-app/layouts/item.json");
   });
 
-  it("keeps fallback dock panels reachable while either dock is folded", () => {
+  it("keeps the fallback's files reachable while their dock is folded", () => {
     setState({ layoutRegistry: { layouts: [], diagnostics: [] }, activeLayoutId: null });
     mount(1000, 600);
 
-    for (const [dockId, panelName] of [["left", "Files"], ["right", "Properties"]] as const) {
-      const dockRegion = root.querySelector<HTMLElement>(`[data-dock-id="${dockId}"]`)!;
-      const foldButton = dockRegion.querySelector<HTMLButtonElement>(".workspace-dock-fold")!;
-      foldButton.click();
-
-      expect(dockRegion.querySelector(".workspace-dock-strip-item")?.getAttribute("aria-label")).toBe(panelName);
-
-      foldButton.click();
-      expect(dockRegion.classList.contains("workspace-dock-folded")).toBe(false);
-    }
+    const dockRegion = root.querySelector<HTMLElement>('[data-dock-id="left"]')!;
+    const foldButton = dockRegion.querySelector<HTMLButtonElement>(".workspace-dock-fold")!;
+    foldButton.click();
+    expect(dockRegion.querySelector(".workspace-dock-strip-item")?.getAttribute("aria-label")).toBe("Files");
+    foldButton.click();
+    expect(dockRegion.classList.contains("workspace-dock-folded")).toBe(false);
   });
 
   it("mounts fallback panels in their areas with accessible, keyboard-resizable docks", () => {
@@ -528,7 +525,6 @@ describe("fallback workspace", () => {
       params: { followFocus: false },
     }));
     expect(projectedDockPanel("left", "fallback-file-tree")).toEqual(expect.objectContaining({ contentComponent: "file-tree" }));
-    expect(projectedDockPanel("right", "fallback-record")).toEqual(expect.objectContaining({ contentComponent: "record" }));
     expect(dock.api.layout).toHaveBeenCalledWith(1000, 600);
     expect(sidebarWidth()).toBe(280);
 
@@ -554,7 +550,6 @@ describe("fallback workspace", () => {
     const areas = [
       main,
       root.querySelector<HTMLElement>('[data-dock-id="left"] .workspace-dock-root')!,
-      root.querySelector<HTMLElement>('[data-dock-id="right"] .workspace-dock-root')!,
     ];
     const seen = areas.map((area) => {
       const tab = document.createElement("div");
@@ -570,7 +565,7 @@ describe("fallback workspace", () => {
       press("Backspace");
       return { listener, press };
     });
-    expect(shell.querySelectorAll(".dv-tab .dv-default-tab-action")).toHaveLength(3);
+    expect(shell.querySelectorAll(".dv-tab .dv-default-tab-action")).toHaveLength(2);
     expect(seen.every(({ listener }) => listener.mock.calls.length === 0)).toBe(true);
     seen[0]!.press("ArrowRight");
     expect(seen[0]!.listener).toHaveBeenCalledOnce();
@@ -613,7 +608,6 @@ describe("fallback workspace", () => {
     expect([...root.querySelectorAll('[role="region"], [role="main"]')].map((region) => region.getAttribute("aria-label"))).toEqual([
       "Dock left",
       "Editor",
-      "Dock right",
     ]);
     const tab = document.createElement("div");
     tab.className = "dv-tab";
@@ -2124,18 +2118,19 @@ describe("room to read (REQ-WRK-28)", () => {
 
   it("lets one space fill the window, and shows them all again", () => {
     mount(1200, 800);
+    showProblems();
     const maximize = vi.fn();
     const exitMaximizedGroup = vi.fn();
-    const right = dock.areaApis.find(({ element }) => element.closest("[data-dock-id]")?.getAttribute("data-dock-id") === "right")!.api;
+    const right = dock.areaApis.find(({ element }) => element.closest("[data-dock-id]")?.getAttribute("data-dock-id") === "problems")!.api;
     Object.assign(right, { exitMaximizedGroup });
-    right.getPanel.mockImplementation((id: string) => id === "fallback-record" ? { group: { id: "group" }, api: { maximize } } : undefined);
+    right.getPanel.mockImplementation((id: string) => id === "show-problems" ? { group: { id: "group" }, api: { maximize } } : undefined);
     const before = columns();
     const saves = hostMock.workspaceStateWrite.mock.calls.length;
 
-    toggleFill("fallback-record");
+    toggleFill("show-problems");
     expect(maximize).toHaveBeenCalledOnce();
     expect(columns()).toBe("0px minmax(0, 1fr) 100%");
-    expect(filledSpace()).toEqual({ areaId: "right", groupId: "group" });
+    expect(filledSpace()).toEqual({ areaId: "problems", groupId: "group" });
 
     toggleFill();
     expect(exitMaximizedGroup).toHaveBeenCalledOnce();
@@ -2145,10 +2140,11 @@ describe("room to read (REQ-WRK-28)", () => {
 
   it("folds a side that leaves the middle too narrow, and keeps it open once asked", () => {
     mount(800, 600);
-    expect(root.querySelector('[aria-label="Open dock right"]')).not.toBeNull();
+    showProblems();
+    expect(root.querySelector('[aria-label="Open dock problems"]')).not.toBeNull();
     expect(root.querySelector('[aria-label="Fold dock left"]')).not.toBeNull();
-    root.querySelector<HTMLButtonElement>('[aria-label="Open dock right"]')!.click();
-    expect(root.querySelector('[aria-label="Fold dock right"]')).not.toBeNull();
+    root.querySelector<HTMLButtonElement>('[aria-label="Open dock problems"]')!.click();
+    expect(root.querySelector('[aria-label="Fold dock problems"]')).not.toBeNull();
   });
 });
 
@@ -2219,6 +2215,7 @@ describe("a dock that keeps its size (REQ-WRK-29)", () => {
 describe("bringing a panel forward (REQ-WRK-27)", () => {
   it("opens the folded dock that holds it, and says when there is none", () => {
     mount(1200, 800);
+    setState({ layoutRegistry: { layouts: [dockedLayout()], diagnostics: [] }, activeLayoutId: "alpha" });
     const setActive = vi.fn();
     for (const { api } of dock.areaApis) {
       api.getPanel.mockImplementation((id: string) => api.fromJSON.mock.calls.at(-1)?.[0].panels[id]
@@ -2226,16 +2223,15 @@ describe("bringing a panel forward (REQ-WRK-27)", () => {
         : undefined);
     }
     const ask = (kind: string) => !window.dispatchEvent(new CustomEvent("panel:show", { cancelable: true, detail: { kind } }));
-    root.querySelector<HTMLButtonElement>('[aria-label="Fold dock right"]')!.click();
-    expect(ask("record")).toBe(true);
-    expect(setActive).toHaveBeenCalledWith("fallback-record");
-    expect(root.querySelector('[aria-label="Fold dock right"]')).not.toBeNull();
+    root.querySelector<HTMLButtonElement>('[aria-label="Fold dock left"]')!.click();
+    expect(ask("list")).toBe(true);
+    expect(setActive).toHaveBeenCalledWith("dock-panel");
+    expect(root.querySelector('[aria-label="Fold dock left"]')).not.toBeNull();
     expect(ask("tags")).toBe(false);
   });
 });
 
 describe("Show problems (REQ-WRK-07)", () => {
-  const showProblems = () => commandsForCurrentWorkspace().find((command) => command.id === "show-problems")!.run();
   const PANEL = "show-problems";
 
   /** Areas answer `getPanel` from the layout they were last given, as Dockview does. */
@@ -2249,18 +2245,14 @@ describe("Show problems (REQ-WRK-07)", () => {
     return setActive;
   }
 
-  it("adds the Problems panel to the right dock of the fallback and opens that dock", () => {
+  it("gives the fallback a dock at the right for the Problems panel", () => {
     mount(1200, 800);
-    const setActive = followAreaLayouts();
-    root.querySelector<HTMLButtonElement>('[aria-label="Fold dock right"]')!.click();
 
     showProblems();
 
-    expect(projectedDockPanel("right", PANEL)).toMatchObject({ contentComponent: "diagnostics", title: "Problems" });
-    expect(projectedDockPanel("right", "fallback-record")).toBeDefined();
+    expect(projectedDockPanel("problems", PANEL)).toMatchObject({ contentComponent: "diagnostics", title: "Problems" });
     expect(projectedDockPanel("left", PANEL)).toBeUndefined();
-    expect(setActive).toHaveBeenCalledWith(PANEL);
-    expect(root.querySelector('[aria-label="Fold dock right"]')).not.toBeNull();
+    expect(root.querySelector('[aria-label="Fold dock problems"]')).not.toBeNull();
   });
 
   it("keeps the panel when a window resize rebuilds the fallback docks", () => {
@@ -2274,7 +2266,7 @@ describe("Show problems (REQ-WRK-07)", () => {
     return new Promise<void>((resolve) => requestAnimationFrame(() => {
       expect(dock.areaApis.length).toBeGreaterThan(before);
       const right = dock.areaApis.filter(({ element }) => element.isConnected
-        && element.closest("[data-dock-id]")?.getAttribute("data-dock-id") === "right").at(-1)!;
+        && element.closest("[data-dock-id]")?.getAttribute("data-dock-id") === "problems").at(-1)!;
       const applied = right.api.fromJSON.mock.calls.at(-1)![0];
       expect(applied.panels[PANEL]).toBeDefined();
       expect(applied.grid.root.data[0].data.activeView).toBe(PANEL);
@@ -2288,7 +2280,7 @@ describe("Show problems (REQ-WRK-07)", () => {
     followAreaLayouts();
     for (const { api } of dock.areaApis) {
       const moved = (api.onDidMovePanel.mock.calls as unknown[][])[0][0] as (event: unknown) => void;
-      api.fromJSON.mockImplementation(() => moved({ panel: { id: "fallback-record", title: "Record" }, to: { id: "group" } }));
+      api.fromJSON.mockImplementation(() => moved({ panel: { id: "fallback-file-tree", title: "Files" }, to: { id: "group" } }));
     }
 
     showProblems();

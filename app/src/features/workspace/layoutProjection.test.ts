@@ -82,6 +82,14 @@ function branch(node: SerializedGridObject<unknown>): Extract<TestGrid, { type: 
 }
 
 describe("declared layout projection", () => {
+  it("tells a note's panel where the properties go, and says nothing of it otherwise", () => {
+    const strip = { ...panel("item"), properties: "strip" } as LayoutPanelEntry;
+    const projected = projectLayoutToDockview(layoutDocument({ node_type: "tabs", id: "root", panels: [strip, panel("entry")] }), 1000, 600);
+    const params = JSON.stringify(projected);
+    expect(params.match(/"properties":"strip"/g)?.length).toBe(1);
+    expect(params.match(/"properties"/g)?.length).toBe(1);
+  });
+
   it("hashes kind-specific panel bindings deterministically for device-local settings", () => {
     const first = panelStateHash("table", { folder: "/", tag: "Alpha" }, false, null, null);
     expect(first).toMatch(/^[0-9a-f]{16}$/);
@@ -616,7 +624,7 @@ describe("layouts with a lone tab group", () => {
       const areas = projectLayoutAreas(fallback, 1280, 800);
       if (!areas.ok || !areas.main) throw new Error("The fallback layout did not project.");
       const all = [{ id: "root", layout: areas.main }, ...areas.docks.map((area) => ({ id: area.dock.id, layout: area.layout }))];
-      expect(all.map((area) => area.id)).toEqual(["root", "left", "right"]);
+      expect(all.map((area) => area.id)).toEqual(["root", "left"]);
       for (const { id, layout } of all) {
         const api = createDockview(document.createElement("div"), {
           createComponent: () => ({ element: document.createElement("div"), init() {}, dispose() {} }),

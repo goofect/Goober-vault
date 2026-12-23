@@ -1,16 +1,18 @@
 import { Text } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
 import { host, type PropertyInspector as PropertyInspectorData, type PropertyPatch, type PropertyTarget } from "../../host";
 import { cursorPosition } from "../editor/cursor";
 import { readFrontMatter } from "../editor/properties";
 import { editorSessionFor, focusEditorForNote } from "../editor/registry";
-import { showPropertiesOf } from "../editor/shownProperties";
+import { showPropertiesOf, type ShownPlace } from "../editor/shownProperties";
 import { PropertyInspector } from "../editor/PropertyInspector";
 import { OverlaySections } from "./OverlaySections";
 import { paneDiagnosticCounts, type PaneDiagnostic } from "../editor/paneDiagnostics";
+import { composing } from "../../ime";
 import { openNote, state } from "../../state/vault";
 import { openDefineRelation } from "../definitions/dialogState";
+import { CloseIcon, CodeIcon, PlusIcon } from "../icons";
 import "./record.css";
 
 function unavailableForEdit(kind: string | undefined): boolean {
@@ -18,8 +20,11 @@ function unavailableForEdit(kind: string | undefined): boolean {
     || kind === "conflict" || kind === "error";
 }
 
-/** The record panel follows the note and editor session that currently have focus. */
-export function RecordPanel(props: { path?: string; target?: PropertyTarget } = {}) {
+/** The properties of a note. As a panel they follow the note and editor session that currently have
+ *  focus. With a `place` they are part of a note, always that note's own: the card that a button
+ *  opens, boxes above or below its text, or a strip along its bottom. */
+export function RecordPanel(props: { path?: string; target?: PropertyTarget; place?: ShownPlace; onClose?: () => void } = {}) {
+  const inNote = () => props.place !== undefined;
   const [diagnostics, setDiagnostics] = createSignal<PaneDiagnostic[]>([]);
   const path = () => props.path ?? state.current;
   const vaultKey = () => state.vaultKey;
@@ -40,19 +45,32 @@ export function RecordPanel(props: { path?: string; target?: PropertyTarget } = 
   const [seen, setSeen] = createSignal(false);
   let panel!: HTMLElement;
   onMount(() => {
-    if (typeof IntersectionObserver !== "function") return;
+    if (inNote() || typeof IntersectionObserver !== "function") return;
     const observer = new IntersectionObserver((entries) => setSeen(entries.at(-1)!.isIntersecting));
     observer.observe(panel);
     onCleanup(() => observer.disconnect());
   });
   showPropertiesOf(() => (seen() ? path() ?? undefined : undefined));
 
-  const keyOrder = () => {
+  const written = createMemo(() => {
     const active = session();
     active?.status(); // The text is not a signal; its state changes with it.
     const text = active?.text;
-    return text ? readFrontMatter(Text.of(text.split("\n")))?.properties.map((property) => property.key) ?? [] : [];
-  };
+    return text ? readFrontMatter(Text.of(text.split("\n")))?.properties ?? [] : [];
+  });
+  const keyOrder = () => written().map((property) => property.key);
+
+  /** The form for a new property is the inspector's; in a note its button is one of the tools. */
+  const [adding, setAdding] = createSignal(false);
+  const addForm = () => panel.querySelector<HTMLDetailsElement>(".property-inspector-new");
+  onMount(() => {
+    if (inNote()) panel.addEventListener("toggle", () => setAdding(addForm()?.open ?? false), true);
+  });
+  createEffect(on(path, () => setAdding(false), { defer: true }));
+  function toggleAdding() {
+    const form = addForm();
+    if (form) form.open = !form.open;
+  }
 
   /** Puts the cursor in the YAML at the top of the note, which opens it as text. */
   function editYaml() {
@@ -66,7 +84,30 @@ export function RecordPanel(props: { path?: string; target?: PropertyTarget } = 
   }
 
   return (
-    <section ref={panel} class="record-panel" aria-label="Properties" data-note-path={path() ?? undefined}>
+    <section
+      ref={panel}
+      class={inNote() ? "note-properties" : "record-panel"}
+      data-place={props.place}
+      aria-label="Properties"
+      data-note-path={path() ?? undefined}
+      onKeyDown={(event) => {
+        if (props.place !== "card" || event.key !== "Escape" || event.defaultPrevented || composing(event)) return;
+        event.preventDefault();
+        props.onClose?.();
+      }}
+    >
+      <Show when={inNote()}>
+        <div class="note-properties-tools">
+          <button type="button" aria-label="Add a property" title="Add a property" aria-expanded={adding()} onClick={toggleAdding}><PlusIcon aria-hidden="true" /></button>
+          <Show when={keyOrder().length > 0}>
+            <button type="button" aria-label="Edit YAML" title="Edit the properties as text" onClick={editYaml}><CodeIcon aria-hidden="true" /></button>
+          </Show>
+          <Show when={props.place === "card"}>
+            <button type="button" aria-label="Close properties" title="Close" onClick={() => props.onClose?.()}><CloseIcon aria-hidden="true" /></button>
+          </Show>
+        </div>
+      </Show>
+      <Show when={!inNote()}>
       <header class="record-panel-header">
         <h2>Properties</h2>
         <For each={paneDiagnosticCounts(diagnostics())}>{(issue) => (
@@ -83,7 +124,8 @@ export function RecordPanel(props: { path?: string; target?: PropertyTarget } = 
           <button type="button" class="record-panel-yaml" title="Edit the properties as text in the note" onClick={editYaml}>Edit YAML</button>
         </Show>
       </header>
-      <Show when={state.treeParents}>
+      </Show>
+      <Show when={(!inNote() || path() === state.current) && state.treeParents}>
         {(treeParents) => (
           <section class="record-tree-parents" aria-label={`Other parents of ${treeParents().note}`}>
             <h3>Other parents of {treeParents().note}</h3>
@@ -101,7 +143,8 @@ export function RecordPanel(props: { path?: string; target?: PropertyTarget } = 
         {(notePath) => (
           <PropertyInspector
                 path={notePath()}
-                line={cursorLine()}
+                line={inNote() ? null : cursorLine()}
+                compact={inNote()}
                 target={props.target}
                 indexVersion={state.indexVersion}
                 onDefineRelation={state.readOnly ? undefined : openDefineRelation}

@@ -5,7 +5,7 @@ import "../../styles/fonts-more.css";
 import "../../styles/workspace.css";
 import "../../styles/workspace-vendor.css";
 import { errorText, host } from "../../host";
-import type { LayoutButton, LayoutDock, LayoutNode, PanelViewState, SavedViewTree, WorkspaceState } from "../../host";
+import type { LayoutButton, LayoutDock, LayoutNode, NotePropertiesPlace, PanelViewState, SavedViewTree, WorkspaceState } from "../../host";
 import { DockArea } from "./DockArea";
 import { setState, state } from "../../state/vault";
 import { Sidebar } from "../sidebar/Sidebar";
@@ -104,7 +104,7 @@ function targetNoteId(target: unknown): string | null {
 /** A note or record panel pinned to one note: the catalog ID is resolved to its current
  *  path. Focus-following panels render NoteView and RecordPanel directly, which follow
  *  the focused note themselves. */
-function PinnedNotePanel(props: { target: unknown; kind: "note" | "record" }) {
+function PinnedNotePanel(props: { target: unknown; kind: "note" | "record"; properties?: NotePropertiesPlace }) {
   const [reference, setReference] = createSignal<{ path: string | null; reason: "pinned" | "invalid" }>({
     path: null,
     reason: "invalid",
@@ -146,7 +146,7 @@ function PinnedNotePanel(props: { target: unknown; kind: "note" | "record" }) {
       </p>
     }>
       {(path) => props.kind === "note"
-        ? <NoteView path={path()} />
+        ? <NoteView path={path()} properties={props.properties} />
       : <RecordPanel path={path()} target={recordTarget(props.target)} />}
     </Show>
   );
@@ -193,10 +193,10 @@ function panelContent(
       const content = () => {
         if (name === FILE_TREE_COMPONENT) return <Sidebar />;
         if (name === NOTE_COMPONENT) {
-          if (followsFocusedNote(params)) return <NoteView />;
-          return targetNoteId(params?.target)
-            ? <PinnedNotePanel target={params?.target} kind="note" />
-            : <NoteView />;
+          const properties = params?.properties as NotePropertiesPlace | undefined;
+          return !followsFocusedNote(params) && targetNoteId(params?.target)
+            ? <PinnedNotePanel target={params?.target} kind="note" properties={properties} />
+            : <NoteView properties={properties} />;
         }
         if (name === RECORD_COMPONENT) {
           if (followsFocusedNote(params)) return <RecordPanel />;
@@ -531,8 +531,6 @@ export function Workspace() {
   const [declaredDockAreas, setDockAreas] = createSignal<DockAreaProjection[]>([]);
   const [problemsShown, setProblemsShown] = createSignal(false);
   const [problemsDockSize, setProblemsDockSize] = createSignal(PROBLEMS_DOCK.dock.size);
-  // A window resize rebuilds the fallback docks; this keeps the chosen tab in front.
-  let problemsInFront = true;
   createEffect(on(() => [state.vaultKey, state.activeLayoutId], () => setProblemsShown(false), { defer: true }));
   /** The docks on screen: a layout without a right dock gets one while Problems is shown. */
   const dockAreas = () => problemsShown() && !declaredDockAreas().some(({ dock }) => dock.side === "right")
@@ -540,7 +538,6 @@ export function Workspace() {
     : declaredDockAreas();
   const [areaApis, setAreaApis] = createSignal<Record<string, DockviewApi>>({});
   const [fallbackDockSizes, setFallbackDockSizes] = createSignal<Record<string, number>>({});
-  const [fallbackFoldedDocks, setFallbackFoldedDocks] = createSignal<Record<string, boolean>>({});
   const [foldedDocksByLayout, setFoldedDocksByLayout] = createSignal<NonNullable<WorkspaceState["folded_docks"]>>({});
   const [foldedSpacesByLayout, setFoldedSpacesByLayout] = createSignal<NonNullable<WorkspaceState["folded_spaces"]>>({});
   const [keptSizesByLayout, setKeptSizesByLayout] = createSignal<NonNullable<WorkspaceState["kept_sizes"]>>({});
@@ -785,9 +782,6 @@ export function Workspace() {
     panelContent(id, name, readPanelPreferences, writePanelPreferences, areaId, movePanelTo);
 
   const recordActiveTab = (layoutId: string, groupId: string, panelId: string) => {
-    if (panelId === PROBLEMS_PANEL || panelId === FALLBACK_PANEL_IDS.record) {
-      problemsInFront = panelId === PROBLEMS_PANEL;
-    }
     if (panelId === PROBLEMS_PANEL) return;
     if (layoutId === FALLBACK_LAYOUT_KEY && state.activeLayoutId === null) return;
     setActiveTabsByLayout((current) => {
@@ -798,7 +792,7 @@ export function Workspace() {
   };
 
   const isDockFoldedByHand = (layoutId: string, dockId: string) => layoutId === FALLBACK_LAYOUT_KEY && state.activeLayoutId === null
-    ? dockId === "left" ? sidebarHidden() : fallbackFoldedDocks()[dockId] ?? false
+    ? dockId === "left" && sidebarHidden()
     : foldedDocksByLayout()[layoutId]?.[dockId] ?? false;
 
   /** Docks opened by hand while the window is narrow. They stay open until there is room again. */
@@ -824,17 +818,7 @@ export function Workspace() {
       return;
     }
     if (layoutId === FALLBACK_LAYOUT_KEY && state.activeLayoutId === null) {
-      if (dockId === "left") {
-        setSidebarHidden(folded);
-        return;
-      }
-      setFallbackFoldedDocks((current) => {
-        if (current[dockId] === folded) return current;
-        const next = { ...current };
-        if (folded) next[dockId] = true;
-        else delete next[dockId];
-        return next;
-      });
+      if (dockId === "left") setSidebarHidden(folded);
       return;
     }
     setFoldedDocksByLayout((current) => {
@@ -1403,7 +1387,6 @@ export function Workspace() {
       found = holding(panelId);
       if (!found) {
         // Off first, so a tab the person closed is added again.
-        problemsInFront = true;
         setProblemsShown(false);
         setProblemsShown(true);
         found = holding(panelId);
@@ -1411,7 +1394,6 @@ export function Workspace() {
     }
     if (!found) return;
     bringForward(found, panelId!);
-    if (panelId === PROBLEMS_PANEL) problemsInFront = true;
     shell.querySelector<HTMLElement>(".problems-panel-filters [aria-pressed=true]")?.focus();
   };
 
@@ -1635,7 +1617,7 @@ export function Workspace() {
     return (
       <DockArea
         dock={area.dock}
-        layout={area.dock.side === "right" && problemsShown() ? withProblems(area.layout, problemsInFront) : area.layout}
+        layout={area.dock.side === "right" && problemsShown() ? withProblems(area.layout) : area.layout}
         folded={isDockFolded(layoutId, area.dock.id)}
         away={isAway(area.dock.id)}
         size={effectiveDockSize(layoutId, area.dock)}
