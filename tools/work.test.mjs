@@ -1,5 +1,6 @@
 // node tools/work.test.mjs: which halves of the check a change runs, and what a step reports.
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { halves, summary } from './work.mjs';
 
 assert.deepEqual(halves(['crates/core/src/index.rs']), { rust: true, ui: false });
@@ -21,4 +22,9 @@ const budget = [
 ].join('\n');
 assert.equal(summary('budget', budget), 'entry JS 900000 B raw / 250000 B gzipped, entry CSS 45000 B raw');
 assert.equal(summary('budget', 'only a warning'), 'budget ok');
+// A test binary the `rust` job leaves out must be run by name in `release-gates`.
+const workflow = fs.readFileSync(new URL('../.github/workflows/checks.yml', import.meta.url), 'utf8');
+const skipped = [...workflow.matchAll(/binary\(=(\w+)\)/g)].map((m) => m[1]);
+assert.ok(skipped.length, 'checks.yml names the gate binaries it leaves to release-gates');
+for (const name of skipped) assert.match(workflow, new RegExp(`cargo test -p notes-core --test ${name}\\b`), name);
 console.log('work test passed');
