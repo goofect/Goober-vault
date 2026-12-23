@@ -2292,9 +2292,9 @@ A command for the left, the right and the bottom MUST fold the dock on that side
 - **Basis:** INV-SYNC-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#layouts)
 
-#### REQ-WRK-54: A right click on a space's tabs or buttons offers its actions
+#### REQ-WRK-54: A right click on a space offers its actions
 
-A right click on the tabs or the buttons of a space MUST offer to fill the window with it, to fold it, and, in a vault that can be written, to style it. A right click in what the space shows MUST be left to that content.
+A right click on the tabs, the buttons or the background of a space MUST offer to fill the window with it, to fold it, and, in a vault that can be written, to style it. A right click on a text field, the editor, selected text, a link, a picture or anything with a menu of its own MUST be left to it.
 
 - **Done when:** "remembers the strip on this device, and opens it when its name is chosen" in `Workspace.test.tsx` passes.
 - **Approval:** approved
