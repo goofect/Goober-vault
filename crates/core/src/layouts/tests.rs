@@ -414,6 +414,32 @@ fn sidebar_lists_are_panel_kinds_that_need_nothing_chosen() {
 }
 
 #[test]
+fn a_note_says_where_its_properties_go_and_an_unknown_place_is_reported() {
+    let document = parse(json!({
+        "format": 2,
+        "id": "main",
+        "root": { "tabs": [
+            { "kind": "editor", "properties": "strip" },
+            { "kind": "editor" },
+            { "kind": "editor", "properties": "elsewhere" }
+        ] }
+    }));
+    let LayoutNode::Tabs { panels, .. } = document.spec.root else {
+        panic!("root should be tabs");
+    };
+    let places: Vec<_> = panels
+        .iter()
+        .map(|panel| match panel {
+            LayoutPanelEntry::Editor { properties, .. } => *properties,
+            _ => panic!("every panel should be a note"),
+        })
+        .collect();
+    assert_eq!(places, [Some(NotePropertiesPlace::Strip), None, None]);
+    assert_eq!(document.diagnostics.len(), 1);
+    assert_eq!(document.diagnostics[0].code, "layout_properties_invalid");
+}
+
+#[test]
 fn buttons_and_a_heading_are_panels_and_a_bad_button_is_reported() {
     let document = parse(json!({
         "format": 2,
