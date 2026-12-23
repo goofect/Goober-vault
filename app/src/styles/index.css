@@ -3,6 +3,7 @@
 
 /* Tailwind supplies the reset and @apply compiler; app rules live in named layers. */
 @reference "tailwindcss";
+@import "./fonts.css";
 @import "./tokens.css" layer(tokens);
 @import "./tokens-dark.css" layer(tokens);
 @import "./protected.css" layer(tokens);

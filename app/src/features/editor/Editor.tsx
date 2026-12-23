@@ -20,7 +20,7 @@ import { setCursorPosition } from "./cursor";
 import { propertiesShownBeside } from "./shownProperties";
 import { readFrontMatter } from "./properties";
 import { followNoteRuleStyles, followOwnRuleStyles, liveBlockEnd, type OwnRuleStyles, ruleLineStyles, setRuleLineStyles } from "../rules";
-import { hasOwnColors, lookOf, openLookPanel } from "../looks/looks";
+import { hasOwnColors, hasOwnFont, lookOf, openLookPanel } from "../looks/looks";
 import { RuleDiagnostics } from "./RuleDiagnostics";
 import { onAppearanceChange } from "../../state/appearance";
 import { composing } from "../../ime";
@@ -477,6 +477,7 @@ export function Editor(props: EditorProps) {
       data-part="editor"
       data-style={styleTags()}
       data-own-colors={hasOwnColors(look()) ? "" : undefined}
+      data-own-font={hasOwnFont(look()) ? "" : undefined}
       style={ownRules().variables}
       role="group"
       aria-label="Editor"

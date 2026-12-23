@@ -2,44 +2,44 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --surface-base: #161616;
-    --surface-elevated: #1e1e1e;
-    --surface-overlay: #242424;
-    --border-subtle: #2e2e2e;
-    --border-control: #707070;
+    --surface-base: #25202f;
+    --surface-elevated: #2f2633;
+    --surface-overlay: #342b3c;
+    --border-subtle: #776b80;
+    --border-control: #95889b;
     --border-width: 1px;
-    --text-primary: #e8e8e6;
-    --text-secondary: #a0a09b;
-    --accent: #8fadf5;
-    --accent-contrast: #161616;
-    --accent-strong: #b3c8f8;
-    --danger: #ff8a80;
-    --danger-bg: #3a1d1b;
+    --text-primary: #f4eae3;
+    --text-secondary: #bfb0b8;
+    --accent: #ff9a7a;
+    --accent-contrast: #25202f;
+    --accent-strong: #ffc0ab;
+    --danger: #ffa3b8;
+    --danger-bg: #4a2036;
     --danger-contrast: #ffffff;
-    --selection: rgb(143 173 245 / 0.14258);
-    --mark: rgb(240 200 80 / 0.28);
-    --code-bg: #232323;
-    --shadow: 0 8px 24px rgb(0 0 0 / 0.5), 0 0 0 1px rgb(255 255 255 / 0.04);
+    --selection: rgb(255 154 122 / 0.13);
+    --mark: rgb(247 175 72 / 0.28);
+    --code-bg: #312a3a;
+    --ornament: #f0623c;
   }
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --surface-base: #161616;
-  --surface-elevated: #1e1e1e;
-  --surface-overlay: #242424;
-  --border-subtle: #2e2e2e;
-  --border-control: #707070;
+  --surface-base: #25202f;
+  --surface-elevated: #2f2633;
+  --surface-overlay: #342b3c;
+  --border-subtle: #776b80;
+  --border-control: #95889b;
   --border-width: 1px;
-  --text-primary: #e8e8e6;
-  --text-secondary: #a0a09b;
-  --accent: #8fadf5;
-  --accent-contrast: #161616;
-  --accent-strong: #b3c8f8;
-  --danger: #ff8a80;
-  --danger-bg: #3a1d1b;
+  --text-primary: #f4eae3;
+  --text-secondary: #bfb0b8;
+  --accent: #ff9a7a;
+  --accent-contrast: #25202f;
+  --accent-strong: #ffc0ab;
+  --danger: #ffa3b8;
+  --danger-bg: #4a2036;
   --danger-contrast: #ffffff;
-  --selection: rgb(143 173 245 / 0.14258);
-  --mark: rgb(240 200 80 / 0.28);
-  --code-bg: #232323;
-  --shadow: 0 8px 24px rgb(0 0 0 / 0.5), 0 0 0 1px rgb(255 255 255 / 0.04);
+  --selection: rgb(255 154 122 / 0.13);
+  --mark: rgb(247 175 72 / 0.28);
+  --code-bg: #312a3a;
+  --ornament: #f0623c;
 }
