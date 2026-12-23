@@ -299,6 +299,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-WRK-51 | verified | `noteTabs.test.tsx` (CI). Tried in the real app on Linux |
 | REQ-WRK-52 | verified | `themeChoice.test.ts`, `the_themes_that_load_are_listed_by_name`, `choosing_a_theme_keeps_it_through_renderer_writes_until_cleared` (CI) |
 | REQ-WRK-53 | verified | "shows and hides a side from a command, and says when there is none" in `Workspace.test.tsx` (CI). Tried in the real app on Linux |
+| REQ-WRK-54 | verified | "remembers the strip on this device, and opens it when its name is chosen" in `Workspace.test.tsx` (CI). Tried in the real app on Linux |
 
 ## EXT: Extensions and CLI
 
