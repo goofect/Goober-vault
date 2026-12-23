@@ -23,3 +23,4 @@ export { default as CloseIcon } from "lucide-solid/icons/x";
 export { default as PlusIcon } from "lucide-solid/icons/plus";
 export { default as StyleIcon } from "lucide-solid/icons/palette";
 export { default as FoldIcon } from "lucide-solid/icons/minus";
+export { default as CheckIcon } from "lucide-solid/icons/check";

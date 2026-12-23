@@ -96,6 +96,13 @@ Rule: REQ-WRK-34.
 - **Leaving.** Escape closes the tooltip and nothing behind it. A press, a scroll of the control, or losing the window closes it too.
 - **The button.** `IconButton` (`features/icons/IconButton.tsx`) is the component for a new picture button. One that cannot be used takes `aria-disabled`, so it can still be reached and its name read.
 
+### Moving and menus by keyboard
+
+Rule: REQ-WRK-35.
+
+- **Parts.** `F6` goes to the next space, dock, or the status bar, and `Shift+F6` to the one before (`features/commands/regions.ts`). They are found by `data-part`. A part with nothing that takes focus is passed over.
+- **Menus.** `attachContextMenu(element, items)` gives any element one menu for right click, `Shift+F10`, and the Menu key. An item may be checked, unusable, or start a new group. There are no submenus.
+
 ## Constructors
 
 A schema can declare how to make a new note of its kind. The picker offers those recipes, with range schemas preselected for an unresolved typed link (`REQ-WRK-12`).
