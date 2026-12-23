@@ -15,6 +15,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use ts_rs::TS;
 
+mod values;
+
 const MAX_BINDINGS_BYTES: u64 = 64 * 1024;
 const MAX_THEME_BYTES: u64 = 1_048_576;
 const MAX_THEME_TOKENS: usize = 2_048;
@@ -26,8 +28,11 @@ const THEME_TEXT_FOREGROUNDS: [&str; 4] =
 const FIXED_EDITOR_LINE_HEIGHT_TENTHS_PX: u32 = 224;
 const LARGEST_HEADING_FACTOR_TENTHS: u32 = 16;
 const ROOT_FONT_SIZE_PX: f64 = 16.0;
-const MAX_RADIUS_PX: f64 = 16.0;
-const MAX_BORDER_WIDTH_PX: f64 = 4.0;
+const MAX_RADIUS_PX: f64 = 48.0;
+const MAX_CONTROL_RADIUS_PX: f64 = 999.0;
+const MAX_BORDER_WIDTH_PX: f64 = 8.0;
+const MAX_BLUR_PX: f64 = 40.0;
+const MAX_PRESS_OFFSET_PX: f64 = 4.0;
 const MIN_SPACE_PX: f64 = 3.0;
 const MAX_SPACE_PX: f64 = 6.0;
 const MAX_FRAME_GAP_PX: f64 = 48.0;
@@ -39,6 +44,23 @@ const MAX_DISPLAY_EM: f64 = 4.0;
 /// Alpha of the selection and highlight tints a theme's own colors make.
 const SELECTION_ALPHA: f64 = 0.09;
 const MARK_ALPHA: f64 = 0.35;
+/// Gradients a theme may lay on parts of the window: theme name and page name.
+const PAINTS: [(&str, &str); 6] = [
+    ("--paint-window", "--surface-window"),
+    ("--paint-space", "--space-paint"),
+    ("--paint-sidebar", "--sidebar-paint"),
+    ("--paint-bar", "--bar-paint"),
+    ("--paint-menu", "--menu-paint"),
+    ("--paint-control", "--control-paint"),
+];
+/// Shadow lists, which carry colors and so belong to light or dark.
+const SHADOWS: [(&str, &str); 5] = [
+    ("--shadow-space", "--pane-shadow"),
+    ("--shadow-menu", "--shadow"),
+    ("--shadow-control", "--control-shadow"),
+    ("--shadow-pressed", "--pressed-shadow"),
+    ("--heading-glow", "--heading-glow"),
+];
 /// The shape of the small marks a look draws. `None` draws no mark.
 const ORNAMENT_SHAPES: [(&str, Option<&str>); 4] = [
     ("burst", None),
@@ -266,11 +288,21 @@ pub fn load_theme(theme_directory: &Path, active_theme_override: Option<&str>) -
     let result = parsed.and_then(|document| parse_theme(&document, &selected_id));
     match result {
         Ok(variables) => ThemeLoad {
+            diagnostics: {
+                diagnostics.extend(variables.warnings.into_iter().map(|warning| {
+                    diagnostic(
+                        theme_relative.clone(),
+                        ThemeDiagnosticKind::Contrast,
+                        ThemeDiagnosticSeverity::Warning,
+                        warning,
+                    )
+                }));
+                diagnostics
+            },
             theme_id: Some(selected_id),
             css_variables: variables.shared,
             light_css_variables: variables.light,
             dark_css_variables: variables.dark,
-            diagnostics,
             window_material,
         },
         Err(error) => {
@@ -570,6 +602,8 @@ struct ThemeVariables {
     shared: BTreeMap<String, String>,
     light: Option<BTreeMap<String, String>>,
     dark: Option<BTreeMap<String, String>>,
+    /// Parts that apply but may be hard to read.
+    warnings: Vec<String>,
 }
 
 fn parse_theme(document: &Value, selected_id: &str) -> Result<ThemeVariables, ThemeError> {
@@ -666,6 +700,18 @@ fn parse_flat_theme(
                 shadow_size = Some(flat_pixels(name, value, 0.0, MAX_SHADOW_PX)?);
             }
             "--shadow-style" => hard_shadow = flat_word(name, value, &["soft", "hard"])? == "hard",
+            "--control-radius" => {
+                let radius = flat_pixels(name, value, 0.0, MAX_CONTROL_RADIUS_PX)?;
+                shared.insert(name.clone(), format!("{radius}px"));
+            }
+            "--blur" => {
+                let blur = flat_pixels(name, value, 0.0, MAX_BLUR_PX)?;
+                shared.insert(name.clone(), format!("blur({blur}px)"));
+            }
+            "--press-offset" => {
+                let offset = flat_pixels(name, value, 0.0, MAX_PRESS_OFFSET_PX)?;
+                shared.insert(name.clone(), format!("{offset}px"));
+            }
             "--pane-gap" => {
                 let gap = flat_pixels(name, value, 0.0, MAX_PANE_GAP_PX)?;
                 shared.insert(name.clone(), format!("{gap}px"));
@@ -733,16 +779,17 @@ fn parse_flat_theme(
         shared.insert("--shadow".into(), shadow);
     }
 
+    let mut warnings = Vec::new();
     let (light, dark) = match dark {
         None => {
-            shared.extend(parse_colors(&colors, BOTH_APPEARANCES)?);
+            shared.extend(parse_colors(&colors, BOTH_APPEARANCES, &mut warnings)?);
             (None, None)
         }
         Some(dark) => {
             let dark: Vec<_> = dark.iter().collect();
             (
-                Some(parse_colors(&colors, &[false])?),
-                Some(parse_colors(&dark, &[true])?),
+                Some(parse_colors(&colors, &[false], &mut warnings)?),
+                Some(parse_colors(&dark, &[true], &mut warnings)?),
             )
         }
     };
@@ -758,6 +805,7 @@ fn parse_flat_theme(
         shared,
         light,
         dark,
+        warnings,
     })
 }
 
@@ -765,11 +813,38 @@ fn parse_flat_theme(
 fn parse_colors(
     tokens: &[(&String, &Value)],
     appearances: &[bool],
+    warnings: &mut Vec<String>,
 ) -> Result<BTreeMap<String, String>, ThemeError> {
     let mut css_variables = BTreeMap::new();
+    let mut paints = Vec::new();
     let mut color_values = BTreeMap::new();
     let mut ornament = None;
     for &(name, value) in tokens {
+        if let Some(&(_, css_name)) = PAINTS.iter().find(|(theme, _)| theme == name) {
+            let (text, colors) = value
+                .as_str()
+                .and_then(|text| Some((text, values::paint(text)?)))
+                .ok_or_else(|| {
+                    ThemeError::invalid(format!(
+                        "Flat theme token `{name}` must be colors or gradients."
+                    ))
+                })?;
+            css_variables.insert(css_name.to_string(), text.to_string());
+            paints.push((name.as_str(), colors));
+            continue;
+        }
+        if let Some(&(_, css_name)) = SHADOWS.iter().find(|(theme, _)| theme == name) {
+            let text = value
+                .as_str()
+                .filter(|text| values::shadows(text))
+                .ok_or_else(|| {
+                    ThemeError::invalid(format!(
+                        "Flat theme token `{name}` must be a list of shadows."
+                    ))
+                })?;
+            css_variables.insert(css_name.to_string(), text.to_string());
+            continue;
+        }
         let css_names: &[&str] = match name.as_str() {
             "--surface-canvas" => &["--surface-base", "--surface-overlay", "--code-bg"],
             "--surface-menu" => &["--surface-overlay"],
@@ -793,7 +868,16 @@ fn parse_colors(
         let hex = value.as_str().ok_or_else(|| {
             ThemeError::invalid(format!("Flat theme token `{name}` must be a hex color."))
         })?;
-        let linear_rgb = hex_to_linear_srgb(hex).ok_or_else(|| {
+        // Lines and edges may be see-through; colors that carry text may not.
+        let see_through = matches!(name.as_str(), "--border-subtle" | "--border-control");
+        let linear_rgb = if see_through {
+            hex.strip_prefix('#')
+                .and_then(values::hex)
+                .map(|color| color.srgb.map(srgb_to_linear))
+        } else {
+            hex_to_linear_srgb(hex)
+        }
+        .ok_or_else(|| {
             ThemeError::invalid(format!(
                 "Flat theme token `{name}` must be a six-digit hex color."
             ))
@@ -866,7 +950,66 @@ fn parse_colors(
         css_variables.insert("--ornament".into(), ornament);
     }
     check_contrast(&color_values, appearances)?;
+    for &dark in appearances {
+        warnings.extend(paint_warnings(&paints, &color_values, dark));
+    }
     Ok(css_variables)
+}
+
+/// Text over a gradient or a see-through paint is checked against each of its colors. A low
+/// result is reported and the theme still applies, because the person chose those colors.
+fn paint_warnings(
+    paints: &[(&str, Vec<values::Rgba>)],
+    colors: &BTreeMap<String, ThemeColor>,
+    dark: bool,
+) -> Vec<String> {
+    let mut palette = base_palette(dark);
+    palette.extend(
+        colors
+            .iter()
+            .map(|(name, color)| (name.clone(), color.clone())),
+    );
+    let (Some(text), Some(base)) = (palette.get("--text-primary"), palette.get("--surface-base"))
+    else {
+        return Vec::new();
+    };
+    let over = |stop: &values::Rgba, under: &ThemeColor| {
+        let color = ThemeColor {
+            css: String::new(),
+            linear_rgb: stop.srgb.map(srgb_to_linear),
+            alpha: stop.alpha,
+        };
+        ThemeColor {
+            linear_rgb: composite(&color, under),
+            alpha: 1.0,
+            css: String::new(),
+        }
+    };
+    // What shows through a see-through part: the window's paint, or else the paper.
+    let backdrops: Vec<ThemeColor> = paints
+        .iter()
+        .find(|(name, _)| *name == "--paint-window")
+        .map_or_else(
+            || vec![base.clone()],
+            |(_, stops)| stops.iter().map(|stop| over(stop, base)).collect(),
+        );
+    let mode = if dark { "dark" } else { "light" };
+    paints
+        .iter()
+        .filter(|(name, _)| *name != "--paint-window")
+        .filter_map(|(name, stops)| {
+            let lowest = stops
+                .iter()
+                .flat_map(|stop| backdrops.iter().map(|under| over(stop, under)))
+                .map(|background| contrast_ratio(text, &background))
+                .fold(f64::INFINITY, f64::min);
+            (lowest + CONTRAST_ROUNDING_EPSILON < 4.5).then(|| {
+                format!(
+                    "Text on `{name}` may be hard to read in {mode} appearance (lowest contrast {lowest:.1}:1). The theme is applied."
+                )
+            })
+        })
+        .collect()
 }
 
 /// Sets `name` to `color` at `alpha`, both for the page and for the contrast checks.
