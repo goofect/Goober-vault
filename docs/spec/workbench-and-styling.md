@@ -308,8 +308,8 @@ The chosen sidebar tab is underlined, so color is not its only mark, and the tab
 - **What it changes.** Colors, through the app's own color picker, with an opacity for lines, the selection and the highlight. Shapes and spacing. The four typefaces. Gradients and shadow lists, typed as text.
 - **Saving.** Each change is one save. The core checks the whole result with the reader that loads themes, and refuses a value it would not load, with its reason. A file that changed since the editor read it is left as it is, and the panel reads it again.
 - **The file.** Only what changed is rewritten. Members keep their order, and a byte order mark and CRLF line endings are kept. The file is written as indented JSON.
-- **Light and dark.** A theme has one set of colors for both, or its own set for dark. The moon button gives dark its own, starting from the shared ones, or takes it away. Colors then go to whichever is shown.
-- **A new theme** is empty and looks plain. A copy takes the theme's stylesheet with it. Neither replaces a file, and the new one becomes this device's choice (`REQ-WRK-52`). With no theme drawn, the panel offers to make one.
+- **Light and dark.** A theme has one set of colors for both, or its own set for dark. The moon button gives dark its own, starting from the shared ones, or takes it away. With its own, a color goes to whichever appearance is shown and only has to be readable there. With one set, it has to be readable in both.
+- **A new theme** is empty, looks plain and has its own dark colors. A copy takes the theme's stylesheet with it. Neither replaces a file, and the new one becomes this device's choice (`REQ-WRK-52`). With no theme drawn, the panel offers to make one.
 - **Undo and redo** last while the panel is open on the same theme.
 
 A theme is deleted by deleting its file.
