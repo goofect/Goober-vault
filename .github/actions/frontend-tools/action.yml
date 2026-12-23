@@ -1,0 +1,14 @@
+name: Frontend build tools
+description: Node with the npm download cache, and the wasm-bindgen that builds the Markdown parser.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 24
+        cache: npm
+        cache-dependency-path: app/package-lock.json
+
+    - name: Install wasm-bindgen-cli
+      shell: bash
+      run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
