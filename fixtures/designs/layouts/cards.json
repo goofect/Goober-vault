@@ -1,0 +1,23 @@
+{
+  "format": 2,
+  "id": "cards",
+  "name": "Cards",
+  "theme": "cards",
+  "note_bar": "hidden",
+  "status": { "place": "top", "items": ["layout"] },
+  "root": {
+    "type": "row",
+    "weights": [1, 2, 1],
+    "children": [
+      { "type": "column", "weights": [3, 2], "children": [
+        { "tabs": [{ "kind": "file_tree" }] },
+        { "tabs": [{ "kind": "tags" }] }
+      ] },
+      { "tabs": [{ "kind": "editor" }] },
+      { "type": "column", "weights": [2, 3], "children": [
+        { "tabs": [{ "kind": "outline" }] },
+        { "tabs": [{ "kind": "links" }] }
+      ] }
+    ]
+  }
+}

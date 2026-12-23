@@ -97,6 +97,7 @@ fn apply_if_current_theme_material(generation: u64, apply: impl FnOnce()) -> boo
 pub(crate) async fn theme_active(
     app: AppHandle,
     state: State<'_, crate::AppState>,
+    layout_theme: Option<String>,
 ) -> crate::HostResult<ThemeLoad> {
     let material_generation = next_theme_material_generation();
     let active = state.active_vault()?;
@@ -107,7 +108,10 @@ pub(crate) async fn theme_active(
         let theme_directory = session.vault().root().join(".notes-app/themes");
         Ok::<_, crate::HostError>(load_theme(
             &theme_directory,
-            workspace.active_theme.as_deref(),
+            // A layout that names a theme is drawn with it (REQ-WRK-44).
+            layout_theme
+                .as_deref()
+                .or(workspace.active_theme.as_deref()),
         ))
     })
     .await??;

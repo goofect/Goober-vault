@@ -111,6 +111,57 @@ pub enum LayoutEdit {
         node_path: LayoutPath,
         look: Option<String>,
     },
+    /// Says where the status bar sits and what it shows, or leaves both to the app (REQ-WRK-43).
+    SetStatus {
+        status: Option<LayoutStatus>,
+    },
+    /// Names the theme the layout is drawn with, or leaves it to the person's (REQ-WRK-44).
+    SetTheme {
+        theme: Option<String>,
+    },
+    /// Hides the bar over each note, or shows it again (REQ-WRK-45).
+    SetNoteBar {
+        hidden: bool,
+    },
+}
+
+/// Where the status bar sits and what it shows. Warnings and errors are not part of this: they
+/// always show.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct LayoutStatus {
+    #[serde(default)]
+    pub place: LayoutStatusPlace,
+    /// What is shown, in order. Absent means the app's own items.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub items: Option<Vec<LayoutStatusItem>>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum LayoutStatusPlace {
+    #[default]
+    Bottom,
+    Top,
+    Hidden,
+}
+
+/// One of the app's own items by name, or a button as a `buttons` panel holds it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(untagged)]
+pub enum LayoutStatusItem {
+    Part(LayoutStatusPart),
+    Button(LayoutButton),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum LayoutStatusPart {
+    Notes,
+    Layout,
+    Arrange,
+    Position,
 }
 
 /// One node of an arrangement. `from` names the node in the file that it continues, whose other
@@ -458,6 +509,17 @@ pub struct LayoutSpec {
     pub name: Option<String>,
     pub root: LayoutNode,
     pub docks: Vec<LayoutDock>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub status: Option<LayoutStatus>,
+    /// The theme this layout is drawn with.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub theme: Option<String>,
+    /// Some when the layout hides the bar over each note.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub note_bar_hidden: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
@@ -680,7 +742,7 @@ pub enum LayoutPanelEntry {
 
 /// One button of a `buttons` panel. It holds a command ID or a layout ID, never both. Whether
 /// either exists is for the UI to say, since only it knows every command.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct LayoutButton {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -1164,6 +1226,12 @@ pub fn apply_layout_edit(bytes: &[u8], id: &str, edit: LayoutEdit) -> Result<Vec
         LayoutEdit::SetLook { node_path, look } => {
             set_layout_look(&mut raw, &node_path, look.as_deref())
         }
+        LayoutEdit::SetStatus { status } => set_layout_status(&mut raw, status.as_ref())?,
+        LayoutEdit::SetTheme { theme } => set_layout_theme(&mut raw, theme.as_deref())?,
+        LayoutEdit::SetNoteBar { hidden: true } => raw
+            .insert("note_bar", OrderedLayoutValue::String("hidden".into()))
+            .unwrap_or(false),
+        LayoutEdit::SetNoteBar { hidden: false } => raw.remove("note_bar"),
     };
     if !changed {
         return Ok(bytes.to_vec());
@@ -1374,7 +1442,10 @@ fn layout_edit_regions(edit: &LayoutEdit) -> Vec<LayoutPath> {
         | LayoutEdit::RenamePanel { panel, .. }
         | LayoutEdit::SetFollowFocus { panel, .. } => vec![container(panel)],
         LayoutEdit::ResizeSplit { node, .. } => vec![container(node)],
-        LayoutEdit::SetLayoutName { .. } => Vec::new(),
+        LayoutEdit::SetLayoutName { .. }
+        | LayoutEdit::SetStatus { .. }
+        | LayoutEdit::SetTheme { .. }
+        | LayoutEdit::SetNoteBar { .. } => Vec::new(),
         LayoutEdit::SetDockHidden { dock, .. } => vec![dock.clone()],
         // It rewrites the whole arrangement, so any other change to the file is a conflict.
         LayoutEdit::Arrange { .. } => vec![Vec::new()],
@@ -3161,6 +3232,49 @@ fn resize_layout_split(
         .unwrap_or(false)
 }
 
+/// Members of `status` that this version does not know are kept.
+fn set_layout_status(
+    root: &mut OrderedLayoutValue,
+    status: Option<&LayoutStatus>,
+) -> Result<bool, String> {
+    let Some(status) = status else {
+        return Ok(root.remove("status"));
+    };
+    let encode = |value: Result<Value, serde_json::Error>| {
+        value
+            .map(OrderedLayoutValue::from)
+            .map_err(|error| format!("the status bar setting could not be encoded: {error}"))
+    };
+    let mut member = root
+        .get("status")
+        .filter(|value| value.object().is_some())
+        .cloned()
+        .unwrap_or_else(|| OrderedLayoutValue::Object(Vec::new()));
+    let mut changed = member
+        .insert("place", encode(serde_json::to_value(status.place))?)
+        .unwrap_or(false);
+    changed |= match &status.items {
+        Some(items) => member
+            .insert("items", encode(serde_json::to_value(items))?)
+            .unwrap_or(false),
+        None => member.remove("items"),
+    };
+    let inserted = root.insert("status", member).unwrap_or(false);
+    Ok(changed || inserted)
+}
+
+fn set_layout_theme(root: &mut OrderedLayoutValue, theme: Option<&str>) -> Result<bool, String> {
+    let Some(theme) = theme else {
+        return Ok(root.remove("theme"));
+    };
+    if !crate::theme::valid_theme_id(theme) {
+        return Err("the theme ID is invalid".into());
+    }
+    Ok(root
+        .insert("theme", OrderedLayoutValue::String(theme.into()))
+        .unwrap_or(false))
+}
+
 fn set_layout_name(root: &mut OrderedLayoutValue, name: Option<&str>) -> bool {
     match name {
         Some(name) => root
@@ -3617,6 +3731,9 @@ fn parse_layout_with_predicates(
         &mut node_ids,
         &mut diagnostics,
     );
+    let status = parse_status(object.get("status"), &mut diagnostics);
+    let theme = parse_layout_theme(object.get("theme"), &mut diagnostics);
+    let note_bar_hidden = parse_note_bar(object.get("note_bar"), &mut diagnostics);
     Ok(LayoutDocument {
         spec: LayoutSpec {
             format,
@@ -3624,6 +3741,9 @@ fn parse_layout_with_predicates(
             name,
             root,
             docks,
+            status,
+            theme,
+            note_bar_hidden,
         },
         hash: blake3::hash(bytes).to_hex().to_string(),
         read_only,
@@ -4347,6 +4467,101 @@ fn parse_panel(
         }
         _ => unreachable!("panel kind was checked above"),
     }
+}
+
+/// The `theme` member: the ID of a file in `.notes-app/themes/`.
+fn parse_layout_theme(
+    value: Option<&Value>,
+    diagnostics: &mut Vec<LayoutDiagnostic>,
+) -> Option<String> {
+    let value = value?;
+    let theme = value.as_str().filter(|id| crate::theme::valid_theme_id(id));
+    if theme.is_none() {
+        diagnostics.push(LayoutDiagnostic {
+            path: "/theme".into(),
+            code: "layout_theme_invalid".into(),
+            message: "The theme must be the ID of a theme file.".into(),
+        });
+    }
+    theme.map(str::to_owned)
+}
+
+/// The `note_bar` member: `"hidden"` or `"shown"`.
+fn parse_note_bar(value: Option<&Value>, diagnostics: &mut Vec<LayoutDiagnostic>) -> Option<bool> {
+    match value?.as_str() {
+        Some("hidden") => Some(true),
+        Some("shown") => None,
+        _ => {
+            diagnostics.push(LayoutDiagnostic {
+                path: "/note_bar".into(),
+                code: "layout_note_bar_invalid".into(),
+                message: "The note bar setting must be \"shown\" or \"hidden\".".into(),
+            });
+            None
+        }
+    }
+}
+
+/// The `status` member. What cannot be read is reported, and that part is left to the app.
+fn parse_status(
+    value: Option<&Value>,
+    diagnostics: &mut Vec<LayoutDiagnostic>,
+) -> Option<LayoutStatus> {
+    let mut report = |path: String, message: &str| {
+        diagnostics.push(LayoutDiagnostic {
+            path,
+            code: "layout_status_invalid".into(),
+            message: message.into(),
+        });
+    };
+    let Some(object) = value?.as_object() else {
+        report(
+            "/status".into(),
+            "The status bar setting must be an object.",
+        );
+        return None;
+    };
+    let place = match object.get("place") {
+        None => LayoutStatusPlace::Bottom,
+        Some(value) => LayoutStatusPlace::deserialize(value).unwrap_or_else(|_| {
+            report(
+                "/status/place".into(),
+                "The status bar's place is bottom, top or hidden. It stays at the bottom.",
+            );
+            LayoutStatusPlace::Bottom
+        }),
+    };
+    let items = match object.get("items") {
+        None => None,
+        Some(Value::Array(values)) => {
+            let mut items: Vec<LayoutStatusItem> = Vec::with_capacity(values.len());
+            for (index, value) in values.iter().enumerate() {
+                let item = match value {
+                    Value::String(_) => LayoutStatusPart::deserialize(value)
+                        .ok()
+                        .map(LayoutStatusItem::Part)
+                        .filter(|part| !items.contains(part)),
+                    _ => read_button(value).map(LayoutStatusItem::Button),
+                };
+                match item {
+                    Some(item) => items.push(item),
+                    None => report(
+                        format!("/status/items/{index}"),
+                        "An item is notes, layout, arrange or position, each once, or a button with a command or a layout. This one is left out.",
+                    ),
+                }
+            }
+            Some(items)
+        }
+        Some(_) => {
+            report(
+                "/status/items".into(),
+                "The status bar's items must be a list. The app's own are shown.",
+            );
+            None
+        }
+    };
+    Some(LayoutStatus { place, items })
 }
 
 fn read_button(item: &Value) -> Option<LayoutButton> {
