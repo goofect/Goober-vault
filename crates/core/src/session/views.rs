@@ -797,7 +797,7 @@ impl VaultSession {
         request: &crate::views::LayoutPanelViewRequest,
     ) -> Result<crate::views::SavedViewResult> {
         let view = self.layout_panel_view_spec(&request.layout_id, &request.panel_id)?;
-        self.run_saved_view(&crate::views::SavedViewRequest {
+        let request_view = crate::views::SavedViewRequest {
             id: view.id.clone(),
             focused_note: request.focused_note.clone(),
             cursor: request.cursor.clone(),
@@ -805,7 +805,15 @@ impl VaultSession {
             today: request.today.clone(),
             view: Some(view),
             overrides: request.overrides.clone(),
-        })
+        };
+        let _published = self.shared.published.read().unwrap();
+        let vault = self.shared.vault.read().unwrap().clone();
+        self.shared.reader.lock().unwrap().run_saved_view_filtered(
+            &vault,
+            &request_view,
+            request.filter.as_deref(),
+            &|| false,
+        )
     }
 
     /// Saves a declared panel using its source from the layout file, without receiving its

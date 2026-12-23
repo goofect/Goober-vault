@@ -260,6 +260,8 @@ const SCHEMA_VERSION: i64 = 49;
 pub(crate) const SHORT_LINE_CHARS: usize = 20;
 /// Notes read and parsed in parallel per step, so only this many bodies are in memory.
 const CHUNK: usize = 16;
+/// The longest text a list or table is narrowed by (REQ-VUE-33).
+const MAX_VIEW_FILTER_CHARS: usize = 256;
 const STATEMENT_CACHE_CAPACITY: usize = 128;
 /// Stage 2's release benchmark selected 64 MiB (16,384 4 KiB pages) for the index writer;
 /// see `docs/spikes/index-cache-benchmark.md` (D45).

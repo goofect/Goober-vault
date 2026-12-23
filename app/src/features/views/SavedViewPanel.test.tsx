@@ -837,6 +837,38 @@ describe("SavedViewPanel", () => {
     expect(root.querySelector(".query-list-shell")).not.toBeNull();
   });
 
+  it("narrows a list by typed text through the core, and closing the box restores it", async () => {
+    hostMock.savedViewRead.mockResolvedValue(documentFor("Alpha", "list"));
+    hostMock.layoutPanelViewRun.mockImplementation(async (request: { filter?: string }) =>
+      resultFor("Alpha", request.filter ? [row("item.md")] : [row("entry.md"), row("item.md")]));
+    dispose = render(() => <TestSavedViewPanel source={{ view: "Alpha" }} followFocus={false} />, root);
+    await settle();
+    const rest = () => new Promise((done) => setTimeout(done, 200));
+    const shown = () => root.querySelectorAll("[role='option']").length;
+    const control = (label: string) => root.querySelector<HTMLElement>(`[aria-label="${label}"]`);
+    expect(control("Filter entries")).toBeNull();
+
+    control("Filter")!.click();
+    await settle();
+    const input = control("Filter entries") as HTMLInputElement;
+    expect(document.activeElement).toBe(input);
+    input.value = " item ";
+    input.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    await rest();
+    await settle();
+    expect(hostMock.layoutPanelViewRun.mock.lastCall![0]).toMatchObject({ filter: "item", cursor: null });
+    expect(shown()).toBe(1);
+    // The same box, so typing carries on.
+    expect(control("Filter entries")).toBe(input);
+    expect(hostMock.layoutPanelViewSave).not.toHaveBeenCalled();
+
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await settle();
+    expect(control("Filter entries")).toBeNull();
+    expect(hostMock.layoutPanelViewRun.mock.lastCall![0]).not.toHaveProperty("filter");
+    expect(shown()).toBe(2);
+  });
+
   it("ends an open menu inside its panel", async () => {
     hostMock.savedViewRead.mockResolvedValue(documentFor("Alpha"));
     hostMock.layoutPanelViewRun.mockResolvedValue(resultFor("Alpha", [row("entry.md")]));
@@ -857,7 +889,7 @@ describe("SavedViewPanel", () => {
     dispose = render(() => <TestSavedViewPanel source={{ view: "Alpha" }} followFocus={false} />, root);
     await settle();
     const controls = [...root.querySelectorAll(".saved-view-toolbar > .icon-button, .saved-view-toolbar > details > summary")];
-    expect(controls.map((control) => control.getAttribute("aria-label"))).toEqual(["Columns", "Sort", "Show as list", "Reset columns", "Save as view"]);
+    expect(controls.map((control) => control.getAttribute("aria-label"))).toEqual(["Columns", "Sort", "Filter", "Show as list", "Reset columns", "Save as view"]);
     for (const control of controls) {
       expect(control.textContent).toBe("");
       expect(control.querySelector("svg")).not.toBeNull();
