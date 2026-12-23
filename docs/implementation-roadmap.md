@@ -2068,7 +2068,15 @@ The look the app starts with MUST be the same on every device, so the typefaces 
 - **Basis:** INV-OPEN-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#the-look-the-app-starts-with)
 
-#### REQ-WRK-34: You can go back and forward
+#### REQ-WRK-34: A picture button says its name
+
+A control that shows a picture and no words MUST have an accessible name, and the app MUST show that name when the control is pointed at or reached with the keyboard, with the key where the control runs a command that has one. The name shown MUST be dismissible with Escape without moving the pointer or the focus, MUST stay while the pointer is on it, and MUST stay until the pointer or the focus leaves.
+
+- **Done when:** `tooltip.test.tsx` and `names.test.mjs` pass.
+- **Approval:** approved
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#names-for-picture-buttons)
+
+#### REQ-WRK-35: You can go back and forward
 
 The app MUST let you go back to the note you were on before, and forward again, from the keyboard, from the mouse's side buttons where the system passes them to the app, and from controls on the bar over the note. A renamed or moved note MUST keep its place, and a note that can no longer be opened MUST be passed over. The history MUST NOT be written to the vault and MUST NOT carry over to another folder.
 

@@ -1,17 +1,13 @@
-import { keyLabel } from "../file-tree/ContextMenu";
 import { BackIcon, ForwardIcon } from "../icons";
+import { IconButton } from "../icons/IconButton";
 import { canGoBack, canGoForward, goBack, goForward } from "./noteHistory";
 
 /** Back and forward, at the start of the bar over the note. */
 export function NoteNav() {
   return (
     <span class="note-nav">
-      <button class="note-nav-button" aria-label="Go back" title={`Go back (${keyLabel("Mod+Alt+Left")})`} disabled={!canGoBack()} onClick={goBack}>
-        <BackIcon class="icon" aria-hidden="true" />
-      </button>
-      <button class="note-nav-button" aria-label="Go forward" title={`Go forward (${keyLabel("Mod+Alt+Right")})`} disabled={!canGoForward()} onClick={goForward}>
-        <ForwardIcon class="icon" aria-hidden="true" />
-      </button>
+      <IconButton class="note-nav-button" label="Go back" icon={BackIcon} command="note.back" disabled={!canGoBack()} press={goBack} />
+      <IconButton class="note-nav-button" label="Go forward" icon={ForwardIcon} command="note.forward" disabled={!canGoForward()} press={goForward} />
     </span>
   );
 }

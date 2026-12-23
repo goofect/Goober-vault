@@ -117,12 +117,12 @@ describe("back and forward", () => {
     const dispose = render(() => <NoteNav />, root);
     const button = (name: string) => root.querySelector<HTMLButtonElement>(`[aria-label="${name}"]`)!;
     await app.openNote("Alpha.md");
-    expect(button("Go back").disabled).toBe(true);
+    expect(button("Go back").getAttribute("aria-disabled")).toBe("true");
     await app.openNote("Bravo.md");
-    expect(button("Go back").disabled).toBe(false);
+    expect(button("Go back").getAttribute("aria-disabled")).toBeNull();
     button("Go back").click();
     expect(app.state.current).toBe("Alpha.md");
-    expect(button("Go forward").disabled).toBe(false);
+    expect(button("Go forward").getAttribute("aria-disabled")).toBeNull();
     dispose();
   });
 });
