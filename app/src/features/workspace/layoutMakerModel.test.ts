@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PANEL_KINDS, dropEdit, EMPTY_PANEL_FIELDS, makerOutline, moveTargets, nearestKey, newPanel, panelDescriptor, saveSizeEdits } from "./layoutMakerModel";
+import { PANEL_KINDS, dropEdit, EMPTY_PANEL_FIELDS, makerOutline, moveTargets, nearestKey, newPanel, panelDescriptor, saveSizeEdits, VIEW_SOURCES, viewSources } from "./layoutMakerModel";
 import type { LayoutDocument, LayoutNode } from "../../host";
 
 const raw = {
@@ -37,6 +37,21 @@ describe("layout maker model", () => {
       panel: { kind: "editor", name: "Entry", follow_focus: true },
     });
     expect(newPanel("nothing", EMPTY_PANEL_FIELDS).ok).toBe(false);
+  });
+
+  it("takes a board panel's items from a saved view only, which says what to group by", () => {
+    expect(viewSources("board")).toEqual(["view"]);
+    expect(viewSources("list")).toEqual(VIEW_SOURCES);
+    for (const sourceMode of ["folder", "tag", "schema", "expression", "focus"] as const) {
+      expect(newPanel("board", { ...EMPTY_PANEL_FIELDS, sourceMode, sourceValue: "Alpha" })).toEqual({
+        ok: false,
+        reason: "A board panel needs a saved view, which says what to group by.",
+      });
+    }
+    expect(newPanel("board", { ...EMPTY_PANEL_FIELDS, sourceMode: "view", sourceValue: "item" })).toEqual({
+      ok: true,
+      panel: { kind: "board", source: { view: "item" } },
+    });
   });
 
   it("turns a drop into a core move, and refuses a drop into itself", () => {

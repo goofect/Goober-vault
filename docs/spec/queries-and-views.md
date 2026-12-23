@@ -18,11 +18,17 @@ Graph views also draw inferred note-to-note edges, one per predicate, source, an
 
 `list` and `table` panels can run directly over a folder, tag, schema, expression, or focus (`REQ-VUE-06`). Their default columns come from the intrinsic fields `{ "file": "name" }`, `{ "file": "path" }`, and `{ "file": "modified" }`, and a table also takes the one schema that matches every row (`REQ-VUE-07`, `REQ-VUE-22`).
 
+A `board` panel needs a saved view, because a layout panel declares no grouping field. The layout maker offers only a saved view for it, and a hand-written board panel over anything else says that it needs one.
+
 ## Trees
 
 `predicate` is required unless it comes from `source.view`. `dir` is `incoming` or `outgoing`, and defaults to `incoming`. `depth` defaults to the predicate's `max_depth`, or 12 (`REQ-VUE-08`). A node with several parents shows "also under N" (`REQ-VUE-09`).
 
 A `tree` panel that follows focus may omit `source`; it then shows the tree under the open note.
+
+## Opening entries
+
+A click opens the note of a list row, a tree row, a board card, or the name cell of a table row (`REQ-VUE-23`). Other table cells are only selected, which matches Enter. A tree row's arrow folds the branch.
 
 ## View blocks
 

@@ -1587,6 +1587,14 @@ A row without a `modified` value MUST sort last, without a diagnostic.
 - **Approval:** approved
 - **Detail:** [Queries and views](spec/queries-and-views.md#views-without-a-file)
 
+#### REQ-VUE-23: A click opens an entry
+
+A click on a list or tree row, on the name in a table row, or on a board card MUST open its note, as Enter does from the keyboard. A click on a tree row's arrow MUST fold or unfold the branch without opening it.
+
+- **Done when:** The tests "opens an entry that is clicked", "opens an entry whose name is clicked, and only selects other cells", and "opens a clicked note, and folds a branch from its arrow without opening it" pass.
+- **Approval:** approved
+- **Detail:** [Queries and views](spec/queries-and-views.md#opening-entries)
+
 ### EDT: Editor and inspector
 
 #### REQ-EDT-01: Paste and drop images

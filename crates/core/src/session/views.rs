@@ -726,6 +726,11 @@ impl VaultSession {
                         "saved view '{view_id}' referenced by panel '{panel_id}' in layout '{layout_id}' is missing or invalid"
                     ))
                 })?
+        } else if kind == crate::views::SavedViewKind::Board {
+            // A layout panel declares no grouping field, so only a saved view can draw a board.
+            return Err(Error::InvalidQuery(format!(
+                "panel '{panel_id}' in layout '{layout_id}' is a board, which needs a saved view that says what to group by"
+            )));
         } else {
             let source = if source_kind == "focus" && source_value == &Value::Bool(true) {
                 crate::views::SavedViewSource::Name("focus".into())

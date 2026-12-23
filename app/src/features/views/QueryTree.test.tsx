@@ -189,6 +189,31 @@ describe("QueryTree", () => {
     expect(root.querySelectorAll("[role='treeitem']")).toHaveLength(1);
   });
 
+  it("opens a clicked note, and folds a branch from its arrow without opening it", async () => {
+    const rows = [row("entry.md"), row("item.md")];
+    const edges = [edge("entry.md", "item.md")];
+    const open = vi.fn();
+    dispose = render(() => (
+      <QueryTree view={view} rows={rows} edges={edges} focusedNote="entry.md" onOpenEntry={open} />
+    ), root);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const items = () => [...root.querySelectorAll<HTMLElement>("[role='treeitem']")];
+
+    items()[0].querySelector<HTMLElement>(".query-tree-disclosure")!.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(items()).toHaveLength(1);
+    expect(items()[0].getAttribute("aria-expanded")).toBe("false");
+    expect(open).not.toHaveBeenCalled();
+
+    items()[0].querySelector<HTMLElement>(".query-tree-disclosure")!.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(items()).toHaveLength(2);
+
+    items()[1].click();
+    expect(open).toHaveBeenCalledOnce();
+    expect(open).toHaveBeenCalledWith(rows[1]);
+  });
+
   it("draws a multiply-parented note once at its shallowest depth under the first sorted parent", async () => {
     const rows = [row("entry.md"), row("Bravo.md"), row("Alpha.md"), row("item.md")];
     const edges = [
