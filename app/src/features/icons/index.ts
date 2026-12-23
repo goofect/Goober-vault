@@ -50,3 +50,6 @@ export { default as WarningIcon } from "lucide-solid/icons/triangle-exclamation-
 export { default as CodeIcon } from "lucide-solid/icons/code";
 export { default as PropertiesIcon } from "lucide-solid/icons/list";
 export { default as FoldIcon } from "lucide-solid/icons/minus";
+export { default as ColumnsIcon } from "lucide-solid/icons/columns-3";
+export { default as SortIcon } from "lucide-solid/icons/arrow-down-up";
+export { default as SaveViewIcon } from "lucide-solid/icons/save";
