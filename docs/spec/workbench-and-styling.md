@@ -102,9 +102,49 @@ A schema can declare how to make a new note of its kind. The picker offers those
 
 ## Look
 
+**Shared values.** `app/src/styles/tokens.css` and `tokens-dark.css` hold the values every part is drawn from: colors, spacing (multiples of `--space`), type sizes, radius and border, icon size and stroke, the side of an icon button (`--control-size`, 44 px for a coarse pointer), hover and pressed surfaces, motion times (zero under reduced motion), and layers. Component styles use these and hold no colors of their own; the color picker is the exception.
+
 Three things change how the app looks, from broad to narrow:
 
 1. **Theme tokens.** `themes/bindings.json` picks a `.tokens.json` file. A theme applies whole or not at all, and contrast and line height are checked (`REQ-WRK-13`, `REQ-WRK-14`). `--window-material` is `none`, `auto`, `vibrancy`, `mica`, or `acrylic`; reduced transparency means `none` (`REQ-WRK-18`).
+
+   A theme file has `id`, `name`, `tokens`, and optionally `dark`:
+
+   ```json
+   { "id": "alpha", "name": "Alpha",
+     "tokens": { "--surface-canvas": "#ffffff", "--radius": "8px" },
+     "dark": { "--surface-canvas": "#101418" } }
+   ```
+
+   Without `dark`, `tokens` apply in light and dark, and their colors must be readable in both. With `dark`, the colors in `tokens` apply in light only and those in `dark` in dark only; `dark` holds colors and nothing else, and `{}` leaves dark as the app draws it. Colors are six-digit hex:
+
+   | Name | Colors |
+   | --- | --- |
+   | `--surface-canvas` | The paper; also menus and code unless named below |
+   | `--surface-sidebar`, `--surface-menu`, `--surface-code` | Sidebars; menus and popovers; code |
+   | `--surface-backdrop` | Behind the frame and between spaces |
+   | `--ink-primary`, `--ink-muted` | Text and quieter text |
+   | `--border-subtle`, `--border-control` | Lines; edges of fields |
+   | `--color-accent` | Links and marks. The selection tint and the link hover color follow it |
+   | `--color-ornament`, `--color-highlight` | Small marks; `==highlight==` |
+
+   The rest apply in light and dark:
+
+   | Name | Value |
+   | --- | --- |
+   | `--font-text`, `--font-ui`, `--font-heading`, `--font-code` | A CSS family list |
+   | `--text-size` | Up to 14 px |
+   | `--radius`, `--border-width` | 0 to 16 px; 0 to 4 px |
+   | `--space-unit` | 3 to 6 px, the step every gap is a multiple of |
+   | `--frame-gap`, `--pane-gap` | 0 to 48 px around the window; 0 to 32 px between spaces |
+   | `--shadow-size`, `--shadow-style` | 0 to 32 px; `soft` or `hard` (a solid offset) |
+   | `--pane-style` | `flat`, or `raised` for the shadow under each space |
+   | `--heading-weight`, `--heading-case` | `400` to `700`; `none` or `uppercase` |
+   | `--label-case`, `--label-tracking` | Status bar and tabs: `none` or `uppercase`; 0 to 0.2 em |
+   | `--display-size` | 1 to 4 em, for a layout's heading |
+   | `--ornament-shape` | `burst`, `circle`, `square` or `none` |
+   | `--note-glow` | `soft` or `none`, the shade at the top of a note |
+   | `--window-material` | See above |
 2. **Visual rules.** `[[style]]` entries in `rules/*.toml` choose which items look different by setting `--rule-*` tokens and a `style_tag` (`REQ-WRK-15`, `REQ-WRK-16`).
 3. **CSS.** `themes/free-form.css` decides how things are drawn. It never decides which notes a rule matches.
 

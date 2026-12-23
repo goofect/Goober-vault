@@ -83,13 +83,13 @@
   .look-foot svg { margin-bottom: calc(4 * var(--space)); }
   @container (max-height: 80px) { .look-foot svg { display: none; } }
 
-  .look-ring { position: fixed; z-index: 100; box-sizing: border-box; border: 2px solid var(--ornament); pointer-events: none; }
-  .look-menu { top: calc(20 * var(--space)); right: 340px; z-index: 100; }
+  .look-ring { position: fixed; z-index: var(--layer-popover); box-sizing: border-box; border: 2px solid var(--ornament); pointer-events: none; }
+  .look-menu { top: calc(20 * var(--space)); right: 340px; z-index: var(--layer-popover); }
 
   /* Too narrow for a place of its own: it lies over the bottom of the window. */
   @media (max-width: 52rem) {
     .app[data-look-open]:not([data-library-open], [data-layout-maker-open]) { grid-template-columns: minmax(0, 1fr); grid-template-areas: "workspace" "status"; }
-    .app[data-look-open] > .look-panel { position: fixed; right: 0; bottom: 0; left: 0; z-index: 100; width: auto; max-height: 60vh; padding: 0; border: 0; }
+    .app[data-look-open] > .look-panel { position: fixed; right: 0; bottom: 0; left: 0; z-index: var(--layer-popover); width: auto; max-height: 60vh; padding: 0; border: 0; }
     .look-panel > .look-block { max-height: 60vh; height: auto; }
     .look-menu { right: auto; left: calc(4 * var(--space)); }
   }

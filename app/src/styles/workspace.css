@@ -15,10 +15,10 @@
   /* Buttons and headings say what they are, so they need no tab, and they fill a thin strip. */
   .dv-groupview:not(.workspace-space-folded):has(> .dv-content-container :is([data-panel-kind="buttons"], [data-panel-kind="heading"])) > .dv-tabs-and-actions-container.dv-single-tab { display: none; }
   .layout-buttons { @apply flex h-full flex-wrap content-center items-center gap-1 overflow-auto px-2; }
-  .layout-buttons button { min-height: var(--button-height); max-width: 100%; padding: 0 calc(2.5 * var(--space)); border: 1px solid var(--border-control); border-radius: var(--radius); background: transparent; color: inherit; font: inherit; }
+  .layout-buttons button { min-height: var(--button-height); max-width: 100%; padding: 0 calc(2.5 * var(--space)); border: var(--border-width) solid var(--border-control); border-radius: var(--radius); background: transparent; color: inherit; font: inherit; }
   .layout-buttons button:hover:not(:disabled), .layout-buttons button[aria-pressed="true"] { background: var(--selection); }
   .layout-buttons button:disabled { opacity: 0.55; }
-  .layout-heading { @apply m-0 flex h-full items-center overflow-hidden px-3; font-family: var(--font-heading); font-size: 1.6em; font-weight: 600; line-height: 1.2; overflow-wrap: anywhere; }
+  .layout-heading { @apply m-0 flex h-full items-center overflow-hidden px-3; font-family: var(--font-heading); font-size: var(--display-size); font-weight: var(--heading-weight); text-transform: var(--heading-transform); line-height: 1.2; overflow-wrap: anywhere; }
   /* The dock draws the line between it and the note. */
   :is(.workspace-dock, .workspace-theme) .sidebar { border-right: 0; }
   .search .sidebar-label { @apply sr-only; }
@@ -80,6 +80,8 @@
     --border-subtle: color-mix(in srgb, currentColor 45%, transparent);
     --border-control: color-mix(in srgb, currentColor 55%, transparent);
     --selection: color-mix(in srgb, currentColor 16%, transparent);
+    --surface-hover: var(--selection);
+    --surface-pressed: var(--code-bg);
     --code-bg: color-mix(in srgb, currentColor 9%, transparent);
     --tag-surface: var(--code-bg);
     --surface-base: var(--space-surface, var(--app-surface));
