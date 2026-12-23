@@ -59,7 +59,8 @@ export interface EditorHooks {
   onBlur(): void;
   /** A `[[wikilink]]` target (with any `#heading` or `#^block`) or a Markdown link's
    *  destination, as written. */
-  onFollowLink(target: string, position?: number): void;
+  /** `inNewTab` when the click asked for the note to open beside this one. */
+  onFollowLink(target: string, position?: number, inNewTab?: boolean): void;
   onInstantiate?(schemaId: string, created: () => void): void;
   /** A `#tag` was clicked (with the `#`). */
   onTag?(tag: string): void;
@@ -223,12 +224,12 @@ function createBlockDragGhost(event: DragEvent, text: string): HTMLElement | und
 
 /** Follows the link at `pos`, if there is one. Unless `always`, a link whose syntax is
  *  showing (the cursor is on it, so it is being edited) is left alone. */
-function followAt(view: EditorView, pos: number, hooks: EditorHooks, always: boolean): boolean {
+function followAt(view: EditorView, pos: number, hooks: EditorHooks, always: boolean, inNewTab = false): boolean {
   const line = view.state.doc.lineAt(pos);
   const link = linkSpanAt(line.text, pos - line.from);
   if (!link) return false;
   if (!always && touches(revealingSelection(view.state), line.from + link.from, line.from + link.to)) return false;
-  hooks.onFollowLink(link.target, line.from + link.targetFrom);
+  hooks.onFollowLink(link.target, line.from + link.targetFrom, inNewTab);
   return true;
 }
 
@@ -370,10 +371,13 @@ export function noteEditorExtensions(hooks: EditorHooks): Extension[] {
         return true;
       },
       mousedown(e, view) {
-        if (e.button !== 0 || e.shiftKey || e.altKey) return false;
+        if ((e.button !== 0 && e.button !== 1) || e.shiftKey || e.altKey) return false;
         const pos = view.posAtCoords(e);
         if (pos === null) return false;
-        if (!followAt(view, pos, hooks, isMac ? e.metaKey : e.ctrlKey) && !openTagAt(view, pos, hooks)) return false;
+        // Ctrl or Cmd with the click, or the middle button, opens the link in a new tab.
+        const mod = isMac ? e.metaKey : e.ctrlKey;
+        const inNewTab = mod || e.button === 1;
+        if (!followAt(view, pos, hooks, mod, inNewTab) && (e.button !== 0 || !openTagAt(view, pos, hooks))) return false;
         e.preventDefault();
         return true;
       },

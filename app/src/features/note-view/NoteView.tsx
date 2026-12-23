@@ -10,6 +10,8 @@ import { Backlinks } from "../backlinks/Backlinks";
 import { RecordPanel } from "../record/RecordPanel";
 import { panelOnScreen } from "../workspace/panelsOnScreen";
 import { NoteNav } from "../history/NoteNav";
+import { NoteTabs } from "../tabs/NoteTabs";
+import { openBeside } from "../tabs/noteTabs";
 import { FolderOpenIcon } from "../icons";
 import { StartActions } from "../start/StartActions";
 import { previewBadge, statusBadge } from "./badges";
@@ -116,6 +118,9 @@ const suggest: Suggestions = {
 export function NoteView(props: { path?: string; properties?: NotePropertiesPlace } = {}) {
   return (
     <div class="note-pane">
+      <Show when={!props.path && state.info}>
+        <NoteTabs />
+      </Show>
       <Show
         when={state.info}
         fallback={
@@ -152,9 +157,9 @@ export function NoteView(props: { path?: string; properties?: NotePropertiesPlac
                 properties={(place, close) => <RecordPanel path={path()} place={place} onClose={close} />}
                 propertiesPlace={props.properties}
                 onPathChange={notePathChanged}
-                onFollowLink={(target, position) => {
+                onFollowLink={(target, position, inNewTab) => {
                   const decoded = linkTarget(target);
-                  void followLink(decoded, async () => {
+                  const follow = () => followLink(decoded, async () => {
                     const plainNotePath = decoded.split("#", 1)[0]!;
                     if (position === undefined) {
                       setState("notice", `No note called “${decoded}” in this folder.`);
@@ -167,6 +172,7 @@ export function NoteView(props: { path?: string; properties?: NotePropertiesPlac
                       plainNotePath,
                     });
                   });
+                  void (inNewTab ? openBeside(follow) : follow());
                 }}
                 onInstantiate={(schemaId, created) => openConstructorCreation({
                   schemaId,
