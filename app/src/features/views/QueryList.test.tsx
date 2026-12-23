@@ -139,6 +139,16 @@ describe("QueryList", () => {
     expect(open).toHaveBeenCalledWith(second);
   });
 
+  it("opens an entry that is clicked", async () => {
+    const open = vi.fn();
+    dispose = render(() => <QueryList view={view} rows={[row(0), row(1)]} onOpenEntry={open} />, root);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    root.querySelectorAll<HTMLElement>("[role='option']")[1].click();
+    expect(open).toHaveBeenCalledOnce();
+    expect(open).toHaveBeenCalledWith(row(1));
+  });
+
   it("announces an empty result without creating an empty option", () => {
     dispose = render(() => <QueryList view={view} rows={[]} />, root);
     expect(root.querySelector("[role='status']")?.textContent).toBe("No entries.");
