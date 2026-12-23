@@ -107,7 +107,7 @@ export function Workspace() {
     api, saved, panels, applied, writes, shellDimensions, workspaceSized, setMainAreaVisible, showAreas, clearAreas, shapeOf,
   });
   const commands = createSpaceCommands({
-    shell: shellElement, root: () => root, saved, spaces, docks, applied, timing, areaApis, declaredDockAreas,
+    shell: shellElement, root: () => root, saved, spaces, docks, applied, timing, areaApis, declaredDockAreas, dockAreas,
     floatingPieces, setProblemsShown,
   });
   onMount(() => mountRootDock(shell, root, {

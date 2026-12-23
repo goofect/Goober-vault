@@ -48,7 +48,7 @@ export function mountRootDock(shell: HTMLDivElement, root: HTMLDivElement, deps:
   const { isDockFolded, setDockFolded } = deps.docks;
   const { createComponentFor } = deps.moves;
   const { cancelLayoutWrite, scheduleLayoutWrite } = deps.writes;
-  const { showProblems, onShowPanel, onFill, onFold } = deps.commands;
+  const { showProblems, onShowPanel, onFill, onFold, onSide } = deps.commands;
   const { activePanelsByGroup, activePanelRevisionsByGroup, nextActivePanelRevision, rememberActivePanels } = deps.panels;
 
   const detachTransitionRoot = attachWorkspaceTransitionRoot(shell);
@@ -83,6 +83,7 @@ export function mountRootDock(shell: HTMLDivElement, root: HTMLDivElement, deps:
   window.addEventListener("panel:show", onShowPanel);
   window.addEventListener("workspace:fill", onFill);
   window.addEventListener("workspace:fold", onFold);
+  window.addEventListener("workspace:side", onSide);
   const dock = createDockview(root, {
     proportionalLayout: true,
     theme,
@@ -236,6 +237,7 @@ export function mountRootDock(shell: HTMLDivElement, root: HTMLDivElement, deps:
     window.removeEventListener("panel:show", onShowPanel);
     window.removeEventListener("workspace:fill", onFill);
     window.removeEventListener("workspace:fold", onFold);
+    window.removeEventListener("workspace:side", onSide);
     setFilledSpace(null);
     cancelLayoutWrite();
     registerAreaApi("root", null);
