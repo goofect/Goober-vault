@@ -9,6 +9,8 @@ import { guardFileDrops } from "./features/editor/imageInsert";
 import { loadSplitCheck } from "./features/editor/splitCheck";
 import { loadActiveTheme } from "./features/theme/apply";
 import { handleLooksEvent, refreshLooks } from "./features/looks/looks";
+import { applyGuards } from "./state/guards";
+import { applyIconNames } from "./state/iconNames";
 import { setVaultLifecycle } from "./state/lifecycle";
 import { handleVaultEvent, reopenLastFolder, setState, state } from "./state/vault";
 import "./styles/index.css";
@@ -33,6 +35,8 @@ setVaultLifecycle({
 });
 
 installKeys();
+applyGuards();
+applyIconNames();
 guardFileDrops(window);
 // Tooltips load apart from the startup bundle: nothing is pointed at before the first paint.
 void import("./features/icons/tooltip").then(({ installTooltips }) =>
