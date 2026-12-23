@@ -34,4 +34,6 @@
   --radius-md: var(--radius);
   --radius-sm: var(--radius-small);
   --spacing: var(--space);
+  /* Plain `border` utilities follow the look's line width. */
+  --default-border-width: var(--border-width);
 }
