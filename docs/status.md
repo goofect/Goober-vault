@@ -271,7 +271,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-WRK-30 | verified | `LookPanel.test.tsx`, `color.test.ts`, "carries the tags of rules and the note's own look, and says when the look sets colors" in `Editor.test.tsx`, `a_look_is_one_block_and_the_rest_of_the_file_stays`, `a_look_stays_out_of_the_note_and_follows_a_rename`, `a_note_with_only_a_look_is_asked_about_when_it_is_moved_outside_the_app`, `a_checkpoint_keeps_the_newest_look_of_each_note` (CI). Tried in the app on Linux only. File tree rows carry the look's tag, but not yet the tags of rules |
 | REQ-WRK-31 | verified | `spaceDress.test.ts`, "styles the note's space, then every space, and undoes each where it was made" in `LookPanel.test.tsx`, "styles a line, and undoes it" in `Arrange.test.tsx`, "projects the selected registry layout, reloads a refreshed document, and returns to fallback" in `Workspace.test.tsx`, `a_space_can_have_a_look_and_a_line_its_own_style`, `a_look_is_given_to_a_space_and_taken_away`, `arranging_writes_lines_and_leaves_looks_on_their_spaces`, `a_space_and_every_space_have_looks_of_their_own` (CI). Tried in the real app on Linux, light and dark |
 | REQ-WRK-32 | verified | `ButtonsPanel.test.tsx`, "puts a heading and buttons in a space, and says what they do" and "keeps the size of a space drawn too thin to stretch" in `Arrange.test.tsx`, `buttons_and_a_heading_are_panels_and_a_bad_button_is_reported` (CI). Tried in the real app on Linux |
-| REQ-WRK-33 | verified | `noteHistory.test.tsx` (CI). Tried in the real app on Linux |
+| REQ-WRK-33 | verified | `noteHistory.test.tsx` (CI). Arrows and keys tried in the real app on Linux, where the web view does not pass the side buttons on |
 
 ## EXT: Extensions and CLI
 

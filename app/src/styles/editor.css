@@ -55,7 +55,7 @@
 .editor-crumb { @apply mr-1 min-w-0 overflow-hidden text-ellipsis; flex: 0 100 auto; }
 .editor-crumb-current { @apply min-w-0 overflow-hidden text-ellipsis text-fg; flex: 0 1 auto; unicode-bidi: plaintext; }
 .note-nav { @apply flex flex-none; margin-inline-start: calc(-2 * var(--space)); }
-.note-nav-button { @apply inline-flex flex-none items-center justify-center rounded-sm; width: var(--button-height); height: var(--button-height); }
+.note-nav-button { @apply inline-flex flex-none items-center justify-center p-0 border-0 rounded-sm bg-transparent; width: var(--button-height); height: var(--button-height); color: inherit; }
 .note-nav-button:hover:not(:disabled) { @apply bg-bg-raised text-fg; }
 .note-nav-button:disabled { opacity: 0.4; }
 .editor-status { @apply whitespace-nowrap text-right; min-width: 110px; }
