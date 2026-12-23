@@ -1,0 +1,21 @@
+{
+  "format": 2,
+  "id": "poster",
+  "name": "Poster",
+  "theme": "poster",
+  "status": {
+    "place": "top",
+    "items": [{ "label": "New", "command": "new-note" }, { "label": "Search", "command": "search" }, "layout"]
+  },
+  "root": {
+    "type": "column",
+    "weights": [1, 4],
+    "children": [
+      { "type": "row", "weights": [3, 2], "children": [
+        { "tabs": [{ "kind": "heading", "text": "Index" }] },
+        { "tabs": [{ "kind": "buttons", "items": [{ "label": "Open", "command": "note.open" }, { "label": "Back", "command": "note.back" }] }] }
+      ] },
+      { "tabs": [{ "kind": "editor" }] }
+    ]
+  }
+}

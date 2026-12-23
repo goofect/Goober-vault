@@ -35,6 +35,7 @@ import { attachWorkspaceTransitionRoot, runWorkspaceTransition, skipWorkspaceTra
 import { frameTask } from "./frameTask";
 import { acceptsPanelDrop, createPanelGroupDragGhost, draggedPanelId, setPanelDragPayload } from "./workspaceDnd";
 import { FALLBACK_LAYOUT_KEY, FALLBACK_PANEL_IDS, fallbackLayoutDocument } from "./fallbackLayout";
+import { activeLayout } from "./layoutSetting";
 import { findPanel, findProblems, PROBLEMS_DOCK, PROBLEMS_PANEL, withoutProblems, withProblems } from "./problemsDock";
 import { nameTabs } from "./tabHooks";
 
@@ -445,7 +446,8 @@ const shapeOf = (raw: unknown) => {
     const { look: _look, line: _line, ...rest } = node as Record<string, unknown>;
     return Array.isArray(rest.children) ? { ...rest, children: rest.children.map(plain) } : rest;
   };
-  const { root, docks, ...rest } = raw as Record<string, unknown>;
+  // The status bar, the theme and the note bar are drawn around the panels, so they rebuild none.
+  const { root, docks, status: _status, theme: _theme, note_bar: _noteBar, ...rest } = raw as Record<string, unknown>;
   const sides = docks !== null && typeof docks === "object" ? Object.entries(docks).map(([side, dock]) => [side, plain(dock)]) : docks;
   return { whole: JSON.stringify(raw), plain: JSON.stringify([rest, plain(root), sides]) };
 };
@@ -1666,6 +1668,8 @@ export function Workspace() {
       class="workspace workspace-shell"
       aria-label="Workspace"
       data-fallback={fallbackProtected() ? "" : undefined}
+      data-layout={state.activeLayoutId ?? undefined}
+      data-note-bar={activeLayout()?.spec.note_bar_hidden ? "hidden" : undefined}
       inert={arrangeOpen()}
       ref={shell}
       onClick={openStrip}

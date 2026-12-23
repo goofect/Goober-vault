@@ -2425,3 +2425,124 @@ fn arranging_writes_lines_and_leaves_looks_on_their_spaces() {
         );
     }
 }
+
+#[test]
+fn the_status_bar_setting_is_read_and_what_cannot_be_is_reported() {
+    let file = |status: Value| {
+        parse(
+            json!({ "format": 2, "id": "main", "root": { "tabs": [{ "kind": "editor" }] }, "status": status }),
+        )
+    };
+    let plain =
+        parse(json!({ "format": 2, "id": "main", "root": { "tabs": [{ "kind": "editor" }] } }));
+    assert_eq!(plain.spec.status, None);
+    let document = file(json!({ "place": "top", "items": [
+        "arrange", { "command": "new-note", "label": "Add" }, "arrange", "clock", { "label": "Nothing" }, "notes"
+    ] }));
+    let status = document.spec.status.unwrap();
+    assert_eq!(status.place, LayoutStatusPlace::Top);
+    let items = status.items.unwrap();
+    assert_eq!(items.len(), 3);
+    assert_eq!(items[0], LayoutStatusItem::Part(LayoutStatusPart::Arrange));
+    assert!(
+        matches!(&items[1], LayoutStatusItem::Button(button) if button.command.as_deref() == Some("new-note"))
+    );
+    assert_eq!(document.diagnostics.len(), 3);
+    assert!(
+        document
+            .diagnostics
+            .iter()
+            .all(|each| each.code == "layout_status_invalid")
+    );
+    for (status, path) in [
+        (json!("top"), "/status"),
+        (json!({ "place": "left" }), "/status/place"),
+        (json!({ "items": "notes" }), "/status/items"),
+    ] {
+        let document = file(status);
+        assert_eq!(document.diagnostics[0].path, path);
+    }
+}
+
+#[test]
+fn the_status_bar_is_moved_and_put_back_keeping_what_this_version_does_not_know() {
+    let file = arranged_file();
+    let set = |file: &Value, status: Value| {
+        arrange(file, json!({ "op": "set_status", "status": status })).unwrap()
+    };
+    let edited = set(&file, json!({ "place": "top", "items": ["notes"] }));
+    assert_eq!(
+        edited["status"],
+        json!({ "place": "top", "items": ["notes"] })
+    );
+    assert_eq!(set(&edited, Value::Null), file);
+    let mut known = edited.clone();
+    known["status"]["later"] = json!(true);
+    assert_eq!(
+        set(&known, json!({ "place": "hidden" }))["status"],
+        json!({ "place": "hidden", "later": true })
+    );
+}
+
+#[test]
+fn a_layout_names_a_theme_and_hides_the_note_bar() {
+    let file = |theme: Value, note_bar: Value| {
+        parse(
+            json!({ "format": 2, "id": "main", "root": { "tabs": [{ "kind": "editor" }] },
+            "theme": theme, "note_bar": note_bar }),
+        )
+    };
+    let named = file(json!("quiet.one"), json!("hidden"));
+    assert_eq!(named.spec.theme.as_deref(), Some("quiet.one"));
+    assert_eq!(named.spec.note_bar_hidden, Some(true));
+    assert!(named.diagnostics.is_empty(), "{:?}", named.diagnostics);
+
+    let bad = file(json!("../x"), json!(true));
+    assert_eq!(bad.spec.theme, None);
+    assert_eq!(bad.spec.note_bar_hidden, None);
+    let codes: Vec<&str> = bad.diagnostics.iter().map(|d| d.code.as_str()).collect();
+    assert_eq!(codes, ["layout_theme_invalid", "layout_note_bar_invalid"]);
+
+    let plain = arranged_file();
+    let edit = |file: &Value, change: Value| arrange(file, change);
+    let themed = edit(&plain, json!({ "op": "set_theme", "theme": "quiet" })).unwrap();
+    let hidden = edit(&themed, json!({ "op": "set_note_bar", "hidden": true })).unwrap();
+    assert_eq!(hidden["theme"], "quiet");
+    assert_eq!(hidden["note_bar"], "hidden");
+    let cleared = edit(&hidden, json!({ "op": "set_theme", "theme": null })).unwrap();
+    let shown = edit(&cleared, json!({ "op": "set_note_bar", "hidden": false })).unwrap();
+    assert_eq!(shown, plain);
+    assert!(edit(&plain, json!({ "op": "set_theme", "theme": "a/b" })).is_err());
+}
+
+/// Four designs that share nothing but the app. Their themes are beside them in `fixtures/designs`.
+#[test]
+fn the_contrasting_designs_load_with_nothing_to_report() {
+    for (id, text) in [
+        (
+            "quiet",
+            include_str!("../../../../fixtures/designs/layouts/quiet.json"),
+        ),
+        (
+            "workbench",
+            include_str!("../../../../fixtures/designs/layouts/workbench.json"),
+        ),
+        (
+            "cards",
+            include_str!("../../../../fixtures/designs/layouts/cards.json"),
+        ),
+        (
+            "poster",
+            include_str!("../../../../fixtures/designs/layouts/poster.json"),
+        ),
+    ] {
+        let document = parse_layout(text.as_bytes(), id).unwrap();
+        assert_eq!(document.spec.id, id);
+        assert_eq!(document.spec.theme.as_deref(), Some(id));
+        assert!(
+            document.diagnostics.is_empty(),
+            "{id}: {:?}",
+            document.diagnostics
+        );
+    }
+}

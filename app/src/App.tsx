@@ -1,6 +1,8 @@
 import { ContextMenu } from "./features/file-tree/ContextMenu";
 import { CommandPalette } from "./features/commands/CommandPalette";
 import { StatusBar } from "./features/metrics/StatusBar";
+import { followLayoutTheme } from "./features/theme/layoutTheme";
+import { statusPlace } from "./features/metrics/statusSetting";
 import { lazy, Show, Suspense } from "solid-js";
 import { state } from "./state/vault";
 import { defineRelationRequest, defineTypeRequest, newConceptRequest } from "./features/definitions/dialogState";
@@ -22,6 +24,7 @@ const LookPanel = lazy(() => import("./features/looks/LookPanel").then(({ LookPa
 const LibraryDrawer = lazy(() => import("./features/library/LibraryDrawer").then(({ LibraryDrawer: component }) => ({ default: component })));
 
 export function App() {
+  followLayoutTheme();
   return (
     <div
       class="app"
@@ -31,6 +34,10 @@ export function App() {
       data-layout-maker-open={layoutMakerOpen() ? "" : undefined}
       data-look-open={lookPanelFor() ? "" : undefined}
     >
+      {/* Before the workspace when on top, so reading and Tab order match what is seen. */}
+      <Show when={statusPlace() === "top"}>
+        <StatusBar />
+      </Show>
       <Suspense fallback={<div class="workspace" aria-label="Workspace" aria-busy="true" />}>
         <Workspace />
       </Suspense>
@@ -49,7 +56,9 @@ export function App() {
           <LibraryDrawer />
         </Suspense>
       </Show>
-      <StatusBar />
+      <Show when={statusPlace() !== "top"}>
+        <StatusBar />
+      </Show>
       <ContextMenu />
       <CommandPalette />
       <Suspense>

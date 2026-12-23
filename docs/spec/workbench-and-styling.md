@@ -90,6 +90,35 @@ With the keyboard, Tab reaches every name and line. Enter opens what a click ope
 
 **Layouts.** The names along the top switch between layouts. "New" makes one that is a single empty space. A new or emptied layout is used once it holds a panel, and an empty space is left out of the workbench. The first change made on the fallback creates a layout file.
 
+## Status bar
+
+A layout may carry `status` (`REQ-WRK-43`):
+
+```json
+"status": { "place": "top", "items": ["notes", { "command": "new-note", "label": "Add" }, "layout"] }
+```
+
+`place` is `bottom` (the usual), `top` or `hidden`. `items` names what shows, in order: `notes`, `layout`, `arrange`, `position`, and buttons written as in a `buttons` panel. Without `items` the first four show. A value that cannot be used is reported as `layout_status_invalid`.
+
+Right-click the bar to hide or show an item, move the one under the pointer, move the bar, hide it, or reset it. The `status.*` commands do the same apart from moving one item. Errors, problem counts, unsaved notes and other warnings are not items: they always show, and a hidden bar returns while there is one.
+
+The first change made on the built-in layout saves it as a layout file and switches to it. A read-only folder writes nothing.
+
+## A layout as a whole design
+
+A layout says where things are. It may also say what they look like and how much of the frame shows, so that two layouts can be two unrelated designs.
+
+```json
+{ "format": 2, "id": "quiet", "theme": "quiet", "note_bar": "hidden", "status": { "place": "hidden" },
+  "root": { "tabs": [{ "kind": "editor" }] } }
+```
+
+`theme` is the ID of a file in `.notes-app/themes/` (`REQ-WRK-44`). While the layout is in use it stands ahead of this device's choice and `bindings.json`. A value that is not an ID is reported as `layout_theme_invalid` and ignored.
+
+`note_bar` is `shown` (the usual) or `hidden` (`REQ-WRK-45`). The command `layout.note_bar` changes it. A hidden bar returns while the note cannot be saved, is in conflict, is read only, has stopped syncing or has a notice. Back and forward, and styling the note, keep their commands and keys. Another value is reported as `layout_note_bar_invalid`.
+
+The status bar is set with `status`, and the arrangement with `root` and `docks`. The app ships no layouts or themes besides its own look.
+
 ## Commands and keys
 
 Every action is a command in one registry, run from the palette or a key. `keymap.json` lies over the built-in bindings (`REQ-WRK-10`). A `when` clause joins atoms with `&&`: `panel:<kind>`, `selection`, `dirty`, `clean`, `schema:<id>`, each negatable with `!` (`REQ-WRK-11`). Schema matching order picks values, not `when` atoms, so a note that matches two schemas satisfies both. A key pressed while an input method is composing, such as the Enter that accepts a candidate, belongs to the input method: it runs no command and confirms no field.

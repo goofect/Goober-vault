@@ -1,0 +1,13 @@
+{
+  "format": 2,
+  "id": "workbench",
+  "name": "Workbench",
+  "theme": "workbench",
+  "status": { "place": "bottom", "items": ["notes", "position", "layout"] },
+  "root": { "tabs": [{ "kind": "editor" }] },
+  "docks": {
+    "left": { "tabs": [{ "kind": "file_tree" }], "size": 0.18 },
+    "right": { "tabs": [{ "kind": "record", "follow_focus": true }], "size": 0.2 },
+    "bottom": { "tabs": [{ "kind": "diagnostics" }], "size": 0.2 }
+  }
+}
