@@ -368,14 +368,18 @@ fn run_css(command: CssCommand, json: bool) -> Result<(), CliError> {
     let text = |error: notes_core::Error| error.to_string();
     let (vault, data_dir, switch) = match command {
         CssCommand::Check { vault } => {
-            let problems = free_form::check(&vault).map_err(text)?.problems;
+            // A device's own theme choice is not read here: the vault's bound theme is.
+            let theme = free_form::chosen_theme(&vault, None);
+            let problems = free_form::check(&vault, theme.as_deref())
+                .map_err(text)?
+                .problems;
             if problems.is_empty() || !json {
                 print_validation_report(&problems, json)?;
             }
             return match problems.len() {
                 0 => Ok(()),
                 count => Err(CliError::WithOutput {
-                    message: format!("{count} problems in {}", free_form::STYLESHEET_PATH),
+                    message: format!("{count} problems in the vault's stylesheets"),
                     output: serde_json::json!({ "diagnostics": problems }),
                     exit_code: 1,
                 }),
@@ -401,10 +405,11 @@ fn run_css(command: CssCommand, json: bool) -> Result<(), CliError> {
         }
         return Ok(());
     }
-    let mut loaded = free_form::load(&vault, Some(&store)).map_err(text)?;
+    let theme = free_form::chosen_theme(&vault, None);
+    let mut loaded = free_form::load(&vault, Some(&store), theme.as_deref()).map_err(text)?;
     if !loaded.load.enabled {
         // The file is still worth describing while it is off.
-        let file = free_form::check(&vault).map_err(text)?;
+        let file = free_form::check(&vault, theme.as_deref()).map_err(text)?;
         loaded.size = file.size;
         loaded.problems.extend(file.problems);
     }
