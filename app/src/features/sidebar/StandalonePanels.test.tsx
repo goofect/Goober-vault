@@ -64,7 +64,7 @@ describe("panels of their own (REQ-WRK-27)", () => {
     await settle();
     expect(root.querySelector(".tag-row")!.textContent).toContain("topic");
     setState({ query: "#topic", hits: [{ key: "a", kind: "name", path: "Alpha.md", line: null, snippet: "" }] as never });
-    expect(root.querySelector(".result")!.textContent).toContain("Alpha.md");
+    expect(root.querySelector(".result")!.textContent).toContain("Alpha");
     root.querySelector<HTMLButtonElement>(".side-panel-back")!.click();
     await settle();
     expect(root.querySelector(".tag-list")).not.toBeNull();

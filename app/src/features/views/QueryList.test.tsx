@@ -155,3 +155,20 @@ describe("QueryList", () => {
     expect(root.querySelector("[role='option']")).toBeNull();
   });
 });
+
+describe("QueryList rows", () => {
+  it("names the folder of an entry in one, and nothing for one at the top", async () => {
+    const root = document.createElement("div");
+    document.body.append(root);
+    const view = { id: "v", name: "v", kind: "list", fields: [] } as never;
+    const rows = ["Alpha.md", "Group/Nested/Entry.md"].map((note) => ({
+      entity_id: note, note, modified: null, block_id: null, kind: null, properties: [], formulas: {},
+    }));
+    document.documentElement.style.setProperty("--list-row-height", "64px");
+    const dispose = render(() => <QueryList view={view} rows={rows} />, root);
+    await vi.waitFor(() => expect(root.querySelectorAll("[role='option']")).toHaveLength(2));
+    expect([...root.querySelectorAll(".query-list-path")].map((path) => path.textContent)).toEqual(["Group/Nested"]);
+    dispose();
+    root.remove();
+  });
+});
