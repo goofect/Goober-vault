@@ -449,11 +449,27 @@ where
         request: &crate::views::SavedViewRequest,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<crate::views::SavedViewResult> {
+        self.run_saved_view_filtered(vault, request, None, cancelled)
+    }
+
+    /// As `run_saved_view`, keeping only the rows of a list or table that hold `filter`.
+    pub(crate) fn run_saved_view_filtered(
+        &self,
+        vault: &Vault,
+        request: &crate::views::SavedViewRequest,
+        filter: Option<&str>,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<crate::views::SavedViewResult> {
         check_saved_view_cancelled(cancelled)?;
         if request.page_size == 0 || request.page_size > 1000 {
             return Err(Error::InvalidQuery(
                 "saved view page size must be between 1 and 1,000".into(),
             ));
+        }
+        if filter.is_some_and(|text| text.chars().count() > MAX_VIEW_FILTER_CHARS) {
+            return Err(Error::InvalidQuery(format!(
+                "a view filter holds at most {MAX_VIEW_FILTER_CHARS} characters"
+            )));
         }
         let registry = crate::views::SavedViewRegistry::load(vault.root());
         let mut view = match &request.view {
@@ -666,6 +682,16 @@ where
             view.fields.clone()
         };
         let available_fields = self.declared_fields_for_rows(&matches)?;
+        // After the columns are chosen, so typing does not change which ones are offered.
+        if let Some(text) = filter.filter(|text| !text.is_empty())
+            && matches!(
+                view.kind,
+                crate::views::SavedViewKind::List | crate::views::SavedViewKind::Table
+            )
+        {
+            let text = text.to_lowercase();
+            matches.retain(|row| saved_view_row_holds(row, &fields, &text));
+        }
         let default_sort = [
             crate::views::SavedViewSort {
                 field: crate::views::SavedViewField::File {
