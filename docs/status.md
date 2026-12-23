@@ -286,6 +286,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-WRK-39 | verified | `StartActions.test.tsx` (CI). Tried in the real app on Linux |
 | REQ-WRK-40 | verified | `iconNames.test.ts` (CI). Tried in the real app on Linux |
 | REQ-WRK-41 | verified | "puts them where the layout says, and opens the card for hidden ones when asked" in `Editor.test.tsx`, `RecordPanel.test.tsx`, "chooses where a note keeps its properties" in `Arrange.test.tsx`, "tells a note's panel where the properties go, and says nothing of it otherwise" in `layoutProjection.test.ts`, `a_note_says_where_its_properties_go_and_an_unknown_place_is_reported` (CI). Tried in the real app on Linux, light and dark |
+| REQ-WRK-42 | verified | `noteHistory.test.tsx` (CI). Arrows and keys tried in the real app on Linux, where the web view does not pass the side buttons on |
 
 ## EXT: Extensions and CLI
 

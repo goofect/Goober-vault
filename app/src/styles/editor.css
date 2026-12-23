@@ -62,6 +62,7 @@
 .editor-path { @apply flex flex-1 min-w-0 whitespace-nowrap; flex-basis: 6rem; }
 .editor-crumb { @apply mr-1 min-w-0 overflow-hidden text-ellipsis; flex: 0 100 auto; }
 .editor-crumb-current { @apply min-w-0 overflow-hidden text-ellipsis text-fg; flex: 0 1 auto; unicode-bidi: plaintext; }
+.note-nav { @apply flex flex-none; margin-inline-start: calc(-2 * var(--space)); }
 .editor-status { @apply whitespace-nowrap text-right; min-width: 110px; }
 /* Saving is automatic, so "Saved" says nothing: only other states show. */
 .editor-status[data-state="clean"] { visibility: hidden; }
