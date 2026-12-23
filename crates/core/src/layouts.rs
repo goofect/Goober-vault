@@ -172,6 +172,26 @@ pub struct LayoutArrangedDock {
     pub line: Option<LayoutLine>,
 }
 
+/// How a picture fills its space.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+pub enum LayoutPictureFit {
+    /// All of it shows.
+    Contain,
+    /// It fills the space, and what does not fit is cut off.
+    Cover,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+pub enum LayoutOrnament {
+    Burst,
+    Sparkle,
+    Curl,
+    Dots,
+    Arch,
+}
+
 /// The corner of the window a floating piece is measured from.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case")]
@@ -648,6 +668,47 @@ pub enum LayoutPanelEntry {
         #[ts(type = "unknown")]
         raw: Value,
     },
+    /// A few lines of plain text (REQ-WRK-37).
+    Text {
+        id: String,
+        name: String,
+        text: String,
+        #[ts(type = "unknown")]
+        raw: Value,
+    },
+    /// An image of the folder, by name or path. Empty until one is chosen.
+    Picture {
+        id: String,
+        name: String,
+        image: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        fit: Option<LayoutPictureFit>,
+        #[ts(type = "unknown")]
+        raw: Value,
+    },
+    /// A rule along the longer side of its space.
+    Line {
+        id: String,
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        line: Option<LayoutLine>,
+        #[ts(type = "unknown")]
+        raw: Value,
+    },
+    /// One of the drawn shapes the app supplies.
+    Ornament {
+        id: String,
+        name: String,
+        ornament: LayoutOrnament,
+        /// `#rrggbb`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        color: Option<String>,
+        #[ts(type = "unknown")]
+        raw: Value,
+    },
     Editor {
         id: String,
         name: String,
@@ -765,6 +826,10 @@ impl LayoutPanelEntry {
             Self::Links { .. } => "links",
             Self::Buttons { .. } => "buttons",
             Self::Heading { .. } => "heading",
+            Self::Text { .. } => "text",
+            Self::Picture { .. } => "picture",
+            Self::Line { .. } => "line",
+            Self::Ornament { .. } => "ornament",
             Self::Editor { .. } => "editor",
             Self::Record { .. } => "record",
             Self::List { .. } => "list",
@@ -786,6 +851,10 @@ impl LayoutPanelEntry {
             | Self::Links { id, .. }
             | Self::Buttons { id, .. }
             | Self::Heading { id, .. }
+            | Self::Text { id, .. }
+            | Self::Picture { id, .. }
+            | Self::Line { id, .. }
+            | Self::Ornament { id, .. }
             | Self::Editor { id, .. }
             | Self::Record { id, .. }
             | Self::List { id, .. }
@@ -807,6 +876,10 @@ impl LayoutPanelEntry {
             | Self::Links { name, .. }
             | Self::Buttons { name, .. }
             | Self::Heading { name, .. }
+            | Self::Text { name, .. }
+            | Self::Picture { name, .. }
+            | Self::Line { name, .. }
+            | Self::Ornament { name, .. }
             | Self::Editor { name, .. }
             | Self::Record { name, .. }
             | Self::List { name, .. }
@@ -828,6 +901,10 @@ impl LayoutPanelEntry {
             | Self::Links { raw, .. }
             | Self::Buttons { raw, .. }
             | Self::Heading { raw, .. }
+            | Self::Text { raw, .. }
+            | Self::Picture { raw, .. }
+            | Self::Line { raw, .. }
+            | Self::Ornament { raw, .. }
             | Self::Editor { raw, .. }
             | Self::Record { raw, .. }
             | Self::List { raw, .. }
@@ -872,6 +949,10 @@ impl LayoutPanelEntry {
             | Self::Links { name, .. }
             | Self::Buttons { name, .. }
             | Self::Heading { name, .. }
+            | Self::Text { name, .. }
+            | Self::Picture { name, .. }
+            | Self::Line { name, .. }
+            | Self::Ornament { name, .. }
             | Self::Editor { name, .. }
             | Self::Record { name, .. }
             | Self::List { name, .. }
@@ -4400,6 +4481,61 @@ fn parse_panel(
                 raw,
             }
         }
+        "text" => {
+            let text = match object.get("text") {
+                None => String::new(),
+                Some(Value::String(text)) => text.clone(),
+                Some(_) => return binding_invalid(),
+            };
+            LayoutPanelEntry::Text {
+                id,
+                name,
+                text,
+                raw,
+            }
+        }
+        "picture" => {
+            let image = match object.get("image") {
+                None => String::new(),
+                Some(Value::String(image)) => image.clone(),
+                Some(_) => return binding_invalid(),
+            };
+            let fit = match object.get("fit").map(LayoutPictureFit::deserialize) {
+                None => None,
+                Some(Ok(fit)) => Some(fit),
+                Some(Err(_)) => return binding_invalid(),
+            };
+            LayoutPanelEntry::Picture {
+                id,
+                name,
+                image,
+                fit,
+                raw,
+            }
+        }
+        "line" => LayoutPanelEntry::Line {
+            line: parse_layout_line(object, path, diagnostics),
+            id,
+            name,
+            raw,
+        },
+        "ornament" => {
+            let Some(Ok(ornament)) = object.get("ornament").map(LayoutOrnament::deserialize) else {
+                return binding_invalid();
+            };
+            let color = match object.get("color") {
+                None => None,
+                Some(Value::String(color)) if valid_line_color(color) => Some(color.clone()),
+                Some(_) => return binding_invalid(),
+            };
+            LayoutPanelEntry::Ornament {
+                id,
+                name,
+                ornament,
+                color,
+                raw,
+            }
+        }
         "editor" | "record" => {
             if ["source", "scope", "view"]
                 .iter()
@@ -4646,6 +4782,10 @@ fn panel_label(kind: &str) -> Option<&'static str> {
         "links" => Some("Links"),
         "buttons" => Some("Buttons"),
         "heading" => Some("Heading"),
+        "text" => Some("Text"),
+        "picture" => Some("Picture"),
+        "line" => Some("Line"),
+        "ornament" => Some("Ornament"),
         "canvas" => Some("Canvas"),
         _ => None,
     }

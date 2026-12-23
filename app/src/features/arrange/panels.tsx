@@ -68,25 +68,25 @@ function Contents(props: Holding) {
   );
   return (
     <>
-        <fieldset>
-          <legend>Tick more than one to get tabs</legend>
-          <For each={PANEL_CHOICES}>{check}</For>
-          <For each={others()}>
-            {(item) => (
-              <label class="arrange-check">
-                <input type="checkbox" checked onChange={() => props.toggle({ key: "", label: "", panel: item.panel }, item.uid)} />
-                <span>{labelOf(item)}</span>
-              </label>
-            )}
-          </For>
-        </fieldset>
-        <Index each={props.items.filter(({ panel }) => ["heading", "buttons", "editor"].includes(String(panel.kind)))}>
-          {(item) => <PieceEditor item={item()} change={(panel) => props.rewrite(item().uid, panel)} />}
-        </Index>
-        <fieldset>
-          <legend>Your saved views</legend>
-          <For each={viewChoices(props.views)} fallback={<p>Views you save will be listed here.</p>}>{check}</For>
-        </fieldset>
+      <Index each={props.items.filter(({ panel }) => ["heading", "text", "picture", "line", "ornament", "buttons", "editor"].includes(String(panel.kind)))}>
+        {(item) => <PieceEditor item={item()} change={(panel) => props.rewrite(item().uid, panel)} />}
+      </Index>
+      <fieldset>
+        <legend>Tick more than one to get tabs</legend>
+        <For each={PANEL_CHOICES}>{check}</For>
+        <For each={others()}>
+          {(item) => (
+            <label class="arrange-check">
+              <input type="checkbox" checked onChange={() => props.toggle({ key: "", label: "", panel: item.panel }, item.uid)} />
+              <span>{labelOf(item)}</span>
+            </label>
+          )}
+        </For>
+      </fieldset>
+      <fieldset>
+        <legend>Your saved views</legend>
+        <For each={viewChoices(props.views)} fallback={<p>Views you save will be listed here.</p>}>{check}</For>
+      </fieldset>
     </>
   );
 }

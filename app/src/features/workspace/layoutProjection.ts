@@ -86,7 +86,7 @@ type ProjectionContext = {
 };
 
 const panelKinds = new Set([
-  "file_tree", "editor", "record", "list", "table", "board", "tree", "canvas", "diagnostics", "search", "tags", "outline", "links", "buttons", "heading",
+  "file_tree", "editor", "record", "list", "table", "board", "tree", "canvas", "diagnostics", "search", "tags", "outline", "links", "buttons", "heading", "text", "picture", "line", "ornament",
 ]);
 
 function componentForPanel(kind: string): string {
@@ -292,6 +292,11 @@ function panelId(context: ProjectionContext, panel: LayoutPanelEntry, path: stri
       ...( "view" in panel ? { view: panel.view } : {}),
       ...( "items" in panel ? { items: panel.items.map((item) => ({ ...item })) } : {}),
       ...( "text" in panel ? { text: panel.text } : {}),
+      ...( "image" in panel ? { image: panel.image } : {}),
+      ...( "fit" in panel && panel.fit ? { fit: panel.fit } : {}),
+      ...( "line" in panel && panel.line ? { line: panel.line } : {}),
+      ...( "ornament" in panel ? { ornament: panel.ornament } : {}),
+      ...( "color" in panel && panel.color ? { color: panel.color } : {}),
       ...( "properties" in panel && panel.properties ? { properties: panel.properties } : {}),
       ...( "tree" in panel && panel.tree ? { tree: panel.tree } : {}),
     },
