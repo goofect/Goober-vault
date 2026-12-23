@@ -412,6 +412,81 @@ describe("Arrange", () => {
     closeLookPanel();
   });
 
+  it("floats what a space holds, moves and sizes it, and puts it back", async () => {
+    await open("alpha");
+    spaceAt(0).querySelector<HTMLButtonElement>(".arrange-name")!.click();
+    await settle();
+    button("Float over the window").click();
+    await settle();
+
+    // The other space takes the room, and the piece lies where its space was.
+    expect(json("alpha").root).toEqual({ tabs: [{ kind: "editor" }] });
+    expect(json("alpha").floating).toEqual([{ tabs: [{ kind: "file_tree" }], x: 12, y: 12, width: 576, height: 776, anchor: "top-left" }]);
+
+    const piece = () => root.querySelector<HTMLElement>(".arrange-float")!;
+    await stroke(piece().querySelector(".arrange-corner")!, [[588, 788], [312, 212]]);
+    expect(json("alpha").floating).toMatchObject([{ width: 300, height: 200 }]);
+    // Dropped near the far corner, it is measured from there.
+    await stroke(piece(), [[20, 20], [896, 586]]);
+    expect(json("alpha").floating).toMatchObject([{ x: 12, y: 22, anchor: "bottom-right" }]);
+
+    piece().querySelector(".arrange-name")!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", shiftKey: true, bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(json("alpha").floating).toMatchObject([{ x: 32 }]);
+
+    piece().dispatchEvent(pointer("pointerdown", 900, 600));
+    window.dispatchEvent(pointer("pointerup", 900, 600));
+    await settle();
+    button("Put into the space under it").click();
+    await settle();
+    expect(json("alpha").floating).toBeUndefined();
+    expect(json("alpha").root).toEqual({ tabs: [{ kind: "editor" }, { kind: "file_tree" }] });
+  });
+
+  it("makes a new floating piece, fills it, and takes its frame off", async () => {
+    await open("alpha");
+    button("Float a piece").click();
+    await settle();
+    const panel = () => root.querySelector<HTMLElement>(".arrange-panel")!;
+    const tick = async (label: string) => {
+      [...panel().querySelectorAll("label")].find((each) => each.textContent === label)!.querySelector("input")!.click();
+      await settle();
+    };
+    await tick("Heading");
+    await tick("Frame and background");
+    expect(json("alpha").floating).toEqual([{ tabs: [{ kind: "heading", text: "Heading" }], x: 480, y: 320, width: 240, height: 160, anchor: "top-left", bare: true }]);
+
+    button("Remove this piece").click();
+    await settle();
+    expect(json("alpha").floating).toBeUndefined();
+  });
+
+  it("says what a text, a line and an ornament show", async () => {
+    await open("alpha");
+    button("Float a piece").click();
+    await settle();
+    const panel = () => root.querySelector<HTMLElement>(".arrange-panel")!;
+    const tick = async (label: string) => {
+      [...panel().querySelectorAll("label")].find((each) => each.textContent === label)!.querySelector("input")!.click();
+      await settle();
+    };
+    const change = async (field: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement, value: string) => {
+      field.value = value;
+      field.dispatchEvent(new Event("change", { bubbles: true }));
+      await settle();
+    };
+    await tick("Text");
+    await change(panel().querySelector("textarea")!, "Alpha");
+    await tick("Line");
+    await change(panel().querySelector<HTMLSelectElement>("select:not([id])")!, "double");
+    await tick("Ornament");
+    panel().querySelector<HTMLButtonElement>('[aria-label="Curl"]')!.click();
+    await settle();
+    expect(json("alpha").floating).toMatchObject([{
+      tabs: [{ kind: "text", text: "Alpha" }, { kind: "line", line: { style: "double" } }, { kind: "ornament", ornament: "curl" }],
+    }]);
+  });
+
   it("opens and closes from one command", () => {
     toggleArrange();
     expect(arrangeOpen()).toBe(true);
