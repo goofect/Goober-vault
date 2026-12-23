@@ -1915,9 +1915,9 @@ New-note constructors MUST come only from declared schema recipes and MUST NOT o
 
 #### REQ-WRK-13: Theme tokens apply whole and readable
 
-Theme tokens MUST come from files, apply only when the whole theme is valid, and fall back when text contrast cannot be met.
+Theme tokens MUST come from files, apply only when the whole theme is valid, and fall back when text contrast cannot be met. A theme MAY give dark its own colors, and then each set MUST be checked against its own appearance. Besides colors and text, a theme MAY set the typefaces, shapes, shadow, spacing and window margin, each within fixed bounds, so that a theme need keep nothing of the built-in look. Selection and link colors MUST follow the theme's accent.
 
-- **Done when:** `invalid_theme_files_never_apply_partial_tokens`, `shipped_base_palette_passes_every_contrast_pair`, `unrepairable_text_foreground_falls_back_without_partial_tokens` pass.
+- **Done when:** `invalid_theme_files_never_apply_partial_tokens`, `shipped_base_palette_passes_every_contrast_pair`, `unrepairable_text_foreground_falls_back_without_partial_tokens`, `each_part_of_a_theme_is_checked_against_its_own_appearance`, `a_theme_sets_typefaces_ornament_and_shapes_within_bounds` pass.
 - **Approval:** approved
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#look)
 
@@ -2058,7 +2058,7 @@ A layout file MUST be able to say that a space or dock keeps a width or height i
 
 #### REQ-WRK-30: A single note can have its own look
 
-A person MUST be able to choose a look for one note without writing CSS: typeface, text size, line spacing, text width, colors, weight, space around the text, and border. Changes MUST show on the note itself and MUST be undoable. A look is one style maker block in the vault's stylesheet (`REQ-WRK-23`) for a style tag. The catalog MUST record which note has which look by the note's ID, so that the look follows a rename, and it MUST NOT be a property of the note or be written into its Markdown. A look MAY be given to several notes. Colors MUST NOT be limited to a list, and a color that is hard to read MUST be pointed out and MUST NOT be refused. `data-style` on the open note MUST carry the note's look after the tags its rules give it.
+A person MUST be able to choose a look for one note without writing CSS: typeface, a typeface for the headings, text size, line spacing, text width, colors, weight, space around the text, border, and graphics. Changes MUST show on the note itself and MUST be undoable. A look is one style maker block in the vault's stylesheet (`REQ-WRK-23`) for a style tag. The catalog MUST record which note has which look by the note's ID, so that the look follows a rename, and it MUST NOT be a property of the note or be written into its Markdown. A look MAY be given to several notes. Colors MUST NOT be limited to a list, and a color that is hard to read MUST be pointed out and MUST NOT be refused. `data-style` on the open note MUST carry the note's look after the tags its rules give it.
 
 - **Done when:** `LookPanel.test.tsx`, `color.test.ts`, "carries the tags of rules and the note's own look, and says when the look sets colors or a typeface" in `Editor.test.tsx`, `a_look_is_one_block_and_the_rest_of_the_file_stays`, `a_look_stays_out_of_the_note_and_follows_a_rename`, `a_note_with_only_a_look_is_asked_about_when_it_is_moved_outside_the_app`, and `a_checkpoint_keeps_the_newest_look_of_each_note` pass.
 - **Approval:** approved
@@ -2100,7 +2100,16 @@ A control that shows a picture and no words MUST have an accessible name, and th
 - **Approval:** approved
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#names-for-picture-buttons)
 
-#### REQ-WRK-35: You can go back and forward
+#### REQ-WRK-35: The style panel is made of icons and reaches the tabs, the status bar, and the menus
+
+The panel that changes a look MUST have its own place beside what it styles and MUST NOT cover it on a wide window. Its controls MUST be icons, each with a name that shows on hover and on focus and that a screen reader reads, and one control MUST be open at a time. From the same panel a person MUST be able to choose a look for the tabs, the status bar, and the menus, with the same undo as for a note (`REQ-WRK-30`). Each of these looks MUST be a style maker block (`REQ-WRK-23`).
+
+- **Done when:** "has a name for every picture, and one control open at a time", "styles the tabs, the status bar and the menus, each once, and comes back to the note", and "gives headings a typeface of their own, and puts graphics on the note" in `LookPanel.test.tsx`, `styleHooks.test.tsx`, `each_part_of_the_window_has_one_look_without_a_name`, and `a_note_can_have_its_own_headings_and_graphics` pass.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#a-look-for-tabs-the-status-bar-and-menus)
+
+#### REQ-WRK-36: You can go back and forward
 
 The app MUST let you go back to the note you were on before, and forward again, from the keyboard, from the mouse's side buttons where the system passes them to the app, and from controls on the bar over the note. A renamed or moved note MUST keep its place, and a note that can no longer be opened MUST be passed over. The history MUST NOT be written to the vault and MUST NOT carry over to another folder.
 

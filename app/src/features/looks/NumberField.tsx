@@ -1,6 +1,7 @@
-// A size control: a strip for the usual range, and a box for any exact number.
+// A size control: a strip for the usual range, a box for any exact number, and a way back.
 
-import { createUniqueId, Show } from "solid-js";
+import { ResetIcon } from "../icons";
+import { IconButton } from "./IconButton";
 
 export function NumberField(props: {
   label: string;
@@ -9,22 +10,22 @@ export function NumberField(props: {
   max: number;
   step: number;
   value: number;
+  /** This look sets the size itself. */
   own: boolean;
   disabled: boolean;
   preview: (value: number) => void;
   commit: (value: number) => void;
   clear: () => void;
 }) {
-  const id = createUniqueId();
   const typed = (event: { currentTarget: HTMLInputElement }) => {
     const value = event.currentTarget.valueAsNumber;
     // Any size may be typed; the strip only covers the usual ones.
     if (Number.isFinite(value) && value >= 0) props.commit(value);
     else event.currentTarget.value = String(props.value);
   };
+  const exact = () => (props.unit ? `${props.label}, in ${props.unit}` : `${props.label}, exactly`);
   return (
-    <div class="look-row look-number">
-      <label for={id}>{props.label}</label>
+    <div class="look-row">
       <input
         type="range"
         aria-label={props.label}
@@ -36,11 +37,8 @@ export function NumberField(props: {
         onInput={(event) => props.preview(event.currentTarget.valueAsNumber)}
         onChange={(event) => props.commit(event.currentTarget.valueAsNumber)}
       />
-      <input id={id} type="number" min={0} step="any" value={props.value} disabled={props.disabled} onChange={typed} />
-      <span class="look-unit">{props.unit}</span>
-      <Show when={props.own && !props.disabled}>
-        <button type="button" class="link-button" aria-label={`Clear ${props.label.toLowerCase()}`} onClick={() => props.clear()}>Clear</button>
-      </Show>
+      <input class="look-box" type="number" min={0} step="any" aria-label={exact()} title={exact()} value={props.value} disabled={props.disabled} onChange={typed} />
+      <IconButton tip="Reset" icon={ResetIcon} disabled={!props.own || props.disabled} press={() => props.clear()} />
     </div>
   );
 }
