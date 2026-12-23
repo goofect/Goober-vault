@@ -155,7 +155,17 @@ A layout says where things are. It may also say what they look like and how much
 
 `note_bar` is `shown` (the usual) or `hidden` (`REQ-WRK-47`). The command `layout.note_bar` changes it. A hidden bar returns while the note cannot be saved, is in conflict, is read only, has stopped syncing or has a notice. Back and forward, and styling the note, keep their commands and keys. Another value is reported as `layout_note_bar_invalid`.
 
-The status bar is set with `status`, and the arrangement with `root` and `docks`. The app ships no layouts or themes besides its own look.
+The status bar is set with `status`, and the arrangement with `root` and `docks`. The one design the app writes is below.
+
+### The design a folder starts with
+
+When a folder with no theme and no layout of its own is opened to be written, the app saves these files (`REQ-WRK-50`):
+
+- `themes/minimal-vintage.tokens.json` and `themes/bindings.json`, so layouts the person makes keep the theme.
+- `layouts/minimal-vintage.json`: the files at the left and the note.
+- `layouts.json`, holding `{ "default": "minimal-vintage" }`. It names the layout the folder opens in.
+
+They are ordinary files. `layouts.json` also says the folder is set up, so a theme or layout that is deleted does not come back. A name of a layout that is not there opens the built-in one, and a file that cannot be read is reported as `layout_default_invalid`.
 
 ## Commands and keys
 
@@ -257,7 +267,7 @@ Three things change how the app looks, from broad to narrow:
 
    **Painted parts.** In `tokens` or `dark`: `--paint-window`, `--paint-space`, `--paint-sidebar`, `--paint-bar`, `--paint-menu` and `--paint-control` take colors and gradients; `--shadow-space`, `--shadow-menu`, `--shadow-control`, `--shadow-pressed` and `--heading-glow` take shadow lists. They may hold `linear-`, `radial-` and `conic-gradient` (also repeating), `rgb()`, hex colors with or without alpha, lengths, and the words those need. Anything else, such as `url()` or `var()`, rejects the theme. `--border-subtle` and `--border-control` may be see-through hex. A see-through space shows the window's paint behind it. Text over a paint is checked against each of its colors, and a result under 4.5:1 is listed with the theme warnings while the theme still applies.
 
-   **Choosing one.** The palette lists "Use theme: <name>" for every theme file that loads, and "Use the vault's own theme" once this device has chosen (`REQ-WRK-50`). The choice is kept outside the vault and comes before `bindings.json`; a layout that names a theme comes before both.
+   **Choosing one.** The palette lists "Use theme: <name>" for every theme file that loads, and "Use the vault's own theme" once this device has chosen (`REQ-WRK-51`). The choice is kept outside the vault and comes before `bindings.json`; a layout that names a theme comes before both.
 2. **Visual rules.** `[[style]]` entries in `rules/*.toml` choose which items look different by setting `--rule-*` tokens and a `style_tag` (`REQ-WRK-15`, `REQ-WRK-16`).
 3. **CSS.** `themes/free-form.css` decides how things are drawn, after the chosen theme's own `themes/<id>.css` when it has one. Neither decides which notes a rule matches.
 
