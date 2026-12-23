@@ -74,7 +74,7 @@ If a check cannot run in your environment, say so plainly. Do not claim it passe
 
 ## Examples and fixtures
 
-Use neutral names in sample data, fixtures, docs, and tests: for example `item`, `entry`, `topic`, `owner`, `status`, `group`, `Alpha`. Do not add domain-specific examples such as books, claims, or concepts. Do not ship starter schemas or types. The one starting design (a theme and a layout in `crates/core/starter/`, `REQ-WRK-48`) is written into a folder as ordinary files; no code may treat its name specially beyond writing it.
+Use neutral names in sample data, fixtures, docs, and tests: for example `item`, `entry`, `topic`, `owner`, `status`, `group`, `Alpha`. Do not add domain-specific examples such as books, claims, or concepts. Do not ship starter schemas or types. The one starting design (a theme and a layout in `crates/core/starter/`, `REQ-WRK-50`) is written into a folder as ordinary files; no code may treat its name specially beyond writing it.
 
 ## Reporting
 

@@ -244,7 +244,7 @@ async function refreshLayouts() {
     const registry = await host.layoutsList();
     if (seq !== layoutRefreshSeq || state.vaultKey !== vaultKey) return;
     batch(() => {
-      // The first list after a folder opens picks the layout the folder names (REQ-WRK-48).
+      // The first list after a folder opens picks the layout the folder names (REQ-WRK-50).
       const first = state.layoutRegistry === null;
       setState("layoutRegistry", registry);
       const named = registry.layouts.find((layout) => layout.spec.id === registry.default);

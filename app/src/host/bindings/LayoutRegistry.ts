@@ -4,6 +4,6 @@ import type { LayoutDocument } from "./LayoutDocument";
 
 export type LayoutRegistry = {
 /**
- * The layout the folder opens in, from `.notes-app/layouts.json` (REQ-WRK-48).
+ * The layout the folder opens in, from `.notes-app/layouts.json` (REQ-WRK-50).
  */
 default?: string, layouts: Array<LayoutDocument>, diagnostics: Array<LayoutDiagnostic>, };

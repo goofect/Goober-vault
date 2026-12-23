@@ -54,7 +54,7 @@ It rests on three promises:
 2. Choose "Define" on it. The app asks simple questions and writes the file.
 3. Edit that file by hand, if you want full control.
 
-The ontology is part of the notes app, not an add-on. There is no "Ontology Mode," no separate "Concept Manager," and no parallel set of panels. The app writes only what the user chose, and ships no starter content beyond one design it saves as ordinary files (`REQ-WRK-48`).
+The ontology is part of the notes app, not an add-on. There is no "Ontology Mode," no separate "Concept Manager," and no parallel set of panels. The app writes only what the user chose, and ships no starter content beyond one design it saves as ordinary files (`REQ-WRK-50`).
 
 ### What this app is not
 
@@ -2238,7 +2238,25 @@ A layout file MUST be able to hide the bar over its notes, and a command MUST hi
 - **Basis:** INV-OPEN-01, INV-SAFE-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#a-layout-as-a-whole-design)
 
-#### REQ-WRK-48: A folder starts with a design in ordinary files
+#### REQ-WRK-48: Floating pieces can be worked on together
+
+In Arrange a person MUST be able to pick several floating pieces, group and ungroup them, line them up, space them out, change which lies on which, and duplicate, copy and paste them, each with a button that has a name and most with a key. A group MUST be saved in the layout file, MUST be picked, moved and removed as one, and MUST NOT hold another group. Nothing snaps while a piece is dragged.
+
+- **Done when:** "picks several pieces, groups them, moves them as one, and copies them with the keys" in `Arrange.test.tsx`, `groups.test.ts`, and `a_group_is_kept_with_its_pieces_and_a_new_piece_takes_the_look_it_copies` pass.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#floating-pieces)
+
+#### REQ-WRK-49: Floating pieces can be locked, hidden and listed
+
+A floating piece MUST be able to be locked, so that Arrange does not move, size or remove it by acting on it, and hidden, so that it is not shown and stays in the layout file. Arrange MUST list the floating pieces from the top one down, hidden ones too, and each MUST be able to be picked, locked and hidden from that list. A locked piece MUST hold its group still.
+
+- **Done when:** "locks a piece where it is, hides it, and brings it back from the list" in `Arrange.test.tsx`, "holds a whole group still when one of it is locked, and copies come unlocked and shown" in `groups.test.ts`, and `a_locked_or_hidden_piece_is_written_so_and_stays_in_the_file` pass.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01, INV-SAFE-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#floating-pieces)
+
+#### REQ-WRK-50: A folder starts with a design in ordinary files
 
 A folder that has no theme or layout of its own MUST get the starting design as a theme file and a layout file, and MUST open in that layout. The files MUST be written once: one that the person changes or deletes MUST stay that way. An existing file MUST NOT be replaced, and a folder opened read-only MUST NOT be written to.
 
