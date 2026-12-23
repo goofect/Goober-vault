@@ -4,6 +4,7 @@ import type { QueryRow, SavedViewField, SavedViewSort, SavedViewSpec } from "../
 import { ruleStyleTags, ruleStyleVariables } from "../rules";
 import { onAppearanceChange } from "../../state/appearance";
 import { fieldKey, fieldLabel, fieldValue, fileName } from "./viewField";
+import { PanelNotice } from "../states/PanelNotice";
 
 type Column = { kind: "entry" } | { kind: "field"; field: SavedViewField };
 type Focus = { entityId: string; column: Column };
@@ -197,7 +198,7 @@ export function QueryTable(props: {
 
   return (
     <section class="query-table-shell" aria-label={props.view.name}>
-      <Show when={props.rows.length > 0} fallback={<p class="query-table-empty" role="status">No entries.</p>}>
+      <Show when={props.rows.length > 0} fallback={<PanelNotice kind="empty" class="query-table-empty" text="No entries." />}>
         <div
           ref={scroller}
           class="query-table-scroll"
