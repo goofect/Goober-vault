@@ -14,6 +14,11 @@ export type PanelKind = (typeof PANEL_KINDS)[number];
 export const VIEW_SOURCES = ["view", "folder", "tag", "schema", "expression", "focus"] as const;
 export type ViewSourceMode = (typeof VIEW_SOURCES)[number];
 
+/** Where a panel kind may take its items. A board needs a saved view's grouping field. */
+export function viewSources(kind: unknown): readonly ViewSourceMode[] {
+  return kind === "board" ? ["view"] : VIEW_SOURCES;
+}
+
 const VIEW_KINDS: ReadonlySet<string> = new Set(["list", "table", "board", "tree"]);
 const FOLLOW_FOCUS_KINDS: ReadonlySet<string> = new Set(["editor", "record", "list", "table", "board", "tree"]);
 
@@ -76,6 +81,9 @@ export function newPanel(kind: string, fields: NewPanelFields): NewPanelResult {
     panel.target = target;
   }
   if (descriptor.source) {
+    if (fields.sourceMode && !viewSources(kind).includes(fields.sourceMode)) {
+      return { ok: false, reason: "A board panel needs a saved view, which says what to group by." };
+    }
     const focusFollowsTree = kind === "tree" && fields.followFocus && fields.sourceMode === "";
     if (fields.sourceMode === "focus") panel.source = { focus: true };
     else if (fields.sourceMode) {
