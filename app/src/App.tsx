@@ -5,7 +5,7 @@ import { lazy, Show, Suspense } from "solid-js";
 import { state } from "./state/vault";
 import { defineRelationRequest, defineTypeRequest, newConceptRequest } from "./features/definitions/dialogState";
 import { libraryOpen } from "./features/library/state";
-import { lookPanelNote } from "./features/looks/looks";
+import { lookPanelFor } from "./features/looks/looks";
 import { arrangeOpen } from "./features/arrange/arrangeState";
 import { layoutMakerOpen } from "./features/workspace/layoutMakerState";
 
@@ -69,10 +69,10 @@ export function App() {
           <NewConceptDialog />
         </Suspense>
       </Show>
-      <Show when={lookPanelNote()}>
-        {(path) => (
+      <Show when={lookPanelFor()}>
+        {(styled) => (
           <Suspense>
-            <LookPanel path={path()} />
+            <LookPanel styled={styled()} />
           </Suspense>
         )}
       </Show>

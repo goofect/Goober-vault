@@ -2,7 +2,7 @@
 // the window being arranged. The core writes the file; this only works out where things go and says
 // it as one `arrange` edit (REQ-WRK-26). Nothing here names a panel, view or layout (INV-OPEN-01).
 
-import type { LayoutArrangedDock, LayoutArrangedPanel, LayoutArrangement, LayoutEdit, LayoutPathSegment } from "../../host";
+import type { LayoutArrangedDock, LayoutArrangedPanel, LayoutArrangement, LayoutEdit, LayoutLine, LayoutPathSegment } from "../../host";
 import { fit, type Fitted, type Keep, type Part } from "../workspace/fitSizes";
 import { resolveSplitWeights } from "../workspace/splitWeights";
 
@@ -37,6 +37,8 @@ export interface Split {
   sa: number;
   sb: number;
   from?: Path;
+  /** How the line is drawn, where that is not the app's own way (REQ-WRK-31). */
+  line?: LayoutLine;
 }
 
 export type Tree = Space | Split;
@@ -133,6 +135,16 @@ export function keepAsDrawn(tree: Tree, w: number, h: number): Tree {
     if (now.width !== keep.width || now.height !== keep.height) next = changeSpace(next, part.space.id, (space) => ({ ...space, keep: now }));
   }
   return next;
+}
+
+/** Draws a line in its own way, or in the app's again. */
+export function styleLine(tree: Tree, id: number, change: Partial<LayoutLine>): Tree {
+  return replace(tree, id, (node) => {
+    if (!isSplit(node)) return node;
+    const { line: before, ...rest } = node;
+    const line = Object.fromEntries(Object.entries({ ...before, ...change }).filter(([, value]) => value !== undefined)) as LayoutLine;
+    return Object.keys(line).length ? { ...rest, line } : rest;
+  });
 }
 
 /** Has a space keep its width or height as it is now, or stretch again. */
@@ -302,6 +314,20 @@ const scaled = (keep: Keep | undefined, x: number, y: number): Keep | undefined 
   ...(keep.height === undefined ? {} : { height: Math.round(keep.height * y) }),
 };
 
+const LINE_STYLES = ["solid", "dashed", "dotted", "double"] as const;
+
+/** How the line before a part of a layout is drawn, as far as the core can use it. */
+function lineOf(node: unknown): { line?: LayoutLine } {
+  const raw = object(object(node)?.line);
+  const style = LINE_STYLES.find((each) => each === raw?.style);
+  const line: LayoutLine = {
+    ...(typeof raw?.width === "number" && raw.width >= 0 && raw.width <= 40 ? { width: raw.width } : {}),
+    ...(style ? { style } : {}),
+    ...(typeof raw?.color === "string" && /^#[0-9a-f]{6}$/i.test(raw.color) ? { color: raw.color } : {}),
+  };
+  return Object.keys(line).length ? { line } : {};
+}
+
 /** Reads a layout file's JSON as a tree of `w` by `h`, at the sizes this device shows. */
 export function readTree(raw: unknown, layoutId: string, w: number, h: number, device: DeviceSizes = { splits: {}, docks: {} }, scale: Scale = SAME): Tree {
   const keepOf = (node: Record<string, unknown>, id: string): { keep?: Keep } => {
@@ -326,12 +352,13 @@ export function readTree(raw: unknown, layoutId: string, w: number, h: number, d
         const weight: unknown = own[`${id}/children/${index}`] ?? declared[index];
         return typeof weight === "number" ? weight : null;
       }));
+      const { children: written } = node;
       const children = node.children.map((child, index) => read(child, [...path, "children", index]));
       const nest = (index: number): Tree => {
         if (index === children.length - 1) return children[index];
         const rest = weights.slice(index + 1).reduce((sum, weight) => sum + weight, 0);
         // Fractions here; `settle` turns them into pixels.
-        return split(dir, children[index], nest(index + 1), weights[index], rest, index === 0 ? path : undefined);
+        return { ...split(dir, children[index], nest(index + 1), weights[index], rest, index === 0 ? path : undefined), ...lineOf(written[index + 1]) };
       };
       return nest(0);
     }
@@ -350,6 +377,7 @@ export function readTree(raw: unknown, layoutId: string, w: number, h: number, d
     if (side === "bottom") tree = split("column", tree, part, 1 - size, size);
     else if (side === "right") tree = split("row", tree, part, w - size * w - leftShare(docks, device) * w, size * w);
     else tree = split("row", part, tree, size, 1 - size);
+    tree = { ...tree, ...lineOf(dock) };
   }
   return settle(tree, w, h);
 }
@@ -363,13 +391,13 @@ function leftShare(docks: Record<string, unknown> | null, device: DeviceSizes): 
 /** Where every node and panel of a tree is once the edit is written. */
 export type Places = ReadonlyMap<number, Path>;
 
-function takeDock(tree: Tree, side: DockSide): { dock: Space; size: number; rest: Tree } | null {
+function takeDock(tree: Tree, side: DockSide): { dock: Space; size: number; line?: LayoutLine; rest: Tree } | null {
   const dir: Direction = side === "bottom" ? "column" : "row";
   if (!isSplit(tree) || tree.dir !== dir) return null;
   const [near, far] = side === "left" ? ["a", "b"] as const : ["b", "a"] as const;
   const child = tree[near];
   const size = side === "left" ? tree.sa : tree.sb;
-  if (!isSplit(child)) return child.dock === side && !child.unknown ? { dock: child, size, rest: survivor(tree, far) } : null;
+  if (!isSplit(child)) return child.dock === side && !child.unknown ? { dock: child, size, line: tree.line, rest: survivor(tree, far) } : null;
   const taken = takeDock(child, side);
   if (!taken) return null;
   const rest = side === "left"
@@ -394,7 +422,7 @@ export function arrangeEdit(tree: Tree, w: number, h: number, scale: Scale = SAM
     if (!taken || share < 0.02 || share > 0.9) continue;
     const path: Path = ["docks", side];
     places.set(taken.dock.id, path);
-    docks.push({ side, size: share, panels: panelsOf(taken.dock.items, path), ...keepOf(taken.dock) });
+    docks.push({ side, size: share, panels: panelsOf(taken.dock.items, path), ...keepOf(taken.dock), ...(taken.line ? { line: taken.line } : {}) });
     rest = taken.rest;
   }
   const write = (node: Tree, path: Path): LayoutArrangement => {
@@ -405,13 +433,16 @@ export function arrangeEdit(tree: Tree, w: number, h: number, scale: Scale = SAM
     }
     // Lines drawn beside each other are one split in the file.
     const parts: Array<{ tree: Tree; size: number }> = [];
+    const lines: Array<LayoutLine | null> = [];
     const collect = (part: Tree, size: number) => {
       if (isSplit(part) && part.dir === node.dir && !part.from) {
         collect(part.a, part.sa);
+        lines.push(part.line ?? null);
         collect(part.b, part.sb);
       } else parts.push({ tree: part, size });
     };
     collect(node.a, node.sa);
+    lines.push(node.line ?? null);
     collect(node.b, node.sb);
     return {
       node: "split",
@@ -419,6 +450,7 @@ export function arrangeEdit(tree: Tree, w: number, h: number, scale: Scale = SAM
       direction: node.dir,
       weights: parts.map((part) => Math.max(part.size, 1)),
       children: parts.map((part, index) => write(part.tree, [...path, "children", index])),
+      ...(lines.some((line) => line !== null) ? { lines } : {}),
     };
   };
   const root = write(rest, ["root"]);

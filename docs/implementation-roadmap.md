@@ -2023,6 +2023,15 @@ A person MUST be able to choose a look for one note without writing CSS: typefac
 - **Basis:** INV-IDX-01, INV-OPEN-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#a-look-for-one-note)
 
+#### REQ-WRK-31: Spaces and lines can have their own look
+
+A person MUST be able to choose a look for one space of a layout, or for every space, without writing CSS, with the same controls and the same undo as for a note (`REQ-WRK-30`). A line between two spaces, or beside a dock, MUST be able to have its own thickness, style, and color. The layout file MUST hold a line's style and the name of a space's look, and what the look is MUST be a style maker block (`REQ-WRK-23`). A change of look or line MUST NOT reopen the panels or change their sizes. Arrange MUST keep both when spaces move. A value that cannot be used MUST be reported, and that part is drawn as usual.
+
+- **Done when:** `spaceDress.test.ts`, "styles the note's space, then every space, and undoes each where it was made", "styles a line, and undoes it", "projects the selected registry layout, reloads a refreshed document, and returns to fallback", `a_space_can_have_a_look_and_a_line_its_own_style`, `a_look_is_given_to_a_space_and_taken_away`, `arranging_writes_lines_and_leaves_looks_on_their_spaces`, and `a_space_and_every_space_have_looks_of_their_own` pass.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01, INV-SAFE-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#a-look-for-spaces-and-lines)
+
 ### EXT: Extensions and CLI
 
 #### REQ-EXT-01: Extensions run in a sandbox with limits
