@@ -89,8 +89,7 @@
     width: 100%;
     min-height: var(--row-height);
     align-items: center;
-    justify-content: space-between;
-    gap: calc(4 * var(--space));
+    gap: calc(3 * var(--space));
     padding: 0 calc(2 * var(--space));
     border: 0;
     border-radius: var(--radius-small);
@@ -103,9 +102,10 @@
     outline: 1px solid var(--accent);
     font-weight: 600;
   }
+  .command-palette-icon { display: grid; flex: none; align-self: center; width: var(--icon-size); color: var(--text-secondary); }
   .command-palette-title { min-width: 0; overflow-wrap: anywhere; }
   .command-palette-detail { min-width: 0; overflow-wrap: anywhere; margin-inline-start: auto; color: var(--text-secondary); font-weight: 400; }
-  .command-palette-option kbd { flex-shrink: 0; color: var(--text-secondary); font: inherit; white-space: nowrap; }
+  .command-palette-option kbd { flex-shrink: 0; margin-inline-start: auto; color: var(--text-secondary); font: inherit; white-space: nowrap; }
   .command-palette-empty { margin: calc(3 * var(--space)) 0; color: var(--text-secondary); }
   .command-palette-options { overscroll-behavior: contain; }
 

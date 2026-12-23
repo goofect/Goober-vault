@@ -103,6 +103,14 @@ Rule: REQ-WRK-35.
 - **Parts.** `F6` goes to the next space, dock, or the status bar, and `Shift+F6` to the one before (`features/commands/regions.ts`). They are found by `data-part`. A part with nothing that takes focus is passed over.
 - **Menus.** `attachContextMenu(element, items)` gives any element one menu for right click, `Shift+F10`, and the Menu key. An item may be checked, unusable, or start a new group. There are no submenus.
 
+### Finding a command
+
+Rule: REQ-WRK-37.
+
+- **Matching.** In order: the title starts with the text; each typed word starts a word of the title ("sho pro"); the first letters ("sp"); the text is anywhere in the title or id.
+- **Used last.** The last eight commands run from the palette are kept on this device and come first among equals.
+- **Icons.** `features/commands/commandIcons.ts` holds the icon of each command that has one. A menu or button for the same action uses the same icon.
+
 ## Constructors
 
 A schema can declare how to make a new note of its kind. The picker offers those recipes, with range schemas preselected for an unresolved typed link (`REQ-WRK-12`).
