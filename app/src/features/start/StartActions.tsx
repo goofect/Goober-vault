@@ -14,7 +14,7 @@ export function StartActions(props: { commands: readonly string[] }) {
     return props.commands.flatMap((id) => registry.filter((command) => command.id === id));
   };
   return (
-    <ul class="start-actions">
+    <ul class="start-actions" data-part="start">
       <For each={offered()}>
         {(command) => (
           <li>
