@@ -20,6 +20,11 @@ export function fileName(path: string): string {
   return leaf.replace(/\.md$/i, "");
 }
 
+/** The folder a note is in, or nothing for one at the top: the part its name does not say. */
+export function folderName(path: string): string {
+  return path.split("/").slice(0, -1).join("/");
+}
+
 export function fieldKey(field: SavedViewField): string {
   return typeof field === "string" ? field : `file:${field.file}`;
 }
