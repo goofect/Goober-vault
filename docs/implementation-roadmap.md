@@ -1613,6 +1613,30 @@ A saved view panel, a board panel, the links list, the outline, or the tag list 
 - **Basis:** INV-SAFE-01
 - **Detail:** [Queries and views](spec/queries-and-views.md#empty-loading-and-failed-lists)
 
+#### REQ-VUE-26: Rows and cards say each thing once, at any width
+
+A list row or board card MUST NOT repeat the note's name, and shows its folder only when it is in one. A list narrower than its two columns need MUST put the fields under the name.
+
+- **Done when:** The test "names the folder of an entry in one, and nothing for one at the top" passes, and a narrow list is seen with its values whole in the running app.
+- **Approval:** provisional
+- **Detail:** [Queries and views](spec/queries-and-views.md#rows-and-cards)
+
+#### REQ-VUE-27: A linking note shows the line that links
+
+Each note in the links list MUST show the first line in it that links here, without its Markdown brackets, with the linked name marked.
+
+- **Done when:** The test "shows the line that links, with the link marked, reading each note once" passes.
+- **Approval:** provisional
+- **Detail:** [Queries and views](spec/queries-and-views.md#linking-notes)
+
+#### REQ-VUE-28: Search results are grouped by note, with the words marked
+
+Search MUST show each note once, with its matching lines under its name, and mark the searched words. Up and Down MUST move through the results across notes.
+
+- **Done when:** The test "groups the lines of one note under its name and marks the words" passes.
+- **Approval:** provisional
+- **Detail:** [Queries and views](spec/queries-and-views.md#search-results)
+
 ### EDT: Editor and inspector
 
 #### REQ-EDT-01: Paste and drop images
