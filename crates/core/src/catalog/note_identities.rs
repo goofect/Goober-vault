@@ -121,8 +121,8 @@ impl Catalog {
         Ok(())
     }
 
-    /// The notes that hold something a person would miss: a value of their own, or one on a
-    /// block their newest record names.
+    /// The notes that hold something a person would miss: a value of their own, a look, or a
+    /// value on a block their newest record names.
     pub(crate) fn carrying_note_ids(&self) -> HashSet<String> {
         let valued = self
             .all_app_properties()
@@ -130,11 +130,13 @@ impl Catalog {
             .filter(|entry| entry.state.present || entry.state.conflicted)
             .map(|entry| entry.entity)
             .collect::<HashSet<_>>();
+        let looks = self.note_looks();
         self.note_identity_records()
             .into_iter()
             .map(|identity| identity.id)
             .filter(|id| {
                 valued.contains(id)
+                    || looks.contains_key(id)
                     || self.recorded_note_blocks(id).iter().any(|block| {
                         self.resolve_identity(&block.block_id)
                             .is_ok_and(|block| valued.contains(&block))

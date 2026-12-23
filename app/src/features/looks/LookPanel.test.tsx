@@ -1,0 +1,248 @@
+// @vitest-environment jsdom
+import { render } from "solid-js/web";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { LookChange, LookValue, NoteLooks } from "../../host";
+
+const hostMock = vi.hoisted(() => ({
+  noteLooks: vi.fn(),
+  noteLookSet: vi.fn(),
+  noteLookChange: vi.fn(),
+  deviceFonts: vi.fn(),
+  freeFormCssLoad: vi.fn(),
+  freeFormCssSetEnabled: vi.fn(),
+  freeFormCssReady: vi.fn(),
+}));
+vi.mock("../../host", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../../host")>();
+  return { ...real, host: { ...real.host, ...hostMock } };
+});
+const moves = vi.hoisted(() => ({ next: false }));
+vi.mock("../workspace/Workspace", () => ({ lineHeightsMove: () => moves.next }));
+
+import { setState, state } from "../../state/vault";
+import { loadFreeFormCss } from "../theme/freeFormCss";
+import { LookPanel } from "./LookPanel";
+import { closeLookPanel, handleLooksEvent, lookOf, looks, openLookPanel, lookPanelNote, refreshLooks } from "./looks";
+
+/** A small stand-in for the core: looks by name, and the notes that have them. */
+let sheet: Map<string, LookValue[]>;
+let notes: Record<string, string>;
+let on: boolean;
+const answer = (): NoteLooks => structuredClone({
+  looks: [...sheet].map(([name, values]) => ({ name, values, by_hand: null })),
+  notes,
+});
+const loaded = () => {
+  const css = JSON.stringify([...sheet]);
+  return { enabled: on, safe_start: false, css: on ? `/* ${css} */ a {}` : "", hash: on ? css : "", keep_previous: false };
+};
+const valuesOf = (name: string) => Object.fromEntries((sheet.get(name) ?? []).map(({ property, value }) => [property, value]));
+
+/** jsdom has no constructed stylesheets; the preview sets values on the one rule it holds. */
+class FakeSheet {
+  drawn: Record<string, string> = {};
+  cssRules = [{ cssRules: [{ style: { setProperty: (name: string, value: string) => { this.drawn[name] = value; } } }] }];
+  replaceSync() {}
+}
+const drawn = () => Object.assign({}, ...(document.adoptedStyleSheets as unknown as FakeSheet[]).map((each) => each.drawn)) as Record<string, string>;
+
+let vaults = 0;
+let root: HTMLDivElement;
+let dispose: () => void;
+const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
+const button = (label: string) => [...root.querySelectorAll("button")].find((each) =>
+  each.textContent?.trim() === label || each.getAttribute("aria-label") === label)!;
+const field = (label: string) => {
+  const found = [...root.querySelectorAll("label")].find((each) => each.textContent === label)!;
+  return root.querySelector<HTMLInputElement>(`[id="${found.htmlFor}"]`)!;
+};
+async function type(label: string, value: string) {
+  const input = field(label);
+  input.value = value;
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+  await settle();
+}
+async function press(label: string) {
+  button(label).click();
+  await settle();
+}
+async function code(label: string, value: string) {
+  const row = [...root.querySelectorAll<HTMLElement>(".look-color")].find((each) => each.querySelector("span")?.textContent === label)!;
+  if (!row.querySelector(".look-picker")) row.querySelector<HTMLButtonElement>(".look-swatch")!.click();
+  const input = row.querySelector<HTMLInputElement>(".look-text")!;
+  input.value = value;
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+  await settle();
+}
+
+beforeEach(async () => {
+  vi.stubGlobal("CSSStyleSheet", FakeSheet);
+  Object.defineProperty(document, "adoptedStyleSheets", { value: [], writable: true, configurable: true });
+  sheet = new Map();
+  notes = {};
+  on = true;
+  moves.next = false;
+  hostMock.noteLooks.mockImplementation(async () => answer());
+  hostMock.noteLookSet.mockImplementation(async (paths: string[], look: string | null) => {
+    for (const path of paths) {
+      if (look === null) delete notes[path];
+      else notes[path] = look;
+    }
+    return answer();
+  });
+  hostMock.noteLookChange.mockImplementation(async (name: string, changes: LookChange[]) => {
+    const values = new Map((sheet.get(name) ?? []).map(({ property, value }) => [property, value]));
+    for (const { property, value } of changes) {
+      if (value === null) values.delete(property);
+      else values.set(property, value);
+    }
+    if (values.size) sheet.set(name, [...values].map(([property, value]) => ({ property, value })));
+    else sheet.delete(name);
+    return answer();
+  });
+  hostMock.deviceFonts.mockResolvedValue(["Alpha Sans", "Beta Serif"]);
+  hostMock.freeFormCssLoad.mockImplementation(async () => loaded());
+  hostMock.freeFormCssSetEnabled.mockImplementation(async (enabled: boolean) => { on = enabled; return loaded(); });
+  hostMock.freeFormCssReady.mockResolvedValue(undefined);
+  setState({ vaultKey: `vault-${(vaults += 1)}`, readOnly: false, notice: null, error: null });
+  await refreshLooks(true);
+  await loadFreeFormCss(true);
+  root = document.createElement("div");
+  document.body.append(root);
+  root.insertAdjacentHTML("beforebegin", `<div class="workspace-shell"></div><dialog data-part="palette"></dialog><div data-part="editor" data-note-path="Notes/Alpha item.md"></div>`);
+  document.querySelector<HTMLElement>("[data-part='editor']")!.getClientRects = () => [{}] as unknown as DOMRectList;
+  dispose = render(() => <LookPanel path="Notes/Alpha item.md" />, root);
+  await settle();
+});
+afterEach(() => {
+  dispose();
+  document.body.replaceChildren();
+  vi.unstubAllGlobals();
+});
+
+describe("Style this note", () => {
+  it("gives the note its own look with the first change, and undoes it", async () => {
+    await type("Typeface", "Beta Serif");
+    expect(valuesOf("alpha-item")).toEqual({ "font-family": '"Beta Serif", var(--font-text)' });
+    expect(notes).toEqual({ "Notes/Alpha item.md": "alpha-item" });
+    await type("Size", "21.5");
+    expect(valuesOf("alpha-item")).toMatchObject({
+      "font-size": "21.5px", "--editor-line-height": "1.6em", "--editor-h1-line-height": "1.3em",
+    });
+    await press("Undo");
+    await press("Undo");
+    expect([sheet.size, notes]).toEqual([0, {}]);
+    await press("Redo");
+    expect(valuesOf("alpha-item")).toEqual({ "font-family": '"Beta Serif", var(--font-text)' });
+    expect(lookOf("Notes/Alpha item.md")).toBe("alpha-item");
+  });
+
+  it("undoes a change to a note that was renamed since, and nothing from another vault", async () => {
+    await type("Size", "20");
+    notes = { "Gamma.md": "alpha-item" };
+    setState("lastFileRename", { from: "Notes/Alpha item.md", to: "Gamma.md", inApp: true });
+    const vault = state.vaultKey;
+    setState("vaultKey", "another");
+    expect(button("Undo").disabled).toBe(true);
+    setState("vaultKey", vault);
+    await press("Undo");
+    expect([sheet.size, notes]).toEqual([0, {}]);
+  });
+
+  it("turns the text light on a dark background until the text color is chosen", async () => {
+    await code("Background", "#102040");
+    expect(valuesOf("alpha-item")).toEqual({ "background-color": "#102040", color: "#f5f5f5" });
+    await code("Background", "#fff3d0");
+    expect(valuesOf("alpha-item").color).toBe("#1a1a1a");
+    await code("Text color", "#e8d8a0");
+    await code("Background", "#ffffff");
+    expect(valuesOf("alpha-item")).toEqual({ "background-color": "#ffffff", color: "#e8d8a0" });
+    expect(root.textContent).toMatch(/may be hard to read/);
+    expect([...root.querySelectorAll(".look-used button")].map((each) => each.getAttribute("title"))).toContain("#e8d8a0");
+  });
+
+  it("keeps a code that is not a color out", async () => {
+    await code("Text color", "nope");
+    expect(hostMock.noteLookChange).not.toHaveBeenCalled();
+  });
+
+  it("shows a value while it is dragged, and writes it once on release", async () => {
+    await type("Text width", "500");
+    hostMock.noteLookChange.mockClear();
+    const strip = root.querySelector<HTMLInputElement>("input[type='range'][aria-label='Text width']")!;
+    for (const width of ["600", "640", "700"]) {
+      strip.value = width;
+      strip.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    expect(hostMock.noteLookChange).not.toHaveBeenCalled();
+    expect(drawn()).toEqual({ "--measure": "700px" });
+    strip.dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+    expect(hostMock.noteLookChange).toHaveBeenCalledTimes(1);
+    expect(valuesOf("alpha-item")["--measure"]).toBe("700px");
+    expect(drawn()).toEqual({});
+  });
+
+  it("says when other notes share the look, and can copy it for this one", async () => {
+    sheet.set("plain", [{ property: "font-size", value: "20px" }]);
+    notes = { "Notes/Alpha item.md": "plain", "Beta.md": "plain" };
+    await refreshLooks();
+    await settle();
+    expect(root.textContent).toMatch(/Another note has this look too/);
+    await press("Copy to a new look");
+    field("Name").value = "Quiet Reading!";
+    field("Name").form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await settle();
+    expect(notes).toEqual({ "Notes/Alpha item.md": "quiet-reading", "Beta.md": "plain" });
+    expect(valuesOf("quiet-reading")).toEqual({ "font-size": "20px" });
+  });
+
+  it("takes a deleted look from every note, and brings it back", async () => {
+    sheet.set("plain", [{ property: "font-size", value: "20px" }]);
+    notes = { "Notes/Alpha item.md": "plain", "Beta.md": "plain" };
+    await refreshLooks();
+    await settle();
+    await press("Delete this look");
+    expect([sheet.size, notes]).toEqual([0, {}]);
+    await press("Undo");
+    expect(valuesOf("plain")).toEqual({ "font-size": "20px" });
+    expect(Object.keys(notes)).toHaveLength(2);
+  });
+
+  it("takes back a change that would move lines, and says so", async () => {
+    moves.next = true;
+    await type("Size", "30");
+    expect([sheet.size, notes]).toEqual([0, {}]);
+    expect(state.notice).toMatch(/was not kept/);
+    expect(button("Undo").disabled).toBe(true);
+  });
+
+  it("leaves nothing behind when the core refuses a value", async () => {
+    hostMock.noteLookChange.mockRejectedValueOnce({ code: "invalid", message: "That is not a size." });
+    await type("Size", "30");
+    expect([looks().length, notes]).toEqual([0, {}]);
+    expect(state.error).toMatch(/That is not a size/);
+  });
+
+  it("offers to turn the CSS file on, and changes nothing until then", async () => {
+    dispose();
+    on = false;
+    await loadFreeFormCss();
+    dispose = render(() => <LookPanel path="Notes/Alpha item.md" />, root);
+    await settle();
+    expect(field("Size").disabled).toBe(true);
+    await press("Turn it on");
+    expect(field("Size").disabled).toBe(false);
+  });
+
+  it("follows a rename, and closes when another vault opens", async () => {
+    notes = { "Notes/Alpha item.md": "plain" };
+    await refreshLooks();
+    openLookPanel("Notes/Alpha item.md");
+    handleLooksEvent({ type: "file_renamed", from: "Notes/Alpha item.md", to: "Gamma.md", in_app: true });
+    expect([lookOf("Gamma.md"), lookOf("Notes/Alpha item.md"), lookPanelNote()]).toEqual(["plain", undefined, "Gamma.md"]);
+    await refreshLooks(true);
+    expect(lookPanelNote()).toBeNull();
+    closeLookPanel();
+  });
+});

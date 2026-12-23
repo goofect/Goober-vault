@@ -7,6 +7,7 @@ import { dispatchToEditors, flushEditors, loadDrafts } from "./features/editor/r
 import { guardFileDrops } from "./features/editor/imageInsert";
 import { loadSplitCheck } from "./features/editor/splitCheck";
 import { loadActiveTheme } from "./features/theme/apply";
+import { handleLooksEvent, refreshLooks } from "./features/looks/looks";
 import { setVaultLifecycle } from "./state/lifecycle";
 import { handleVaultEvent, reopenLastFolder, setState, state } from "./state/vault";
 import "./styles/index.css";
@@ -24,6 +25,7 @@ setVaultLifecycle({
       loadDrafts(root),
       loadCatalog(),
       loadActiveTheme(true),
+      refreshLooks(true),
       import("./features/theme/freeFormCss").then((css) => css.loadFreeFormCss(true)),
     ]);
   },
@@ -57,6 +59,7 @@ requestAnimationFrame(() =>
     void host.subscribe((event) => {
       dispatchToEditors(event);
       handleCatalogEvent(event);
+      handleLooksEvent(event);
       void handleVaultEvent(event);
     })
       .then(() => reopenLastFolder())

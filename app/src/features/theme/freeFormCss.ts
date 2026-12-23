@@ -1,8 +1,10 @@
 // The vault's own stylesheet (REQ-WRK-19 to REQ-WRK-21). The core reads and filters the
 // file; here its text goes into the last cascade layer as one constructed stylesheet.
 
+import { createSignal } from "solid-js";
 import { errorText, host } from "../../host";
 import type { FreeFormCssLoad } from "../../host";
+import { notifyAppearanceChanged } from "../../state/appearance";
 import { setState } from "../../state/vault";
 
 const nothing: FreeFormCssLoad = { enabled: false, safe_start: false, css: "", hash: "", keep_previous: false };
@@ -11,12 +13,16 @@ let applied: { hash: string; sheet: CSSStyleSheet } | null = null;
 /** The version whose line heights moved, so a reload does not measure it again. */
 let refused = "";
 let request = 0;
+const [cssOn, setCssOn] = createSignal(false);
+/** This device applies the vault's own stylesheet. */
+export const freeFormCssOn = cssOn;
 
 const layered = (css: string) => `@layer user-override {\n${css}\n}`;
 
 function show(next: { hash: string; sheet: CSSStyleSheet } | null): void {
   const others = document.adoptedStyleSheets.filter((sheet) => sheet !== applied?.sheet);
   document.adoptedStyleSheets = next ? [...others, next.sheet] : others;
+  if (applied !== next) notifyAppearanceChanged();
   applied = next;
 }
 
@@ -27,13 +33,19 @@ async function workbenchPainted(current: () => boolean): Promise<void> {
   await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 }
 
-async function apply(loaded: FreeFormCssLoad, current: () => boolean): Promise<void> {
-  if (!loaded.enabled || (!loaded.css && !loaded.keep_previous)) return show(null);
-  if (loaded.keep_previous || loaded.hash === applied?.hash || loaded.hash === refused) return;
+/** False when the file is on but this version of it was not kept. */
+async function apply(loaded: FreeFormCssLoad, current: () => boolean): Promise<boolean> {
+  setCssOn(loaded.enabled);
+  if (!loaded.enabled || (!loaded.css && !loaded.keep_previous)) {
+    show(null);
+    return true;
+  }
+  if (loaded.hash === applied?.hash) return true;
+  if (loaded.keep_previous || loaded.hash === refused) return false;
   // The check draws a real note. Taking it from the workspace keeps the editor in that one
   // chunk, which is loading anyway.
   const { lineHeightsMove } = await import("../workspace/Workspace");
-  if (!current()) return;
+  if (!current()) return true;
   const sheet = new CSSStyleSheet();
   sheet.replaceSync(layered(loaded.css));
   const previous = applied;
@@ -48,11 +60,13 @@ async function apply(loaded: FreeFormCssLoad, current: () => boolean): Promise<v
   void workbenchPainted(current).then(() => {
     if (current()) return host.freeFormCssReady(loaded.hash, kept).then(() => setState("problemsVersion", (version) => version + 1));
   }).catch((error: unknown) => console.error("Could not record that the workbench is up:", error));
+  return kept;
 }
 
 /** Reads the stylesheet again. A later call supersedes an earlier one, and a read that
- *  fails keeps what is applied, unless `reset` says another vault opened. */
-export async function loadFreeFormCss(reset = false): Promise<void> {
+ *  fails keeps what is applied, unless `reset` says another vault opened. Resolves to
+ *  false when this version of the file was not kept. */
+export async function loadFreeFormCss(reset = false): Promise<boolean> {
   const mine = ++request;
   const current = () => mine === request;
   if (reset) {
@@ -61,11 +75,13 @@ export async function loadFreeFormCss(reset = false): Promise<void> {
   }
   try {
     const loaded = await host.freeFormCssLoad();
-    if (current()) await apply(loaded, current);
+    const kept = !current() || await apply(loaded, current);
     if (current()) setState("problemsVersion", (version) => version + 1);
     if (reset && loaded.safe_start) setState("notice", "Safe start: your free-form CSS is not applied.");
+    return kept;
   } catch (error) {
     if (current()) console.error("Could not load the free-form stylesheet:", errorText(error));
+    return true;
   }
 }
 

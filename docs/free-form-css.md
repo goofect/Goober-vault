@@ -35,7 +35,7 @@ Not in scope:
 
 When to move up a rung: the makers cover the common cases and deliberately stop short of media queries, animations, pseudo-elements, sibling or `:has()` selectors, and custom properties other than the theme tokens. Those are the reasons to write CSS.
 
-**Designing individual notes.** Which notes look different is decided by visual rules (`W3`), never by the CSS file. A rule sets `--rule-<token>` values and, with `style_tag` (D155), a `data-style` tag on the item. The CSS file decides how each tag is drawn, for example `[data-style~="late"] { border-inline-start: 3px solid var(--rule-accent); }`. Tags are free names the user's own rules create, so nothing is hardcoded, and a tag never carries CSS.
+**Designing individual notes.** Which notes look different is decided by visual rules (`W3`) or by the look a person gives a note ([REQ-WRK-30](spec/workbench-and-styling.md#a-look-for-one-note)), never by the CSS file. A rule sets `--rule-<token>` values and, with `style_tag` (D155), a `data-style` tag on the item. The CSS file decides how each tag is drawn, for example `[data-style~="late"] { border-inline-start: 3px solid var(--rule-accent); }`. Tags are free names the user's own rules create, so nothing is hardcoded, and a tag never carries CSS.
 
 ## 3. Rules that hold on every rung
 
@@ -77,7 +77,9 @@ The style maker opens from the palette (`style.maker.open`) as a sheet. It never
 
 **Picking a target.** Hover outlines the part under the pointer, and a click chooses it. The target is also available from a list. A target is always built from the hook attributes in section 18 (`data-part`, `data-panel-kind`, `data-style`), never from class names, so what it writes keeps working across releases.
 
-**Controls** (closed list, one CSS property each): text color, background color, font family, font size, font weight, padding, margin, gap, border width, border style, border color, border radius, opacity, and hide. A value must be valid CSS for its property, and the maker rejects the rest while the user types. The maker does not offer line height for the editor, because the editor's vertical metrics are protected (section 13). The user sets the editor line height with the token that the base token sheet (`W2a`) names for it.
+**Controls** (closed list): text color, background color, font family, font size, font weight, padding, margin, gap, border width, border style, border color, border radius, opacity, hide, and for a note also text width and line spacing. A value must be valid CSS for its property, and the maker rejects the rest. The editor's vertical metrics are protected (section 13), so line spacing writes the tokens that set them: `--editor-line-height` and `--editor-h1-line-height` to `--editor-h6-line-height`. Text width writes `--measure`.
+
+**Built so far.** The app offers the maker for a note's look only, from "Style this note". Picking a part of the window, and the global look, are not built.
 
 **Where a change goes.**
 
@@ -257,7 +259,7 @@ These attributes are the supported way to select app parts. The build provides t
 | `data-theme` | `light` or `dark`, on `:root`, once a person has chosen one. Absent while the app follows the system |
 | `data-density` | `compact`, on `:root`. Absent for the normal density |
 | `data-scope-id` | The isolation attribute for view blocks, canvas cards, and extension widgets (D102) |
-| `data-style` | The space-separated style tags that visual rules put on an individual item (D155). Select with `[data-style~="name"]`. The attribute is absent when an item has no tags. |
+| `data-style` | The space-separated style tags that visual rules put on an individual item (D155), and on an open note and its row in the file tree the note's look. Select with `[data-style~="name"]`. The attribute is absent when an item has no tags. |
 
 Visual rules (`W3`) expose their tokens as `--rule-<token>` variables, which the file can read.
 

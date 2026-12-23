@@ -6,6 +6,7 @@ import { onAppearanceChange } from "../../state/appearance";
 import { commitRename, moveTo, newFolder, newNote, renaming, setRenaming, trash } from "./actions";
 import { openMenu, type MenuItem } from "./ContextMenu";
 import { composing } from "../../ime";
+import { lookOf, openLookPanel } from "../looks/looks";
 import { FileIcon, FolderIcon, FolderOpenIcon, ImageIcon, NewFolderIcon, NewNoteIcon, NoteIcon, RenameIcon, TrashIcon } from "../icons";
 
 /** What can be done to a row, in the order the menu lists it. */
@@ -19,6 +20,7 @@ export function rowActions(e: TreeEntry | undefined): MenuItem[] {
   if (e) {
     items.push(
       { label: "Rename", icon: RenameIcon, keys: "F2", run: () => setRenaming(e.path) },
+      ...(e.kind === "note" ? [{ label: "Style this note", run: () => openLookPanel(e.path) }] : []),
       { label: "Move to trash", icon: TrashIcon, keys: "Mod+Backspace", danger: true, run: () => void trash(e.path) },
     );
   }
@@ -229,6 +231,7 @@ export function FileTree() {
                 class="tree-row"
                 role="treeitem"
                 data-kind={e().kind}
+                data-style={lookOf(e().path)}
                 aria-level={e().depth + 1}
                 aria-expanded={e().kind === "folder" ? !!state.expanded[e().path] : undefined}
                 aria-selected={state.cursor === e().path}

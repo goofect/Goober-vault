@@ -96,8 +96,23 @@ The full contract for CSS, its makers, limits, diagnostics, and tests is [free-f
 - `notes-app --safe`, `notes css disable`, and a guard that notices a start which never finished each lead back to a usable app (`REQ-WRK-21`).
 - Parts carry `data-part` and panels `data-panel-kind`, so a rule can name them (`REQ-WRK-22`).
 
-The core can also write style maker blocks (`REQ-WRK-23`), but the app does not offer a style maker yet. Layout maker actions are commands (`REQ-WRK-24`).
+The style maker writes marked blocks in that file (`REQ-WRK-23`). In the app it styles notes, as described below; parts of the window still need CSS by hand. Layout maker actions are commands (`REQ-WRK-24`).
 
 Styles for view blocks and canvas cards are scoped by `data-scope-id`, with `@scope` where the webview has it (`REQ-WRK-17`).
 
 The chosen sidebar tab is underlined, so color is not its only mark, and the tabs control one tab panel named by it.
+
+### A look for one note
+
+Rule: REQ-WRK-30.
+
+"Style this note" is in the palette, in the note's menu in the file tree, and beside the note's path. It opens a small panel next to the note, so every change is seen on the note itself. A value is drawn while it is dragged, and written when it is let go. Undo and Redo go through up to 50 changes, until the app closes.
+
+- **What a look is.** A style maker block named `look-<name>` in `themes/free-form.css`, for `[data-part="editor"][data-style~="<name>"]`. The first change to a note without a look makes one named after the note. Its name is a style tag, so it has at most 32 lowercase letters, digits, and hyphens.
+- **Who has it.** The catalog event `note.look` holds the note's ID and the look's name, or no name when the look is taken away. The newest event of a note counts, and a checkpoint keeps only that one. A note with a look counts as one that holds something a person would miss, so moving it outside the app asks which note it is now.
+- **Several notes.** Another note can be given the same look, and the panel says how many notes a change reaches. "Copy to a new look" makes one that only this note has. "Delete this look" takes it from every note and out of the file, and Undo brings it back.
+- **Looks written by hand.** Any style tag the file names can be given to a note. The panel cannot change a look that is not a block it made, and says why.
+- **Lines.** Text size and line spacing also write `--editor-line-height` and the six heading heights in `em`, so lines grow with the text and still keep one height wherever the cursor is. Text width writes `--measure`.
+- **Colors.** The picker has a square for shade, a strip for hue, a field for the code, the colors already in use, and a way to pick from the screen where the system offers one. With a new background the text turns near black or near white, until its own color is chosen. A look that sets a color also moves the note's quieter text, lines, and links toward its text color.
+- **The switch.** Looks need free-form CSS to be on for this device (`REQ-WRK-20`). While it is off the panel says so and offers to turn it on.
+- **Fonts.** The list holds the fonts on this device. The look names one, so a device without it shows the app's own.

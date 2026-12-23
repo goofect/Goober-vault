@@ -87,12 +87,13 @@ export interface EditorHooks {
 /** CodeMirror owns its component selectors; semantic values arrive through root tokens. */
 const semanticEditorTheme = EditorView.theme({
   "&": {
-    color: "var(--text-primary)",
+    // Both follow the note around it, so a look set on the note reaches its text.
+    color: "inherit",
     backgroundColor: "var(--editor-surface, var(--surface-base))",
   },
   "&.cm-focused": { outline: "none" },
   ".cm-scroller": {
-    fontFamily: "var(--font-text)",
+    fontFamily: "inherit",
     overflow: "visible",
     // A fixed length: a theme's --text-size or --font-text never moves a Live Preview line
     // (D23, D102). Themes cannot set the token; a person's own CSS can, for every state at once.
