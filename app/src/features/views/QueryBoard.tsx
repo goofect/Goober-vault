@@ -5,6 +5,7 @@ import { onAppearanceChange } from "../../state/appearance";
 import { ruleStyleTags, ruleStyleVariables } from "../rules";
 import { claimLanding, createCardMoves, type CardMoves } from "./boardDrag";
 import { fieldKey, fieldLabel, fieldValue, fileName } from "./viewField";
+import { PanelNotice } from "../states/PanelNotice";
 
 type BoardView = Pick<SavedViewSpec, "name" | "fields" | "group_by" | "column_field">;
 
@@ -249,7 +250,7 @@ export function QueryBoard(props: {
       class={`workspace-board-shell${readOnly() ? " view-block-static-board" : ""}`}
       aria-label={props.view.name}
     >
-      <Show when={columns().length > 0} fallback={<p class="workspace-board-status" role="status">No entries.</p>}>
+      <Show when={columns().length > 0} fallback={<PanelNotice kind="empty" class="workspace-board-status" text="No entries." />}>
         <div class="workspace-board-scroll">
           <div class="workspace-board-columns" role="group" aria-label={`${props.view.name} groups`}>
             <For each={columns()}>

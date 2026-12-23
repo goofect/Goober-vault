@@ -812,6 +812,18 @@ describe("SavedViewPanel", () => {
     expect(hostMock.savedViewRead).toHaveBeenCalledTimes(2);
   });
 
+  it("reads a view again after it could not be read", async () => {
+    hostMock.savedViewRead.mockRejectedValueOnce(new Error("view is busy")).mockResolvedValue(documentFor("Alpha"));
+    hostMock.layoutPanelViewRun.mockResolvedValue(resultFor("Alpha", [row("entry.md")]));
+    dispose = render(() => <TestSavedViewPanel source={{ view: "Alpha" }} followFocus={false} />, root);
+    await settle();
+    expect(root.querySelector("[role='alert']")?.textContent).toContain("view is busy");
+    root.querySelector<HTMLButtonElement>(".panel-state-retry")!.click();
+    await settle();
+    expect(root.textContent).toContain("entry");
+    expect(root.querySelector("[role='alert']")).toBeNull();
+  });
+
   it("ignores an older read after the panel source changes", async () => {
     let finishFirst!: (document: SavedViewDocument) => void;
     hostMock.savedViewRead

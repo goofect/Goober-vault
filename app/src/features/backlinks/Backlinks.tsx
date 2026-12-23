@@ -1,8 +1,9 @@
 import { createMemo, createResource, createSignal, createEffect, For, Show } from "solid-js";
 import { createVirtualizer, defaultRangeExtractor } from "@tanstack/solid-virtual";
-import { host, type Backlink } from "../../host";
+import { errorText, host, type Backlink } from "../../host";
 import { openNote, state } from "../../state/vault";
 import { onAppearanceChange } from "../../state/appearance";
+import { PanelNotice } from "../states/PanelNotice";
 
 let nextTreeId = 0;
 
@@ -12,13 +13,21 @@ export function Backlinks(props: { path: string }) {
   const treeId = `backlink-tree-${++nextTreeId}`;
   const rowId = (path: string) => `${treeId}-row-${encodeURIComponent(path)}`;
   const [focusedSource, setFocusedSource] = createSignal<string | null>(null);
-  const [links] = createResource(
+  type Read = { path: string; found: Backlink[]; problem: string | null };
+  const [links, { refetch }] = createResource(
     () => [props.path, state.indexVersion] as const,
-    async ([path]) => ({ path, found: await host.linkBacklinks(path).catch(() => [] as Backlink[]) }),
-    { initialValue: null as { path: string; found: Backlink[] } | null },
+    async ([path]): Promise<Read> => {
+      try {
+        return { path, found: await host.linkBacklinks(path), problem: null };
+      } catch (error) {
+        return { path, found: [], problem: `Could not read the links: ${errorText(error)}` };
+      }
+    },
+    { initialValue: null as Read | null },
   );
   // `.latest` never suspends, so the workspace stays on the page while the links are read.
-  const shown = () => (links.latest?.path === props.path ? links.latest.found : undefined);
+  const read = () => (links.latest?.path === props.path ? links.latest : undefined);
+  const shown = () => read()?.found;
   const bySource = createMemo(() => {
     const groups = new Map<string, Backlink[]>();
     for (const link of shown() ?? []) {
@@ -106,10 +115,13 @@ export function Backlinks(props: { path: string }) {
   return (
     <section class="backlinks" aria-label="Linked from">
       <h2 class="backlinks-title">
-        <Show when={bySource().length} fallback={shown() ? "No notes link here" : "Loading links…"}>
+        <Show when={bySource().length} fallback={read()?.problem ? "Links" : shown() ? "No notes link here" : "Loading links…"}>
           Linked from {bySource().length} {bySource().length === 1 ? "note" : "notes"}
         </Show>
       </h2>
+      <Show when={read()?.problem}>
+        {(problem) => <PanelNotice kind="error" text={problem()} retry={() => void refetch()} />}
+      </Show>
       <div
         class="backlinks-scroll"
         ref={scroller}
