@@ -1645,6 +1645,23 @@ The controls above a saved view (columns, sort, reset and save) MUST show an ico
 - **Approval:** provisional
 - **Detail:** [Queries and views](spec/queries-and-views.md#view-controls)
 
+#### REQ-VUE-30: The links panel lists the notes a note links to
+
+The links panel MUST list, once each, the notes the open note links to, and MUST mark a link that matches no file. Choosing a marked one MUST offer to create that note and MUST NOT create it unasked. A read-only vault offers no creation.
+
+- **Done when:** The tests `outgoing_links_name_the_note_and_mark_the_missing_ones`, "lists each linked note once, marks the missing ones and offers to create them" and "offers no creation in a read-only folder" pass, and a missing note is created from the panel in the running app.
+- **Approval:** provisional
+- **Detail:** [Queries and views](spec/queries-and-views.md#notes-linked-to)
+
+#### REQ-VUE-31: A view's controls take the theme
+
+The buttons, checkboxes and menus of a saved view MUST be drawn from the theme's values, none with the system's own look, and an open menu MUST end inside its panel.
+
+- **Done when:** The test "ends an open menu inside its panel" passes, and the menu is seen under a theme in the running app.
+- **Approval:** provisional
+- **Basis:** INV-OPEN-01
+- **Detail:** [Queries and views](spec/queries-and-views.md#view-controls)
+
 ### EDT: Editor and inspector
 
 #### REQ-EDT-01: Paste and drop images
@@ -2193,6 +2210,51 @@ A layout MUST be able to hold a few lines of plain text (`text`), an image of th
 - **Approval:** approved
 - **Basis:** INV-OPEN-01, INV-SAFE-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#layouts)
+
+#### REQ-WRK-45: The status bar can be moved and changed
+
+A layout file MUST be able to say that the status bar is at the top, at the bottom, or hidden, which of its items show and in what order, and to add buttons to it. The app MUST offer the place, the items, and their order without editing JSON, and every change of place or items MUST have a command. Errors, warnings, and unsaved notes MUST show wherever the bar is set, hidden included. A value that cannot be used MUST be reported, and that part is left to the app. A change of the status bar MUST NOT reopen the panels.
+
+- **Done when:** `statusSetting.test.tsx`, `the_status_bar_setting_is_read_and_what_cannot_be_is_reported`, and `the_status_bar_is_moved_and_put_back_keeping_what_this_version_does_not_know` pass.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01, INV-SAFE-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#status-bar)
+
+#### REQ-WRK-46: A layout can name its theme
+
+A layout file MUST be able to name a theme, and while that layout is in use the app MUST draw with that theme ahead of the person's own choice. Switching to a layout that names none MUST give their choice back. A theme that is missing or cannot be read MUST leave the app's own look and be reported, and the layout MUST still open. A change of theme MUST NOT reopen the panels.
+
+- **Done when:** `layoutDesign.test.tsx` and `a_layout_names_a_theme_and_hides_the_note_bar` pass.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01, INV-SAFE-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#a-layout-as-a-whole-design)
+
+#### REQ-WRK-47: A layout can hide the bar over a note
+
+A layout file MUST be able to hide the bar over its notes, and a command MUST hide and show it. A hidden bar MUST come back while it holds something to act on, such as a note that cannot be saved.
+
+- **Done when:** `layoutDesign.test.tsx`, `noteBar.test.mjs`, and `a_layout_names_a_theme_and_hides_the_note_bar` pass.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01, INV-SAFE-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#a-layout-as-a-whole-design)
+
+#### REQ-WRK-48: Floating pieces can be worked on together
+
+In Arrange a person MUST be able to pick several floating pieces, group and ungroup them, line them up, space them out, change which lies on which, and duplicate, copy and paste them, each with a button that has a name and most with a key. A group MUST be saved in the layout file, MUST be picked, moved and removed as one, and MUST NOT hold another group. Nothing snaps while a piece is dragged.
+
+- **Done when:** "picks several pieces, groups them, moves them as one, and copies them with the keys" in `Arrange.test.tsx`, `groups.test.ts`, and `a_group_is_kept_with_its_pieces_and_a_new_piece_takes_the_look_it_copies` pass.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#floating-pieces)
+
+#### REQ-WRK-49: Floating pieces can be locked, hidden and listed
+
+A floating piece MUST be able to be locked, so that Arrange does not move, size or remove it by acting on it, and hidden, so that it is not shown and stays in the layout file. Arrange MUST list the floating pieces from the top one down, hidden ones too, and each MUST be able to be picked, locked and hidden from that list. A locked piece MUST hold its group still.
+
+- **Done when:** "locks a piece where it is, hides it, and brings it back from the list" in `Arrange.test.tsx`, "holds a whole group still when one of it is locked, and copies come unlocked and shown" in `groups.test.ts`, and `a_locked_or_hidden_piece_is_written_so_and_stays_in_the_file` pass.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01, INV-SAFE-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#floating-pieces)
 
 ### EXT: Extensions and CLI
 

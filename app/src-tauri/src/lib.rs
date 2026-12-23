@@ -131,7 +131,7 @@ use notes_core::{
     Backlink, BlockExtractPlan, BlockExtractPlanSummary, BlockMoveDestination, BlockMoveFinish,
     BlockMovePlan, BlockMovePlanSummary, BlockMoveReport, BlockRef, Diagnostic, EmbedSlice,
     EntryKind, IncompleteBlockMove, LinkSuggestion, LinkTarget, NoteAnchors, NoteBlocks,
-    NoteIdentityReview, NoteSource, NoteState, PropertyKey, QueryPage, QueryRequest,
+    NoteIdentityReview, NoteSource, NoteState, OutgoingLink, PropertyKey, QueryPage, QueryRequest,
     QuerySubscription, RenameReport, RenderedNote, Revision, SaveOutcome, SessionStorage, TagCount,
     TreeEntry, VaultEvent, VaultInfo, VaultSession,
 };
@@ -272,6 +272,9 @@ struct ActiveVault {
     generation: u64,
     /// What the last invocation of each extension reported.
     extension_log: Arc<extensions::Log>,
+    /// The theme the layout in use names, as the renderer last said. It stands before the
+    /// device's choice, for the theme's values and its stylesheet alike (REQ-WRK-46).
+    layout_theme: Arc<Mutex<Option<String>>>,
 }
 
 #[derive(Clone)]
@@ -639,6 +642,7 @@ pub fn run(started: Instant) {
             commands::lookup::search,
             commands::lookup::link_resolve,
             commands::lookup::link_backlinks,
+            commands::lookup::link_outgoing,
             commands::lookup::link_suggest,
             commands::lookup::link_suggest_for_note,
             property_links::link_suggest_for_property,

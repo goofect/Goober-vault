@@ -13,6 +13,30 @@
     },
     "name": { "type": "string" },
     "root": { "$ref": "#/$defs/node" },
+    "theme": { "type": "string", "pattern": "^(?![.])[A-Za-z0-9_.-]{1,128}$" },
+    "note_bar": { "enum": ["shown", "hidden"] },
+    "status": {
+      "type": "object",
+      "properties": {
+        "place": { "enum": ["bottom", "top", "hidden"] },
+        "items": {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              { "enum": ["notes", "layout", "arrange", "position"] },
+              {
+                "type": "object",
+                "properties": {
+                  "label": { "type": "string" },
+                  "command": { "type": "string" },
+                  "layout": { "type": "string" }
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
     "docks": {
       "type": "object",
       "properties": {
@@ -41,6 +65,9 @@
         "height": { "type": "integer", "minimum": 16, "maximum": 10000 },
         "anchor": { "enum": ["top-left", "top-right", "bottom-left", "bottom-right"] },
         "bare": { "type": "boolean" },
+        "locked": { "type": "boolean" },
+        "hidden": { "type": "boolean" },
+        "group": { "type": "integer", "minimum": 1, "maximum": 10000 },
         "look": { "type": "string" }
       }
     },

@@ -10,4 +10,13 @@
     unicode-bidi: plaintext;
   }
   .backlink-text mark { background: transparent; color: var(--text-primary); font-weight: 600; }
+  /* Under the linking notes in the Links panel, taking up to half of it. */
+  .side-panel .outgoing { display: flex; flex: 0 1 auto; flex-direction: column; max-height: 50%; min-height: 0; border-top: var(--border-width) solid var(--border); }
+  .outgoing-list { min-height: 0; margin: 0; padding: 0; overflow: auto; list-style: none; }
+  .outgoing-link { display: flex; align-items: center; gap: calc(2 * var(--space)); width: 100%; min-height: var(--row-height); border: 0; border-radius: 0; background: transparent; text-align: left; cursor: pointer; }
+  .outgoing-link:hover { background: var(--selection); }
+  .outgoing-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; unicode-bidi: plaintext; }
+  .outgoing-folder { flex: 1; overflow: hidden; color: var(--text-secondary); text-overflow: ellipsis; white-space: nowrap; }
+  .outgoing-link[data-missing] .outgoing-name { color: var(--text-secondary); text-decoration: underline dashed; text-underline-offset: 0.2em; }
+  .outgoing-link svg { flex: none; margin-inline-start: auto; }
 }

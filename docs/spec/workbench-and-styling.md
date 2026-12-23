@@ -76,7 +76,7 @@ A layout may list pieces that lie over the window and take no room from its spac
 ]
 ```
 
-`x` and `y` are the piece's distances in pixels from the corner `anchor` names: `top-left`, the default, `top-right`, `bottom-left` or `bottom-right`. They run from 0 to 10,000, `width` from 40 and `height` from 16, both to 10,000. A piece is never pushed past a side of the window, and one larger than the window is as large as the window. Later entries lie over earlier ones. `"bare": true` leaves off the frame and background. A piece holds panels as a space does, with names to choose between them when there are several, and may carry a `look`. An entry that cannot be used is reported as `layout_floating_invalid`, is not shown, and stays in the file. A filled space hides the pieces until the others come back.
+`x` and `y` are the piece's distances in pixels from the corner `anchor` names: `top-left`, the default, `top-right`, `bottom-left` or `bottom-right`. They run from 0 to 10,000, `width` from 40 and `height` from 16, both to 10,000. A piece is never pushed past a side of the window, and one larger than the window is as large as the window. Later entries lie over earlier ones. `"bare": true` leaves off the frame and background. A piece holds panels as a space does, with names to choose between them when there are several, and may carry a `look`. Pieces with the same `group` number, from 1 to 10,000, are picked, moved and removed together (`REQ-WRK-48`). `"locked": true` keeps Arrange from moving, sizing or removing a piece, and `"hidden": true` keeps it from being shown (`REQ-WRK-49`). An entry that cannot be used is reported as `layout_floating_invalid`, is not shown, and stays in the file. A filled space hides the pieces until the others come back.
 
 **Making room.** The arrows button in a panel's corner, or the command `layout.fill`, lets that panel's space fill the window. The same button, now "Show all spaces", or the command again brings the others back. So do changing the layout, opening Arrange, and showing a panel in another space (`REQ-WRK-28`).
 
@@ -101,6 +101,16 @@ Arrange shows the window as a plan and lets you draw the layout (`REQ-WRK-26`). 
 | Choose "Float a piece" | A new empty piece appears in the middle |
 | Drag a floating piece, or pull its corner | It moves or changes size. It is measured from the corner of the window nearest to it |
 | Click a floating piece | Choose what it holds, take off its frame, give it a look, bring it to the front, put it into the space under it, or remove it |
+| Shift-click or `Mod`-click floating pieces, or `Mod+A` | Several are picked, and their buttons show over the window |
+| Click a piece of a group | The whole group is picked and moves as one. `Alt`-click picks that piece alone |
+| Line up | The picked pieces share a side or a middle. One alone is lined up with the window |
+| Space out, with three or more | Equal gaps between them, across or down |
+| `Mod+G`, `Mod+Shift+G` | Group, ungroup. A group holds no other group |
+| `]`, `[`, and with `Mod` | To the front, to the back, one step forward or back |
+| `Mod+D`, `Mod+C`, `Mod+X`, `Mod+V` | Duplicate, copy, cut and paste. A copy has the same look and lies a little aside |
+| `Mod+Shift+L`, or the lock | The picked pieces stay where they are until unlocked, and their groups with them (`REQ-WRK-49`) |
+| `Mod+Shift+H`, or the eye | The picked pieces are not shown, and stay in the file |
+| "List of pieces" | Every floating piece from the top one down, hidden ones too, each with its eye and its lock |
 | Tick "Keep this width" or "Keep this height" in a space's panel | The space keeps the size it is drawn at when the window changes. Moving its line changes the size it keeps |
 | Click a line | Set its thickness, style and color, even out both sides, or rub it out |
 | Choose "Text, color and border" in a space's panel | Arrange closes and the space's look opens beside it (`REQ-WRK-31`) |
@@ -116,6 +126,35 @@ With the keyboard, Tab reaches every name and line. Enter opens what a click ope
 **Docks.** A dock shows as a space at its edge and stays a dock while that space is whole. Once divided or moved from the edge it is an ordinary space. A hidden dock is not shown and not changed.
 
 **Layouts.** The names along the top switch between layouts. "New" makes one that is a single empty space. A new or emptied layout is used once it holds a panel, and an empty space is left out of the workbench. The first change made on the fallback creates a layout file.
+
+## Status bar
+
+A layout may carry `status` (`REQ-WRK-45`):
+
+```json
+"status": { "place": "top", "items": ["notes", { "command": "new-note", "label": "Add" }, "layout"] }
+```
+
+`place` is `bottom` (the usual), `top` or `hidden`. `items` names what shows, in order: `notes`, `layout`, `arrange`, `position`, and buttons written as in a `buttons` panel. Without `items` the first four show. A value that cannot be used is reported as `layout_status_invalid`.
+
+Right-click the bar to hide or show an item, move the one under the pointer, move the bar, hide it, or reset it. The `status.*` commands do the same apart from moving one item. Errors, problem counts, unsaved notes and other warnings are not items: they always show, and a hidden bar returns while there is one.
+
+The first change made on the built-in layout saves it as a layout file and switches to it. A read-only folder writes nothing.
+
+## A layout as a whole design
+
+A layout says where things are. It may also say what they look like and how much of the frame shows, so that two layouts can be two unrelated designs.
+
+```json
+{ "format": 2, "id": "quiet", "theme": "quiet", "note_bar": "hidden", "status": { "place": "hidden" },
+  "root": { "tabs": [{ "kind": "editor" }] } }
+```
+
+`theme` is the ID of a file in `.notes-app/themes/` (`REQ-WRK-46`). While the layout is in use it stands ahead of this device's choice and `bindings.json`, for the theme's values and for its own stylesheet alike. A value that is not an ID is reported as `layout_theme_invalid` and ignored.
+
+`note_bar` is `shown` (the usual) or `hidden` (`REQ-WRK-47`). The command `layout.note_bar` changes it. A hidden bar returns while the note cannot be saved, is in conflict, is read only, has stopped syncing or has a notice. Back and forward, and styling the note, keep their commands and keys. Another value is reported as `layout_note_bar_invalid`.
+
+The status bar is set with `status`, and the arrangement with `root` and `docks`. The app ships no layouts or themes besides its own look.
 
 ## Commands and keys
 

@@ -24,8 +24,9 @@ use notes_core::layouts::{
     LayoutDraftEditResult, LayoutEdit, LayoutFloating, LayoutFloatingPlace, LayoutLine,
     LayoutLineStyle, LayoutMakerEditRequest, LayoutMakerEditResult, LayoutNode, LayoutOrnament,
     LayoutPanelEntry, LayoutPanelTarget, LayoutPathSegment, LayoutPictureFit, LayoutRegistry,
-    LayoutRestoreTextRequest, LayoutSaveRequest, LayoutSaveTextRequest, LayoutSpec, LayoutTextRead,
-    LayoutTreeNodeKind, LayoutUndeleteRequest,
+    LayoutRestoreTextRequest, LayoutSaveRequest, LayoutSaveTextRequest, LayoutSpec, LayoutStatus,
+    LayoutStatusItem, LayoutStatusPart, LayoutStatusPlace, LayoutTextRead, LayoutTreeNodeKind,
+    LayoutUndeleteRequest,
 };
 use notes_core::live::{LiveBlock, LiveParse};
 use notes_core::looks::{LookChange, LookTarget, LookValue, NoteLook, NoteLooks};
@@ -71,10 +72,11 @@ use notes_core::{
     ExistingConcept, ExtractInheritedValue, ExtractLostPromotedEdge, HeadingAnchor, Hit, HitKind,
     IncompleteBlockMove, IndexedBlock, InferredEdges, LinkSuggestion, LinkTarget, NewConcept,
     NoteAnchors, NoteBadge, NoteBlocks, NoteIdentityReview, NoteOverlay, NoteSource, NoteState,
-    OverlayConcept, PortableEdit, PropertyKey, RelationDefinition, RelationDraft, RenameReport,
-    RenderedNote, Revision, SaveOutcome, SchemaOutcome, SchemaResolution, SchemaSeverity,
-    SchemaState, SchemaStatus, SchemaStatusDiagnostic, SchemeOption, SkippedBlockReferrer,
-    TagCount, TreeEntry, TypeDraft, TypeField, TypeMatch, VaultEvent, VaultInfo,
+    OutgoingLink, OverlayConcept, PortableEdit, PropertyKey, RelationDefinition, RelationDraft,
+    RenameReport, RenderedNote, Revision, SaveOutcome, SchemaOutcome, SchemaResolution,
+    SchemaSeverity, SchemaState, SchemaStatus, SchemaStatusDiagnostic, SchemeOption,
+    SkippedBlockReferrer, TagCount, TreeEntry, TypeDraft, TypeField, TypeMatch, VaultEvent,
+    VaultInfo,
 };
 use notes_library::citation::RefTarget;
 use notes_library::context::{ContextMode, SuggestContext};
@@ -119,6 +121,7 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         CollabState,
         CollabSync,
         Backlink,
+        OutgoingLink,
         BlockAnchor,
         BlockMoveDestination,
         BlockExtractPlanSummary,
@@ -234,6 +237,10 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         LayoutTreeNodeKind,
         LayoutNode,
         LayoutButton,
+        LayoutStatus,
+        LayoutStatusItem,
+        LayoutStatusPart,
+        LayoutStatusPlace,
         LayoutPanelEntry,
         LayoutPanelTarget,
         LayoutPanelViewRequest,

@@ -41,7 +41,11 @@ impl Start {
 /// The theme whose own stylesheet applies on this device. A state file that cannot be
 /// read is reported by the theme's own load, and here brings no theme file.
 pub(crate) fn chosen_theme(active: &ActiveVault) -> Option<String> {
-    let choice = active.workspace_state.read().ok()?.active_theme;
+    let named = active.layout_theme.lock().unwrap().clone();
+    let choice = match named {
+        Some(theme) => Some(theme),
+        None => active.workspace_state.read().ok()?.active_theme,
+    };
     free_form::chosen_theme(active.session.vault().root(), choice.as_deref())
 }
 

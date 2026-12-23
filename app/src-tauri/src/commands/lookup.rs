@@ -30,6 +30,15 @@ pub(crate) async fn link_backlinks(
     Ok(spawn_blocking(move || session.backlinks(&path)).await??)
 }
 
+#[tauri::command]
+pub(crate) async fn link_outgoing(
+    path: String,
+    state: State<'_, AppState>,
+) -> HostResult<Vec<OutgoingLink>> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.outgoing_links(&path)).await??)
+}
+
 /// Sanitises HTML fragments from a note (see `notes_core::sanitize_html`) for the editor
 /// to set as `innerHTML`. Needs no vault; one answer per fragment, in order.
 #[tauri::command]
