@@ -20,6 +20,8 @@ import { QueryTable } from "./QueryTable";
 import { QueryTree } from "./QueryTree";
 import { STATIC_VIEW_ROWS } from "./staticRows";
 import { fieldKey, fieldLabel, fieldValue, fileName } from "./viewField";
+import { SaveViewIcon } from "../icons";
+import { IconButton } from "../icons/IconButton";
 
 type Ready = {
   status: "ready";
@@ -241,7 +243,7 @@ export function ViewBlock(props: ViewBlockProps) {
                   <span class="view-block-info" role="note" title={info(ready())} aria-label={info(ready())}>ⓘ</span>
                 </Show>
                 <Show when={props.mode === "live" && props.save && ready().inline}>
-                  <button class="view-block-save" type="button" onClick={() => void saveAsView()}>Save as view</button>
+                  <IconButton class="view-block-save" label="Save as view" icon={SaveViewIcon} press={() => void saveAsView()} />
                 </Show>
                 <Show when={saveStatus()}>
                   <span class="view-block-save-status" role="status">{saveStatus()}</span>
