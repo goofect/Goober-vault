@@ -95,6 +95,10 @@ export function applyTheme(theme: ThemeLoad | null): void {
   showMaterials(sets);
 }
 
+/** The theme last read from the vault; a new object each time, so the editor reads it again. */
+const [drawnTheme, setDrawnTheme] = createSignal<{ id: string | null }>({ id: null });
+export { drawnTheme };
+
 /** Ignores a response from a vault-open callback that has since been superseded. */
 export function applyThemeForGeneration(
   theme: ThemeLoad | null,
@@ -125,7 +129,10 @@ export function loadActiveTheme(reset = false): Promise<void> {
     .themeActive(layoutTheme)
     .then((theme) => {
       // The theme's tokens decide the chrome tint, so the material is shown after them.
-      if (applyThemeForGeneration(theme, requestGeneration, themeLoadGeneration)) return import("./material").then((m) => m.refreshWindowMaterial());
+      if (applyThemeForGeneration(theme, requestGeneration, themeLoadGeneration)) {
+        setDrawnTheme({ id: theme.theme_id });
+        return import("./material").then((m) => m.refreshWindowMaterial());
+      }
     })
     .catch((error: unknown) => {
       if (applyThemeForGeneration(null, requestGeneration, themeLoadGeneration)) {

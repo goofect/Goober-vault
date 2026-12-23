@@ -1,4 +1,6 @@
-use notes_core::theme::{ThemeList, ThemeLoad, WindowMaterial, list_themes, load_theme};
+use notes_core::theme::{
+    ThemeDocument, ThemeList, ThemeLoad, WindowMaterial, list_themes, load_theme, preview_theme,
+};
 use serde::Serialize;
 use std::sync::{
     Mutex,
@@ -149,6 +151,52 @@ pub(crate) async fn theme_choose(
     let active = state.active_vault()?;
     crate::require_current_generation(active.generation, generation)?;
     tauri::async_runtime::spawn_blocking(move || active.workspace_state.choose_theme(id)).await?
+}
+
+/// A theme's content as its file writes it, for the theme editor.
+#[tauri::command]
+pub(crate) async fn theme_read(
+    id: String,
+    state: State<'_, crate::AppState>,
+) -> crate::HostResult<ThemeDocument> {
+    let session = state.session()?;
+    Ok(tauri::async_runtime::spawn_blocking(move || session.read_theme(&id)).await??)
+}
+
+/// What unsaved content would draw. Nothing is written.
+#[tauri::command]
+pub(crate) fn theme_preview(document: ThemeDocument) -> crate::HostResult<ThemeLoad> {
+    Ok(preview_theme(&document).map_err(notes_core::Error::InvalidQuery)?)
+}
+
+#[tauri::command]
+pub(crate) async fn theme_save(
+    before: ThemeDocument,
+    after: ThemeDocument,
+    generation: u64,
+    state: State<'_, crate::AppState>,
+) -> crate::HostResult<()> {
+    let active = state.active_vault()?;
+    crate::require_current_generation(active.generation, generation)?;
+    let session = active.session;
+    Ok(tauri::async_runtime::spawn_blocking(move || session.save_theme(&before, &after)).await??)
+}
+
+/// A new theme, empty or copied from another.
+#[tauri::command]
+pub(crate) async fn theme_create(
+    name: String,
+    copy_of: Option<String>,
+    generation: u64,
+    state: State<'_, crate::AppState>,
+) -> crate::HostResult<ThemeDocument> {
+    let active = state.active_vault()?;
+    crate::require_current_generation(active.generation, generation)?;
+    let session = active.session;
+    Ok(tauri::async_runtime::spawn_blocking(move || {
+        session.create_theme(&name, copy_of.as_deref())
+    })
+    .await??)
 }
 
 /// Resolves the active theme's material again (for example after the person turned OS
