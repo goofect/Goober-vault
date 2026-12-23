@@ -1,7 +1,11 @@
-import { createEffect, createSignal, For, on, Show } from "solid-js";
+import { Text } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
+import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
 import { host, type PropertyInspector as PropertyInspectorData, type PropertyPatch, type PropertyTarget } from "../../host";
 import { cursorPosition } from "../editor/cursor";
+import { readFrontMatter } from "../editor/properties";
 import { editorSessionFor, focusEditorForNote } from "../editor/registry";
+import { showPropertiesOf } from "../editor/shownProperties";
 import { PropertyInspector } from "../editor/PropertyInspector";
 import { OverlaySections } from "./OverlaySections";
 import { paneDiagnosticCounts, type PaneDiagnostic } from "../editor/paneDiagnostics";
@@ -32,10 +36,39 @@ export function RecordPanel(props: { path?: string; target?: PropertyTarget } = 
 
   createEffect(on(() => [vaultKey(), path()] as const, () => setDiagnostics([]), { defer: true }));
 
+  // The note leaves its own line of properties out while this panel shows them.
+  const [seen, setSeen] = createSignal(false);
+  let panel!: HTMLElement;
+  onMount(() => {
+    if (typeof IntersectionObserver !== "function") return;
+    const observer = new IntersectionObserver((entries) => setSeen(entries.at(-1)!.isIntersecting));
+    observer.observe(panel);
+    onCleanup(() => observer.disconnect());
+  });
+  showPropertiesOf(() => (seen() ? path() ?? undefined : undefined));
+
+  const keyOrder = () => {
+    const active = session();
+    active?.status(); // The text is not a signal; its state changes with it.
+    const text = active?.text;
+    return text ? readFrontMatter(Text.of(text.split("\n")))?.properties.map((property) => property.key) ?? [] : [];
+  };
+
+  /** Puts the cursor in the YAML at the top of the note, which opens it as text. */
+  function editYaml() {
+    const vault = vaultKey();
+    const note = path();
+    if (!vault || !note) return;
+    focusEditorForNote(vault, note);
+    const view = document.activeElement instanceof HTMLElement ? EditorView.findFromDOM(document.activeElement) : null;
+    const first = view && readFrontMatter(view.state.doc)?.properties[0];
+    if (first) view.dispatch({ selection: { anchor: first.from }, scrollIntoView: true });
+  }
+
   return (
-    <section class="record-panel" aria-label="Record panel" data-note-path={path() ?? undefined}>
+    <section ref={panel} class="record-panel" aria-label="Properties" data-note-path={path() ?? undefined}>
       <header class="record-panel-header">
-        <h2>Record</h2>
+        <h2>Properties</h2>
         <For each={paneDiagnosticCounts(diagnostics())}>{(issue) => (
           <span
             class="editor-diagnostic"
@@ -46,6 +79,9 @@ export function RecordPanel(props: { path?: string; target?: PropertyTarget } = 
             {issue.label} {issue.count}
           </span>
         )}</For>
+        <Show when={keyOrder().length > 0}>
+          <button type="button" class="record-panel-yaml" title="Edit the properties as text in the note" onClick={editYaml}>Edit YAML</button>
+        </Show>
       </header>
       <Show when={state.treeParents}>
         {(treeParents) => (
@@ -61,7 +97,7 @@ export function RecordPanel(props: { path?: string; target?: PropertyTarget } = 
           </section>
         )}
       </Show>
-      <Show when={path()} fallback={<p class="record-panel-empty">Open a note to inspect its properties.</p>}>
+      <Show when={path()} fallback={<p class="record-panel-empty">Open a note to see its properties.</p>}>
         {(notePath) => (
           <PropertyInspector
                 path={notePath()}
@@ -70,10 +106,8 @@ export function RecordPanel(props: { path?: string; target?: PropertyTarget } = 
                 indexVersion={state.indexVersion}
                 onDefineRelation={state.readOnly ? undefined : openDefineRelation}
                 onDiagnostics={setDiagnostics}
-                onEditInSource={() => {
-                  const vault = vaultKey();
-                  if (vault) focusEditorForNote(vault, notePath());
-                }}
+                keyOrder={keyOrder}
+                onEditInSource={editYaml}
                 disabled={() => {
                   const active = session();
                   return state.readOnly || !active || unavailableForEdit(active.status().kind);

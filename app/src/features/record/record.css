@@ -3,86 +3,157 @@
 @reference "../../styles/index.css";
 
 @layer editor {
-  .record-panel { @apply flex flex-col min-h-0 min-w-0 h-full overflow-auto px-4 py-3 font-ui; }
+  .record-panel { @apply flex flex-col min-h-0 min-w-0 h-full overflow-x-hidden overflow-y-auto px-4 pt-4 pb-10 font-ui; }
   .record-panel-header { @apply flex flex-wrap items-center gap-2 mb-3; }
-  .record-panel-header h2 { @apply m-0 flex-1 text-label font-semibold uppercase text-fg-muted; letter-spacing: var(--label-tracking); }
-  .record-tree-parents { @apply mb-3 rounded-md border border-line p-2; }
-  .record-tree-parents h3 { @apply m-0 mb-1 text-label font-semibold; }
+  .record-panel-header h2 { @apply m-0 flex-1 text-base font-semibold text-fg; }
+  .record-panel-yaml { @apply p-0 bg-transparent border-0 text-label text-fg-muted cursor-pointer; }
+  .record-panel-yaml:is(:hover, :focus-visible) { @apply text-fg underline; }
+  .record-tree-parents { @apply mb-4; }
+  .record-tree-parents h3 { @apply m-0 mb-1 text-label font-normal text-fg-muted; }
   .record-tree-parents ul { @apply m-0 list-none p-0; }
   .record-tree-parents h3 { overflow-wrap: anywhere; }
-  .record-tree-parents button { @apply max-w-full cursor-pointer text-left text-label text-accent underline; overflow-wrap: anywhere; }
-  .record-panel-empty { @apply text-label text-fg-muted; }
-  .property-inspector { @apply grid gap-2 pb-3 text-fg; }
-  .property-inspector-head { @apply flex flex-wrap items-center justify-between gap-2; }
-  .property-inspector-head h2 { @apply m-0 text-label font-semibold uppercase text-fg-muted; letter-spacing: var(--label-tracking); }
-  .property-inspector-head nav { @apply text-fg-muted; }
-  .property-inspector-head nav { @apply min-w-0; overflow-wrap: anywhere; }
+  .record-tree-parents button { @apply max-w-full p-0 cursor-pointer bg-transparent border-0 text-left text-accent underline; overflow-wrap: anywhere; }
+  .record-panel-empty { @apply m-0 text-fg-muted; }
+
+  .property-inspector { @apply relative grid gap-3 pb-3 text-fg; grid-template-columns: minmax(0, 1fr); --property-height: calc(7 * var(--space)); }
+  /* The path of a block inside the note. The note alone needs no path: its name is on the page. */
+  .property-inspector-head { @apply min-w-0 text-label text-fg-muted; overflow-wrap: anywhere; }
+  .property-inspector-head:not(:has(.property-inspector-crumb ~ .property-inspector-crumb)) { display: none; }
   .property-inspector-crumb { @apply p-0 bg-transparent border-0 text-fg-muted underline cursor-pointer; max-width: 100%; text-align: start; overflow-wrap: anywhere; }
   .property-inspector-crumb[aria-current="location"] { @apply text-fg no-underline; }
-  .property-inspector-list { @apply grid gap-1; }
-  .property-inspector-fill { @apply justify-self-start px-2 bg-transparent border rounded-md text-label text-fg cursor-pointer; min-height: calc(var(--button-height) - 4px); border-color: var(--border-control); }
-  .property-inspector-row { @apply grid items-center gap-3 border-b border-line; grid-template-columns: minmax(4.75rem, 1fr) minmax(0, 3fr) auto; min-height: calc(var(--row-height) + 1.5 * var(--space)); }
-  /* Values read as text until pointed at or focused; a set choice reads as a chip. */
-  .property-inspector-row:not([data-origin="empty"]) .property-inspector-control { @apply bg-transparent border-transparent; }
-  .property-inspector-row:not([data-origin="empty"]) .property-inspector-control:is(:hover, :focus-visible) { border-color: var(--border-control); }
-  .property-inspector-row:not([data-origin="empty"]) select.property-inspector-control { appearance: none; justify-self: start; padding-inline: calc(2.5 * var(--space)); min-height: calc(var(--row-height) - var(--space)); border-radius: 99px; background: var(--selection); color: color-mix(in srgb, var(--accent) 75%, var(--text-primary)); font-weight: 600; }
-  .property-inspector-row[data-origin="empty"] .property-inspector-control { border-style: dashed; }
-  .property-inspector-key { @apply truncate text-label text-fg-muted; }
-  .property-inspector-control,
+
+  /* Names in one column and values in the next, at the same place in every row of the panel. */
+  .property-inspector-list,
+  .property-inspector-list-inherited { @apply grid; grid-template-columns: minmax(0, 1fr); row-gap: calc(0.5 * var(--space)); }
+  .property-inspector-list:empty { display: none; }
+  .property-inspector-row,
+  .property-inspector-transition-input { @apply relative grid items-start; grid-template-columns: clamp(4rem, 30%, 9rem) minmax(0, 1fr); column-gap: var(--space); }
+  .property-inspector-key { @apply min-w-0 truncate text-fg-muted; line-height: var(--property-height); }
+  .property-inspector-row > :not(.property-inspector-key, .property-inspector-define) { grid-column: 2; }
+
+  /* A value reads as text. Its box shows when it is pointed at or being changed. */
+  .property-inspector-control:not([type="checkbox"]),
   .property-inspector-add,
   .property-inspector-add-form input,
   .property-inspector-add-form select,
-  .property-inspector-add-form button { @apply min-w-0 px-2 bg-bg-raised border rounded-md text-fg font-ui; min-height: var(--button-height); border-color: var(--border-control); }
-  .property-inspector-add-form { @apply flex flex-wrap items-center gap-1; }
-  .property-inspector-add-form input[type="text"] { @apply flex-1; min-width: 6rem; }
-  .property-inspector-add-form button:disabled { @apply opacity-50 cursor-not-allowed; }
-  .property-inspector-control[type="checkbox"] { @apply justify-self-start; accent-color: var(--accent); }
-  .property-inspector-list-editor { @apply grid gap-1; min-width: 0; }
+  .property-inspector-add-form button { @apply min-w-0 px-2 bg-bg border rounded-sm text-fg font-ui; box-sizing: border-box; font-size: var(--ui-size); min-height: var(--property-height); border-color: var(--border-control); }
+  .property-inspector-row > .property-inspector-control:not([type="checkbox"]),
+  .property-inspector-row > .property-inspector-link-picker,
+  .property-inspector-rating > .property-inspector-control { @apply w-full; }
+  .property-inspector-row:not([data-origin="empty"]) .property-inspector-control:not([type="checkbox"]) { @apply bg-transparent border-transparent; }
+  .property-inspector-row:not([data-origin="empty"]) .property-inspector-control:not([type="checkbox"]):is(:hover, :focus-visible) { border-color: var(--border-control); }
+  .property-inspector-row[data-origin="empty"] .property-inspector-control { @apply bg-transparent; border-style: dashed; }
+  .property-inspector-value { @apply min-w-0 truncate text-fg; padding-inline: calc(2 * var(--space) + 1px); line-height: var(--property-height); }
+  /* An empty value says so, rather than leaving a blank cell. */
+  .property-inspector-value:empty::before { content: "Empty"; @apply text-fg-muted; }
+  /* An empty date field shows today, which is not a value the note has. */
+  .property-inspector-control[data-empty-slot]:not(:focus)::-webkit-datetime-edit { opacity: 0; }
+  /* The arrows of a number wait for the pointer. */
+  .property-inspector-control:not(:hover, :focus)::-webkit-inner-spin-button { opacity: 0; }
+  .property-inspector-link-picker .property-inspector-control:not(:focus) { color: var(--accent); }
+  .property-inspector-control[type="checkbox"] { @apply justify-self-start; margin-block: calc((var(--property-height) - 1em) / 2); margin-inline: calc(2 * var(--space) + 1px); }
+
+  /* One of a set, or one of several: a small tag, sized by its words. */
+  .property-inspector-row:not([data-origin="empty"]) > select.property-inspector-control,
+  .property-inspector-list-item { @apply justify-self-start border rounded-sm; width: auto; max-width: 100%; margin: calc(0.5 * var(--space)) 0; min-height: calc(6 * var(--space)); border-color: transparent; background: var(--tag-surface); }
+  .property-inspector-row:not([data-origin="empty"]) > select.property-inspector-control { appearance: none; padding-block: 0; text-align: start; }
+  .property-inspector-list-editor { @apply relative flex flex-wrap items-center min-w-0; padding-block: calc(0.5 * var(--space)); gap: var(--space); }
   .property-inspector-list-editor > .property-inspector-control,
-  .property-inspector-list-editor > .property-inspector-link-picker { width: 100%; }
-  .property-inspector-list-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0.25rem; min-width: 0; }
-  .property-inspector-list-item > .property-inspector-link-picker { min-width: 0; }
-  .property-inspector-remove-item { @apply px-2 bg-transparent border rounded-md text-label text-fg-muted cursor-pointer; min-height: calc(var(--button-height) - 4px); border-color: var(--border-control); }
-  .property-inspector-remove-item:disabled { @apply opacity-50 cursor-not-allowed; }
-  .property-inspector-add-item { @apply justify-self-start px-2 bg-transparent border rounded-md text-label text-fg-muted cursor-pointer; min-height: calc(var(--button-height) - 4px); border-color: var(--border-control); }
-  .property-inspector-add-item:disabled { @apply opacity-50 cursor-not-allowed; }
-  .property-inspector-list-readonly { @apply grid gap-1 min-w-0 text-label text-fg-muted; }
-  .property-inspector-list-readonly ul { @apply m-0 pl-5; }
-  .property-inspector-list-readonly li { @apply break-all; }
-  .property-inspector-link-picker { position: relative; min-width: 0; }
+  .property-inspector-list-editor > .property-inspector-link-picker { flex: 1 1 100%; }
+  .property-inspector-list-item { @apply inline-grid items-center min-w-0; box-sizing: border-box; height: calc(6 * var(--space)); margin: 0; grid-template-columns: minmax(2ch, auto) auto; }
+  .property-inspector-list-item:hover, .property-inspector-list-item:focus-within { border-color: var(--border-control); }
+  /* The words themselves set the width; the field lies over them. */
+  .property-inspector-list-item::before { content: attr(data-text); line-height: 1; @apply invisible overflow-hidden whitespace-pre; grid-area: 1 / 1; padding-inline-start: calc(2 * var(--space)); }
+  .property-inspector-list-item > :is(.property-inspector-control, .property-inspector-link-picker) { grid-area: 1 / 1; }
+  .property-inspector-list-item > :is(input, .property-inspector-link-picker):not([type="checkbox"]) { width: 0; min-width: 100%; }
+  .property-inspector-list-item .property-inspector-control:not([type="checkbox"]) { @apply border-0; min-height: calc(6 * var(--space) - 2px); padding: 0 0 0 calc(2 * var(--space)); }
+  .property-inspector-list-item .property-inspector-control:focus-visible { outline: none; }
+  .property-inspector-list-item:has(.property-inspector-control:focus-visible) { outline: var(--focus-ring); }
+  .property-inspector-list-item select.property-inspector-control { appearance: none; }
+  .property-inspector-list-item > .property-inspector-control[type="checkbox"] { margin: 0 0 0 calc(2 * var(--space)); }
+  .property-inspector-list-item > .property-inspector-control[type="date"] { min-width: 9rem; }
+  .property-inspector-remove-item,
+  .property-inspector-add-item { @apply inline-flex items-center justify-center p-0 bg-transparent border-0 rounded-sm text-fg-muted cursor-pointer; width: calc(6 * var(--space) - 2px); height: calc(6 * var(--space) - 2px); }
+  .property-inspector-remove-item { grid-area: 1 / 2; }
+  .property-inspector-remove-item .lucide { width: 12px; height: 12px; }
+  .property-inspector-add-item .lucide { width: 14px; height: 14px; }
+  .property-inspector-remove-item:disabled,
+  .property-inspector-add-item:disabled,
+  .property-inspector-transfer:disabled,
+  .property-inspector-add-form button:disabled { @apply opacity-50 cursor-not-allowed; }
+  .property-inspector-list-readonly { @apply grid gap-1 min-w-0 text-fg; padding: calc(1 * var(--space)) 0 calc(1 * var(--space)) calc(2 * var(--space) + 1px); }
+  .property-inspector-list-readonly ul { @apply m-0 p-0 list-none; }
+  .property-inspector-list-readonly li { @apply break-words; }
+  .property-inspector-list-readonly > span { @apply text-label text-fg-muted; }
+
+  /* Where a value comes from and what can be done about it, under the value. */
+  .property-inspector-foot { @apply flex flex-wrap text-label text-fg-muted; column-gap: calc(2 * var(--space)); padding: 0 0 var(--space) calc(2 * var(--space) + 1px); }
+  .property-inspector-source { @apply text-label text-fg-muted; }
+  /* The empty boxes are in plain sight; this is the keyboard's way to the first one. */
+  .property-inspector-fill:not(:focus-visible) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .property-inspector-transfer,
+  .property-inspector-fill { @apply justify-self-start p-0 bg-transparent border-0 text-label text-accent underline cursor-pointer; }
+  .property-inspector-define { @apply absolute px-2 bg-bg text-fg no-underline border rounded-sm; inset-block-start: calc(0.5 * var(--space)); inset-inline-end: 0; min-height: calc(6 * var(--space)); border-color: var(--border-control); }
+  @media (any-hover: hover) {
+    .property-inspector-define { opacity: 0; }
+    .property-inspector-row:is(:hover, :focus-within) > .property-inspector-define { opacity: 1; }
+  }
+  @media not (any-hover: hover) { .property-inspector-define { position: static; grid-column: 2; justify-self: start; } }
+
+  .property-inspector-link-picker { @apply relative min-w-0; }
   .property-inspector-link-picker > .property-inspector-control { width: 100%; }
-  .property-inspector-link-options { position: absolute; z-index: 20; inset-inline: 0; top: calc(100% + 2px); max-height: 14rem; overflow: auto; margin: 0; padding: 0.25rem; list-style: none; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-raised); box-shadow: var(--shadow); }
+  /* Inside a list the choices take the width of the whole list. */
+  .property-inspector-list-editor .property-inspector-link-picker { position: static; }
+  .property-inspector-link-options { position: absolute; z-index: 20; inset-inline: 0; top: calc(100% + 2px); max-height: 14rem; overflow: auto; margin: 0; padding: 0.25rem; list-style: none; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-overlay); box-shadow: var(--shadow); }
   .property-inspector-link-options button { display: flex; width: 100%; min-height: var(--button-height); align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.25rem 0.5rem; border: 0; border-radius: var(--radius-small); background: transparent; color: var(--fg); text-align: left; cursor: pointer; }
   .property-inspector-link-options button:hover,
   .property-inspector-link-options button:focus-visible { background: var(--selection); outline: var(--focus-ring); outline-offset: -2px; }
-  .property-inspector-rating { @apply flex items-center gap-2; min-width: 0; }
-  .property-inspector-rating > input { flex: 1; }
-  .property-inspector-rating > output { @apply min-w-8 text-right text-label text-fg-muted; }
-  .property-inspector-source { @apply text-label text-fg-muted; }
-  .property-inspector-transfer { @apply px-2 bg-transparent border rounded-md text-label text-fg-muted cursor-pointer; min-height: calc(var(--button-height) - 4px); border-color: var(--border-control); }
-  .property-inspector-transfer:disabled { @apply opacity-50 cursor-not-allowed; }
-  .property-inspector-inherited { @apply grid gap-1 text-fg-muted; }
-  .property-inspector-inherited > summary { @apply cursor-pointer; }
-  .property-inspector-inherited .property-inspector-row { @apply pl-3; grid-template-columns: minmax(6rem, 1fr) minmax(6rem, 2fr) auto auto; }
-  /* "Define" is a fourth item on a link row, so it gets a column, and the key and gaps give it room. */
-  .property-inspector-list .property-inspector-row:has(> .property-inspector-define) { @apply gap-2; grid-template-columns: minmax(3rem, 1fr) minmax(0, 3fr) auto auto; }
-  .property-inspector-list .property-inspector-define { grid-row: 1; grid-column: 4; }
-  .property-inspector-value { @apply min-w-0 truncate text-fg; }
-  /* An empty value says so, rather than leaving a blank cell. */
-  .property-inspector-value:empty::before { content: "\2014"; @apply text-fg-muted; }
+  .property-inspector-rating { @apply flex items-center gap-2; min-width: 0; padding-inline: calc(2 * var(--space) + 1px) 0; min-height: var(--property-height); }
+  .property-inspector-rating > input.property-inspector-control { @apply flex-1 p-0; min-height: 0; accent-color: var(--accent); }
+  .property-inspector-rating > output { @apply text-right; min-width: 2ch; font-variant-numeric: tabular-nums; }
+
+  .property-inspector-inherited > summary,
+  .property-inspector-new > summary { @apply flex w-fit items-center gap-1 rounded-sm text-fg-muted cursor-pointer select-none; min-height: var(--property-height); list-style: none; }
+  .property-inspector-inherited > summary::-webkit-details-marker,
+  .property-inspector-new > summary::-webkit-details-marker { display: none; }
+  /* A small wedge that turns when the group opens. */
+  .property-inspector-inherited > summary::before { content: ""; width: 0.4em; height: 0.4em; margin-inline: 0.15em 0.35em; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); }
+  .property-inspector-inherited[open] > summary::before { transform: translateY(-0.1em) rotate(45deg); }
+  .property-inspector-count { font-variant-numeric: tabular-nums; }
+  .property-inspector-new > summary .lucide { width: 14px; height: 14px; }
+  .property-inspector-new[open] > summary { @apply text-fg; }
+  .property-inspector-new[open] > summary .lucide { transform: rotate(45deg); }
+  @media (any-hover: hover) {
+    :is(.property-inspector-inherited, .property-inspector-new) > summary:hover { @apply text-fg; }
+    :is(.property-inspector-add-item, .property-inspector-remove-item):hover:not(:disabled) { @apply text-fg; background: var(--selection); }
+  }
+  .property-inspector-add { @apply w-full mt-1; }
+  .property-inspector-add-form { @apply grid gap-1 pt-1; grid-template-columns: minmax(0, 1fr) auto; }
+  .property-inspector-add-form > [role="alert"] { grid-column: 1 / -1; }
+  .property-inspector-add-form button { @apply cursor-pointer; }
+
+  .property-inspector-transitions { @apply grid gap-2; }
+  .property-inspector-transitions h3 { @apply m-0 text-base font-semibold; }
+  .property-inspector-transition { @apply grid gap-1; }
+  .property-inspector-transition > [role="status"] { @apply text-label text-fg-muted; }
+  .property-inspector-transition-action { @apply justify-self-start px-2 bg-transparent border rounded-sm text-fg cursor-pointer; min-height: var(--property-height); border-color: var(--border-control); }
+  .property-inspector-transition-action:disabled { @apply text-fg-muted cursor-not-allowed; }
+  .property-inspector-transition-input > span { @apply truncate text-fg-muted; line-height: var(--property-height); }
+
   .property-inspector-muted,
   .property-inspector-message,
   .property-inspector-diagnostics { @apply m-0 text-fg-muted; }
   .property-inspector-message { @apply text-danger; }
-  .property-inspector-diagnostics { @apply pl-5; }
-  .property-inspector-diagnostics li { @apply flex flex-wrap items-baseline gap-2 py-1; }
-  .property-inspector-diagnostics li > span { @apply min-w-0; overflow-wrap: anywhere; }
+  .property-inspector-diagnostics { @apply grid gap-2 p-0 list-none text-label; }
+  .property-inspector-computed-failures ul { @apply grid gap-2 m-0 p-0 list-none text-label; }
+  .property-inspector-diagnostics li { @apply flex flex-wrap items-baseline; column-gap: calc(2 * var(--space)); }
+  .property-inspector-diagnostics li > span { @apply min-w-0; line-height: inherit; overflow-wrap: anywhere; }
   .property-inspector-severity { @apply text-label font-semibold; }
   .property-inspector-diagnostics [data-severity="warning"] .property-inspector-severity { text-decoration-line: underline; text-decoration-style: dotted; }
   .property-inspector-diagnostics [data-severity="error"] .property-inspector-severity { @apply text-danger; }
   /* Ontology enrichment: shown only when a note has rows, below the property inspector. */
   .overlay-sections { @apply grid gap-3 border-t border-line pt-3 text-fg; }
-  .overlay-sections h3 { @apply m-0 text-label font-semibold uppercase text-fg-muted; letter-spacing: var(--label-tracking); }
+  .overlay-sections h3 { @apply m-0 text-base font-semibold text-fg; }
   .overlay-sections h4 { @apply m-0 text-label font-semibold; overflow-wrap: anywhere; }
   .overlay-sections ul,
   .overlay-sections ol { @apply m-0 grid list-none gap-1 p-0; }

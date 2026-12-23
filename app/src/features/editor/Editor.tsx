@@ -17,6 +17,8 @@ import { mountLiveViewBlock, mountStaticViewBlock } from "./viewBlocks";
 import { coreViewBlocksChanged } from "./blocks";
 import { ThreeWayCompare } from "./ThreeWayCompare";
 import { setCursorPosition } from "./cursor";
+import { propertiesShownBeside } from "./shownProperties";
+import { readFrontMatter } from "./properties";
 import { followNoteRuleStyles, liveBlockEnd, ruleLineStyles, setRuleLineStyles } from "../rules";
 import { RuleDiagnostics } from "./RuleDiagnostics";
 import { onAppearanceChange } from "../../state/appearance";
@@ -108,6 +110,7 @@ export function Editor(props: EditorProps) {
   let surface!: HTMLDivElement;
   let view: EditorView | undefined;
   const [session, setSession] = createSignal<EditorSession | null>(null);
+  const [titleRepeated, setTitleRepeated] = createSignal(false);
   const [ruleDiagnostics, setRuleDiagnostics] = createSignal<FormulaDiagnostic[]>([]);
   let buffer!: EditorBuffer;
   let unregisterFocus: (() => void) | undefined;
@@ -192,6 +195,7 @@ export function Editor(props: EditorProps) {
             Transaction.addToHistory.of(false),
           ],
         });
+        checkTitle();
       },
       applyEdits(edits, change) {
         view!.dispatch({
@@ -207,6 +211,16 @@ export function Editor(props: EditorProps) {
         view!.dispatch({ effects: [readOnly.reconfigure(EditorState.readOnly.of(ro)), readOnlyReconfigured.of(null)] });
       },
     };
+  }
+
+  /** A note that opens with its own name as a heading does not get the name a second time above it.
+      Checked when text is loaded or the note is renamed, so nothing moves while a person types. */
+  function checkTitle() {
+    const doc = view!.state.doc;
+    const front = readFrontMatter(doc);
+    let line = front ? doc.lineAt(front.end).number + 1 : 1;
+    while (line < doc.lines && !doc.line(line).text.trim()) line += 1;
+    setTitleRepeated(line <= doc.lines && doc.line(line).text.trim() === `# ${titleOf(session()?.path() ?? props.path)}`);
   }
 
   function goToLine(line: number | null | undefined) {
@@ -338,6 +352,7 @@ export function Editor(props: EditorProps) {
     ),
   );
   createEffect(on(() => props.indexVersion, () => void session()?.recheckRemoved(), { defer: true }));
+  createEffect(on(() => session()?.path(), () => view && checkTitle(), { defer: true }));
   createEffect(on(taskStatuses, () => view?.dispatch({ effects: redrawTasks.of(null) })));
   // A stale parse (null) keeps the view widgets, mapped through the edits, until the next
   // one (D146). Only a switch to another session clears them.
@@ -453,6 +468,8 @@ export function Editor(props: EditorProps) {
       role="group"
       aria-label="Editor"
       data-note-path={session()?.path() ?? props.path}
+      data-properties-beside={propertiesShownBeside(session()?.path() ?? props.path) ? "" : undefined}
+      data-title-repeated={titleRepeated() ? "" : undefined}
       data-schema-ids={JSON.stringify(schemaIds())}
       data-schema-id={schemaIds().length === 1 ? schemaIds()[0] : undefined}
     >
@@ -461,7 +478,7 @@ export function Editor(props: EditorProps) {
           <For each={crumbs(session()?.path() ?? props.path)}>
             {(part) => <span class="editor-crumb">{part} /</span>}
           </For>
-          <span class="editor-crumb-current">{fileName(session()?.path() ?? props.path)}</span>
+          <span class="editor-crumb-current">{titleOf(session()?.path() ?? props.path)}<span class="note-extension">{fileName(session()?.path() ?? props.path).slice(titleOf(session()?.path() ?? props.path).length)}</span></span>
         </nav>
         <Show when={session()}>
           {(s) => (

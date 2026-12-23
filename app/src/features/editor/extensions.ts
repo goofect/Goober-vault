@@ -103,7 +103,8 @@ const semanticEditorTheme = EditorView.theme({
   // above the line, so the line grew with some fonts and sizes (W2a probe, D102). Its
   // base theme is unlayered, so only a theme rule outranks it.
   ".cm-line .cm-widgetBuffer": { height: "0.7em", verticalAlign: "baseline" },
-  ".cm-line": { paddingInline: "0" },
+  // Set here, unlayered, because CodeMirror's own padding is: a class names its inset instead.
+  ".cm-line": { paddingInline: "var(--line-inset, 0) 0" },
   ".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--text-primary)" },
   ".cm-selectionBackground, &.cm-focused .cm-selectionBackground": {
     backgroundColor: "var(--selection)",
@@ -123,7 +124,7 @@ const semanticEditorTheme = EditorView.theme({
     gap: "var(--space)",
     padding: "calc(2 * var(--space)) calc(6 * var(--space))",
     fontFamily: "var(--font-ui)",
-    fontSize: "var(--text-size)",
+    fontSize: "var(--ui-size)",
   },
   ".cm-search input, .cm-search .cm-textfield": {
     padding: "0 calc(2 * var(--space))",
@@ -131,7 +132,7 @@ const semanticEditorTheme = EditorView.theme({
     color: "var(--text-primary)",
     border: "1px solid var(--border-subtle)",
     fontFamily: "var(--font-ui)",
-    fontSize: "var(--text-size)",
+    fontSize: "var(--ui-size)",
     height: "var(--row-height)",
   },
   ".cm-search .cm-button": {
@@ -141,7 +142,7 @@ const semanticEditorTheme = EditorView.theme({
     color: "var(--text-primary)",
     border: "1px solid var(--border-subtle)",
     fontFamily: "var(--font-ui)",
-    fontSize: "var(--text-size)",
+    fontSize: "var(--ui-size)",
   },
   ".cm-search label": { color: "var(--text-secondary)" },
   ".cm-searchMatch-selected": { outline: "1px solid var(--accent)" },
@@ -152,7 +153,7 @@ const semanticEditorTheme = EditorView.theme({
     border: "1px solid var(--border-subtle)",
     borderRadius: "var(--radius)",
     fontFamily: "var(--font-ui)",
-    fontSize: "var(--text-size)",
+    fontSize: "var(--ui-size)",
     boxShadow: "var(--shadow)",
   },
   ".cm-tooltip-autocomplete > ul > li": {
