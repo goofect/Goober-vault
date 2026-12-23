@@ -20,12 +20,13 @@ import { openMenu } from "./features/file-tree/ContextMenu";
 import { focusNextPart } from "./features/commands/regions";
 import type { BlockMenuRequest } from "./features/editor/extensions";
 import { bringPanelForward } from "./features/workspace/panelsOnScreen";
-import { toggleFill, toggleFold } from "./features/workspace/filledSpace";
+import { toggleFill, toggleFold, toggleSide } from "./features/workspace/filledSpace";
 import { toggleArrange } from "./features/arrange/arrangeState";
 import { openLookPanel, styleSpace } from "./features/looks/looks";
 import { LAYOUT_MAKER_ACTIONS, openLayoutMaker, runLayoutMakerAction } from "./features/workspace/layoutMakerState";
 import { goBack, goForward } from "./features/history/noteHistory";
 import { toggleNoteBar } from "./features/workspace/layoutSetting";
+import { chooseTheme, themeList } from "./features/theme/themeChoice";
 import { placeStatus, resetStatus, toggleStatusPart } from "./features/metrics/statusSetting";
 import { closeTab, reopenTab, shiftTab, stepTab } from "./features/tabs/noteTabs";
 import { keymapSpecificity, matchesKeymapWhen, type KeymapFocusContext } from "./keymapWhen";
@@ -279,6 +280,9 @@ export const commands: Command[] = [
   { id: "status.toggle.arrange", title: "Status bar: show or hide Arrange", run: () => void toggleStatusPart("arrange") },
   { id: "status.toggle.position", title: "Status bar: show or hide line and column", run: () => void toggleStatusPart("position") },
   { id: "layout.note_bar", title: "Show or hide the bar over notes", run: () => void toggleNoteBar() },
+  { id: "side.left", title: "Show or hide the left side", run: () => toggleSide("left") },
+  { id: "side.right", title: "Show or hide the right side", keys: "Mod+Alt+\\", run: () => toggleSide("right") },
+  { id: "side.bottom", title: "Show or hide the bottom", keys: "Mod+J", run: () => toggleSide("bottom") },
   { id: "layout.arrange", title: "Arrange the layout", run: toggleArrange },
   { id: "layout.maker.open", title: "Open the layout maker", run: openLayoutMaker },
   ...LAYOUT_MAKER_ACTIONS.map((action) => ({
@@ -346,12 +350,20 @@ export function commandsForCurrentWorkspace(target?: Element | null): Command[] 
     () => focusContextFor(focused()),
     () => focusedNotePath(globalThis.document.activeElement),
   );
-  return [...baseCommands, ...dockCommands, ...extensions];
+  return [...baseCommands, ...dockCommands, ...themeCommands(), ...extensions];
+}
+
+/** One command for each theme there is, and the way back once this device has chosen. */
+function themeCommands(): Command[] {
+  const { themes, chosen } = themeList();
+  const offered = themes.map(({ id, name }) => ({ id: `theme.use.${id}`, title: `Use theme: ${name}`, run: () => void chooseTheme(id) }));
+  if (chosen) offered.push({ id: "theme.use_vault", title: "Use the vault's own theme", run: () => void chooseTheme(null) });
+  return offered;
 }
 
 /** Keymap entries that name a command no registry holds; only the UI knows the IDs. */
 export function unknownCommandDiagnostics(): KeymapDiagnostic[] {
-  const known = new Set([...commands.map((command) => command.id), ...extensionCommandIds()]);
+  const known = new Set([...commands.map((command) => command.id), ...themeCommands().map((command) => command.id), "theme.use_vault", ...extensionCommandIds()]);
   for (const layout of state.layoutRegistry?.layouts ?? []) {
     for (const dock of layout.spec.docks) known.add(`dock.toggle.${dock.id}`);
   }
