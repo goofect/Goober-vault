@@ -390,7 +390,7 @@
   .tree-row[data-kind="attachment"] { @apply text-fg-muted; }
   /* The open note is bold, with a burst where its icon was, so color is not its only mark. */
   .tree-row[aria-current="page"] { @apply text-fg font-semibold; }
-  .tree-row[aria-current="page"] .lucide { background: var(--ornament-mark); clip-path: var(--burst); }
+  .tree-row[aria-current="page"] .lucide { background: var(--ornament-mark); clip-path: var(--ornament-clip); }
   .tree-row[aria-current="page"] .lucide > * { display: var(--ornament-icon); }
   /* The ring sits on the keyboard row; with no row yet, it sits on the tree itself. */
   .tree:focus-visible { outline: none; }
