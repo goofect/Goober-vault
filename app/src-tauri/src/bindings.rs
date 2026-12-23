@@ -71,10 +71,11 @@ use notes_core::{
     ExistingConcept, ExtractInheritedValue, ExtractLostPromotedEdge, HeadingAnchor, Hit, HitKind,
     IncompleteBlockMove, IndexedBlock, InferredEdges, LinkSuggestion, LinkTarget, NewConcept,
     NoteAnchors, NoteBadge, NoteBlocks, NoteIdentityReview, NoteOverlay, NoteSource, NoteState,
-    OverlayConcept, PortableEdit, PropertyKey, RelationDefinition, RelationDraft, RenameReport,
-    RenderedNote, Revision, SaveOutcome, SchemaOutcome, SchemaResolution, SchemaSeverity,
-    SchemaState, SchemaStatus, SchemaStatusDiagnostic, SchemeOption, SkippedBlockReferrer,
-    TagCount, TreeEntry, TypeDraft, TypeField, TypeMatch, VaultEvent, VaultInfo,
+    OutgoingLink, OverlayConcept, PortableEdit, PropertyKey, RelationDefinition, RelationDraft,
+    RenameReport, RenderedNote, Revision, SaveOutcome, SchemaOutcome, SchemaResolution,
+    SchemaSeverity, SchemaState, SchemaStatus, SchemaStatusDiagnostic, SchemeOption,
+    SkippedBlockReferrer, TagCount, TreeEntry, TypeDraft, TypeField, TypeMatch, VaultEvent,
+    VaultInfo,
 };
 use notes_library::citation::RefTarget;
 use notes_library::context::{ContextMode, SuggestContext};
@@ -119,6 +120,7 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         CollabState,
         CollabSync,
         Backlink,
+        OutgoingLink,
         BlockAnchor,
         BlockMoveDestination,
         BlockExtractPlanSummary,

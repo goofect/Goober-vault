@@ -131,7 +131,7 @@ use notes_core::{
     Backlink, BlockExtractPlan, BlockExtractPlanSummary, BlockMoveDestination, BlockMoveFinish,
     BlockMovePlan, BlockMovePlanSummary, BlockMoveReport, BlockRef, Diagnostic, EmbedSlice,
     EntryKind, IncompleteBlockMove, LinkSuggestion, LinkTarget, NoteAnchors, NoteBlocks,
-    NoteIdentityReview, NoteSource, NoteState, PropertyKey, QueryPage, QueryRequest,
+    NoteIdentityReview, NoteSource, NoteState, OutgoingLink, PropertyKey, QueryPage, QueryRequest,
     QuerySubscription, RenameReport, RenderedNote, Revision, SaveOutcome, SessionStorage, TagCount,
     TreeEntry, VaultEvent, VaultInfo, VaultSession,
 };
@@ -639,6 +639,7 @@ pub fn run(started: Instant) {
             commands::lookup::search,
             commands::lookup::link_resolve,
             commands::lookup::link_backlinks,
+            commands::lookup::link_outgoing,
             commands::lookup::link_suggest,
             commands::lookup::link_suggest_for_note,
             property_links::link_suggest_for_property,
