@@ -1,6 +1,6 @@
 # Patching and moves
 
-How the `PAT` rules of [the rulebook](../implementation-roadmap.md#pat-patching-and-moves) behave. This file adds formats and edge cases, not rules. The code is mainly `crates/core/src/source_offset.rs`, `metadata/patching.rs`, `block_ops.rs` and `constructors.rs`.
+How the `PAT` rules of [the rulebook](../implementation-roadmap.md#pat-patching-and-moves) behave. This file adds formats and edge cases, not rules. The code is mainly `crates/core/src/source_offset.rs`, `metadata/patching.rs`, `block_ops.rs` with `block_ops/`, and `constructors.rs`.
 
 ## Offsets
 

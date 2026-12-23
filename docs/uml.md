@@ -750,7 +750,7 @@ joined, every device shows the smallest one, and clashing values show as conflic
 
 ## 13. State machine: a journaled block move
 
-From `crates/core/src/block_ops.rs`. The plan is a dry run. The journal lives outside the
+From `crates/core/src/block_ops.rs` and `block_ops/`. The plan is a dry run. The journal lives outside the
 vault, so a crash or a stale note is finished later instead of losing text. Writing the
 destination is the commit point.
 
