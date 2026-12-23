@@ -46,6 +46,10 @@ Hits are gathered by note, in the order each note's first hit came: the note's n
 
 A list with no rows says so in one line. A read in progress shows its line only after a fifth of a second, so a quick read does not flash. A failed read shows the reason, a warning sign, and a "Try again" button that reads the same thing again (`REQ-VUE-25`).
 
+## View controls
+
+A saved view carries its controls in one row: columns, sort, reset columns and save as view. Each is an icon, with its name in the tooltip and as its accessible label (`REQ-VUE-29`). Columns and sort open a small menu under the icon. Save opens a form for the name and ID.
+
 ## View blocks
 
 A fenced `view` block holds a saved view ID on one line, or an inline JSON spec:

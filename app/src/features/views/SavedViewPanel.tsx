@@ -9,6 +9,8 @@ import { QueryTable } from "./QueryTable";
 import { QueryTree } from "./QueryTree";
 import { fieldKey, fieldLabel } from "./viewField";
 import { PanelNotice } from "../states/PanelNotice";
+import { ColumnsIcon, ResetIcon, SaveViewIcon, SortIcon } from "../icons";
+import { IconButton } from "../icons/IconButton";
 
 type ListOrTableView = Omit<SavedViewSpec, "kind"> & { kind: "list" | "table" };
 type TreeView = Omit<SavedViewSpec, "kind" | "tree"> & {
@@ -639,7 +641,7 @@ export function SavedViewPanel(props: {
         <Show when={current.view.kind === "list" || current.view.kind === "table"}>
           <header class="saved-view-toolbar" aria-label="View controls">
             <details class="saved-view-menu">
-              <summary>Columns</summary>
+              <summary class="icon-button" aria-label="Columns" data-tip="Columns"><ColumnsIcon aria-hidden="true" /></summary>
               <div class="saved-view-menu-content">
                 <fieldset>
                   <legend>Visible columns</legend>
@@ -684,7 +686,7 @@ export function SavedViewPanel(props: {
               </div>
             </details>
             <details class="saved-view-menu">
-              <summary>Sort</summary>
+              <summary class="icon-button" aria-label="Sort" data-tip="Sort"><SortIcon aria-hidden="true" /></summary>
               <div class="saved-view-menu-content">
                 <label>
                   Sort rows by
@@ -714,26 +716,28 @@ export function SavedViewPanel(props: {
                 </label>
               </div>
             </details>
-            <button
-              type="button"
+            <IconButton
+              label="Reset columns"
+              icon={ResetIcon}
               disabled={current.updating
                 || (!hasPanelPreferences()
                   && JSON.stringify(current.view.fields) === JSON.stringify(withIdentityField(current.defaultFields))
                   && JSON.stringify(current.view.sort) === JSON.stringify(current.defaultSort))}
-              onClick={() => resetPanelPreferences(current)}
-            >Reset columns</button>
-            <button
+              press={() => resetPanelPreferences(current)}
+            />
+            <IconButton
               class="saved-view-save-button"
-              type="button"
+              label="Save as view"
+              icon={SaveViewIcon}
               disabled={state.readOnly || current.updating}
-              onClick={() => {
+              press={() => {
                 setSaveName(current.view.name);
                 setSaveId(safeViewId(current.view.name));
                 setSaveStatus(null);
                 setControlError(null);
                 setSaveFormOpen(true);
               }}
-            >Save as view</button>
+            />
             <Show when={saveStatus()}>{(status) => <span role="status">{status()}</span>}</Show>
             <Show when={controlError()}>{(message) => <span role="alert">{message()}</span>}</Show>
           </header>
