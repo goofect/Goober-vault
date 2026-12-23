@@ -69,10 +69,12 @@
   [data-line-top] { border-top: var(--line-top-width, 1px) var(--line-top-style, solid) var(--line-top-color, var(--app-line)); }
   .workspace-theme .dv-split-view-container.dv-separator-border .dv-view.workspace-line-own::before { display: none; }
   .workspace-theme .dv-sash.workspace-line-own { --dv-sash-color: transparent; }
-  /* A space with a look of its own: what is in it follows. */
+  /* A space or another part with a look of its own: what is in it follows. */
   [data-part="space"][data-own-size] { --ui-size: var(--text-size); --label-size: calc(var(--text-size) * 6 / 7); --code-size: calc(var(--text-size) * 13 / 14); --note-size: calc(var(--text-size) * 8 / 7); font-size: var(--text-size); }
   [data-part="space"][data-own-font] :is(.editor, .cm-editor) { font-family: inherit; }
-  [data-part="space"][data-own-colors] {
+  :is([data-part="statusbar"], [data-part="menu"])[data-own-size] { --label-size: 1em; }
+  [data-part="menu"][data-own-size] .context-menu-item { height: auto; min-height: var(--row-height); }
+  :is([data-part="space"], [data-part="statusbar"], [data-part="menu"])[data-own-colors] {
     --text-primary: currentColor;
     --text-secondary: color-mix(in srgb, currentColor 72%, transparent);
     --border-subtle: color-mix(in srgb, currentColor 45%, transparent);

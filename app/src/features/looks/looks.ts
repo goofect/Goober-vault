@@ -1,4 +1,4 @@
-// Which note and which space has which look (REQ-WRK-30, REQ-WRK-31). Small enough for startup: the panel that changes
+// Which note, space and part of the window has which look (REQ-WRK-30, REQ-WRK-31, REQ-WRK-35). Small enough for startup: the panel that changes
 // looks loads on demand.
 
 import { createSignal } from "solid-js";
@@ -6,11 +6,14 @@ import { createStore, reconcile } from "solid-js/store";
 import { errorText, host, type LayoutNode, type LookTarget, type NoteLook, type NoteLooks, type VaultEvent } from "../../host";
 import { state } from "../../state/vault";
 
-/** What a look can be given to: a note, a space of a layout, or every space at once. */
+/** The looks there is only one of, so they need no name: every space at once, and parts of the window. */
+export type OnlyLook = Exclude<LookTarget, "note" | "space">;
+/** What a look can be given to. */
 export type Styled =
   | { kind: "note"; path: string }
   | { kind: "space"; layout: string; id: string }
-  | { kind: "all_spaces" };
+  | { kind: OnlyLook };
+export const isOnly = (target: LookTarget): target is OnlyLook => target !== "note" && target !== "space";
 
 const [known, setKnown] = createStore<NoteLooks>({ looks: [], notes: {} });
 const [panelFor, setPanelFor] = createSignal<Styled | null>(null);
@@ -44,10 +47,10 @@ export function spaceLooks(layoutId: string): Record<string, string> {
   return found;
 }
 
-/** The name of the look something has. The look of every space has the empty name. */
+/** The name of the look something has. A look there is only one of has the empty name. */
 export function lookNameOf(styled: Styled): string | undefined {
   if (styled.kind === "note") return lookOf(styled.path);
-  return styled.kind === "space" ? spaceLooks(styled.layout)[styled.id] : lookNamed("", "all_spaces")?.name;
+  return styled.kind === "space" ? spaceLooks(styled.layout)[styled.id] : lookNamed("", styled.kind)?.name;
 }
 
 /** How many notes, or spaces of any layout, have a look. */
@@ -60,9 +63,20 @@ export const notesWith = (name: string) => Object.keys(known.notes).filter((path
 export const hasOwnColors = (name: string | undefined, target: LookTarget = "note"): boolean =>
   lookNamed(name, target)?.values.some(({ property }) => property === "color" || property === "background-color") ?? false;
 
-/** A typeface chosen for a note is for its headings too. */
-export const hasOwnFont = (name: string | undefined): boolean =>
-  lookNamed(name, "note")?.values.some(({ property }) => property === "font-family") ?? false;
+/** What the look of a part of the window sets, so that what is in the part can follow (workspace.css). */
+export function dressOf(target: OnlyLook) {
+  const values = lookNamed("", target)?.values ?? [];
+  const sets = (...properties: string[]) => (values.some(({ property }) => properties.includes(property)) ? "" : undefined);
+  return { "data-own-colors": sets("color", "background-color"), "data-own-size": sets("font-size") };
+}
+export const surfaceOf = (target: OnlyLook) => lookNamed("", target)?.values.find(({ property }) => property === "background-color")?.value;
+
+/** A typeface chosen for a note is for its headings too, unless they have their own. */
+export const hasOwnFont = (name: string | undefined): boolean => {
+  const values = lookNamed(name, "note")?.values ?? [];
+  const sets = (wanted: string) => values.some(({ property }) => property === wanted);
+  return sets("font-family") && !sets("--font-heading");
+};
 
 let request = 0;
 
