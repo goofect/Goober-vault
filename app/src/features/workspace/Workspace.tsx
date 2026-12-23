@@ -7,6 +7,7 @@ import "../../styles/workspace-vendor.css";
 import { errorText, host } from "../../host";
 import type { LayoutButton, LayoutDock, LayoutNode, NotePropertiesPlace, PanelViewState, SavedViewTree, WorkspaceState } from "../../host";
 import { DockArea } from "./DockArea";
+import { FloatingPieces } from "./FloatingPieces";
 import { setState, state } from "../../state/vault";
 import { Sidebar } from "../sidebar/Sidebar";
 import { ButtonsPanel } from "./ButtonsPanel";
@@ -25,7 +26,7 @@ import type { Keep } from "./fitSizes";
 import { dressSpaces } from "./spaceDress";
 import { FOLDED_CLASS, foldable, SpaceSizes } from "./spaceSizes";
 import { lookNamed, spaceLooks, styleSpace } from "../looks/looks";
-import { panelStateHashes, projectLayoutAreas, type DockAreaProjection } from "./layoutProjection";
+import { panelStateHashes, projectLayoutAreas, type DockAreaProjection, type FloatingProjection } from "./layoutProjection";
 import { captureLayoutWeights } from "./layoutWeights";
 import { publishDeviceDockSizes, publishDeviceKeptSizes, publishDeviceSplitWeights, publishWorkbenchSize } from "./deviceSplitWeights";
 import { arrangeOpen } from "../arrange/arrangeState";
@@ -431,6 +432,7 @@ function pruneFoldedSpaces(
     };
     visit(spec.root);
     spec.docks.forEach((dock) => visit(dock.root));
+    spec.floating?.forEach((piece) => visit(piece.root));
     const kept = Object.entries(current[spec.id] ?? {}).filter(([id, folded]) => folded && spaces.has(id));
     if (kept.length) next[spec.id] = Object.fromEntries(kept);
   }
@@ -438,16 +440,23 @@ function pruneFoldedSpaces(
   return count(next) === count(current) ? current : next;
 }
 
-/** A layout's text, and the same without what only changes how it is drawn. */
+/** A layout's text, and the same without what only changes how it is drawn or where a floating
+ *  piece is. */
 const shapeOf = (raw: unknown) => {
   const plain = (node: unknown): unknown => {
     if (node === null || typeof node !== "object" || Array.isArray(node)) return node;
     const { look: _look, line: _line, ...rest } = node as Record<string, unknown>;
     return Array.isArray(rest.children) ? { ...rest, children: rest.children.map(plain) } : rest;
   };
-  const { root, docks, ...rest } = raw as Record<string, unknown>;
+  const unplaced = (piece: unknown) => {
+    if (piece === null || typeof piece !== "object") return piece;
+    const { x: _x, y: _y, width: _width, height: _height, anchor: _anchor, bare: _bare, ...rest } = plain(piece) as Record<string, unknown>;
+    return rest;
+  };
+  const { root, docks, floating, ...rest } = raw as Record<string, unknown>;
   const sides = docks !== null && typeof docks === "object" ? Object.entries(docks).map(([side, dock]) => [side, plain(dock)]) : docks;
-  return { whole: JSON.stringify(raw), plain: JSON.stringify([rest, plain(root), sides]) };
+  const pieces = Array.isArray(floating) ? floating.map(unplaced) : floating;
+  return { whole: JSON.stringify(raw), plain: JSON.stringify([rest, plain(root), sides, pieces]) };
 };
 
 /** Drops this device's sizes for spaces and docks that no longer keep theirs. */
@@ -529,6 +538,13 @@ export function Workspace() {
   const [shellDimensions, setShellDimensions] = createSignal({ width: 0, height: 0 });
   const [mainAreaVisible, setMainAreaVisible] = createSignal(true);
   const [declaredDockAreas, setDockAreas] = createSignal<DockAreaProjection[]>([]);
+  /** The pieces over the window, as last drawn (REQ-WRK-36). */
+  const [floatingPieces, setFloatingPieces] = createSignal<FloatingProjection[]>([]);
+  const showAreas = (areas: { docks: DockAreaProjection[]; floating: FloatingProjection[] }) => batch(() => {
+    setDockAreas(areas.docks);
+    setFloatingPieces(areas.floating);
+  });
+  const clearAreas = () => showAreas({ docks: [], floating: [] });
   const [problemsShown, setProblemsShown] = createSignal(false);
   const [problemsDockSize, setProblemsDockSize] = createSignal(PROBLEMS_DOCK.dock.size);
   createEffect(on(() => [state.vaultKey, state.activeLayoutId], () => setProblemsShown(false), { defer: true }));
@@ -684,6 +700,7 @@ export function Workspace() {
   };
   createEffect(() => {
     dockAreas();
+    floatingPieces();
     dress();
   });
   /** An area's layout as declared and sized, with no strip and no added Problems panel. */
@@ -1049,7 +1066,7 @@ export function Workspace() {
     setDockSizesByLayout({});
     setSplitWeightsByLayout({});
     setAreaApis({});
-    setDockAreas([]);
+    clearAreas();
     setState("workspaceStateLoadedFor", null);
     restoreSidebarState(280, false);
     if (!vaultKey) return;
@@ -1196,7 +1213,7 @@ export function Workspace() {
         dimensions.height,
       );
       if (!projection.ok) {
-        setDockAreas([]);
+        clearAreas();
         setState("error", `The code fallback could not be projected: ${projection.diagnostic.message}`);
         return;
       }
@@ -1208,9 +1225,9 @@ export function Workspace() {
         appliedLayoutKey = FALLBACK_LAYOUT_KEY;
         appliedLayoutHash = null;
         appliedShape = null;
-        setDockAreas(projection.docks);
+        showAreas(projection);
       } catch (error: unknown) {
-        setDockAreas([]);
+        clearAreas();
         setState("error", `The code fallback could not be restored: ${errorText(error)}`);
       }
       return;
@@ -1222,7 +1239,7 @@ export function Workspace() {
       cancelLayoutWrite();
       activeLayoutProjection = null;
       setMainAreaVisible(true);
-      setDockAreas([]);
+      clearAreas();
       setState("notice", "The selected layout is no longer available. The code fallback is active.");
       setState("activeLayoutId", null);
       return;
@@ -1248,7 +1265,7 @@ export function Workspace() {
     );
     if (!projection.ok) {
       setMainAreaVisible(true);
-      setDockAreas([]);
+      clearAreas();
       setState("notice", projection.diagnostic.message);
       setState("activeLayoutId", null);
       return;
@@ -1268,14 +1285,14 @@ export function Workspace() {
       appliedLayoutHash = document.hash;
       appliedShape = shape;
       activeLayoutProjection = projection.main;
-      setDockAreas(projection.docks);
+      showAreas(projection);
       if (projection.diagnostics.length > 0) {
         setState("notice", projection.diagnostics[0].message);
       }
     } catch (error: unknown) {
       activeLayoutProjection = null;
       setMainAreaVisible(true);
-      setDockAreas([]);
+      clearAreas();
       setState("notice", `The selected layout could not be restored: ${errorText(error)}`);
       setState("activeLayoutId", null);
     }
@@ -1331,6 +1348,19 @@ export function Workspace() {
       if (group) setSpaceFolded(layoutId, group.id, false);
     }
   };
+  /** Brings a panel of a floating piece to the front, if one is of this kind. */
+  const showFloating = (component: string) => {
+    const layoutId = state.activeLayoutId;
+    for (const piece of floatingPieces()) {
+      const tab = piece.tabs.find((each) => each.component === component);
+      if (!tab || !layoutId) continue;
+      showAll();
+      recordActiveTab(layoutId, piece.id, tab.id);
+      return piece.id;
+    }
+  };
+  const floatingPlace = (pieceId: string) => state.layoutRegistry?.layouts
+    .find((layout) => layout.spec.id === state.activeLayoutId)?.spec.floating?.find((piece) => piece.root.id === pieceId)?.place;
   /** Brings a panel the layout holds to the front. The asker learns that there was one. */
   const onShowPanel = (event: Event) => {
     const kind = (event as CustomEvent<{ kind?: string }>).detail?.kind;
@@ -1343,6 +1373,7 @@ export function Workspace() {
       event.preventDefault();
       return;
     }
+    if (showFloating(kind)) event.preventDefault();
   };
   /** The area used last, so a command from the palette still knows which space is meant. */
   let lastFocusedArea = "root";
@@ -1379,6 +1410,11 @@ export function Workspace() {
   ));
 
   const showProblems = () => {
+    const floating = showFloating("diagnostics");
+    if (floating) {
+      shell.querySelector<HTMLElement>(`[data-space-id="${floating}"] .problems-panel-filters [aria-pressed=true]`)?.focus();
+      return;
+    }
     let panelId = findProblems(activeLayoutProjection)
       ?? declaredDockAreas().map(({ layout }) => findProblems(layout)).find(Boolean);
     let found = holding(panelId);
@@ -1707,6 +1743,14 @@ export function Workspace() {
       </div>
       <For each={dockAreas().filter(({ dock }) => dock.side === "right")}>{renderDockArea}</For>
       <For each={dockAreas().filter(({ dock }) => dock.side === "bottom")}>{renderDockArea}</For>
+      <FloatingPieces
+        pieces={floatingPieces()}
+        place={floatingPlace}
+        chosen={activeTabsByLayout()[state.activeLayoutId ?? ""] ?? {}}
+        onTab={(pieceId, panelId) => state.activeLayoutId && recordActiveTab(state.activeLayoutId, pieceId, panelId)}
+        create={createComponentFor("floating")}
+        away={filledSpace() !== null}
+      />
     </div>
   );
 }

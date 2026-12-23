@@ -431,6 +431,16 @@ fn assert_vault_loads_cleanly(root: &Path, what: &str) {
 }
 
 #[test]
+fn layouts_schema_checks_floating_pieces() {
+    let piece = serde_json::json!({ "tabs": [{ "kind": "outline" }], "x": 0, "y": 8, "width": 120, "height": 60, "anchor": "bottom-left" });
+    let mut document =
+        serde_json::json!({ "id": "main", "root": { "tabs": [] }, "floating": [piece] });
+    assert!(errors("layouts", &document).is_empty());
+    document["floating"][0]["width"] = serde_json::json!(4);
+    assert!(!errors("layouts", &document).is_empty());
+}
+
+#[test]
 fn layouts_schema_accepts_unbound_builtin_panels_and_rejects_dead_bindings() {
     let document = serde_json::json!({
         "id": "main",

@@ -3,9 +3,20 @@
 @reference "./index.css";
 
 @layer shell {
-  .workspace-shell { @apply grid h-full; }
-  /* Arrange covers the workbench, so nothing raised inside it may show through. */
-  .workspace-shell[inert] { isolation: isolate; }
+  /* Isolated, so that nothing raised inside it covers a menu of the app or shows through Arrange. */
+  .workspace-shell { @apply relative grid h-full; isolation: isolate; }
+  /* Pieces that lie over the window take no room from the spaces (REQ-WRK-36). The layer is above
+     Dockview's handles, and lets the pointer through everywhere else. */
+  .floating-layer { @apply pointer-events-none absolute inset-0 overflow-hidden; z-index: 100; }
+  .floating-piece { @apply pointer-events-auto absolute flex flex-col overflow-hidden border border-line bg-bg text-fg; }
+  .floating-piece[data-bare] { border-color: transparent; background: transparent; }
+  .floating-content { @apply min-h-0 min-w-0 flex-1; }
+  .floating-tabs { @apply flex shrink-0 gap-1 overflow-x-auto border-b border-line px-1 py-0.5 text-label; }
+  .floating-tabs button { @apply shrink-0 rounded-sm px-2 text-fg-muted; }
+  .floating-tabs button[aria-selected="true"] { background: var(--selection); color: var(--text-primary); }
+  .floating-tabs button:focus-visible { outline: var(--focus-ring); }
+  /* A floating piece is moved and sized in Arrange, so it has no handles of its own. */
+  .floating-piece :is(.workspace-panel-drag, .workspace-panel-fold, .workspace-panel-fill, .workspace-panel-move) { display: none; }
   .workspace-main { @apply min-h-0 min-w-0 overflow-hidden; grid-area: main; }
   .workspace-shell[data-fallback] .dv-tab .dv-default-tab-action { display: none; }
   /* A dock with one panel needs no tab strip: the panel's own heading names it. */

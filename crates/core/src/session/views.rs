@@ -655,6 +655,9 @@ impl VaultSession {
         for dock in &layout.spec.docks {
             find_panels(&dock.root, panel_id, &mut found);
         }
+        for piece in &layout.spec.floating {
+            find_panels(&piece.root, panel_id, &mut found);
+        }
         let panel = match found.as_slice() {
             [panel] => *panel,
             [] => {
