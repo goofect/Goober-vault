@@ -40,6 +40,8 @@ Inside a block, `focus` and a tree's root mean the note that contains the block,
 
 ## Write-backs
 
+A board card moves by dragging it to a column, or with Alt and an arrow key (`REQ-VUE-24`). The value written is the column's, so `on_drop.set` must name the field in `group_by`, or in `column_field` when there is no `group_by`. A note with unsaved edits is saved first by the person; the move is refused until then.
+
 A view can declare `on_drop` (move a card) and `on_connect` (draw a connection). Both use the inspector's patch path (`REQ-VUE-13`), and a connection is written at the scope the drag started from (`REQ-VUE-21`). A connection that fails domain or range asks first, and a predicate that declares neither is not checked (`REQ-VUE-14`).
 
 Replacing a `cardinality: one` value is confirmed in two steps: the second request carries `replace_of`, the value expected there. The core keeps no state between the two, and the UI and the CLI's `--replace` share it (`REQ-VUE-15`).

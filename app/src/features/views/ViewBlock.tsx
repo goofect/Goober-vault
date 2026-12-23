@@ -14,6 +14,7 @@ import { errorText } from "../../host";
 import { openNote, state as vault } from "../../state/vault";
 import { QueryList } from "./QueryList";
 import { ruleStyleTags, ruleStyleVariables } from "../rules";
+import { movableField, writeCardMove } from "./boardDrag";
 import { QueryBoard, mergeBoardGroups } from "./QueryBoard";
 import { QueryTable } from "./QueryTable";
 import { QueryTree } from "./QueryTree";
@@ -90,6 +91,7 @@ export interface ViewBlockProps {
 export function ViewBlock(props: ViewBlockProps) {
   const [state, setState] = createSignal<BlockState>({ status: "loading" });
   const [saveStatus, setSaveStatus] = createSignal<string | null>(null);
+  const [moveStatus, setMoveStatus] = createSignal<string | null>(null);
   const key = sortKey(props.path, props.body);
   let alive = true;
   let generation = 0;
@@ -205,6 +207,15 @@ export function ViewBlock(props: ViewBlockProps) {
     }
   }
 
+  // Only a saved view can be written through: the core finds its `on_drop` by ID.
+  const moveCard = (ready: Ready) => {
+    if (ready.inline || vault.readOnly || movableField(ready.view) === null) return undefined;
+    return (row: QueryRow, value: unknown) => void writeCardMove(ready.view.id, row, value).then((message) => {
+      setMoveStatus(message);
+      queueMicrotask(() => props.onChange?.());
+    });
+  };
+
   const info = (ready: Ready) => ready.diagnostics.filter((d) => d.severity === "info").map((d) => d.message).join(" ");
   const shownRows = (ready: Ready) => (props.mode === "static" ? ready.rows.slice(0, STATIC_VIEW_ROWS) : ready.rows);
   const remaining = (ready: Ready) => Math.max(0, (ready.total ?? ready.rows.length) - shownRows(ready).length);
@@ -252,7 +263,12 @@ export function ViewBlock(props: ViewBlockProps) {
                     groups={ready().groups}
                     partial={ready().nextCursor !== null}
                     onOpenEntry={open}
+                    boardKey={key}
+                    onMove={moveCard(ready())}
                   />
+                  <Show when={moveStatus()}>
+                    <p class="view-block-message" role="status">{moveStatus()}</p>
+                  </Show>
                 </Match>
                 <Match when={ready().view.kind === "tree" && ready().view.tree ? ready().view.tree : null}>
                   {(tree) => (

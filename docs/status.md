@@ -207,6 +207,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-VUE-21 | built | Write-backs take a target scope; no test drags from a block |
 | REQ-VUE-22 | built | No test sorts a missing value |
 | REQ-VUE-23 | verified | "opens an entry that is clicked" (`QueryList.test.tsx`), "opens an entry whose name is clicked, and only selects other cells" (`QueryTable.test.tsx`), "opens a clicked note, and folds a branch from its arrow without opening it" (`QueryTree.test.tsx`) (CI) |
+| REQ-VUE-24 | verified | `boardDrag.test.tsx`, "moves a card to another column when the view declares the drop" (`BoardPanel.test.tsx`), "lets a card move only on a live, saved board whose view declares the drop" (`ViewBlock.test.tsx`) (CI) |
 
 ## EDT: Editor and inspector
 
