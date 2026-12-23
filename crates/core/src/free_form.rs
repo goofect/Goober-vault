@@ -518,6 +518,12 @@ mod tests {
     }
 
     #[test]
+    fn a_test_designs_stylesheet_passes_the_filter_untouched() {
+        let read = read_free_form_css(include_str!("../../../fixtures/designs/themes/glass.css"));
+        assert!(read.diagnostics.is_empty() && read.css.contains("@keyframes"));
+    }
+
+    #[test]
     fn a_start_that_never_became_ready_turns_the_css_off() {
         let fixture = Fixture::new(Some(SHEET.as_bytes()));
         let store = fixture.store();
