@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const host = vi.hoisted(() => ({
   tagList: vi.fn(async () => [{ name: "topic", notes: 2 }]),
   linkBacklinks: vi.fn(async () => []),
+  linkOutgoing: vi.fn(async () => []),
   noteBlocks: vi.fn(async () => ({ blocks: [] })),
   search: vi.fn(async () => []),
 }));
