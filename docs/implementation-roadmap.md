@@ -1637,6 +1637,14 @@ Search MUST show each note once, with its matching lines under its name, and mar
 - **Approval:** provisional
 - **Detail:** [Queries and views](spec/queries-and-views.md#search-results)
 
+#### REQ-VUE-29: A view's controls are icons with names
+
+The controls above a saved view (columns, sort, reset and save) MUST show an icon in place of words, and each MUST carry its name for screen readers and in the tooltip. A view block's save button follows the same rule.
+
+- **Done when:** The test "shows each view control as an icon with its name" passes, and the controls and their menus are seen in the running app.
+- **Approval:** provisional
+- **Detail:** [Queries and views](spec/queries-and-views.md#view-controls)
+
 ### EDT: Editor and inspector
 
 #### REQ-EDT-01: Paste and drop images

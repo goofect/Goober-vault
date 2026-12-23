@@ -212,6 +212,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-VUE-26 | verified | "names the folder of an entry in one, and nothing for one at the top" (`QueryList.test.tsx`) (CI); a narrow list and a board seen in the running app on Linux only |
 | REQ-VUE-27 | verified | "shows the line that links, with the link marked, reading each note once" (`Backlinks.test.tsx`) (CI) |
 | REQ-VUE-28 | verified | "groups the lines of one note under its name and marks the words" (`Search.test.tsx`) (CI) |
+| REQ-VUE-29 | verified | "shows each view control as an icon with its name" (`SavedViewPanel.test.tsx`) (CI); seen in the running app on Linux |
 
 ## EDT: Editor and inspector
 
