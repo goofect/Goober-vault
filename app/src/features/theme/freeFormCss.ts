@@ -22,6 +22,8 @@ const layered = (css: string) => `@layer user-override {\n${css}\n}`;
 function show(next: { hash: string; sheet: CSSStyleSheet } | null): void {
   const others = document.adoptedStyleSheets.filter((sheet) => sheet !== applied?.sheet);
   document.adoptedStyleSheets = next ? [...others, next.sheet] : others;
+  // The focus guard draws only while the vault's CSS is on the page.
+  document.documentElement.toggleAttribute("data-free-css", next !== null);
   if (applied !== next) notifyAppearanceChanged();
   applied = next;
 }
