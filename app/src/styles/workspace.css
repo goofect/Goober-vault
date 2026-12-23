@@ -57,6 +57,34 @@
   .workspace-dock-bottom .workspace-dock-sash { bottom: 100%; transform: translateY(50%); }
   .workspace-dock-folded .workspace-dock-sash { display: none; }
   .workspace-dock-sash:focus-visible { outline: var(--focus-ring); }
+  /* A line the layout file styles. It belongs to the spaces along it, so it takes its own room. */
+  .dv-groupview { box-sizing: border-box; }
+  [data-line-left] { border-left: var(--line-left-width, 1px) var(--line-left-style, solid) var(--line-left-color, var(--app-line)); }
+  [data-line-right] { border-right: var(--line-right-width, 1px) var(--line-right-style, solid) var(--line-right-color, var(--app-line)); }
+  [data-line-top] { border-top: var(--line-top-width, 1px) var(--line-top-style, solid) var(--line-top-color, var(--app-line)); }
+  .workspace-theme .dv-split-view-container.dv-separator-border .dv-view.workspace-line-own::before { display: none; }
+  .workspace-theme .dv-sash.workspace-line-own { --dv-sash-color: transparent; }
+  /* A space with a look of its own: what is in it follows. */
+  [data-part="space"][data-own-size] { --ui-size: var(--text-size); --label-size: calc(var(--text-size) * 6 / 7); --code-size: calc(var(--text-size) * 13 / 14); --note-size: calc(var(--text-size) * 8 / 7); font-size: var(--text-size); }
+  [data-part="space"][data-own-font] :is(.editor, .cm-editor) { font-family: inherit; }
+  [data-part="space"][data-own-colors] {
+    --text-primary: currentColor;
+    --text-secondary: color-mix(in srgb, currentColor 72%, transparent);
+    --border-subtle: color-mix(in srgb, currentColor 20%, transparent);
+    --border-control: color-mix(in srgb, currentColor 55%, transparent);
+    --selection: color-mix(in srgb, currentColor 16%, transparent);
+    --code-bg: color-mix(in srgb, currentColor 9%, transparent);
+    --tag-surface: var(--code-bg);
+    --surface-base: var(--space-surface, var(--app-surface));
+    --surface-elevated: color-mix(in srgb, currentColor 6%, var(--surface-base));
+    --surface-overlay: var(--surface-elevated);
+    --accent: color-mix(in srgb, var(--app-accent) 40%, currentColor);
+    --bg: var(--surface-base);
+    --bg-raised: var(--surface-elevated);
+    --fg: var(--text-primary);
+    --fg-muted: var(--text-secondary);
+    --line: var(--border-subtle);
+  }
   .workspace-dock-drag-over { outline: var(--focus-ring); }
   .workspace-panel-content { @apply h-full min-h-0 min-w-0 overflow-hidden; }
   .workspace-panel-shell { @apply relative flex h-full min-h-0 min-w-0 flex-col overflow-hidden; }
@@ -75,10 +103,10 @@
   .workspace-space-folded .dv-tabs-and-actions-container { width: 100%; }
   .workspace-theme .workspace-space-folded .dv-tabs-container-vertical { align-items: center; padding: calc(2 * var(--space)) 0; }
   .workspace-theme .workspace-space-folded .dv-tabs-container-vertical .dv-tab { height: auto; width: calc(var(--dock-strip-size) - 8px); max-width: none; padding: calc(2 * var(--space)) 0; border-bottom: var(--border-width) solid transparent; }
-  .workspace-panel-drag, .workspace-panel-fill, .workspace-panel-fold { @apply flex min-h-7 min-w-7 items-center justify-center rounded-sm border border-line bg-bg-raised text-fg; }
+  .workspace-panel-drag, .workspace-panel-fill, .workspace-panel-fold, .workspace-panel-style { @apply flex min-h-7 min-w-7 items-center justify-center rounded-sm border border-line bg-bg-raised text-fg; }
   .workspace-panel-drag { cursor: grab; }
   .workspace-panel-drag:active { cursor: grabbing; }
-  .workspace-panel-drag:focus-visible, .workspace-panel-fill:focus-visible, .workspace-panel-fold:focus-visible { outline: var(--focus-ring); }
+  .workspace-panel-drag:focus-visible, .workspace-panel-fill:focus-visible, .workspace-panel-fold:focus-visible, .workspace-panel-style:focus-visible { outline: var(--focus-ring); }
   .workspace-panel-move { @apply relative shrink-0 text-label text-fg-muted; }
   .workspace-panel-move summary { @apply w-fit cursor-pointer rounded-sm px-1 py-0.5; }
   .workspace-panel-move summary:focus-visible { outline: var(--focus-ring); }

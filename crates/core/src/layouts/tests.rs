@@ -2206,3 +2206,152 @@ fn a_dock_reads_its_size_and_reports_one_out_of_range() {
     assert_eq!((size("left"), size("right")), (0.3, 0.2));
     assert_eq!(document.diagnostics[0].code, "layout_dock_size_invalid");
 }
+
+#[test]
+fn a_space_can_have_a_look_and_a_line_its_own_style() {
+    let document = parse_layout(
+        json!({
+            "format": 2, "id": "main",
+            "root": { "type": "row", "children": [
+                { "tabs": [{ "kind": "editor" }], "look": "quiet", "line": { "width": 9 } },
+                { "tabs": [{ "kind": "editor" }], "look": "Not a look", "line": { "width": 3, "style": "wavy", "color": "red" } }
+            ] },
+            "docks": { "left": { "tabs": [{ "kind": "file_tree" }], "look": "plain", "line": { "style": "dashed", "color": "#336699" } } }
+        })
+        .to_string()
+        .as_bytes(),
+        "main",
+    )
+    .unwrap();
+    let LayoutNode::Split { children, .. } = &document.spec.root else {
+        panic!("expected a split");
+    };
+    let looks = children
+        .iter()
+        .map(|child| match &child.node {
+            LayoutNode::Tabs { look, .. } => look.as_deref(),
+            _ => panic!("expected tabs"),
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(looks, [Some("quiet"), None]);
+    assert_eq!(children[0].line, None, "nothing is before the first part");
+    let line = children[1].line.as_ref().unwrap();
+    assert_eq!(
+        (line.width, line.style, &line.color),
+        (Some(3.0), None, &None)
+    );
+    let dock = &document.spec.docks[0];
+    assert_eq!(dock.look.as_deref(), Some("plain"));
+    let line = dock.line.as_ref().unwrap();
+    assert_eq!(line.style, Some(LayoutLineStyle::Dashed));
+    assert_eq!(line.color.as_deref(), Some("#336699"));
+    let reported = document
+        .diagnostics
+        .iter()
+        .map(|diagnostic| (diagnostic.code.as_str(), diagnostic.path.as_str()))
+        .filter(|(code, _)| ["layout_look_invalid", "layout_line_invalid"].contains(code))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        reported,
+        [
+            ("layout_look_invalid", "/root/children/1/look"),
+            ("layout_line_invalid", "/root/children/1/line/style"),
+            ("layout_line_invalid", "/root/children/1/line/color"),
+        ]
+    );
+}
+
+#[test]
+fn a_look_is_given_to_a_space_and_taken_away() {
+    let file = arranged_file();
+    let set = |path: Value, look: Value| {
+        arrange(
+            &file,
+            json!({ "op": "set_look", "node_path": path, "look": look }),
+        )
+        .unwrap()
+    };
+    let edited = set(json!(["root", "children", 0]), json!("quiet"));
+    assert_eq!(edited["root"]["children"][0]["look"], "quiet");
+    let mut back = edited.clone();
+    back["root"]["children"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("look");
+    assert_eq!(back, file);
+    let again = arrange(
+        &edited,
+        json!({ "op": "set_look", "node_path": ["root", "children", 0], "look": null }),
+    )
+    .unwrap();
+    assert_eq!(again, file);
+    assert_eq!(
+        set(json!(["docks", "right"]), json!("quiet"))["docks"]["right"]["look"],
+        "quiet"
+    );
+    for (path, look) in [
+        (json!(["root"]), "quiet"),
+        (json!(["root", "children", 2]), "quiet"),
+        (json!(["root", "children", 9]), "quiet"),
+        (json!(["root", "children", 0]), "Not a look"),
+    ] {
+        assert_eq!(set(path, json!(look)), file);
+    }
+}
+
+#[test]
+fn arranging_writes_lines_and_leaves_looks_on_their_spaces() {
+    let mut file = arranged_file();
+    file["root"]["children"][0]["look"] = json!("quiet");
+    file["root"]["children"][1]["line"] = json!({ "width": 2, "later": true });
+    file["root"]["children"][2]["line"] = json!({ "later": true });
+    let edit = |order: [usize; 2], lines: Value, dock: Value| {
+        let tabs = |index: usize| {
+            json!({ "node": "tabs", "from": ["root", "children", index], "panels": [
+                { "panel": "keep", "from": ["root", "children", index, "tabs", 0] }
+            ] })
+        };
+        json!({
+            "op": "arrange",
+            "root": {
+                "node": "split", "from": ["root"], "direction": "row", "weights": [2, 6, 2], "lines": lines,
+                "children": [tabs(order[0]), tabs(order[1]), { "node": "unknown", "from": ["root", "children", 2] }]
+            },
+            "docks": [{ "side": "right", "size": 0.2, "panels": [], "line": dock }]
+        })
+    };
+    let dashed = json!({ "width": 1.5, "style": "dashed", "color": "#102030" });
+    let edited = arrange(
+        &file,
+        edit([0, 1], json!([dashed, null]), json!({ "width": 0 })),
+    )
+    .unwrap();
+    let children = &edited["root"]["children"];
+    assert_eq!(children[0]["look"], "quiet");
+    assert_eq!(
+        children[1]["line"],
+        json!({ "width": 1.5, "later": true, "style": "dashed", "color": "#102030" })
+    );
+    assert_eq!(children[2]["line"], json!({ "later": true }));
+    assert_eq!(edited["docks"]["right"]["line"], json!({ "width": 0 }));
+    // A line belongs to its place, and a look to its space.
+    let edited = arrange(
+        &file,
+        edit([1, 0], json!([{ "width": 2 }, null]), Value::Null),
+    )
+    .unwrap();
+    let children = &edited["root"]["children"];
+    assert_eq!(children[0]["line"], json!({ "later": true }));
+    assert_eq!(children[1]["line"], json!({ "width": 2 }));
+    assert_eq!(children[1]["look"], "quiet");
+    for lines in [
+        json!([{ "width": 41 }, null]),
+        json!([{ "color": "red" }, null]),
+        json!([null]),
+    ] {
+        assert_eq!(
+            arrange(&file, edit([0, 1], lines, Value::Null)).unwrap(),
+            file
+        );
+    }
+}

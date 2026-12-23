@@ -1,13 +1,15 @@
 // @vitest-environment jsdom
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { LookChange, LookValue, NoteLooks } from "../../host";
+import type { LayoutDocument, LookChange, LookTarget, LookValue, NoteLooks } from "../../host";
 
 const hostMock = vi.hoisted(() => ({
   noteLooks: vi.fn(),
   noteLookSet: vi.fn(),
   noteLookChange: vi.fn(),
   deviceFonts: vi.fn(),
+  layoutReadText: vi.fn(),
+  layoutMakerEdit: vi.fn(),
   freeFormCssLoad: vi.fn(),
   freeFormCssSetEnabled: vi.fn(),
   freeFormCssReady: vi.fn(),
@@ -22,14 +24,17 @@ vi.mock("../workspace/Workspace", () => ({ lineHeightsMove: () => moves.next }))
 import { setState, state } from "../../state/vault";
 import { loadFreeFormCss } from "../theme/freeFormCss";
 import { LookPanel } from "./LookPanel";
-import { closeLookPanel, handleLooksEvent, lookOf, looks, openLookPanel, lookPanelNote, refreshLooks } from "./looks";
+import { closeLookPanel, handleLooksEvent, lookOf, looks, openLookPanel, lookPanelFor, refreshLooks } from "./looks";
 
 /** A small stand-in for the core: looks by name, and the notes that have them. */
 let sheet: Map<string, LookValue[]>;
 let notes: Record<string, string>;
 let on: boolean;
 const answer = (): NoteLooks => structuredClone({
-  looks: [...sheet].map(([name, values]) => ({ name, values, by_hand: null })),
+  looks: [...sheet].map(([key, values]) => {
+    const [, kind, name] = /^(?:(space|all_spaces):)?(.*)$/.exec(key)!;
+    return { target: (kind ?? "note") as LookTarget, name, values, by_hand: null };
+  }),
   notes,
 });
 const loaded = () => {
@@ -90,7 +95,8 @@ beforeEach(async () => {
     }
     return answer();
   });
-  hostMock.noteLookChange.mockImplementation(async (name: string, changes: LookChange[]) => {
+  hostMock.noteLookChange.mockImplementation(async (target: LookTarget, tag: string, changes: LookChange[]) => {
+    const name = target === "note" ? tag : `${target}:${tag}`;
     const values = new Map((sheet.get(name) ?? []).map(({ property, value }) => [property, value]));
     for (const { property, value } of changes) {
       if (value === null) values.delete(property);
@@ -111,7 +117,7 @@ beforeEach(async () => {
   document.body.append(root);
   root.insertAdjacentHTML("beforebegin", `<div class="workspace-shell"></div><dialog data-part="palette"></dialog><div data-part="editor" data-note-path="Notes/Alpha item.md"></div>`);
   document.querySelector<HTMLElement>("[data-part='editor']")!.getClientRects = () => [{}] as unknown as DOMRectList;
-  dispose = render(() => <LookPanel path="Notes/Alpha item.md" />, root);
+  dispose = render(() => <LookPanel styled={{ kind: "note", path: "Notes/Alpha item.md" }} />, root);
   await settle();
 });
 afterEach(() => {
@@ -228,7 +234,7 @@ describe("Style this note", () => {
     dispose();
     on = false;
     await loadFreeFormCss();
-    dispose = render(() => <LookPanel path="Notes/Alpha item.md" />, root);
+    dispose = render(() => <LookPanel styled={{ kind: "note", path: "Notes/Alpha item.md" }} />, root);
     await settle();
     expect(field("Size").disabled).toBe(true);
     await press("Turn it on");
@@ -240,9 +246,63 @@ describe("Style this note", () => {
     await refreshLooks();
     openLookPanel("Notes/Alpha item.md");
     handleLooksEvent({ type: "file_renamed", from: "Notes/Alpha item.md", to: "Gamma.md", in_app: true });
-    expect([lookOf("Gamma.md"), lookOf("Notes/Alpha item.md"), lookPanelNote()]).toEqual(["plain", undefined, "Gamma.md"]);
+    expect([lookOf("Gamma.md"), lookOf("Notes/Alpha item.md"), lookPanelFor()]).toEqual(["plain", undefined, { kind: "note", path: "Gamma.md" }]);
     await refreshLooks(true);
-    expect(lookPanelNote()).toBeNull();
+    expect(lookPanelFor()).toBeNull();
     closeLookPanel();
+  });
+
+  it("styles the note's space, then every space, and undoes each where it was made", async () => {
+    const space = document.createElement("div");
+    space.innerHTML = `<div data-panel-name="Notes"></div>`;
+    Object.assign(space.dataset, { part: "space", spaceId: "alpha:/root/children/1" });
+    space.getClientRects = () => [{}] as unknown as DOMRectList;
+    const editor = document.querySelector("[data-part='editor']")!;
+    editor.before(space);
+    space.append(editor);
+    let look: string | undefined;
+    const layout = () => ({
+      spec: {
+        id: "alpha", format: 2, name: null, docks: [],
+        root: { node_type: "split", id: "alpha:/root", direction: "row", children: [
+          { weight: 1, node: { node_type: "tabs", id: "alpha:/root/children/0", panels: [] } },
+          { weight: 1, node: { node_type: "tabs", id: "alpha:/root/children/1", panels: [], ...(look ? { look } : {}) } },
+        ] },
+      },
+    }) as unknown as LayoutDocument;
+    hostMock.layoutReadText.mockResolvedValue({ text: "{}", hash: "one" });
+    hostMock.layoutMakerEdit.mockImplementation(async ({ edit }: { edit: { look: string | null } }) => {
+      look = edit.look ?? undefined;
+      return { document: layout(), text: "{}", previous_text: "{}", changed: true, reapplied: false };
+    });
+    setState({ activeLayoutId: "alpha", layoutRegistry: { layouts: [layout()], diagnostics: [] } });
+    dispose();
+    openLookPanel("Notes/Alpha item.md");
+    dispose = render(() => <LookPanel styled={lookPanelFor()!} />, root);
+    await settle();
+    const pick = async (label: string) => {
+      const choices = field("Changes") as unknown as HTMLSelectElement;
+      choices.selectedIndex = [...choices.options].findIndex((option) => option.text === label);
+      choices.dispatchEvent(new Event("change", { bubbles: true }));
+      await settle();
+    };
+    await pick("This space");
+    expect(root.querySelector("h2")!.textContent).toBe("Style Notes");
+    await type("Size", "17");
+    expect(hostMock.layoutMakerEdit).toHaveBeenLastCalledWith(expect.objectContaining({
+      id: "alpha", expected_hash: "one", edit: { op: "set_look", node_path: ["root", "children", 1], look: "notes" },
+    }));
+    expect(valuesOf("space:notes")).toMatchObject({ "--text-size": "17px", "--editor-line-height": "1.6em" });
+    await pick("Every space");
+    await code("Background", "#102040");
+    expect(valuesOf("all_spaces:")).toEqual({ "background-color": "#102040", color: "#f5f5f5" });
+    expect(notes).toEqual({});
+    await press("Undo");
+    await press("Undo");
+    expect([sheet.size, look]).toEqual([0, undefined]);
+    dispose();
+    dispose = () => undefined;
+    closeLookPanel();
+    setState({ activeLayoutId: null, layoutRegistry: null });
   });
 });
