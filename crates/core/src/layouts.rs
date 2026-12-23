@@ -106,6 +106,11 @@ pub enum LayoutEdit {
         root: LayoutArrangement,
         docks: Vec<LayoutArrangedDock>,
     },
+    /// Gives a space or dock a look by its name, or takes its look away (REQ-WRK-31).
+    SetLook {
+        node_path: LayoutPath,
+        look: Option<String>,
+    },
 }
 
 /// One node of an arrangement. `from` names the node in the file that it continues, whose other
@@ -118,6 +123,10 @@ pub enum LayoutArrangement {
         direction: LayoutDirection,
         weights: Vec<f64>,
         children: Vec<Self>,
+        /// The line before each child after the first, or none for the app's own.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[ts(optional, as = "Option<Vec<Option<LayoutLine>>>")]
+        lines: Vec<Option<LayoutLine>>,
     },
     Tabs {
         from: Option<LayoutPath>,
@@ -152,6 +161,36 @@ pub struct LayoutArrangedDock {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub keep: Option<LayoutKeep>,
+    /// The line between the dock and the rest of the window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub line: Option<LayoutLine>,
+}
+
+/// How the line before a part of a row or column is drawn. What it does not say is the app's own.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct LayoutLine {
+    /// Pixels, from 0 to 40.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub width: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub style: Option<LayoutLineStyle>,
+    /// `#rrggbb`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub color: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum LayoutLineStyle {
+    Solid,
+    Dashed,
+    Dotted,
+    Double,
 }
 
 /// The width or height, in pixels, that a space keeps while the others take up a change of the
@@ -421,6 +460,12 @@ pub struct LayoutDock {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub keep: Option<LayoutKeep>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub look: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub line: Option<LayoutLine>,
     pub root: LayoutNode,
 }
 
@@ -454,6 +499,10 @@ pub enum LayoutNode {
         #[serde(skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         keep: Option<LayoutKeep>,
+        /// The style tag of the look it has.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        look: Option<String>,
     },
     Placeholder {
         id: Option<String>,
@@ -476,6 +525,10 @@ pub struct LayoutChild {
     /// The declared ratio when it is a positive finite number. Invalid or missing
     /// weights stay absent here; the workspace applies the sibling-mean or equal-share fallback.
     pub weight: Option<f64>,
+    /// The line between this child and the one before it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub line: Option<LayoutLine>,
     pub node: LayoutNode,
 }
 
@@ -1052,6 +1105,9 @@ pub fn apply_layout_edit(bytes: &[u8], id: &str, edit: LayoutEdit) -> Result<Vec
             set_layout_dock_hidden(&mut raw, &dock, hidden)
         }
         LayoutEdit::Arrange { root, docks } => arrange_layout(&mut raw, id, &root, &docks),
+        LayoutEdit::SetLook { node_path, look } => {
+            set_layout_look(&mut raw, &node_path, look.as_deref())
+        }
     };
     if !changed {
         return Ok(bytes.to_vec());
@@ -1266,6 +1322,7 @@ fn layout_edit_regions(edit: &LayoutEdit) -> Vec<LayoutPath> {
         LayoutEdit::SetDockHidden { dock, .. } => vec![dock.clone()],
         // It rewrites the whole arrangement, so any other change to the file is a conflict.
         LayoutEdit::Arrange { .. } => vec![Vec::new()],
+        LayoutEdit::SetLook { node_path, .. } => vec![node_path.clone()],
     }
 }
 
@@ -2561,6 +2618,172 @@ fn parse_layout_keep(
     (keep != LayoutKeep::default()).then_some(keep)
 }
 
+/// Writes how a line is drawn on the part after it. Members this version does not know stay.
+fn write_layout_line(value: &mut OrderedLayoutValue, line: Option<&LayoutLine>) -> Option<()> {
+    let own = LayoutLine::default();
+    let line = line.unwrap_or(&own);
+    let mut written = match value.get("line") {
+        Some(before) if before.object().is_some() => before.clone(),
+        Some(_) if *line == own => return Some(()),
+        _ => OrderedLayoutValue::Object(Vec::new()),
+    };
+    match line.width {
+        Some(width) if !valid_line_width(width) => return None,
+        Some(width) => {
+            let width = (width * 10.0).round() / 10.0;
+            let same = matches!(written.get("width"), Some(OrderedLayoutValue::Number(number)) if number.as_f64() == Some(width));
+            if !same {
+                let number = if width.fract() == 0.0 {
+                    Number::from(width as u32)
+                } else {
+                    Number::from_f64(width)?
+                };
+                written
+                    .insert("width", OrderedLayoutValue::Number(number))
+                    .ok()?;
+            }
+        }
+        None => {
+            written.remove("width");
+        }
+    }
+    match line.style {
+        Some(style) => {
+            let name = match style {
+                LayoutLineStyle::Solid => "solid",
+                LayoutLineStyle::Dashed => "dashed",
+                LayoutLineStyle::Dotted => "dotted",
+                LayoutLineStyle::Double => "double",
+            };
+            written
+                .insert("style", OrderedLayoutValue::String(name.into()))
+                .ok()?;
+        }
+        None => {
+            written.remove("style");
+        }
+    }
+    match &line.color {
+        Some(color) if !valid_line_color(color) => return None,
+        Some(color) => {
+            written
+                .insert("color", OrderedLayoutValue::String(color.clone()))
+                .ok()?;
+        }
+        None => {
+            written.remove("color");
+        }
+    }
+    if written.object().is_some_and(<[_]>::is_empty) {
+        value.remove("line");
+    } else {
+        value.insert("line", written).ok()?;
+    }
+    Some(())
+}
+
+fn valid_line_width(width: f64) -> bool {
+    (0.0..=40.0).contains(&width)
+}
+
+fn valid_line_color(color: &str) -> bool {
+    color.len() == 7
+        && color.starts_with('#')
+        && color[1..].bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+/// Reads how a line is drawn. A member it cannot use is reported and left out.
+fn parse_layout_line(
+    object: &Map<String, Value>,
+    path: &str,
+    diagnostics: &mut Vec<LayoutDiagnostic>,
+) -> Option<LayoutLine> {
+    let value = object.get("line")?;
+    let mut report = |path: String| {
+        diagnostics.push(LayoutDiagnostic {
+            path,
+            code: "layout_line_invalid".into(),
+            message: "A line has a width from 0 to 40 pixels, a style (solid, dashed, dotted or double) and a color like #336699. What it cannot use is drawn as usual."
+                .into(),
+        });
+    };
+    let Some(members) = value.as_object() else {
+        report(format!("{path}/line"));
+        return None;
+    };
+    let mut line = LayoutLine::default();
+    if let Some(width) = members.get("width") {
+        line.width = width.as_f64().filter(|width| valid_line_width(*width));
+        if line.width.is_none() {
+            report(format!("{path}/line/width"));
+        }
+    }
+    if let Some(style) = members.get("style") {
+        line.style = serde_json::from_value(style.clone()).ok();
+        if line.style.is_none() {
+            report(format!("{path}/line/style"));
+        }
+    }
+    if let Some(color) = members.get("color") {
+        line.color = color
+            .as_str()
+            .filter(|color| valid_line_color(color))
+            .map(str::to_owned);
+        if line.color.is_none() {
+            report(format!("{path}/line/color"));
+        }
+    }
+    (line != LayoutLine::default()).then_some(line)
+}
+
+/// Reads the name of the look a space has. A name no look can have is reported and left out.
+fn parse_layout_look(
+    object: &Map<String, Value>,
+    path: &str,
+    diagnostics: &mut Vec<LayoutDiagnostic>,
+) -> Option<String> {
+    let value = object.get("look")?;
+    let look = value
+        .as_str()
+        .filter(|look| crate::style_maker::valid_style_tag(look));
+    if look.is_none() {
+        diagnostics.push(LayoutDiagnostic {
+            path: format!("{path}/look"),
+            code: "layout_look_invalid".into(),
+            message: "look must be the name of a look: a lowercase letter, then up to 31 lowercase letters, digits and hyphens. This space has the app's own."
+                .into(),
+        });
+    }
+    look.map(str::to_owned)
+}
+
+fn set_layout_look(
+    root: &mut OrderedLayoutValue,
+    node_path: &[LayoutPathSegment],
+    look: Option<&str>,
+) -> bool {
+    if look.is_some_and(|look| !crate::style_maker::valid_style_tag(look)) {
+        return false;
+    }
+    let Some(space) = layout_value_at_path_mut(root, node_path) else {
+        return false;
+    };
+    if layout_is_split(space)
+        || space
+            .get("tabs")
+            .and_then(OrderedLayoutValue::array)
+            .is_none()
+    {
+        return false;
+    }
+    match look {
+        Some(look) => space
+            .insert("look", OrderedLayoutValue::String(look.into()))
+            .unwrap_or(false),
+        None => space.remove("look"),
+    }
+}
+
 fn valid_layout_keep(size: f64) -> bool {
     (20.0..=10_000.0).contains(&size)
 }
@@ -2593,8 +2816,12 @@ impl LayoutArranger<'_> {
                 direction,
                 weights,
                 children,
+                lines,
             } => {
-                if children.len() < 2 || weights.len() != children.len() {
+                if children.len() < 2
+                    || weights.len() != children.len()
+                    || (!lines.is_empty() && lines.len() + 1 != children.len())
+                {
                     return None;
                 }
                 let mut value = match from {
@@ -2633,7 +2860,16 @@ impl LayoutArranger<'_> {
                     .iter()
                     .enumerate()
                     .map(|(index, child)| {
-                        self.node(child, &layout_index_path(&children_path, index))
+                        let mut value =
+                            self.node(child, &layout_index_path(&children_path, index))?;
+                        let line = index.checked_sub(1).and_then(|line| lines.get(line));
+                        let line = line.and_then(Option::as_ref);
+                        // A node this version does not understand moves as it is.
+                        let whole = matches!(child, LayoutArrangement::Unknown { .. });
+                        if value.object().is_some() && (line.is_some() || !whole) {
+                            write_layout_line(&mut value, line)?;
+                        }
+                        Some(value)
                     })
                     .collect::<Option<Vec<_>>>()?;
                 value
@@ -2782,7 +3018,9 @@ fn arrange_layout(
             return false;
         };
         let _ = value.insert("tabs", OrderedLayoutValue::Array(panels));
-        if write_layout_keep(&mut value, dock.keep.unwrap_or_default()).is_none() {
+        if write_layout_keep(&mut value, dock.keep.unwrap_or_default()).is_none()
+            || write_layout_line(&mut value, dock.line.as_ref()).is_none()
+        {
             return false;
         }
         let size = (dock.size * 100_000.0).round() / 100_000.0;
@@ -3435,6 +3673,7 @@ fn parse_docks(
             id: format!("{layout_id}:{path}"),
             panels,
             keep: None,
+            look: None,
         };
         parsed.push(LayoutDock {
             id,
@@ -3443,6 +3682,8 @@ fn parse_docks(
             strip: LayoutDockStrip::Folded,
             hidden,
             keep: parse_layout_keep(object, &path, diagnostics),
+            look: parse_layout_look(object, &path, diagnostics),
+            line: parse_layout_line(object, &path, diagnostics),
             root,
         });
     }
@@ -3540,7 +3781,13 @@ fn parse_node(
             })
             .collect();
         let keep = parse_layout_keep(object, path, diagnostics);
-        return LayoutNode::Tabs { id, panels, keep };
+        let look = parse_layout_look(object, path, diagnostics);
+        return LayoutNode::Tabs {
+            id,
+            panels,
+            keep,
+            look,
+        };
     }
     let Some(type_name) = type_name else {
         return node_placeholder(
@@ -3607,7 +3854,11 @@ fn parse_node(
                         node_ids,
                         diagnostics,
                     );
-                    LayoutChild { weight, node }
+                    let line = child
+                        .as_object()
+                        .filter(|_| index > 0)
+                        .and_then(|child| parse_layout_line(child, &child_path, diagnostics));
+                    LayoutChild { weight, line, node }
                 })
                 .collect();
             LayoutNode::Split {
