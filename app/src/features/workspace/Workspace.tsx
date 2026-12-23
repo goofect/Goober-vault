@@ -1,6 +1,7 @@
 import { createDockview, type DockviewApi, type DockviewTheme, type SerializedDockview } from "dockview";
 import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, Suspense, untrack } from "solid-js";
 import { render } from "solid-js/web";
+import "../../styles/fonts-more.css";
 import "../../styles/workspace.css";
 import "../../styles/workspace-vendor.css";
 import { errorText, host } from "../../host";
