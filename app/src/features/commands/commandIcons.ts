@@ -5,12 +5,13 @@ import type { Component } from "solid-js";
 import {
   AlertIcon, FilesIcon, FillIcon, FoldIcon, FolderOpenIcon, NewFolderIcon, NewNoteIcon, OutlineIcon,
   RenameIcon, SearchIcon, StyleIcon, TagIcon, TrashIcon, UndoIcon,
-  ArrangeIcon, BackupIcon, DarkLightIcon, ExportIcon, GoToNoteIcon, ImportIcon, SidebarIcon, ZoomInIcon, ZoomOutIcon,
+  ArrangeIcon, BackupIcon, CommandsIcon, DarkLightIcon, ExportIcon, GoToNoteIcon, ImportIcon, SidebarIcon, ZoomInIcon, ZoomOutIcon,
 } from "../icons";
 
 export type CommandIcon = Component<{ "aria-hidden"?: "true" }>;
 
 export const commandIcons: Readonly<Record<string, CommandIcon>> = {
+  "palette.open": CommandsIcon,
   "note.open": GoToNoteIcon,
   "open-folder": FolderOpenIcon,
   search: SearchIcon,

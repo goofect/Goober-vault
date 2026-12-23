@@ -9,6 +9,7 @@ import { renameFromTitle, titleFocus } from "../file-tree/actions";
 import { Backlinks } from "../backlinks/Backlinks";
 import { panelOnScreen } from "../workspace/panelsOnScreen";
 import { FolderOpenIcon } from "../icons";
+import { StartActions } from "../start/StartActions";
 import { previewBadge, statusBadge } from "./badges";
 
 /** Markdown link destinations may be percent-encoded; wikilinks are not. */
@@ -123,11 +124,20 @@ export function NoteView(props: { path?: string } = {}) {
             <button class="button" data-kind="primary" onClick={() => void pickAndOpenFolder()}>
               Open folder…
             </button>
+            <StartActions commands={["palette.open"]} />
           </div>
         }
       >
         {(info) => (
-          <Show when={props.path ?? state.current} fallback={<p class="empty">No note open.</p>}>
+          <Show
+            when={props.path ?? state.current}
+            fallback={
+              <div class="start-empty">
+                <p class="empty">No note open.</p>
+                <StartActions commands={["new-note", "note.open", "palette.open"]} />
+              </div>
+            }
+          >
             {(path) => (
               <Editor
                 path={path()}

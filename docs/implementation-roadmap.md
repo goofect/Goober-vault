@@ -2101,6 +2101,14 @@ The command palette MUST match typed text against the start of a command's words
 - **Approval:** approved
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#finding-a-command)
 
+#### REQ-WRK-38: An empty window says what to do next
+
+With no folder open, and in a note pane with no note, the app MUST offer the next commands as buttons with the keys in effect for them, taken from the command registry, and MUST NOT offer a command that writes in a read-only folder.
+
+- **Done when:** `StartActions.test.tsx` passes.
+- **Approval:** approved
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#where-to-start)
+
 ### EXT: Extensions and CLI
 
 #### REQ-EXT-01: Extensions run in a sandbox with limits
