@@ -472,7 +472,7 @@ export function projectLayoutAreas(
   const shownDocks = document.spec.docks.filter((dock) => !dock.hidden);
   const visibleDocks = shownDocks.filter((dock) => hasVisiblePanel(dock.root));
   const emptyDocks = shownDocks.filter((dock) => !hasVisiblePanel(dock.root));
-  const visiblePieces = (document.spec.floating ?? []).filter((piece) => hasVisiblePanel(piece.root));
+  const visiblePieces = (document.spec.floating ?? []).filter((piece) => !piece.place.hidden && hasVisiblePanel(piece.root));
   if (!hasVisiblePanel(rootNode) && visibleDocks.length === 0 && visiblePieces.length === 0) {
     return {
       ok: false,
