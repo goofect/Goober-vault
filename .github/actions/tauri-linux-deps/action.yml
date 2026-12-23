@@ -1,0 +1,36 @@
+name: Tauri Linux packages
+description: Install the Ubuntu packages that building the desktop app needs.
+runs:
+  using: composite
+  steps:
+    # The runner's package mirror sometimes delivers these 72 MB at 150 kB/s, which adds five to
+    # eight minutes. Keep the downloaded files; apt fetches only those that changed. The week in
+    # the key lets a new copy be saved once upstream versions move.
+    - id: week
+      shell: bash
+      run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/apt-archives/*.deb
+        key: apt-tauri-ubuntu-24.04-${{ steps.week.outputs.week }}-${{ hashFiles('.github/actions/tauri-linux-deps/action.yml') }}
+        restore-keys: apt-tauri-ubuntu-24.04-
+
+    - shell: bash
+      run: |
+        mkdir -p "$HOME/apt-archives/partial"
+        # The runner image's Microsoft repository has returned 403, and nothing here needs it.
+        grep -l packages.microsoft.com /etc/apt/sources.list.d/* | xargs -r sudo rm
+        sudo apt-get update
+        sudo apt-get install --yes \
+          -o Dir::Cache::Archives="$HOME/apt-archives" \
+          -o APT::Keep-Downloaded-Packages=true \
+          build-essential \
+          curl \
+          file \
+          libayatana-appindicator3-dev \
+          libssl-dev \
+          libwebkit2gtk-4.1-dev \
+          libxdo-dev \
+          librsvg2-dev \
+          wget
