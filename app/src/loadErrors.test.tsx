@@ -52,7 +52,7 @@ describe("load failures", () => {
     setState({ info: { name: "Vault", root: "/v", note_count: 0, scan_ms: 0 } as never, sidebarView: "tags", entries: [] });
     const root = mount(() => <Sidebar />);
     await settle();
-    const empty = () => root.querySelector(".tag-list")!.textContent;
+    const empty = () => root.querySelector(".tag-list p")!.textContent;
     expect(empty()).toBe("Could not load: The index is busy.");
 
     setState("indexVersion", 1);

@@ -208,6 +208,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-VUE-22 | built | No test sorts a missing value |
 | REQ-VUE-23 | verified | "opens an entry that is clicked" (`QueryList.test.tsx`), "opens an entry whose name is clicked, and only selects other cells" (`QueryTable.test.tsx`), "opens a clicked note, and folds a branch from its arrow without opening it" (`QueryTree.test.tsx`) (CI) |
 | REQ-VUE-24 | verified | `boardDrag.test.tsx`, "moves a card to another column when the view declares the drop" (`BoardPanel.test.tsx`), "lets a card move only on a live, saved board whose view declares the drop" (`ViewBlock.test.tsx`) (CI) |
+| REQ-VUE-25 | verified | "says so and reads again, instead of claiming no note links here" (`Backlinks.test.tsx`), "shows why the headings could not be read, and reads them again" (`Outline.test.tsx`), "reads the board again after it could not be read" (`BoardPanel.test.tsx`), "reads a view again after it could not be read" (`SavedViewPanel.test.tsx`) (CI) |
 
 ## EDT: Editor and inspector
 

@@ -30,6 +30,10 @@ A `tree` panel that follows focus may omit `source`; it then shows the tree unde
 
 A click opens the note of a list row, a tree row, a board card, or the name cell of a table row (`REQ-VUE-23`). Other table cells are only selected, which matches Enter. A tree row's arrow folds the branch.
 
+## Empty, loading and failed lists
+
+A list with no rows says so in one line. A read in progress shows its line only after a fifth of a second, so a quick read does not flash. A failed read shows the reason, a warning sign, and a "Try again" button that reads the same thing again (`REQ-VUE-25`).
+
 ## View blocks
 
 A fenced `view` block holds a saved view ID on one line, or an inline JSON spec:
