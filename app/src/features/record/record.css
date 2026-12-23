@@ -175,7 +175,7 @@
      right and below; the list draws the first ones. */
   .note-properties { @apply font-ui text-fg; box-sizing: border-box; font-size: var(--ui-size); line-height: var(--line-height); --cell-inset: calc(3 * var(--space)); --cell: 9.5rem; --cell-list: 16rem; }
   /* The card behind the note's button. */
-  .note-properties[data-place="card"] { @apply absolute grid overflow-auto border border-line; top: calc(var(--bar-height) + 3 * var(--space)); inset-inline-end: calc(4 * var(--space)); z-index: 10; width: min(22rem, 100% - 8 * var(--space)); max-height: calc(100% - var(--bar-height) - 6 * var(--space)); padding: calc(1.5 * var(--space)) calc(3 * var(--space)) calc(3 * var(--space)); gap: var(--space); background-color: inherit; --cell: 8rem; --cell-list: 13rem; }
+  .note-properties[data-place="card"] { @apply absolute grid overflow-auto border border-line; top: calc(var(--bar-height) + 3 * var(--space)); inset-inline-end: calc(4 * var(--space)); z-index: var(--layer-raised); width: min(22rem, 100% - 8 * var(--space)); max-height: calc(100% - var(--bar-height) - 6 * var(--space)); padding: calc(1.5 * var(--space)) calc(3 * var(--space)) calc(3 * var(--space)); gap: var(--space); background-color: inherit; --cell: 8rem; --cell-list: 13rem; }
   /* Above or below the text. The tools are over the frame's right end, in the room the page has there anyway. A burst
      takes that room, so then the frame moves down. */
   .note-properties:is([data-place="above"], [data-place="below"]) { @apply relative flex-none; z-index: 1; }
