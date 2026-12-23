@@ -54,7 +54,7 @@ It rests on three promises:
 2. Choose "Define" on it. The app asks simple questions and writes the file.
 3. Edit that file by hand, if you want full control.
 
-The ontology is part of the notes app, not an add-on. There is no "Ontology Mode," no separate "Concept Manager," and no parallel set of panels. The app writes only what the user chose, and ships no starter content.
+The ontology is part of the notes app, not an add-on. There is no "Ontology Mode," no separate "Concept Manager," and no parallel set of panels. The app writes only what the user chose, and ships no starter content beyond one design it saves as ordinary files (`REQ-WRK-50`).
 
 ### What this app is not
 
@@ -2264,6 +2264,15 @@ A floating piece MUST be able to be locked, so that Arrange does not move, size 
 - **Approval:** approved
 - **Basis:** INV-OPEN-01, INV-SAFE-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#floating-pieces)
+
+#### REQ-WRK-50: A folder starts with a design in ordinary files
+
+A folder that has no theme or layout of its own MUST get the starting design as a theme file and a layout file, and MUST open in that layout. The files MUST be written once: one that the person changes or deletes MUST stay that way. An existing file MUST NOT be replaced, and a folder opened read-only MUST NOT be written to.
+
+- **Done when:** `an_empty_folder_gets_the_starting_design_with_nothing_to_report`, `a_starting_file_that_is_deleted_or_changed_stays_that_way`, `a_folder_with_a_theme_or_a_layout_of_its_own_is_left_alone`, and "opens in the layout the folder names, and leaves a later choice alone" in `vault.test.ts` pass.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01, INV-SAFE-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#the-design-a-folder-starts-with)
 
 ### EXT: Extensions and CLI
 
