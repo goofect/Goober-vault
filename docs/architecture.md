@@ -53,6 +53,10 @@ file and parallel work rarely meets in the same file.
   properties and lays the panel out; `features/editor/inspector/` holds the value helpers,
   the note link picker, the writes, the field controls, the transitions, the rows and the
   lower sections.
+- **The workspace shell by part.** `features/workspace/Workspace.tsx` owns the Dockview
+  instance and wires its effects; `features/workspace/shell/` holds the panel contents, the
+  dock areas, applying a declared layout, pruning, docks and spaces, moves, the commands,
+  and saving and restoring the arrangement. State two parts write is in `shell/applied.ts`.
 - **Layers in the core.** The top-level modules form a DAG with one enforced layer at each
   end:
   - *Domain*: pure logic with no files, SQLite or threads (`constructors`, `css`,
