@@ -4,12 +4,12 @@ import type { QueryRow, SavedViewField, SavedViewGroup, SavedViewSpec } from "..
 import { onAppearanceChange } from "../../state/appearance";
 import { ruleStyleTags, ruleStyleVariables } from "../rules";
 import { claimLanding, createCardMoves, type CardMoves } from "./boardDrag";
-import { fieldKey, fieldLabel, fieldValue, fileName } from "./viewField";
+import { fieldKey, fieldLabel, fieldValue, fileName, folderName } from "./viewField";
 import { PanelNotice } from "../states/PanelNotice";
 
 type BoardView = Pick<SavedViewSpec, "name" | "fields" | "group_by" | "column_field">;
 
-type BoardColumnData = {
+export type BoardColumnData = {
   value: unknown;
   label: string;
   count: number;
@@ -80,7 +80,7 @@ function boardAccessibleName(row: QueryRow, fields: readonly SavedViewField[]): 
 
 function BoardColumn(props: {
   column: BoardColumnData;
-  fields: SavedViewField[];
+  fields: readonly SavedViewField[];
   partial: boolean;
   readOnly: boolean;
   onOpenEntry?: (row: QueryRow) => void;
@@ -169,58 +169,109 @@ function BoardColumn(props: {
 
   return (
     <div class="workspace-board-cards">
-      <div
-        class={`workspace-board-list${props.readOnly ? " view-block-static-board" : ""}`}
-        ref={scroller}
-        role={props.readOnly ? "list" : "listbox"}
-        aria-label={`${props.column.label} entries`}
-        aria-activedescendant={props.readOnly ? undefined : activeOptionId()}
-        tabIndex={props.readOnly ? undefined : 0}
-        onKeyDown={onKeyDown}
-      >
-        <div class="workspace-board-canvas" style={{ height: `${virtual.getTotalSize()}px` }}>
-          <For each={virtualItems()}>
-            {(item) => {
-              const row = () => props.column.rows[item.index];
-              return (
-                <div
-                  id={optionId(row().entity_id)}
-                  class={`workspace-board-card${props.readOnly ? " view-block-static-board-card" : ""}`}
-                  role={props.readOnly ? "listitem" : "option"}
-                  aria-posinset={item.index + 1}
-                  aria-setsize={props.partial ? -1 : props.column.count}
-                  aria-selected={props.readOnly ? undefined : focusedEntityId() === row().entity_id}
-                  aria-keyshortcuts={props.moves.enabled() ? "Alt+ArrowLeft Alt+ArrowRight" : undefined}
-                  draggable={props.moves.enabled()}
-                  onDragStart={(event) => props.moves.dragStart(event, row())}
-                  onDragEnd={() => props.moves.dragEnd()}
-                  aria-label={boardAccessibleName(row(), props.fields)}
-                  title={row().note}
-                  data-style={ruleStyleTags(row().rules, "card")}
-                  style={{ transform: `translateY(${item.start}px)`, ...ruleStyleVariables(row().rules, "card") }}
-                  onClick={props.readOnly ? undefined : () => {
-                    setFocusedEntityId(row().entity_id);
-                    scroller.focus();
-                    props.onOpenEntry?.(row());
-                  }}
-                >
-                  <span class="workspace-board-entry">{fileName(row().note)}</span>
-                  <span class="workspace-board-path">{row().note}</span>
-                  <span class="workspace-board-fields">
-                    <For each={props.fields.filter((field) => fieldKey(field) !== "file:name")}>
-                      {(field) => (
-                        <span class="workspace-board-field">
-                          <span class="workspace-board-field-name" title={fieldLabel(field)}>{fieldLabel(field)}</span>
-                          <span title={fieldValue(row(), field)}>{fieldValue(row(), field)}</span>
-                        </span>
-                      )}
-                    </For>
-                  </span>
-                </div>
-              );
-            }}
-          </For>
+      <Show when={props.column.rows.length > 0} fallback={
+        <p class="workspace-board-status" role="status">
+          {props.column.count > 0 ? "Load more entries to show cards." : "No entries."}
+        </p>
+      }>
+        <div
+          class={`workspace-board-list${props.readOnly ? " view-block-static-board" : ""}`}
+          ref={scroller}
+          role={props.readOnly ? "list" : "listbox"}
+          aria-label={`${props.column.label} entries`}
+          aria-activedescendant={props.readOnly ? undefined : activeOptionId()}
+          tabIndex={props.readOnly ? undefined : 0}
+          onKeyDown={onKeyDown}
+        >
+          <div class="workspace-board-canvas" style={{ height: `${virtual.getTotalSize()}px` }}>
+            <For each={virtualItems()}>
+              {(item) => {
+                const row = () => props.column.rows[item.index];
+                return (
+                  <div
+                    id={optionId(row().entity_id)}
+                    class={`workspace-board-card${props.readOnly ? " view-block-static-board-card" : ""}`}
+                    role={props.readOnly ? "listitem" : "option"}
+                    aria-posinset={item.index + 1}
+                    aria-setsize={props.partial ? -1 : props.column.count}
+                    aria-selected={props.readOnly ? undefined : focusedEntityId() === row().entity_id}
+                    aria-keyshortcuts={props.moves.enabled() ? "Alt+ArrowLeft Alt+ArrowRight" : undefined}
+                    draggable={props.moves.enabled()}
+                    onDragStart={(event) => props.moves.dragStart(event, row())}
+                    onDragEnd={() => props.moves.dragEnd()}
+                    aria-label={boardAccessibleName(row(), props.fields)}
+                    title={row().note}
+                    data-style={ruleStyleTags(row().rules, "card")}
+                    style={{ transform: `translateY(${item.start}px)`, ...ruleStyleVariables(row().rules, "card") }}
+                    onClick={props.readOnly ? undefined : () => {
+                      setFocusedEntityId(row().entity_id);
+                      scroller.focus();
+                      props.onOpenEntry?.(row());
+                    }}
+                  >
+                    <span class="workspace-board-entry">{fileName(row().note)}</span>
+                    <Show when={folderName(row().note)}>{(folder) => <span class="workspace-board-path">{folder()}</span>}</Show>
+                    <span class="workspace-board-fields">
+                      <For each={props.fields.filter((field) => fieldKey(field) !== "file:name")}>
+                        {(field) => (
+                          <span class="workspace-board-field">
+                            <span class="workspace-board-field-name" title={fieldLabel(field)}>{fieldLabel(field)}</span>
+                            <span title={fieldValue(row(), field)}>{fieldValue(row(), field)}</span>
+                          </span>
+                        )}
+                      </For>
+                    </span>
+                  </div>
+                );
+              }}
+            </For>
+          </div>
         </div>
+      </Show>
+    </div>
+  );
+}
+
+/** The columns of a board, for an embedded board and a board panel alike. */
+export function BoardColumns(props: {
+  name: string;
+  columns: BoardColumnData[];
+  fields: readonly SavedViewField[];
+  /** More pages remain, so every count is a lower bound. */
+  partial: boolean;
+  readOnly?: boolean;
+  onOpenEntry?: (row: QueryRow) => void;
+  board: string;
+  moves: CardMoves;
+}) {
+  return (
+    <div class="workspace-board-scroll">
+      <div class="workspace-board-columns" role="group" aria-label={`${props.name} groups`}>
+        <For each={props.columns}>
+          {(column) => (
+            <section
+              class="workspace-board-column"
+              role="group"
+              aria-label={`${column.label} group, ${entryCountLabel(column.count, props.partial)}`}
+              onDragOver={(event) => props.moves.dragOver(event, column)}
+              onDrop={(event) => props.moves.drop(event, column)}
+            >
+              <h3 class="workspace-board-heading">
+                <span class="workspace-board-group-label">{column.label}</span>
+                <span class="workspace-board-count">{countFormat.format(column.count)}{props.partial ? "+" : ""}</span>
+              </h3>
+              <BoardColumn
+                column={column}
+                fields={props.fields}
+                partial={props.partial}
+                readOnly={props.readOnly ?? false}
+                onOpenEntry={props.onOpenEntry}
+                board={props.board}
+                moves={props.moves}
+              />
+            </section>
+          )}
+        </For>
       </div>
     </div>
   );
@@ -251,35 +302,16 @@ export function QueryBoard(props: {
       aria-label={props.view.name}
     >
       <Show when={columns().length > 0} fallback={<PanelNotice kind="empty" class="workspace-board-status" text="No entries." />}>
-        <div class="workspace-board-scroll">
-          <div class="workspace-board-columns" role="group" aria-label={`${props.view.name} groups`}>
-            <For each={columns()}>
-              {(column) => (
-                <section
-                  class="workspace-board-column"
-                  role="group"
-                  aria-label={`${column.label} group, ${entryCountLabel(column.count, props.partial)}`}
-                  onDragOver={(event) => moves.dragOver(event, column)}
-                  onDrop={(event) => moves.drop(event, column)}
-                >
-                  <h3 class="workspace-board-heading">
-                    <span class="workspace-board-group-label">{column.label}</span>
-                    <span class="workspace-board-count">{countFormat.format(column.count)}{props.partial ? "+" : ""}</span>
-                  </h3>
-                  <BoardColumn
-                    column={column}
-                    fields={fields()}
-                    partial={props.partial}
-                    readOnly={readOnly()}
-                    onOpenEntry={props.onOpenEntry}
-                    board={board()}
-                    moves={moves}
-                  />
-                </section>
-              )}
-            </For>
-          </div>
-        </div>
+        <BoardColumns
+          name={props.view.name}
+          columns={columns()}
+          fields={fields()}
+          partial={props.partial}
+          readOnly={readOnly()}
+          onOpenEntry={props.onOpenEntry}
+          board={board()}
+          moves={moves}
+        />
       </Show>
     </section>
   );

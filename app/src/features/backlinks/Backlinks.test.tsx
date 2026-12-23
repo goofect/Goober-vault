@@ -4,7 +4,7 @@ import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Backlink } from "../../host";
 
-const hostMock = vi.hoisted(() => ({ linkBacklinks: vi.fn() }));
+const hostMock = vi.hoisted(() => ({ linkBacklinks: vi.fn(), noteRead: vi.fn() }));
 vi.mock("../../host", () => ({ host: hostMock, errorText: (error: { message?: string }) => error.message ?? String(error) }));
 
 import { Backlinks } from "./Backlinks";
@@ -20,6 +20,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   setState("indexVersion", 0);
   hostMock.linkBacklinks.mockResolvedValue([]);
+  hostMock.noteRead.mockResolvedValue({ text: "" });
   const rect = {
     x: 0, y: 0, top: 0, left: 0, right: 360, bottom: 240, width: 360, height: 240,
     toJSON() {},
@@ -212,5 +213,16 @@ describe("Backlinks that cannot be read", () => {
     root.querySelector<HTMLButtonElement>(".panel-state-retry")!.click();
     await vi.waitFor(() => expect(root.textContent).toContain("Linked from 1 note"));
     expect(root.querySelector("[role='alert']")).toBeNull();
+  });
+});
+
+describe("Backlinks lines", () => {
+  it("shows the line that links, with the link marked, reading each note once", async () => {
+    hostMock.linkBacklinks.mockResolvedValue([{ source_path: "Other.md", target: "item", line: 3 }]);
+    hostMock.noteRead.mockResolvedValue({ text: "# Other\n\n- Comes after [[item]] in order.\n" });
+    dispose = render(() => <Backlinks path="item.md" />, root);
+    await vi.waitFor(() => expect(root.querySelector(".backlink-text")?.textContent).toBe("Comes after item in order."));
+    expect(root.querySelector(".backlink-text mark")?.textContent).toBe("item");
+    expect(hostMock.noteRead).toHaveBeenCalledTimes(1);
   });
 });
