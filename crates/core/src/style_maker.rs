@@ -19,9 +19,9 @@ use std::collections::HashSet;
 
 use cssparser::{BasicParseErrorKind, ParseError, ParseErrorKind, Parser, Token};
 
-/// The properties the style maker's controls can write. The last eight are the app's own
-/// lengths for a note's text: how wide it runs and how tall its lines are.
-pub const MAKER_PROPERTIES: [&str; 26] = [
+/// The properties the style maker's controls can write. The last nine are the app's own
+/// lengths: how big text is, how wide a note's text runs and how tall its lines are.
+pub const MAKER_PROPERTIES: [&str; 27] = [
     "color",
     "background-color",
     "font-family",
@@ -40,6 +40,7 @@ pub const MAKER_PROPERTIES: [&str; 26] = [
     "border-radius",
     "opacity",
     "display",
+    "--text-size",
     "--measure",
     "--editor-line-height",
     "--editor-h1-line-height",
@@ -51,11 +52,12 @@ pub const MAKER_PROPERTIES: [&str; 26] = [
 ];
 
 /// Values of `data-part` the hook contract publishes (section 18).
-const HOOK_PARTS: [&str; 9] = [
+const HOOK_PARTS: [&str; 10] = [
     "workbench",
     "titlebar",
     "sidebar",
     "dock",
+    "space",
     "pane",
     "tab",
     "statusbar",
@@ -910,7 +912,8 @@ pub fn validate_declaration(property: &str, value: &str) -> Result<(), String> {
             };
             all(&rules, 1, 2)
         }
-        "--measure"
+        "--text-size"
+        | "--measure"
         | "--editor-line-height"
         | "--editor-h1-line-height"
         | "--editor-h2-line-height"

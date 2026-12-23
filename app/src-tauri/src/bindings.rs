@@ -20,13 +20,13 @@ use notes_core::keymap::{KeymapBinding, KeymapDiagnostic, KeymapFile};
 use notes_core::layouts::{
     LayoutArrangedDock, LayoutArrangedPanel, LayoutArrangement, LayoutChild, LayoutCopyRequest,
     LayoutDeleteRequest, LayoutDeleteResult, LayoutDiagnostic, LayoutDirection, LayoutDocument,
-    LayoutDraftEditRequest, LayoutDraftEditResult, LayoutEdit, LayoutMakerEditRequest,
-    LayoutMakerEditResult, LayoutNode, LayoutPanelEntry, LayoutPanelTarget, LayoutPathSegment,
-    LayoutRegistry, LayoutRestoreTextRequest, LayoutSaveRequest, LayoutSaveTextRequest, LayoutSpec,
-    LayoutTextRead, LayoutTreeNodeKind, LayoutUndeleteRequest,
+    LayoutDraftEditRequest, LayoutDraftEditResult, LayoutEdit, LayoutLine, LayoutLineStyle,
+    LayoutMakerEditRequest, LayoutMakerEditResult, LayoutNode, LayoutPanelEntry, LayoutPanelTarget,
+    LayoutPathSegment, LayoutRegistry, LayoutRestoreTextRequest, LayoutSaveRequest,
+    LayoutSaveTextRequest, LayoutSpec, LayoutTextRead, LayoutTreeNodeKind, LayoutUndeleteRequest,
 };
 use notes_core::live::{LiveBlock, LiveParse};
-use notes_core::looks::{LookChange, LookValue, NoteLook, NoteLooks};
+use notes_core::looks::{LookChange, LookTarget, LookValue, NoteLook, NoteLooks};
 use notes_core::metadata::{
     DiagnosticSeverity, EffectiveProperty, InspectorField, MetadataDiagnostic, PropertyInspector,
     PropertyMoveOutcome, PropertyMoveRequest, PropertyOrigin, PropertyPatch, PropertyScope,
@@ -153,6 +153,7 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         CloseRequestKind,
         FreeFormCssLoad,
         LookChange,
+        LookTarget,
         LookValue,
         NoteLook,
         NoteLooks,
@@ -219,6 +220,8 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         LayoutArrangement,
         LayoutArrangedPanel,
         LayoutArrangedDock,
+        LayoutLine,
+        LayoutLineStyle,
         LayoutPathSegment,
         LayoutTreeNodeKind,
         LayoutNode,
