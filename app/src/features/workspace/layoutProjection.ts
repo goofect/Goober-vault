@@ -287,6 +287,7 @@ function panelId(context: ProjectionContext, panel: LayoutPanelEntry, path: stri
       ...( "view" in panel ? { view: panel.view } : {}),
       ...( "items" in panel ? { items: panel.items.map((item) => ({ ...item })) } : {}),
       ...( "text" in panel ? { text: panel.text } : {}),
+      ...( "properties" in panel && panel.properties ? { properties: panel.properties } : {}),
       ...( "tree" in panel && panel.tree ? { tree: panel.tree } : {}),
     },
   };

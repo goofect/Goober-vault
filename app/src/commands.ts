@@ -24,6 +24,7 @@ import { toggleFill, toggleFold } from "./features/workspace/filledSpace";
 import { toggleArrange } from "./features/arrange/arrangeState";
 import { openLookPanel, styleSpace } from "./features/looks/looks";
 import { LAYOUT_MAKER_ACTIONS, openLayoutMaker, runLayoutMakerAction } from "./features/workspace/layoutMakerState";
+import { goBack, goForward } from "./features/history/noteHistory";
 import { keymapSpecificity, matchesKeymapWhen, type KeymapFocusContext } from "./keymapWhen";
 import { composing } from "./ime";
 
@@ -114,6 +115,13 @@ function styleNote() {
   else setState("notice", "Open a note first.");
 }
 
+/** Shows or hides the card with the note's properties. A note with a panel beside it has no card. */
+function toggleProperties() {
+  const note = focusedNotePath(document.activeElement);
+  if (note) window.dispatchEvent(new CustomEvent("note:properties", { detail: note }));
+  else setState("notice", "Open a note first.");
+}
+
 function styleThisSpace() {
   if (state.readOnly) return;
   const spaces = [...document.querySelectorAll<HTMLElement>("[data-part='space']")];
@@ -201,6 +209,8 @@ function openPalette(mode: "commands" | "notes" = "commands") {
 export const commands: Command[] = [
   { id: "palette.open", title: "Open command palette", keys: "Mod+P", run: () => openPalette() },
   { id: "note.open", title: "Go to note", keys: "Mod+K", run: () => { if (state.info) openPalette("notes"); } },
+  { id: "note.back", title: "Go back", keys: "Mod+Alt+ArrowLeft", run: goBack },
+  { id: "note.forward", title: "Go forward", keys: "Mod+Alt+ArrowRight", run: goForward },
   { id: "open-folder", title: "Open folder", keys: "Mod+O", run: () => void pickAndOpenFolder() },
   { id: "search", title: "Search the folder", keys: "Mod+Shift+F", run: showSearch },
   { id: "focus-files", title: "Go to files", keys: "Mod+Shift+E", run: () => focus(".tree") },
@@ -246,6 +256,7 @@ export const commands: Command[] = [
       if (e) void trash(e.path);
     },
   },
+  { id: "note.properties", title: "Go to this note's properties", run: toggleProperties },
   { id: "style.maker.open", title: "Style this note", run: styleNote },
   { id: "layout.style", title: "Style this space, or every space", run: styleThisSpace },
   { id: "layout.fill", title: "Fill the window with this space, or show all", run: () => toggleFill() },
@@ -496,7 +507,18 @@ export function installKeys() {
     if (free) cmd.run();
   };
   window.addEventListener("keydown", onKeyDown);
+  const onSideButton = (e: MouseEvent) => {
+    const direction = e.button === 3 ? "note.back" : e.button === 4 ? "note.forward" : null;
+    if (!direction) return;
+    // Otherwise the web view takes it for its own page history.
+    e.preventDefault();
+    if (e.type === "mouseup" && !behindModal(direction)) commands.find((command) => command.id === direction)?.run();
+  };
+  window.addEventListener("mousedown", onSideButton);
+  window.addEventListener("mouseup", onSideButton);
   return () => {
+    window.removeEventListener("mousedown", onSideButton);
+    window.removeEventListener("mouseup", onSideButton);
     window.removeEventListener("keydown", onKeyDown);
     window.removeEventListener("editor:block-menu", onBlockMenu);
   };

@@ -28,7 +28,9 @@ Live Preview combines `Decoration.replace`, a `StateField`, and `EditorView.atom
 
 Before block widgets grow, the spike in [stage-4-editor.md](../spikes/stage-4-editor.md) checks, on each engine: boundaries between block replacements and point widgets, drag-selection flicker, viewport clipping in find and print, view-tree corruption signs (`ChildCursor.findPos`, `measureVisibleLineHeights`, `drawForLine`, `posAtCoords`), and Chinese and Korean input, including WebView2 issues `#5475` and `#5637` (`REQ-EDT-18`).
 
-A note's properties are drawn as one plain line at its top. While a `record` panel on screen shows the same note, the line is left out, so no value is on screen twice (`REQ-EDT-04`). A note that opens with its own name as a level-one heading is drawn without its title above it. That is decided when the note is opened or renamed, never while a person types.
+A note's text starts without its properties. The button beside the palette, or "Go to this note's properties" in the command palette (`note.properties`), opens them in a card over the note's corner, on the note's own paper (`REQ-EDT-04`). Each property is a ruled box with the name over the value, and a value is changed in its box. The buttons at the card's top add a property, open the properties as text, and close the card, as Escape does. The card stays open from note to note until it is closed. What comes from elsewhere starts folded. A layout can put them above the text, under it, or along the bottom instead, or leave them out ([Layouts](workbench-and-styling.md#layouts), `REQ-WRK-41`). There they are always open, so the command moves the focus to them.
+
+The card holds the note's own properties. A block's are in a `record` panel, which Arrange can put in any space and which follows the cursor. While such a panel on screen shows the same note, the note has no button and no card, so no value is on screen twice. A note that opens with its own name as a level-one heading is drawn without its title above it. That is decided when the note is opened or renamed, never while a person types.
 
 ## Pasted and dropped images
 

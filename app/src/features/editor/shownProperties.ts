@@ -2,7 +2,11 @@
 // properties only when none does, so the same values are never on screen twice.
 
 import { createEffect, createSignal, onCleanup } from "solid-js";
+import type { NotePropertiesPlace } from "../../host";
 import { filledSpace } from "../workspace/filledSpace";
+
+/** Where a note draws its properties. Hidden ones still open in the card when asked for. */
+export type ShownPlace = Exclude<NotePropertiesPlace, "hidden">;
 
 const [shown, setShown] = createSignal<ReadonlyMap<symbol, string>>(new Map());
 

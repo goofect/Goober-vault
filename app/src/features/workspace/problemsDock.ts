@@ -36,14 +36,14 @@ export function findPanel(layout: SerializedDockview | null | undefined, compone
 
 export const findProblems = (layout: SerializedDockview | null | undefined) => findPanel(layout, "diagnostics");
 
-/** A dock's layout with the panel as one more tab, in front unless the person left it. */
-export function withProblems(layout: SerializedDockview, inFront = true): SerializedDockview {
+/** A dock's layout with the panel as one more tab, in front. */
+export function withProblems(layout: SerializedDockview): SerializedDockview {
   const next = structuredClone(layout);
   let node = next.grid.root as Node;
   while (node.type === "branch") node = (node.data as Node[])[0];
   const leaf = node.data as Leaf;
   leaf.views.push(PROBLEMS_PANEL);
-  if (inFront || !leaf.activeView) leaf.activeView = PROBLEMS_PANEL;
+  leaf.activeView = PROBLEMS_PANEL;
   next.panels[PROBLEMS_PANEL] = {
     id: PROBLEMS_PANEL,
     contentComponent: "diagnostics",

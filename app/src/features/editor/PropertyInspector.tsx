@@ -16,6 +16,8 @@ interface Props {
   onEditInSource?: () => void;
   /** The keys in the order the note holds them. Rows that no type declares follow it. */
   keyOrder?: () => string[];
+  /** In a note: what comes from elsewhere starts folded. */
+  compact?: boolean;
   /** Opens "Define a relation"; absent where definitions cannot be written. */
   onDefineRelation?: (name: string) => void;
   applyMarkdownPatch: (
@@ -1590,6 +1592,8 @@ export function PropertyInspector(props: Props) {
               }}</For>
             </div>
 
+            <Show when={props.compact && rows().size === 0}><p class="property-inspector-muted property-inspector-none">No properties yet.</p></Show>
+
             <Show when={availableTransitions(snapshot()).length > 0}>
               <section class="property-inspector-transitions" aria-label="Property transitions">
                 <h3>Transitions</h3>
@@ -1636,7 +1640,7 @@ export function PropertyInspector(props: Props) {
             </Show>
 
             <Show when={indirectRows().length > 0}>
-              <details class="property-inspector-inherited" open={inherited().length <= 5}>
+              <details class="property-inspector-inherited" open={!props.compact && inherited().length <= 5}>
                 <summary>From elsewhere <span class="property-inspector-count">{indirectRows().length}</span></summary>
                 <div class="property-inspector-list-inherited">
                 <For each={inherited()}>{(property) => (
