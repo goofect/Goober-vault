@@ -809,6 +809,20 @@ describe("SavedViewPanel", () => {
     expect(hostMock.savedViewRead).toHaveBeenCalledTimes(2);
   });
 
+  it("ends an open menu inside its panel", async () => {
+    hostMock.savedViewRead.mockResolvedValue(documentFor("Alpha"));
+    hostMock.layoutPanelViewRun.mockResolvedValue(resultFor("Alpha", [row("entry.md")]));
+    dispose = render(() => <TestSavedViewPanel source={{ view: "Alpha" }} followFocus={false} />, root);
+    await settle();
+    const menu = root.querySelector<HTMLDetailsElement>(".saved-view-menu")!;
+    const content = menu.querySelector<HTMLElement>(".saved-view-menu-content")!;
+    root.querySelector(".saved-view-panel")!.getBoundingClientRect = () => ({ bottom: 400 }) as DOMRect;
+    content.getBoundingClientRect = () => ({ top: 200 }) as DOMRect;
+    menu.open = true;
+    menu.dispatchEvent(new Event("toggle"));
+    expect(content.style.maxHeight).toBe("min(18rem, 192px)");
+  });
+
   it("shows each view control as an icon with its name", async () => {
     hostMock.savedViewRead.mockResolvedValue(documentFor("Alpha"));
     hostMock.layoutPanelViewRun.mockResolvedValue(resultFor("Alpha", [row("entry.md")]));
