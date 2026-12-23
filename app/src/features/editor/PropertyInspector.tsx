@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createResource, createSignal, For, on, onCleanup, Show } from "solid-js";
+import { createEffect, createMemo, createResource, createSignal, For, type JSX, on, onCleanup, Show } from "solid-js";
 import { errorText, host, type AppPropertyState, type EffectiveProperty, type LinkSuggestion, type PropertyInspector as PropertyInspectorData, type PropertyMoveOutcome, type PropertyMoveRequest, type PropertyPatch, type PropertyPatchEntry, type PropertyTarget } from "../../host";
 import { collectPaneDiagnostics, diagnosticSeverityLabel, type PaneDiagnostic } from "./paneDiagnostics";
 import { AddPropertyForm } from "./AddPropertyForm";
@@ -16,6 +16,10 @@ interface Props {
   onEditInSource?: () => void;
   /** The keys in the order the note holds them. Rows that no type declares follow it. */
   keyOrder?: () => string[];
+  /** In a note: what comes from elsewhere starts folded. */
+  compact?: boolean;
+  /** What to show until a note's properties are first read. */
+  waiting?: () => JSX.Element;
   /** Opens "Define a relation"; absent where definitions cannot be written. */
   onDefineRelation?: (name: string) => void;
   applyMarkdownPatch: (
@@ -1540,7 +1544,7 @@ export function PropertyInspector(props: Props) {
         </nav>
       </header>
 
-      <Show when={data()}>
+      <Show when={data()} fallback={loaded.loading ? props.waiting?.() : undefined}>
         {(snapshot) => (
           <>
             <Show when={directRows().some((row) => row.slot)}>
@@ -1636,7 +1640,7 @@ export function PropertyInspector(props: Props) {
             </Show>
 
             <Show when={indirectRows().length > 0}>
-              <details class="property-inspector-inherited" open={inherited().length <= 5}>
+              <details class="property-inspector-inherited" open={!props.compact && inherited().length <= 5}>
                 <summary>From elsewhere <span class="property-inspector-count">{indirectRows().length}</span></summary>
                 <div class="property-inspector-list-inherited">
                 <For each={inherited()}>{(property) => (

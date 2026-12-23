@@ -198,4 +198,37 @@ describe("RecordPanel", () => {
     expect(parents.textContent).toContain("Alpha.md");
     expect(parents.textContent).toContain("Bravo.md");
   });
+
+  it("shows the properties inside the note, folds them, and adds one from its button", async () => {
+    session.text = "---\nstatus: open\nowner: Bravo\n---\nentry";
+    root = document.body.appendChild(document.createElement("div"));
+    dispose = render(() => <RecordPanel path="entry.md" inNote />, root);
+    const button = (label: string) => root.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!;
+    // What the note itself says stands in until the declared fields are read, so the text below does not jump.
+    expect([...root.querySelectorAll(".property-inspector-row")].map((row) => row.textContent)).toEqual(["statusopen", "ownerBravo"]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(root.querySelector("h2")).toBeNull();
+    // Its own boxes do not count as a panel beside the note.
+    expect(propertiesShownBeside("entry.md")).toBe(false);
+
+    button("Fold properties").click();
+    expect(root.querySelector(".note-properties")!.hasAttribute("data-folded")).toBe(true);
+    expect(root.querySelector(".note-properties-names")!.textContent).toBe("status, owner");
+    expect(localStorage.getItem("notes.propertiesFolded")).toBe("true");
+
+    button("Add a property").click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(root.querySelector(".note-properties")!.hasAttribute("data-folded")).toBe(false);
+    expect(root.querySelector<HTMLDetailsElement>(".property-inspector-new")!.open).toBe(true);
+    expect(button("Add a property").getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("offers a note without properties only the button to add one", async () => {
+    hostMock.propertyInspector.mockResolvedValue({ ...inspectorData, fields: [] });
+    root = document.body.appendChild(document.createElement("div"));
+    dispose = render(() => <RecordPanel path="entry.md" inNote />, root);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect([...root.querySelectorAll(".note-properties-tools button")].map((each) => each.getAttribute("aria-label"))).toEqual(["Add a property"]);
+    expect(root.querySelector(".property-inspector-row")).toBeNull();
+  });
 });

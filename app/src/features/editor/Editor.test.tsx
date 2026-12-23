@@ -33,6 +33,7 @@ vi.mock("../rules", () => ({
 import type { EditorBackend } from "./contract";
 import { Editor, type EditorProps } from "./Editor";
 import { adoptLooks } from "../looks/looks";
+import { showPropertiesOf } from "./shownProperties";
 
 let dispose: (() => void) | undefined;
 afterEach(() => {
@@ -47,7 +48,7 @@ async function open(
   path: string,
   text: string,
   indexVersion: () => number = () => 1,
-  actions: Pick<EditorProps, "onFollowLink" | "onInstantiate"> = {},
+  actions: Pick<EditorProps, "onFollowLink" | "onInstantiate" | "properties"> = {},
 ) {
   const saved: SourceEdit[][][] = [];
   const revision = { size: text.length, mtime_ms: 1, hash: "h0" };
@@ -332,5 +333,25 @@ describe("Editor title", () => {
     expect(document.activeElement).toBe(title);
     title.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
     expect(document.activeElement).not.toBe(title);
+  });
+});
+
+describe("properties in the note (REQ-EDT-04)", () => {
+  it("draws them above the text, and leaves them to a panel beside the note", async () => {
+    const [beside, setBeside] = createSignal<string>();
+    await open("Alpha.md", "---\nstatus: open\n---\nbody", undefined, { get properties() { return <div class="own-properties" />; } });
+    const editor = document.querySelector(".editor")!;
+    const own = () => editor.querySelector(".own-properties");
+    expect(own()!.nextElementSibling).toBe(editor.querySelector(".editor-surface"));
+    // The line of names and values in the text is for an editor without them.
+    expect(editor.hasAttribute("data-properties-shown")).toBe(true);
+
+    const stop = render(() => { showPropertiesOf(beside); return null; }, document.createElement("div"));
+    setBeside("Alpha.md");
+    expect(own()).toBeNull();
+    expect(editor.hasAttribute("data-properties-shown")).toBe(true);
+    setBeside(undefined);
+    expect(own()).not.toBeNull();
+    stop();
   });
 });

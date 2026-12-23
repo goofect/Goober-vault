@@ -7,6 +7,7 @@ import { followLink, notePathChanged, pickAndOpenFolder, runSearch, setState, st
 import { openConstructorCreation } from "../constructors/actions";
 import { renameFromTitle, titleFocus } from "../file-tree/actions";
 import { Backlinks } from "../backlinks/Backlinks";
+import { RecordPanel } from "../record/RecordPanel";
 import { panelOnScreen } from "../workspace/panelsOnScreen";
 import { FolderOpenIcon } from "../icons";
 import { previewBadge, statusBadge } from "./badges";
@@ -136,6 +137,7 @@ export function NoteView(props: { path?: string } = {}) {
                 indexVersion={state.indexVersion}
                 line={props.path ? null : state.scrollToLine}
                 backend={hostBackend}
+                properties={<RecordPanel path={path()} inNote />}
                 onPathChange={notePathChanged}
                 onFollowLink={(target, position) => {
                   const decoded = linkTarget(target);

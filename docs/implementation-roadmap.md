@@ -1663,9 +1663,9 @@ Raw HTML shown in the app MUST pass the sanitizer, which removes active content.
 
 #### REQ-EDT-04: The inspector leads with what is set here
 
-The inspector MUST show a scope's own properties first, group more than five inherited or computed ones, and keep unused optional fields behind "Add property". While it is on screen, the note it shows MUST NOT show the same properties a second time.
+The inspector MUST show a scope's own properties first, group more than five inherited or computed ones, and keep unused optional fields behind "Add property". Without any layout, a note MUST show the inspector above its own text, where each property can be changed in place, and it MUST be possible to fold it to the names. While a `record` panel beside the note shows it, the note MUST NOT show the same properties a second time.
 
-- **Done when:** `PropertyInspector.test.tsx` and `RecordPanel.test.tsx` pass.
+- **Done when:** `PropertyInspector.test.tsx`, `RecordPanel.test.tsx`, and "draws them above the text, and leaves them to a panel beside the note" in `Editor.test.tsx` pass.
 - **Approval:** approved
 - **Detail:** [Editor and inspector](spec/editor-and-inspector.md#the-inspector)
 

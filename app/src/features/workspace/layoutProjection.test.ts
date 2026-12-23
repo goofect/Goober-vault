@@ -616,7 +616,7 @@ describe("layouts with a lone tab group", () => {
       const areas = projectLayoutAreas(fallback, 1280, 800);
       if (!areas.ok || !areas.main) throw new Error("The fallback layout did not project.");
       const all = [{ id: "root", layout: areas.main }, ...areas.docks.map((area) => ({ id: area.dock.id, layout: area.layout }))];
-      expect(all.map((area) => area.id)).toEqual(["root", "left", "right"]);
+      expect(all.map((area) => area.id)).toEqual(["root", "left"]);
       for (const { id, layout } of all) {
         const api = createDockview(document.createElement("div"), {
           createComponent: () => ({ element: document.createElement("div"), init() {}, dispose() {} }),

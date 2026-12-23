@@ -56,6 +56,8 @@ export interface EditorProps {
   onRename?: (path: string, name: string) => Promise<void>;
   /** Shown under the note's text, scrolling with it (backlinks). */
   footer?: JSX.Element;
+  /** The note's properties, above its text. Left out while a panel beside the note shows them. */
+  properties?: JSX.Element;
   /** Put the cursor in the title with the name selected (a note just created). */
   focusTitle?: boolean;
   /** Bumps after the index publishes a saved note revision. */
@@ -271,6 +273,7 @@ export function Editor(props: EditorProps) {
     });
   });
 
+  const beside = () => propertiesShownBeside(session()?.path() ?? props.path);
   // Visual rule custom properties on this note's blocks, kept current by a live query (W3).
   createEffect(
     on(
@@ -487,7 +490,7 @@ export function Editor(props: EditorProps) {
       role="group"
       aria-label="Editor"
       data-note-path={session()?.path() ?? props.path}
-      data-properties-beside={propertiesShownBeside(session()?.path() ?? props.path) ? "" : undefined}
+      data-properties-shown={"properties" in props || beside() ? "" : undefined}
       data-title-repeated={titleRepeated() ? "" : undefined}
       data-schema-ids={JSON.stringify(schemaIds())}
       data-schema-id={schemaIds().length === 1 ? schemaIds()[0] : undefined}
@@ -604,6 +607,7 @@ export function Editor(props: EditorProps) {
             }}
             onBlur={(ev) => void renameTo(ev.currentTarget)}
           />
+          <Show when={!beside()}>{props.properties}</Show>
           <div class="editor-surface" ref={surface} />
           {props.footer}
         </div>
