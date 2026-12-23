@@ -414,6 +414,50 @@ fn sidebar_lists_are_panel_kinds_that_need_nothing_chosen() {
 }
 
 #[test]
+fn buttons_and_a_heading_are_panels_and_a_bad_button_is_reported() {
+    let document = parse(json!({
+        "format": 2,
+        "id": "main",
+        "root": { "tabs": [
+            { "kind": "buttons", "items": [
+                { "label": "Add", "command": "new-note" },
+                { "layout": "alpha" },
+                { "command": "new-note", "layout": "alpha" },
+                { "label": "Nothing" }
+            ] },
+            { "kind": "heading", "text": "Alpha" },
+            { "kind": "buttons" },
+            { "kind": "heading", "text": 4 }
+        ] }
+    }));
+    let LayoutNode::Tabs { panels, .. } = document.spec.root else {
+        panic!("root should be tabs");
+    };
+    let LayoutPanelEntry::Buttons { items, .. } = &panels[0] else {
+        panic!("buttons should be read");
+    };
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0].command.as_deref(), Some("new-note"));
+    assert_eq!(items[1].layout.as_deref(), Some("alpha"));
+    assert!(matches!(&panels[1], LayoutPanelEntry::Heading { text, .. } if text == "Alpha"));
+    assert!(matches!(&panels[2], LayoutPanelEntry::Buttons { items, .. } if items.is_empty()));
+    assert!(matches!(&panels[3], LayoutPanelEntry::Placeholder { .. }));
+    let codes: Vec<_> = document
+        .diagnostics
+        .iter()
+        .map(|each| each.code.as_str())
+        .collect();
+    assert_eq!(
+        codes,
+        [
+            "layout_button_invalid",
+            "layout_button_invalid",
+            "layout_panel_binding_invalid"
+        ]
+    );
+}
+
+#[test]
 fn optional_panel_defaults_and_kind_specific_bindings_are_stable() {
     let raw = json!({
         "format": 2,

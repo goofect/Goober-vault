@@ -7,7 +7,7 @@ import { composing } from "../../ime";
 import { state } from "../../state/vault";
 import { layoutMakerOpen } from "../workspace/layoutMakerState";
 import {
-  changeSpace, divide, findSpace, findSplit, isSplit, join, LEAST, newItem, place, remove, settle, slide, space, styleLine, toggleKeep, trade,
+  changeSpace, divide, findSpace, findSplit, isSplit, join, LEAST, LEAST_STRETCHING, newItem, place, remove, settle, slide, space, styleLine, toggleKeep, trade,
   type Direction, type PlacedLine, type PlacedSpace, type Space, type Tree,
 } from "./arrangeTree";
 import { styleThis } from "../looks/looks";
@@ -263,6 +263,12 @@ export function Arrange() {
       items: held === null ? [...part.items, newItem(choice.panel)] : part.items.filter((item) => item.uid !== held),
     })));
   };
+  const rewrite = (id: number, uid: number, panel: Record<string, unknown>) =>
+    session.change(changeSpace(settled(), id, (part) => ({
+      ...part,
+      // Written whole, so it no longer comes from the file.
+      items: part.items.map((item) => item.uid === uid ? { uid, panel } : item),
+    })));
   const keep = (id: number, axis: "width" | "height") => {
     const part = spaces().get(id);
     if (part) session.change(toggleKeep(settled(), id, axis, axis === "width" ? part.w : part.h));
@@ -582,10 +588,11 @@ export function Arrange() {
                 style={panelPlace(part().x + part().w / 2 - PANEL_WIDTH / 2, part().y + part().h / 2 - 230, 460)}
                 close={shut}
                 toggle={(choice, held) => toggle(part().space.id, choice, held)}
+                rewrite={(uid, panel) => rewrite(part().space.id, uid, panel)}
                 divide={(dir, count) => parts(part().space.id, dir, count)}
                 keepable={[
-                  ...(part().w < size().w ? ["width"] as const : []),
-                  ...(part().h < size().h ? ["height"] as const : []),
+                  ...(part().w < size().w && part().w >= LEAST_STRETCHING ? ["width"] as const : []),
+                  ...(part().h < size().h && part().h >= LEAST_STRETCHING ? ["height"] as const : []),
                 ]}
                 keep={(axis) => keep(part().space.id, axis)}
                 look={session.editingId() !== null && part().space.items.length > 0 ? () => void styleSpaceOf(part().space.id) : undefined}
