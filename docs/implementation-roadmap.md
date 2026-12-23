@@ -2265,6 +2265,15 @@ A folder that has no theme or layout of its own MUST get the starting design as 
 - **Basis:** INV-OPEN-01, INV-SAFE-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#the-design-a-folder-starts-with)
 
+#### REQ-WRK-51: Open notes can be kept in tabs
+
+Opening a note MUST take the place of the note in front, unless the person asks for a new tab: from a link or a file with Ctrl or Cmd or the middle button, or from the file's menu. The tabs MUST show once two or more notes are open, and one note alone MUST look as it did without tabs. A tab MUST be able to be closed, reopened, moved and chosen without a mouse. A renamed or moved note MUST keep its tab. Which tabs are open MUST be remembered on this device for each folder and MUST NOT be written to the vault.
+
+- **Done when:** `noteTabs.test.tsx` passes.
+- **Approval:** approved
+- **Basis:** INV-SYNC-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#note-tabs)
+
 ### EXT: Extensions and CLI
 
 #### REQ-EXT-01: Extensions run in a sandbox with limits
