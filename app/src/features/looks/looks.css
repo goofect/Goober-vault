@@ -3,7 +3,7 @@
   .look-panel {
     position: fixed;
     /* Above the handles between spaces, which Dockview puts at 99. */
-    z-index: 100;
+    z-index: var(--layer-popover);
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: calc(2 * var(--space));
