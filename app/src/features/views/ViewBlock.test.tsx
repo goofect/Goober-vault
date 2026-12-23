@@ -144,6 +144,30 @@ describe("view blocks", () => {
     expect(container.querySelector(".saved-view-load-more")).toBeNull();
   });
 
+  it("lets a card move only on a live, saved board whose view declares the drop", async () => {
+    const board = (inline: boolean): Extract<ViewBlockResult, { status: "ready" }> => {
+      const base = ready("board", [row("Alpha/One.md")], {
+        inline, groupBy: "status", groups: [{ value: "open", entity_ids: ["Alpha/One.md"] }],
+      });
+      return { ...base, view: { ...base.view, on_drop: { set: "status" } } };
+    };
+    const draggable = async (result: Extract<ViewBlockResult, { status: "ready" }>, mode: "live" | "static" = "live") => {
+      const { container } = mount(vi.fn<Load>().mockResolvedValue(result), { mode });
+      await settle();
+      const value = container.querySelector(".workspace-board-card")!.getAttribute("draggable");
+      cleanup!();
+      cleanup = undefined;
+      return value;
+    };
+
+    expect(await draggable(board(false))).toBe("true");
+    expect(await draggable(board(true))).toBe("false");
+    expect(await draggable(board(false), "static")).toBe("false");
+    setState("readOnly", true);
+    expect(await draggable(board(false))).toBe("false");
+    setState("readOnly", false);
+  });
+
   it("renders core groups, counts loaded entries, and opens board entries by keyboard and pointer", async () => {
     const first: QueryRow = {
       ...row("Alpha/One.md"),
