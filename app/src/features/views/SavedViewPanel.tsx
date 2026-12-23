@@ -9,7 +9,7 @@ import { QueryTable } from "./QueryTable";
 import { QueryTree } from "./QueryTree";
 import { fieldKey, fieldLabel } from "./viewField";
 import { PanelNotice } from "../states/PanelNotice";
-import { ColumnsIcon, ListViewIcon, ResetIcon, SaveViewIcon, SortIcon, TableViewIcon } from "../icons";
+import { ColumnsIcon, FilterIcon, ListViewIcon, ResetIcon, SaveViewIcon, SortIcon, TableViewIcon } from "../icons";
 import { IconButton } from "../icons/IconButton";
 
 type ListOrTableView = Omit<SavedViewSpec, "kind"> & { kind: "list" | "table" };
@@ -37,6 +37,8 @@ type ReadyState = {
   nextCursor: string | null;
   loadingMore: boolean;
   updating: boolean;
+  /** The typed text these rows were read with. */
+  filter: string;
 };
 
 type PanelState =
@@ -46,6 +48,8 @@ type PanelState =
   | ReadyState;
 
 const PAGE_SIZE = 100;
+/** How long typing rests before the rows are read again. */
+const FILTER_DELAY_MS = 150;
 
 type PanelKind = "list" | "table" | "board" | "tree";
 type PanelPreferences = Pick<PanelViewState, "fields" | "sort">;
@@ -195,10 +199,28 @@ export function SavedViewPanel(props: {
   const [controlError, setControlError] = createSignal<string | null>(null);
   /** A list drawn as a table, or a table as a list, without writing anything. */
   const [lookAs, setLookAs] = createSignal<"list" | "table" | null>(null);
+  const [filterOpen, setFilterOpen] = createSignal(false);
+  /** Narrows a list or table while the panel shows it. It is never saved. */
+  const [filter, setFilter] = createSignal("");
+  const asked = () => filter() ? { filter: filter() } : {};
+  let typing: ReturnType<typeof setTimeout> | undefined;
+  onCleanup(() => clearTimeout(typing));
+  function typeFilter(value: string) {
+    clearTimeout(typing);
+    typing = setTimeout(() => setFilter(value.trim()), FILTER_DELAY_MS);
+  }
+  function closeFilter() {
+    clearTimeout(typing);
+    setFilterOpen(false);
+    setFilter("");
+  }
   // Another view or panel starts from its own kind; reading the same one again does not.
   createEffect(on(
     () => JSON.stringify([props.layoutId, props.panelId, props.source]),
-    () => setLookAs(null),
+    () => {
+      setLookAs(null);
+      closeFilter();
+    },
     { defer: true },
   ));
   const panelViewKind = createMemo(() => {
@@ -355,6 +377,8 @@ export function SavedViewPanel(props: {
         const request: ViewRequest = panelPreferences
           ? { overrides: { fields: [...panelPreferences.fields], sort: [...panelPreferences.sort] } }
           : {};
+        // Past an `await`, so typing does not start the whole load over.
+        const narrowed = filter();
         const result = await host.layoutPanelViewRun({
           layout_id: layoutId,
           panel_id: panelId,
@@ -362,6 +386,7 @@ export function SavedViewPanel(props: {
           cursor: null,
           page_size: PAGE_SIZE,
           ...request,
+          ...(narrowed ? { filter: narrowed } : {}),
         });
         if (sequence !== requestSequence) return;
         if (result.view_id !== view.id) {
@@ -391,6 +416,7 @@ export function SavedViewPanel(props: {
           nextCursor: result.page.next_cursor,
           loadingMore: false,
           updating: false,
+          filter: narrowed,
         });
       } catch (error: unknown) {
         if (sequence === requestSequence) {
@@ -418,6 +444,7 @@ export function SavedViewPanel(props: {
         // As many rows as are loaded now, up to the core's page limit.
         page_size: Math.min(1000, Math.max(PAGE_SIZE, current.rows.length)),
         ...current.request,
+        ...(current.filter ? { filter: current.filter } : {}),
       });
       if (sequence !== requestSequence || panelState() !== current) return;
       const next = {
@@ -454,6 +481,7 @@ export function SavedViewPanel(props: {
         cursor: current.nextCursor,
         page_size: PAGE_SIZE,
         ...current.request,
+        ...(current.filter ? { filter: current.filter } : {}),
       });
       if (sequence !== requestSequence) return;
       if (result.view_id !== current.queryId) {
@@ -484,6 +512,7 @@ export function SavedViewPanel(props: {
     const sequence = ++requestSequence;
     setControlError(null);
     const request = viewRequest(view);
+    const narrowed = filter();
     setPanelState({ ...current, view, request, updating: true, loadingMore: false });
     try {
       const result = await host.layoutPanelViewRun({
@@ -493,6 +522,7 @@ export function SavedViewPanel(props: {
         cursor: null,
         page_size: PAGE_SIZE,
         ...request,
+        ...asked(),
       });
       if (sequence !== requestSequence) return;
       if (result.view_id !== current.queryId) {
@@ -508,6 +538,7 @@ export function SavedViewPanel(props: {
         nextCursor: result.page.next_cursor,
         loadingMore: false,
         updating: false,
+        filter: narrowed,
       });
       props.onPanelPreferencesChange?.({ fields: [...view.fields], sort: [...view.sort] });
     } catch (error: unknown) {
@@ -596,6 +627,7 @@ export function SavedViewPanel(props: {
     setControlError(null);
     // With no overrides, the core reads the saved view or layout panel defaults from disk.
     const request: ViewRequest = {};
+    const narrowed = filter();
     setPanelState({ ...current, view, request, updating: true, loadingMore: false });
     void host.layoutPanelViewRun({
       layout_id: current.layoutId,
@@ -604,6 +636,7 @@ export function SavedViewPanel(props: {
       cursor: null,
       page_size: PAGE_SIZE,
       ...request,
+      ...asked(),
     }).then((result) => {
       if (sequence !== requestSequence) return;
       if (result.view_id !== current.queryId) throw new Error("The saved view result did not match the requested ID.");
@@ -617,6 +650,7 @@ export function SavedViewPanel(props: {
         nextCursor: result.page.next_cursor,
         loadingMore: false,
         updating: false,
+        filter: narrowed,
       });
       props.onPanelPreferencesChange?.(null);
     }).catch((error: unknown) => {
@@ -625,6 +659,41 @@ export function SavedViewPanel(props: {
         setControlError(`View settings could not be applied: ${errorText(error)}`);
       }
     });
+  }
+
+  // Reads the rows again when the typed text differs from the text they were read with. Another
+  // request in flight finishes first, then this runs.
+  createEffect(() => {
+    const wanted = filter();
+    const current = panelState();
+    if (current.status !== "ready" || current.updating || current.loadingMore || current.filter === wanted) return;
+    untrack(() => void narrow(current, wanted));
+  });
+
+  async function narrow(current: ReadyState, wanted: string) {
+    const sequence = ++requestSequence;
+    setControlError(null);
+    try {
+      const result = await host.layoutPanelViewRun({
+        layout_id: current.layoutId,
+        panel_id: current.panelId,
+        focused_note: current.focusedNote,
+        cursor: null,
+        page_size: PAGE_SIZE,
+        ...current.request,
+        ...(wanted ? { filter: wanted } : {}),
+      });
+      if (sequence !== requestSequence || panelState() !== current) return;
+      setPanelState({
+        ...current,
+        rows: result.page.rows,
+        edges: result.edges,
+        nextCursor: result.page.next_cursor,
+        filter: wanted,
+      });
+    } catch (error: unknown) {
+      if (sequence === requestSequence) setControlError(`Entries could not be filtered: ${errorText(error)}`);
+    }
   }
 
   const content = createMemo(() => {
@@ -738,6 +807,12 @@ export function SavedViewPanel(props: {
               </div>
             </details>
             <IconButton
+              label="Filter"
+              icon={FilterIcon}
+              pressed={filterOpen()}
+              press={() => (filterOpen() ? closeFilter() : setFilterOpen(true))}
+            />
+            <IconButton
               label={flat?.kind === "list" ? "Show as table" : "Show as list"}
               icon={flat?.kind === "list" ? TableViewIcon : ListViewIcon}
               press={() => setLookAs(flat?.kind === "list" ? "table" : "list")}
@@ -803,6 +878,22 @@ export function SavedViewPanel(props: {
     <div
       class="saved-view-panel-host"
       data-view-kind={panelViewKind()}
-    >{content()}</div>
+    >
+      {/* Outside the drawn view, which is rebuilt on every new result and would drop the cursor. */}
+      <Show when={filterOpen() && (panelViewKind() === "list" || panelViewKind() === "table")}>
+        <div class="saved-view-save-form" role="search">
+          <input
+            type="search"
+            aria-label="Filter entries"
+            maxLength={256}
+            value={untrack(filter)}
+            ref={(input) => queueMicrotask(() => input.focus())}
+            onInput={(event) => typeFilter(event.currentTarget.value)}
+            onKeyDown={(event) => { if (event.key === "Escape") closeFilter(); }}
+          />
+        </div>
+      </Show>
+      {content()}
+    </div>
   );
 }
