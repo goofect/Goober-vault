@@ -583,7 +583,10 @@ fn parse_flat_theme(
             continue;
         }
         if name == "--font-text" {
-            css_variables.insert(name.clone(), flat_font_family_css(value)?);
+            let family = flat_font_family_css(value)?;
+            // One typeface chosen for a note's text is for its headings too.
+            css_variables.insert("--font-heading".into(), family.clone());
+            css_variables.insert(name.clone(), family);
             continue;
         }
         let css_names: &[&str] = match name.as_str() {
@@ -635,6 +638,8 @@ fn parse_flat_theme(
         let accent_contrast = best_accent_contrast(&color_values)?;
         css_variables.insert("--accent-contrast".into(), accent_contrast.css.clone());
         color_values.insert("--accent-contrast".into(), accent_contrast);
+        // The app's marks and drawings take the theme's accent, so none keeps the default red.
+        css_variables.insert("--ornament".into(), css_variables["--accent"].clone());
     }
     check_contrast(&color_values)?;
     Ok(css_variables)
@@ -1203,31 +1208,31 @@ fn relative_luminance(rgb: [f64; 3]) -> f64 {
 fn base_palette(dark: bool) -> HashMap<String, ThemeColor> {
     let colors = if dark {
         [
-            ("--surface-base", "#161616"),
-            ("--surface-elevated", "#1e1e1e"),
-            ("--surface-overlay", "#242424"),
-            ("--text-primary", "#e8e8e6"),
-            ("--text-secondary", "#a0a09b"),
-            ("--danger", "#ff8a80"),
-            ("--danger-bg", "#3a1d1b"),
+            ("--surface-base", "#25202f"),
+            ("--surface-elevated", "#2f2633"),
+            ("--surface-overlay", "#342b3c"),
+            ("--text-primary", "#f4eae3"),
+            ("--text-secondary", "#bfb0b8"),
+            ("--danger", "#ffa3b8"),
+            ("--danger-bg", "#4a2036"),
             ("--danger-contrast", "#ffffff"),
-            ("--accent", "#8fadf5"),
-            ("--accent-contrast", "#161616"),
-            ("--code-bg", "#232323"),
+            ("--accent", "#ff9a7a"),
+            ("--accent-contrast", "#25202f"),
+            ("--code-bg", "#312a3a"),
         ]
     } else {
         [
-            ("--surface-base", "#fbfbfa"),
-            ("--surface-elevated", "#f3f3f1"),
-            ("--surface-overlay", "#ffffff"),
-            ("--text-primary", "#1d1d1b"),
-            ("--text-secondary", "#66665f"),
-            ("--danger", "#b42318"),
-            ("--danger-bg", "#fdecea"),
-            ("--danger-contrast", "#1d1d1b"),
-            ("--accent", "#2f5fd0"),
+            ("--surface-base", "#f8f1ec"),
+            ("--surface-elevated", "#f5e6dd"),
+            ("--surface-overlay", "#fcf8f5"),
+            ("--text-primary", "#25202f"),
+            ("--text-secondary", "#5f5460"),
+            ("--danger", "#9b1440"),
+            ("--danger-bg", "#fbe3e6"),
+            ("--danger-contrast", "#25202f"),
+            ("--accent", "#a53115"),
             ("--accent-contrast", "#ffffff"),
-            ("--code-bg", "#ededea"),
+            ("--code-bg", "#efe1d8"),
         ]
     };
     let mut palette: HashMap<String, ThemeColor> = colors
@@ -1246,9 +1251,9 @@ fn base_palette(dark: bool) -> HashMap<String, ThemeColor> {
         })
         .collect();
     let (selection_hex, selection_alpha, selection_css) = if dark {
-        ("#8fadf5", 0.14258, "rgb(143 173 245 / 0.14258)")
+        ("#ff9a7a", 0.13, "rgb(255 154 122 / 0.13)")
     } else {
-        ("#2f5fd0", 0.09966, "rgb(47 95 208 / 0.09966)")
+        ("#a53115", 0.09, "rgb(165 49 21 / 0.09)")
     };
     palette.insert(
         "--selection".into(),
@@ -1260,9 +1265,9 @@ fn base_palette(dark: bool) -> HashMap<String, ThemeColor> {
         },
     );
     let (mark_hex, mark_alpha, mark_css) = if dark {
-        ("#f0c850", 0.28, "rgb(240 200 80 / 0.28)")
+        ("#f7af48", 0.28, "rgb(247 175 72 / 0.28)")
     } else {
-        ("#f0c850", 0.45, "rgb(240 200 80 / 0.45)")
+        ("#f7af48", 0.45, "rgb(247 175 72 / 0.45)")
     };
     palette.insert(
         "--mark".into(),

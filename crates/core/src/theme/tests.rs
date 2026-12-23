@@ -321,6 +321,10 @@ fn a_font_only_theme_uses_the_readable_shipped_base_palette() {
     assert_eq!(loaded.theme_id.as_deref(), Some("paper"));
     assert!(loaded.diagnostics.is_empty());
     assert_eq!(
+        loaded.css_variables.get("--font-heading"),
+        loaded.css_variables.get("--font-text")
+    );
+    assert_eq!(
         loaded.css_variables.get("--font-text").map(String::as_str),
         Some("\"Avenir Next\", sans-serif")
     );
@@ -1071,20 +1075,20 @@ fn contrast_reference_matches_the_shipped_light_and_dark_tokens() {
     let light = std::fs::read_to_string(styles.join("tokens.css")).unwrap();
     let dark = std::fs::read_to_string(styles.join("tokens-dark.css")).unwrap();
     for (name, light_value, dark_value) in [
-        ("--surface-base", "#fbfbfa", "#161616"),
-        ("--surface-elevated", "#f3f3f1", "#1e1e1e"),
-        ("--surface-overlay", "#ffffff", "#242424"),
-        ("--text-primary", "#1d1d1b", "#e8e8e6"),
-        ("--text-secondary", "#66665f", "#a0a09b"),
-        ("--danger", "#b42318", "#ff8a80"),
-        ("--danger-bg", "#fdecea", "#3a1d1b"),
-        ("--danger-contrast", "#1d1d1b", "#ffffff"),
-        ("--accent", "#2f5fd0", "#8fadf5"),
-        ("--accent-contrast", "#ffffff", "#161616"),
+        ("--surface-base", "#f8f1ec", "#25202f"),
+        ("--surface-elevated", "#f5e6dd", "#2f2633"),
+        ("--surface-overlay", "#fcf8f5", "#342b3c"),
+        ("--text-primary", "#25202f", "#f4eae3"),
+        ("--text-secondary", "#5f5460", "#bfb0b8"),
+        ("--danger", "#9b1440", "#ffa3b8"),
+        ("--danger-bg", "#fbe3e6", "#4a2036"),
+        ("--danger-contrast", "#25202f", "#ffffff"),
+        ("--accent", "#a53115", "#ff9a7a"),
+        ("--accent-contrast", "#ffffff", "#25202f"),
         (
             "--selection",
-            "rgb(47 95 208 / 0.09966)",
-            "rgb(143 173 245 / 0.14258)",
+            "rgb(165 49 21 / 0.09)",
+            "rgb(255 154 122 / 0.13)",
         ),
     ] {
         assert!(light.contains(&format!("{name}: {light_value};")));
@@ -1094,7 +1098,7 @@ fn contrast_reference_matches_the_shipped_light_and_dark_tokens() {
 
 #[test]
 fn contrast_boundary_accepts_four_point_five_and_rejects_just_below() {
-    let selection_srgb = [47.0, 95.0, 208.0].map(|channel| channel / 255.0);
+    let selection_srgb = [165.0, 49.0, 21.0].map(|channel| channel / 255.0);
     let decode_srgb = |channel: f64| {
         if channel <= 0.04045 {
             channel / 12.92
@@ -1107,8 +1111,7 @@ fn contrast_boundary_accepts_four_point_five_and_rejects_just_below() {
     for _ in 0..64 {
         let surface_srgb = (lower + upper) / 2.0;
         let selected_luminance = super::relative_luminance(
-            selection_srgb
-                .map(|channel| decode_srgb(channel * 0.09966 + surface_srgb * (1.0 - 0.09966))),
+            selection_srgb.map(|channel| decode_srgb(channel * 0.09 + surface_srgb * (1.0 - 0.09))),
         );
         if selected_luminance < 0.175 {
             lower = surface_srgb;

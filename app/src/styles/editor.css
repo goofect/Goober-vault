@@ -6,6 +6,10 @@
 .cm-editor { font-size: var(--note-size); }
 .editor, .cm-editor { color: var(--text-primary); font-family: var(--font-text); }
 .editor .cm-editor { color: inherit; font-family: inherit; font-size: inherit; }
+/* A blush at the top of the paper, unless the note or its space has colors of its own. */
+.editor:not([data-own-colors], [data-own-colors] .editor, [style*="--rule-surface"]) { background-image: radial-gradient(70% 45% at 55% 0, var(--surface-elevated), transparent); }
+/* Names and headings are set in the heavy plain face, unless the note's look chose one for all of it. */
+.editor:not([data-own-font]) :is(.editor-title, .cm-lp-heading, :is(.cm-lp-embed-body, .cm-lp-html-block) :is(h1, h2, h3, h4, h5, h6)) { font-family: var(--font-heading); }
 /* A look is for the note's text. What the app says around it keeps the app's own type. */
 .editor-bar, .editor-banner, .editor-rule-diagnostics, .editor-scroll > :not(.editor-title, .editor-surface) {
   font-family: var(--font-ui);
@@ -15,12 +19,13 @@
 .editor[data-own-colors] {
   --text-primary: currentColor;
   --text-secondary: color-mix(in srgb, currentColor 72%, transparent);
-  --border-subtle: color-mix(in srgb, currentColor 20%, transparent);
+  --border-subtle: color-mix(in srgb, currentColor 45%, transparent);
   --border-control: color-mix(in srgb, currentColor 55%, transparent);
   --selection: color-mix(in srgb, currentColor 16%, transparent);
   --code-bg: color-mix(in srgb, currentColor 9%, transparent);
   --surface-elevated: color-mix(in srgb, currentColor 6%, transparent);
   --accent: color-mix(in srgb, var(--app-accent) 40%, currentColor);
+  --ornament: var(--accent);
   --bg-raised: var(--surface-elevated);
   --fg: var(--text-primary);
   --fg-muted: var(--text-secondary);
@@ -47,8 +52,9 @@
 
 
 .editor-bar {
-  @apply flex flex-wrap items-center gap-4 px-6 border-b border-line text-fg-muted;
-  padding-block: calc(3.75 * var(--space));
+  @apply flex flex-wrap items-center gap-4 px-6 py-1 border-b border-line text-fg-muted;
+  box-sizing: border-box;
+  min-height: var(--bar-height);
 }
 /* Folders give way first, so the note's own name stays readable; the full path is in the title. */
 .editor-path { @apply flex flex-1 min-w-0 whitespace-nowrap; flex-basis: 12rem; }
@@ -196,7 +202,6 @@
 .editor-title {
   @apply block mb-4 p-0 bg-transparent font-bold border-0 min-w-0 text-ellipsis;
   color: inherit;
-  font-family: inherit;
   unicode-bidi: plaintext;
   font-size: var(--title-size);
   line-height: 1.2;
@@ -230,7 +235,7 @@
 .editor .tok-emphasis { font-style: italic; }
 .editor .tok-strong { @apply font-semibold; }
 .editor .tok-strikethrough { text-decoration: line-through; }
-.editor .tok-link { @apply text-accent; }
+.editor .tok-link { color: inherit; }
 .editor .tok-url { @apply text-fg-muted; }
 .editor .tok-code { @apply font-code text-code; }
 .editor .tok-code:not(.cm-lp-codeblock) { @apply bg-code-bg rounded-sm; padding: 1px 4px; }
@@ -255,7 +260,8 @@
    line taller. Math keeps KaTeX's metrics. :where() keeps this below the rules after it
    (footnotes, sup and sub set their own). */
 .editor .cm-line :where(span:not(.cm-lp-math *)) { line-height: 1; }
-.editor .cm-lp-link { @apply text-accent underline cursor-pointer; }
+/* The words of a link keep the text's color, which is easy to read; the thick line under them says it is one. */
+.editor .cm-lp-link { @apply underline cursor-pointer; color: inherit; text-decoration-color: var(--ornament); text-decoration-thickness: 2px; text-underline-offset: 0.2em; }
 @media (any-hover: hover) { .editor .cm-lp-link:hover { color: var(--accent); } }
 .editor .cm-lp-embed { @apply text-fg-muted; }
 .editor .cm-lp-highlight { background: var(--mark); }
@@ -386,9 +392,8 @@
 /* Block widgets carry no vertical margin: CodeMirror does not measure it, so a margin
    shifts every click below the block onto the wrong line. Spacing is padding instead. */
 .editor .cm-lp-properties {
-  @apply flex flex-wrap items-baseline font-ui;
-  gap: var(--space) calc(5 * var(--space));
-  padding-bottom: calc(6 * var(--space));
+  @apply flex flex-wrap font-ui;
+  padding: 0 1px calc(6 * var(--space) + 1px) 0;
   font-size: var(--ui-size);
   line-height: 1.6;
   white-space: normal;
@@ -396,11 +401,13 @@
 }
 /* A panel beside the note already shows them. The box stays, with no height, so the text around it can be measured. */
 .editor[data-properties-beside] .cm-lp-properties { @apply h-0 p-0 overflow-hidden; visibility: hidden; }
-.editor .cm-lp-facet { @apply inline-flex items-baseline min-w-0; gap: calc(1.5 * var(--space)); max-width: 100%; }
-.editor .cm-lp-facet-key { @apply text-fg-muted; }
+/* One ruled box each, name over value. A box shares its edges with its neighbors, and a row is always full. */
+.editor .cm-lp-facet { @apply flex flex-col min-w-0 border border-line; box-sizing: border-box; flex: 1 1 9rem; max-width: 100%; margin: 0 -1px -1px 0; padding: calc(1.5 * var(--space)) calc(3 * var(--space)); }
+.editor .cm-lp-facet-key { @apply text-fg-muted; font-size: var(--label-size); }
 .editor .cm-lp-property-value { @apply min-w-0 text-fg; overflow-wrap: anywhere; }
 .editor .cm-lp-facet-raw { @apply p-0 bg-transparent border-0 font-code text-code text-fg-muted cursor-pointer truncate; max-width: 40ch; }
-.editor .cm-lp-facet-yaml { @apply p-0 bg-transparent border-0 text-fg-muted underline cursor-pointer; }
+.editor .cm-lp-facet-yaml { @apply bg-transparent border border-line text-fg-muted cursor-pointer; margin: 0 -1px -1px 0; padding: 0 calc(3 * var(--space)); font-size: var(--label-size); }
+.editor .cm-lp-facet-yaml:is(:hover, :focus-visible) { @apply text-fg underline; }
 
 /* Images: as large as the text column at most, never stretched. */
 .cm-lp-image { @apply inline-block align-bottom; }

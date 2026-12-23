@@ -60,6 +60,10 @@ export const notesWith = (name: string) => Object.keys(known.notes).filter((path
 export const hasOwnColors = (name: string | undefined, target: LookTarget = "note"): boolean =>
   lookNamed(name, target)?.values.some(({ property }) => property === "color" || property === "background-color") ?? false;
 
+/** A typeface chosen for a note is for its headings too. */
+export const hasOwnFont = (name: string | undefined): boolean =>
+  lookNamed(name, "note")?.values.some(({ property }) => property === "font-family") ?? false;
+
 let request = 0;
 
 /** Shows what the host answered. An older read still on its way no longer counts. */

@@ -7,7 +7,7 @@ describe("sidebar view tabs styles", () => {
     const selected = styles.match(/\.sidebar-view\[aria-selected="true"\]\s*\{([^}]*)\}/)?.[1] ?? "";
 
     // A rule under the chosen name, which the others leave empty.
-    expect(selected).toContain("border-bottom-color: currentColor;");
+    expect(selected).toContain("border-bottom-color: var(--ornament);");
     expect(styles.match(/\.sidebar-view\s*\{([^}]*)\}/)?.[1]).toContain("border-bottom: 2px solid transparent;");
   });
 });
