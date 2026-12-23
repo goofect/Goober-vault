@@ -69,7 +69,7 @@ export function LookPanel(props: { styled: Styled }) {
   const [place, setPlace] = createSignal<{ left: number; top: number }>({ left: GAP, top: GAP });
 
   // What the note looks like now, read from the note, so that a control starts where it is.
-  const [now, setNow] = createSignal({ font: "", size: 16, spacing: 1.6, width: 660, color: "#1d1d1b", background: "#fbfbfa", weight: 400 });
+  const [now, setNow] = createSignal({ font: "", size: 16, spacing: 1.6, width: 660, color: "#25202f", background: "#f8f1ec", weight: 400 });
   const measure = () => {
     const note = element();
     if (!note) return;

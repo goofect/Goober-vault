@@ -214,10 +214,34 @@ describe("default theme contrast (WCAG 2.1 AA)", () => {
         // Focus ring and the edge of a text field are non-text contrast (1.4.11).
         expect(ratio(t["border-control"], surface), `border-control on ${surface}`).toBeGreaterThanOrEqual(3);
       }
+      for (const surface of [t["surface-base"], t["surface-elevated"], t["surface-overlay"]]) {
+        expect(ratio(t["ornament"], surface), `marks on ${surface}`).toBeGreaterThanOrEqual(3);
+      }
       expect(ratio(t["accent"], selected), "focus ring on the selected row").toBeGreaterThanOrEqual(3);
       expect(ratio(t["accent-contrast"], t["accent"]), "badge and primary button text").toBeGreaterThanOrEqual(4.5);
       expect(ratio(t["danger"], t["danger-bg"]), "danger text on its tint").toBeGreaterThanOrEqual(4.5);
       expect(ratio(t["danger-contrast"], t["danger-bg"]), "banner text").toBeGreaterThanOrEqual(4.5);
     });
   }
+});
+
+describe("the app's own typefaces", () => {
+  const faces = [...`${read("./fonts.css")}${read("./fonts-more.css")}`.matchAll(/@font-face\s*\{([^}]*)\}/g)].map((match) => match[1]);
+  const family = (name) => read("./tokens.css").match(new RegExp(`--${name}:\\s*"?([^",;]+)`))?.[1];
+
+  it("ship with the app, with their licenses", () => {
+    for (const face of faces) {
+      const file = face.match(/url\("([^"]+)"\)/)?.[1];
+      expect(read(`../../node_modules/${file}`).length, file).toBeGreaterThan(0);
+    }
+    const licenses = read("../../public/font-licenses.txt");
+    expect(licenses.match(/SIL OPEN FONT LICENSE Version 1\.1/g)).toHaveLength(2);
+  });
+
+  it("cover the weights the app draws text and headings in", () => {
+    const has = (name, weight) => faces.some((face) => face.includes(`"${name}"`) && face.includes(`font-weight: ${weight}`) && face.includes("-latin-"));
+    for (const [name, weights] of [[family("font-ui"), [400, 600]], [family("font-heading"), [600, 700]]]) {
+      for (const weight of weights) expect(has(name, weight), `${name} ${weight}`).toBe(true);
+    }
+  });
 });
