@@ -111,7 +111,10 @@ let layoutTheme: string | null = null;
 /** The theme the layout in use names, which stands before the person's own choice. */
 export function drawWithTheme(theme: string | null): Promise<void> {
   layoutTheme = theme;
-  return loadActiveTheme();
+  // The theme's own stylesheet is read after its values, so both come from the same theme.
+  return loadActiveTheme()
+    .then(() => import("./freeFormCss"))
+    .then(async (css) => void (await css.loadFreeFormCss()));
 }
 
 /** Loads the current vault theme, ignoring results from an earlier refresh or vault open. */

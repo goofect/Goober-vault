@@ -105,21 +105,26 @@ pub enum LayoutEdit {
     Arrange {
         root: LayoutArrangement,
         docks: Vec<LayoutArrangedDock>,
+        /// The pieces over the window, from the one underneath to the one on top (REQ-WRK-43). One
+        /// in the file that this does not name is removed.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[ts(optional, as = "Option<Vec<LayoutArrangedFloating>>")]
+        floating: Vec<LayoutArrangedFloating>,
     },
     /// Gives a space or dock a look by its name, or takes its look away (REQ-WRK-31).
     SetLook {
         node_path: LayoutPath,
         look: Option<String>,
     },
-    /// Says where the status bar sits and what it shows, or leaves both to the app (REQ-WRK-43).
+    /// Says where the status bar sits and what it shows, or leaves both to the app (REQ-WRK-45).
     SetStatus {
         status: Option<LayoutStatus>,
     },
-    /// Names the theme the layout is drawn with, or leaves it to the person's (REQ-WRK-44).
+    /// Names the theme the layout is drawn with, or leaves it to the person's (REQ-WRK-46).
     SetTheme {
         theme: Option<String>,
     },
-    /// Hides the bar over each note, or shows it again (REQ-WRK-45).
+    /// Hides the bar over each note, or shows it again (REQ-WRK-47).
     SetNoteBar {
         hidden: bool,
     },
@@ -216,6 +221,68 @@ pub struct LayoutArrangedDock {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub line: Option<LayoutLine>,
+}
+
+/// How a picture fills its space.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+pub enum LayoutPictureFit {
+    /// All of it shows.
+    Contain,
+    /// It fills the space, and what does not fit is cut off.
+    Cover,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+pub enum LayoutOrnament {
+    Burst,
+    Sparkle,
+    Curl,
+    Dots,
+    Arch,
+}
+
+/// The corner of the window a floating piece is measured from.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+pub enum LayoutAnchor {
+    #[default]
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+/// Where a floating piece is, in pixels. `x` and `y` are its distances from its corner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct LayoutFloatingPlace {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+    #[serde(default)]
+    pub anchor: LayoutAnchor,
+    /// Without a frame or a background of its own.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub bare: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct LayoutArrangedFloating {
+    /// The floating piece or space in the file that this continues.
+    pub from: Option<LayoutPath>,
+    pub panels: Vec<LayoutArrangedPanel>,
+    pub place: LayoutFloatingPlace,
+}
+
+/// A space that lies over the window instead of taking a share of it.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+pub struct LayoutFloating {
+    pub place: LayoutFloatingPlace,
+    pub root: LayoutNode,
 }
 
 /// How the line before a part of a row or column is drawn. What it does not say is the app's own.
@@ -509,6 +576,10 @@ pub struct LayoutSpec {
     pub name: Option<String>,
     pub root: LayoutNode,
     pub docks: Vec<LayoutDock>,
+    /// From the one underneath to the one on top (REQ-WRK-43).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<LayoutFloating>>")]
+    pub floating: Vec<LayoutFloating>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub status: Option<LayoutStatus>,
@@ -659,6 +730,47 @@ pub enum LayoutPanelEntry {
         #[ts(type = "unknown")]
         raw: Value,
     },
+    /// A few lines of plain text (REQ-WRK-44).
+    Text {
+        id: String,
+        name: String,
+        text: String,
+        #[ts(type = "unknown")]
+        raw: Value,
+    },
+    /// An image of the folder, by name or path. Empty until one is chosen.
+    Picture {
+        id: String,
+        name: String,
+        image: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        fit: Option<LayoutPictureFit>,
+        #[ts(type = "unknown")]
+        raw: Value,
+    },
+    /// A rule along the longer side of its space.
+    Line {
+        id: String,
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        line: Option<LayoutLine>,
+        #[ts(type = "unknown")]
+        raw: Value,
+    },
+    /// One of the drawn shapes the app supplies.
+    Ornament {
+        id: String,
+        name: String,
+        ornament: LayoutOrnament,
+        /// `#rrggbb`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        color: Option<String>,
+        #[ts(type = "unknown")]
+        raw: Value,
+    },
     Editor {
         id: String,
         name: String,
@@ -776,6 +888,10 @@ impl LayoutPanelEntry {
             Self::Links { .. } => "links",
             Self::Buttons { .. } => "buttons",
             Self::Heading { .. } => "heading",
+            Self::Text { .. } => "text",
+            Self::Picture { .. } => "picture",
+            Self::Line { .. } => "line",
+            Self::Ornament { .. } => "ornament",
             Self::Editor { .. } => "editor",
             Self::Record { .. } => "record",
             Self::List { .. } => "list",
@@ -797,6 +913,10 @@ impl LayoutPanelEntry {
             | Self::Links { id, .. }
             | Self::Buttons { id, .. }
             | Self::Heading { id, .. }
+            | Self::Text { id, .. }
+            | Self::Picture { id, .. }
+            | Self::Line { id, .. }
+            | Self::Ornament { id, .. }
             | Self::Editor { id, .. }
             | Self::Record { id, .. }
             | Self::List { id, .. }
@@ -818,6 +938,10 @@ impl LayoutPanelEntry {
             | Self::Links { name, .. }
             | Self::Buttons { name, .. }
             | Self::Heading { name, .. }
+            | Self::Text { name, .. }
+            | Self::Picture { name, .. }
+            | Self::Line { name, .. }
+            | Self::Ornament { name, .. }
             | Self::Editor { name, .. }
             | Self::Record { name, .. }
             | Self::List { name, .. }
@@ -839,6 +963,10 @@ impl LayoutPanelEntry {
             | Self::Links { raw, .. }
             | Self::Buttons { raw, .. }
             | Self::Heading { raw, .. }
+            | Self::Text { raw, .. }
+            | Self::Picture { raw, .. }
+            | Self::Line { raw, .. }
+            | Self::Ornament { raw, .. }
             | Self::Editor { raw, .. }
             | Self::Record { raw, .. }
             | Self::List { raw, .. }
@@ -883,6 +1011,10 @@ impl LayoutPanelEntry {
             | Self::Links { name, .. }
             | Self::Buttons { name, .. }
             | Self::Heading { name, .. }
+            | Self::Text { name, .. }
+            | Self::Picture { name, .. }
+            | Self::Line { name, .. }
+            | Self::Ornament { name, .. }
             | Self::Editor { name, .. }
             | Self::Record { name, .. }
             | Self::List { name, .. }
@@ -1222,7 +1354,11 @@ pub fn apply_layout_edit(bytes: &[u8], id: &str, edit: LayoutEdit) -> Result<Vec
         LayoutEdit::SetDockHidden { dock, hidden } => {
             set_layout_dock_hidden(&mut raw, &dock, hidden)
         }
-        LayoutEdit::Arrange { root, docks } => arrange_layout(&mut raw, id, &root, &docks),
+        LayoutEdit::Arrange {
+            root,
+            docks,
+            floating,
+        } => arrange_layout(&mut raw, id, &root, &docks, &floating),
         LayoutEdit::SetLook { node_path, look } => {
             set_layout_look(&mut raw, &node_path, look.as_deref())
         }
@@ -1989,6 +2125,7 @@ fn duplicate_layout_node(
             collect_layout_panel_ids_for_id(dock, id, &format!("/docks/{side}"), &mut used_ids);
         }
     }
+    collect_floating_panel_ids(root, id, &mut used_ids);
     let duplicate_path = layout_index_path(&context.array_path, context.index + 1);
     assign_duplicate_panel_ids(
         &mut duplicate,
@@ -2134,6 +2271,14 @@ fn remove_layout_panel(
     remove_layout_array_value(root, &context.array_path, context.index).is_some()
 }
 
+fn collect_floating_panel_ids(root: &OrderedLayoutValue, id: &str, ids: &mut HashSet<String>) {
+    if let Some(floating) = root.get("floating").and_then(OrderedLayoutValue::array) {
+        for (index, piece) in floating.iter().enumerate() {
+            collect_layout_panel_ids_for_id(piece, id, &format!("/floating/{index}"), ids);
+        }
+    }
+}
+
 fn layout_panel_ids(root: &OrderedLayoutValue, id: &str) -> HashSet<String> {
     let mut ids = HashSet::new();
     if let Some(layout_root) = root.get("root") {
@@ -2144,6 +2289,7 @@ fn layout_panel_ids(root: &OrderedLayoutValue, id: &str) -> HashSet<String> {
             collect_layout_panel_ids_for_id(dock, id, &format!("/docks/{side}"), &mut ids);
         }
     }
+    collect_floating_panel_ids(root, id, &mut ids);
     ids
 }
 
@@ -3018,6 +3164,11 @@ impl LayoutArranger<'_> {
                             value.remove("size");
                             value.remove("hidden");
                         }
+                        if layout_is_floating(from) {
+                            for member in FLOATING_MEMBERS {
+                                value.remove(member);
+                            }
+                        }
                         value
                     }
                     None => OrderedLayoutValue::Object(Vec::new()),
@@ -3081,6 +3232,96 @@ impl LayoutArranger<'_> {
     }
 }
 
+const FLOATING_MEMBERS: [&str; 6] = ["x", "y", "width", "height", "anchor", "bare"];
+
+fn layout_is_floating(path: &[LayoutPathSegment]) -> bool {
+    matches!(path, [LayoutPathSegment::Key(key), LayoutPathSegment::Index(_)] if key == "floating")
+}
+
+/// Whether the app shows this entry under `floating`. Anything else there stays as written.
+fn shown_floating(value: &OrderedLayoutValue) -> bool {
+    serde_json::to_value(value).is_ok_and(|value| floating_place(&value).is_some())
+}
+
+fn arrange_floating(
+    original: &OrderedLayoutValue,
+    edited: &mut OrderedLayoutValue,
+    arranger: &mut LayoutArranger<'_>,
+    pieces: &[LayoutArrangedFloating],
+) -> Option<()> {
+    let before = original.get("floating");
+    let entries = match before {
+        None => &[][..],
+        Some(value) => match value.array() {
+            Some(entries) => entries,
+            None => return pieces.is_empty().then_some(()),
+        },
+    };
+    let mut after = Vec::new();
+    for (index, piece) in pieces.iter().enumerate() {
+        let path = [
+            LayoutPathSegment::Key("floating".into()),
+            LayoutPathSegment::Index(index),
+        ];
+        let mut value = match &piece.from {
+            Some(from) => arranger.take(from).filter(|value| {
+                !layout_is_split(value)
+                    && value
+                        .get("tabs")
+                        .and_then(OrderedLayoutValue::array)
+                        .is_some()
+            })?,
+            None => OrderedLayoutValue::Object(Vec::new()),
+        };
+        // What only a space or a dock in the window has.
+        for member in ["keep", "size", "hidden", "line"] {
+            value.remove(member);
+        }
+        let place = piece.place;
+        if !valid_floating_place(&place) {
+            return None;
+        }
+        let panels = arranger.panels(&piece.panels, &path)?;
+        value
+            .insert("tabs", OrderedLayoutValue::Array(panels))
+            .ok()?;
+        for (member, number) in [
+            ("x", place.x),
+            ("y", place.y),
+            ("width", place.width),
+            ("height", place.height),
+        ] {
+            value
+                .insert(member, OrderedLayoutValue::Number(number.into()))
+                .ok()?;
+        }
+        let anchor = serde_json::to_value(place.anchor).ok()?;
+        value.insert("anchor", anchor.into()).ok()?;
+        if place.bare {
+            value.insert("bare", OrderedLayoutValue::Bool(true)).ok()?;
+        } else {
+            value.remove("bare");
+        }
+        after.push(value);
+    }
+    after.extend(
+        entries
+            .iter()
+            .filter(|entry| !shown_floating(entry))
+            .cloned(),
+    );
+    if after.is_empty() {
+        if !entries.is_empty() {
+            edited.remove("floating");
+        }
+    } else {
+        edited
+            .insert("floating", OrderedLayoutValue::Array(after))
+            .ok()?;
+    }
+    Some(())
+}
+
 fn layout_dock_side(path: &[LayoutPathSegment]) -> Option<&str> {
     match path {
         [LayoutPathSegment::Key(docks), LayoutPathSegment::Key(side)] if docks == "docks" => {
@@ -3095,6 +3336,7 @@ fn arrange_layout(
     id: &str,
     arrangement: &LayoutArrangement,
     docks: &[LayoutArrangedDock],
+    floating: &[LayoutArrangedFloating],
 ) -> bool {
     let original = root.clone();
     let mut arranger = LayoutArranger {
@@ -3171,6 +3413,10 @@ fn arrange_layout(
     if after.object().is_some_and(<[_]>::is_empty) && before.object() != Some(&[]) {
         edited.remove("docks");
     } else if original.get("docks").is_some() && edited.insert("docks", after).is_err() {
+        return false;
+    }
+
+    if arrange_floating(&original, &mut edited, &mut arranger, floating).is_none() {
         return false;
     }
 
@@ -3731,6 +3977,13 @@ fn parse_layout_with_predicates(
         &mut node_ids,
         &mut diagnostics,
     );
+    let floating = parse_floating(
+        object.get("floating"),
+        &id,
+        predicates,
+        &mut node_ids,
+        &mut diagnostics,
+    );
     let status = parse_status(object.get("status"), &mut diagnostics);
     let theme = parse_layout_theme(object.get("theme"), &mut diagnostics);
     let note_bar_hidden = parse_note_bar(object.get("note_bar"), &mut diagnostics);
@@ -3741,6 +3994,7 @@ fn parse_layout_with_predicates(
             name,
             root,
             docks,
+            floating,
             status,
             theme,
             note_bar_hidden,
@@ -3861,6 +4115,99 @@ fn parse_docks(
             look: parse_layout_look(object, &path, diagnostics),
             line: parse_layout_line(object, &path, diagnostics),
             root,
+        });
+    }
+    parsed
+}
+
+fn valid_floating_place(place: &LayoutFloatingPlace) -> bool {
+    place.x <= 10_000
+        && place.y <= 10_000
+        && (40..=10_000).contains(&place.width)
+        && (16..=10_000).contains(&place.height)
+}
+
+/// Where a floating piece is, when its entry says so in a way the app can use.
+fn floating_place(value: &Value) -> Option<LayoutFloatingPlace> {
+    let object = value.as_object()?;
+    object.get("tabs")?.as_array()?;
+    let number = |member: &str| u32::try_from(object.get(member)?.as_u64()?).ok();
+    let anchor = match object.get("anchor") {
+        None => LayoutAnchor::default(),
+        Some(anchor) => LayoutAnchor::deserialize(anchor).ok()?,
+    };
+    let bare = match object.get("bare") {
+        None => false,
+        Some(bare) => bare.as_bool()?,
+    };
+    let place = LayoutFloatingPlace {
+        x: number("x")?,
+        y: number("y")?,
+        width: number("width")?,
+        height: number("height")?,
+        anchor,
+        bare,
+    };
+    valid_floating_place(&place).then_some(place)
+}
+
+fn parse_floating(
+    value: Option<&Value>,
+    layout_id: &str,
+    predicates: &crate::predicates::PredicateRegistry,
+    node_ids: &mut HashSet<String>,
+    diagnostics: &mut Vec<LayoutDiagnostic>,
+) -> Vec<LayoutFloating> {
+    let Some(value) = value else {
+        return Vec::new();
+    };
+    let invalid = |path: String| {
+        LayoutDiagnostic {
+        path,
+        code: "layout_floating_invalid".into(),
+        message: "A floating piece needs tabs, x and y from 0 to 10000, a width from 40 and a height from 16."
+            .into(),
+    }
+    };
+    let Some(pieces) = value.as_array() else {
+        diagnostics.push(invalid("/floating".into()));
+        return Vec::new();
+    };
+    let mut parsed = Vec::new();
+    for (index, value) in pieces.iter().enumerate() {
+        let path = format!("/floating/{index}");
+        let (Some(place), Some(panels)) = (
+            floating_place(value),
+            value.get("tabs").and_then(Value::as_array),
+        ) else {
+            diagnostics.push(invalid(path));
+            continue;
+        };
+        let panels = panels
+            .iter()
+            .enumerate()
+            .map(|(tab, panel)| {
+                parse_panel(
+                    panel,
+                    layout_id,
+                    &format!("{path}/tabs/{tab}"),
+                    predicates,
+                    node_ids,
+                    diagnostics,
+                )
+            })
+            .collect();
+        let look = value
+            .as_object()
+            .and_then(|object| parse_layout_look(object, &path, diagnostics));
+        parsed.push(LayoutFloating {
+            place,
+            root: LayoutNode::Tabs {
+                id: format!("{layout_id}:{path}"),
+                panels,
+                keep: None,
+                look,
+            },
         });
     }
     parsed
@@ -4254,6 +4601,61 @@ fn parse_panel(
                 raw,
             }
         }
+        "text" => {
+            let text = match object.get("text") {
+                None => String::new(),
+                Some(Value::String(text)) => text.clone(),
+                Some(_) => return binding_invalid(),
+            };
+            LayoutPanelEntry::Text {
+                id,
+                name,
+                text,
+                raw,
+            }
+        }
+        "picture" => {
+            let image = match object.get("image") {
+                None => String::new(),
+                Some(Value::String(image)) => image.clone(),
+                Some(_) => return binding_invalid(),
+            };
+            let fit = match object.get("fit").map(LayoutPictureFit::deserialize) {
+                None => None,
+                Some(Ok(fit)) => Some(fit),
+                Some(Err(_)) => return binding_invalid(),
+            };
+            LayoutPanelEntry::Picture {
+                id,
+                name,
+                image,
+                fit,
+                raw,
+            }
+        }
+        "line" => LayoutPanelEntry::Line {
+            line: parse_layout_line(object, path, diagnostics),
+            id,
+            name,
+            raw,
+        },
+        "ornament" => {
+            let Some(Ok(ornament)) = object.get("ornament").map(LayoutOrnament::deserialize) else {
+                return binding_invalid();
+            };
+            let color = match object.get("color") {
+                None => None,
+                Some(Value::String(color)) if valid_line_color(color) => Some(color.clone()),
+                Some(_) => return binding_invalid(),
+            };
+            LayoutPanelEntry::Ornament {
+                id,
+                name,
+                ornament,
+                color,
+                raw,
+            }
+        }
         "editor" | "record" => {
             if ["source", "scope", "view"]
                 .iter()
@@ -4595,6 +4997,10 @@ fn panel_label(kind: &str) -> Option<&'static str> {
         "links" => Some("Links"),
         "buttons" => Some("Buttons"),
         "heading" => Some("Heading"),
+        "text" => Some("Text"),
+        "picture" => Some("Picture"),
+        "line" => Some("Line"),
+        "ornament" => Some("Ornament"),
         "canvas" => Some("Canvas"),
         _ => None,
     }

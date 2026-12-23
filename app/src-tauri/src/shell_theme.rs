@@ -103,12 +103,18 @@ pub(crate) async fn theme_active(
     let active = state.active_vault()?;
     let session = active.session;
     let workspace_state = active.workspace_state;
+    // Kept, so the theme's own stylesheet is the layout's too.
+    active
+        .layout_theme
+        .lock()
+        .unwrap()
+        .clone_from(&layout_theme);
     let theme = tauri::async_runtime::spawn_blocking(move || {
         let workspace = workspace_state.read()?;
         let theme_directory = session.vault().root().join(".notes-app/themes");
         Ok::<_, crate::HostError>(load_theme(
             &theme_directory,
-            // A layout that names a theme is drawn with it (REQ-WRK-44).
+            // A layout that names a theme is drawn with it (REQ-WRK-46).
             layout_theme
                 .as_deref()
                 .or(workspace.active_theme.as_deref()),

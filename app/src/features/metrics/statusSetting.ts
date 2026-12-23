@@ -1,4 +1,4 @@
-// Where the status bar sits and what it shows (REQ-WRK-43). Both come from the layout file;
+// Where the status bar sits and what it shows (REQ-WRK-45). Both come from the layout file;
 // changing them from the app writes that file.
 
 import type { LayoutStatus, LayoutStatusItem, LayoutStatusPart, LayoutStatusPlace } from "../../host";

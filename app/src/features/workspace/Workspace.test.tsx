@@ -472,6 +472,32 @@ describe("fallback workspace", () => {
     expect(Number(sash.getAttribute("aria-valuenow"))).toBe(startingSize);
   });
 
+  it("draws a floating piece over the spaces and brings its panel forward when asked", async () => {
+    const layout = declaredLayout("Alpha");
+    layout.spec.floating = [{
+      place: { x: 8, y: 12, width: 240, height: 160, anchor: "top-right", bare: false },
+      root: {
+        node_type: "tabs",
+        id: "alpha:/floating/0",
+        panels: [
+          { id: "piece-heading", name: "Topic", kind: "heading", text: "Topic", raw: {} },
+          { id: "piece-buttons", name: "Actions", kind: "buttons", items: [], raw: {} },
+        ],
+      },
+    }];
+    setState({ activeLayoutId: layout.spec.id, layoutRegistry: { layouts: [layout], diagnostics: [] } });
+    mount(1000, 600);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const piece = root.querySelector<HTMLElement>(".floating-piece")!;
+    expect(piece.dataset).toMatchObject({ part: "space", spaceId: "alpha:/floating/0" });
+    expect(piece.querySelector(".layout-heading")?.textContent).toBe("Topic");
+    const event = new CustomEvent("panel:show", { detail: { kind: "buttons" }, cancelable: true });
+    window.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    expect(piece.querySelector('[role=tab][aria-selected="true"]')?.textContent).toBe("Actions");
+  });
+
   it("keeps the fallback available when every declared layout is invalid", () => {
     setState({
       layoutRegistry: {

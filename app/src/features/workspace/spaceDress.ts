@@ -63,11 +63,10 @@ export function dressSpaces(shell: HTMLElement, areas: readonly DockviewApi[], {
   const edges = spec ? edgesOf(spec.root) : new Map<string, Edges>();
   const everywhere = look("", "all_spaces")?.values ?? [];
   shell.querySelectorAll(`.${OWN_LINE}`).forEach((view) => view.classList.remove(OWN_LINE));
-  for (const group of areas.flatMap((area) => area.groups)) {
-    const { element } = group;
-    const name = given[group.id];
+  const wear = (element: HTMLElement, id: string) => {
+    const name = given[id];
     element.dataset.part = "space";
-    element.dataset.spaceId = group.id;
+    element.dataset.spaceId = id;
     if (name) element.dataset.style = name;
     else delete element.dataset.style;
     const values = [...everywhere, ...(look(name, "space")?.values ?? [])];
@@ -78,6 +77,12 @@ export function dressSpaces(shell: HTMLElement, areas: readonly DockviewApi[], {
     const surface = values.filter(({ property }) => property === "background-color").at(-1)?.value;
     if (surface) element.style.setProperty("--space-surface", surface);
     else element.style.removeProperty("--space-surface");
+  };
+  // A floating piece wears a look like any other space. No line of the layout runs along it.
+  shell.querySelectorAll<HTMLElement>(".floating-piece").forEach((element) => wear(element, element.dataset.spaceId ?? ""));
+  for (const group of areas.flatMap((area) => area.groups)) {
+    const { element } = group;
+    wear(element, group.id);
     for (const side of ["left", "top"] as const) {
       const line = edges.get(group.id)?.[side];
       drawLine(element, side, line);

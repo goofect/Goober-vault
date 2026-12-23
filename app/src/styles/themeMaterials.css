@@ -9,12 +9,16 @@
     --dv-group-view-background-color: transparent;
   }
 
-  :root:is([data-materials~="gap"], [data-materials~="space"], [data-materials~="space-shadow"]) [data-part="space"] {
+  :root:is([data-materials~="gap"], [data-materials~="space"], [data-materials~="space-shadow"]) [data-part="space"]:not(.floating-piece) {
     box-sizing: border-box;
     margin: calc(var(--pane-gap) / 2);
     /* The panel library writes each space's size on the element, so only !important fits it in. */
     width: calc(100% - var(--pane-gap)) !important;
     height: calc(100% - var(--pane-gap)) !important;
+  }
+  /* A piece over the window has the size the layout gives it, and no gap; a bare one has no surface. */
+  :root:is([data-materials~="gap"], [data-materials~="space"], [data-materials~="space-shadow"]) [data-part="space"]:not([data-bare]) {
+    box-sizing: border-box;
     overflow: hidden;
     border: var(--border-width) solid var(--border-subtle);
     border-radius: var(--radius);
@@ -36,7 +40,7 @@
   :root[data-materials~="sidebar"] [data-part="sidebar"] { background: var(--sidebar-paint, var(--surface-elevated)); }
   :root[data-materials~="bar"] [data-part="statusbar"] { background: var(--bar-paint, var(--surface-elevated)); }
   :root[data-materials~="menu"] :is(.context-menu, .command-palette, [data-part="palette"]) { background: var(--menu-paint, var(--surface-overlay)); }
-  :root[data-materials~="blur"] :is([data-part="space"], [data-part="statusbar"], [data-part="palette"], .context-menu) {
+  :root[data-materials~="blur"] :is([data-part="space"]:not([data-bare]), [data-part="statusbar"], [data-part="palette"], .context-menu) {
     -webkit-backdrop-filter: var(--blur);
     backdrop-filter: var(--blur);
   }

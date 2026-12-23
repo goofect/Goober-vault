@@ -272,6 +272,9 @@ struct ActiveVault {
     generation: u64,
     /// What the last invocation of each extension reported.
     extension_log: Arc<extensions::Log>,
+    /// The theme the layout in use names, as the renderer last said. It stands before the
+    /// device's choice, for the theme's values and its stylesheet alike (REQ-WRK-46).
+    layout_theme: Arc<Mutex<Option<String>>>,
 }
 
 #[derive(Clone)]

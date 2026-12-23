@@ -2176,7 +2176,25 @@ The app MUST let you go back to the note you were on before, and forward again, 
 - **Basis:** INV-OPEN-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#commands-and-keys)
 
-#### REQ-WRK-43: The status bar can be moved and changed
+#### REQ-WRK-43: A piece of a layout can float over the window
+
+A layout MUST be able to hold pieces that lie over the window and take no room from its spaces. A piece MUST be able to be anywhere, at any size from 40 by 16 pixels, and to overlap others, and nothing MUST snap it. It MUST stay inside the window when the window shrinks. It MUST hold what a space holds and take a look as a space does. Arrange MUST lift a space into a piece, move and size a piece by pointer and by keyboard, and put it back, without editing JSON. A piece that cannot be used MUST be reported and left in the file as written.
+
+- **Done when:** `floating_pieces_are_read_and_a_bad_one_is_reported`, `arranging_lifts_a_panel_over_the_window_and_puts_it_back`, `FloatingPieces.test.tsx`, "floats what a space holds, moves and sizes it, and puts it back" and "makes a new floating piece, fills it, and takes its frame off" in `Arrange.test.tsx`, and "draws a floating piece over the spaces and brings its panel forward when asked" in `Workspace.test.tsx` pass.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01, INV-SAFE-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#floating-pieces)
+
+#### REQ-WRK-44: A layout can hold words, pictures, lines and ornaments
+
+A layout MUST be able to hold a few lines of plain text (`text`), an image of the folder (`picture`), a rule (`line`) and a drawn shape (`ornament`). What each shows MUST come only from the layout file. Text MUST NOT be read as markup, and a picture MUST NOT come from outside the folder. Arrange MUST offer all four without editing JSON.
+
+- **Done when:** `Pieces.test.tsx`, "says what a text, a line and an ornament show" in `Arrange.test.tsx`, and `text_pictures_lines_and_ornaments_are_read_and_a_wrong_one_is_reported` pass.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01, INV-SAFE-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#layouts)
+
+#### REQ-WRK-45: The status bar can be moved and changed
 
 A layout file MUST be able to say that the status bar is at the top, at the bottom, or hidden, which of its items show and in what order, and to add buttons to it. The app MUST offer the place, the items, and their order without editing JSON, and every change of place or items MUST have a command. Errors, warnings, and unsaved notes MUST show wherever the bar is set, hidden included. A value that cannot be used MUST be reported, and that part is left to the app. A change of the status bar MUST NOT reopen the panels.
 
@@ -2185,7 +2203,7 @@ A layout file MUST be able to say that the status bar is at the top, at the bott
 - **Basis:** INV-OPEN-01, INV-SAFE-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#status-bar)
 
-#### REQ-WRK-44: A layout can name its theme
+#### REQ-WRK-46: A layout can name its theme
 
 A layout file MUST be able to name a theme, and while that layout is in use the app MUST draw with that theme ahead of the person's own choice. Switching to a layout that names none MUST give their choice back. A theme that is missing or cannot be read MUST leave the app's own look and be reported, and the layout MUST still open. A change of theme MUST NOT reopen the panels.
 
@@ -2194,7 +2212,7 @@ A layout file MUST be able to name a theme, and while that layout is in use the 
 - **Basis:** INV-OPEN-01, INV-SAFE-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#a-layout-as-a-whole-design)
 
-#### REQ-WRK-45: A layout can hide the bar over a note
+#### REQ-WRK-47: A layout can hide the bar over a note
 
 A layout file MUST be able to hide the bar over its notes, and a command MUST hide and show it. A hidden bar MUST come back while it holds something to act on, such as a note that cannot be saved.
 

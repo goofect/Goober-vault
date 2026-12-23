@@ -174,3 +174,32 @@ describe("D86 dock area projection", () => {
     }
   });
 });
+
+describe("floating pieces", () => {
+  const place = { x: 8, y: 12, width: 240, height: 160, anchor: "bottom-right" as const, bare: false };
+
+  it("projects each piece apart from the spaces, and leaves the spaces their room", () => {
+    const source = document([]);
+    source.spec.floating = [
+      { place, root: tabs("piece-tabs", ["entry", "owner"]) },
+      { place, root: tabs("empty-tabs", []) },
+    ];
+
+    const result = projectLayoutAreas(source, 1000, 600, { "piece-tabs": "owner" });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.main?.grid).toMatchObject({ width: 1000, height: 600 });
+    expect(result.floating.map((piece) => [piece.id, piece.active, piece.tabs.map((tab) => tab.id)])).toEqual([
+      ["piece-tabs", "owner", ["entry", "owner"]],
+    ]);
+  });
+
+  it("shows a layout that has nothing but floating pieces", () => {
+    const source = document([]);
+    source.spec.root = tabs("main-tabs", []);
+    source.spec.floating = [{ place, root: tabs("piece-tabs", ["entry"]) }];
+
+    const result = projectLayoutAreas(source, 1000, 600);
+    expect(result).toMatchObject({ ok: true, main: null, floating: [{ id: "piece-tabs" }] });
+  });
+});
