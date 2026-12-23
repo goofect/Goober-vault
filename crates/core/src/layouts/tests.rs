@@ -488,6 +488,35 @@ fn arranging_lifts_a_panel_over_the_window_and_puts_it_back() {
     // An entry the app cannot show stays as it was written.
     assert_eq!(raw["floating"][1]["x"], "later");
 
+    // A floating panel goes into a space beside what is there.
+    let joined = apply_layout_edit(
+        &lifted,
+        "main",
+        LayoutEdit::Arrange {
+            root: LayoutArrangement::Tabs {
+                from: Some(vec![LayoutPathSegment::Key("root".into())]),
+                panels: vec![
+                    panel("root", 0),
+                    LayoutArrangedPanel::Keep {
+                        from: vec![
+                            LayoutPathSegment::Key("floating".into()),
+                            LayoutPathSegment::Index(0),
+                            LayoutPathSegment::Key("tabs".into()),
+                            LayoutPathSegment::Index(0),
+                        ],
+                    },
+                ],
+                keep: None,
+            },
+            docks: Vec::new(),
+            floating: Vec::new(),
+        },
+    )
+    .unwrap();
+    let raw: Value = serde_json::from_slice(&joined).unwrap();
+    assert_eq!(raw["root"]["tabs"][1]["id"], "mine");
+    assert_eq!(raw["floating"].as_array().unwrap().len(), 1);
+
     let back = apply_layout_edit(
         &lifted,
         "main",
