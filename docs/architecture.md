@@ -35,6 +35,10 @@ file and parallel work rarely meets in the same file.
   `metadata/`, one file per topic (for example `index/sync_pass.rs`, `index/read_*.rs`,
   `catalog/block_identities.rs`, `metadata/patching.rs`). Each parent re-exports the
   public items, so `crate::index::...` paths do not change.
+- **Block moves by job.** `block_ops.rs` keeps the types and `create_note_if_absent`; the
+  work is in `block_ops/`: `plan`, `extract`, `recovery`, `drive`, `journal`, `links`,
+  `spans`, `structure` and `note_fs` (which holds the Windows folder handles). These
+  import what they use by name instead of `use super::*`.
 - **Host commands by feature.** Command bodies live in `app/src-tauri/src/commands/`, one
   file per feature (`vault`, `editor`, `properties`, `views`, `catalog`, `drafts`,
   `lookup`, `files`, `blocks`, `schemas`, `definitions`, `migrations`, `overlay`,
