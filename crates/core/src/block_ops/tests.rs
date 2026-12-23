@@ -1112,6 +1112,16 @@ fn extract_creates_missing_destination_folders_and_refuses_symlinks() {
 }
 
 #[test]
+fn extract_destination_create_only_write_reports_an_existing_note_as_not_created() {
+    let root = tempfile::tempdir().unwrap();
+    assert!(create_note_if_absent(root.path(), "New/Entry.md", "Alpha\n").unwrap());
+
+    assert!(!create_note_if_absent(root.path(), "New/Entry.md", "Bravo\n").unwrap());
+    let written = fs::read_to_string(root.path().join("New/Entry.md")).unwrap();
+    assert_eq!(written, "Alpha\n");
+}
+
+#[test]
 fn extract_destination_create_only_write_is_atomic_between_competitors() {
     let root = tempfile::tempdir().unwrap();
     let barrier = std::sync::Arc::new(std::sync::Barrier::new(3));

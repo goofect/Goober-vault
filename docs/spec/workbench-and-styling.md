@@ -93,8 +93,31 @@ Rule: REQ-WRK-34.
 
 - **One tooltip.** The app draws one tooltip for everything (`features/icons/tooltip.ts`). An element asks for it with `data-tip="…"`, and `data-command="id"` adds that command's key. A button, summary, tab, or `role="button"` element that holds a picture and no words gets it from its `title`, or else its `aria-label`, without asking. While the tooltip is open the `title` is set aside, so the system's own tooltip does not cover it.
 - **When.** On hover after half a second, at once on a neighbor, and at once on keyboard focus. Not on touch, and not on the focus a click gives.
+- **Names shown.** The command "Show icon names: on or off" writes each name beside its picture, on this device (`REQ-WRK-40`).
 - **Leaving.** Escape closes the tooltip and nothing behind it. A press, a scroll of the control, or losing the window closes it too.
 - **The button.** `IconButton` (`features/icons/IconButton.tsx`) is the component for a new picture button. One that cannot be used takes `aria-disabled`, so it can still be reached and its name read.
+
+### Moving and menus by keyboard
+
+Rule: REQ-WRK-36.
+
+- **Parts.** `F6` goes to the next space, dock, or the status bar, and `Shift+F6` to the one before (`features/commands/regions.ts`). They are found by `data-part`. A part with nothing that takes focus is passed over.
+- **Menus.** `attachContextMenu(element, items)` gives any element one menu for right click, `Shift+F10`, and the Menu key. An item may be checked, unusable, or start a new group. There are no submenus.
+
+### Finding a command
+
+Rule: REQ-WRK-38.
+
+- **Matching.** In order: the title starts with the text; each typed word starts a word of the title ("sho pro"); the first letters ("sp"); the text is anywhere in the title or id.
+- **Used last.** The last eight commands run from the palette are kept on this device and come first among equals.
+- **Icons.** `features/commands/commandIcons.ts` holds the icon of each command that has one. A menu or button for the same action uses the same icon.
+
+### Where to start
+
+Rule: REQ-WRK-39.
+
+- **No folder open.** The "Open folder" button, and under it the command palette with its key.
+- **No note open.** "New note", "Go to note", and the command palette, each with its key.
 
 ## Constructors
 
