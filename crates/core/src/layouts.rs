@@ -1035,6 +1035,10 @@ pub struct LayoutDiagnostic {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, TS)]
 pub struct LayoutRegistry {
+    /// The layout the folder opens in, from `.notes-app/layouts.json` (REQ-WRK-48).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub default: Option<String>,
     pub layouts: Vec<LayoutDocument>,
     pub diagnostics: Vec<LayoutDiagnostic>,
 }
@@ -1091,8 +1095,46 @@ pub fn apply_layout_draft_edit(
     Ok(LayoutDraftEditResult { raw_json, changed })
 }
 
+/// A missing file names no layout. A name of a layout that is not there opens the built-in one.
+fn default_layout(root: &Path) -> Result<Option<String>, LayoutDiagnostic> {
+    #[derive(Deserialize)]
+    struct Named {
+        default: String,
+    }
+    let invalid = |message: &str| LayoutDiagnostic {
+        path: ".notes-app/layouts.json".into(),
+        code: "layout_default_invalid".into(),
+        message: message.into(),
+    };
+    let path = root.join(".notes-app/layouts.json");
+    let found = match fs::symlink_metadata(&path) {
+        Ok(found) => found,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(invalid("Could not read the default layout.")),
+    };
+    if !found.is_file() || found.len() > 4096 {
+        return Err(invalid(
+            "The default layout file is not a small regular file.",
+        ));
+    }
+    let bytes = fs::read(&path).map_err(|_| invalid("Could not read the default layout."))?;
+    let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
+    serde_json::from_slice::<Named>(bytes)
+        .map(|named| Some(named.default))
+        .map_err(|_| invalid("Expected {\"default\": \"<layout id>\"}."))
+}
+
 impl LayoutRegistry {
     pub fn load(root: &Path) -> Self {
+        let mut registry = Self::load_files(root);
+        match default_layout(root) {
+            Ok(default) => registry.default = default,
+            Err(diagnostic) => registry.diagnostics.push(diagnostic),
+        }
+        registry
+    }
+
+    fn load_files(root: &Path) -> Self {
         let directory = match layout_directory(root) {
             Ok(Some(directory)) => directory,
             Ok(None) => return Self::default(),

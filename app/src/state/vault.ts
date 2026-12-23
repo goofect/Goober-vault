@@ -243,7 +243,13 @@ async function refreshLayouts() {
   try {
     const registry = await host.layoutsList();
     if (seq !== layoutRefreshSeq || state.vaultKey !== vaultKey) return;
-    setState("layoutRegistry", registry);
+    batch(() => {
+      // The first list after a folder opens picks the layout the folder names (REQ-WRK-48).
+      const first = state.layoutRegistry === null;
+      setState("layoutRegistry", registry);
+      const named = registry.layouts.find((layout) => layout.spec.id === registry.default);
+      if (first && named && state.activeLayoutId === null) setState("activeLayoutId", named.spec.id);
+    });
   } catch (e) {
     if (seq === layoutRefreshSeq && state.vaultKey === vaultKey) showError(e);
   }

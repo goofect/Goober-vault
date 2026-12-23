@@ -2,4 +2,8 @@
 import type { LayoutDiagnostic } from "./LayoutDiagnostic";
 import type { LayoutDocument } from "./LayoutDocument";
 
-export type LayoutRegistry = { layouts: Array<LayoutDocument>, diagnostics: Array<LayoutDiagnostic>, };
+export type LayoutRegistry = {
+/**
+ * The layout the folder opens in, from `.notes-app/layouts.json` (REQ-WRK-48).
+ */
+default?: string, layouts: Array<LayoutDocument>, diagnostics: Array<LayoutDiagnostic>, };
