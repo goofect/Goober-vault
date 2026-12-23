@@ -60,6 +60,8 @@
   --editor-h6-line-height: 19.8px;
 
   --space: calc(4px * var(--density-scale)); /* every gap is a multiple of this */
+  --frame-gap: calc(3 * var(--space)); /* paper around the window */
+  --ornament-mark: var(--ornament);    /* fill of the small marks; a look may draw none */
   --radius: 0;
   --radius-small: 0;
   --row-height: 28px;         /* shared workspace row baseline; virtualizers parse this token */

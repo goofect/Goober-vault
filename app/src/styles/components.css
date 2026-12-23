@@ -41,7 +41,7 @@
   .lucide { @apply shrink-0; width: var(--icon-size); height: var(--icon-size); stroke-width: var(--icon-stroke); }
 
   /* The window is one ruled sheet: a margin of paper, then a thin line around everything. */
-  #root { box-sizing: border-box; padding: calc(3 * var(--space)); }
+  #root { box-sizing: border-box; padding: var(--frame-gap); }
   @media (max-width: 40rem) { #root { padding: 0; } }
 
   /* The heavy plain face for names and headings. Its two weights ship with the app. */
@@ -64,7 +64,7 @@
     width: min(40rem, calc(100vw - 2rem));
     max-height: min(70vh, 48rem);
     padding: calc(4 * var(--space));
-    border: 1px solid var(--border-subtle);
+    border: var(--border-width) solid var(--border-subtle);
     border-radius: var(--radius);
     background: var(--surface-elevated);
     color: var(--text-primary);
@@ -78,7 +78,7 @@
     width: 100%;
     min-height: var(--field-height);
     padding: 0 calc(2 * var(--space));
-    border: 1px solid var(--border-control);
+    border: var(--border-width) solid var(--border-control);
     border-radius: var(--radius-small);
     background: var(--surface-base);
     color: var(--text-primary);
@@ -327,7 +327,7 @@
     height: var(--row-height);
   }
   .vault-switch-name { @apply flex-1 truncate; unicode-bidi: plaintext; }
-  .vault-switch::before { content: ""; flex: none; width: calc(5 * var(--space)); height: calc(5 * var(--space)); background: var(--ornament); clip-path: var(--burst); }
+  .vault-switch::before { content: ""; flex: none; width: calc(5 * var(--space)); height: calc(5 * var(--space)); background: var(--ornament-mark); clip-path: var(--burst); }
   .vault-switch .lucide { @apply text-fg-muted; }
   @media (any-hover: hover) { .vault-switch:hover { background: var(--selection); } }
 
@@ -386,7 +386,7 @@
   .tree-row[data-kind="attachment"] { @apply text-fg-muted; }
   /* The open note is bold, with a burst where its icon was, so color is not its only mark. */
   .tree-row[aria-current="page"] { @apply text-fg font-semibold; }
-  .tree-row[aria-current="page"] .lucide { background: var(--ornament); clip-path: var(--burst); }
+  .tree-row[aria-current="page"] .lucide { background: var(--ornament-mark); clip-path: var(--burst); }
   .tree-row[aria-current="page"] .lucide > * { display: none; }
   /* The ring sits on the keyboard row; with no row yet, it sits on the tree itself. */
   .tree:focus-visible { outline: none; }
