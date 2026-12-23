@@ -9,7 +9,7 @@ import { QueryTable } from "./QueryTable";
 import { QueryTree } from "./QueryTree";
 import { fieldKey, fieldLabel } from "./viewField";
 import { PanelNotice } from "../states/PanelNotice";
-import { ColumnsIcon, ResetIcon, SaveViewIcon, SortIcon } from "../icons";
+import { ColumnsIcon, ListViewIcon, ResetIcon, SaveViewIcon, SortIcon, TableViewIcon } from "../icons";
 import { IconButton } from "../icons/IconButton";
 
 type ListOrTableView = Omit<SavedViewSpec, "kind"> & { kind: "list" | "table" };
@@ -193,9 +193,17 @@ export function SavedViewPanel(props: {
   const [saving, setSaving] = createSignal(false);
   const [saveStatus, setSaveStatus] = createSignal<string | null>(null);
   const [controlError, setControlError] = createSignal<string | null>(null);
+  /** A list drawn as a table, or a table as a list, without writing anything. */
+  const [lookAs, setLookAs] = createSignal<"list" | "table" | null>(null);
+  // Another view or panel starts from its own kind; reading the same one again does not.
+  createEffect(on(
+    () => JSON.stringify([props.layoutId, props.panelId, props.source]),
+    () => setLookAs(null),
+    { defer: true },
+  ));
   const panelViewKind = createMemo(() => {
     const current = panelState();
-    if (current.status === "ready") return current.view.kind;
+    if (current.status === "ready") return lookAs() ?? current.view.kind;
     if (current.status === "message") return current.viewKind;
     return undefined;
   });
@@ -525,6 +533,7 @@ export function SavedViewPanel(props: {
         name,
         fields: withIdentityField(current.view.fields),
         sort: current.view.sort.length || !current.isInline ? current.view.sort : defaultPanelSort(),
+        ...(lookAs() && lookAs() !== current.view.kind ? { kind: lookAs()! } : {}),
       });
       setSaveStatus(`Saved ${saved.view.id}.json`);
       setSaveFormOpen(false);
@@ -624,15 +633,18 @@ export function SavedViewPanel(props: {
     if (current.status === "message") return <PanelNotice kind="empty" text={current.text} />;
     if (current.status === "error") return <PanelNotice kind="error" text={current.text} retry={() => setReload((count) => count + 1)} />;
 
-    const renderer = current.view.kind === "table"
+    const flat = current.view.kind === "list" || current.view.kind === "table"
+      ? { ...current.view, kind: lookAs() ?? current.view.kind } as ListOrTableView
+      : null;
+    const renderer = flat?.kind === "table"
       ? <QueryTable
-          view={current.view}
+          view={flat}
           rows={current.rows}
           onOpenEntry={(row) => void openNote(row.note)}
         />
-      : current.view.kind === "list"
+      : flat
       ? <QueryList
-          view={current.view}
+          view={flat}
           rows={current.rows}
           onOpenEntry={(row) => void openNote(row.note)}
         />
@@ -725,6 +737,11 @@ export function SavedViewPanel(props: {
                 </label>
               </div>
             </details>
+            <IconButton
+              label={flat?.kind === "list" ? "Show as table" : "Show as list"}
+              icon={flat?.kind === "list" ? TableViewIcon : ListViewIcon}
+              press={() => setLookAs(flat?.kind === "list" ? "table" : "list")}
+            />
             <IconButton
               label="Reset columns"
               icon={ResetIcon}
