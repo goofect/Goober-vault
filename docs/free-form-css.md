@@ -1,16 +1,16 @@
 # From visual tools to free-form CSS
 
-Status: binding companion spec. The roadmap names it (D156): the CSS file and the style maker are step `W2c`, the layout maker is step `W1b`. If it disagrees with the roadmap, the roadmap wins and this file is what gets reported as wrong. Agents edit the roadmap only when the task is to update it.
+Status: binding companion spec. The roadmap names it (D156): the CSS file and the style maker are step `W2c`. The layout maker, step `W1b`, has been replaced by Arrange. If it disagrees with the roadmap, the roadmap wins and this file is what gets reported as wrong. Agents edit the roadmap only when the task is to update it.
 
-**What is built today** (the `WRK` rows in [status.md](status.md)): Arrange and the layout maker, the theme editor, looks for notes, spaces, the tabs, the status bar and the menus, the core functions that read and write marked blocks, and all of Part B except pictures and fonts from `.notes-app/themes/free-form/`. Those pass the filter, but nothing serves them to the page yet, so use a `data:` URL or an installed font. Not built: a style maker sheet of its own, Show CSS, Edit as CSS, and Hand to the style maker. The text about those is the design, not what the app does now.
+**What is built today** (the `WRK` rows in [status.md](status.md)): Arrange, the theme editor with its settings for spaces, tabs, the status bar and menus, looks for notes and spaces, the core functions that read and write marked blocks, and all of Part B except pictures and fonts from `.notes-app/themes/free-form/`. Those pass the filter, but nothing serves them to the page yet, so use a `data:` URL or an installed font. Not built: a style maker sheet of its own, Show CSS, Edit as CSS, and Hand to the style maker. The text about those is the design, not what the app does now.
 
 ## 1. In plain words
 
 Most people should never have to write CSS to make the app theirs. This guide gives a short ladder of tools, each one a friendlier way to produce the same plain files, and ends at a free-form CSS file for anyone who wants total control.
 
-* **Arrange**, and the older **layout maker**, divide the window and fill its spaces, and save a layout file.
-* **Edit theme** changes the whole app's colors, typefaces, shapes and spacing, and saves them as theme tokens.
-* **Style this note** and **Style this space** change one note or one part of the window, and save small marked blocks in the CSS file.
+* **Arrange** divides the window and fills its spaces, and saves a layout file.
+* **Edit theme** changes the whole app's colors, typefaces, shapes and spacing, and how its parts look, and saves them as theme tokens.
+* **Style this note** and **Style this space** change one note or one space, and save a look in `.notes-app/looks.json`.
 * The **free-form CSS file** is one stylesheet written by hand. It can restyle anything, and it is guarded so a bad rule cannot lock the user out.
 
 None of this is a mode. There is no switch between "simple" and "advanced". Every tool reads and writes ordinary files, the files coexist, and a user can use the makers on Monday, edit the CSS by hand on Tuesday, and go back to the makers on Wednesday. The files are the only source of truth. The makers keep no hidden state.
@@ -30,8 +30,8 @@ Not in scope:
 | ----- | ----- | ----- | ----- |
 | Theme picker | Chooses a theme | Nothing in the vault: the choice is this device's. "Use this theme for this folder" writes `.notes-app/themes/bindings.json` | No |
 | Edit theme | Sets colors, typefaces, shapes and spacing | The theme's `.tokens.json` | No |
-| Arrange, layout maker | Draws or drags spaces, tabs, and docks | `.notes-app/layouts/<id>.json` (`W1`) | No. The layout reader validates every write. |
-| Style this note, space or part | Restyles one thing | A marked block in `.notes-app/themes/free-form.css` | Guarded (section 8) |
+| Arrange | Draws or drags spaces, tabs, and docks | `.notes-app/layouts/<id>.json` (`W1`) | No. The layout reader validates every write. |
+| Style this note or space | Restyles one thing | `.notes-app/looks.json` | No. Only values that cannot hide anything are taken (`REQ-WRK-59`). |
 | Free-form CSS | Writes CSS by hand | `.notes-app/themes/free-form.css` | Guarded (sections 8 and 13) |
 
 When to move up a rung: the makers cover the common cases and deliberately stop short of media queries, animations, pseudo-elements, sibling or `:has()` selectors, and custom properties other than the theme tokens. Those are the reasons to write CSS.
@@ -43,50 +43,34 @@ When to move up a rung: the makers cover the common cases and deliberately stop 
 1. **The file is the truth.** Each maker re-reads its file before every change and re-applies only its own change. Text it did not write is never reformatted, reordered, or removed.
 2. **Hand edits are welcome.** A user can open any of these files in an editor at any time. A maker that cannot understand a piece of a file leaves it alone and says so (section 6).
 3. **Every change is reversible.** Each maker keeps undo and redo for its session (section 8), and no maker action deletes a file.
-4. **Nothing is hardcoded.** The makers offer only the closed lists that already exist: the panel kinds (D31), the hook attributes (section 18), and the maker's property list (section 5). Panel names, saved views, and layout names come from the user's own files.
+4. **Nothing is hardcoded.** The makers offer only the closed lists that already exist: the panel kinds (D31), the hook attributes (section 18), and the look's property list (section 5). Panel names, saved views, and layout names come from the user's own files.
 5. **Every maker action is a command.** Each action registers in the command registry (`W1`), so the keymap can bind it and the palette can run it without a mouse.
 
-## 4. Layout maker
+## 4. Layouts
 
-A layout maker edits `.notes-app/layouts/<id>.json` (`W1`). It opens from the palette (`layout.maker.open`) as a sheet beside the workbench. The workbench itself is the preview, so each change shows as it is made. It is a sheet and not a panel kind, so the closed list in D31 does not change.
-
-To draw a layout instead, use [Arrange](spec/workbench-and-styling.md#arrange). Both write the same files.
-
-**What it shows.** The active layout as an outline: nested `row` and `column` containers, tab groups, the three docks, and every panel with its kind and name.
-
-**What it can do** (closed list):
-
-* Add a panel. The kind comes from D31. The form fields come from that kind's descriptor in `W1`: a saved view or a `source` for view panels, `follow_focus` or a `target` for `editor` and `record`, a `view` for `canvas`.
-* Move a panel or a tab group by dragging, or with the commands.
-* Split a pane into a `row` or a `column`, merge panes, and reorder tabs.
-* Resize panes. The workbench divider still changes device-local sizes as it does today. "Save current sizes to the layout" writes them to `weights`, normalized to sum to 1 and rounded to three decimals.
-* Show or hide the `left`, `right`, and `bottom` docks.
-* Rename a panel, toggle `follow_focus`, and remove a panel.
-* New layout (a copy of the current arrangement), duplicate, rename, and delete a layout. Deleting a layout moves its file to `.notes-app/layouts/.deleted/` and does not remove it.
-* "Use this layout." A layout changes only when the user picks one, as `W1` already says.
+Layouts are made and changed with [Arrange](spec/workbench-and-styling.md#arrange), or as text through its "Edit as JSON". Arrange replaced the layout maker sheet, which did the same work from an outline.
 
 **How it writes.**
 
 * It uses the layout reader's own code to check a layout before writing. A result the reader rejects is never written, and the reader's diagnostic is shown in plain words.
 * It keeps keys it does not know, keeps the key order of what it does not touch, and writes two-space indentation with a final newline. A change that alters nothing leaves the file byte-identical.
-* Panel IDs are synthesized from the tree path (D124), so moving a panel would change its ID and lose its saved column and sort overrides (D100). Before it moves or regroups a panel, the maker writes the panel's current ID explicitly into the layout file, so those overrides survive.
-* If the layout file does not parse, the maker shows the diagnostic and writes nothing.
+* Panel IDs are synthesized from the tree path (D124), so moving a panel would change its ID and lose its saved column and sort overrides (D100). Before it moves or regroups a panel, Arrange writes the panel's current ID explicitly into the layout file, so those overrides survive.
+* If the layout file does not parse, it shows the diagnostic and writes nothing.
+* Deleting a layout moves its file to `.notes-app/layouts/.deleted/` and does not remove it.
 
-## 5. Style maker
+## 5. Looks
 
-The style maker is what "Style this note" and "Style this space, or every space" open: a panel beside what it styles ([details](spec/workbench-and-styling.md#a-look-for-one-note)). It never touches the editor's text, only how the app looks. `style.maker.open` is "Style this note".
+"Style this note" and "Style this space" open a panel beside what it styles ([details](spec/workbench-and-styling.md#a-look-for-one-note)). It never touches the editor's text, only how the app looks. `style.maker.open` is "Style this note".
 
-**Targets.** This note, this space, every space, the tabs, the status bar, and the menus. There is no picking a part by pointing at it, and none is planned.
+**Targets.** This note and this space. Every space, the tabs, the status bar and the menus are set in "Edit theme" ([details](spec/workbench-and-styling.md#the-parts-of-the-window)). There is no picking a part by pointing at it, and none is planned.
 
-**Controls** (closed list): text color, background color, font family, font size, font weight, padding, margin, gap, border width, border style, border color, border radius, opacity, hide, and for a note also text width, line spacing, the heading typeface, and graphics. A value must be valid CSS for its property, and the maker rejects the rest. The editor's vertical metrics are protected (section 13), so line spacing writes the tokens that set them: `--editor-line-height` and `--editor-h1-line-height` to `--editor-h6-line-height`. Text width writes `--measure`. The text size of a space writes `--text-size`. The heading typeface writes `--font-heading`, and graphics write `--graphic-burst`, `--graphic-curl`, and `--ornament`.
+**Controls** (closed list): text color, background color, font family, font size, font weight, padding, border width, border style, border color, border radius, and for a note also text width, line spacing, the heading typeface, and graphics. A look cannot hide anything, so margin, gap, opacity and "Hide" are not offered. The editor's vertical metrics are protected (section 13), so line spacing writes the tokens that set them: `--editor-line-height` and `--editor-h1-line-height` to `--editor-h6-line-height`. Text width writes `--measure`. The text size of a space writes `--text-size`. The heading typeface writes `--font-heading`, and graphics write `--graphic-burst`, `--graphic-curl`, and `--ornament`.
 
-**Where a change goes.** A change is written to a marked block in `free-form.css` (section 6), and the file is made if it is missing. Colors and typefaces for the whole app belong to the theme and are changed in "Edit theme" ([details](spec/workbench-and-styling.md#editing-a-theme)). The panel does not offer "Hide".
-
-Marked blocks need the free-form CSS switch on this device (section 11). While the switch is off the panel says so and offers to turn it on. Theme changes do not need the switch.
+**Where a change goes.** A change is written to `.notes-app/looks.json` ([details](spec/workbench-and-styling.md#where-looks-are-kept)). It does not need the free-form CSS switch. Colors and typefaces for the whole app belong to the theme.
 
 ## 6. Marked blocks
 
-A marked block is the handoff between the style maker and the CSS file. The file stays ordinary CSS, and the markers are only comments.
+A marked block is a rule the core can read and write on its own inside the CSS file. The file stays ordinary CSS, and the markers are only comments. Looks used to be such blocks. The app now writes none: it reads the old look blocks and moves them into `looks.json` at the first change (`REQ-WRK-59`).
 
 ```css
 /* style-maker:begin tabs */
@@ -104,7 +88,7 @@ Rules:
 * A block that follows these rules is **recognized**. The maker reads it into its controls, and writes it back in the layout above. A value the user changes by hand inside a recognized block is kept.
 * Any other block is **custom**. It is listed in the maker as "custom CSS" and shown read-only, with a Show CSS button. The maker never rewrites it.
 * A `begin` with no matching `end`, or an `end` with no `begin`, gives `css.maker_unbalanced`. The maker writes nothing to the file until the user fixes it, and it shows the line. A repeated ID makes the second block custom and gives `css.maker_duplicate`.
-* A new block is appended at the end of the file, so it wins over earlier hand-written rules, since the user just asked for it.
+* A new block a maker writes is appended at the end of the file, so it wins over earlier hand-written rules, since the user just asked for it.
 * Everything outside the markers, byte for byte, is never touched.
 
 ## 7. Seeing the CSS and leaving the maker
@@ -129,9 +113,9 @@ Layouts and tokens need no step like this, because they are JSON the user can ed
 Build order:
 
 1. Pure functions in the core, with no UI: read and write marked blocks (section 6), and apply one layout edit. These share the Rust CSS parser from Part B and the layout reader from `W1`.
-2. The layout maker (needs `W1` steps 1 to 4).
+2. Arrange, which replaced the layout maker (needs `W1` steps 1 to 4).
 3. The style maker for theme tokens (needs `W2a`).
-4. The style maker for marked blocks, Show CSS, Edit as CSS, and Hand to the style maker (needs Part B steps 1 to 3, section 22).
+4. The look panel. Show CSS, Edit as CSS, and Hand to the style maker (needs Part B steps 1 to 3, section 22).
 5. Undo, redo, and the concurrent-edit check.
 
 Tests:
@@ -141,7 +125,7 @@ Tests:
 * A `begin` without an `end` blocks writing with `css.maker_unbalanced`. A repeated ID gives `css.maker_duplicate`.
 * Every layout edit gives a layout the reader accepts. A no-op leaves the file byte-identical. Unknown keys and key order survive.
 * Moving a panel writes its explicit ID first, and its saved column and sort overrides survive the move.
-* The layout maker never writes a layout the reader rejects.
+* Arrange never writes a layout the reader rejects.
 * A style change refused by the height check is reverted and explained, and the file is byte-identical to before.
 * Hide is disabled on the workbench root and the palette.
 * Edit as CSS removes only the marker comments. Hand to the style maker wraps a valid rule and refuses an invalid one with a reason.
@@ -179,7 +163,7 @@ Everything below describes the file itself. Part A depends on it, and it stands 
 
 1. The core reads each file, checks the limits (section 15), and parses it with a Rust CSS parser (`cssparser`, see [development.md](development.md)).
 2. The core applies the allow rules (section 14), then serializes the result. The renderer only ever receives this serialized text, never the raw file, so unbalanced braces in the file cannot escape the wrapper.
-3. The renderer wraps it in the last layer and adopts it as one constructed stylesheet:
+3. The renderer wraps the file in the `user-override` layer, and a theme's own stylesheet in the `theme-css` layer below it, each as a constructed stylesheet:
 
 ```css
 @layer user-override { /* serialized file */ }
@@ -190,7 +174,7 @@ Everything below describes the file itself. Part A depends on it, and it stands 
 
 ## 13. Cascade and protected rules
 
-The app declares its layers once, first: `@layer reset, tokens, shell, editor, plugin, user-override;`. Every app style is in a layer. The last layer wins for normal declarations, so the file beats the app with no `!important`.
+The app declares its layers once, first: `@layer reset, tokens, shell, editor, plugin, theme-parts, theme-css, user-override, looks;`. Every app style is in a layer. A later layer wins for normal declarations, so the file beats the app and the theme with no `!important`, and a look the person chose for a note or space beats the file.
 
 For `!important` declarations the order reverses: an earlier layer wins over a later one. The app uses that to keep a short list of protected rules (`protected.css`) in an earlier layer. The file cannot override them, even with `!important`.
 
@@ -263,7 +247,7 @@ These attributes are the supported way to select app parts. The build provides t
 | `data-density` | `compact`, on `:root`. Absent for the normal density |
 | `data-scope-id` | The isolation attribute for view blocks, canvas cards, and extension widgets (D102) |
 | `data-style` | The space-separated style tags that visual rules put on an individual item (D155), on an open note and its row in the file tree also the note's look, and on a space the space's look. Select with `[data-style~="name"]`. The attribute is absent when an item has no tags. |
-| `data-look` | The note's look alone, on an open note and its row in the file tree. A look's block selects it, so that a rule's tag of the same name does not take the look. A block written before this attribute selects `data-style`, and is rewritten at the next change to that look. |
+| `data-look` | The note's look alone, on an open note and its row in the file tree. A look's CSS selects it, so that a rule's tag of the same name does not take the look. |
 
 **Color names** (`REQ-WRK-56`). A theme file's name for a color works in either stylesheet, both to set it and to read it with `var()`:
 

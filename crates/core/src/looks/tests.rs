@@ -261,3 +261,28 @@ fn a_name_only_the_stylesheet_styles_can_be_given() {
         "each for notes and for spaces"
     );
 }
+
+#[test]
+fn a_note_can_have_its_own_headings_and_graphics() {
+    let json = change_looks(
+        None,
+        LookTarget::Note,
+        "alpha",
+        &[
+            set("--font-heading", "\"Alpha Serif\", var(--font-ui)"),
+            set("--graphic-burst", "64px"),
+            set("--graphic-curl", "0px"),
+            set("--ornament", "#336699"),
+        ],
+    )
+    .unwrap();
+    assert_eq!(parse_looks(&json).looks[0].values.len(), 4);
+    for (property, value) in [
+        ("--font-heading", "url(a)"),
+        ("--graphic-burst", "-4px"),
+        ("--graphic-curl", "big"),
+        ("--ornament", "12px"),
+    ] {
+        assert!(change_looks(None, LookTarget::Note, "alpha", &[set(property, value)]).is_err());
+    }
+}
