@@ -154,6 +154,25 @@ describe("QueryList", () => {
     expect(root.querySelector("[role='status']")?.textContent).toBe("No entries.");
     expect(root.querySelector("[role='option']")).toBeNull();
   });
+  it("stays where it was scrolled when the rows are read again, and follows the arrow keys", async () => {
+    const [rows, setRows] = createSignal(Array.from({ length: 100 }, (_, index) => row(index)));
+    dispose = render(() => <QueryList view={view} rows={rows()} />, root);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const scroller = root.querySelector<HTMLElement>(".query-list-scroll")!;
+    Object.defineProperty(scroller, "scrollTop", { configurable: true, writable: true, value: 3200 });
+    const scrollTo = vi.fn();
+    scroller.scrollTo = scrollTo;
+    scroller.dispatchEvent(new Event("scroll"));
+
+    setRows(rows().map((entry) => ({ ...entry })));
+    setRows([...rows(), row(100)]);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(scrollTo).not.toHaveBeenCalled();
+
+    scroller.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    expect(scrollTo).toHaveBeenCalled();
+  });
+
   it("shrinks a scrolled list again and again, and each row still opens the entry it shows", async () => {
     let left = Array.from({ length: 100 }, (_, index) => row(index));
     const [rows, setRows] = createSignal(left);

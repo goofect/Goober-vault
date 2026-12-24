@@ -172,6 +172,26 @@ describe("QueryTable", () => {
     expect(root.querySelectorAll("[role='row']").length).toBeLessThan(100);
   });
 
+  it("stays where it was scrolled when the rows are read again, and follows the arrow keys", async () => {
+    const [rows, setRows] = createSignal(Array.from({ length: 100 }, (_, index) => row(index)));
+    dispose = render(() => <QueryTable view={view} rows={rows()} />, root);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const grid = root.querySelector<HTMLElement>(".query-table-scroll")!;
+    Object.defineProperty(grid, "scrollTop", { configurable: true, writable: true, value: 1400 });
+    const scrollTo = vi.fn();
+    grid.scrollTo = scrollTo;
+    grid.dispatchEvent(new Event("scroll"));
+
+    // An index pass, then another page: the selection is still the first row.
+    setRows(rows().map((entry) => ({ ...entry })));
+    setRows([...rows(), row(100)]);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(scrollTo).not.toHaveBeenCalled();
+
+    grid.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    expect(scrollTo).toHaveBeenCalled();
+  });
+
   it("shrinks a scrolled table again and again, and each row still shows one entry", async () => {
     document.documentElement.style.setProperty("--row-height", "64px");
     let left = Array.from({ length: 100 }, (_, index) => row(index));

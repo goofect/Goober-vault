@@ -109,7 +109,6 @@ export function QueryTable(props: {
     }
 
     lastFocusedIndex = rowIndex;
-    virtual.scrollToIndex(rowIndex, { align: "auto" });
   });
 
   function headerCellId(column: Column): string {
@@ -131,6 +130,8 @@ export function QueryTable(props: {
     const column = columns()[columnIndex];
     if (!row || !column) return;
     setFocus({ entityId: row.entity_id, column });
+    // Only a move by the person scrolls: rows read again leave the view where it is.
+    virtual.scrollToIndex(rowIndex, { align: "auto" });
   }
 
   function onKeyDown(event: KeyboardEvent) {

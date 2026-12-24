@@ -412,6 +412,24 @@ describe("SavedViewPanel", () => {
     same();
   });
 
+  it("keeps the loaded rows when a column or the sort changes", async () => {
+    const page = (from: number, to: number) => Array.from({ length: to - from }, (_, index) => row(`item-${from + index}.md`));
+    hostMock.layoutPanelViewRun
+      .mockResolvedValueOnce(resultFor("Alpha", page(0, 100), "next"))
+      .mockResolvedValueOnce(resultFor("Alpha", page(100, 150)))
+      .mockResolvedValue(resultFor("Alpha", page(0, 150)));
+    dispose = render(() => <TestSavedViewPanel source={{ view: "Alpha" }} followFocus={false} />, root);
+    await settle();
+    root.querySelector<HTMLButtonElement>(".saved-view-load-more")!.click();
+    await settle();
+
+    const direction = root.querySelector<HTMLSelectElement>("[aria-label='Sort direction']")!;
+    direction.value = "desc";
+    direction.dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+    expect(hostMock.layoutPanelViewRun.mock.lastCall![0].page_size).toBe(150);
+  });
+
   it("restores panel preferences and clears them when columns are reset", async () => {
     const defaultFields: SavedViewResult["default_fields"] = [{ file: "name" }, { file: "path" }, { file: "modified" }, "status"];
     const [panelPreferences, setPanelPreferences] = createSignal<Pick<PanelViewState, "fields" | "sort"> | null>({

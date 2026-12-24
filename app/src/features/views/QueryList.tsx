@@ -64,7 +64,6 @@ export function QueryList(props: {
     }
 
     lastFocusedIndex = index;
-    virtual.scrollToIndex(index, { align: "auto" });
   });
 
   function optionId(row: QueryRow) {
@@ -73,7 +72,10 @@ export function QueryList(props: {
 
   function moveFocus(index: number) {
     const row = props.rows[index];
-    if (row) setFocusedEntityId(row.entity_id);
+    if (!row) return;
+    setFocusedEntityId(row.entity_id);
+    // Only a move by the person scrolls: rows read again leave the view where it is.
+    virtual.scrollToIndex(index, { align: "auto" });
   }
 
   function onKeyDown(event: KeyboardEvent) {
