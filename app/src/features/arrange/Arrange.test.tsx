@@ -606,6 +606,25 @@ describe("Arrange", () => {
     expect(field("Height").value).toBe("16");
   });
 
+  it("undoes twice when Undo is pressed twice before the first is written", async () => {
+    await open("alpha");
+    button("Float a piece").click();
+    await settle();
+    const first = files.get("alpha")!;
+    button("Float a piece").click();
+    await settle();
+    expect(json("alpha").floating).toHaveLength(2);
+
+    const press = () => root.querySelector(".arrange")!.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true }));
+    press();
+    press();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    expect(first).not.toBe(files.get("alpha"));
+    expect(json("alpha").floating).toBeUndefined();
+    expect(hint()).toBe("Undone.");
+  });
+
   it("opens and closes from one command", () => {
     toggleArrange();
     expect(arrangeOpen()).toBe(true);

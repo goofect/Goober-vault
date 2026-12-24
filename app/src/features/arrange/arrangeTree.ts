@@ -367,30 +367,34 @@ export function readTree(raw: unknown, layoutId: string, w: number, h: number, d
       };
       return nest(0);
     }
-    if (node && node.type === undefined && Array.isArray(node.tabs)) return space(items(node.tabs, path), { from: path, ...keepOf(node, `${layoutId}:/${path.join("/")}`) });
+    // As the core reads it: a type that is not a word is no type.
+    if (node && typeof node.type !== "string" && Array.isArray(node.tabs)) return space(items(node.tabs, path), { from: path, ...keepOf(node, `${layoutId}:/${path.join("/")}`) });
     return space([], { from: path, unknown: true });
   };
   let tree = read(object(raw)?.root, ["root"]);
   const docks = object(object(raw)?.docks);
+  // Two docks may each be nearly as wide as the window. Together they leave the middle a tenth.
+  const across = dockShare(docks, "left", device) + dockShare(docks, "right", device);
+  const narrow = across > 0.9 ? 0.9 / across : 1;
   for (const side of ["bottom", "right", "left"] as const) {
     const dock = object(docks?.[side]);
     if (!dock || !Array.isArray(dock.tabs) || dock.hidden === true) continue;
-    const declared = typeof dock.size === "number" && dock.size >= 0.02 && dock.size <= 0.9 ? dock.size : 0.2;
-    const size = device.docks[side] ?? declared;
+    const size = dockShare(docks, side, device) * (side === "bottom" ? 1 : narrow);
     const part = space(items(dock.tabs, ["docks", side]), { from: ["docks", side], dock: side, ...keepOf(dock, side) });
     // Left and right are shares of the whole window, so the second one is a larger share of the rest.
     if (side === "bottom") tree = split("column", tree, part, 1 - size, size);
-    else if (side === "right") tree = split("row", tree, part, w - size * w - leftShare(docks, device) * w, size * w);
+    else if (side === "right") tree = split("row", tree, part, w - size * w - dockShare(docks, "left", device) * narrow * w, size * w);
     else tree = split("row", part, tree, size, 1 - size);
     tree = { ...tree, ...lineOf(dock) };
   }
   return settle(tree, w, h);
 }
 
-function leftShare(docks: Record<string, unknown> | null, device: DeviceSizes): number {
-  const left = object(docks?.left);
-  if (!left || !Array.isArray(left.tabs) || left.hidden === true) return 0;
-  return device.docks.left ?? (typeof left.size === "number" && left.size >= 0.02 && left.size <= 0.9 ? left.size : 0.2);
+/** The share of the window a dock takes on this device; none when it is not shown. */
+function dockShare(docks: Record<string, unknown> | null, side: DockSide, device: DeviceSizes): number {
+  const dock = object(docks?.[side]);
+  if (!dock || !Array.isArray(dock.tabs) || dock.hidden === true) return 0;
+  return device.docks[side] ?? (typeof dock.size === "number" && dock.size >= 0.02 && dock.size <= 0.9 ? dock.size : 0.2);
 }
 
 /** A piece over the window (REQ-WRK-43). Its place is in pixels of the workbench, not of the plan. */
