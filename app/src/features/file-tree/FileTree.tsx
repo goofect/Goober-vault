@@ -5,7 +5,7 @@ import { openNote, setExpanded, setState, state } from "../../state/vault";
 import { onAppearanceChange } from "../../state/appearance";
 import { commitRename, moveTo, newFolder, newNote, renaming, setRenaming, trash } from "./actions";
 import { openMenu, type MenuItem } from "./ContextMenu";
-import { openBeside } from "../tabs/noteTabs";
+import { openBeside } from "../tabs/tabState";
 import { composing } from "../../ime";
 import { lookOf, openLookPanel } from "../looks/looks";
 import { FileIcon, FolderIcon, FolderOpenIcon, ImageIcon, NewFolderIcon, NewNoteIcon, NoteIcon, RenameIcon, TrashIcon } from "../icons";

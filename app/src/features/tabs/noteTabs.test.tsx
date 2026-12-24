@@ -16,7 +16,7 @@ const PATHS = ["Alpha.md", "Bravo.md", "Charlie.md", "Delta.md"];
 async function load(...paths: string[]) {
   vi.resetModules();
   const vault = await import("../../state/vault");
-  const tabs = await import("./noteTabs");
+  const tabs = await import("./tabState");
   host.vaultSnapshot.mockResolvedValue(tree(...(paths.length ? paths : PATHS)));
   vault.setState({ info: info as never, vaultKey: "vault-a" });
   await vault.handleVaultEvent({ type: "diagnostics_changed" } as never);

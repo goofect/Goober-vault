@@ -11,7 +11,7 @@ import { RecordPanel } from "../record/RecordPanel";
 import { panelOnScreen } from "../workspace/panelsOnScreen";
 import { NoteNav } from "../history/NoteNav";
 import { NoteTabs } from "../tabs/NoteTabs";
-import { openBeside } from "../tabs/noteTabs";
+import { openBeside } from "../tabs/tabState";
 import { FolderOpenIcon } from "../icons";
 import { StartActions } from "../start/StartActions";
 import { previewBadge, statusBadge } from "./badges";
