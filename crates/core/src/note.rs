@@ -640,6 +640,16 @@ pub(crate) fn can_lock_file_in_root(path: &Path, root: &Path) -> io::Result<bool
     }
 }
 
+/// The name of the file a note is written to before it takes `name`'s place. A file name
+/// may already be as long as the system allows, so only the start of it is kept.
+pub(crate) fn temp_name(name: &str, nanos: u128) -> String {
+    let mut end = name.len().min(100);
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!(".{}.{}.{nanos}.tmp", &name[..end], std::process::id())
+}
+
 pub(crate) fn write_atomic(
     path: &Path,
     bytes: &[u8],
@@ -685,7 +695,7 @@ fn write_atomic_with_root(
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let tmp = dir.join(format!(".{name}.{}.{nanos}.tmp", std::process::id()));
+    let tmp = dir.join(temp_name(&name, nanos));
     let result = (|| -> io::Result<Option<Revision>> {
         let note_file = match OpenOptions::new().read(true).write(true).open(path) {
             Ok(file) => file,

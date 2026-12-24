@@ -13,6 +13,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
+use std::ops::Range;
 use std::path::{Component, Path};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -20,9 +21,10 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::index::IndexReader;
+use crate::link_source::{link_parts, note_property_links, property_links};
 use crate::markdown::{LinkKind, link_name, link_spans};
 use crate::note::write_atomic;
-use crate::vault::{EntryKind, Vault, is_note};
+use crate::vault::{EntryKind, Vault, is_note, name_fold};
 use crate::{Error, Result};
 
 /// What a rename did. Paths are vault-relative, after the move.
@@ -139,14 +141,14 @@ fn exists(path: &Path) -> bool {
 }
 
 #[cfg(unix)]
-fn same_entry(a: &Path, b: &Path) -> bool {
+pub(crate) fn same_entry(a: &Path, b: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
     let id = |p| fs::symlink_metadata(p).map(|m| (m.dev(), m.ino())).ok();
     id(a).is_some() && id(a) == id(b)
 }
 
 #[cfg(not(unix))]
-fn same_entry(a: &Path, b: &Path) -> bool {
+pub(crate) fn same_entry(a: &Path, b: &Path) -> bool {
     matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
 }
 
@@ -185,7 +187,7 @@ fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
         .file_name()
         .map(|n| n.to_string_lossy())
         .unwrap_or_default();
-    let tmp = dir.join(format!(".{name}.{}.{}.tmp", std::process::id(), nanos()));
+    let tmp = dir.join(crate::note::temp_name(&name, nanos()));
     let result = (|| {
         let mut f = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
         f.write_all(bytes)?;
@@ -378,7 +380,7 @@ fn name_key(path: &str, kind: EntryKind) -> String {
     } else {
         file
     };
-    format!("{}:{}", kind == EntryKind::Note, key.to_lowercase())
+    format!("{}:{}", kind == EntryKind::Note, name_fold(key))
 }
 
 /// Percent-encodes what a Markdown link URL cannot hold as written.
@@ -399,30 +401,16 @@ fn url_encode(s: &str) -> String {
     out
 }
 
-/// The link's source text with its target name replaced by `name`; fragment, alias and
-/// label stay as written. `None` if the text is not shaped as expected.
-fn rewrite_link(text: &str, wiki: bool, name: &str) -> Option<String> {
+/// The edit that points one link at `name`: the bytes of its source text its old name takes,
+/// and what goes there. Fragment, alias, label and title stay as written. `None` if the name
+/// cannot be found for certain.
+fn rename_edit(text: &str, wiki: bool, target: &str, name: &str) -> Option<(Range<usize>, String)> {
+    let path = link_parts(text, wiki, target)?.path;
     if wiki {
-        let open = text.find("[[")? + 2;
-        let close = text.rfind("]]")?;
-        let inner = &text[open..close];
-        let end = inner.find(['#', '|']).unwrap_or(inner.len());
-        return Some(format!("{}{}{}", &text[..open], name, &text[open + end..]));
+        return Some((path, name.to_string()));
     }
-    let open = text.rfind("](")? + 2;
-    let rest = &text[open..];
-    let lead = rest.len() - rest.trim_start().len();
-    let rest_t = rest.trim_start();
-    let (angle, url_len) = if let Some(inner) = rest_t.strip_prefix('<') {
-        (true, inner.find('>')?)
-    } else {
-        (false, rest_t.find(|c: char| c.is_whitespace() || c == ')')?)
-    };
-    let url_start = open + lead + usize::from(angle);
-    let url = &text[url_start..url_start + url_len];
-    let path_end = url.find('#').unwrap_or(url.len());
     // Within `<…>` only what starts a fragment or an escape, or ends the brackets, is read.
-    let encoded = if angle {
+    let encoded = if text[..path.start].ends_with('<') {
         name.replace('%', "%25")
             .replace('#', "%23")
             .replace('<', "%3C")
@@ -430,12 +418,7 @@ fn rewrite_link(text: &str, wiki: bool, name: &str) -> Option<String> {
     } else {
         url_encode(name)
     };
-    Some(format!(
-        "{}{}{}",
-        &text[..url_start],
-        encoded,
-        &text[url_start + path_end..]
-    ))
+    Some((path, encoded))
 }
 
 fn journal_write(dir: &Path, file: &str, journal: &Journal) -> Result<()> {
@@ -533,6 +516,15 @@ fn plan(vault: &Vault, reader: &IndexReader, from: &str, to: &str) -> Result<Jou
         .map(|(source, ..)| source)
         .collect();
     sources.dedup();
+    // Links written as property values are not in the link index.
+    for (source, yaml) in reader.front_matter_with_links()? {
+        if property_links(&yaml)
+            .iter()
+            .any(|link| moves_target(&link.target, LinkKind::Wikilink).is_some())
+        {
+            sources.push(source);
+        }
+    }
     let sources: Vec<String> = {
         let mut seen = HashSet::new();
         sources
@@ -549,13 +541,22 @@ fn plan(vault: &Vault, reader: &IndexReader, from: &str, to: &str) -> Result<Jou
         let Some(before) = file.text().map(str::to_string) else {
             continue;
         };
-        let mut after = String::with_capacity(before.len());
-        let mut at = 0;
+        let unspellable = || {
+            invalid(
+                to,
+                &format!("a [[link]] in {source} cannot point into a name containing # [ ]"),
+            )
+        };
+        let new_name = |wiki: bool, old_name: &str, target_path: &str| {
+            let kind = kinds.get(target_path).copied().unwrap_or(EntryKind::Note);
+            new_link_name(wiki, old_name, new_path_of[target_path], kind, &names_after)
+        };
+        // Each edit replaces only a name, so a link inside another's label stays separate.
+        let mut edits: Vec<(Range<usize>, String)> = Vec::new();
         for span in link_spans(&before) {
             let Some(target_path) = moves_target(&span.target, span.kind) else {
                 continue;
             };
-            let new_path = new_path_of[target_path.as_str()];
             let old_name = if span.wiki {
                 span.target
                     .split(['#', '|'])
@@ -569,24 +570,37 @@ fn plan(vault: &Vault, reader: &IndexReader, from: &str, to: &str) -> Result<Jou
                     LinkKind::Markdown,
                 )
             };
-            let kind = kinds
-                .get(target_path.as_str())
-                .copied()
-                .unwrap_or(EntryKind::Note);
-            let name = new_link_name(span.wiki, &old_name, new_path, kind, &names_after);
+            let name = new_name(span.wiki, &old_name, &target_path);
             if span.wiki && !wikilink_can_spell(&name) {
-                return Err(invalid(
-                    to,
-                    &format!("a [[link]] in {source} cannot point into a name containing # [ ]"),
-                ));
+                return Err(unspellable());
             }
             let text = &before[span.start..span.end];
-            let Some(new_text) = rewrite_link(text, span.wiki, &name) else {
+            if let Some((range, new_text)) = rename_edit(text, span.wiki, &span.target, &name) {
+                edits.push((span.start + range.start..span.start + range.end, new_text));
+            }
+        }
+        for link in note_property_links(&before) {
+            let Some(target_path) = moves_target(&link.target, LinkKind::Wikilink) else {
                 continue;
             };
-            after.push_str(&before[at..span.start]);
+            let old_name = link.target.split(['#', '|']).next().unwrap_or("").trim();
+            let name = new_name(true, old_name, &target_path);
+            if !wikilink_can_spell(&name) {
+                return Err(unspellable());
+            }
+            edits.push((link.path.clone(), link.quoted(&name)));
+        }
+        edits.sort_by_key(|(range, _)| range.start);
+        let mut after = String::with_capacity(before.len());
+        let mut at = 0;
+        for (range, new_text) in edits {
+            // The same name found twice is written once.
+            if range.start < at {
+                continue;
+            }
+            after.push_str(&before[at..range.start]);
             after.push_str(&new_text);
-            at = span.end;
+            at = range.end;
         }
         after.push_str(&before[at..]);
         if after == before {

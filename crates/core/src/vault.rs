@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Instant, UNIX_EPOCH};
+use unicode_normalization::UnicodeNormalization;
 
 use serde::Serialize;
 use ts_rs::TS;
@@ -107,7 +108,7 @@ pub struct Vault {
     entries: Vec<TreeEntry>,
     meta: Vec<FileMeta>,
     by_path: HashMap<String, u32>,
-    /// Lower-cased note name without `.md` -> note ids, for resolving `[[links]]`.
+    /// Folded note name without `.md` -> note ids, for resolving `[[links]]`.
     by_stem: HashMap<String, Vec<u32>>,
     /// Same-size probable conflict copies; the index hashes decide (D51).
     conflict_candidates: Vec<ConflictCandidate>,
@@ -424,7 +425,7 @@ impl Vault {
                 note_bytes += file_meta.size;
                 let stem = Path::new(&rel)
                     .file_stem()
-                    .map(|s| s.to_string_lossy().to_lowercase())
+                    .map(|s| name_fold(&s.to_string_lossy()))
                     .unwrap_or_default();
                 by_stem.entry(stem).or_default().push(id);
                 EntryKind::Note
@@ -580,8 +581,22 @@ impl Vault {
     pub(crate) fn confirms_note_gone(&self, rel: &str) -> bool {
         match std::fs::symlink_metadata(self.root.join(rel)) {
             Err(error) => error.kind() == std::io::ErrorKind::NotFound,
-            Ok(metadata) => !metadata.is_file(),
+            Ok(metadata) => !metadata.is_file() || self.respelled(rel),
         }
+    }
+
+    /// Whether `rel` only finds a file because the file system ignores how a name is spelled:
+    /// the walk lists that file under another letter case or Unicode form. A rename that
+    /// changes only those leaves the old spelling openable on macOS and Windows.
+    fn respelled(&self, rel: &str) -> bool {
+        if self.by_path.contains_key(rel) {
+            return false;
+        }
+        let wanted = name_fold(rel);
+        self.notes().any(|note| {
+            name_fold(&note.path) == wanted
+                && crate::ops::same_entry(&self.root.join(rel), &self.root.join(&note.path))
+        })
     }
 
     pub(crate) fn begin_download(&self, rel: &str) -> bool {
@@ -670,11 +685,8 @@ impl Vault {
         if let Ok(entry) = self.lookup(&with_ext) {
             return Some(entry);
         }
-        let stem = Path::new(&with_ext)
-            .file_stem()?
-            .to_string_lossy()
-            .to_lowercase();
-        let wanted = with_ext.to_lowercase();
+        let stem = name_fold(&Path::new(&with_ext).file_stem()?.to_string_lossy());
+        let wanted = name_fold(&with_ext);
         let has_folder = with_ext.contains('/');
         let note = self
             .by_stem
@@ -683,7 +695,7 @@ impl Vault {
             .flatten()
             .filter_map(|id| self.entry(*id))
             .filter(|entry| {
-                let path = entry.path.to_lowercase();
+                let path = name_fold(&entry.path);
                 !has_folder || path == wanted || path.ends_with(&format!("/{wanted}"))
             })
             .min_by_key(|entry| (entry.path.len(), entry.path.clone()));
@@ -691,19 +703,25 @@ impl Vault {
             return note;
         }
 
-        let filename = Path::new(name).file_name()?.to_str()?.to_lowercase();
-        let wanted = name.to_lowercase();
+        let filename = name_fold(Path::new(name).file_name()?.to_str()?);
+        let wanted = name_fold(name);
         let has_folder = name.contains('/');
         self.entries
             .iter()
             .filter(|entry| entry.kind == EntryKind::Attachment)
-            .filter(|entry| entry.name.to_lowercase() == filename)
+            .filter(|entry| name_fold(&entry.name) == filename)
             .filter(|entry| {
-                let path = entry.path.to_lowercase();
+                let path = name_fold(&entry.path);
                 !has_folder || path == wanted || path.ends_with(&format!("/{wanted}"))
             })
             .min_by_key(|entry| (entry.path.len(), entry.path.clone()))
     }
+}
+
+/// How names are compared when a link looks for a file: letter case and the Unicode form of
+/// an accented letter do not count. An exact path is always tried first.
+pub(crate) fn name_fold(name: &str) -> String {
+    name.nfc().collect::<String>().to_lowercase()
 }
 
 fn utf8_rel(root: &Path, path: &Path) -> Option<String> {
@@ -946,5 +964,25 @@ pub(crate) mod tests {
             );
         }
         assert_eq!(v.info().diagnostic_count as usize, v.diagnostic_count());
+    }
+}
+
+#[cfg(all(test, unix))]
+mod respelling_tests {
+    use super::*;
+
+    #[test]
+    fn a_note_respelled_only_in_letter_case_is_gone_from_its_old_spelling() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("target.md"), "").unwrap();
+        std::fs::write(dir.path().join("other.md"), "").unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        // Where letter case is ignored, the old spelling still opens the renamed file.
+        std::fs::hard_link(dir.path().join("target.md"), dir.path().join("Target.md")).unwrap();
+        // A file of its own that the walk has not seen yet is not the listed one.
+        std::fs::write(dir.path().join("Other.md"), "x").unwrap();
+        assert!(vault.confirms_note_gone("Target.md"));
+        assert!(!vault.confirms_note_gone("target.md"));
+        assert!(!vault.confirms_note_gone("Other.md"));
     }
 }

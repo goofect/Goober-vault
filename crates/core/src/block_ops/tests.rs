@@ -1272,6 +1272,33 @@ fn move_rewrites_in_vault_links_and_transitions_block_identity() {
 }
 
 #[test]
+fn move_rewrites_block_links_in_tables_and_around_parentheses() {
+    let mut fixture = fixture(false);
+    let table = "| a |\n|---|\n| [[Source#^block-a\\|alias]] |\n\n\
+                 [x](Source.md#^block-a \"a](b\") [![i](pic.png)](Source.md#^block-a)\n";
+    fs::write(fixture.vault.root().join("Table.md"), table).unwrap();
+    fixture.vault = Vault::open(fixture.vault.root()).unwrap();
+    fixture
+        .index
+        .sync_with_catalog(&fixture.vault, &fixture.catalog)
+        .unwrap();
+    let plan = fixture
+        .plan(
+            &fixture.source,
+            destination(),
+            &fixture.source_revision,
+            &fixture.destination_revision,
+        )
+        .unwrap();
+    commit_block_move(&fixture.vault, &fixture.catalog, &fixture.journal_dir, plan).unwrap();
+    assert_eq!(
+        fs::read_to_string(fixture.vault.root().join("Table.md")).unwrap(),
+        "| a |\n|---|\n| [[Destination#^block-a\\|alias]] |\n\n\
+         [x](Destination.md#^block-a \"a](b\") [![i](pic.png)](Destination.md#^block-a)\n"
+    );
+}
+
+#[test]
 fn move_makes_generated_block_portable_with_deterministic_anchor() {
     let mut fixture = fixture(false);
     let source_path = fixture.vault.root().join("Source.md");
