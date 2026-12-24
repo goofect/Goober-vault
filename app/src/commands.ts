@@ -15,7 +15,7 @@ import { toggleDensity, toggleLightDark } from "./state/appearance";
 import { toggleGuard, type Guard } from "./state/guards";
 import { toggleIconNames } from "./state/iconNames";
 import { errorText, host, type KeymapDiagnostic, type ZoomChange } from "./host";
-import { EditorView } from "@codemirror/view";
+import { viewAt } from "./features/editor/viewAt";
 import { openMenu } from "./features/file-tree/ContextMenu";
 import { focusNextPart } from "./features/commands/regions";
 import type { BlockMenuRequest } from "./features/editor/extensions";
@@ -137,7 +137,7 @@ function makeTypeFromNote() {
 /** The saved, indexed block under the cursor of the focused editor, or null after a notice says why. */
 async function blockAtCursor() {
   const notice = (message: string) => { setState("notice", message); return null; };
-  const view = document.activeElement instanceof HTMLElement ? EditorView.findFromDOM(document.activeElement) : null;
+  const view = viewAt(document.activeElement);
   // Embedded notes have their own views; only the pane's own text names this note's lines.
   const path = view?.dom.parentElement?.classList.contains("editor-surface")
     ? view.dom.closest<HTMLElement>("[data-note-path]")?.dataset.notePath
@@ -473,7 +473,7 @@ function focusContextFor(target: Element | null): KeymapFocusContext {
   }
   if (!element) return context;
 
-  const editor = EditorView.findFromDOM(element);
+  const editor = viewAt(element);
   const panel = element.closest<HTMLElement>("[data-view-kind]")?.dataset.viewKind
     ?? element.closest<HTMLElement>("[data-panel-kind]")?.dataset.panelKind
     ?? (editor ? "editor" : undefined);
