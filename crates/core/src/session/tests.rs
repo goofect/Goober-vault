@@ -1050,6 +1050,29 @@ fn an_in_app_rename_reports_the_links_it_rewrote_in_the_renamed_note() {
 }
 
 #[test]
+fn a_migration_run_in_the_app_reports_the_notes_it_rewrote() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join(".notes-app/migrations")).unwrap();
+    fs::write(dir.path().join("Alpha.md"), "[status:: open] text\n").unwrap();
+    fs::write(
+        dir.path().join(".notes-app/migrations/rename-status.json"),
+        r#"{"id":"rename-status","steps":[{"rename_field":{"from":"status","to":"state"}}]}"#,
+    )
+    .unwrap();
+    let (_idx, session, events) = open(&dir);
+
+    let plan = session.plan_migration("rename-status").unwrap();
+    let applied = session.apply_migration(&plan).unwrap();
+    assert_eq!(applied.status, "applied", "{:?}", applied.skipped);
+
+    // The watcher ignores the app's own writes, so an open note hears of it only from this.
+    let mut seen = Vec::new();
+    while !reports_change(&dir, &seen, "Alpha.md") {
+        seen.extend(next(&events));
+    }
+}
+
+#[test]
 fn save_completes_while_a_large_vault_index_pass_is_active() {
     let temp = tempfile::tempdir().unwrap();
     let vault = temp.path().join("vault");
