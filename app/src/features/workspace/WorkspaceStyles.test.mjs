@@ -42,4 +42,10 @@ describe("application overlay styles", () => {
       expect(rule(selector), selector).not.toContain("w-max");
     }
   });
+
+  it("keeps the board no taller than its panel, so columns scroll on their own", () => {
+    expect(rule(".workspace-board-scroll")).toMatch(/\bflex\b.*\bflex-col\b/);
+    expect(rule(".workspace-board-columns")).toMatch(/\bmin-h-0\b/);
+    expect(rule(".workspace-board-columns")).not.toContain("min-h-full");
+  });
 });
