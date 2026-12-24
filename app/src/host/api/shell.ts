@@ -39,6 +39,9 @@ export const shellApi = {
   themeActive: (layoutTheme: string | null = null) => read<ThemeLoad>("theme_active", { layoutTheme }),
   themeList: () => read<ThemeList>("theme_list"),
   themeChoose: (id: string | null) => invoke<void>("theme_choose", { id, generation }),
+  /** Names the layout or theme of this folder, for devices that have not chosen (REQ-WRK-58). */
+  folderLayoutSet: (id: string) => invoke<void>("folder_layout_set", { id, generation }),
+  folderThemeSet: (id: string) => invoke<void>("folder_theme_set", { id, generation }),
   /** A theme's content as its file writes it (REQ-WRK-55). */
   themeRead: (id: string) => read<ThemeDocument>("theme_read", { id }),
   themePreview: (document: ThemeDocument) => read<ThemeLoad>("theme_preview", { document }),
