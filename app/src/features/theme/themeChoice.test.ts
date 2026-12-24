@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { commandsForCurrentWorkspace, unknownCommandDiagnostics } from "../../commands";
 import { host } from "../../host";
 import { setState, state } from "../../state/vault";
+import { loadActiveTheme } from "./apply";
 import { refreshThemes } from "./themeChoice";
 
 const themes = [{ id: "alpha", name: "Alpha" }, { id: "beta", name: "Beta" }];
@@ -48,5 +49,31 @@ describe("choosing a theme", () => {
   it("knows a key bound to a theme", () => {
     setState("keymapFile", { bindings: [{ chord: "Mod+1", command: "theme.use.alpha", when: null }] } as never);
     expect(unknownCommandDiagnostics()).toEqual([]);
+  });
+});
+
+describe("naming the folder's own layout and theme", () => {
+  const named = () => commandsForCurrentWorkspace().map((command) => command.id).filter((id) => id.endsWith(".folder_default"));
+
+  it("offers what is in use, writes it, and offers nothing in a read-only folder", async () => {
+    const layout = vi.spyOn(host, "folderLayoutSet").mockResolvedValue();
+    const theme = vi.spyOn(host, "folderThemeSet").mockResolvedValue();
+    expect(named()).toEqual([]);
+
+    vi.spyOn(host, "themeActive").mockResolvedValue({ theme_id: "alpha", css_variables: {}, diagnostics: [] });
+    vi.spyOn(host, "windowMaterialRefresh").mockResolvedValue("none");
+    await loadActiveTheme();
+    setState("activeLayoutId", "one");
+    expect(named()).toEqual(["layout.folder_default", "theme.folder_default"]);
+    run("layout.folder_default");
+    run("theme.folder_default");
+    await tick();
+    expect(layout).toHaveBeenCalledWith("one");
+    expect(theme).toHaveBeenCalledWith("alpha");
+    expect(state.notice).toContain("theme");
+
+    setState("readOnly", true);
+    expect(named()).toEqual([]);
+    setState("readOnly", false);
   });
 });

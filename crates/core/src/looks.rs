@@ -3,7 +3,7 @@
 //!
 //! ```css
 //! /* style-maker:begin look-alpha */
-//! [data-part="editor"][data-style~="alpha"] {
+//! [data-part="editor"][data-look~="alpha"] {
 //!   font-size: 18px;
 //! }
 //! /* style-maker:end look-alpha */
@@ -98,10 +98,18 @@ impl LookTarget {
         match self.only() {
             Some((_, part)) => format!("[data-part=\"{part}\"]"),
             None if self == Self::Note => {
-                format!("[data-part=\"editor\"][data-style~=\"{name}\"]")
+                format!("[data-part=\"editor\"][data-look~=\"{name}\"]")
             }
             None => format!("[data-part=\"space\"][data-style~=\"{name}\"]"),
         }
+    }
+
+    /// Whether a block's one selector is this look's. A note's look made before it had an
+    /// attribute of its own names `data-style`, and is written the new way at its next change.
+    fn is_selector(self, selector: &str, name: &str) -> bool {
+        selector == self.selector(name)
+            || (self == Self::Note
+                && selector == format!("[data-part=\"editor\"][data-style~=\"{name}\"]"))
     }
 }
 
@@ -139,7 +147,10 @@ pub struct NoteLooks {
 /// The style tags the text of a stylesheet names, in order and once each.
 fn tags_named(css: &str) -> Vec<String> {
     let mut tags = Vec::<String>::new();
-    for rest in css.split("data-style").skip(1) {
+    let named = ["data-style", "data-look"]
+        .into_iter()
+        .flat_map(|attribute| css.split(attribute).skip(1));
+    for rest in named {
         let tag = rest
             .trim_start_matches([' ', '~', '|', '^', '$', '*', '=', '"', '\''])
             .split(|c: char| !(c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'))
@@ -171,17 +182,19 @@ pub fn read_looks(source: &str) -> Vec<NoteLook> {
             continue;
         }
         let (values, by_hand) = match &block.status {
-            BlockStatus::Recognized(model) if model.selectors == [target.selector(name)] => (
-                model
-                    .declarations
-                    .iter()
-                    .map(|declaration| LookValue {
-                        property: declaration.property.clone(),
-                        value: declaration.value.clone(),
-                    })
-                    .collect(),
-                None,
-            ),
+            BlockStatus::Recognized(model) if matches!(&model.selectors[..], [one] if target.is_selector(one, name)) => {
+                (
+                    model
+                        .declarations
+                        .iter()
+                        .map(|declaration| LookValue {
+                            property: declaration.property.clone(),
+                            value: declaration.value.clone(),
+                        })
+                        .collect(),
+                    None,
+                )
+            }
             BlockStatus::Recognized(_) => (Vec::new(), Some("its selector was changed".to_owned())),
             BlockStatus::Custom { reason } => (Vec::new(), Some(reason.clone())),
         };
@@ -333,7 +346,7 @@ mod tests {
         assert_eq!(
             one,
             format!(
-                "{mine}\n/* style-maker:begin look-alpha */\n[data-part=\"editor\"][data-style~=\"alpha\"] {{\n  font-size: 18px;\n}}\n/* style-maker:end look-alpha */\n"
+                "{mine}\n/* style-maker:begin look-alpha */\n[data-part=\"editor\"][data-look~=\"alpha\"] {{\n  font-size: 18px;\n}}\n/* style-maker:end look-alpha */\n"
             )
         );
         let two = change_look(
@@ -404,11 +417,23 @@ mod tests {
     }
 
     #[test]
+    fn a_look_made_before_data_look_is_read_and_rewritten_at_its_next_change() {
+        let new = change_look("", LookTarget::Note, "alpha", &[set("color", "red")]).unwrap();
+        let old = new.replace("data-look", "data-style");
+        let looks = read_looks(&old);
+        assert_eq!(looks.len(), 1);
+        assert_eq!(looks[0].by_hand, None);
+        let changed =
+            change_look(&old, LookTarget::Note, "alpha", &[set("color", "blue")]).unwrap();
+        assert_eq!(changed, new.replace("red", "blue"));
+    }
+
+    #[test]
     fn a_block_changed_by_hand_is_listed_and_left_alone() {
         let made = change_look("", LookTarget::Note, "alpha", &[set("color", "red")]).unwrap();
         for changed in [
             made.replace("  color: red;", "  color: red; /* why */"),
-            made.replace("[data-part=\"editor\"][data-style", "[data-style"),
+            made.replace("[data-part=\"editor\"][data-look", "[data-look"),
         ] {
             assert!(read_looks(&changed)[0].by_hand.is_some(), "{changed}");
             assert!(
