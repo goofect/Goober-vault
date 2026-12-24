@@ -11,7 +11,7 @@ import { extensionCommandIds, extensionCommands, refreshExtensions } from "./fea
 import { editorSessionFor } from "./features/editor/registry";
 import { liveBlockEnd } from "./features/rules/noteRuleStyles";
 import { pickAndOpenFolder, setState, state } from "./state/vault";
-import { notifyAppearanceChanged } from "./state/appearance";
+import { toggleDensity, toggleLightDark } from "./state/appearance";
 import { toggleGuard, type Guard } from "./state/guards";
 import { toggleIconNames } from "./state/iconNames";
 import { errorText, host, type KeymapDiagnostic, type ZoomChange } from "./host";
@@ -26,6 +26,7 @@ import { openLookPanel, styleSpace } from "./features/looks/looks";
 import { LAYOUT_MAKER_ACTIONS, openLayoutMaker, runLayoutMakerAction } from "./features/workspace/layoutMakerState";
 import { goBack, goForward } from "./features/history/noteHistory";
 import { toggleNoteBar } from "./features/workspace/layoutSetting";
+import { drawnTheme } from "./features/theme/apply";
 import { chooseTheme, themeList } from "./features/theme/themeChoice";
 import { openThemeEditor } from "./features/theme/editorOpen";
 import { placeStatus, resetStatus, toggleStatusPart } from "./features/metrics/statusSetting";
@@ -66,22 +67,6 @@ function showSidebarView(sidebarView: "tags" | "outline") {
   document.querySelector(".sidebar")?.closest(".workspace-dock-folded")
     ?.querySelector<HTMLElement>(".workspace-dock-fold")?.click();
   focus('.sidebar-view[aria-selected="true"]');
-}
-
-function toggleTheme() {
-  const root = document.documentElement;
-  const dark =
-    root.dataset.theme === "dark" ||
-    (!root.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches);
-  root.dataset.theme = dark ? "light" : "dark";
-  notifyAppearanceChanged();
-}
-
-function toggleDensity() {
-  const root = document.documentElement;
-  if (root.dataset.density === "compact") delete root.dataset.density;
-  else root.dataset.density = "compact";
-  notifyAppearanceChanged();
 }
 
 function switchFreeFormCss(enabled: boolean) {
@@ -231,7 +216,7 @@ export const commands: Command[] = [
   { id: "toggle-sidebar", title: "Show or hide the sidebar", keys: "Mod+\\", run: toggleSidebar },
   { id: "show-tags", title: "Show tags", run: () => showSidebarView("tags") },
   { id: "show-outline", title: "Show outline", run: () => showSidebarView("outline") },
-  { id: "toggle-theme", title: "Switch light and dark", keys: "Mod+Shift+H", run: toggleTheme },
+  { id: "toggle-theme", title: "Switch light and dark", keys: "Mod+Shift+H", run: toggleLightDark },
   // Not under `theme.`, which is where the themes to choose from are listed.
   { id: "edit-theme", title: "Edit theme", run: openThemeEditor },
   { id: "toggle-density", title: "Toggle compact density", run: toggleDensity },
@@ -353,7 +338,7 @@ export function commandsForCurrentWorkspace(target?: Element | null): Command[] 
     () => focusContextFor(focused()),
     () => focusedNotePath(globalThis.document.activeElement),
   );
-  return [...baseCommands, ...dockCommands, ...themeCommands(), ...extensions];
+  return [...baseCommands, ...dockCommands, ...themeCommands(), ...folderCommands(), ...extensions];
 }
 
 /** One command for each theme there is, and the way back once this device has chosen. */
@@ -364,9 +349,26 @@ function themeCommands(): Command[] {
   return offered;
 }
 
+/** Names the layout or theme in use as this folder's own (REQ-WRK-58). */
+function folderCommands(): Command[] {
+  const layout = state.activeLayoutId;
+  const theme = drawnTheme().id;
+  const name = (write: Promise<void>, done: string) => void write.then(
+    () => setState("notice", done),
+    (error: unknown) => setState("error", errorText(error)),
+  );
+  const offered: Command[] = [];
+  if (state.readOnly) return offered;
+  if (layout !== null) offered.push({ id: "layout.folder_default", title: "Open this folder in this layout",
+    run: () => name(host.folderLayoutSet(layout), "A device that has not chosen a layout now opens this folder in this one.") });
+  if (theme !== null) offered.push({ id: "theme.folder_default", title: "Use this theme for this folder",
+    run: () => name(host.folderThemeSet(theme), "A device that has not chosen a theme now draws this folder with this one.") });
+  return offered;
+}
+
 /** Keymap entries that name a command no registry holds; only the UI knows the IDs. */
 export function unknownCommandDiagnostics(): KeymapDiagnostic[] {
-  const known = new Set([...commands.map((command) => command.id), ...themeCommands().map((command) => command.id), "theme.use_vault", ...extensionCommandIds()]);
+  const known = new Set([...commands.map((command) => command.id), ...themeCommands().map((command) => command.id), "theme.use_vault", "layout.folder_default", "theme.folder_default", ...extensionCommandIds()]);
   for (const layout of state.layoutRegistry?.layouts ?? []) {
     for (const dock of layout.spec.docks) known.add(`dock.toggle.${dock.id}`);
   }
