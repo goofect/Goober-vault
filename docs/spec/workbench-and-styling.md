@@ -16,7 +16,7 @@ How the `WRK` rules of [the rulebook](../implementation-roadmap.md#wrk-workbench
 
 A `canvas` panel shows a saved view whose file says `"kind": "graph"`. There is no `graph` panel kind.
 
-Layouts are edited in the layout maker. Its "Edit as JSON" button, also the `layout.maker.show_json` command, opens the JSON editor. Interface text says "relation", "type" and "property" (`REQ-WRK-25`).
+Layouts are made and changed with [Arrange](#arrange). "Edit as JSON" in its layout menu, also the `layout.edit_json` command, opens the JSON editor. Interface text says "relation", "type" and "property" (`REQ-WRK-25`).
 
 The `diagnostics` panel is the Problems panel. **All** lists vault diagnostics, identity reviews, conflicts and theme warnings together; **Conflicts**, **Reviews** and **Theme** show one of those three. Each list loads on its own, so one failed request does not hide the others. The status bar shows counts only (`REQ-WRK-07`).
 
@@ -24,7 +24,7 @@ The `diagnostics` panel is the Problems panel. **All** lists vault diagnostics, 
 
 For screen readers, the workspace's centre is the page's one main landmark and holds its level-one heading, the folder's name. A note pane is a named group, not a landmark, because there can be several.
 
-`id` and `name` are optional. `id` defaults to `<layout-id>:<tree-path>:<kind>` and `name` to a word for the kind, such as "Note", "Files", "Properties" or "Problems" (`REQ-WRK-05`). `follow_focus: true` tracks the last focused editor (`REQ-WRK-06`). Without a usable layout the app opens its fallback of file tree and editor (`REQ-WRK-04`). A button over the note opens its properties there (`REQ-EDT-04`). The layout maker is described in [free-form-css.md](../free-form-css.md#4-layout-maker) (`REQ-WRK-08`, `REQ-WRK-09`).
+`id` and `name` are optional. `id` defaults to `<layout-id>:<tree-path>:<kind>` and `name` to a word for the kind, such as "Note", "Files", "Properties" or "Problems" (`REQ-WRK-05`). `follow_focus: true` tracks the last focused editor (`REQ-WRK-06`). Without a usable layout the app opens its fallback of file tree and editor (`REQ-WRK-04`). A button over the note opens its properties there (`REQ-EDT-04`). Each change from the app is one layout edit, and resizing outside Arrange stays on the device (`REQ-WRK-08`, `REQ-WRK-09`).
 
 A list that cannot be read, such as the tags or the notes in "Go to note", says why instead of looking empty. The Problems panel announces loading only before a list's first reply.
 
@@ -150,7 +150,9 @@ The first change made on the built-in layout saves it as a layout file and switc
 
 ## A layout as a whole design
 
-A layout says where things are. It may also say what they look like and how much of the frame shows, so that two layouts can be two unrelated designs.
+A layout says where things are. It may also say what they look like and how much of the frame shows, so that two layouts can be two unrelated designs. The "Design" list in the status bar goes between them.
+
+Copying a layout in Arrange copies the theme it names, with its stylesheet, and the space looks it uses, under new names, so that changing the copy leaves the first as it was (`REQ-WRK-46`). Choosing a theme while the layout names one changes the layout's theme (`REQ-WRK-52`).
 
 ```json
 { "format": 2, "id": "quiet", "theme": "quiet", "note_bar": "hidden", "status": { "place": "hidden" },
@@ -290,18 +292,18 @@ Three things change how the app looks, from broad to narrow:
    "Use this theme for this folder" writes `themes/bindings.json`, for devices that have not chosen a theme. Both commands keep what else the file holds, leave a file that cannot be read as it is, and are not offered in a read-only folder (`REQ-WRK-58`).
 
    **Light or dark, and density.** "Switch light and dark" and "Toggle compact density" are kept on this device for the next start. Switching back to what the system shows follows the system again (`REQ-WRK-57`).
-3. **CSS.** `themes/free-form.css` decides how things are drawn, after the chosen theme's own `themes/<id>.css` when it has one. Neither decides which notes a rule matches.
+3. **CSS.** `themes/free-form.css` decides how things are drawn, over the chosen theme's own `themes/<id>.css` when it has one. Neither decides which notes a rule matches.
 
 The full contract for CSS, its makers, limits, diagnostics, and tests is [free-form-css.md](../free-form-css.md). In short:
 
 - A theme file's color names, such as `--color-accent`, work in both stylesheets (`REQ-WRK-56`).
 - "Turn on free-form CSS" and "Turn off free-form CSS" in the palette switch it for this device only (`REQ-WRK-20`). Saving the file shows the change at once.
-- The core filters each file, and the page adopts the result as its last cascade layer (`REQ-WRK-19`).
+- The core filters each file. The page puts a theme's stylesheet in the `theme-css` layer and the vault's own in `user-override` above it (`REQ-WRK-19`). [Looks](#where-looks-are-kept) are in the last layer, `looks`.
 - The window, the workbench, the open palette and the height of a note's lines are protected. A version that still makes a line change height with the cursor is not applied, and the diagnostics panel says so (`REQ-WRK-21`).
 - `notes-app --safe`, `notes css disable`, and a guard that notices a start which never finished each lead back to a usable app (`REQ-WRK-21`).
 - Parts carry `data-part` and panels `data-panel-kind`, so a rule can name them (`REQ-WRK-22`).
 
-The style maker writes marked blocks in that file (`REQ-WRK-23`). In the app it styles notes and spaces, as described below; other parts of the window still need CSS by hand. Layout maker actions are commands (`REQ-WRK-24`).
+The app never writes in that file, except to move [look blocks](#where-looks-are-kept) out of it once (`REQ-WRK-23`).
 
 Styles for view blocks and canvas cards are scoped by `data-scope-id`, with `@scope` where the webview has it (`REQ-WRK-17`).
 
@@ -311,11 +313,11 @@ The chosen sidebar tab is underlined, so color is not its only mark, and the tab
 
 "Edit theme" in the palette opens a panel beside the workspace for the theme drawn now (`REQ-WRK-55`). It takes the style panel's place, and the style panel takes it back while open.
 
-- **What it changes.** Colors, through the app's own color picker, with an opacity for lines, the selection and the highlight. Shapes and spacing. The four typefaces. Gradients and shadow lists, typed as text.
+- **What it changes.** Colors, through the app's own color picker, with an opacity for lines, the selection and the highlight. Shapes and spacing. The four typefaces. Gradients and shadow lists, typed as text. [The parts of the window](#the-parts-of-the-window).
 - **Saving.** Each change is one save. The core checks the whole result with the reader that loads themes, and refuses a value it would not load, with its reason. A file that changed since the editor read it is left as it is, and the panel reads it again.
 - **The file.** Only what changed is rewritten. Members keep their order, and a byte order mark and CRLF line endings are kept. The file is written as indented JSON.
 - **Light and dark.** A theme has one set of colors for both, or its own set for dark. The moon button gives dark its own, starting from the shared ones, or takes it away. With its own, a color goes to whichever appearance is shown and only has to be readable there. With one set, it has to be readable in both.
-- **A new theme** is empty, looks plain and has its own dark colors. A copy takes the theme's stylesheet with it. Neither replaces a file, and the new one becomes this device's choice (`REQ-WRK-52`). With no theme drawn, the panel offers to make one.
+- **A new theme** is empty, looks plain and has its own dark colors. A copy takes the theme's stylesheet with it. Neither replaces a file. The new one is chosen as any theme is (`REQ-WRK-52`). With no theme drawn, the panel offers to make one.
 - **Undo and redo** last while the panel is open on the same theme.
 
 A theme is deleted by deleting its file.
@@ -336,13 +338,13 @@ Rule: REQ-WRK-30.
 "Style this note" is in the palette, in the note's menu in the file tree, and beside the note's path. It opens a panel with its own place in the window's frame, so every change is seen on the note itself. On a narrow window the panel is a sheet at the bottom. A value is drawn while it is dragged, and written when it is let go. Undo and Redo go through up to 50 changes, until the app closes.
 
 - **Icons.** The panel is made of icon buttons (`REQ-WRK-35`): what is styled, then the controls, then what can be done with the look. One control is open at a time. A button's name shows when the pointer rests on it or it has the focus, a dot marks a control the look sets, and the two color buttons show their color.
-- **What a look is.** A style maker block named `look-<name>` in `themes/free-form.css`, for `[data-part="editor"][data-look~="<name>"]`. A block that selects `data-style`, as they first did, is read the same and rewritten at its next change. The first change to a note without a look makes one named after the note. Its name is a style tag, so it has at most 32 lowercase letters, digits, and hyphens.
+- **What a look is.** A named set of values in [the looks file](#where-looks-are-kept). The first change to a note without a look makes one named after the note. Its name is a style tag, so it has at most 32 lowercase letters, digits, and hyphens.
 - **Who has it.** The catalog event `note.look` holds the note's ID and the look's name, or no name when the look is taken away. The newest event of a note counts, and a checkpoint keeps only that one. A note with a look counts as one that holds something a person would miss, so moving it outside the app asks which note it is now.
 - **Several notes.** Another note can be given the same look, and the panel says how many notes a change reaches. "Copy to a new look" makes one that only this note has. "Delete this look" takes it from every note and out of the file, and Undo brings it back.
-- **Looks written by hand.** Any style tag the file names can be given to a note. The panel cannot change a look that is not a block it made, and says why.
+- **Looks written by hand.** Any style tag `free-form.css` names can be given to a note. The panel cannot change such a look, says why, and offers to turn the file on if it is off.
 - **Lines.** Text size and line spacing also write `--editor-line-height` and the six heading heights in `em`, so lines grow with the text and still keep one height wherever the cursor is. Text width writes `--measure`.
 - **Colors.** The picker has a square for shade, a strip for hue, a field for the code, the colors already in use, and a way to pick from the screen where the system offers one. With a new background the text turns near black or near white, until its own color is chosen. A look that sets a color also moves the note's quieter text, lines, and links toward its text color.
-- **The switch.** Looks need free-form CSS to be on for this device (`REQ-WRK-20`). While it is off the panel says so and offers to turn it on.
+- **Light and dark.** A color picked while the app shows dark goes to dark alone. "Back to theme" on a value takes it away, the dark one first.
 - **Fonts.** The list holds the fonts on this device. The two the app ships come first. The look names one, so a device without it shows the app's own. Headings use it too, unless the look names one for them (`--font-heading`).
 - **Graphics.** A note can have a burst at its top, a curl at its end, both, or none, in a color of their own. The look writes their sizes (`--graphic-burst`, `--graphic-curl`) and `--ornament`. They are drawn around the text and are not part of it.
 
@@ -350,7 +352,7 @@ Rule: REQ-WRK-30.
 
 Rule: REQ-WRK-31.
 
-"Style this space, or every space" (`layout.style`) and the button in a panel's corner open the same panel as for a note. Its first row switches between this note, this space, every space, and the parts below. Pointing at a button there draws a line around what it styles.
+"Style this space" (`layout.style`) and the button in a panel's corner open the same panel as for a note. Its first row switches between this note and this space. Pointing at a button there draws a line around what it styles. A space can be styled once the folder has a layout.
 
 ```json
 {
@@ -362,26 +364,45 @@ Rule: REQ-WRK-31.
 }
 ```
 
-- **One space.** `look` on a tab group or a dock names the style maker block `space-<name>`, for `[data-part="space"][data-style~="<name>"]`. Several spaces can share one.
-- **Every space.** The block `all-spaces`, for `[data-part="space"]`, reaches every layout. A space's own look comes after it and wins.
+- **One space.** `look` on a tab group, a dock or a floating piece names a space look, drawn on `[data-part="space"][data-style~="<name>"]`. Several spaces can share one.
+- **Every space.** The theme says how every space looks ([below](#the-parts-of-the-window)). A space's own look wins over it.
 - **Size.** Text size writes `--text-size`, and the lists, labels, and notes in the space grow with it. Line spacing, text width, the heading typeface, and graphics belong to a note, so a space does not offer them.
 - **Colors.** With a color of its own, a space also moves its quieter text, borders, and marks toward its text color.
 - **Lines.** `line` on a part of a row or column is the line before it, and on a dock it is the line between the dock and the middle. `width` is 0 to 40 pixels, `style` is `solid`, `dashed`, `dotted`, or `double`, and `color` is a code like `#336699`. Each may be left out. The line before the first part is not drawn, nor is one beside an empty space. A line of no width can still be dragged.
 - **Problems.** A line that cannot be used is reported as `layout_line_invalid`, and a look's name as `layout_look_invalid`.
-- **The switch.** A look needs free-form CSS to be on for this device. Lines are part of the layout and do not.
 
-### A look for tabs, the status bar, and menus
+### Where looks are kept
+
+Rule: REQ-WRK-59.
+
+Note and space looks are app data in `.notes-app/looks.json`. They apply whether or not custom CSS is on, so a folder shared with someone carries them.
+
+```json
+{
+  "version": 1,
+  "notes": { "alpha": { "values": { "color": "#102030" }, "dark": { "color": "#e0e0e0" } } },
+  "spaces": { "quiet": { "values": { "--text-size": "17px" } } }
+}
+```
+
+- **What a look may set.** Text color, background and border color, `--ornament`, `font-family`, `--font-heading`, weight and border style, and these lengths within bounds: text size (8 to 96 px), text width, line heights, space around, corners, border (up to 20 px) and graphics. Nothing that can hide a part or move it off the window, such as `display`, `opacity` or `margin`.
+- **Problems.** A value that cannot be used is left out, listed with the other problems as `looks.invalid`, and kept in the file. A file that is not valid is not written over. A color that is hard to read is listed and still applies.
+- **Older looks.** A look block the style maker wrote in `free-form.css` is read from there. The first change to any look copies the stylesheet to `themes/free-form.before-looks.css`, writes the looks into `looks.json` and takes their blocks out. A block changed by hand stays. Blocks for every space, the tabs, the status bar and menus stay as ordinary CSS, which applies while the file is on.
+- **A dark appearance** uses `dark` over `values`.
+
+### The parts of the window
 
 Rule: REQ-WRK-35.
 
-The first row of the same panel also has the tabs, the status bar, and the menus. There is one of each look, so it has no name, cannot be given or copied, and reaches the whole window.
+"Edit theme" has a section for every space, the tabs, the status bar and menus. A theme file holds them as tokens named `--<part>-<setting>`, where the part is `space`, `tab`, `bar` (the status bar) or `menu`. Colors may be given for dark.
 
-| What | Block | Selector |
-| --- | --- | --- |
-| Tabs | `tabs` | `[data-part="tab"]` |
-| Status bar | `status-bar` | `[data-part="statusbar"]` |
-| Menus | `menus` | `[data-part="menu"]` |
+| Setting | What it takes |
+| --- | --- |
+| `ink`, `border-color` | A color |
+| `font` | A typeface list |
+| `size` | 10 to 24 px; not for spaces, whose text follows `--text-size` |
+| `weight` | `"100"` to `"900"` |
+| `radius`, `pad`, `border` | Up to 48 px, 60 px and 8 px |
+| `border-style` | `solid`, `dashed`, `dotted` or `double` |
 
-- **Controls.** The ones a space has: typeface, text size, weight, both colors, space around, corners, and border. "Space around" on tabs and the status bar is the space at their sides (`padding-inline`), since their height follows their text.
-- **Menus.** A menu closes when something else is pressed, so the panel shows a sample while menus are chosen. The sample does nothing.
-- **Going back.** The note and the space that were being styled stay in the row.
+`--paint-tab` paints tabs, as the other painted parts are painted. Text that is hard to read is listed with the theme warnings. A part the theme says nothing about looks as before.
