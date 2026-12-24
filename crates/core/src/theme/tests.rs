@@ -1949,3 +1949,71 @@ fn the_themes_that_load_are_listed_by_name() {
     );
     assert_eq!(super::list_themes(&vault.path().join("none")), []);
 }
+
+/// Whatever a theme file says, nothing it writes may end a declaration or fetch anything.
+#[test]
+fn hostile_token_values_never_reach_the_page() {
+    const NAMES: &[&str] = &[
+        "--text-size", "--font-text", "--font-ui", "--font-heading", "--font-code", "--radius",
+        "--border-width", "--frame-gap", "--space-unit", "--shadow-size", "--shadow-style",
+        "--control-radius", "--blur", "--press-offset", "--pane-gap", "--note-glow", "--pane-style",
+        "--heading-weight", "--heading-case", "--label-case", "--label-tracking", "--display-size",
+        "--ornament-shape", "--window-material", "--paint-window", "--paint-space",
+        "--paint-sidebar", "--paint-bar", "--paint-menu", "--paint-control", "--shadow-space",
+        "--shadow-menu", "--shadow-control", "--shadow-pressed", "--heading-glow", "--accent",
+        "--text-primary", "--surface-base", "--border-subtle", "--ornament", "--ink-primary",
+        "--no-such-token", "", "}", "--x;y",
+    ];
+    let long = "a".repeat(100_000);
+    let values: Vec<serde_json::Value> = [
+        "", " ", "1e999px", "-1px", "NaNpx", "infpx", "99999999999999999999px", "px", "1px;}",
+        "url(https://example.invalid/a.png)", "URL(x)", "u\\72l(x)", "image-set(\"x\" 1x)",
+        "linear-gradient(url(x), red)", "0 0 1px url(x)", "red; } body { display: none",
+        "</style><script>", "expression(1)", "@import 'x'", "\\", "'", "\"", "(", "))))",
+        "linear-gradient(((((((((((((((((((((red)", "rgb(", "#", "#ggg", "\u{0}", "é😀",
+        "var(--x)", "calc(1px + 1px)", "attr(x)", "src(x)", "cross-fade(url(x), red)",
+    ]
+    .into_iter()
+    .map(serde_json::Value::from)
+    .chain([
+        serde_json::Value::Null,
+        serde_json::json!(true),
+        serde_json::json!(1e308),
+        serde_json::json!(-1),
+        serde_json::json!([]),
+        serde_json::json!({}),
+        serde_json::json!({ "$value": "url(x)" }),
+        serde_json::json!(long),
+    ])
+    .collect();
+    for name in NAMES {
+        for value in &values {
+            let theme = serde_json::json!({ "id": "Alpha", "name": "Alpha", "tokens": { *name: value } });
+            let load = themes(
+                &[
+                    ("Alpha.tokens.json", &theme.to_string()),
+                    ("bindings.json", r#"{"default":"Alpha"}"#),
+                ],
+                None,
+            );
+            let written = load
+                .css_variables
+                .iter()
+                .chain(load.light_css_variables.iter().flatten())
+                .chain(load.dark_css_variables.iter().flatten());
+            for (variable, css) in written {
+                let low = css.to_ascii_lowercase();
+                let quoted = css.starts_with(['"', '\'']);
+                assert!(
+                    quoted
+                        || !(low.contains([';', '{', '}', '<', '\\', '@'])
+                            || low.contains("url(")
+                            || low.contains("image")
+                            || low.contains("expression")),
+                    "{name} = {value} wrote {variable}: {css}"
+                );
+                assert!(css.len() < 4_096, "{name} wrote {} bytes", css.len());
+            }
+        }
+    }
+}

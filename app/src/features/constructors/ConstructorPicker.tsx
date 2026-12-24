@@ -198,7 +198,11 @@ export function ConstructorPicker() {
         <Show when={creating()}><p role="status">Creating note…</p></Show>
         <Show when={error()}>{(message) => <p class="constructor-picker-error" role="alert">{message()}</p>}</Show>
         <Show when={!loading() && !error() && selection()?.schema_ids.length === 0}>
-          <p role="status">No constructor schemas are declared.</p>
+          <p role="status">
+            No constructor schemas are declared.
+            {/* A link to a missing note: say what will be made before it is. */}
+            <Show when={request()?.onCreatePlainNote && title().trim()}> “{title().trim()}” will be a plain note.</Show>
+          </p>
         </Show>
         <Show when={!loading() && !error() && !!schemaIds().length}>
           <label id={`${pickerId}-title-label`} class="constructor-picker-label" for={`${pickerId}-title`}>Title</label>
