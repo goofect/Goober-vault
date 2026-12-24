@@ -512,12 +512,21 @@ function openBlockMenu(request: BlockMenuRequest) {
   }], request.view.contentDOM);
 }
 
+/** Whether a key without Mod belongs to what has the focus. An input or textarea takes them all;
+ * a note's text takes those that type or edit, and leaves function keys and Alt chords. */
+function keyIsText(e: KeyboardEvent): boolean {
+  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return true;
+  const editable = e.target instanceof Element ? e.target.closest("[contenteditable]") : null;
+  return !!editable && editable.getAttribute("contenteditable") !== "false"
+    && !e.altKey && !/^F\d{1,2}$/.test(e.key);
+}
+
 export function installKeys() {
   const onBlockMenu = (event: Event) => openBlockMenu((event as CustomEvent<BlockMenuRequest>).detail);
   window.addEventListener("editor:block-menu", onBlockMenu);
   const onKeyDown = (e: KeyboardEvent) => {
     if (composing(e)) return;
-    const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
+    const typing = keyIsText(e);
     const target = e.target instanceof Element ? e.target : document.activeElement;
     const context = focusContextFor(target);
     const candidates = resolvedKeyBindings(commandsForCurrentWorkspace(target), (when) => matchesKeymapWhen(when, context))
