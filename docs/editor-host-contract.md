@@ -17,7 +17,8 @@ Code: `app/src/features/editor/`. The editor calls the host only through `Editor
   The host refuses it when the disk differs; the editor never retries by itself.
 - **One save at a time.** Requests during a save coalesce into one follow-up. Edits made
   during a save keep the buffer dirty.
-- **Autosave, never a prompt.** Saves 1.5 s after the last edit, when the editor or the
+- **Autosave, never a prompt.** Saves 1.5 s after the last edit, and no later than 5 s
+  after the first unsaved one when typing does not pause; also when the editor or the
   window loses focus, on Mod-S, and when leaving the note. No autosave while in
   conflict, read-only, or loading. Nothing ever asks "save changes?".
 - **Text that cannot be saved is kept, not asked about.** Leaving a note in conflict

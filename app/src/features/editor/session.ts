@@ -11,6 +11,7 @@
 // - A dirty buffer is never replaced from disk. A clean one is, silently.
 // - Nothing ever asks the person to save. Edits save themselves; text that cannot be
 //   saved (a conflict) is handed back by close() so it can be restored, never dropped.
+// - Typing that never pauses is still saved, at most AUTOSAVE_MAX_MS after it began.
 
 import { createSignal, type Accessor } from "solid-js";
 import { redo, undo, history, invertedEffects, isolateHistory } from "@codemirror/commands";
@@ -20,6 +21,7 @@ import type {
 } from "../../host/types";
 import { hostErrorCode, NOT_FOUND_CODES, type EditorBackend, type Revision } from "./contract";
 import type { LiveSync } from "./liveSync";
+import { boundedTimer } from "./boundedTimer";
 import { SharedNote, type CollabBackend } from "./collab";
 import type { CollabState } from "../../host/types";
 
@@ -63,6 +65,7 @@ export const sessionChange = Annotation.define<{ source: string; origin: Session
 export const fromSession = Annotation.define<boolean>();
 
 export const AUTOSAVE_MS = 1500;
+export const AUTOSAVE_MAX_MS = 5000;
 
 /** An app-only value as a step saw it. `present: false` means the key had no value. */
 export interface AppValue { present: boolean; value: unknown }
@@ -161,7 +164,7 @@ export class EditorSession {
   private inFlight: Promise<void> | null = null;
   private saveAgain = false;
   private deferred: VaultEvent[] = [];
-  private timer: ReturnType<typeof setTimeout> | undefined;
+  private readonly autosave: ReturnType<typeof boundedTimer>;
   private closed = false;
   /** A restored draft not yet resolved: only an explicit choice may write it. */
   private restored = false;
@@ -177,13 +180,14 @@ export class EditorSession {
     readonly vaultKey: string,
     path: string,
     private readonly backend: EditorBackend,
-    private readonly autosaveMs = AUTOSAVE_MS,
+    autosaveMs = AUTOSAVE_MS,
     /** The core's live parse of this note (REQ-EDT-10), kept in step with every edit. */
     readonly live: LiveSync | null = null,
     /** Real-time collaboration (W7); the note is shared only if the vault declares it. */
     collab: CollabBackend | null = null,
   ) {
     const self = this;
+    this.autosave = boundedTimer(() => void this.save(), autosaveMs, Math.max(autosaveMs, AUTOSAVE_MAX_MS));
     this.shared = live && collab ? new SharedNote(live, collab, {
       get text() { return self.text; },
       applyRemote: (batches) => this.applyRemote(batches),
@@ -338,7 +342,7 @@ export class EditorSession {
 
   /** The shared note's save: the core writes it if this device holds the lease. */
   private runSharedWrite(): Promise<void> {
-    clearTimeout(this.timer);
+    this.autosave.cancel();
     const gen = this.editGen;
     this.setStatus({ kind: "saving" });
     const attempt = (async () => {
@@ -724,7 +728,7 @@ export class EditorSession {
    *  a snapshot of this note's text, never on the view. */
   async close(): Promise<string | null> {
     if (this.closed) return null;
-    clearTimeout(this.timer);
+    this.autosave.cancel();
     if (this.shared?.active) {
       // Shared text is durable in this device's log; write it back if this device may,
       // then let the core release the lease when the live document closes.
@@ -813,7 +817,7 @@ export class EditorSession {
   /** `overwrite` writes the whole text rather than patching what is on disk. The text and
    *  the edits it covers are one snapshot, so later typing stays unsaved. */
   private runSave(base: Revision, overwrite = false): Promise<void> {
-    clearTimeout(this.timer);
+    this.autosave.cancel();
     const gen = this.editGen;
     const text = this.text;
     const batches = this.pendingEdits.slice();
@@ -857,7 +861,7 @@ export class EditorSession {
   }
 
   private conflict(reason: ConflictReason, disk: Revision | null): void {
-    clearTimeout(this.timer);
+    this.autosave.cancel();
     this.setStatus({ kind: "conflict", reason, disk });
   }
 
@@ -882,9 +886,7 @@ export class EditorSession {
   }
 
   private scheduleAutosave(): void {
-    if (this.closed) return;
-    clearTimeout(this.timer);
-    this.timer = setTimeout(() => void this.save(), this.autosaveMs);
+    if (!this.closed) this.autosave.poke();
   }
 
   /** Inspector and task transactions enter the same history as typing. */
@@ -1107,7 +1109,7 @@ export class EditorSession {
     const app = this.backend.app;
     if (!app) throw new Error("This editor cannot move property values.");
     this.movePending = true;
-    clearTimeout(this.timer);
+    this.autosave.cancel();
     for (const buffer of this.buffers) buffer.setReadOnly(true);
     let settle: () => void = () => {};
     this.inFlight = new Promise<void>((resolve) => { settle = resolve; });
