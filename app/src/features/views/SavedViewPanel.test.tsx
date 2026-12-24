@@ -371,6 +371,47 @@ describe("SavedViewPanel", () => {
     expect(root.querySelector(".query-table-cell[title='item.md']")).not.toBeNull();
   });
 
+  it("keeps the toolbar, an open menu and the rows in place while the view is read again", async () => {
+    hostMock.layoutPanelViewRun.mockResolvedValue(resultFor("Alpha", [row("entry.md")], "next", [], ["status"], ["owner"]));
+    dispose = render(() => <TestSavedViewPanel source={{ view: "Alpha" }} followFocus={false} />, root);
+    await settle();
+    const menu = root.querySelector<HTMLDetailsElement>(".saved-view-menu")!;
+    const grid = root.querySelector<HTMLElement>("[role='grid']")!;
+    menu.open = true;
+    const check = (name: string) => [...menu.querySelectorAll("label")]
+      .find((label) => label.textContent === name)!.querySelector("input")!;
+    const owner = check("owner");
+    const same = () => {
+      expect(root.querySelector(".saved-view-menu")).toBe(menu);
+      expect(menu.open).toBe(true);
+      expect(root.querySelector("[role='grid']")).toBe(grid);
+      expect(check("owner")).toBe(owner);
+    };
+
+    // An index pass that changes a row.
+    hostMock.layoutPanelViewRun.mockResolvedValue(resultFor("Alpha", [row("item.md")], "next", [], ["status"], ["owner"]));
+    setState("indexVersion", (version) => version + 1);
+    await settle();
+    expect(root.querySelector(".query-table-cell[title='item.md']")).not.toBeNull();
+    same();
+
+    hostMock.layoutPanelViewRun.mockResolvedValue(resultFor("Alpha", [row("group.md")], null, [], ["status"], ["owner"]));
+    root.querySelector<HTMLButtonElement>(".saved-view-load-more")!.click();
+    await settle();
+    expect(root.querySelector(".query-table-cell[title='group.md']")).not.toBeNull();
+    expect(root.querySelector(".saved-view-load-more")).toBeNull();
+    same();
+
+    // A ticked column, read with as many rows as are loaded.
+    hostMock.layoutPanelViewRun.mockResolvedValue(resultFor("Alpha", [row("item.md"), row("group.md")], null, [], ["status", "owner"], ["owner"]));
+    owner.click();
+    await settle();
+    expect(owner.checked).toBe(true);
+    expect(owner.disabled).toBe(false);
+    expect(root.querySelectorAll(".query-table-header-cell")).toHaveLength(3);
+    same();
+  });
+
   it("restores panel preferences and clears them when columns are reset", async () => {
     const defaultFields: SavedViewResult["default_fields"] = [{ file: "name" }, { file: "path" }, { file: "modified" }, "status"];
     const [panelPreferences, setPanelPreferences] = createSignal<Pick<PanelViewState, "fields" | "sort"> | null>({

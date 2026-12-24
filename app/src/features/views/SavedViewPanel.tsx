@@ -696,54 +696,60 @@ export function SavedViewPanel(props: {
     }
   }
 
-  const content = createMemo(() => {
-    const current = panelState();
-    if (current.status === "loading") return <PanelNotice kind="loading" text="Loading view…" />;
-    if (current.status === "message") return <PanelNotice kind="empty" text={current.text} />;
-    if (current.status === "error") return <PanelNotice kind="error" text={current.text} retry={() => setReload((count) => count + 1)} />;
-
-    const flat = current.view.kind === "list" || current.view.kind === "table"
-      ? { ...current.view, kind: lookAs() ?? current.view.kind } as ListOrTableView
-      : null;
-    const renderer = flat?.kind === "table"
-      ? <QueryTable
-          view={flat}
-          rows={current.rows}
-          onOpenEntry={(row) => void openNote(row.note)}
-        />
-      : flat
-      ? <QueryList
-          view={flat}
-          rows={current.rows}
-          onOpenEntry={(row) => void openNote(row.note)}
-        />
-      : isTreeView(current.view) ? <QueryTree
-          view={current.view}
-          rows={current.rows}
-          edges={current.edges}
-          focusedNote={current.focusedNote}
-          onOpenEntry={(row) => void openNote(row.note)}
-        />
-      : null;
+  /** The ready view. It is built once for a load, then changed in place, so that new rows,
+   *  pages and columns keep the scroll position and open menus. */
+  function readyView() {
+    const current = createMemo<ReadyState>((previous) => {
+      const next = panelState();
+      return next.status === "ready" ? next : previous;
+    }, panelState() as ReadyState);
+    const view = createMemo(() => current().view);
+    /** The view as a list or table, or nothing for a tree. */
+    const flat = createMemo(() => {
+      const drawn = view();
+      return drawn.kind === "list" || drawn.kind === "table"
+        ? { ...drawn, kind: lookAs() ?? drawn.kind } as ListOrTableView
+        : null;
+    });
+    const options = createMemo(() => displayColumns(current()));
+    const optionKeys = createMemo(() => options().map(fieldKey));
+    const renderer = () => {
+      if (flat()?.kind === "table") {
+        return <QueryTable view={flat()!} rows={current().rows} onOpenEntry={(row) => void openNote(row.note)} />;
+      }
+      if (flat()) {
+        return <QueryList view={flat()!} rows={current().rows} onOpenEntry={(row) => void openNote(row.note)} />;
+      }
+      const tree = view();
+      return isTreeView(tree) ? <QueryTree
+        view={view() as TreeView}
+        rows={current().rows}
+        edges={current().edges}
+        focusedNote={current().focusedNote}
+        onOpenEntry={(row) => void openNote(row.note)}
+      /> : null;
+    };
 
     return (
-      <section class="saved-view-panel" aria-label={current.view.name}>
-        <Show when={current.view.kind === "list" || current.view.kind === "table"}>
+      <section class="saved-view-panel" aria-label={view().name}>
+        <Show when={flat()}>
           <header class="saved-view-toolbar" aria-label="View controls">
             <details class="saved-view-menu" onToggle={(event) => fitMenu(event.currentTarget)}>
               <summary class="icon-button" aria-label="Columns" data-tip="Columns"><ColumnsIcon aria-hidden="true" /></summary>
               <div class="saved-view-menu-content">
                 <fieldset>
                   <legend>Visible columns</legend>
-                  <For each={displayColumns(current)}>{(field) => {
-                    const identity = typeof field !== "string" && field.file === "name";
+                  {/* By key, so that a box stays itself, with its focus, when the view is read again. */}
+                  <For each={optionKeys()}>{(key) => {
+                    const field = fieldFromKey(options(), key)!;
+                    const identity = key === "file:name";
                     return (
                       <label>
                         <input
                           type="checkbox"
-                          checked={identity || current.view.fields.some((selected) => fieldKey(selected) === fieldKey(field))}
-                          disabled={identity || current.updating}
-                          onChange={(event) => toggleColumn(current, field, event.currentTarget.checked)}
+                          checked={identity || view().fields.some((selected) => fieldKey(selected) === key)}
+                          disabled={identity || current().updating}
+                          onChange={(event) => toggleColumn(current(), field, event.currentTarget.checked)}
                         />
                         {fieldLabel(field)}
                       </label>
@@ -752,22 +758,23 @@ export function SavedViewPanel(props: {
                 </fieldset>
                 <fieldset>
                   <legend>Column order</legend>
-                  <For each={current.view.fields}>{(field, index) => {
-                    const identity = typeof field !== "string" && field.file === "name";
+                  <For each={view().fields.map(fieldKey)}>{(key, index) => {
+                    const field = fieldFromKey(view().fields, key)!;
+                    const identity = key === "file:name";
                     return (
                       <div class="saved-view-column-order">
                         <span>{fieldLabel(field)}</span>
                         <button
                           type="button"
                           aria-label={`Move ${fieldLabel(field)} earlier`}
-                          disabled={identity || current.updating || index() <= 1}
-                          onClick={() => moveColumn(current, index(), -1)}
+                          disabled={identity || current().updating || index() <= 1}
+                          onClick={() => moveColumn(current(), index(), -1)}
                         >↑</button>
                         <button
                           type="button"
                           aria-label={`Move ${fieldLabel(field)} later`}
-                          disabled={identity || current.updating || index() >= current.view.fields.length - 1}
-                          onClick={() => moveColumn(current, index(), 1)}
+                          disabled={identity || current().updating || index() >= view().fields.length - 1}
+                          onClick={() => moveColumn(current(), index(), 1)}
                         >↓</button>
                       </div>
                     );
@@ -782,13 +789,13 @@ export function SavedViewPanel(props: {
                   Sort rows by
                   <select
                     aria-label="Sort rows by"
-                    value={current.view.sort[0] ? fieldKey(sortField(current.view.sort[0])) : current.isInline ? "file:name" : ""}
-                    disabled={current.updating}
-                    onChange={(event) => updateSort(current, event.currentTarget.value)}
+                    value={view().sort[0] ? fieldKey(sortField(view().sort[0])) : current().isInline ? "file:name" : ""}
+                    disabled={current().updating}
+                    onChange={(event) => updateSort(current(), event.currentTarget.value)}
                   >
                     <option value="">Default order</option>
-                    <For each={displayColumns(current)}>{(field) => (
-                      <option value={fieldKey(field)}>{fieldLabel(field)}</option>
+                    <For each={optionKeys()}>{(key) => (
+                      <option value={key}>{fieldLabel(fieldFromKey(options(), key)!)}</option>
                     )}</For>
                   </select>
                 </label>
@@ -796,9 +803,9 @@ export function SavedViewPanel(props: {
                   Direction
                   <select
                     aria-label="Sort direction"
-                    value={current.view.sort[0]?.dir ?? "asc"}
-                    disabled={current.updating}
-                    onChange={(event) => updateSortDirection(current, event.currentTarget.value as "asc" | "desc")}
+                    value={view().sort[0]?.dir ?? "asc"}
+                    disabled={current().updating}
+                    onChange={(event) => updateSortDirection(current(), event.currentTarget.value as "asc" | "desc")}
                   >
                     <option value="asc">Ascending</option>
                     <option value="desc">Descending</option>
@@ -813,27 +820,27 @@ export function SavedViewPanel(props: {
               press={() => (filterOpen() ? closeFilter() : setFilterOpen(true))}
             />
             <IconButton
-              label={flat?.kind === "list" ? "Show as table" : "Show as list"}
-              icon={flat?.kind === "list" ? TableViewIcon : ListViewIcon}
-              press={() => setLookAs(flat?.kind === "list" ? "table" : "list")}
+              label={flat()?.kind === "list" ? "Show as table" : "Show as list"}
+              icon={flat()?.kind === "list" ? TableViewIcon : ListViewIcon}
+              press={() => setLookAs(flat()?.kind === "list" ? "table" : "list")}
             />
             <IconButton
               label="Reset columns"
               icon={ResetIcon}
-              disabled={current.updating
+              disabled={current().updating
                 || (!hasPanelPreferences()
-                  && JSON.stringify(current.view.fields) === JSON.stringify(withIdentityField(current.defaultFields))
-                  && JSON.stringify(current.view.sort) === JSON.stringify(current.defaultSort))}
-              press={() => resetPanelPreferences(current)}
+                  && JSON.stringify(view().fields) === JSON.stringify(withIdentityField(current().defaultFields))
+                  && JSON.stringify(view().sort) === JSON.stringify(current().defaultSort))}
+              press={() => resetPanelPreferences(current())}
             />
             <IconButton
               class="saved-view-save-button"
               label="Save as view"
               icon={SaveViewIcon}
-              disabled={state.readOnly || current.updating}
+              disabled={state.readOnly || current().updating}
               press={() => {
-                setSaveName(current.view.name);
-                setSaveId(safeViewId(current.view.name));
+                setSaveName(view().name);
+                setSaveId(safeViewId(view().name));
                 setSaveStatus(null);
                 setControlError(null);
                 setSaveFormOpen(true);
@@ -843,7 +850,7 @@ export function SavedViewPanel(props: {
             <Show when={controlError()}>{(message) => <span role="alert">{message()}</span>}</Show>
           </header>
           <Show when={saveFormOpen()}>
-            <form class="saved-view-save-form" onSubmit={(event) => { event.preventDefault(); void saveAsView(current); }}>
+            <form class="saved-view-save-form" onSubmit={(event) => { event.preventDefault(); void saveAsView(current()); }}>
               <label>
                 View name
                 <input aria-label="View name" value={saveName()} onInput={(event) => setSaveName(event.currentTarget.value)} />
@@ -859,19 +866,35 @@ export function SavedViewPanel(props: {
             </form>
           </Show>
         </Show>
-        {renderer}
-        <Show when={current.nextCursor !== null}>
+        {/* A newly typed filter is a new search, which starts at the top. */}
+        <Show when={JSON.stringify([flat()?.kind ?? "tree", current().filter])} keyed>
+          {(_drawn) => renderer()}
+        </Show>
+        <Show when={current().nextCursor !== null}>
           <button
             class="saved-view-load-more"
             type="button"
-            disabled={current.loadingMore}
-            onClick={() => void loadMore(current)}
+            disabled={current().loadingMore}
+            onClick={() => void loadMore(current())}
           >
-            {current.loadingMore ? "Loading…" : "Load more entries"}
+            {current().loadingMore ? "Loading…" : "Load more entries"}
           </button>
         </Show>
       </section>
     );
+  }
+
+  /** A load for the ready view, or the state to say something about. Only a change rebuilds. */
+  const stage = createMemo(() => {
+    const current = panelState();
+    return current.status === "ready" ? current.loadKey : current;
+  });
+  const content = createMemo(() => {
+    const current = stage();
+    if (typeof current === "string") return untrack(readyView);
+    if (current.status === "loading") return <PanelNotice kind="loading" text="Loading view…" />;
+    if (current.status === "message") return <PanelNotice kind="empty" text={current.text} />;
+    return <PanelNotice kind="error" text={current.text} retry={() => setReload((count) => count + 1)} />;
   });
 
   return (
@@ -879,7 +902,7 @@ export function SavedViewPanel(props: {
       class="saved-view-panel-host"
       data-view-kind={panelViewKind()}
     >
-      {/* Outside the drawn view, which is rebuilt on every new result and would drop the cursor. */}
+      {/* Outside the drawn view, which another load replaces. */}
       <Show when={filterOpen() && (panelViewKind() === "list" || panelViewKind() === "table")}>
         <div class="saved-view-save-form" role="search">
           <input
