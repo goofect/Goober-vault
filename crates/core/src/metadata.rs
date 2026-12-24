@@ -79,6 +79,7 @@ use source_edits::*;
 use task_statuses::*;
 #[allow(unused_imports)]
 use yaml_text::*;
+pub(crate) use yaml_text::{frontmatter_bounds, line_table};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]

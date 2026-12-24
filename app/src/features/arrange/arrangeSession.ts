@@ -210,7 +210,7 @@ export function createArrangeSession(size: Accessor<{ w: number; h: number }>) {
 
   const change = (next: Tree, message = "", later = false) => changePlan({ tree: next }, message, later);
 
-  const step = async (direction: "undo" | "redo") => {
+  const stepOnce = async (direction: "undo" | "redo") => {
     await flush();
     const stack = direction === "undo" ? undoStack() : redoStack();
     const entry = stack.at(-1);
@@ -231,6 +231,10 @@ export function createArrangeSession(size: Accessor<{ w: number; h: number }>) {
       await load(errorText(error));
     }
   };
+
+  /** One step at a time: each needs the file as the one before left it. */
+  let stepping = Promise.resolve();
+  const step = (direction: "undo" | "redo") => stepping = stepping.then(() => stepOnce(direction));
 
   const goTo = async (id: string | null, note = "") => {
     await flush();

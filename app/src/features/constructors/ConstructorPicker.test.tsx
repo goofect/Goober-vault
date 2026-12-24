@@ -160,6 +160,15 @@ describe("constructor picker", () => {
     expect(onCreatePlainNote).toHaveBeenCalledOnce();
   });
 
+  it("names the note a link would create", async () => {
+    hostMock.constructorSelection.mockResolvedValue({ schema_ids: [], selected_schema_id: null });
+    dispose = render(() => <ConstructorPicker />, root);
+
+    openConstructorPicker({ title: "Alpha item", onCreatePlainNote: vi.fn() });
+
+    await vi.waitFor(() => expect(root.querySelector("[role='status']")?.textContent).toContain("“Alpha item” will be a plain note."));
+  });
+
   it("ignores an earlier response when two picker requests race", async () => {
     let resolveFirst!: (selection: ConstructorSelection) => void;
     let resolveSecond!: (selection: ConstructorSelection) => void;

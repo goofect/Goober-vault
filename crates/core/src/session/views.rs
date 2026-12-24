@@ -2,6 +2,19 @@
 
 use super::*;
 
+/// The ID a panel's own query runs under. A panel without an `id` takes one from where it
+/// sits, such as `main:/root:table`, which is no view ID: those run under a digest of it.
+fn panel_view_id(panel_id: &str) -> String {
+    if crate::views::safe_view_id(panel_id) {
+        panel_id.to_string()
+    } else {
+        format!(
+            "panel-{}",
+            &blake3::hash(panel_id.as_bytes()).to_hex()[..16]
+        )
+    }
+}
+
 impl VaultSession {
     /// Runs a typed query against one published index and vault snapshot.
     pub fn query(&self, request: &QueryRequest) -> Result<crate::query::QueryPage> {
@@ -770,7 +783,7 @@ impl VaultSession {
                 _ => None,
             };
             crate::views::SavedViewSpec {
-                id: id.into(),
+                id: panel_view_id(id),
                 name: name.into(),
                 kind,
                 source,
@@ -808,12 +821,17 @@ impl VaultSession {
         };
         let _published = self.shared.published.read().unwrap();
         let vault = self.shared.vault.read().unwrap().clone();
-        self.shared.reader.lock().unwrap().run_saved_view_filtered(
+        let mut result = self.shared.reader.lock().unwrap().run_saved_view_filtered(
             &vault,
             &request_view,
             request.filter.as_deref(),
             &|| false,
-        )
+        )?;
+        // The panel asked by its own ID and checks the answer by it.
+        if result.view_id == panel_view_id(&request.panel_id) {
+            result.view_id = request.panel_id.clone();
+        }
+        Ok(result)
     }
 
     /// Saves a declared panel using its source from the layout file, without receiving its
