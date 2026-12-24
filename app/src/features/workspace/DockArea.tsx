@@ -235,8 +235,15 @@ export function DockArea(props: DockAreaProps) {
     hostElement.addEventListener("click", onTabClick, true);
     window.addEventListener("keyup", onTabKeyUp, true);
     window.addEventListener("blur", clearKeyboardTabSelection);
+    // Dockview reports a change made inside a person's pick as theirs too (the list of hidden
+    // tabs picks that way), so the changes made here come back and must not count as new picks.
+    let switching = false;
+    const show = (target: { api: { setActive(): void } }) => {
+      switching = true;
+      try { target.api.setActive(); } finally { switching = false; }
+    };
     const activeListener = dock.onDidActivePanelChange(({ panel, origin }) => {
-      if (!panel) return;
+      if (!panel || switching) return;
       const groupId = panel.group.id;
       const previousPanelId = activePanelsByGroup.get(groupId);
       if (origin !== "user") {
@@ -259,12 +266,12 @@ export function DockArea(props: DockAreaProps) {
         return;
       }
       const revision = nextActivePanelRevision(groupId);
-      previousPanel.api.setActive();
+      show(previousPanel);
       runWorkspaceTransition(() => {
         if (activePanelRevisionsByGroup.get(groupId) !== revision) return;
         const activePanel = dock.getPanel(panel.id);
         if (!activePanel || activePanel.group.id !== groupId) return;
-        activePanel.api.setActive();
+        show(activePanel);
         activePanelsByGroup.set(groupId, activePanel.id);
         update(activePanel);
       });

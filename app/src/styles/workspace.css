@@ -249,8 +249,11 @@
     --dv-drag-over-background-color: var(--selection);
     --dv-drag-over-border-color: var(--accent);
     --dv-drag-over-border: 2px solid var(--accent);
+    /* Dockview's own themes set this. Without it the list of hidden tabs opens behind the panel. */
+    --dv-overlay-z-index: var(--layer-popover);
   }
   .workspace-theme .dv-tabs-and-actions-container { border-bottom: var(--border-width) solid var(--border-subtle); }
+  .workspace-theme .dv-tabs-overflow-container { border-color: var(--border-subtle); box-shadow: var(--shadow); }
   .workspace-theme .dv-tabs-container { align-items: flex-end; gap: var(--space); padding-inline: calc(3 * var(--space)); }
   /* The open panel's name stands on a thicker piece of the bar's own line. */
   .workspace-theme .dv-tabs-container .dv-tab { height: calc(var(--row-height) + var(--space)); padding-inline: calc(3 * var(--space)); border-bottom: 2px solid transparent; }

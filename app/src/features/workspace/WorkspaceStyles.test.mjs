@@ -63,6 +63,10 @@ describe("application overlay styles", () => {
     expect(rule(".query-list-option")).toMatch(/\bbox-border\b/);
   });
 
+  it("puts the list of hidden tabs above the panel", () => {
+    expect(rule(".workspace-theme")).toMatch(/--dv-overlay-z-index:\s*var\(--layer-popover\);/);
+  });
+
   it("scrolls the layout file dialog's body in a narrow window, so Save and Cancel stay in reach", () => {
     const styles = readFileSync("src/styles/components.css", "utf8");
     const narrow = styles.slice(styles.indexOf("@media (max-width: 42rem)"));
