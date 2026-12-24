@@ -5,6 +5,7 @@
 import { createSignal } from "solid-js";
 import { errorText, host, type RenameReport, type TreeEntry } from "../../host";
 import { openCreated, setState, state } from "../../state/vault";
+import { saveOpenNotes } from "../editor/registry";
 
 /** The tree row being renamed in place, if any. A read-only vault starts no rename. */
 export const [renaming, setRenamingPath] = createSignal<string | null>(null);
@@ -94,6 +95,7 @@ function reportMove(r: RenameReport, verb: string) {
 export async function moveTo(from: string, to: string) {
   if (to === from) return;
   try {
+    await saveOpenNotes();
     const r = await host.pathRename(from, to);
     if (state.cursor === from) setState("cursor", to);
     reportMove(r, parentOf(from) === parentOf(to) ? `Renamed to ${to.split("/").pop()}` : `Moved to ${parentOf(to) || "the top of the folder"}`);
@@ -112,6 +114,7 @@ export async function renameFromTitle(path: string, name: string) {
   }
   const to = (path.includes("/") ? path.slice(0, path.lastIndexOf("/") + 1) : "") + `${name}.md`;
   try {
+    await saveOpenNotes();
     const r = await host.pathRename(path, to);
     if (state.cursor === path) setState("cursor", to);
     if (titleFocus() === path) setTitleFocus(null);
@@ -130,6 +133,7 @@ export async function commitRename(entry: TreeEntry, typed: string) {
 
 export async function undoRename() {
   try {
+    await saveOpenNotes();
     const r = await host.renameUndo();
     setLastRename(null);
     const [back] = r.moved;

@@ -1002,6 +1002,53 @@ fn next(rx: &Receiver<Vec<VaultEvent>>) -> Vec<VaultEvent> {
         .expect("an event batch")
 }
 
+/// The batches published until one reports `from` renamed to `to`, that one included.
+fn until_renamed(rx: &Receiver<Vec<VaultEvent>>, from: &str, to: &str) -> Vec<VaultEvent> {
+    let mut seen = Vec::new();
+    loop {
+        seen.extend(next(rx));
+        if seen.iter().any(|event| {
+            matches!(event, VaultEvent::FileRenamed { from: f, to: t, .. } if f == from && t == to)
+        }) {
+            return seen;
+        }
+    }
+}
+
+fn reports_change(dir: &tempfile::TempDir, events: &[VaultEvent], note: &str) -> bool {
+    let hash = blake3::hash(&fs::read(dir.path().join(note)).unwrap())
+        .to_hex()
+        .to_string();
+    events.iter().any(|event| {
+        matches!(event, VaultEvent::FileChanged { path, revision } if path == note && revision.hash == hash)
+    })
+}
+
+#[test]
+fn an_in_app_rename_reports_the_links_it_rewrote_in_the_renamed_note() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("group")).unwrap();
+    fs::write(dir.path().join("Alpha.md"), "a [[Alpha]]\n\nbody\n").unwrap();
+    fs::write(dir.path().join("group/Beta.md"), "see [[group/Gamma]]\n").unwrap();
+    fs::write(dir.path().join("group/Gamma.md"), "no links\n").unwrap();
+    let (_idx, session, events) = open(&dir);
+
+    // An open editor follows the rename, so it must hear that the bytes changed too.
+    session.rename("Alpha.md", "Omega.md").unwrap();
+    let seen = until_renamed(&events, "Alpha.md", "Omega.md");
+    assert!(reports_change(&dir, &seen, "Omega.md"), "{seen:?}");
+
+    session.undo_rename().unwrap();
+    let seen = until_renamed(&events, "Omega.md", "Alpha.md");
+    assert!(reports_change(&dir, &seen, "Alpha.md"), "{seen:?}");
+
+    session.rename("group", "moved").unwrap();
+    let seen = until_renamed(&events, "group/Beta.md", "moved/Beta.md");
+    assert!(reports_change(&dir, &seen, "moved/Beta.md"), "{seen:?}");
+    // A moved note whose bytes did not change is only renamed.
+    assert!(!reports_change(&dir, &seen, "moved/Gamma.md"), "{seen:?}");
+}
+
 #[test]
 fn save_completes_while_a_large_vault_index_pass_is_active() {
     let temp = tempfile::tempdir().unwrap();
