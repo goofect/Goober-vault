@@ -1,0 +1,50 @@
+/* The conflict comparison, loaded with the component. The banner that holds it scrolls
+   (editor.css), so its confirm button sticks to the bottom of what is in view. */
+@layer editor {
+  .editor-three-way { flex: 1 0 100%; min-width: 0; padding-top: calc(2 * var(--space)); }
+  .editor-three-way-head { display: flex; align-items: center; justify-content: space-between; gap: calc(3 * var(--space)); }
+  .editor-three-way-head h3 { margin: 0; font-family: var(--font-ui); font-size: var(--label-size); }
+  .editor-three-way summary { padding-block: var(--space); font-family: var(--font-ui); font-size: var(--label-size); cursor: pointer; }
+  .editor-three-way-versions,
+  .editor-three-way-hunk-versions { display: grid; gap: calc(2 * var(--space)); grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .editor-three-way-versions figure,
+  .editor-three-way-hunk-versions figure { min-width: 0; margin: 0; }
+  .editor-three-way-versions figcaption,
+  .editor-three-way-hunk-versions figcaption { color: var(--text-secondary); font-family: var(--font-ui); font-size: var(--label-size); }
+  .editor-three-way-versions pre,
+  .editor-three-way-hunk-versions pre {
+    margin: 0;
+    padding: calc(2 * var(--space));
+    overflow: auto;
+    max-height: 14rem;
+    background: var(--surface-elevated);
+    border: var(--border-width) solid var(--border-subtle);
+    border-radius: var(--radius);
+    font-family: var(--font-code);
+    font-size: var(--code-size);
+    white-space: pre-wrap;
+  }
+  .editor-three-way-hunks { display: grid; gap: calc(2 * var(--space)); padding-left: calc(6 * var(--space)); }
+  .editor-three-way-hunks fieldset {
+    display: grid;
+    gap: calc(2 * var(--space));
+    min-width: 0;
+    padding: calc(3 * var(--space));
+    border: var(--border-width) solid var(--border-subtle);
+    border-radius: var(--radius);
+  }
+  .editor-three-way-hunks legend { padding-inline: var(--space); font-family: var(--font-ui); font-size: var(--label-size); }
+  .editor-three-way-hunks label { display: flex; align-items: center; gap: calc(2 * var(--space)); }
+  .editor-three-way-hunks input { accent-color: var(--accent); }
+  .editor-three-way-message { color: var(--danger); }
+  .editor-three-way-footer {
+    position: sticky;
+    bottom: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: calc(2 * var(--space));
+    padding-block: calc(2 * var(--space));
+    background: var(--danger-bg);
+  }
+}
