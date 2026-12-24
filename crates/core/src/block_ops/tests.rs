@@ -2209,3 +2209,66 @@ fn extraction_plans_when_the_source_note_links_to_what_moves() {
         assert!(after.contains("![[Gamma]]"), "{after:?}");
     }
 }
+
+/// A heading link may name a heading by any tail of its path, as following it does.
+#[test]
+fn extraction_repairs_a_heading_link_that_names_part_of_the_path() {
+    let vault_dir = tempfile::tempdir().unwrap();
+    let local_dir = tempfile::tempdir().unwrap();
+    let source_text = "# Alpha\n\n## Part one\n\ntext\n\n### Sub\n\nmore\n";
+    fs::write(vault_dir.path().join("Alpha.md"), source_text).unwrap();
+    fs::write(
+        vault_dir.path().join("Refs.md"),
+        "[[Alpha#Part one#Sub]] [[Alpha#part ONE#sub|x]] [[Alpha#Sub]] [[Alpha#Alpha#Part one]] [[Alpha#one#Sub]]\n",
+    )
+    .unwrap();
+    let vault = Vault::open(vault_dir.path()).unwrap();
+    let catalog = Catalog::open(
+        vault_dir.path(),
+        &local_dir.path().join("catalog-device.json"),
+    )
+    .unwrap();
+    let source_file = vault.read_note("Alpha.md").unwrap();
+    let analysis = analyze(source_text);
+    let fingerprints = catalog.fingerprints("Alpha.md", source_text, &analysis);
+    let ids = catalog
+        .identities_or_provisional(&fingerprints, source_text)
+        .unwrap();
+    let ordinal = analysis
+        .blocks
+        .iter()
+        .position(|block| block.heading_path.as_deref() == Some("Alpha#Part one"))
+        .unwrap();
+    let (mut index, _) = crate::index::Index::open(&local_dir.path().join("index.sqlite")).unwrap();
+    index.sync_with_catalog(&vault, &catalog).unwrap();
+
+    let plan = plan_block_extract(
+        &vault,
+        &catalog,
+        &index.reader().unwrap(),
+        BlockExtractRequest {
+            source: BlockRef {
+                note: "Alpha.md".into(),
+                block_id: ids[ordinal].clone(),
+            },
+            destination: "Gamma.md".into(),
+            title: "Gamma".into(),
+            skeleton: String::new(),
+            expected_source: source_file.revision,
+            carry_over: Vec::new(),
+        },
+    )
+    .unwrap();
+    commit_block_extract(
+        &vault,
+        &catalog,
+        &local_dir.path().join("move-journals"),
+        plan,
+    )
+    .unwrap();
+
+    assert_eq!(
+        fs::read_to_string(vault_dir.path().join("Refs.md")).unwrap(),
+        "[[Gamma#Gamma#Sub]] [[Gamma#Gamma#Sub|x]] [[Gamma#Gamma#Sub]] [[Gamma#Gamma]] [[Alpha#one#Sub]]\n"
+    );
+}
