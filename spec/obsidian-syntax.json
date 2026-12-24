@@ -25,15 +25,15 @@
     },
     {
       "name": "aliased links in a table escape their bar",
-      "markdown": "| a | b |\n|---|---|\n| [[Note\\|alias]] | ![[pic.png\\|300]] |",
+      "markdown": "| a | b |\n|---|---|\n| [[Note\\|alias]] | [[Folder/Other\\|300]] |",
       "links": [
         [
           "wikilink",
           "Note"
         ],
         [
-          "embed",
-          "pic.png"
+          "wikilink",
+          "Folder/Other"
         ]
       ]
     },
