@@ -726,6 +726,121 @@ describe("text that is not on disk yet", () => {
   });
 });
 
+describe("drafts of text that cannot be saved", () => {
+  async function setupDrafts(text = "hello") {
+    const all = setup();
+    all.disk.text = text;
+    const drafts = new Map<string, string>();
+    all.s.keepDraftsIn({
+      put: async (path, value) => void drafts.set(path, value),
+      remove: async (path) => void drafts.delete(path),
+    });
+    await all.s.load();
+    return { ...all, drafts };
+  }
+
+  /** A conflicted note: "hello mine" in the editor, "external" on disk. */
+  async function conflicted() {
+    const all = await setupDrafts();
+    all.buf.type(" mine");
+    await all.s.handleEvent({ type: "file_changed", path: "Note.md", revision: all.disk.external("external") });
+    return all;
+  }
+
+  it("stores the text of a conflicted note, and what is typed after, without writing the file", async () => {
+    const { disk, buf, drafts } = await conflicted();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(drafts.get("Note.md")).toBe("hello mine");
+    buf.type(" more");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(drafts.get("Note.md")).toBe("hello mine more");
+    expect(disk.text).toBe("external");
+    expect(disk.saves).toEqual([]);
+  });
+
+  it("stores a conflicted draft at a bounded interval while typing never pauses", async () => {
+    const { buf, drafts } = await conflicted();
+    for (let i = 0; i < 40; i++) {
+      buf.type("w");
+      await vi.advanceTimersByTimeAsync(500);
+    }
+    expect(drafts.get("Note.md")!.length).toBeGreaterThanOrEqual("hello mine".length + 30);
+  });
+
+  it("keeps the line endings and BOM of the note in its draft", async () => {
+    const { disk, buf, s, drafts } = await setupDrafts("\uFEFFa\r\nb\r\n");
+    buf.type("c\n");
+    await s.handleEvent({ type: "file_changed", path: "Note.md", revision: disk.external("x") });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(drafts.get("Note.md")).toBe("\uFEFFa\r\nb\r\nc\r\n");
+  });
+
+  it("stores the text of a note that was removed outside", async () => {
+    const { disk, buf, s, drafts } = await setupDrafts();
+    buf.type(" mine");
+    disk.missing = true;
+    await s.handleEvent({ type: "file_removed", path: "Note.md" });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(drafts.get("Note.md")).toBe("hello mine");
+  });
+
+  it("stores the text of a note whose save failed, and drops it once a save succeeds", async () => {
+    const { disk, buf, s, drafts } = await setupDrafts();
+    const save = disk.save.bind(disk);
+    disk.save = async () => { throw { code: "io", message: "not permitted" }; };
+    buf.type("!");
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(s.status().kind).toBe("error");
+    expect(drafts.get("Note.md")).toBe("hello!");
+    disk.save = save;
+    await s.save();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(disk.text).toBe("hello!");
+    expect([...drafts]).toEqual([]);
+  });
+
+  it("drops the draft when the person takes the disk version or keeps theirs", async () => {
+    for (const choose of ["reloadFromDisk", "keepMine"] as const) {
+      const { s, drafts } = await conflicted();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(drafts.size).toBe(1);
+      await s[choose]();
+      await vi.advanceTimersByTimeAsync(0);
+      expect([...drafts]).toEqual([]);
+    }
+  });
+
+  it("drops a restored draft once it is resolved", async () => {
+    const { disk, s, drafts } = await setupDrafts();
+    drafts.set("Note.md", "kept");
+    s.restore("kept");
+    await s.keepMine();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(disk.text).toBe("kept");
+    expect([...drafts]).toEqual([]);
+  });
+
+  it("moves the draft with a note renamed in the app", async () => {
+    const { s, drafts } = await conflicted();
+    await vi.advanceTimersByTimeAsync(1000);
+    await s.handleEvent({ type: "file_renamed", from: "Note.md", to: "Moved.md", in_app: true });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect([...drafts]).toEqual([["Moved.md", "hello mine"]]);
+  });
+
+  it("stores nothing for a note that failed to open", async () => {
+    const all = setup();
+    const put = vi.fn(async () => {});
+    all.s.keepDraftsIn({ put, remove: async () => {} });
+    all.disk.missing = true;
+    const loading = all.s.load();
+    await vi.advanceTimersByTimeAsync(5000);
+    await loading;
+    expect(put).not.toHaveBeenCalled();
+    expect(await all.s.close()).toBeNull();
+  });
+});
+
 describe("linkAt", () => {
   it("finds the wikilink or Markdown link under the cursor", () => {
     const line = "See [[Save contract|the contract]] and [docs](Notes%20app.md#Index).";
