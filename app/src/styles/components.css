@@ -308,9 +308,9 @@
   }
   .layout-editor-actions button:disabled { opacity: 0.55; }
   @media (max-width: 42rem) {
-    .layout-editor-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(7rem, 0.35fr) minmax(12rem, 1fr); }
+    .layout-editor-body { grid-template-columns: minmax(0, 1fr); grid-auto-rows: max-content; overflow: auto; }
     .layout-editor-outline { border-right: 0; border-bottom: var(--border-width) solid var(--border-subtle); }
-    .layout-editor-content { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(calc(5 * var(--row-height)), 0.75fr) minmax(12rem, 1fr); }
+    .layout-editor-content { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto 12rem; }
     .layout-editor-preview { grid-column: 1; grid-row: 2; }
     .layout-editor-json-column { grid-column: 1; grid-row: 3; }
   }
