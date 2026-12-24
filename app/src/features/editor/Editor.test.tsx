@@ -162,6 +162,21 @@ describe("Editor constructor triggers", () => {
     expect(onFollowLink).toHaveBeenCalledWith("Missing", 6, false);
   });
 
+  it("does not follow a link for a click past the end of its line", async () => {
+    const onFollowLink = vi.fn();
+    // CodeMirror's own mouse selection measures text, which jsdom cannot.
+    Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
+    const { view } = await open("Alpha.md", "See [[Missing|the link]]", () => 1, { onFollowLink });
+    await vi.waitFor(() => expect(document.querySelector(".cm-lp-link")).not.toBeNull());
+    // Right of the text, the pointer is on the line itself and the nearest position is its end,
+    // which is also where the link ends.
+    view.posAtCoords = () => view.state.doc.length;
+    const event = new MouseEvent("mousedown", { button: 0, bubbles: true, cancelable: true });
+    view.contentDOM.querySelector(".cm-line")!.dispatchEvent(event);
+
+    expect(onFollowLink).not.toHaveBeenCalled();
+  });
+
   it("opens /instantiate for the named schema and removes the command only after creation", async () => {
     let created: (() => void) | undefined;
     const onInstantiate = vi.fn((_schemaId: string, markCreated: () => void) => { created = markCreated; });
