@@ -100,7 +100,11 @@ export function CommandPalette(props: CommandPaletteProps = {}) {
   const onKeyDown = (event: KeyboardEvent) => {
     if (composing(event)) return;
     const count = items().length;
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    // A search field keeps Escape for itself in WebKit, so the dialog never hears it.
+    if (event.key === "Escape") {
+      event.preventDefault();
+      dialog.close();
+    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       if (count === 0) return;
       event.preventDefault();
       const step = event.key === "ArrowDown" ? 1 : -1;

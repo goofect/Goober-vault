@@ -175,6 +175,22 @@ describe("command palette", () => {
     setState("layoutRegistry", null);
   });
 
+  it("closes on Escape, but not while a character is being composed", () => {
+    dispose = render(() => <CommandPalette commands={[]} />, root);
+    registeredCommands.find((command) => command.id === "palette.open")!.run();
+    const dialog = root.querySelector("dialog")!;
+    const escape = (init: KeyboardEventInit = {}) => {
+      const event = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, ...init });
+      root.querySelector("input")!.dispatchEvent(event);
+      return event;
+    };
+
+    escape({ isComposing: true });
+    expect(dialog.open).toBe(true);
+    expect(escape().defaultPrevented).toBe(true);
+    expect(dialog.open).toBe(false);
+  });
+
   it("returns focus to the element that opened the palette", () => {
     const opener = document.createElement("button");
     opener.textContent = "Open";
