@@ -4,7 +4,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { ask, message, open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { read, adopt, generation, setEventChannel } from "../transport";
-import type { AppliedWindowMaterial, FreeFormCssLoad, LookChange, LookTarget, Metrics, NoteLooks, ThemeList, ThemeLoad, VaultEnvelope, VaultEvent } from "../types";
+import type { AppliedWindowMaterial, FreeFormCssLoad, LookChange, LookTarget, Metrics, NoteLooks, ThemeDocument, ThemeList, ThemeLoad, VaultEnvelope, VaultEvent } from "../types";
 
 export const shellApi = {
   async pickFolder(title = "Open folder"): Promise<string | null> {
@@ -39,6 +39,11 @@ export const shellApi = {
   themeActive: (layoutTheme: string | null = null) => read<ThemeLoad>("theme_active", { layoutTheme }),
   themeList: () => read<ThemeList>("theme_list"),
   themeChoose: (id: string | null) => invoke<void>("theme_choose", { id, generation }),
+  /** A theme's content as its file writes it (REQ-WRK-55). */
+  themeRead: (id: string) => read<ThemeDocument>("theme_read", { id }),
+  themePreview: (document: ThemeDocument) => read<ThemeLoad>("theme_preview", { document }),
+  themeSave: (before: ThemeDocument, after: ThemeDocument) => invoke<void>("theme_save", { before, after, generation }),
+  themeCreate: (name: string, copyOf: string | null) => invoke<ThemeDocument>("theme_create", { name, copyOf, generation }),
   /** The vault's own stylesheet, filtered by the core, when this device's switch is on. */
   freeFormCssLoad: () => read<FreeFormCssLoad>("free_form_css_load"),
   freeFormCssSetEnabled: (enabled: boolean) =>

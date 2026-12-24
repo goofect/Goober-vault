@@ -8,6 +8,7 @@ import { state } from "./state/vault";
 import { defineRelationRequest, defineTypeRequest, newConceptRequest } from "./features/definitions/dialogState";
 import { libraryOpen } from "./features/library/state";
 import { lookPanelFor } from "./features/looks/looks";
+import { themeEditorOpen } from "./features/theme/editorOpen";
 import { arrangeOpen } from "./features/arrange/arrangeState";
 import { layoutMakerOpen } from "./features/workspace/layoutMakerState";
 
@@ -20,6 +21,7 @@ const NewConceptDialog = lazy(() => import("./features/definitions/NewConceptDia
 const ExtractDialog = lazy(() => import("./features/extract/ExtractDialog").then(({ ExtractDialog: component }) => ({ default: component })));
 const LayoutEditor = lazy(() => import("./features/workspace/LayoutEditor").then(({ LayoutEditor: component }) => ({ default: component })));
 const LayoutMaker = lazy(() => import("./features/workspace/LayoutMaker").then(({ LayoutMaker: component }) => ({ default: component })));
+const ThemeEditor = lazy(() => import("./features/theme/editor/ThemeEditor").then(({ ThemeEditor: component }) => ({ default: component })));
 const LookPanel = lazy(() => import("./features/looks/LookPanel").then(({ LookPanel: component }) => ({ default: component })));
 const LibraryDrawer = lazy(() => import("./features/library/LibraryDrawer").then(({ LibraryDrawer: component }) => ({ default: component })));
 
@@ -32,7 +34,7 @@ export function App() {
       aria-busy={state.opening}
       data-library-open={libraryOpen() ? "" : undefined}
       data-layout-maker-open={layoutMakerOpen() ? "" : undefined}
-      data-look-open={lookPanelFor() ? "" : undefined}
+      data-look-open={lookPanelFor() || themeEditorOpen() ? "" : undefined}
     >
       {/* Before the workspace when on top, so reading and Tab order match what is seen. */}
       <Show when={statusPlace() === "top"}>
@@ -85,6 +87,12 @@ export function App() {
             <LookPanel styled={styled()} />
           </Suspense>
         )}
+      </Show>
+      {/* It sits where the style panel does, so a style panel opened over it takes the place. */}
+      <Show when={themeEditorOpen() && !lookPanelFor()}>
+        <Suspense>
+          <ThemeEditor />
+        </Suspense>
       </Show>
       <Suspense>
         <ExtractDialog />
