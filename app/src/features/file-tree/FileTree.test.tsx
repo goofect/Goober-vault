@@ -157,6 +157,66 @@ describe("FileTree", () => {
     view.done();
   });
 
+  it("keeps what was typed in a rename field when a file appears or goes above it", async () => {
+    const view = await scrolledToBottom();
+    const rename = vi.spyOn(appHost, "pathRename").mockResolvedValue({ moved: [], rewritten: [], skipped: [] } as never);
+    const field = () => view.root.querySelector<HTMLInputElement>(".tree-rename")!;
+    const rows = async (next: TreeEntry[]) => {
+      setState("entries", reconcile(next, { key: "path" }));
+      await new Promise((r) => setTimeout(r, 0));
+    };
+    setRenaming("item-95.md");
+    const first = field();
+    first.value = "typed";
+    first.setSelectionRange(2, 2);
+    first.dispatchEvent(new Event("input", { bubbles: true }));
+
+    const added: TreeEntry = { id: 100, path: "added.md", name: "added.md", depth: 0, kind: "note", parent: null };
+    for (const next of [[added, ...entries(100)], entries(100).filter((e) => e.path !== "item-90.md")]) {
+      const before = field();
+      await rows(next);
+      expect(field()).not.toBe(before);
+      expect(field().value).toBe("typed");
+      expect(field().selectionStart).toBe(2);
+      expect(document.activeElement).toBe(field());
+      // Some web views blur a field as it is taken off the page.
+      before.dispatchEvent(new FocusEvent("blur"));
+      await new Promise((r) => setTimeout(r, 0));
+      expect(rename).not.toHaveBeenCalled();
+    }
+
+    field().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(rename.mock.calls).toEqual([["item-95.md", "typed.md"]]);
+
+    // Opened again, the field starts from the file's name.
+    setRenaming("item-95.md");
+    expect(field().value).toBe("item-95");
+    setRenaming(null);
+    rename.mockRestore();
+    view.done();
+  });
+
+  it("renames when the person leaves the field, and leaves focus where they went", async () => {
+    setState("entries", reconcile(entries(3), { key: "path" }));
+    const rename = vi.spyOn(appHost, "pathRename").mockResolvedValue({ moved: [], rewritten: [], skipped: [] } as never);
+    const root = document.createElement("div");
+    const other = document.createElement("button");
+    document.body.append(root, other);
+    const dispose = render(() => <FileTree />, root);
+    await new Promise((r) => setTimeout(r, 50));
+    setRenaming("item-1.md");
+    root.querySelector<HTMLInputElement>(".tree-rename")!.value = "left";
+    other.focus();
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(rename.mock.calls).toEqual([["item-1.md", "left.md"]]);
+    expect(document.activeElement).toBe(other);
+    rename.mockRestore();
+    dispose();
+    root.remove();
+    other.remove();
+  });
+
   it("drops the active descendant when its file disappears", async () => {
     setState("entries", entries(3));
     setState("cursor", "item-1.md");
