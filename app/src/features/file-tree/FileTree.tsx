@@ -3,7 +3,7 @@ import { createEffect, createMemo, createSignal, For, Match, onMount, Show, Swit
 import type { TreeEntry } from "../../host";
 import { openNote, setExpanded, setState, state } from "../../state/vault";
 import { onAppearanceChange } from "../../state/appearance";
-import { commitRename, moveTo, newFolder, newNote, renaming, setRenaming, trash } from "./actions";
+import { commitRename, keepRenameDraft, moveTo, newFolder, newNote, renameDraft, renaming, setRenaming, trash } from "./actions";
 import { openMenu, type MenuItem } from "./ContextMenu";
 import { openBeside } from "../tabs/tabState";
 import { composing } from "../../ime";
@@ -73,32 +73,47 @@ function dropFolder(e: TreeEntry): string {
 function RenameField(props: { entry: TreeEntry }) {
   let input!: HTMLInputElement;
   let done = false;
+  const draft = renameDraft?.path === props.entry.path ? renameDraft : null;
+  const remember = () => keepRenameDraft(props.entry.path, input);
   onMount(() => {
     input.focus();
-    input.select();
+    if (draft) input.setSelectionRange(draft.start, draft.end);
+    else input.select();
   });
   const finish = (keep: boolean) => {
     if (done) return;
     done = true;
     if (keep || input.value === editableName(props.entry)) setRenaming(null);
     else void commitRename(props.entry, input.value);
-    document.querySelector<HTMLElement>(".tree")?.focus();
   };
+  const toTree = () => document.querySelector<HTMLElement>(".tree")?.focus();
+  /** Some web views also say "blur" when the field is taken off the page to be drawn again
+   *  elsewhere: that is not the person leaving it. */
+  const left = () => queueMicrotask(() => {
+    if (done || (!input.isConnected && document.querySelector(".tree-rename"))) return;
+    finish(false);
+    // Focus stays where the person put it.
+    if (document.activeElement === document.body) toTree();
+  });
   return (
     <input
       ref={input}
       class="tree-rename"
       aria-label={`Rename ${props.entry.name}`}
-      value={editableName(props.entry)}
+      value={draft?.value ?? editableName(props.entry)}
       spellcheck={false}
+      onInput={remember}
+      onKeyUp={remember}
+      onMouseUp={remember}
       onClick={(ev) => ev.stopPropagation()}
       onKeyDown={(ev) => {
         ev.stopPropagation();
         if (composing(ev)) return;
-        if (ev.key === "Enter") finish(false);
-        else if (ev.key === "Escape") finish(true);
+        if (ev.key !== "Enter" && ev.key !== "Escape") return;
+        finish(ev.key === "Escape");
+        toTree();
       }}
-      onBlur={() => finish(false)}
+      onBlur={left}
     />
   );
 }
