@@ -241,6 +241,7 @@ export function createTransitions(inspector: Inspector, writes: Writes, controls
           inputId={`property-transition-${id.replace(/[^a-zA-Z0-9_-]/g, "-")}`}
           disabled={disabled}
           onChoose={(value) => setTransitionDrafts((values) => ({ ...values, [id]: value }))}
+          onUnsaved={(why) => setMessage(`${field.key} was not saved: ${why}`)}
         />
       );
     }
