@@ -2,7 +2,7 @@
 
 import { createMemo, createResource, For, Show } from "solid-js";
 import { errorText, host, type OutgoingLink } from "../../host";
-import { followLink, openNote, state } from "../../state/vault";
+import { followLink, isRelativeLink, openNote, state } from "../../state/vault";
 import { openConstructorCreation } from "../constructors/actions";
 import { NewNoteIcon } from "../icons";
 import { PanelNotice } from "../states/PanelNotice";
@@ -10,6 +10,8 @@ import { folderName } from "../views/viewField";
 import "./backlinks.css";
 
 const noteName = (path: string) => path.split("/").pop()!.replace(/\.md$/i, "");
+/** Not known to be missing: a `./` link is not resolved, so it is not marked as uncreated. */
+const uncreated = (link: OutgoingLink) => link.missing && !isRelativeLink(link.path);
 
 /** A missing note is offered for creation; opening it first finds one made since. */
 function open(link: OutgoingLink) {
@@ -60,15 +62,15 @@ export function Outgoing(props: { path: string }) {
               <button
                 type="button"
                 class="outgoing-link"
-                data-missing={link.missing ? "" : undefined}
-                aria-label={link.missing ? `${noteName(link.path)}, not created yet` : undefined}
-                data-tip={link.missing ? "Not created yet" : undefined}
+                data-missing={uncreated(link) ? "" : undefined}
+                aria-label={uncreated(link) ? `${noteName(link.path)}, not created yet` : undefined}
+                data-tip={uncreated(link) ? "Not created yet" : undefined}
                 title={link.missing ? undefined : link.path}
                 onClick={() => open(link)}
               >
                 <span class="outgoing-name">{noteName(link.path)}</span>
-                <Show when={folderName(link.path)}>{(folder) => <span class="outgoing-folder">{folder()}</span>}</Show>
-                <Show when={link.missing}><NewNoteIcon aria-hidden="true" /></Show>
+                <Show when={!isRelativeLink(link.path) && folderName(link.path)}>{(folder) => <span class="outgoing-folder">{folder()}</span>}</Show>
+                <Show when={uncreated(link)}><NewNoteIcon aria-hidden="true" /></Show>
               </button>
             </li>
           )}
