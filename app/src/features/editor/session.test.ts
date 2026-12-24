@@ -841,6 +841,55 @@ describe("drafts of text that cannot be saved", () => {
   });
 });
 
+describe("a kept draft of a note that was gone when it was reopened", () => {
+  /** Reopened from "Not saved" while the file is missing, as after NOTES-5's steps. */
+  async function reopenedMissing() {
+    const all = setup();
+    all.disk.missing = true;
+    const loading = all.s.load();
+    await vi.advanceTimersByTimeAsync(5000);
+    await loading;
+    all.s.restore("base DIRTY");
+    expect(all.s.status()).toMatchObject({ kind: "conflict", reason: "removed" });
+    all.disk.missing = false;
+    all.disk.external("base");
+    return all;
+  }
+
+  const ways: [string, (s: EditorSession, disk: FakeDisk) => Promise<void>][] = [
+    ["the file appears again", (s) => s.handleEvent({ type: "file_created", path: "Note.md" })],
+    ["the file is reported changed", (s, disk) => s.handleEvent({ type: "file_changed", path: "Note.md", revision: rev(disk.hash) })],
+    ["\"Check again\" is pressed", (s) => s.checkDisk()],
+    ["an index pass ends", (s) => s.recheckRemoved()],
+  ];
+
+  it.each(ways)("offers the choice when %s", async (_way, notice) => {
+    const { disk, buf, s } = await reopenedMissing();
+    await notice(s, disk);
+    expect(s.status()).toMatchObject({ kind: "conflict", reason: "changed_on_disk" });
+    expect(buf.text).toBe("base DIRTY");
+    expect((await s.conflictSnapshot()).disk).toBe("base");
+    expect(disk.saves).toEqual([]);
+    await s.keepMine();
+    expect(disk.text).toBe("base DIRTY");
+  });
+
+  it("is simply saved when the file returns holding the same text", async () => {
+    const { disk, s } = await reopenedMissing();
+    disk.external("base DIRTY");
+    await s.checkDisk();
+    expect(s.status().kind).toBe("clean");
+    expect(s.dirty).toBe(false);
+  });
+
+  it("stays removed while the file is still missing", async () => {
+    const { disk, s } = await reopenedMissing();
+    disk.missing = true;
+    await s.checkDisk();
+    expect(s.status()).toMatchObject({ kind: "conflict", reason: "removed" });
+  });
+});
+
 describe("linkAt", () => {
   it("finds the wikilink or Markdown link under the cursor", () => {
     const line = "See [[Save contract|the contract]] and [docs](Notes%20app.md#Index).";
