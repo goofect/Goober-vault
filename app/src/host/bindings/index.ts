@@ -258,6 +258,7 @@ export type * from "./ThemeChoice";
 export type * from "./ThemeDiagnostic";
 export type * from "./ThemeDiagnosticKind";
 export type * from "./ThemeDiagnosticSeverity";
+export type * from "./ThemeDocument";
 export type * from "./ThemeList";
 export type * from "./ThemeLoad";
 export type * from "./TransferItem";

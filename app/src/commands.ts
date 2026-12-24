@@ -27,6 +27,7 @@ import { LAYOUT_MAKER_ACTIONS, openLayoutMaker, runLayoutMakerAction } from "./f
 import { goBack, goForward } from "./features/history/noteHistory";
 import { toggleNoteBar } from "./features/workspace/layoutSetting";
 import { chooseTheme, themeList } from "./features/theme/themeChoice";
+import { openThemeEditor } from "./features/theme/editorOpen";
 import { placeStatus, resetStatus, toggleStatusPart } from "./features/metrics/statusSetting";
 import { closeTab, reopenTab, shiftTab, stepTab } from "./features/tabs/noteTabs";
 import { keymapSpecificity, matchesKeymapWhen, type KeymapFocusContext } from "./keymapWhen";
@@ -231,6 +232,8 @@ export const commands: Command[] = [
   { id: "show-tags", title: "Show tags", run: () => showSidebarView("tags") },
   { id: "show-outline", title: "Show outline", run: () => showSidebarView("outline") },
   { id: "toggle-theme", title: "Switch light and dark", keys: "Mod+Shift+H", run: toggleTheme },
+  // Not under `theme.`, which is where the themes to choose from are listed.
+  { id: "edit-theme", title: "Edit theme", run: openThemeEditor },
   { id: "toggle-density", title: "Toggle compact density", run: toggleDensity },
   { id: "css.free_form.enable", title: "Turn on free-form CSS", run: () => switchFreeFormCss(true) },
   // Always listed: it is the way back from a stylesheet that went wrong (REQ-WRK-21).

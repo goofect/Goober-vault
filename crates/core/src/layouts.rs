@@ -2,8 +2,9 @@
 
 use std::collections::HashSet;
 
+use crate::ordered_json::OrderedValue as OrderedLayoutValue;
 use serde::{Deserialize, Serialize};
-use serde_json::{Number, Value};
+use serde_json::Value;
 use ts_rs::TS;
 
 mod arrange;
@@ -363,93 +364,6 @@ pub struct LayoutKeep {
     #[ts(optional)]
     pub height: Option<f64>,
 }
-
-#[derive(Debug, Clone, PartialEq)]
-enum OrderedLayoutValue {
-    Null,
-    Bool(bool),
-    Number(Number),
-    String(String),
-    Array(Vec<Self>),
-    Object(Vec<(String, Self)>),
-}
-
-impl OrderedLayoutValue {
-    fn object(&self) -> Option<&[(String, Self)]> {
-        match self {
-            Self::Object(members) => Some(members),
-            _ => None,
-        }
-    }
-
-    fn object_mut(&mut self) -> Option<&mut Vec<(String, Self)>> {
-        match self {
-            Self::Object(members) => Some(members),
-            _ => None,
-        }
-    }
-
-    fn array(&self) -> Option<&[Self]> {
-        match self {
-            Self::Array(values) => Some(values),
-            _ => None,
-        }
-    }
-
-    fn array_mut(&mut self) -> Option<&mut Vec<Self>> {
-        match self {
-            Self::Array(values) => Some(values),
-            _ => None,
-        }
-    }
-
-    fn get(&self, key: &str) -> Option<&Self> {
-        self.object()?
-            .iter()
-            .find_map(|(member, value)| (member == key).then_some(value))
-    }
-
-    fn get_mut(&mut self, key: &str) -> Option<&mut Self> {
-        self.object_mut()?
-            .iter_mut()
-            .find_map(|(member, value)| (member == key).then_some(value))
-    }
-
-    fn string(&self) -> Option<&str> {
-        match self {
-            Self::String(value) => Some(value),
-            _ => None,
-        }
-    }
-
-    fn insert(&mut self, key: &str, value: Self) -> Result<bool, String> {
-        let members = self
-            .object_mut()
-            .ok_or_else(|| "layout edit target is not an object".to_string())?;
-        if let Some((_, old)) = members.iter_mut().find(|(member, _)| member == key) {
-            if *old == value {
-                return Ok(false);
-            }
-            *old = value;
-            return Ok(true);
-        }
-        members.push((key.to_string(), value));
-        Ok(true)
-    }
-
-    fn remove(&mut self, key: &str) -> bool {
-        let Some(members) = self.object_mut() else {
-            return false;
-        };
-        let Some(index) = members.iter().position(|(member, _)| member == key) else {
-            return false;
-        };
-        members.remove(index);
-        true
-    }
-}
-
-struct OrderedLayoutValueVisitor;
 
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 pub struct LayoutDocument {

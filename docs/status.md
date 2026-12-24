@@ -302,6 +302,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-WRK-52 | verified | `themeChoice.test.ts`, `the_themes_that_load_are_listed_by_name`, `choosing_a_theme_keeps_it_through_renderer_writes_until_cleared` (CI) |
 | REQ-WRK-53 | verified | "shows and hides a side from a command, and says when there is none" in `Workspace.test.tsx` (CI). Tried in the real app on Linux |
 | REQ-WRK-54 | verified | "remembers the strip on this device, and opens it when its name is chosen" in `Workspace.test.tsx` (CI). Tried in the real app on Linux |
+| REQ-WRK-55 | verified | `ThemeEditor.test.tsx`, `a_saved_theme_changes_only_what_was_edited`, `a_theme_save_is_refused_when_the_file_changed_or_a_value_is_wrong`, `a_new_theme_is_empty_or_a_copy_and_never_replaces_a_file`, `a_preview_draws_what_a_save_would` (CI). Tried in the real app on Linux |
 
 ## EXT: Extensions and CLI
 

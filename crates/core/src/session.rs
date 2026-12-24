@@ -2307,6 +2307,7 @@ mod properties;
 mod query_subscriptions;
 mod reading;
 mod schemas;
+mod themes;
 mod views;
 mod workspace;
 

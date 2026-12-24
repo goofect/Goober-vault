@@ -2319,6 +2319,15 @@ A right click on the tabs, the buttons or the background of a space MUST offer t
 - **Basis:** INV-SYNC-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#layouts)
 
+#### REQ-WRK-55: A theme can be edited in the app
+
+A person MUST be able to make a theme, copy one, and change its colors, shapes, typefaces, gradients and shadows without editing a file, and to take a change back. A change MUST be saved only when the theme reader accepts the whole result, and MUST NOT be written over a file that differs from what the editor read. A save MUST keep what it did not change, and the order of the file's members. The app MUST write a theme file only on the person's action.
+
+- **Done when:** `ThemeEditor.test.tsx`, `a_saved_theme_changes_only_what_was_edited`, `a_theme_save_is_refused_when_the_file_changed_or_a_value_is_wrong`, `a_new_theme_is_empty_or_a_copy_and_never_replaces_a_file` and `a_preview_draws_what_a_save_would` pass.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#editing-a-theme)
+
 ### EXT: Extensions and CLI
 
 #### REQ-EXT-01: Extensions run in a sandbox with limits
