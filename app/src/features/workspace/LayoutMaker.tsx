@@ -5,7 +5,7 @@
 
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, type Accessor } from "solid-js";
 import { errorText, host, type LayoutDocument, type LayoutEdit } from "../../host";
-import { setState, state } from "../../state/vault";
+import { refreshLayouts, setState, state } from "../../state/vault";
 import { fallbackLayoutRaw } from "./fallbackLayout";
 import { deviceSplitWeights } from "./deviceSplitWeights";
 import { closeLayoutMaker } from "./layoutMakerState";
@@ -236,6 +236,7 @@ export function LayoutMaker() {
         setMessage("That change does not apply here, so nothing was written.");
         return false;
       }
+      await refreshLayouts();
       setUndoStack((stack) => [...stack, { before: result.previous_text, after: result.text }].slice(-HISTORY_LIMIT));
       setRedoStack([]);
       if (afterKey) setSelected(afterKey(selectedKey()));
@@ -263,6 +264,7 @@ export function LayoutMaker() {
       const text = direction === "undo" ? entry.before : entry.after;
       const document = await host.layoutRestoreText({ id, text, expected_hash: current.hash });
       setBase({ text, hash: document.hash });
+      await refreshLayouts();
       if (direction === "undo") {
         setUndoStack(stack.slice(0, -1));
         setRedoStack((redo) => [...redo, entry]);
@@ -418,6 +420,7 @@ export function LayoutMaker() {
         if (name) copy.name = name;
         await host.layoutSaveText({ id: newId, raw_json: `${JSON.stringify(copy, null, 2)}\n`, expected_hash: null });
       }
+      await refreshLayouts();
       setEditingId(newId);
       setMessage(`Created layout ${newId}. Choose "Use this layout" to switch to it.`);
     } catch (error: unknown) {
@@ -443,6 +446,7 @@ export function LayoutMaker() {
       if (state.activeLayoutId === id) setState("activeLayoutId", null);
       setBase(null);
       setEditingId(null);
+      await refreshLayouts();
       setMessage(`Moved ${id} to .notes-app/layouts/.deleted/. Nothing was removed.`);
     } catch (error: unknown) {
       setMessage(errorText(error));
@@ -457,6 +461,7 @@ export function LayoutMaker() {
     setBusy(true);
     try {
       await host.layoutUndelete({ id: gone.id, deleted_as: gone.deletedAs });
+      await refreshLayouts();
       setDeleted(null);
       setEditingId(gone.id);
       setMessage(`Restored layout ${gone.id}.`);

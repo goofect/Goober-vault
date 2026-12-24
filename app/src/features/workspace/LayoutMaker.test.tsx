@@ -10,6 +10,7 @@ const hostMock = vi.hoisted(() => ({
   layoutDelete: vi.fn(),
   layoutUndelete: vi.fn(),
   layoutSaveText: vi.fn(),
+  layoutsList: vi.fn(),
   savedViewsList: vi.fn(),
 }));
 vi.mock("../../host", async (importOriginal) => ({
@@ -52,6 +53,7 @@ beforeEach(async () => {
   setState("layoutRegistry", { layouts: [document_("h0")], diagnostics: [] });
   Object.values(hostMock).forEach((mock) => mock.mockReset());
   hostMock.savedViewsList.mockResolvedValue({ views: [], diagnostics: [] });
+  hostMock.layoutsList.mockResolvedValue({ layouts: [document_("h0")], diagnostics: [] });
   hostMock.layoutReadText.mockResolvedValue({ text: TEXT, hash: "h0" });
   dispose = render(() => <LayoutMaker />, root);
   await flush();
@@ -89,6 +91,34 @@ describe("layout maker sheet", () => {
       expected_hash: "h0",
       base_json: TEXT,
     });
+  });
+
+  // The file watcher ignores the app's own writes, so the sheet has to ask for the list itself.
+  it("shows the open folder what it just wrote, without waiting for a restart", async () => {
+    [...root.querySelectorAll<HTMLElement>("[role='treeitem']")].find((node) => node.getAttribute("aria-label") === "Alpha (list)")!.focus();
+    hostMock.layoutMakerEdit.mockResolvedValue({
+      document: document_("h1"), text: TEXT.replace("Alpha", "Entry"), previous_text: TEXT, changed: true, reapplied: false,
+    });
+    hostMock.layoutsList.mockResolvedValue({ layouts: [document_("h1")], diagnostics: [] });
+    hostMock.layoutReadText.mockResolvedValue({ text: TEXT.replace("Alpha", "Entry"), hash: "h1" });
+    const rename = root.querySelector<HTMLInputElement>("section[aria-label='Selected panel'] input[type='text']")!;
+    rename.value = "Entry";
+    rename.dispatchEvent(new Event("change", { bubbles: true }));
+    await flush();
+
+    expect(state.layoutRegistry?.layouts[0].hash).toBe("h1");
+  });
+
+  it("names a layout it has just made in the Layout menu", async () => {
+    hostMock.layoutCopy.mockImplementation(async ({ new_id }: { new_id: string }) => {
+      const made = { ...document_("n0"), spec: { ...document_("n0").spec, id: new_id } };
+      hostMock.layoutsList.mockResolvedValue({ layouts: [document_("h0"), made], diagnostics: [] });
+      return made;
+    });
+    button("Duplicate").click();
+    await flush();
+
+    expect(root.querySelector<HTMLSelectElement>("select[aria-label='Layout to edit']")!.value).toBe("main-copy");
   });
 
   it("undoes by restoring the exact previous text against the revision it wrote", async () => {
