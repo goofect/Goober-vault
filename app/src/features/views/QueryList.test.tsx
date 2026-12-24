@@ -154,6 +154,36 @@ describe("QueryList", () => {
     expect(root.querySelector("[role='status']")?.textContent).toBe("No entries.");
     expect(root.querySelector("[role='option']")).toBeNull();
   });
+  it("shrinks a scrolled list again and again, and each row still opens the entry it shows", async () => {
+    let left = Array.from({ length: 100 }, (_, index) => row(index));
+    const [rows, setRows] = createSignal(left);
+    const open = vi.fn();
+    dispose = render(() => <QueryList view={view} rows={rows()} onOpenEntry={open} />, root);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const scroller = root.querySelector<HTMLElement>(".query-list-scroll")!;
+    Object.defineProperty(scroller, "scrollTop", { configurable: true, writable: true, value: 0 });
+    // Down, back and down again: rows come and go, as they do under a real wheel.
+    for (const top of [1540, 3080, 6160, 2053, 0, 3080, 6160]) {
+      scroller.scrollTop = top;
+      scroller.dispatchEvent(new Event("scroll"));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+
+    for (const gone of [90, 95, 85, 97]) {
+      left = left.filter((entry) => entry.entity_id !== `entry-${gone}`);
+      setRows(left);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const shown = [...root.querySelectorAll<HTMLElement>(".query-list-option")];
+      const names = shown.map((element) => element.querySelector(".query-list-entry")!.textContent!);
+      expect(names).not.toContain(`entry-${gone}`);
+      expect(names).toContain("entry-99");
+      for (const [index, element] of shown.entries()) {
+        element.click();
+        expect(open.mock.lastCall![0].note).toBe(`${names[index]}.md`);
+      }
+    }
+  });
+
 });
 
 describe("QueryList rows", () => {
