@@ -102,7 +102,7 @@ export function Workspace() {
   const writes = createLayoutWrites({
     saved, spaces, panels, applied, timing, areaApis, declaredDockAreas, shellDimensions, shapeOf,
   });
-  saved.persist(setAreaApis, clearAreas);
+  saved.persist(clearAreas);
   followActiveLayout({
     api, saved, panels, applied, writes, shellDimensions, workspaceSized, setMainAreaVisible, showAreas, clearAreas, shapeOf,
   });
