@@ -318,7 +318,7 @@
   .query-list-scroll { @apply relative min-h-0 min-w-0 flex-1 overflow-auto bg-bg; }
   .query-list-canvas { @apply relative min-w-full; }
   .query-list-option {
-    @apply absolute left-0 top-0 grid min-w-full items-center gap-3 px-3 py-2 border-b border-line bg-bg text-left;
+    @apply absolute left-0 top-0 box-border grid min-w-full items-center gap-3 px-3 py-2 border-b border-line bg-bg text-left;
     cursor: pointer;
     grid-template-columns: minmax(8rem, 0.8fr) minmax(0, 1.2fr);
     height: var(--list-row-height);
