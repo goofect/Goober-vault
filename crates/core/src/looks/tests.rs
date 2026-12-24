@@ -31,9 +31,7 @@ fn values(values: &[LookValue]) -> Vec<(&str, &str)> {
 }
 
 fn block(id: &str, selector: &str, body: &str) -> String {
-    format!(
-        "/* style-maker:begin {id} */\n{selector} {{\n{body}}}\n/* style-maker:end {id} */\n"
-    )
+    format!("/* style-maker:begin {id} */\n{selector} {{\n{body}}}\n/* style-maker:end {id} */\n")
 }
 
 #[test]
@@ -91,7 +89,13 @@ fn a_change_keeps_what_the_file_holds_that_this_version_does_not_know() {
     for broken in ["not json", "[]", "{\"version\":2}"] {
         assert!(!parse_looks(broken).problems.is_empty(), "{broken}");
         assert!(
-            change_looks(Some(broken), LookTarget::Note, "alpha", &[set("color", "red")]).is_err()
+            change_looks(
+                Some(broken),
+                LookTarget::Note,
+                "alpha",
+                &[set("color", "red")]
+            )
+            .is_err()
         );
     }
 }
@@ -129,11 +133,13 @@ fn a_look_cannot_hide_what_it_is_on_or_name_an_address() {
         ("color", "var(--accent)"),
         ("--font-heading", "\"Alpha Serif\", var(--font-ui)"),
     ] {
-        assert_eq!(validate_look_value(property, value), Ok(()), "{property}: {value}");
+        assert_eq!(
+            validate_look_value(property, value),
+            Ok(()),
+            "{property}: {value}"
+        );
     }
-    assert!(
-        change_looks(None, LookTarget::Note, "Not a tag", &[set("color", "red")]).is_err()
-    );
+    assert!(change_looks(None, LookTarget::Note, "Not a tag", &[set("color", "red")]).is_err());
 }
 
 #[test]

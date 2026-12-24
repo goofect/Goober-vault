@@ -4,9 +4,10 @@
 use super::*;
 use crate::free_form::STYLESHEET_PATH;
 use crate::looks::{
-    BACKUP_PATH, LOOKS_PATH, LookChange, LookTarget, NoteLooks, change_looks, looks_css,
+    BACKUP_PATH, LOOKS_PATH, LookChange, LookTarget, NoteLooks, change_looks, copy_look, looks_css,
     move_blocks, read_looks, read_looks_file, read_stylesheet,
 };
+use std::collections::{BTreeMap, BTreeSet};
 
 impl VaultSession {
     /// Every look, the CSS they make, and the note paths that have one.
@@ -71,11 +72,8 @@ impl VaultSession {
     fn write_look(&self, target: LookTarget, name: &str, changes: &[LookChange]) -> Result<()> {
         self.writable()?;
         let _save = self.shared.save_lock.lock().unwrap();
-        let root = &self.shared.root;
-        for _ in 0..3 {
-            let json = read_looks_file(root)?;
-            let css = read_stylesheet(root)?.unwrap_or_default();
-            if let Some(reason) = read_looks(json.as_deref(), &css)
+        self.rewrite_looks(|json, css| {
+            if let Some(reason) = read_looks(json, css)
                 .into_iter()
                 .find(|look| look.target == target && look.name == name)
                 .and_then(|look| look.by_hand)
@@ -86,15 +84,76 @@ impl VaultSession {
             }
             let moved = match json {
                 Some(_) => None,
-                None => move_blocks(&css)?,
+                None => move_blocks(css)?,
             };
-            let base = json
-                .as_deref()
-                .or(moved.as_ref().map(|(json, _)| json.as_str()));
-            let next = change_looks(base, target, name, changes)?;
+            let base = json.or(moved.as_ref().map(|(json, _)| json.as_str()));
+            change_looks(base, target, name, changes)
+        })
+    }
+
+    /// Gives each space look among `names` a copy under a free name, and returns old to new.
+    /// A look only the stylesheet can change stays shared. The caller holds the save lock.
+    pub(crate) fn copy_space_looks(
+        &self,
+        names: &BTreeSet<String>,
+    ) -> Result<BTreeMap<String, String>> {
+        let root = &self.shared.root;
+        let json = read_looks_file(root)?;
+        let css = read_stylesheet(root)?.unwrap_or_default();
+        let looks = read_looks(json.as_deref(), &css);
+        let mut taken: BTreeSet<String> = looks
+            .iter()
+            .filter(|look| look.target == LookTarget::Space)
+            .map(|look| look.name.clone())
+            .chain(names.iter().cloned())
+            .collect();
+        let mut copies = BTreeMap::new();
+        for look in looks {
+            if look.target != LookTarget::Space
+                || look.by_hand.is_some()
+                || !names.contains(&look.name)
+            {
+                continue;
+            }
+            let stem = &look.name[..look.name.len().min(28)];
+            if let Some(copy) = (2..1000)
+                .map(|number| format!("{stem}-{number}"))
+                .find(|copy| !taken.contains(copy))
+            {
+                taken.insert(copy.clone());
+                copies.insert(look.name, copy);
+            }
+        }
+        if !copies.is_empty() {
+            self.rewrite_looks(|json, css| {
+                let mut next = match json {
+                    Some(json) => json.to_owned(),
+                    None => move_blocks(css)?.map(|(json, _)| json).unwrap_or_default(),
+                };
+                for (name, copy) in &copies {
+                    next = copy_look(&next, LookTarget::Space, name, copy)?;
+                }
+                Ok(next)
+            })?;
+        }
+        Ok(copies)
+    }
+
+    /// Writes what `edit` makes of `looks.json` and the stylesheet. The first write moves the
+    /// stylesheet's look blocks out, after copying the file. The caller holds the save lock.
+    fn rewrite_looks(&self, edit: impl Fn(Option<&str>, &str) -> Result<String>) -> Result<()> {
+        let root = &self.shared.root;
+        for _ in 0..3 {
+            let json = read_looks_file(root)?;
+            let css = read_stylesheet(root)?.unwrap_or_default();
+            let next = edit(json.as_deref(), &css)?;
             if json.as_deref() == Some(next.as_str()) {
                 return Ok(());
             }
+            let moved = match json {
+                Some(_) => None,
+                None => move_blocks(&css)?,
+            };
             let stripped = moved
                 .as_ref()
                 .map(|(_, rest)| rest.as_str())
@@ -334,5 +393,52 @@ mod tests {
                 .is_err()
         );
         assert_eq!(fs::read_to_string(&path).unwrap(), "{ broken");
+    }
+
+    #[test]
+    fn a_copied_design_has_its_own_theme_and_space_looks() {
+        let Fixture { vault, session, .. } = &fixture();
+        let own = |file: &str| vault.path().join(".notes-app").join(file);
+        fs::create_dir_all(own("themes")).unwrap();
+        fs::create_dir_all(own("layouts")).unwrap();
+        fs::write(
+            own("themes/alpha.tokens.json"),
+            r#"{"name":"Alpha","tokens":{}}"#,
+        )
+        .unwrap();
+        fs::write(own("themes/alpha.css"), ".item { color: red; }").unwrap();
+        fs::write(
+            own("layouts/main.json"),
+            r#"{"format":2,"id":"main","theme":"alpha","root":{"tabs":[],"look":"panel"}}"#,
+        )
+        .unwrap();
+        session
+            .change_look(LookTarget::Space, "panel", &[set("color", "#111111")])
+            .unwrap();
+
+        let copy = session
+            .copy_layout_file(crate::layouts::LayoutCopyRequest {
+                source_id: "main".into(),
+                new_id: "second".into(),
+                name: Some("Second".into()),
+            })
+            .unwrap();
+
+        assert_eq!(copy.spec.theme.as_deref(), Some("second"));
+        assert_eq!(copy.raw["root"]["look"], "panel-2");
+        assert_eq!(
+            fs::read_to_string(own("themes/second.css")).unwrap(),
+            ".item { color: red; }"
+        );
+        session
+            .change_look(LookTarget::Space, "panel-2", &[set("color", "#222222")])
+            .unwrap();
+        let looks = session.note_looks().unwrap().looks;
+        let color = |name: &str| {
+            let look = looks.iter().find(|look| look.name == name).unwrap();
+            look.values[0].value.clone()
+        };
+        assert_eq!(color("panel"), "#111111");
+        assert_eq!(color("panel-2"), "#222222");
     }
 }

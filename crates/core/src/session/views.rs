@@ -272,7 +272,8 @@ impl VaultSession {
     }
 
     /// New and duplicate layout: a copy of an existing layout under a new ID, created only if the
-    /// ID is free.
+    /// ID is free. The copy gets its own theme and space looks, so changing it leaves the first
+    /// design as it was (REQ-WRK-46).
     pub fn copy_layout_file(
         &self,
         request: crate::layouts::LayoutCopyRequest,
@@ -281,13 +282,21 @@ impl VaultSession {
         let _save = self.shared.save_lock.lock().unwrap();
         let source = crate::layouts::read_layout_bytes(&self.shared.root, &request.source_id)
             .map_err(Error::InvalidQuery)?;
-        let bytes = crate::layouts::copy_layout(
-            &source,
-            &request.source_id,
-            &request.new_id,
-            request.name.as_deref(),
-        )
-        .map_err(Error::InvalidQuery)?;
+        let original = crate::layouts::parse_layout(&source, &request.source_id)
+            .map_err(Error::InvalidQuery)?;
+        let copy = |theme: Option<&str>, looks: &std::collections::BTreeMap<String, String>| {
+            crate::layouts::copy_layout(
+                &source,
+                &request.source_id,
+                &request.new_id,
+                request.name.as_deref(),
+                theme,
+                looks,
+            )
+            .map_err(Error::InvalidQuery)
+        };
+        // Refused before anything else is written.
+        copy(None, &Default::default())?;
         let directory = crate::layouts::ensure_layout_directory(&self.shared.root)?;
         let path = directory.join(format!("{}.json", request.new_id));
         match fs::symlink_metadata(&path) {
@@ -300,6 +309,18 @@ impl VaultSession {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(source) => return Err(Error::Io { path, source }),
         }
+        let name = request
+            .name
+            .as_deref()
+            .filter(|name| (1..=128).contains(&name.trim().len()))
+            .unwrap_or(&request.new_id);
+        let theme = match original.spec.theme.as_deref() {
+            Some(theme) => self.copy_design_theme(theme, name)?,
+            None => None,
+        };
+        let names = crate::layouts::layout_looks(&source).map_err(Error::InvalidQuery)?;
+        let looks = self.copy_space_looks(&names)?;
+        let bytes = copy(theme.as_deref(), &looks)?;
         write_new_layout(&path, &directory, &request.new_id, &bytes)?;
         crate::layouts::read_layout(&self.shared.root, &request.new_id).map_err(Error::InvalidQuery)
     }

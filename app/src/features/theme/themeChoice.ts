@@ -5,7 +5,7 @@ import { createSignal } from "solid-js";
 import { errorText, host } from "../../host";
 import type { ThemeList } from "../../host";
 import { setState } from "../../state/vault";
-import { activeLayout } from "../workspace/layoutSetting";
+import { activeLayout, changeLayout } from "../workspace/layoutSetting";
 import { loadActiveTheme } from "./apply";
 
 const [themeList, setThemeList] = createSignal<ThemeList>({ themes: [], chosen: null });
@@ -19,8 +19,17 @@ export async function refreshThemes(): Promise<void> {
   }
 }
 
-/** Keeps the choice and draws with it. None gives the vault's own theme back. */
+/** Keeps the choice and draws with it. A layout that names a theme is its own design, so the
+ * choice changes the theme it names. None takes that away and gives the vault's own theme back. */
 export async function chooseTheme(id: string | null): Promise<void> {
+  const named = Boolean(activeLayout()?.spec.theme);
+  if (named) {
+    await changeLayout(
+      () => ({ edit: { op: "set_theme", theme: id }, members: null }),
+      "This folder is read-only, so this layout keeps its theme.",
+    );
+    if (id !== null) return;
+  }
   try {
     await host.themeChoose(id);
   } catch (error) {
@@ -32,5 +41,4 @@ export async function chooseTheme(id: string | null): Promise<void> {
     loadActiveTheme(),
     import("./freeFormCss").then((css) => css.loadFreeFormCss()),
   ]);
-  if (activeLayout()?.spec.theme) setState("notice", "This layout has its own theme. Your choice shows in layouts without one.");
 }

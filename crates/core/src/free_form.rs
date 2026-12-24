@@ -480,7 +480,9 @@ mod tests {
         // The switch holds the theme's file back too.
         write_switch(fixture.store(), false).unwrap();
         let off = load(root, Some(fixture.store()), Some("alpha")).unwrap();
-        assert!(off.load.css.is_empty() && off.load.theme_css.is_empty() && off.problems.is_empty());
+        assert!(
+            off.load.css.is_empty() && off.load.theme_css.is_empty() && off.problems.is_empty()
+        );
     }
 
     #[test]
