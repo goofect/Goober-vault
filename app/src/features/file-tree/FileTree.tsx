@@ -235,6 +235,7 @@ export function FileTree() {
                 role="treeitem"
                 data-kind={e().kind}
                 data-style={lookOf(e().path)}
+                data-look={lookOf(e().path)}
                 aria-level={e().depth + 1}
                 aria-expanded={e().kind === "folder" ? !!state.expanded[e().path] : undefined}
                 aria-selected={state.cursor === e().path}

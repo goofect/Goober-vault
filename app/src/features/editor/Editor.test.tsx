@@ -92,6 +92,8 @@ describe("Editor looks", () => {
       notes: { "Alpha.md": "plain", "Beta.md": "other" },
     });
     expect(editor.dataset.style).toBe("late plain");
+    // The look alone, which is what its block selects, so a rule's tag of the same name cannot.
+    expect(editor.dataset.look).toBe("plain");
     expect(editor.hasAttribute("data-own-colors")).toBe(true);
     expect(editor.style.getPropertyValue("--rule-accent")).toBe("red");
     expect(editor.hasAttribute("data-own-font")).toBe(false);

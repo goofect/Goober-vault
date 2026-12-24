@@ -510,6 +510,7 @@ export function Editor(props: EditorProps) {
       class="editor"
       data-part="editor"
       data-style={styleTags()}
+      data-look={look()}
       data-own-colors={hasOwnColors(look()) ? "" : undefined}
       data-own-font={hasOwnFont(look()) ? "" : undefined}
       style={ownRules().variables}

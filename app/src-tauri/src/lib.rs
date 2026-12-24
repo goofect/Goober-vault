@@ -581,6 +581,8 @@ pub fn run(started: Instant) {
             shell_theme::theme_active,
             shell_theme::theme_list,
             shell_theme::theme_choose,
+            shell_theme::folder_layout_set,
+            shell_theme::folder_theme_set,
             shell_theme::theme_read,
             shell_theme::theme_preview,
             shell_theme::theme_save,
