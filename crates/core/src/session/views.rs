@@ -907,13 +907,19 @@ impl VaultSession {
                     .as_ref()
                     .map(|action| action.set.as_str())
                     .ok_or_else(|| Error::InvalidQuery("view has no on_drop action".into()))?;
+                // The index has no value for `key:` alone, which is still there to be set; an
+                // app-stored value is only in the index.
                 let exists = self
-                    .shared
-                    .reader
-                    .lock()
-                    .unwrap()
                     .direct_property_value(&note_path, &target, key)?
-                    .is_some();
+                    .1
+                    .is_some()
+                    || self
+                        .shared
+                        .reader
+                        .lock()
+                        .unwrap()
+                        .direct_property_value(&note_path, &target, key)?
+                        .is_some();
                 Ok(
                     match self.patch_property(
                         &note_path,
@@ -988,6 +994,10 @@ impl VaultSession {
                         reader.direct_property_value(&source_path, &target, &predicate)?,
                     )
                 };
+                // The index has no value for `key:` alone, so ask the file whether it is written.
+                let (_, authored, _) =
+                    self.direct_property_value(&source_path, &target, &predicate)?;
+                let written = authored.is_some();
                 let registry = crate::predicates::PredicateRegistry::load(&self.shared.root)
                     .map_err(|error| Error::Catalog(error.to_string()))?;
                 let definition = registry.definitions.get(&predicate).ok_or_else(|| {
@@ -1052,7 +1062,8 @@ impl VaultSession {
                 let existing = app_state
                     .as_ref()
                     .and_then(|(_, state)| state.value.clone())
-                    .or(direct_existing);
+                    .or(direct_existing)
+                    .or(authored);
                 let existing = existing.filter(|value| !value.is_null());
                 if many && (replace_of.is_some() || replace_app_revision.is_some()) {
                     return Err(Error::InvalidQuery(
@@ -1147,7 +1158,7 @@ impl VaultSession {
                         &base,
                         target,
                         &predicate,
-                        if existing.is_some() {
+                        if written {
                             PropertyPatch::Set(value)
                         } else {
                             PropertyPatch::Add(value)
