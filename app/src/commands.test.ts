@@ -446,9 +446,14 @@ describe("layout editor command", () => {
     setState("layoutRegistry", null);
   });
 
-  it("has no separate command for the JSON editor: the layout maker opens it", () => {
+  it("has one command for the JSON editor, which Arrange's button uses too", () => {
+    const asked = vi.fn();
+    window.addEventListener("workspace:layout-edit", asked);
+    setState("activeLayoutId", "alpha");
+    commands.find((command) => command.id === "layout.edit_json")!.run();
+    window.removeEventListener("workspace:layout-edit", asked);
     expect(commands.some((command) => command.id === "layout.edit")).toBe(false);
-    expect(commands.some((command) => command.id === "layout.maker.show_json")).toBe(true);
+    expect(asked.mock.calls.map(([event]) => (event as CustomEvent).detail)).toEqual([{ layoutId: "alpha" }]);
   });
 });
 
@@ -596,15 +601,6 @@ describe("a read-only vault", () => {
       expect(ids).not.toContain(id);
     }
     expect(ids).toContain("note.open");
-  });
-});
-
-describe("layout maker commands", () => {
-  it("registers the sheet and every maker action in the command registry", async () => {
-    const { LAYOUT_MAKER_ACTIONS } = await import("./features/workspace/layoutMakerState");
-    const ids = new Set(commands.map((command) => command.id));
-    expect(ids.has("layout.maker.open")).toBe(true);
-    for (const action of LAYOUT_MAKER_ACTIONS) expect(ids.has(action.id)).toBe(true);
   });
 });
 

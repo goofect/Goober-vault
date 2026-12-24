@@ -4,7 +4,7 @@ import { setState, state } from "../../state/vault";
 import { LayoutPreviewView } from "./LayoutPreviewView";
 import { layoutPreview } from "./layoutPreview";
 import { fallbackLayoutDocument, fallbackLayoutRaw } from "./fallbackLayout";
-import { VIEW_SOURCES, viewSources } from "./layoutMakerModel";
+import { VIEW_SOURCES, viewSources } from "./viewSources";
 import {
   addLayoutNode,
   deleteLayoutNode,
