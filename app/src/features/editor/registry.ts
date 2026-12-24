@@ -187,13 +187,20 @@ export function applyCliPatch(vaultKey: string, path: string, batches: SourceEdi
   return entry.session.applyCliPatch(batches);
 }
 
+/** Saves every open note, and waits for the saves of those just closed. Done before the
+ *  app itself rewrites files (a rename, a migration): the rewrite then starts from the
+ *  latest text, and the open editors take the new bytes in as any change on disk. */
+export function saveOpenNotes(): Promise<PromiseSettledResult<unknown>[]> {
+  return Promise.allSettled([...[...live].map((s) => s.save()), ...closing]);
+}
+
 /** Saves every open editor now and waits for every save, including those of editors
  *  just closed. Text that still cannot be saved (a conflict) is written as a draft, and
  *  draft writes already under way are waited for.
  *  Rejects if a draft could not be written: the caller must not let the text go. Call
  *  before the vault changes or the window closes. */
 export async function flushEditors(): Promise<void> {
-  const settled = await Promise.allSettled([...[...live].map((s) => s.save()), ...closing]);
+  const settled = await saveOpenNotes();
   const kept = await Promise.allSettled([...live].map(async (s) => {
     const text = await s.unsavedText();
     if (text === null) return;
