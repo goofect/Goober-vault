@@ -453,6 +453,7 @@ where
         }
 
         let mut virtual_properties = HashMap::<(String, String), Vec<String>>::new();
+        let mut incoming_properties = HashMap::<(String, String), Vec<String>>::new();
         let source_edges = read_relation_edges(
             &self.conn,
             "SELECT predicate,origin_key,source_path,target_path,target_text,origin,
@@ -477,7 +478,7 @@ where
                 continue;
             };
             if !predicates.definitions.contains_key(&edge.predicate) {
-                virtual_properties
+                incoming_properties
                     .entry((target.to_string(), edge.predicate.clone()))
                     .or_default()
                     .push(edge.source.clone());
@@ -508,9 +509,14 @@ where
         let mut result = RelationMetrics {
             declared_predicates: predicates.definitions.keys().cloned().collect(),
             virtual_properties,
+            incoming_properties,
             ..RelationMetrics::default()
         };
-        for sources in result.virtual_properties.values_mut() {
+        for sources in result
+            .virtual_properties
+            .values_mut()
+            .chain(result.incoming_properties.values_mut())
+        {
             sources.sort();
             sources.dedup();
         }
@@ -754,63 +760,6 @@ where
             related.dedup();
         }
         Ok(result)
-    }
-
-    pub(super) fn add_virtual_relation_properties(
-        &self,
-        path: &str,
-        relations: &RelationMetrics,
-        properties: &mut Vec<EffectiveProperty>,
-    ) {
-        for ((target, key), sources) in &relations.virtual_properties {
-            if target != path {
-                continue;
-            }
-            let mut values = sources
-                .iter()
-                .map(|source| Value::String(format!("[[{}]]", note_title_for_path(source))))
-                .collect::<Vec<_>>();
-            if let Some(existing) = properties
-                .iter_mut()
-                .find(|property| property.key.eq_ignore_ascii_case(key))
-            {
-                if existing.origin == PropertyOrigin::Default {
-                    values.sort_by_key(Value::to_string);
-                    values.dedup();
-                    existing.value_type = PropertyType::List;
-                    existing.value = Some(Value::Array(values));
-                    existing.source = Some(format!("predicate:{key}"));
-                    existing.origin = PropertyOrigin::Virtual;
-                    existing.conflicted = false;
-                    existing.diagnostics.clear();
-                    continue;
-                }
-                if let Some(value) = existing.value.take() {
-                    match value {
-                        Value::Array(previous) => values.extend(previous),
-                        value => values.push(value),
-                    }
-                }
-                values.sort_by_key(Value::to_string);
-                values.dedup();
-                existing.value_type = PropertyType::List;
-                existing.value = Some(Value::Array(values));
-            } else {
-                properties.push(EffectiveProperty {
-                    key: key.clone(),
-                    value_type: PropertyType::List,
-                    value: Some(Value::Array(values)),
-                    source: Some(format!("predicate:{key}")),
-                    source_block_id: None,
-                    origin: PropertyOrigin::Virtual,
-                    axis: None,
-                    inheritance_depth: 0,
-                    conflicted: false,
-                    conflict_kind: None,
-                    diagnostics: Vec::new(),
-                });
-            }
-        }
     }
 
     pub(super) fn add_relation_diagnostics(

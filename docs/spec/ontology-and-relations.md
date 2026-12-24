@@ -29,6 +29,7 @@ linked: ["[[B]]"]
 - An undeclared relation is plain. It has no inverse, chain or checks until a predicate of that name is declared.
 - In a list, only the `[[...]]` items are links, so `words: [one, two]` states nothing. A list under a declared predicate, or under a schema field of kind `link`, may also name its targets without brackets.
 - A target that is no note is kept as an unresolved relation.
+- On the other note, what points at it appears under the same name. Where that note holds a value of its own under the name, the two are listed apart: the value stays as written, and only it can be edited. A declared inverse or symmetric relation is read together with the written value in views and formulas; the inspector still lists them apart (`REQ-ONT-04`).
 
 ## Predicates
 
