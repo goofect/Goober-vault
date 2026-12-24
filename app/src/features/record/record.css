@@ -85,6 +85,7 @@
   .property-inspector-list-readonly { @apply grid gap-1 min-w-0 text-fg; padding: calc(1 * var(--space)) 0 calc(1 * var(--space)) calc(2 * var(--space) + 1px); }
   .property-inspector-list-readonly ul { @apply m-0 p-0 list-none; }
   .property-inspector-list-readonly li { @apply break-words; }
+  .property-inspector-multiline { @apply whitespace-pre-wrap break-words; }
   .property-inspector-list-readonly > span { @apply text-label text-fg-muted; }
 
   /* Where a value comes from and what can be done about it, under the value. */

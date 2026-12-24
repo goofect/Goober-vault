@@ -133,6 +133,9 @@ export function undeclaredItemSpec(field: PropertyInspectorData["fields"][number
   return kinds.map((kind) => ({ kind })).find((spec) => items.every((item) => listItemMatches(spec, item))) ?? null;
 }
 
+/** A one-line box drops line breaks, so such a value is only edited as YAML. */
+export const severalLines = (value: unknown): boolean => typeof value === "string" && /[\r\n]/.test(value);
+
 export function listItemMatches(spec: ListItemControlSpec, value: unknown): boolean {
   if (spec.kind === "enum") return spec.enumValues?.some((option) => JSON.stringify(option) === JSON.stringify(value)) ?? false;
   if (spec.kind === "number") return typeof value === "number" && Number.isFinite(value);
@@ -141,7 +144,7 @@ export function listItemMatches(spec: ListItemControlSpec, value: unknown): bool
   if (typeof value !== "string") return false;
   if (spec.kind === "link") return /^\[\[[^\]\r\n]+\]\]$/.test(value);
   if (spec.kind === "date") return /^\d{4}-\d{2}-\d{2}$/.test(value);
-  return true;
+  return !severalLines(value);
 }
 
 /** Tooltip for a property key: the key, plus why its value is conflicted when it is. */
