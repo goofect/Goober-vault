@@ -29,7 +29,7 @@ import { toggleNoteBar } from "./features/workspace/layoutSetting";
 import { chooseTheme, themeList } from "./features/theme/themeChoice";
 import { openThemeEditor } from "./features/theme/editorOpen";
 import { placeStatus, resetStatus, toggleStatusPart } from "./features/metrics/statusSetting";
-import { closeTab, reopenTab, shiftTab, stepTab } from "./features/tabs/noteTabs";
+import { closeTab, reopenTab, shiftTab, stepTab } from "./features/tabs/tabState";
 import { keymapSpecificity, matchesKeymapWhen, type KeymapFocusContext } from "./keymapWhen";
 import { composing } from "./ime";
 
