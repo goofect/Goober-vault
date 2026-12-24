@@ -1094,7 +1094,9 @@ fn is_keymap_path(path: &str) -> bool {
 }
 
 fn is_theme_path(path: &str) -> bool {
-    path == ".notes-app/themes" || path.starts_with(".notes-app/themes/")
+    path == ".notes-app/themes"
+        || path.starts_with(".notes-app/themes/")
+        || path == crate::looks::LOOKS_PATH
 }
 
 fn note_identity_snapshots(

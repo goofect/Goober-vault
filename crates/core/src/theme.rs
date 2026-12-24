@@ -1706,6 +1706,18 @@ fn check_contrast(
     Ok(())
 }
 
+/// The contrast of two six-digit hex colors, or nothing for colors written another way.
+pub(crate) fn hex_contrast(text: &str, background: &str) -> Option<f64> {
+    let color = |hex: &str| {
+        Some(ThemeColor {
+            css: String::new(),
+            linear_rgb: hex_to_linear_srgb(hex)?,
+            alpha: 1.0,
+        })
+    };
+    Some(contrast_ratio(&color(text)?, &color(background)?))
+}
+
 fn contrast_ratio(foreground: &ThemeColor, background: &ThemeColor) -> f64 {
     let foreground_luminance = relative_luminance(composite(foreground, background));
     let background_luminance = relative_luminance(background.linear_rgb);

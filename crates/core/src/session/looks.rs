@@ -1,17 +1,26 @@
-//! Looks for single notes (REQ-WRK-30): the stylesheet holds them and the catalog says
-//! which note has which.
+//! Looks for single notes and spaces (REQ-WRK-30, REQ-WRK-59): `looks.json` holds them and
+//! the catalog says which note has which.
 
 use super::*;
 use crate::free_form::STYLESHEET_PATH;
-use crate::looks::{LookChange, LookTarget, NoteLooks, change_look, read_looks, read_stylesheet};
+use crate::looks::{
+    BACKUP_PATH, LOOKS_PATH, LookChange, LookTarget, NoteLooks, change_looks, looks_css,
+    move_blocks, read_looks, read_looks_file, read_stylesheet,
+};
 
 impl VaultSession {
-    /// Every look, and the note paths that have one.
+    /// Every look, the CSS they make, and the note paths that have one.
     pub fn note_looks(&self) -> Result<NoteLooks> {
         self.shared.catalog.refresh()?;
         let given = self.shared.catalog.note_looks();
+        let root = &self.shared.root;
+        // A file that cannot be read is reported with the others, and takes nothing down.
+        let json = read_looks_file(root).unwrap_or(Some(String::new()));
+        let css = read_stylesheet(root).ok().flatten().unwrap_or_default();
+        let looks = read_looks(json.as_deref(), &css);
         Ok(NoteLooks {
-            looks: read_looks(&read_stylesheet(&self.shared.root)?.unwrap_or_default()),
+            css: looks_css(&looks),
+            looks,
             notes: self
                 .shared
                 .catalog
@@ -47,50 +56,97 @@ impl VaultSession {
         self.note_looks()
     }
 
-    /// Changes some properties of one look in the stylesheet as it is now. Every other byte
-    /// of the file stays, and a file that changes meanwhile is read and changed again.
+    /// Changes some properties of one look in `looks.json` as it is now. The first change in
+    /// a vault whose looks are blocks of the stylesheet moves them, after copying the file.
     pub fn change_look(
         &self,
         target: LookTarget,
         name: &str,
         changes: &[LookChange],
     ) -> Result<NoteLooks> {
-        self.write_stylesheet(|source| change_look(source, target, name, changes))?;
+        self.write_look(target, name, changes)?;
         self.note_looks()
     }
 
-    fn write_stylesheet(&self, change: impl Fn(&str) -> Result<String>) -> Result<()> {
+    fn write_look(&self, target: LookTarget, name: &str, changes: &[LookChange]) -> Result<()> {
         self.writable()?;
         let _save = self.shared.save_lock.lock().unwrap();
         let root = &self.shared.root;
         for _ in 0..3 {
-            let source = read_stylesheet(root)?;
-            let next = change(source.as_deref().unwrap_or_default())?;
-            if next == source.as_deref().unwrap_or_default() {
+            let json = read_looks_file(root)?;
+            let css = read_stylesheet(root)?.unwrap_or_default();
+            if let Some(reason) = read_looks(json.as_deref(), &css)
+                .into_iter()
+                .find(|look| look.target == target && look.name == name)
+                .and_then(|look| look.by_hand)
+            {
+                return Err(Error::InvalidQuery(format!(
+                    "The look \"{name}\" can only be changed in the CSS file: {reason}."
+                )));
+            }
+            let moved = match json {
+                Some(_) => None,
+                None => move_blocks(&css)?,
+            };
+            let base = json
+                .as_deref()
+                .or(moved.as_ref().map(|(json, _)| json.as_str()));
+            let next = change_looks(base, target, name, changes)?;
+            if json.as_deref() == Some(next.as_str()) {
                 return Ok(());
             }
-            let directory = crate::catalog::ensure_vault_dir(root, Path::new(".notes-app/themes"))?;
-            let path = directory.join("free-form.css");
-            debug_assert_eq!(path, root.join(STYLESHEET_PATH));
-            let written = match &source {
-                Some(source) => {
-                    let hash = blake3::hash(source.as_bytes()).to_hex().to_string();
-                    crate::note::write_atomic_in_root(&path, root, next.as_bytes(), &hash)
-                        .map(|other| other.is_none())
-                }
-                None => match crate::catalog::write_new_atomic(&path, next.as_bytes()) {
-                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
-                    made => made.map(|()| true),
-                },
+            let stripped = moved
+                .as_ref()
+                .map(|(_, rest)| rest.as_str())
+                .filter(|rest| *rest != css);
+            if stripped.is_some() {
+                self.copy_stylesheet(&css)?;
             }
-            .map_err(|source| crate::note::write_error(&path, source))?;
-            if written {
-                return Ok(());
+            if !self.replace_file(LOOKS_PATH, json.as_deref(), &next)? {
+                continue;
             }
+            // Changed meanwhile, the blocks stay. The values in looks.json still win.
+            if let Some(rest) = stripped {
+                self.replace_file(STYLESHEET_PATH, Some(&css), rest)?;
+            }
+            return Ok(());
         }
         Err(Error::StalePlan(
-            "the CSS file keeps changing, so nothing was written".into(),
+            "looks.json keeps changing, so nothing was written".into(),
         ))
+    }
+
+    /// Keeps the stylesheet as it was. An earlier copy is left alone.
+    fn copy_stylesheet(&self, css: &str) -> Result<()> {
+        let path = self.shared.root.join(BACKUP_PATH);
+        match crate::catalog::write_new_atomic(&path, css.as_bytes()) {
+            Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => {
+                Err(crate::note::write_error(&path, error))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Writes a file that still holds `before`, or one that is still absent. False when it
+    /// changed meanwhile.
+    fn replace_file(&self, relative: &str, before: Option<&str>, next: &str) -> Result<bool> {
+        let root = &self.shared.root;
+        let relative = Path::new(relative);
+        let parent = relative.parent().unwrap_or(Path::new(""));
+        let directory = crate::catalog::ensure_vault_dir(root, parent)?;
+        let path = directory.join(relative.file_name().unwrap_or_default());
+        match before {
+            Some(before) => {
+                let hash = blake3::hash(before.as_bytes()).to_hex().to_string();
+                crate::note::write_atomic_in_root(&path, root, next.as_bytes(), &hash)
+                    .map(|other| other.is_none())
+            }
+            None => match crate::catalog::write_new_atomic(&path, next.as_bytes()) {
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+                made => made.map(|()| true),
+            },
+        }
+        .map_err(|source| crate::note::write_error(&path, source))
     }
 }
 
@@ -102,6 +158,7 @@ mod tests {
         LookChange {
             property: property.into(),
             value: Some(value.into()),
+            dark: false,
         }
     }
 
@@ -204,6 +261,7 @@ mod tests {
         let gone = LookChange {
             property: "color".into(),
             value: None,
+            dark: false,
         };
         assert_eq!(
             session
@@ -234,5 +292,47 @@ mod tests {
                 .set_note_look(&["Alpha.md"], Some("Not a tag"))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn the_first_change_moves_the_blocks_and_keeps_a_copy_of_the_stylesheet() {
+        let Fixture { vault, session, .. } = &fixture();
+        let sheet = vault.path().join(STYLESHEET_PATH);
+        fs::create_dir_all(sheet.parent().unwrap()).unwrap();
+        let before = ".mine { color: red; }\n\n/* style-maker:begin look-alpha */\n[data-part=\"editor\"][data-look~=\"alpha\"] {\n  color: red;\n}\n/* style-maker:end look-alpha */\n";
+        fs::write(&sheet, before).unwrap();
+
+        // Reading writes nothing, and the look applies although the CSS file is off.
+        assert!(session.note_looks().unwrap().css.contains("color: red"));
+        assert!(!vault.path().join(LOOKS_PATH).exists());
+
+        let looks = session
+            .change_look(LookTarget::Note, "alpha", &[set("font-size", "18px")])
+            .unwrap();
+        assert_eq!(looks.looks.len(), 1);
+        assert_eq!(looks.looks[0].values.len(), 2);
+        assert_eq!(
+            fs::read_to_string(&sheet).unwrap(),
+            ".mine { color: red; }\n"
+        );
+        assert_eq!(
+            fs::read_to_string(vault.path().join(BACKUP_PATH)).unwrap(),
+            before
+        );
+    }
+
+    #[test]
+    fn a_broken_looks_file_is_left_as_it_is() {
+        let Fixture { vault, session, .. } = &fixture();
+        let path = vault.path().join(LOOKS_PATH);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "{ broken").unwrap();
+        assert!(session.note_looks().unwrap().looks.is_empty());
+        assert!(
+            session
+                .change_look(LookTarget::Note, "alpha", &[set("color", "red")])
+                .is_err()
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{ broken");
     }
 }
