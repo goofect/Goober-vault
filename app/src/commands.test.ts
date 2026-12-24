@@ -14,7 +14,7 @@ vi.mock("./host", async (importOriginal) => ({
 
 import { createRoot } from "solid-js";
 import { EditorState } from "@codemirror/state";
-import { EditorView } from "@codemirror/view";
+import { Decoration, EditorView, WidgetType } from "@codemirror/view";
 import { commands, commandsForCurrentWorkspace, installKeys, keyLabelsForCommand, unknownCommandDiagnostics } from "./commands";
 import type { LayoutDocument } from "./host";
 import { onAppearanceChange } from "./state/appearance";
@@ -521,6 +521,59 @@ describe("note commands", () => {
     await vi.waitFor(() => expect(state.notice).toContain("first line of a block"));
     expect(hostMock.blockMakePortable).toHaveBeenCalledOnce();
     view.destroy();
+  });
+
+  it("acts on the note with the focus when that note shows an embed with its own editor", async () => {
+    setState("vaultKey", "vault");
+    const session = {
+      dirty: false,
+      baseRevision: { hash: "a" },
+      live: null,
+      status: () => ({ kind: "clean" }),
+      save: vi.fn().mockResolvedValue(undefined),
+      reloadFromDisk: vi.fn(),
+    };
+    registryMock.editorSessionFor.mockReturnValue(session);
+    hostMock.noteBlocks.mockReset().mockResolvedValue({
+      revision: { hash: "a" },
+      blocks: [{ block: { note: "Alpha.md", block_id: "tail" }, kind: "paragraph", line: 3, can_make_portable: true }],
+    });
+    hostMock.blockMakePortable.mockReset().mockResolvedValue({ outcome: "saved" });
+    const nested: EditorView[] = [];
+    // As a note embed draws itself: a live editor of the other note inside this note's text.
+    class Embed extends WidgetType {
+      toDOM() {
+        const live = document.createElement("div");
+        live.className = "cm-lp-embed-live";
+        nested.push(new EditorView({ parent: live, state: EditorState.create({ doc: "embedded" }) }));
+        return live;
+      }
+    }
+    const pane = document.createElement("section");
+    pane.dataset.notePath = "Alpha.md";
+    const surface = document.createElement("div");
+    surface.className = "editor-surface";
+    pane.append(surface);
+    document.body.append(pane);
+    const view = new EditorView({
+      parent: surface,
+      state: EditorState.create({
+        doc: "![[Gamma]]\n\ntail",
+        extensions: EditorView.decorations.of(Decoration.set([Decoration.widget({ widget: new Embed(), side: 1 }).range(10)])),
+      }),
+    });
+    expect(nested).toHaveLength(1);
+    view.focus();
+    view.dispatch({ selection: { anchor: view.state.doc.length } });
+    setState("notice", null);
+
+    run("block.make_portable");
+
+    await vi.waitFor(() => expect(hostMock.blockMakePortable).toHaveBeenCalledWith("Alpha.md", { hash: "a" }, "tail"));
+    expect(state.notice).toBeNull();
+    nested.forEach((embedded) => embedded.destroy());
+    view.destroy();
+    pane.remove();
   });
 
   it("reports keymap entries that name no command", () => {
