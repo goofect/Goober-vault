@@ -10997,3 +10997,39 @@ fn a_filter_keeps_the_panel_rows_that_hold_its_text() {
         Err(Error::InvalidQuery(message)) if message.contains("at most 256")
     ));
 }
+
+#[test]
+fn a_view_panel_without_an_id_of_its_own_loads() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join(".notes-app/layouts")).unwrap();
+    fs::create_dir_all(dir.path().join("Group")).unwrap();
+    // As the Layout maker adds it: the panel takes its ID from where it sits.
+    fs::write(
+        dir.path().join(".notes-app/layouts/main.json"),
+        r#"{"format":2,"id":"main","root":{"tabs":[{"kind":"table","source":{"folder":"Group"}}]}}"#,
+    )
+    .unwrap();
+    fs::write(dir.path().join("Group/Alpha.md"), "").unwrap();
+    let (_index_dir, session, _events) = open(&dir);
+    let layout = crate::layouts::read_layout(dir.path(), "main").unwrap();
+    let crate::layouts::LayoutNode::Tabs { panels, .. } = &layout.spec.root else {
+        panic!("a tab group: {:?}", layout.spec.root);
+    };
+    let panel_id = panels[0].id().unwrap().to_string();
+
+    let result = session
+        .run_layout_panel_view(&crate::views::LayoutPanelViewRequest {
+            layout_id: "main".into(),
+            panel_id: panel_id.clone(),
+            focused_note: None,
+            cursor: None,
+            page_size: 10,
+            today: "2026-12-13".into(),
+            overrides: None,
+            filter: None,
+        })
+        .unwrap();
+    // The renderer checks that the answer is for the panel it asked about.
+    assert_eq!(result.view_id, panel_id);
+    assert_eq!(result.page.rows.len(), 1);
+}
