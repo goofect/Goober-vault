@@ -400,7 +400,8 @@ export function createTransitions(inspector: Inspector, writes: Writes, controls
           );
           if (!applied) setMessage("The note or its draft changed while this transition was prepared. Try it again.");
         } else {
-          const entity = targetId(snapshot.target) ?? props.path;
+          const path = props.path;
+          const entity = targetId(snapshot.target) ?? path;
           const keys = [field.key, ...transition.require_input];
           const states = await Promise.all(keys.map((key) => host.appProperty(entity, key)));
           const stateByKey = new Map(keys.map((key, index) => [key, states[index]]));
@@ -435,7 +436,7 @@ export function createTransitions(inspector: Inspector, writes: Writes, controls
             writes.push({ key, value, expected_heads: state.heads });
           }
           const written = await host.setAppProperties(entity, writes);
-          recordApp(entity, writes.map((write, index) => ({
+          recordApp(path, entity, writes.map((write, index) => ({
             key: write.key,
             before: stateByKey.get(write.key)!,
             value: write.value,
@@ -454,7 +455,8 @@ export function createTransitions(inspector: Inspector, writes: Writes, controls
       setBusy(true);
       setMessage("");
       try {
-        const entity = targetId(snapshot.target) ?? props.path;
+        const path = props.path;
+        const entity = targetId(snapshot.target) ?? path;
         const state = await host.appProperty(entity, field.key);
         if (state.conflicted) {
           throw new Error("Resolve the competing app values before applying this transition.");
@@ -464,7 +466,7 @@ export function createTransitions(inspector: Inspector, writes: Writes, controls
           return;
         }
         const written = await host.setAppProperty(entity, field.key, transition.to, state.heads);
-        recordApp(entity, [{ key: field.key, before: state, value: transition.to, written }]);
+        recordApp(path, entity, [{ key: field.key, before: state, value: transition.to, written }]);
       } catch (error) {
         setMessage(errorText(error));
       } finally {
