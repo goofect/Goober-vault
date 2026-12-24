@@ -84,6 +84,7 @@ pub use read_overlay::{
 mod read_views;
 mod reader_open;
 mod relation_cache;
+mod relation_rows;
 mod sqlite_setup;
 mod sync_pass;
 mod view_rows;
@@ -417,6 +418,8 @@ struct RelationMetrics {
     descendants: HashMap<(String, String), Vec<String>>,
     related: HashMap<(String, String), Vec<String>>,
     virtual_properties: HashMap<(String, String), Vec<String>>,
+    /// What points at a note through a predicate nobody declared, under that same name.
+    incoming_properties: HashMap<(String, String), Vec<String>>,
     diagnostics: HashMap<String, Vec<RelationDiagnostic>>,
     edges: Vec<crate::views::SavedViewEdge>,
 }
