@@ -75,6 +75,7 @@ export function createFieldControls(inspector: Inspector, writes: Writes, drafts
           disabled={disabled()}
           openOnEmpty
           onChoose={(value) => writeField(field, undefined, value, target)}
+          onUnsaved={(why) => notSaved(field.key, why)}
         />
       );
     }
@@ -254,6 +255,7 @@ export function createFieldControls(inspector: Inspector, writes: Writes, drafts
           inputId={propertyLinkInputId(field.key, draftKeyPrefix ?? String(index))}
           disabled={disabled()}
           openOnEmpty={draft}
+          onUnsaved={(why) => notSaved(field.key, why)}
           suggestionLimit={draft ? 200 : undefined}
           onChoose={(next) => commit(next).then((saved) => {
             finishDraft(saved);
@@ -412,6 +414,7 @@ export function createFieldControls(inspector: Inspector, writes: Writes, drafts
           inputId={propertyLinkInputId(field.key)}
           disabled={disabled()}
           onChoose={change}
+          onUnsaved={(why) => notSaved(field.key, why)}
         />
       );
     }
