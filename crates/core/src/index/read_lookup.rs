@@ -1,6 +1,7 @@
 //! IndexReader: search, backlinks, tags, link suggestions, anchors and property lookups.
 
 use super::*;
+use crate::link_source::property_links;
 
 impl<C> IndexReader<C>
 where
@@ -50,7 +51,15 @@ where
         }
 
         let mut backlinks = Vec::new();
-        for (source_path, target, kind, line) in self.links()? {
+        let mut links = self.links()?;
+        for (source, yaml) in self.front_matter_with_links()? {
+            links.extend(
+                property_link_lines(&yaml)
+                    .map(|(target, line)| (source.clone(), target, LinkKind::Wikilink, line)),
+            );
+        }
+        links.sort_by(|a, b| (&a.0, a.3).cmp(&(&b.0, b.3)));
+        for (source_path, target, kind, line) in links {
             if vault
                 .resolve_link(&link_name(&target, kind))
                 .is_some_and(|resolved| resolved.path == target_path)
@@ -85,9 +94,19 @@ where
             };
             Ok((r.get::<_, String>(0)?, kind, r.get::<_, u32>(2)?))
         })?;
+        let mut written = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        let yaml: Option<String> = self.conn.query_row(
+            "SELECT frontmatter_raw FROM files WHERE path = ?1",
+            [source_path],
+            |r| r.get(0),
+        )?;
+        written.extend(
+            property_link_lines(&yaml.unwrap_or_default())
+                .map(|(target, line)| (target, LinkKind::Wikilink, line)),
+        );
+        written.sort_by_key(|(_, _, line)| *line);
         let mut links = Vec::new();
-        for row in rows {
-            let (target, kind, line) = row?;
+        for (target, kind, line) in written {
             let decoded = link_name(&target, kind);
             let name = decoded.split(['#', '|']).next().unwrap_or("").trim();
             if name.is_empty() || name.to_ascii_lowercase().starts_with("ref:") {
@@ -130,6 +149,16 @@ where
                 },
             )
             .optional()?)
+    }
+
+    /// The front matter of each note that has `[[` in it: (note, YAML as written).
+    pub(crate) fn front_matter_with_links(&self) -> Result<Vec<(String, String)>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT path, frontmatter_raw FROM files
+             WHERE instr(frontmatter_raw, '[[') > 0 ORDER BY path",
+        )?;
+        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// Every indexed link: (source note, target as written, kind, line), by note and line.
@@ -898,4 +927,13 @@ fn names_a_file(name: &str) -> bool {
         .extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| TYPES.iter().any(|t| e.eq_ignore_ascii_case(t)))
+}
+
+/// The links a front matter block holds as property values, with the line of the note each
+/// is on. The first line of the block is the note's second, after the `---`.
+fn property_link_lines(yaml: &str) -> impl Iterator<Item = (String, u32)> + '_ {
+    property_links(yaml).into_iter().map(|link| {
+        let line = 2 + yaml[..link.path.start].matches('\n').count() as u32;
+        (link.target, line)
+    })
 }

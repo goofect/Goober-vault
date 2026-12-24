@@ -26,6 +26,7 @@ pub mod index_keys;
 pub mod inference_rules;
 pub mod keymap;
 pub mod layouts;
+mod link_source;
 pub mod live;
 mod lock;
 pub mod looks;
