@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::css::{MAX_FREE_FORM_CSS_BYTES, read_free_form_css};
+use crate::css::{MAX_FREE_FORM_CSS_BYTES, read_free_form_css, with_theme_names};
 use crate::metadata::{DiagnosticSeverity, WorkspaceProblem};
 use crate::theme::{load_theme, valid_theme_id};
 use crate::{Error, Result};
@@ -244,6 +244,7 @@ pub fn load(root: &Path, store: Option<&Path>, theme: Option<&str>) -> Result<Lo
         Switch::On => {
             let mut loaded = check(root, theme)?;
             loaded.load.enabled = true;
+            loaded.load.css = with_theme_names(loaded.load.css);
             Ok(loaded)
         }
         Switch::Off => Ok(Loaded {

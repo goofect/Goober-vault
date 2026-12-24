@@ -2,14 +2,15 @@
 
 Status: binding companion spec. The roadmap names it (D156): the CSS file and the style maker are step `W2c`, the layout maker is step `W1b`. If it disagrees with the roadmap, the roadmap wins and this file is what gets reported as wrong. Agents edit the roadmap only when the task is to update it.
 
-**What is built today** (the `WRK` rows in [status.md](status.md)): the layout maker, the core functions that read and write marked blocks, and all of Part B except pictures and fonts from `.notes-app/themes/free-form/`. Those pass the filter, but nothing serves them to the page yet, so use a `data:` URL or an installed font. Not built: the style maker's sheet. The text about it is the design, not what the app does now.
+**What is built today** (the `WRK` rows in [status.md](status.md)): Arrange and the layout maker, the theme editor, looks for notes, spaces, the tabs, the status bar and the menus, the core functions that read and write marked blocks, and all of Part B except pictures and fonts from `.notes-app/themes/free-form/`. Those pass the filter, but nothing serves them to the page yet, so use a `data:` URL or an installed font. Not built: a style maker sheet of its own, Show CSS, Edit as CSS, and Hand to the style maker. The text about those is the design, not what the app does now.
 
 ## 1. In plain words
 
 Most people should never have to write CSS to make the app theirs. This guide gives a short ladder of tools, each one a friendlier way to produce the same plain files, and ends at a free-form CSS file for anyone who wants total control.
 
-* A **layout maker** arranges panes, tabs, and docks by dragging, and saves the result as a layout file.
-* A **style maker** changes colors, fonts, spacing, and borders with ordinary controls, and saves the result as theme tokens or as small marked blocks in the CSS file.
+* **Arrange**, and the older **layout maker**, divide the window and fill its spaces, and save a layout file.
+* **Edit theme** changes the whole app's colors, typefaces, shapes and spacing, and saves them as theme tokens.
+* **Style this note** and **Style this space** change one note or one part of the window, and save small marked blocks in the CSS file.
 * The **free-form CSS file** is one stylesheet written by hand. It can restyle anything, and it is guarded so a bad rule cannot lock the user out.
 
 None of this is a mode. There is no switch between "simple" and "advanced". Every tool reads and writes ordinary files, the files coexist, and a user can use the makers on Monday, edit the CSS by hand on Tuesday, and go back to the makers on Wednesday. The files are the only source of truth. The makers keep no hidden state.
@@ -27,10 +28,10 @@ Not in scope:
 
 | Tool | What the user does | File it writes | Can it break the app? |
 | ----- | ----- | ----- | ----- |
-| Theme picker | Chooses a theme | `.notes-app/themes/bindings.json` (`W2a`) | No |
-| Style maker, global look | Sets semantic colors and fonts | The active theme's `.tokens.json` (`W2a`) | No |
-| Layout maker | Drags panes, splits, tabs, and docks | `.notes-app/layouts/<id>.json` (`W1`) | No. The layout reader validates every write. |
-| Style maker, one part | Restyles one part of the app | A marked block in `.notes-app/themes/free-form.css` | Guarded (section 8) |
+| Theme picker | Chooses a theme | Nothing in the vault: the choice is this device's. "Use this theme for this folder" writes `.notes-app/themes/bindings.json` | No |
+| Edit theme | Sets colors, typefaces, shapes and spacing | The theme's `.tokens.json` | No |
+| Arrange, layout maker | Draws or drags spaces, tabs, and docks | `.notes-app/layouts/<id>.json` (`W1`) | No. The layout reader validates every write. |
+| Style this note, space or part | Restyles one thing | A marked block in `.notes-app/themes/free-form.css` | Guarded (section 8) |
 | Free-form CSS | Writes CSS by hand | `.notes-app/themes/free-form.css` | Guarded (sections 8 and 13) |
 
 When to move up a rung: the makers cover the common cases and deliberately stop short of media queries, animations, pseudo-elements, sibling or `:has()` selectors, and custom properties other than the theme tokens. Those are the reasons to write CSS.
@@ -73,21 +74,15 @@ To draw a layout instead, use [Arrange](spec/workbench-and-styling.md#arrange). 
 
 ## 5. Style maker
 
-The style maker opens from the palette (`style.maker.open`) as a sheet. It never touches the editor's text, only how the app looks.
+The style maker is what "Style this note" and "Style this space, or every space" open: a panel beside what it styles ([details](spec/workbench-and-styling.md#a-look-for-one-note)). It never touches the editor's text, only how the app looks. `style.maker.open` is "Style this note".
 
-**Picking a target.** Hover outlines the part under the pointer, and a click chooses it. The target is also available from a list. A target is always built from the hook attributes in section 18 (`data-part`, `data-panel-kind`, `data-style`), never from class names, so what it writes keeps working across releases.
+**Targets.** This note, this space, every space, the tabs, the status bar, and the menus. There is no picking a part by pointing at it, and none is planned.
 
 **Controls** (closed list): text color, background color, font family, font size, font weight, padding, margin, gap, border width, border style, border color, border radius, opacity, hide, and for a note also text width, line spacing, the heading typeface, and graphics. A value must be valid CSS for its property, and the maker rejects the rest. The editor's vertical metrics are protected (section 13), so line spacing writes the tokens that set them: `--editor-line-height` and `--editor-h1-line-height` to `--editor-h6-line-height`. Text width writes `--measure`. The text size of a space writes `--text-size`. The heading typeface writes `--font-heading`, and graphics write `--graphic-burst`, `--graphic-curl`, and `--ornament`.
 
-**Built so far.** The app offers the maker for a note's look, from "Style this note", for the look of one space or every space of a layout, from "Style this space, or every space" ([details](spec/workbench-and-styling.md#a-look-for-spaces-and-lines)), and for the tabs, the status bar, and the menus from the same panel ([details](spec/workbench-and-styling.md#a-look-for-tabs-the-status-bar-and-menus)). Picking a target by pointing at it, other parts of the window, and the global look are not built.
+**Where a change goes.** A change is written to a marked block in `free-form.css` (section 6), and the file is made if it is missing. Colors and typefaces for the whole app belong to the theme and are changed in "Edit theme" ([details](spec/workbench-and-styling.md#editing-a-theme)). The panel does not offer "Hide".
 
-**Where a change goes.**
-
-* **Global look.** Semantic tokens (surface, ink, border, accent, danger, fonts) go to the active theme's `.tokens.json`. If the active theme is the built-in base, the maker creates `<id>.tokens.json` with only the changed tokens and binds it in `bindings.json`. Nothing else is copied.
-* **One part.** A change to a single target goes to a marked block in `free-form.css` (section 6). The maker creates the file if it is missing.
-* **Hide** on a protected target (the workbench root, the command palette) is disabled, with the reason shown.
-
-Marked blocks need the free-form CSS switch on this device (section 11). The first time the style maker writes a block while the switch is off, it says so and offers to turn it on. Token changes do not need the switch.
+Marked blocks need the free-form CSS switch on this device (section 11). While the switch is off the panel says so and offers to turn it on. Theme changes do not need the switch.
 
 ## 6. Marked blocks
 
@@ -113,6 +108,8 @@ Rules:
 * Everything outside the markers, byte for byte, is never touched.
 
 ## 7. Seeing the CSS and leaving the maker
+
+Not built yet.
 
 * **Show CSS.** Every control and every block has a Show CSS button that opens the file at that block in an editor pane. For token changes it opens the theme's `.tokens.json`.
 * **Edit as CSS.** This removes the two marker comments of a block, or of every block, and leaves the CSS exactly where it is. From then on it is plain hand-written CSS and the maker never reads it.
@@ -265,7 +262,20 @@ These attributes are the supported way to select app parts. The build provides t
 | `data-theme` | `light` or `dark`, on `:root`, once a person has chosen one. Absent while the app follows the system |
 | `data-density` | `compact`, on `:root`. Absent for the normal density |
 | `data-scope-id` | The isolation attribute for view blocks, canvas cards, and extension widgets (D102) |
-| `data-style` | The space-separated style tags that visual rules put on an individual item (D155), on an open note and its row in the file tree the note's look, and on a space the space's look. Select with `[data-style~="name"]`. The attribute is absent when an item has no tags. |
+| `data-style` | The space-separated style tags that visual rules put on an individual item (D155), on an open note and its row in the file tree also the note's look, and on a space the space's look. Select with `[data-style~="name"]`. The attribute is absent when an item has no tags. |
+| `data-look` | The note's look alone, on an open note and its row in the file tree. A look's block selects it, so that a rule's tag of the same name does not take the look. A block written before this attribute selects `data-style`, and is rewritten at the next change to that look. |
+
+**Color names** (`REQ-WRK-56`). A theme file's name for a color works in either stylesheet, both to set it and to read it with `var()`:
+
+| Theme file | The page's own name |
+| ----- | ----- |
+| `--surface-canvas`, `--surface-sidebar`, `--surface-menu` | `--surface-base`, `--surface-elevated`, `--surface-overlay` |
+| `--surface-code`, `--surface-backdrop` | `--code-bg`, `--surface-window` |
+| `--ink-primary`, `--ink-muted` | `--text-primary`, `--text-secondary` |
+| `--color-accent`, `--color-ornament`, `--color-highlight` | `--accent`, `--ornament`, `--mark` |
+| `--color-selection`, `--color-link-hover`, `--color-on-accent` | `--selection`, `--accent-strong`, `--accent-contrast` |
+
+`--border-subtle` and `--border-control` are the same in both. CSS sets that one value only, while a theme also derives others from some of them, such as the selection tint from the accent. Where a rule names both, the page's own name wins. A value made from that name, such as `--color-accent: var(--accent)`, is not passed on. `var()` of a theme name reads the value set for the whole window.
 
 Visual rules (`W3`) expose their tokens as `--rule-<token>` variables, which the file can read.
 
