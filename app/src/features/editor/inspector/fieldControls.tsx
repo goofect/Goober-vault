@@ -1,6 +1,7 @@
 import { createMemo, For, Show, type Setter } from "solid-js";
 import type { EffectiveProperty, PropertyInspector as PropertyInspectorData, PropertyTarget } from "../../../host";
 import { CloseIcon, PlusIcon } from "../../icons";
+import { propertyValue } from "../AddPropertyForm";
 import { plainLinks } from "../properties";
 import { listItemControlSpec, listItemMatches, propertyLinkInputId, textValue, undeclaredItemSpec, type ListItemControlSpec } from "./model";
 import { NoteLinkPicker } from "./NoteLinkPicker";
@@ -17,19 +18,35 @@ export interface ControlDrafts {
   setListDraftValues: Setter<Record<string, string>>;
 }
 
+/** The number in a box, read as the add form reads one. */
+function numberIn(raw: string): number | undefined {
+  const read = propertyValue("number", raw);
+  return read.ok ? read.value as number : undefined;
+}
+
+/** A date box with a part missing reports an empty value, which is not the same as cleared. */
+const incomplete = (input: HTMLInputElement | HTMLSelectElement) => input.validity?.badInput === true;
+
 /** The control for each value type, for a property that is set, empty, or a list. */
 export function createFieldControls(inspector: Inspector, writes: Writes, drafts: ControlDrafts) {
-  const { props, data, busy } = inspector;
+  const { props, data, busy, setMessage } = inspector;
   const { writeField, writeListItem, removeListItem } = writes;
   const { slotDrafts, setSlotDrafts, addingListItems, setAddingListItems, listDraftValues, setListDraftValues } = drafts;
 
+  const notSaved = (key: string, why: string) => setMessage(`${key} was not saved: ${why}`);
+  const notANumber = (key: string, raw: string) => notSaved(key, `“${raw}” is not a number.`);
+
   function commitSlot(
     field: PropertyInspectorData["fields"][number],
-    raw: string,
+    input: HTMLInputElement | HTMLSelectElement,
     target: PropertyTarget,
   ) {
-    if (raw === "" || field.value_type === "list" || props.disabled() || busy()) return;
-    const next = field.value_type === "number" ? Number(raw) : raw;
+    const raw = input.value;
+    if (field.value_type === "list" || props.disabled() || busy()) return;
+    if (incomplete(input)) return void notSaved(field.key, "the date is not complete.");
+    if (raw === "") return;
+    const next = field.value_type === "number" ? numberIn(raw) : raw;
+    if (next === undefined) return void notANumber(field.key, raw);
     void writeField(field, undefined, next, target);
   }
 
@@ -39,7 +56,7 @@ export function createFieldControls(inspector: Inspector, writes: Writes, drafts
     const draft = () => slotDrafts()[field.key] ?? "";
     const setDraft = (raw: string) => setSlotDrafts((drafts) => ({ ...drafts, [field.key]: raw }));
     const leave = (event: FocusEvent & { currentTarget: HTMLInputElement | HTMLSelectElement }) => {
-      commitSlot(field, event.currentTarget.value, target);
+      commitSlot(field, event.currentTarget, target);
     };
     const enter = (event: KeyboardEvent & { currentTarget: HTMLInputElement | HTMLSelectElement }) => {
       if (event.key === "Enter") {
@@ -105,11 +122,13 @@ export function createFieldControls(inspector: Inspector, writes: Writes, drafts
         </select>
       );
     }
-    const type = field.value_type === "number" ? "number" : field.value_type === "date" ? "date" : field.value_type === "datetime" ? "datetime-local" : "text";
+    // A number box hides text it cannot read, so numbers are typed into a text box.
+    const type = field.value_type === "date" ? "date" : field.value_type === "datetime" ? "datetime-local" : "text";
     return (
       <input
         class="property-inspector-control"
         type={type}
+        inputMode={field.value_type === "number" ? "decimal" : undefined}
         aria-label={field.key}
         data-empty-slot="true"
         value={draft()}
@@ -146,10 +165,22 @@ export function createFieldControls(inspector: Inspector, writes: Writes, drafts
     const input = (event: InputEvent & { currentTarget: HTMLInputElement }) => {
       setListDraftValues((values) => ({ ...values, [valueKey]: event.currentTarget.value }));
     };
-    const commitTyped = (raw: string) => {
+    const numeric = spec.kind === "number" || spec.kind === "integer";
+    const commitTyped = (box: HTMLInputElement) => {
+      const raw = box.value;
+      if (incomplete(box)) return void notSaved(field.key, "the date is not complete.");
       if (raw === "") return;
-      const next: unknown = spec.kind === "number" || spec.kind === "integer" ? Number(raw) : raw;
-      if (!listItemMatches(spec, next)) return;
+      const next: unknown = numeric ? numberIn(raw) : raw;
+      if (!listItemMatches(spec, next)) {
+        if (!numeric) return;
+        if (next === undefined) notANumber(field.key, raw);
+        else notSaved(field.key, `“${raw}” is not a whole number.`);
+        // A box for a saved item shows that item again; a box for a new one keeps the text.
+        if (draft) return;
+        setListDraftValues(({ [valueKey]: _refused, ...values }) => values);
+        box.value = textValue(item);
+        return;
+      }
       if (!draft && JSON.stringify(next) === JSON.stringify(item)) return;
       void commit(next).then(finishDraft);
     };
@@ -232,30 +263,23 @@ export function createFieldControls(inspector: Inspector, writes: Writes, drafts
       );
     }
 
-    const type = spec.kind === "date" ? "date"
-      : spec.kind === "number" || spec.kind === "integer" ? "number"
-        : "text";
     return (
       <input
         class="property-inspector-control"
-        type={type}
+        type={spec.kind === "date" ? "date" : "text"}
+        inputMode={numeric ? "decimal" : undefined}
         aria-label={label}
         data-empty-slot={draft ? "true" : undefined}
         value={currentText()}
-        min={spec.minimum}
-        max={spec.maximum}
-        step={spec.kind === "integer" ? 1 : spec.kind === "number" ? "any" : undefined}
         disabled={disabled()}
         onInput={input}
         onChange={(event) => {
-          if (!draft && (spec.kind === "number" || spec.kind === "integer" || spec.kind === "date")) {
-            commitTyped(event.currentTarget.value);
-          }
+          if (!draft && (numeric || spec.kind === "date")) commitTyped(event.currentTarget);
         }}
         onBlur={(event) => {
-          if (draft || spec.kind === "text") commitTyped(event.currentTarget.value);
+          if (draft || spec.kind === "text") commitTyped(event.currentTarget);
           // Left empty, the box for a new item goes away.
-          if (draft && !draftKeyPrefix && event.currentTarget.value === "") setAddingListItems((values) => ({ ...values, [field.key]: false }));
+          if (draft && !draftKeyPrefix && event.currentTarget.value === "" && !incomplete(event.currentTarget)) setAddingListItems((values) => ({ ...values, [field.key]: false }));
         }}
         onKeyDown={enter}
       />
@@ -421,19 +445,25 @@ export function createFieldControls(inspector: Inspector, writes: Writes, drafts
       return <input class="property-inspector-control" type="checkbox" aria-label={label} checked={current() === true} disabled={disabled()} onChange={({ currentTarget: box }) => save(box.checked, () => { box.checked = current() === true; })} />;
     }
 
-    const type = field.value_type === "number" ? "number" : field.value_type === "date" ? "date" : field.value_type === "datetime" ? "datetime-local" : "text";
+    const type = field.value_type === "date" ? "date" : field.value_type === "datetime" ? "datetime-local" : "text";
     return (
       <input
         class="property-inspector-control"
         type={type}
+        inputMode={field.value_type === "number" ? "decimal" : undefined}
         aria-label={label}
         value={textValue(current())}
         min={field.minimum ?? undefined}
         max={field.maximum ?? undefined}
         disabled={disabled()}
         onChange={({ currentTarget: input }) => {
-          const next = field.value_type === "number" ? (input.value === "" ? null : Number(input.value)) : input.value;
-          save(next, () => { input.value = textValue(current()); });
+          const restore = () => { input.value = textValue(current()); };
+          if (incomplete(input)) return void notSaved(field.key, "the date is not complete.");
+          if (field.value_type !== "number") return save(input.value, restore);
+          const next = input.value.trim() === "" ? null : numberIn(input.value);
+          if (next !== undefined) return save(next, restore);
+          notANumber(field.key, input.value);
+          restore();
         }}
       />
     );
