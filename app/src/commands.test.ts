@@ -404,6 +404,44 @@ describe("zoom commands", () => {
     input.remove();
   });
 
+  it("leaves a plain key to the note's text being typed, and runs the keys that type nothing", () => {
+    setState("keymapFile", {
+      bindings: [
+        { chord: "j", command: "zoom-in", when: null },
+        { chord: "shift+j", command: "zoom-in", when: null },
+        { chord: "enter", command: "zoom-in", when: null },
+        { chord: "f9", command: "zoom-out", when: null },
+        { chord: "alt+j", command: "zoom-reset", when: null },
+      ],
+      diagnostics: [],
+    });
+    hostMock.windowZoom.mockResolvedValue(100);
+    const uninstall = installKeys();
+    const content = document.createElement("div");
+    content.setAttribute("contenteditable", "true");
+    const line = document.createElement("div");
+    content.append(line);
+    document.body.append(content);
+    const press = (init: KeyboardEventInit) =>
+      line.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));
+
+    expect(press({ key: "j" })).toBe(true);
+    expect(press({ key: "J", shiftKey: true })).toBe(true);
+    expect(press({ key: "Enter" })).toBe(true);
+    expect(hostMock.windowZoom).not.toHaveBeenCalled();
+
+    press({ key: "F9" });
+    press({ key: "j", altKey: true });
+    expect(hostMock.windowZoom.mock.calls).toEqual([["out"], ["reset"]]);
+
+    // Text that cannot be edited takes no typing, so the key is the command's.
+    content.setAttribute("contenteditable", "false");
+    press({ key: "j" });
+    expect(hostMock.windowZoom).toHaveBeenLastCalledWith("in");
+    uninstall();
+    content.remove();
+  });
+
   it("allows matching atom bindings while a text input has focus", () => {
     setState("keymapFile", {
       bindings: [
