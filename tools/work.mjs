@@ -1,7 +1,7 @@
 // The routines of a change, each one call that prints a line or a few.
 //
 //   node tools/work.mjs check [--budget] [--quick] [--only <step>] [--changed <ref>]
-//       the spec check (tools/check-spec.mjs), the Rust tests (host-bindings check included), clippy with warnings denied, the UI
+//       the spec check (tools/check-spec.mjs), the file size and file name checks, the Rust tests (host-bindings check included), clippy with warnings denied, the UI
 //       type-check and the UI tests; --budget adds the bundle budget, --quick leaves out the
 //       UI tests (they build the comrak wasm first). Prints `pass: …` or
 //       `failed: <step>: <test> — <its first error line>`; the whole output in target/check.txt.
@@ -117,6 +117,7 @@ function check(flags) {
   const steps = [
     ['spec', 'node', ['tools/check-spec.mjs'], root],
     ['size', 'node', ['tools/check-size.mjs'], root],
+    ['names', 'node', ['tools/check-case.mjs'], root],
     ['format', 'cargo', ['fmt', '--all', '--', '--check'], root],
     ['rust tests', 'cargo', ['test', '--workspace'], root],
     ['clippy', 'cargo', ['clippy', '--workspace', '--', '-D', 'warnings'], root],
@@ -124,7 +125,7 @@ function check(flags) {
   ];
   if (!flags.includes('--quick')) steps.push(['ui tests', 'npm', ['test'], app]);
   if (flags.includes('--budget')) steps.push(['budget', 'npm', ['run', '--silent', 'budget'], app]);
-  // --only <step>: just that one (spec, size, format, rust tests, clippy, typecheck, ui tests, budget).
+  // --only <step>: just that one (spec, size, names, format, rust tests, clippy, typecheck, ui tests, budget).
   const only = flags.includes('--only') ? flags[flags.indexOf('--only') + 1] : null;
   if (only) {
     if (!steps.some((s) => s[0] === only) && only === 'ui tests') steps.push(['ui tests', 'npm', ['test'], app]);
