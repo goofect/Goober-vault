@@ -37,7 +37,7 @@ A list that cannot be read, such as the tags or the notes in "Go to note", says 
 { "kind": "heading", "text": "Alpha" }
 ```
 
-A button has either a `command`, by its ID in the command registry, or a `layout`, by its ID. Without a `label` it shows the name of what it does. One whose command or layout is not there is shown but cannot be pressed, and says why. An item with neither, or with both, is left out and reported as `layout_button_invalid`. Alone in a space, neither piece shows a tab. In Arrange, tick "Buttons" or "Heading" in a space's panel and fill them in below the list.
+A button has either a `command`, by its ID in the command registry, or a `layout`, by its ID. Without a `label` it shows the name of what it does. One whose command or layout is not there is shown but cannot be pressed, and says why. An item with neither, or with both, is left out and reported as `layout_button_invalid`. Alone in a space, neither piece shows a tab. In Arrange, choose "Buttons" or "Heading" in a space's panel and fill them in there.
 
 **Words, pictures, lines and ornaments.** Four more pieces hold nothing to work in (`REQ-WRK-44`):
 
@@ -99,10 +99,10 @@ Arrange shows the window as a plan and lets you draw the layout (`REQ-WRK-26`). 
 | Scribble over a line | The line goes, and what was on both sides shares one space as tabs |
 | Drag a line | Only the spaces that touch it change size. Pushed all the way over, it removes a space |
 | Drag a name onto another space | The two swap |
-| Click a space | Choose its panels and saved views, divide it into 2, 3 or 4, swap it or remove it |
+| Click a space | Choose its panels (an icon each) and saved views, divide it into 2, 3 or 4, swap it or remove it. What can be done to it is at the top of the panel |
 | Choose a small page in a note's space | The note's properties go where the page shows them (`REQ-WRK-41`) |
 | Choose "Float over the window" in a space's panel | What the space holds lies over the window where the space was, and a neighbor takes the room (`REQ-WRK-43`) |
-| Choose "Float a piece" | A new empty piece appears in the middle |
+| Choose "Float a piece" | A new empty piece appears in the middle, or a step aside from a piece already there |
 | Drag a floating piece, or pull one of its sides or corners | It moves or changes size. It is measured from the corner of the window nearest to it |
 | Type in "Left", "Top", "Width" or "Height" in a floating piece's panel | It goes there, or takes that size, in pixels of the window |
 | Click a floating piece | Choose what it holds, take off its frame, give it a look, bring it to the front, put it into the space under it, or remove it |
@@ -116,13 +116,15 @@ Arrange shows the window as a plan and lets you draw the layout (`REQ-WRK-26`). 
 | `Mod+Shift+L`, or the lock | The picked pieces stay where they are until unlocked, and their groups with them (`REQ-WRK-49`) |
 | `Mod+Shift+H`, or the eye | The picked pieces are not shown, and stay in the file |
 | "List of pieces" | Every floating piece from the top one down, hidden ones too, each with its eye and its lock |
-| Tick "Keep this width" or "Keep this height" in a space's panel | The space keeps the size it is drawn at when the window changes. Moving its line changes the size it keeps |
+| Choose "Keep this width" or "Keep this height" in a space's panel | The space keeps the size it is drawn at when the window changes. Moving its line changes the size it keeps |
 | Click a line | Set its thickness, style and color, even out both sides, or rub it out |
 | Choose "Text, color and border" in a space's panel | Arrange closes and the space's look opens beside it (`REQ-WRK-31`) |
 
 Nothing snaps. While Shift is held, a line goes to halves, thirds, quarters and other lines within 16 pixels. A space is at least 40 pixels each way. One under 100 pixels keeps that size when the window changes, because a space that stretches gets no less than 100.
 
 With the keyboard, Tab reaches every name and line. Enter opens what a click opens. Arrow keys move a line or a floating piece by 1 pixel, or 20 with Shift, and size a piece with Alt. Delete removes a space or a piece, or rubs out a line.
+
+**The bar and the panels.** The buttons of Arrange are icons, named on hover and on focus. In a window where Arrange is 960 pixels wide or less, the buttons for picked pieces have a row of their own under the bar, kept while there is a piece to pick. "Done" and the layout names stay in the first row. A panel lists what can be done before what can be chosen. While pieces are picked, the line at the bottom is about them.
 
 **Saving.** Each change is one `arrange` edit that names every part of the new tree by where it is in the file now. The core moves those parts whole, so panel IDs, unknown members and key order stay. It refuses an edit that uses a part twice or names one that is not there. If the file changed since it was read, Arrange reads it again, says so, and writes nothing. Undo puts back the exact earlier text.
 

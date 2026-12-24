@@ -59,7 +59,8 @@ let dispose: (() => void) | undefined;
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
 const names = () => [...root.querySelectorAll(".arrange-name")].map((name) => name.textContent);
 const button = (label: string) =>
-  [...root.querySelectorAll<HTMLButtonElement>("button")].find((candidate) => candidate.textContent?.trim() === label)!;
+  [...root.querySelectorAll<HTMLButtonElement>("button")].find((candidate) => (candidate.getAttribute("aria-label") ?? candidate.textContent?.trim()) === label)!;
+const off = (label: string) => button(label).getAttribute("aria-disabled") === "true";
 const hint = () => root.querySelector("[role='status']")!.textContent;
 const pointer = (type: string, x: number, y: number, shiftKey = false) =>
   new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: x, clientY: y, shiftKey });
@@ -148,29 +149,29 @@ describe("Arrange", () => {
     await open("alpha");
     await stroke(spaceAt(1), [[900, 300], [1190, 302]]);
     await stroke(spaceAt(1), [[900, 100]]);
-    const box = (label: string) => [...root.querySelectorAll("label")].find((item) => item.textContent === label)!.querySelector("input")!;
-    box("Problems").click();
+    button("Problems").click();
     await settle();
-    box("Topics").click();
+    expect(button("Problems").getAttribute("aria-pressed")).toBe("true");
+    button("Topics").click();
     await settle();
     expect(names()).toContain("Problems + Topics");
     expect(JSON.stringify(json("alpha"))).toContain('{"kind":"board","name":"Topics","source":{"view":"topics"}}');
-    box("Problems").click();
+    button("Problems").click();
     await settle();
     expect(names()).toContain("Topics");
   });
 
   it("has a space keep its width, and stretch again", async () => {
     await open("alpha");
-    const box = (label: string) => [...root.querySelectorAll("label")].find((item) => item.textContent === label)?.querySelector("input");
+    const keep = (axis: string) => button(`Keep this ${axis} when the window changes size`);
     await stroke(spaceAt(0), [[20, 400]]);
     // It is as high as the window, so there is no height to keep.
-    expect(box("Keep this height")).toBeUndefined();
+    expect(keep("height")).toBeUndefined();
     const width = Number.parseFloat((spaceAt(0) as HTMLElement).style.width);
-    box("Keep this width")!.click();
+    keep("width").click();
     await settle();
     expect(JSON.stringify(json("alpha"))).toContain(`"keep":{"width":${width}}`);
-    box("Keep this width")!.click();
+    keep("width").click();
     await settle();
     expect(JSON.stringify(json("alpha"))).not.toContain('"keep"');
   });
@@ -259,12 +260,12 @@ describe("Arrange", () => {
 
   it("makes a new layout as one empty space, used once it shows something", async () => {
     await open("alpha");
-    button("New").click();
+    button("New layout").click();
     await settle();
     expect(root.querySelector("h2")!.textContent).toBe("Draw a line to start");
     expect(state.activeLayoutId).toBe("alpha");
     await stroke(spaceAt(0), [[600, 400]]);
-    [...root.querySelectorAll("label")].find((item) => item.textContent === "Note")!.querySelector("input")!.click();
+    button("Note").click();
     await settle();
     expect(state.activeLayoutId).toBe("layout-2");
   });
@@ -283,7 +284,7 @@ describe("Arrange", () => {
     hostMock.layoutReadText.mockRejectedValue(new Error("not valid JSON"));
     await open("alpha");
     expect(root.querySelector("[role='alert']")!.textContent).toContain("nothing will be written");
-    expect(button("Start over").disabled).toBe(true);
+    expect(off("Start over")).toBe(true);
   });
 
   it("goes between layouts without calling the other one changed", async () => {
@@ -325,8 +326,7 @@ describe("Arrange", () => {
   it("puts a heading and buttons in a space, and says what they do", async () => {
     await open("alpha");
     const pick = async (label: string) => {
-      const check = [...root.querySelectorAll(".arrange-check")].find((each) => each.textContent === label)!;
-      check.querySelector("input")!.click();
+      button(label).click();
       await settle();
     };
     const set = async (field: HTMLInputElement | HTMLSelectElement, value: string) => {
@@ -447,9 +447,8 @@ describe("Arrange", () => {
     await open("alpha");
     button("Float a piece").click();
     await settle();
-    const panel = () => root.querySelector<HTMLElement>(".arrange-panel")!;
     const tick = async (label: string) => {
-      [...panel().querySelectorAll("label")].find((each) => each.textContent === label)!.querySelector("input")!.click();
+      button(label).click();
       await settle();
     };
     await tick("Heading");
@@ -467,7 +466,7 @@ describe("Arrange", () => {
     await settle();
     const panel = () => root.querySelector<HTMLElement>(".arrange-panel")!;
     const tick = async (label: string) => {
-      [...panel().querySelectorAll("label")].find((each) => each.textContent === label)!.querySelector("input")!.click();
+      button(label).click();
       await settle();
     };
     const change = async (field: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement, value: string) => {
@@ -508,16 +507,17 @@ describe("Arrange", () => {
     await press("a", { ctrlKey: true });
     expect(pieces().map((piece) => piece.hasAttribute("data-chosen"))).toEqual([true, true]);
     await press("g", { ctrlKey: true });
-    expect(places()).toEqual([[480, 320, 1], [480, 320, 1]]);
+    // The second lies a step aside. It is past the middle, so it is measured from the far corner.
+    expect(places()).toEqual([[480, 320, 1], [456, 296, 1]]);
     // One arrow moves the whole group.
     await press("ArrowLeft", { shiftKey: true }, pieces()[0].querySelector(".arrange-name")!);
-    expect(places()).toEqual([[460, 320, 1], [460, 320, 1]]);
+    expect(places()).toEqual([[460, 320, 1], [476, 296, 1]]);
     await tool("Line up left sides");
-    expect(places()).toEqual([[0, 320, 1], [0, 320, 1]]);
+    expect(places()).toEqual([[0, 320, 1], [24, 296, 1]]);
 
     await press("d", { ctrlKey: true });
     // The copies are lower than the middle of the window, so they are measured from the bottom.
-    expect(places()).toEqual([[0, 320, 1], [0, 320, 1], [16, 304, 2], [16, 304, 2]]);
+    expect(places()).toEqual([[0, 320, 1], [24, 296, 1], [16, 304, 2], [40, 280, 2]]);
     await press("g", { ctrlKey: true, shiftKey: true });
     expect(places().map(([, , group]) => group)).toEqual([1, 1, undefined, undefined]);
     await tool("Remove");
@@ -604,6 +604,53 @@ describe("Arrange", () => {
     await type("Height", "1");
     expect(saved().height).toBe(16);
     expect(field("Height").value).toBe("16");
+  });
+
+  it("keeps what a space can do above what it can hold", async () => {
+    await open("alpha");
+    root.querySelector<HTMLElement>(".arrange-name")!.click();
+    await settle();
+    const all = [...root.querySelectorAll(".arrange-panel button")];
+    const at = (label: string) => all.indexOf(button(label));
+    for (const action of ["Swap with another space", "Remove this space", "Divide into 2, side by side"]) {
+      expect(at(action)).toBeGreaterThanOrEqual(0);
+      expect(at(action)).toBeLessThan(at("Note"));
+    }
+    // One icon each, not a column of words.
+    expect(button("Problems").textContent).toBe("");
+    expect(root.querySelector(".arrange-panel input[type='checkbox']")).toBeNull();
+  });
+
+  it("puts each new piece a step aside from the ones already there", async () => {
+    await open("alpha");
+    for (let count = 0; count < 3; count += 1) {
+      button("Float a piece").click();
+      await settle();
+    }
+    const places = [...root.querySelectorAll<HTMLElement>(".arrange-float")].map((piece) => `${piece.style.left} ${piece.style.top}`);
+    expect(places).toEqual(["480px 320px", "504px 344px", "528px 368px"]);
+  });
+
+  it("says on the help line what is picked", async () => {
+    await open("alpha");
+    button("Float a piece").click();
+    await settle();
+    button("Float a piece").click();
+    await settle();
+    const press = async (key: string, more: KeyboardEventInit = {}) => {
+      root.querySelector(".arrange")!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...more }));
+      await settle();
+    };
+    await press("Escape");
+    await press("a", { ctrlKey: true });
+    expect(hint()).toContain("2 pieces picked");
+    await press("l", { ctrlKey: true, shiftKey: true });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(hint()).toContain("Locked.");
+    // Picking again says what is picked now, not what was done before.
+    await press("Escape");
+    await press("a", { ctrlKey: true });
+    expect(hint()).toContain("These pieces are locked");
   });
 
   it("opens and closes from one command", () => {

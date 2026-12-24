@@ -1,9 +1,14 @@
 // The small panels of Arrange: what goes in a space, what to do with a line, and the layout's own menu.
 
-import { For, Index, onMount, Show, type JSX } from "solid-js";
+import { For, Index, onMount, Show, type Component, type JSX } from "solid-js";
+import { Dynamic } from "solid-js/web";
 import type { LayoutLine, SavedViewSpec } from "../../host";
 import { composing } from "../../ime";
-import { HiddenIcon, LockIcon, ShownIcon, UnlockIcon } from "../icons";
+import {
+  AlertIcon, BringToFrontIcon, ButtonsIcon, FloatIcon, FrameIcon, GraphicIcon, HeadingIcon, HiddenIcon, ImageIcon, KeepHeightIcon,
+  KeepWidthIcon, FilesIcon, LinkIcon, LockIcon, NoteIcon, OutlineIcon, PropertiesIcon, PutBackIcon, RuleIcon, SearchIcon, ShownIcon,
+  SideBySideIcon, StackedIcon, StyleIcon, SwapIcon, TagIcon, TrashIcon, TypefaceIcon, UnlockIcon,
+} from "../icons";
 import { IconButton } from "../icons/IconButton";
 import { ColorField } from "../looks/ColorField";
 import { NumberField } from "../looks/NumberField";
@@ -18,7 +23,9 @@ const RECT_FIELDS = [["left", "Left"], ["top", "Top"], ["width", "Width"], ["hei
 function Panel(props: { label: string; byKey: boolean; style: JSX.CSSProperties; class?: string; children: JSX.Element }) {
   let panel!: HTMLDivElement;
   onMount(() => {
-    const first = props.byKey ? panel.querySelector<HTMLElement>("input, button") : null;
+    // The keyboard starts on what the panel is about, not on the row of actions above it.
+    const inside = [...panel.querySelectorAll<HTMLElement>("input, textarea, select, button")];
+    const first = props.byKey ? inside.find((each) => !each.closest("[data-actions]")) ?? inside[0] : null;
     (first ?? panel).focus({ preventScroll: true });
   });
   return (
@@ -39,14 +46,30 @@ function Panel(props: { label: string; byKey: boolean; style: JSX.CSSProperties;
 interface Holding {
   items: readonly Item[];
   views: readonly SavedViewSpec[];
-  close: () => void;
   /** Adds a choice, or takes out the panel that holds it. */
   toggle: (choice: Choice, held: number | null) => void;
   /** Writes what a panel holds: the text of a heading, its buttons, or where notes keep their properties. */
   rewrite: (uid: number, panel: Record<string, unknown>) => void;
 }
 
-/** What a space or a floating piece holds. */
+const CHOICE_ICONS: Readonly<Record<string, Component>> = {
+  editor: NoteIcon,
+  file_tree: FilesIcon,
+  record: PropertiesIcon,
+  search: SearchIcon,
+  tags: TagIcon,
+  outline: OutlineIcon,
+  links: LinkIcon,
+  diagnostics: AlertIcon,
+  buttons: ButtonsIcon,
+  heading: HeadingIcon,
+  text: TypefaceIcon,
+  picture: ImageIcon,
+  line: RuleIcon,
+  ornament: GraphicIcon,
+};
+
+/** What a space or a floating piece holds. More than one of them makes tabs. */
 function Contents(props: Holding) {
   const heldBy = (key: string) => props.items.find((item) => choiceOf(item.panel) === key)?.uid ?? null;
   const viewKeys = () => new Set(viewChoices(props.views).map((choice) => choice.key));
@@ -55,41 +78,36 @@ function Contents(props: Holding) {
     const key = choiceOf(item.panel);
     return key === null || (key.startsWith("view:") && !viewKeys().has(key));
   });
-  const check = (choice: Choice) => (
-    <label class="arrange-check">
-      <input
-        type="checkbox"
-        checked={heldBy(choice.key) !== null}
-        onChange={() => props.toggle(choice, heldBy(choice.key))}
-        onKeyDown={(event) => {
-          if (event.key !== "Enter" || composing(event)) return;
-          event.preventDefault();
-          props.close();
-        }}
-      />
-      <span>{choice.label}</span>
-    </label>
+  /** A choice that only the person's own name can tell from the others. */
+  const named = (choice: Choice) => (
+    <button type="button" aria-pressed={heldBy(choice.key) !== null} onClick={() => props.toggle(choice, heldBy(choice.key))}>{choice.label}</button>
   );
   return (
     <>
       <Index each={props.items.filter(({ panel }) => ["heading", "text", "picture", "line", "ornament", "buttons", "editor"].includes(String(panel.kind)))}>
         {(item) => <PieceEditor item={item()} change={(panel) => props.rewrite(item().uid, panel)} />}
       </Index>
-      <fieldset>
-        <legend>Tick more than one to get tabs</legend>
-        <For each={PANEL_CHOICES}>{check}</For>
-        <For each={others()}>
-          {(item) => (
-            <label class="arrange-check">
-              <input type="checkbox" checked onChange={() => props.toggle({ key: "", label: "", panel: item.panel }, item.uid)} />
-              <span>{labelOf(item)}</span>
-            </label>
+      <div class="arrange-choices" role="group" aria-label="What goes here. More than one makes tabs">
+        <For each={PANEL_CHOICES}>
+          {(choice) => (
+            <IconButton label={choice.label} icon={CHOICE_ICONS[choice.key]} pressed={heldBy(choice.key) !== null} press={() => props.toggle(choice, heldBy(choice.key))} />
           )}
         </For>
-      </fieldset>
+      </div>
+      <Show when={others().length > 0}>
+        <div class="arrange-named" role="group" aria-label="Set up by hand">
+          <For each={others()}>
+            {(item) => (
+              <button type="button" aria-pressed="true" onClick={() => props.toggle({ key: "", label: "", panel: item.panel }, item.uid)}>{labelOf(item)}</button>
+            )}
+          </For>
+        </div>
+      </Show>
       <fieldset>
         <legend>Your saved views</legend>
-        <For each={viewChoices(props.views)} fallback={<p>Views you save will be listed here.</p>}>{check}</For>
+        <div class="arrange-named">
+          <For each={viewChoices(props.views)} fallback={<p>Views you save will be listed here.</p>}>{named}</For>
+        </div>
       </fieldset>
     </>
   );
@@ -101,7 +119,6 @@ export function SpacePanel(props: {
   alone: boolean;
   byKey: boolean;
   style: JSX.CSSProperties;
-  close: () => void;
   toggle: Holding["toggle"];
   rewrite: Holding["rewrite"];
   divide: (dir: Direction, count: number) => void;
@@ -118,42 +135,43 @@ export function SpacePanel(props: {
   return (
     <Panel label={props.space.items.length ? titleOf(props.space) : "What goes here?"} byKey={props.byKey} style={props.style}>
       <h2>{props.space.items.length || props.space.unknown ? titleOf(props.space) : "What goes here?"}</h2>
+      <div class="arrange-actions" data-actions="" role="group" aria-label="This space">
+        <Show when={props.look}>{(look) => <IconButton label="Text, color and border" icon={StyleIcon} press={() => look()()} />}</Show>
+        <Show when={props.float}>{(float) => <IconButton label="Float over the window" icon={FloatIcon} press={() => float()()} />}</Show>
+        <Show when={!props.alone}>
+          <IconButton label="Swap with another space" icon={SwapIcon} press={() => props.swap()} />
+        </Show>
+        <Show when={!props.space.unknown}>
+          <For each={props.keepable}>
+            {(axis) => (
+              <IconButton
+                label={`Keep this ${axis} when the window changes size`}
+                icon={axis === "width" ? KeepWidthIcon : KeepHeightIcon}
+                pressed={props.space.keep?.[axis] !== undefined}
+                press={() => props.keep(axis)}
+              />
+            )}
+          </For>
+        </Show>
+        <Show when={!props.alone}>
+          <IconButton label="Remove this space" icon={TrashIcon} class="arrange-danger" press={() => props.remove()} />
+        </Show>
+      </div>
       <Show when={!props.space.unknown} fallback={<p>This version of the app can't show or change this part. You can move it or take it out.</p>}>
-        <Contents items={props.space.items} views={props.views} close={props.close} toggle={props.toggle} rewrite={props.rewrite} />
-        <For each={[["row", "Side by side"], ["column", "Stacked"]] as const}>
-          {([dir, label]) => (
-            <div class="arrange-parts" role="group" aria-label={`Divide, ${label.toLowerCase()}`}>
-              <span>{label}</span>
+        <For each={[["row", "side by side", SideBySideIcon], ["column", "stacked", StackedIcon]] as const}>
+          {([dir, label, icon]) => (
+            <div class="arrange-parts" data-actions="" role="group" aria-label={`Divide, ${label}`}>
+              <span data-tip={`Divide, ${label}`}><Dynamic component={icon} aria-hidden="true" /></span>
               <For each={[2, 3, 4]}>
                 {(count) => (
-                  <button type="button" aria-label={`Divide into ${count}, ${label.toLowerCase()}`} onClick={() => props.divide(dir, count)}>{count}</button>
+                  <button type="button" aria-label={`Divide into ${count}, ${label}`} onClick={() => props.divide(dir, count)}>{count}</button>
                 )}
               </For>
             </div>
           )}
         </For>
+        <Contents items={props.space.items} views={props.views} toggle={props.toggle} rewrite={props.rewrite} />
       </Show>
-      <Show when={!props.space.unknown && props.keepable.length > 0}>
-        <fieldset>
-          <legend>When the window changes size</legend>
-          <For each={props.keepable}>
-            {(axis) => (
-              <label class="arrange-check">
-                <input type="checkbox" checked={props.space.keep?.[axis] !== undefined} onChange={() => props.keep(axis)} />
-                <span>Keep this {axis}</span>
-              </label>
-            )}
-          </For>
-        </fieldset>
-      </Show>
-      <div class="arrange-actions">
-        <Show when={props.look}>{(look) => <button type="button" onClick={() => look()()}>Text, color and border</button>}</Show>
-        <Show when={props.float}>{(float) => <button type="button" onClick={() => float()()}>Float over the window</button>}</Show>
-        <Show when={!props.alone}>
-          <button type="button" onClick={() => props.swap()}>Swap with another space</button>
-          <button type="button" class="arrange-danger" onClick={() => props.remove()}>Remove this space</button>
-        </Show>
-      </div>
     </Panel>
   );
 }
@@ -177,6 +195,13 @@ export function FloatPanel(props: Holding & {
   return (
     <Panel label={props.title} byKey={props.byKey} style={props.style}>
       <h2>{props.title}</h2>
+      <div class="arrange-actions" data-actions="" role="group" aria-label="This piece">
+        <Show when={props.look}>{(look) => <IconButton label="Text, color and border" icon={StyleIcon} press={() => look()()} />}</Show>
+        <Show when={props.putBack}>{(putBack) => <IconButton label="Put into the space under it" icon={PutBackIcon} press={() => putBack()()} />}</Show>
+        <Show when={props.raise}>{(raise) => <IconButton label="Bring to the front" icon={BringToFrontIcon} press={() => raise()()} />}</Show>
+        <IconButton label="Frame and background" icon={FrameIcon} pressed={!props.bare} press={() => props.frame(!props.bare)} />
+        <IconButton label="Remove this piece" icon={TrashIcon} class="arrange-danger" press={() => props.remove()} />
+      </div>
       <div class="arrange-rect" role="group" aria-label="Position and size, in pixels">
         <For each={RECT_FIELDS}>{([of, label]) => (
           <label>
@@ -196,17 +221,7 @@ export function FloatPanel(props: Holding & {
           </label>
         )}</For>
       </div>
-      <Contents items={props.items} views={props.views} close={props.close} toggle={props.toggle} rewrite={props.rewrite} />
-      <label class="arrange-check">
-        <input type="checkbox" checked={!props.bare} onChange={(event) => props.frame(!event.currentTarget.checked)} />
-        <span>Frame and background</span>
-      </label>
-      <div class="arrange-actions">
-        <Show when={props.look}>{(look) => <button type="button" onClick={() => look()()}>Text, color and border</button>}</Show>
-        <Show when={props.putBack}>{(putBack) => <button type="button" onClick={() => putBack()()}>Put into the space under it</button>}</Show>
-        <Show when={props.raise}>{(raise) => <button type="button" onClick={() => raise()()}>Bring to the front</button>}</Show>
-        <button type="button" class="arrange-danger" onClick={() => props.remove()}>Remove this piece</button>
-      </div>
+      <Contents items={props.items} views={props.views} toggle={props.toggle} rewrite={props.rewrite} />
     </Panel>
   );
 }
@@ -275,7 +290,7 @@ export function LinePanel(props: { byKey: boolean; style: JSX.CSSProperties; clo
         commit={(color) => props.change({ color })}
         clear={() => props.change({ color: undefined })}
       />
-      <div class="arrange-actions">
+      <div class="arrange-line-actions">
         <button type="button" onClick={() => props.evenOut()}>Even out both sides</button>
         <button type="button" class="arrange-danger" onClick={() => props.rubOut()}>Rub out</button>
       </div>
@@ -310,7 +325,7 @@ export function LayoutMenu(props: {
           }}
         />
       </label>
-      <div class="arrange-actions">
+      <div class="arrange-line-actions">
         <button type="button" disabled={props.readOnly} onClick={() => props.duplicate()}>Duplicate this layout</button>
         <button type="button" disabled={props.readOnly} class="arrange-danger" onClick={() => props.remove()}>Delete this layout</button>
       </div>
