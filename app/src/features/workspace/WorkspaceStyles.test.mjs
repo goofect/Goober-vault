@@ -27,4 +27,19 @@ describe("application overlay styles", () => {
     expect(board).toContain("var(--row-height)");
     expect(board).not.toMatch(/(?:#[\da-f]{3,8}\b|rgba?\(|\b\d+(?:px|rem|em)\b)/i);
   });
+
+  // Layout is not run here, so these check the declarations the layout depends on.
+  const rule = (selector) => {
+    const styles = readFileSync("src/styles/workspace.css", "utf8");
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return styles.match(new RegExp(`(?:^|\\n)\\s*${escaped}\\s*\\{([^}]*)\\}`))?.[1] ?? "";
+  };
+
+  it("sizes table columns from the panel, so every row lines up", () => {
+    for (const selector of [".query-table-header", ".query-table-row"]) {
+      expect(rule(selector), selector).toMatch(/\bw-full\b/);
+      expect(rule(selector), selector).toMatch(/min-width:\s*min-content;/);
+      expect(rule(selector), selector).not.toContain("w-max");
+    }
+  });
 });

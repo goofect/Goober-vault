@@ -260,8 +260,11 @@
   /* Declared query tables keep their first identity column pinned while virtual rows recycle. */
   .query-table-shell { @apply flex h-full min-h-0 min-w-0 flex-col overflow-hidden; }
   .query-table-scroll { @apply relative min-h-0 min-w-0 flex-1 overflow-auto bg-bg; }
+  /* The header and every row are separate grids, so their tracks must come from the panel's width
+     alone. Sized to its own words, each row would set its own columns. */
   .query-table-header {
-    @apply sticky top-0 z-[3] grid min-w-full w-max border-b border-line bg-bg-raised;
+    @apply sticky top-0 z-[3] grid w-full border-b border-line bg-bg-raised;
+    min-width: min-content;
   }
   .query-table-header-cell {
     @apply flex min-w-0 items-center font-semibold text-fg;
@@ -270,9 +273,10 @@
     border-right: var(--border-width) solid var(--border-subtle);
     white-space: nowrap;
   }
-  .query-table-canvas { @apply relative min-w-full w-max; }
+  .query-table-canvas { @apply relative w-full; }
   .query-table-row {
-    @apply absolute left-0 top-0 grid min-w-full w-max;
+    @apply absolute left-0 top-0 grid w-full;
+    min-width: min-content;
     height: var(--row-height);
   }
   .query-table-cell {
