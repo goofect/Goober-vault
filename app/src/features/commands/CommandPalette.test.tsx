@@ -78,7 +78,7 @@ describe("command palette", () => {
     expect(root.querySelector("[role='status']")?.textContent).toBe("No matching commands.");
   });
 
-  it("shows the effective keymap overlay for registered commands", () => {
+  it("shows the effective keymap overlay for registered commands, as this platform writes keys", () => {
     setState("keymapFile", {
       bindings: [{ chord: "mod+k", command: "zoom-in", when: null }],
       diagnostics: [],
@@ -90,7 +90,7 @@ describe("command palette", () => {
     input.value = "Zoom in";
     input.dispatchEvent(new Event("input", { bubbles: true }));
 
-    expect(root.querySelector(".command-palette-option kbd")?.textContent).toContain("Mod+K");
+    expect(root.querySelector(".command-palette-option kbd")?.textContent).toContain("Ctrl+K");
   });
 
   it("filters and runs the keyboard-selected neutral command", () => {

@@ -7,6 +7,7 @@ import { registerPaletteOpener, type PaletteMode } from "./paletteState";
 import { commandUsed, matching } from "./rank";
 import { commandIcons, type CommandIcon } from "./commandIcons";
 import { Dynamic } from "solid-js/web";
+import { keyLabel } from "../file-tree/ContextMenu";
 
 interface CommandPaletteProps {
   commands?: readonly Command[];
@@ -37,7 +38,7 @@ export function CommandPalette(props: CommandPaletteProps = {}) {
     const registry = commandsForCurrentWorkspace();
     return registry.map((command) => ({
       ...command,
-      keys: keyLabelsForCommand(command.id, registry).join(" · ") || undefined,
+      keys: keyLabelsForCommand(command.id, registry).map(keyLabel).join(" · ") || undefined,
     }));
   });
   const visibleCommands = createMemo(() =>
