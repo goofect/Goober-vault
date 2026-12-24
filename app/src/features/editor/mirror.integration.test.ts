@@ -18,7 +18,7 @@ vi.mock("./splitCheck", async (importOriginal) => ({ ...await importOriginal<typ
 import type { EditorBackend } from "./contract";
 import { noteEditorExtensions } from "./extensions";
 import type { EmbedContent } from "./livePreview";
-import { acquireSession } from "./registry";
+import { acquireSession, editorSessionFor, useDraftStore } from "./registry";
 import { mountLiveMirror, resolveMirrorRange } from "./mirror";
 import { EditorSession, type EditorBuffer } from "./session";
 import { LiveSync } from "./liveSync";
@@ -860,6 +860,83 @@ describe("mounted live mirrors", () => {
       expect(missing?.textContent).toContain("no longer resolves");
     } finally {
       lease.release();
+      cleanup();
+      container.remove();
+    }
+  });
+
+  it("says that an embedded note is in conflict, keeps what was typed, and offers to open it", async () => {
+    const { backend, files, externalWrite } = makeBackend({ "Alpha.md": "shared line\nlast\n" });
+    const drafts = new Map<string, string>();
+    useDraftStore({
+      put: async (path, text) => void drafts.set(path, text),
+      remove: async (path) => void drafts.delete(path),
+      read: async (path) => drafts.get(path) ?? null,
+      list: async () => [...drafts.keys()],
+    });
+    const container = document.createElement("div");
+    document.body.append(container);
+    const followed = vi.fn();
+    const cleanup = await mountLiveMirror({
+      content: { path: "Alpha.md", html: "<p>shared line</p>", line: null },
+      container,
+      ancestors: new Set(["Beta.md"]),
+      vaultKey: "vault-conflict",
+      scope: "/vault-conflict",
+      backend,
+      onFollowLink: followed,
+    });
+    const session = editorSessionFor("vault-conflict", "Alpha.md")!;
+    const view = viewIn(container);
+    const type = (text: string) => view.dispatch({ changes: { from: view.state.doc.length, insert: text }, userEvent: "input.type" });
+    const alert = () => container.querySelector<HTMLElement>('[role="alert"]:not([hidden])');
+
+    try {
+      expect(alert()).toBeNull();
+      type(" LOCAL");
+      await session.handleEvent({ type: "file_changed", path: "Alpha.md", revision: externalWrite("Alpha.md", "external\n") });
+      expect(alert()?.textContent).toContain("changed on disk");
+      expect(alert()?.textContent).toContain("Nothing has been overwritten");
+      type(" MORE");
+      await vi.waitFor(() => expect(drafts.get("Alpha.md")).toBe("shared line\nlast\n LOCAL MORE"), { timeout: 4000 });
+      expect(files.get("Alpha.md")).toBe("external\n");
+
+      alert()!.querySelector("button")!.click();
+      expect(followed).toHaveBeenCalledWith("Alpha.md");
+
+      await session.reloadFromDisk();
+      expect(alert()).toBeNull();
+    } finally {
+      cleanup();
+      container.remove();
+    }
+  });
+
+  it("says when an embedded note could not be saved", async () => {
+    const { backend } = makeBackend({ "Alpha.md": "shared line\n" });
+    backend.saveEdits = async () => { throw { code: "io", message: "not permitted" }; };
+    const container = document.createElement("div");
+    document.body.append(container);
+    const cleanup = await mountLiveMirror({
+      content: { path: "Alpha.md", html: "<p>shared line</p>", line: null },
+      container,
+      ancestors: new Set(["Beta.md"]),
+      vaultKey: "vault-error",
+      scope: "/vault-error",
+      backend,
+    });
+    const session = editorSessionFor("vault-error", "Alpha.md")!;
+    const view = viewIn(container);
+
+    try {
+      view.dispatch({ changes: { from: 0, insert: "x" }, userEvent: "input.type" });
+      await session.save();
+      const alert = () => container.querySelector<HTMLElement>('[role="alert"]:not([hidden])');
+      expect(alert()?.textContent).toContain("Not saved: not permitted");
+      // Typing on does not make the warning blink away before the next save has worked.
+      view.dispatch({ changes: { from: 0, insert: "y" }, userEvent: "input.type" });
+      expect(alert()).not.toBeNull();
+    } finally {
       cleanup();
       container.remove();
     }

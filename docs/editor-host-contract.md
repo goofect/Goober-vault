@@ -32,6 +32,8 @@ Code: `app/src/features/editor/`. The editor calls the host only through `Editor
 - **External change, dirty buffer:** conflict. Nothing is overwritten. The person chooses:
   *Use the disk version* (discard theirs), *Keep mine and overwrite* (save with the
   current disk revision as base), or *Compare* (disk text shown beside theirs).
+  An embedded note (`![[note]]`) says so inside the embed, with a button that opens the
+  note, where the choice is made; a failed save is said the same way.
 - **Own-save echo:** events for the note that arrive during a save are held until it
   settles; an event whose hash equals the new base is ignored.
 - **Missed events:** the editor calls `check` when the window regains focus.

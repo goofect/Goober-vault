@@ -5,7 +5,7 @@ import { showSection, type EmbedContent, type PreviewHooks, readOnlyReconfigured
 import { noteEditorExtensions, readOnly as readOnlyCompartment } from "./extensions";
 import { hostBackend, type EditorBackend } from "./contract";
 import { acquireSession, dropDraft, park, returnParked, takeParked } from "./registry";
-import { EditorSession, fromSession, sessionChange, type EditorBuffer } from "./session";
+import { EditorSession, fromSession, sessionChange, type EditorBuffer, type EditorStatus } from "./session";
 import { LiveSync, type LiveBackend } from "./liveSync";
 import { host } from "../../host";
 import type { LiveParse, SourceEdit } from "../../host/types";
@@ -371,6 +371,34 @@ function showStaticMirrorFailure(container: HTMLElement, content: EmbedContent):
   container.replaceChildren(preview, message);
 }
 
+/** A conflict or failed save of the embedded note, said where the person is typing: the
+ *  note itself is not on screen to say it. Choosing a version happens in the note. */
+function embedNotice(open: () => void) {
+  const element = document.createElement("p");
+  element.className = "cm-lp-embed-message cm-lp-embed-problem";
+  element.setAttribute("role", "alert");
+  element.hidden = true;
+  const text = document.createElement("span");
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "editor-action";
+  button.textContent = "Open the note";
+  button.addEventListener("click", open);
+  element.append(text, " ", button);
+  return {
+    element,
+    /** Stays until the note is saved or reloaded, so typing does not make it blink. */
+    show(name: string, status: EditorStatus) {
+      const problem = status.kind === "conflict" && status.reason !== "removed"
+        ? `${name} changed on disk. Nothing has been overwritten, and your text is kept.`
+        : status.kind === "error" ? `${name} — Not saved: ${status.message}. Your text is kept.` : null;
+      if (problem !== null && text.textContent !== problem) text.textContent = problem;
+      if (problem !== null) element.hidden = false;
+      else if (status.kind === "clean" || status.kind === "read_only" || status.kind === "conflict") element.hidden = true;
+    },
+  };
+}
+
 /** Mounts a slice as a view over the target's canonical session; history and saves remain
  *  owned by that session. The returned cleanup is called as soon as it leaves the viewport. */
 export async function mountLiveMirror(options: MirrorOptions): Promise<() => void> {
@@ -400,6 +428,7 @@ export async function mountLiveMirror(options: MirrorOptions): Promise<() => voi
   let disposeEffects: (() => void) | undefined;
   let splitMessage: HTMLParagraphElement | undefined;
   let missingMessage: HTMLParagraphElement | undefined;
+  const notice = embedNotice(() => options.onFollowLink?.(content.path));
   try {
     if (lease.created) {
       const loading = lease.ready.then(async () => {
@@ -444,6 +473,7 @@ export async function mountLiveMirror(options: MirrorOptions): Promise<() => voi
     splitMessage.append(openSource);
     splitMessage.append(document.createTextNode(" or convert the embed to its containing section."));
     container.append(splitMessage);
+    container.append(notice.element);
     const text = session.text.slice(range.from, range.to);
     const savedSelection = options.viewState?.selection;
     const selection = mapMirrorSelection(savedSelection, options.viewState?.selectionText, text);
@@ -542,6 +572,7 @@ export async function mountLiveMirror(options: MirrorOptions): Promise<() => voi
       createEffect(on(() => options.taskStatuses?.(), () => view?.dispatch({ effects: redrawTasks.of(null) })));
       createEffect(() => {
         const status = session.status();
+        notice.show(session.path().split("/").pop()!.replace(/\.md$/i, ""), status);
         buffer.refreshReadOnly();
         const updated = session.live?.parse();
         const sequence = ++resolveSequence;
@@ -576,6 +607,7 @@ export async function mountLiveMirror(options: MirrorOptions): Promise<() => voi
     });
     disposeEffects = disposeRoot;
   } catch (error) {
+    notice.element.remove();
     splitMessage?.remove();
     missingMessage?.remove();
     disposeEffects?.();
@@ -602,6 +634,7 @@ export async function mountLiveMirror(options: MirrorOptions): Promise<() => voi
     detachScroll?.();
     detach?.();
     view?.destroy();
+    notice.element.remove();
     splitMessage?.remove();
     missingMessage?.remove();
     lease.release();
