@@ -141,11 +141,11 @@ export function createSavedState() {
 
       const storedId = state.activeLayoutId;
       const storedLayoutExists = storedId !== null && registry.layouts.some((layout) => layout.spec.id === storedId);
-      const initialId = storedLayoutExists
-        ? storedId
-        : registry.layouts.length === 1
-          ? registry.layouts[0].spec.id
-          : null;
+      // The layout the folder names counts here too: the saved state may arrive after the list and
+      // have cleared the choice the list made (REQ-WRK-50).
+      const named = registry.layouts.find((layout) => layout.spec.id === registry.default);
+      const only = registry.layouts.length === 1 ? registry.layouts[0] : undefined;
+      const initialId = storedLayoutExists ? storedId : (named ?? only)?.spec.id ?? null;
 
       initialLayoutChoiceResolvedFor = vaultKey;
       if (initialId !== storedId) setState("activeLayoutId", initialId);

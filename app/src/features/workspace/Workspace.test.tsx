@@ -999,6 +999,21 @@ describe("fallback workspace", () => {
     expect(dock.api.fromJSON.mock.calls[2][0].panels).toEqual({});
   });
 
+  it("opens in the layout the folder names, however late this device's saved state arrives", async () => {
+    const named = declaredLayout("Alpha");
+    const other = { ...named, spec: { ...named.spec, id: "bravo" }, raw: { id: "bravo" } };
+    let answer!: (value: unknown) => void;
+    hostMock.workspaceStateRead.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    setState({ vaultKey: "Alpha", readOnly: false, activeLayoutId: null, layoutRegistry: null });
+    mount(1000, 600);
+    // The list of layouts comes first, and picks the folder's.
+    setState({ layoutRegistry: { default: named.spec.id, layouts: [named, other], diagnostics: [] }, activeLayoutId: named.spec.id });
+    answer({ format_version: 4, sidebar_width: 280, sidebar_hidden: false, active_layout_id: null, active_tabs: {}, panel_views: {} });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(state.activeLayoutId).toBe(named.spec.id);
+  });
+
   it("returns to the code fallback when the selected layout becomes unreadable", async () => {
     const document = declaredLayout("Alpha");
     hostMock.workspaceStateRead.mockResolvedValue({
