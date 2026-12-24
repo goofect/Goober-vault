@@ -12,6 +12,8 @@
 // - Nothing ever asks the person to save. Edits save themselves; text that cannot be
 //   saved (a conflict) is handed back by close() so it can be restored, never dropped.
 // - Typing that never pauses is still saved, at most AUTOSAVE_MAX_MS after it began.
+// - Text that cannot be saved while the note is open goes to the draft store, not only to
+//   memory, and leaves it again once it is saved or discarded (draftKeeper.ts).
 
 import { createSignal, type Accessor } from "solid-js";
 import { redo, undo, history, invertedEffects, isolateHistory } from "@codemirror/commands";
@@ -22,6 +24,7 @@ import type {
 import { hostErrorCode, NOT_FOUND_CODES, type EditorBackend, type Revision } from "./contract";
 import type { LiveSync } from "./liveSync";
 import { boundedTimer } from "./boundedTimer";
+import { DraftKeeper, type DraftSink } from "./draftKeeper";
 import { SharedNote, type CollabBackend } from "./collab";
 import type { CollabState } from "../../host/types";
 
@@ -165,6 +168,7 @@ export class EditorSession {
   private saveAgain = false;
   private deferred: VaultEvent[] = [];
   private readonly autosave: ReturnType<typeof boundedTimer>;
+  private readonly drafts: DraftKeeper;
   private closed = false;
   /** A restored draft not yet resolved: only an explicit choice may write it. */
   private restored = false;
@@ -187,7 +191,14 @@ export class EditorSession {
     collab: CollabBackend | null = null,
   ) {
     const self = this;
-    this.autosave = boundedTimer(() => void this.save(), autosaveMs, Math.max(autosaveMs, AUTOSAVE_MAX_MS));
+    const maxWait = Math.max(autosaveMs, AUTOSAVE_MAX_MS);
+    this.autosave = boundedTimer(() => void this.save(), autosaveMs, maxWait);
+    this.drafts = new DraftKeeper({
+      path: () => this.path(),
+      // A shared note's text is already durable in this device's log.
+      holdsUnsaved: () => !this.closed && !this.shared?.active && this.holdsUnsaved,
+      text: () => this.materializeCurrent(),
+    }, autosaveMs, maxWait);
     this.shared = live && collab ? new SharedNote(live, collab, {
       get text() { return self.text; },
       applyRemote: (batches) => this.applyRemote(batches),
@@ -195,7 +206,17 @@ export class EditorSession {
       stateChanged: (state) => this.sharedStateChanged(state),
     }) : null;
     [this.path, this.setPath] = createSignal(path);
-    [this.status, this.setStatus] = createSignal<EditorStatus>({ kind: "loading" });
+    const [status, setStatus] = createSignal<EditorStatus>({ kind: "loading" });
+    this.status = status;
+    this.setStatus = (next) => {
+      setStatus(next);
+      if (next.kind === "conflict" || next.kind === "error") this.drafts.poke();
+      // Looked at again a moment later: a merge is "clean" just before its edit lands.
+      else if (next.kind === "clean" || next.kind === "read_only") queueMicrotask(() => {
+        const kind = this.status().kind;
+        if (!this.dirty && (kind === "clean" || kind === "read_only")) void this.drafts.drop();
+      });
+    };
     [this.diskText, this.setDiskText] = createSignal<string | null>(null);
     [this.historyNotice, this.setHistoryNotice] = createSignal<string | null>(null);
   }
@@ -262,9 +283,25 @@ export class EditorSession {
     return this.editGen !== this.savedGen;
   }
 
+  /** Text here that is not on disk: unsaved edits, or a conflict with a note that was
+   *  loaded (one that never opened has nothing to keep). */
+  private get holdsUnsaved(): boolean {
+    return this.dirty || (this.status().kind === "conflict" && this.base !== null);
+  }
+
+  /** Where this note's unsaved text is kept while it cannot be saved. */
+  keepDraftsIn(sink: DraftSink): void {
+    this.drafts.keepIn(sink);
+  }
+
+  /** The store holds this note's text; it goes once the text is saved or discarded. */
+  draftStored(): void {
+    this.drafts.markStored();
+  }
+
   /** The text that is not on disk (edits not yet saved, or a conflict), or null. */
   async unsavedText(): Promise<string | null> {
-    return this.dirty || this.status().kind === "conflict" ? this.materializeCurrent() : null;
+    return this.holdsUnsaved ? this.materializeCurrent() : null;
   }
 
   get baseRevision(): Revision | null {
@@ -411,11 +448,7 @@ export class EditorSession {
       if (!edits || this.live.needsReset) void this.live.reset(this.text);
       else this.live.push(edits);
     }
-    const s = this.status();
-    if (s.kind === "clean" || s.kind === "dirty" || s.kind === "error") {
-      this.setStatus({ kind: "dirty" });
-      this.scheduleAutosave();
-    }
+    this.afterEdit();
   }
 
   /** Saves if dirty. Does nothing while loading, read-only or in conflict. */
@@ -467,6 +500,7 @@ export class EditorSession {
         if (e.in_app) {
           this.setPath(e.to);
           this.live?.rename(e.to);
+          this.drafts.moved();
         } else {
           this.conflict("removed", null);
         }
@@ -729,6 +763,7 @@ export class EditorSession {
   async close(): Promise<string | null> {
     if (this.closed) return null;
     this.autosave.cancel();
+    this.drafts.cancel();
     if (this.shared?.active) {
       // Shared text is durable in this device's log; write it back if this device may,
       // then let the core release the lease when the live document closes.
@@ -744,7 +779,9 @@ export class EditorSession {
     this.live?.close();
     if (this.dirty) await this.save();
     while (this.inFlight) await this.inFlight;
-    return this.dirty || this.status().kind === "conflict" ? this.materializeCurrent(this.text) : null;
+    if (this.holdsUnsaved) return this.materializeCurrent(this.text);
+    await this.drafts.drop();
+    return null;
   }
 
   /** Puts back text that close() returned for this note. It is never saved on its own:
@@ -754,6 +791,7 @@ export class EditorSession {
     if (kind === "loading" || kind === "read_only") return false;
     if (kind !== "conflict" && (mine === this.text || mine === this.baseSource)) return true;
     this.restored = true;
+    this.drafts.markStored();
     this.baseSource = mine;
     this.pendingEdits = [];
     this.untrackedEditGen = 0;
@@ -841,7 +879,10 @@ export class EditorSession {
           if (untrackedAtSnapshot && this.untrackedEditGen <= gen) this.untrackedEditGen = 0;
           this.savedGen = gen;
           this.setStatus({ kind: this.dirty ? "dirty" : "clean" });
-          if (this.dirty) this.scheduleAutosave();
+          if (this.dirty) {
+            this.scheduleAutosave();
+            if (this.drafts.stored) this.drafts.poke(); // the stored copy is behind
+          }
         } else {
           this.conflict("save_rejected", r.disk);
         }
@@ -885,6 +926,17 @@ export class EditorSession {
     else this.setStatus({ kind: "error", message: errorMessage(e) });
   }
 
+  /** A changed buffer is saved soon; one in conflict is kept as a draft instead. */
+  private afterEdit(): void {
+    const s = this.status();
+    if (s.kind === "clean" || s.kind === "dirty" || s.kind === "error") {
+      this.setStatus({ kind: "dirty" });
+      this.scheduleAutosave();
+    } else if (s.kind === "conflict") {
+      this.drafts.poke();
+    }
+  }
+
   private scheduleAutosave(): void {
     if (!this.closed) this.autosave.poke();
   }
@@ -908,11 +960,7 @@ export class EditorSession {
     const change = { source: this.path(), origin };
     for (const buffer of this.buffers) buffer.applyEdits(edits, change);
     if (this.live) this.live.needsReset ? void this.live.reset(this.text) : this.live.push(edits);
-    const s = this.status();
-    if (s.kind === "clean" || s.kind === "dirty" || s.kind === "error") {
-      this.setStatus({ kind: "dirty" });
-      this.scheduleAutosave();
-    }
+    this.afterEdit();
   }
 
   applySessionEditsIfCurrent(
@@ -1165,11 +1213,7 @@ export class EditorSession {
     this.editGen++;
     this.pendingEdits.push(edits);
     if (this.live) this.live.needsReset ? void this.live.reset(this.text) : this.live.push(edits);
-    const s = this.status();
-    if (s.kind === "clean" || s.kind === "dirty" || s.kind === "error") {
-      this.setStatus({ kind: "dirty" });
-      this.scheduleAutosave();
-    }
+    this.afterEdit();
   }
 
   private resetState(source: string): void {

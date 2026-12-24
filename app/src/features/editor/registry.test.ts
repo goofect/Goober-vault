@@ -6,6 +6,7 @@ vi.mock("../../host", () => ({ host: {} })); // the registry is tested against a
 const { acquireSession, applyCliPatch, dispatchToEditors, editorSessionFor, flushEditors, focusEditorForNote, loadDrafts, park, parkedPaths, registerEditorFocus, takeParked, trackClosing, useDraftStore } =
   await import("./registry");
 import type { DraftStore } from "./contract";
+import type { DraftSink } from "./draftKeeper";
 import { editorSessionKey, type EditorSession } from "./session";
 
 class FakeDrafts implements DraftStore {
@@ -42,6 +43,8 @@ function fakeSession(vaultKey: string, path: string, unsaved: string | null) {
     applyCliPatch: vi.fn(async () => {}),
     save: async () => {},
     unsavedText: () => unsaved,
+    keepDraftsIn() {},
+    draftStored() {},
   } as unknown as EditorSession;
 }
 
@@ -81,6 +84,32 @@ describe("drafts", () => {
     s.release();
     trackClosing(park("/vault", "Closed.md", "kept").catch((e) => Promise.reject(e)));
     await expect(flushEditors()).rejects.toBeTruthy();
+  });
+
+  it("gives each open note the draft store, and a flush waits for writes under way", async () => {
+    const store = new FakeDrafts();
+    let finish!: () => void;
+    const put = store.put.bind(store);
+    store.put = async (path, text) => {
+      await new Promise<void>((resolve) => (finish = resolve));
+      await put(path, text);
+    };
+    useDraftStore(store);
+    let sink!: DraftSink;
+    const lease = acquireSession("vault-a", "Entry.md", () => {
+      const session = fakeSession("vault-a", "Entry.md", null);
+      session.keepDraftsIn = (s) => void (sink = s);
+      return session;
+    }, () => {});
+    void sink.put("Entry.md", "kept");
+    let flushed = false;
+    const flushing = flushEditors().then(() => (flushed = true));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(flushed).toBe(false);
+    finish();
+    await flushing;
+    expect([...store.saved]).toEqual([["Entry.md", "kept"]]);
+    lease.release();
   });
 
   it("uses one canonical session per vault key and path", () => {

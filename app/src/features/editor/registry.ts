@@ -25,6 +25,18 @@ const closingByPath = new Map<string, Promise<unknown>>();
 const focusBySession = new WeakMap<EditorSession, () => void>();
 let drafts: DraftStore = hostDrafts;
 
+/** Draft writes and removals run in the order they were asked for, whoever asks. */
+let draftQueue: Promise<unknown> = Promise.resolve();
+function queued<T>(step: () => Promise<T>): Promise<T> {
+  const next = draftQueue.then(step);
+  draftQueue = next.catch(() => {});
+  return next;
+}
+const sessionDrafts = {
+  put: (path: string, text: string) => queued(() => drafts.put(path, text)),
+  remove: (path: string) => queued(() => drafts.remove(path)),
+};
+
 /** Parked notes by vault root and path; the text, or null while it is only in the store. */
 const [parked, setParked] = createSignal<ReadonlyMap<string, string | null>>(new Map());
 const [sessionRegistryVersion, setSessionRegistryVersion] = createSignal(0);
@@ -90,6 +102,7 @@ export function acquireSession(
   const ready = previous ? previous.then(() => {}, () => {}) : Promise.resolve();
   if (!entry) {
     const session = create();
+    session.keepDraftsIn(sessionDrafts);
     entry = { session, refs: 0, onLastRelease };
     sessions.set(session.registryKey, entry);
     live.add(session);
@@ -175,15 +188,19 @@ export function applyCliPatch(vaultKey: string, path: string, batches: SourceEdi
 }
 
 /** Saves every open editor now and waits for every save, including those of editors
- *  just closed. Text that still cannot be saved (a conflict) is written as a draft.
+ *  just closed. Text that still cannot be saved (a conflict) is written as a draft, and
+ *  draft writes already under way are waited for.
  *  Rejects if a draft could not be written: the caller must not let the text go. Call
  *  before the vault changes or the window closes. */
 export async function flushEditors(): Promise<void> {
   const settled = await Promise.allSettled([...[...live].map((s) => s.save()), ...closing]);
   const kept = await Promise.allSettled([...live].map(async (s) => {
     const text = await s.unsavedText();
-    if (text !== null) await drafts.put(s.path(), text);
+    if (text === null) return;
+    await sessionDrafts.put(s.path(), text);
+    s.draftStored();
   }));
+  await draftQueue;
   const failed = [...settled, ...kept].find((r) => r.status === "rejected");
   if (failed) throw (failed as PromiseRejectedResult).reason;
 }
@@ -191,7 +208,7 @@ export async function flushEditors(): Promise<void> {
 /** Keeps text that could not be saved: listed at once, written to the draft store. */
 export async function park(scope: string, path: string, text: string): Promise<void> {
   setParked((m) => new Map(m).set(key(scope, path), text));
-  await drafts.put(path, text);
+  await sessionDrafts.put(path, text);
 }
 
 /** Lists the open vault's drafts (from earlier sessions) as parked notes. */
@@ -226,7 +243,7 @@ export function returnParked(scope: string, path: string, text: string): void {
 
 /** The note was closed with everything saved: its draft is no longer needed. */
 export function dropDraft(path: string): Promise<void> {
-  return drafts.remove(path);
+  return sessionDrafts.remove(path);
 }
 
 /** Paths in this vault with parked text, for a list the person can reopen them from. */

@@ -21,7 +21,10 @@ Code: `app/src/features/editor/`. The editor calls the host only through `Editor
   after the first unsaved one when typing does not pause; also when the editor or the
   window loses focus, on Mod-S, and when leaving the note. No autosave while in
   conflict, read-only, or loading. Nothing ever asks "save changes?".
-- **Text that cannot be saved is kept, not asked about.** Leaving a note in conflict
+- **Text that cannot be saved is kept, not asked about.** While an open note is in
+  conflict or removed, or its save failed, its text is written through `draftPut` 1.5 s
+  after the last edit and no later than 5 s after the first, so a crash does not take it;
+  the copy is deleted once the text is saved or discarded. Leaving a note in conflict
   parks its text through `draftPut`; the status bar lists it under *Not saved*, and
   reopening the note restores it as a conflict (never saved without a choice). The UI
   deletes the stored copy only after the text is restored, discarded, or saved.
@@ -79,9 +82,10 @@ Code: `app/src/features/editor/`. The editor calls the host only through `Editor
   open note, waits for notes just closed, and writes the text of any note still in
   conflict with `draft_put`; if a draft cannot be written it rejects, which cancels the
   close (text is never dropped).
-- Drafts: leaving a note in conflict writes `draft_put`; opening a folder lists
-  `draft_list` under *Not saved*; reopening the note reads `draft_read` and restores it as
-  a conflict; `draft_delete` runs only when that note is later closed with nothing unsaved.
+- Drafts: a note in conflict writes `draft_put` while it is open and when it is left;
+  opening a folder lists `draft_list` under *Not saved*; reopening the note reads
+  `draft_read` and restores it as a conflict; `draft_delete` runs only once that text is
+  saved or discarded.
 - Links: a click on a formatted `[[wikilink]]` or `[text](path)` follows it; on the line
   being edited (syntax visible) Mod-click or Mod-Enter does.
 - Live preview is decorations only (`livePreview.ts`, `blocks.ts`); the text saved is
