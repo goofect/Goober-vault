@@ -52,4 +52,10 @@ describe("application overlay styles", () => {
   it.each([".workspace-board-entry", ".workspace-board-path"])("never squeezes %s on a full card", (selector) => {
     expect(rule(selector)).toMatch(/\bshrink-0\b/);
   });
+
+  it("keeps an embedded view from widening the note around it", () => {
+    expect(rule(".editor .cm-lp-view-block")).toMatch(/contain:\s*inline-size;/);
+    // A read-only table cannot shrink to that width, so it scrolls.
+    expect(rule(".view-block-static-scroll")).toMatch(/overflow-x:\s*auto;/);
+  });
 });
