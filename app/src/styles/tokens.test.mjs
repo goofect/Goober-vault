@@ -125,17 +125,27 @@ describe("theme token contract", () => {
   });
 
   it("uses semantic tokens for three-way compare preview size, spacing, and color", () => {
-    const editor = read("./editor.css");
     const tokens = read("./tokens.css");
     const index = read("./index.css");
-    const panel = editor.slice(editor.indexOf(".editor-three-way {"), editor.indexOf("/* Markdown syntax"));
+    const panel = read("../features/editor/threeWay.css");
 
-    expect(panel).toContain("text-fg-muted");
-    expect(panel).toContain("text-danger");
+    expect(panel).toContain("color: var(--text-secondary);");
+    expect(panel).toContain("color: var(--danger);");
     expect(panel.replace(/max-height: [^;]*;/g, "")).not.toMatch(/(?:#[\da-f]{3,8}\b|rgba?\(|\b\d+(?:px|rem|em)\b)/i);
     expect(index).toContain("--spacing: var(--space);");
     expect(index).toContain("--color-fg-muted: var(--text-secondary);");
     expect(index).toContain("--color-danger: var(--danger);");
+  });
+
+  // jsdom lays nothing out: these are the rules that keep the conflict choices on screen.
+  it("lets a long conflict scroll inside part of the pane, with the confirm button staying in view", () => {
+    const editor = read("./editor.css");
+    const banner = editor.match(/\n\.editor-banner \{([^}]*)\}/)?.[1] ?? "";
+    const footer = read("../features/editor/threeWay.css").match(/\.editor-three-way-footer \{([^}]*)\}/)?.[1] ?? "";
+    expect(banner).toContain("max-height: 60%;");
+    expect(banner).toContain("overflow-auto");
+    expect(footer).toContain("position: sticky;");
+    expect(footer).toContain("bottom: 0;");
   });
 
   it("keeps compare text and focus colors readable in both themes", () => {
