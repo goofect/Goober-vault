@@ -345,81 +345,85 @@ export function QueryTree(props: {
         >
           <div class="query-tree-canvas" style={{ height: `${virtual.getTotalSize()}px` }}>
             <For each={virtualItems()}>
-              {(item) => {
-                const node = () => visibleNodes()[item.index];
-                const row = () => node().row;
-                const isCollapsed = () => collapsed().has(row().entity_id);
-                return (
-                  <div
-                    id={itemId(row())}
-                    class="query-tree-item"
-                    role="treeitem"
-                    aria-level={node().depth + 1}
-                    aria-posinset={node().siblingIndex + 1}
-                    aria-setsize={node().siblingCount}
-                    aria-expanded={node().hasChildren ? !isCollapsed() : undefined}
-                    aria-selected={activeEntityId() === row().entity_id}
-                    aria-label={accessibleName(node())}
-                    data-style={ruleStyleTags(row().rules, "note")}
-                    style={{
-                      transform: `translateY(${item.start}px)`,
-                      "padding-left": `${node().depth * 1.25 + 0.5}rem`,
-                      ...ruleStyleVariables(row().rules, "note"),
-                    }}
-                    onClick={() => {
-                      setActiveEntityId(row().entity_id);
-                      scroller.focus();
-                      props.onOpenEntry?.(row());
-                    }}
-                  >
-                    <span
-                      class="query-tree-disclosure"
-                      aria-hidden="true"
-                      onClick={(event) => {
-                        if (!node().hasChildren) return;
-                        event.stopPropagation();
+              {(item) => (
+                // The tree can shrink before the virtualizer drops the item: no node, no element.
+                <Show when={visibleNodes()[item.index]}>
+                  {(node) => {
+                    const row = () => node().row;
+                    const isCollapsed = () => collapsed().has(row().entity_id);
+                    return (
+                    <div
+                      id={itemId(row())}
+                      class="query-tree-item"
+                      role="treeitem"
+                      aria-level={node().depth + 1}
+                      aria-posinset={node().siblingIndex + 1}
+                      aria-setsize={node().siblingCount}
+                      aria-expanded={node().hasChildren ? !isCollapsed() : undefined}
+                      aria-selected={activeEntityId() === row().entity_id}
+                      aria-label={accessibleName(node())}
+                      data-style={ruleStyleTags(row().rules, "note")}
+                      style={{
+                        transform: `translateY(${item.start}px)`,
+                        "padding-left": `${node().depth * 1.25 + 0.5}rem`,
+                        ...ruleStyleVariables(row().rules, "note"),
+                      }}
+                      onClick={() => {
                         setActiveEntityId(row().entity_id);
                         scroller.focus();
-                        toggleCollapsed(row().entity_id);
+                        props.onOpenEntry?.(row());
                       }}
                     >
-                      {node().hasChildren ? isCollapsed() ? "▸" : "▾" : "·"}
-                    </span>
-                    <span class="query-tree-entry-group">
-                      <span class="query-tree-entry">{row().note}</span>
-                      <Show when={node().inferred}>
-                        {(inferred) => (
+                      <span
+                        class="query-tree-disclosure"
+                        aria-hidden="true"
+                        onClick={(event) => {
+                          if (!node().hasChildren) return;
+                          event.stopPropagation();
+                          setActiveEntityId(row().entity_id);
+                          scroller.focus();
+                          toggleCollapsed(row().entity_id);
+                        }}
+                      >
+                        {node().hasChildren ? isCollapsed() ? "▸" : "▾" : "·"}
+                      </span>
+                      <span class="query-tree-entry-group">
+                        <span class="query-tree-entry">{row().note}</span>
+                        <Show when={node().inferred}>
+                          {(inferred) => (
+                            <span
+                              class="query-tree-inferred"
+                              title={`Inferred by ${inferred().rule_kind}${inferred().via.length ? `: ${inferred().via.join(" \u2192 ")}` : ""}`}
+                            >
+                              inferred
+                            </span>
+                          )}
+                        </Show>
+                        <Show when={node().alternateParents.length > 0}>
                           <span
-                            class="query-tree-inferred"
-                            title={`Inferred by ${inferred().rule_kind}${inferred().via.length ? `: ${inferred().via.join(" \u2192 ")}` : ""}`}
+                            class="query-tree-also-under"
+                            title={`Also under: ${node().alternateParents.join(", ")}`}
+                            aria-label={`Also under: ${node().alternateParents.join(", ")}`}
                           >
-                            inferred
+                            also under {node().alternateParents.length}
                           </span>
-                        )}
-                      </Show>
-                      <Show when={node().alternateParents.length > 0}>
-                        <span
-                          class="query-tree-also-under"
-                          title={`Also under: ${node().alternateParents.join(", ")}`}
-                          aria-label={`Also under: ${node().alternateParents.join(", ")}`}
-                        >
-                          also under {node().alternateParents.length}
-                        </span>
-                      </Show>
-                    </span>
-                    <span class="query-tree-fields">
-                      <For each={props.view.fields}>
-                        {(field) => (
-                          <span class="query-tree-field">
-                            <span class="query-tree-field-name">{fieldLabel(field)}</span>
-                            <span>{fieldValue(row(), field)}</span>
-                          </span>
-                        )}
-                      </For>
-                    </span>
-                  </div>
-                );
-              }}
+                        </Show>
+                      </span>
+                      <span class="query-tree-fields">
+                        <For each={props.view.fields}>
+                          {(field) => (
+                            <span class="query-tree-field">
+                              <span class="query-tree-field-name">{fieldLabel(field)}</span>
+                              <span>{fieldValue(row(), field)}</span>
+                            </span>
+                          )}
+                        </For>
+                      </span>
+                    </div>
+                    );
+                  }}
+                </Show>
+              )}
             </For>
           </div>
         </div>
