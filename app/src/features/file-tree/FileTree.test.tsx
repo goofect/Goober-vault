@@ -2,11 +2,13 @@
 // REQ-WRK-02: the file tree is virtualized, so
 // the page holds only the rows in view plus a small overscan, however large the vault.
 import { render } from "solid-js/web";
+import { reconcile } from "solid-js/store";
 import { describe, expect, it, vi } from "vitest";
 import { host as appHost, type TreeEntry } from "../../host";
-import { setState } from "../../state/vault";
+import { setState, state } from "../../state/vault";
 import { notifyAppearanceChanged } from "../../state/appearance";
-import { FileTree } from "./FileTree";
+import { setRenaming } from "./actions";
+import { FileTree, rowActions } from "./FileTree";
 
 function entries(n: number): TreeEntry[] {
   return Array.from({ length: n }, (_, i) => ({ id: i, path: `item-${i}.md`, name: `item-${i}.md`, depth: 0, kind: "note", parent: null }));
@@ -82,6 +84,77 @@ describe("FileTree", () => {
 
     dispose();
     host.remove();
+  });
+
+  /** A tree of 100 notes scrolled to its last row, as jsdom can stand for one. */
+  async function scrolledToBottom() {
+    const rect = { x: 0, y: 0, top: 0, left: 0, right: 280, bottom: 600, width: 280, height: 600, toJSON() {} };
+    HTMLElement.prototype.getBoundingClientRect = () => rect as DOMRect;
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 600 });
+    Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 280 });
+    setState("cursor", null);
+    setState("entries", reconcile(entries(100), { key: "path" }));
+    const root = document.createElement("div");
+    document.body.append(root);
+    const dispose = render(() => <FileTree />, root);
+    await new Promise((r) => setTimeout(r, 50));
+    const tree = root.querySelector<HTMLElement>(".tree")!;
+    Object.defineProperty(tree, "scrollTop", { configurable: true, writable: true, value: 0 });
+    // Down, back and down again: rows come and go, as they do under a real wheel.
+    const bottom = 100 * 28 - 600;
+    for (const top of [700, 1500, bottom, 900, 0, 1100, bottom]) {
+      tree.scrollTop = top;
+      tree.dispatchEvent(new Event("scroll"));
+      await new Promise((r) => setTimeout(r, 0));
+    }
+    const rows = () => [...root.querySelectorAll<HTMLElement>(".tree-row")];
+    return { root, tree, rows, done: () => { dispose(); root.remove(); } };
+  }
+
+  it("shrinks a scrolled tree twice, and every row still acts on the note it shows", async () => {
+    const view = await scrolledToBottom();
+    const pathTrash = vi.spyOn(appHost, "pathTrash").mockResolvedValue(".trash/x.md");
+    let left = entries(100);
+    for (const gone of ["item-90.md", "item-95.md", "item-85.md", "item-97.md"]) {
+      left = left.filter((e) => e.path !== gone);
+      setState("entries", reconcile(left.map((e) => ({ ...e })), { key: "path" }));
+      await new Promise((r) => setTimeout(r, 0));
+
+      const shown = view.rows().map((row) => row.querySelector(".tree-name")!.textContent);
+      expect(shown).not.toContain(gone);
+      expect(shown.at(-1)).toBe("item-99.md");
+      for (const row of view.rows()) {
+        expect(row.title).toBe(row.querySelector(".tree-name")!.textContent);
+      }
+    }
+
+    // Each row's own menu trashes the note named on it.
+    for (const name of ["item-91.md", "item-96.md", "item-99.md"]) {
+      const row = view.rows().find((r) => r.querySelector(".tree-name")!.textContent === name)!;
+      row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
+      rowActions(left.find((e) => e.path === state.cursor)).find((a) => a.label === "Move to trash")!.run();
+      expect(pathTrash).toHaveBeenLastCalledWith(name);
+    }
+
+    pathTrash.mockRestore();
+    view.done();
+  });
+
+  it("renames the note whose field was open when the rows move under it", async () => {
+    const view = await scrolledToBottom();
+    const rename = vi.spyOn(appHost, "pathRename").mockResolvedValue({ moved: [], rewritten: [], skipped: [] } as never);
+    setRenaming("item-95.md");
+    const field = view.root.querySelector<HTMLInputElement>(".tree-rename")!;
+    field.value = "typed";
+
+    // Another note goes away, so the field's row moves up by one.
+    setState("entries", reconcile(entries(100).filter((e) => e.path !== "item-90.md"), { key: "path" }));
+    field.dispatchEvent(new FocusEvent("blur"));
+
+    for (const [from] of rename.mock.calls) expect(from).toBe("item-95.md");
+    setRenaming(null);
+    rename.mockRestore();
+    view.done();
   });
 
   it("drops the active descendant when its file disappears", async () => {
