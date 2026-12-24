@@ -58,4 +58,8 @@ describe("application overlay styles", () => {
     // A read-only table cannot shrink to that width, so it scrolls.
     expect(rule(".view-block-static-scroll")).toMatch(/overflow-x:\s*auto;/);
   });
+
+  it("counts a list row's padding inside its height and width", () => {
+    expect(rule(".query-list-option")).toMatch(/\bbox-border\b/);
+  });
 });
