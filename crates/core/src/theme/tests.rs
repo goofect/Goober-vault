@@ -2083,3 +2083,46 @@ fn hostile_token_values_never_reach_the_page() {
         }
     }
 }
+
+#[test]
+fn a_theme_says_how_each_part_of_the_window_looks() {
+    let load = themes(
+        &[(
+            "alpha.tokens.json",
+            r##"{"id":"alpha","name":"Alpha","tokens":{
+              "--tab-ink":"#102030","--tab-size":"13px","--tab-weight":"600",
+              "--bar-font":"\"Alpha Sans\", sans-serif","--bar-pad":"8px",
+              "--menu-radius":"12px","--menu-border":"2px","--menu-border-style":"dashed",
+              "--menu-border-color":"#10203080","--space-ink":"#eeeeee",
+              "--paint-tab":"linear-gradient(#ffffff, #eeeeee)"}}"##,
+        )],
+        Some("alpha"),
+    );
+    let variable = |name: &str| load.css_variables.get(name).map(String::as_str);
+    assert_eq!(variable("--tab-ink"), Some("#102030"));
+    assert_eq!(variable("--tab-size"), Some("13px"));
+    assert_eq!(variable("--tab-weight"), Some("600"));
+    assert_eq!(variable("--bar-pad"), Some("8px"));
+    assert_eq!(variable("--menu-border-style"), Some("dashed"));
+    assert_eq!(variable("--menu-border-color"), Some("#10203080"));
+    assert!(variable("--tab-paint").is_some());
+    // Pale text on the plain page is reported, and the theme still applies.
+    assert!(
+        load.diagnostics
+            .iter()
+            .any(|found| found.message.contains("a space")),
+        "{:?}",
+        load.diagnostics
+    );
+    for wrong in [
+        r#""--tab-size":"40px""#,
+        r#""--space-size":"12px""#,
+        r#""--bar-font":"url(a)""#,
+        r#""--menu-border-style":"groove""#,
+        r#""--tab-weight":"bold""#,
+    ] {
+        let file = format!(r#"{{"id":"alpha","name":"Alpha","tokens":{{{wrong}}}}}"#);
+        let load = themes(&[("alpha.tokens.json", &file)], Some("alpha"));
+        assert_eq!(load.theme_id, None, "{wrong}");
+    }
+}

@@ -97,6 +97,18 @@ describe("the theme editor", () => {
     expect(file!.tokens).not.toHaveProperty("--heading-case");
   });
 
+  it("sets how one part of the window looks", async () => {
+    await press("Parts of the window");
+    await press("Tabs");
+    await press("Weight");
+    await press("600");
+    expect(file!.tokens["--tab-weight"]).toBe("600");
+    await press("Status bar");
+    await press("Text color");
+    await type("Text color, as a code", "#335577");
+    expect(file!.tokens["--bar-ink"]).toBe("#335577");
+  });
+
   it("does not overwrite a file that changed, and shows what it holds now", async () => {
     await press("Shapes and spacing");
     await press("Corners");

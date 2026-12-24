@@ -21,6 +21,7 @@ const version = (hash: string, patch: Partial<FreeFormCssLoad> = {}): FreeFormCs
   enabled: true,
   safe_start: false,
   css: `.${hash} {}`,
+  theme_css: "",
   hash,
   keep_previous: false,
   ...patch,
@@ -47,9 +48,9 @@ describe("the vault's own stylesheet", () => {
   it("goes into the last layer, and a new version replaces it", async () => {
     host.freeFormCssLoad.mockResolvedValueOnce(version("alpha")).mockResolvedValueOnce(version("beta"));
     await loadFreeFormCss();
-    expect(shown()).toEqual(["@layer user-override {\n.alpha {}\n}"]);
+    expect(shown()).toEqual(["@layer theme-css {\n\n}\n@layer user-override {\n.alpha {}\n}"]);
     await loadFreeFormCss();
-    expect(shown()).toEqual(["@layer user-override {\n.beta {}\n}"]);
+    expect(shown()).toEqual(["@layer theme-css {\n\n}\n@layer user-override {\n.beta {}\n}"]);
   });
 
   it("applies nothing with the switch off", async () => {
@@ -73,7 +74,7 @@ describe("the vault's own stylesheet", () => {
     await loadFreeFormCss();
     lineHeightsMove.mockReturnValueOnce(true);
     await loadFreeFormCss();
-    expect(shown()).toEqual(["@layer user-override {\n.alpha {}\n}"]);
+    expect(shown()).toEqual(["@layer theme-css {\n\n}\n@layer user-override {\n.alpha {}\n}"]);
     expect(state.notice).toMatch(/not applied/);
     await vi.waitFor(() => expect(host.freeFormCssReady).toHaveBeenCalledWith("beta", false));
     await loadFreeFormCss();

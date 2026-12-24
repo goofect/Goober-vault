@@ -931,7 +931,15 @@ fn duplicate_json_members_are_rejected_before_a_rewrite_can_drop_them() {
 #[test]
 fn copying_layouts_changes_identity_and_name_without_reordering_unknown_members() {
     let bytes = br#"{"format":2,"id":"main","future":"keep","root":{"tabs":[{"name":"item","kind":"list","source":{"folder":"/"}}]}}"#;
-    let copied = copy_layout(bytes, "main", "entry", Some("Alpha")).unwrap();
+    let copied = copy_layout(
+        bytes,
+        "main",
+        "entry",
+        Some("Alpha"),
+        None,
+        &Default::default(),
+    )
+    .unwrap();
     let document = parse_layout(&copied, "entry").unwrap();
 
     assert_eq!(document.spec.id, "entry");

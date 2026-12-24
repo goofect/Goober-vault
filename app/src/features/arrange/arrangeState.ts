@@ -1,7 +1,7 @@
 // The small part of Arrange that loads at startup: whether it is open. The view loads on demand.
 
 import { createSignal } from "solid-js";
-import { closeLayoutMaker } from "../workspace/layoutMakerState";
+import { state } from "../../state/vault";
 
 const [open, setOpen] = createSignal(false);
 
@@ -11,8 +11,13 @@ export function closeArrange() {
   setOpen(false);
 }
 
-/** Opens Arrange, or finishes it. It takes the workspace's place, so the layout maker closes. */
+/** Opens Arrange, or finishes it. It takes the workspace's place. */
 export function toggleArrange() {
-  if (!open()) closeLayoutMaker();
   setOpen((current) => !current);
+}
+
+/** Opens a layout's file in the JSON editor (REQ-WRK-25). The editor takes Arrange's place. */
+export function editLayoutJson(layoutId: string | null = state.activeLayoutId) {
+  closeArrange();
+  window.dispatchEvent(new CustomEvent("workspace:layout-edit", { detail: { layoutId } }));
 }
