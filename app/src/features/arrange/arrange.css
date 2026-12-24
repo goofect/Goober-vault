@@ -4,7 +4,10 @@
     grid-area: workspace;
     z-index: 5;
     display: grid;
+    /* One column that never grows to fit the bar, which would push its end out of the window. */
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr) auto;
+    container-type: inline-size;
     min-width: 0;
     min-height: 0;
     padding: 0 calc(3 * var(--space));
@@ -28,10 +31,22 @@
   .arrange :is(button, input, .arrange-line):focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
 
   .arrange-bar { display: flex; align-items: center; gap: var(--space); padding: calc(1.5 * var(--space)) 0; }
-  .arrange-names { display: flex; flex: 1; gap: var(--space); min-width: 0; overflow-x: auto; }
+  .arrange-names { display: flex; flex: 1 1 0; align-items: center; gap: var(--space); min-width: 8ch; overflow-x: auto; }
   .arrange-names button { flex: none; max-width: 20ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .arrange .arrange-names button[aria-pressed="true"] { background: var(--surface-overlay); box-shadow: inset 0 0 0 1px var(--border-control); font-weight: 600; }
-  .arrange .arrange-bar .arrange-done, .arrange .arrange-bar .arrange-done:hover { background: var(--accent); color: var(--accent-contrast); font-weight: 600; }
+  .arrange .arrange-bar button.arrange-done, .arrange .arrange-bar button.arrange-done:hover { background: var(--accent); color: var(--accent-contrast); }
+  .arrange-picked { display: flex; justify-content: flex-end; min-width: 0; }
+  .arrange-main { display: flex; flex: none; gap: var(--space); }
+  /* The rules above are for buttons with words. An icon is centered in its square, and shows when it is on. */
+  .arrange button.icon-button { padding: 0; }
+  .arrange button.icon-button[aria-pressed="true"], .arrange .arrange-named button[aria-pressed="true"] { background: var(--selection); box-shadow: inset 0 0 0 2px var(--accent); }
+  .arrange button.icon-button[aria-disabled="true"]:not(.link-button) { background: transparent; }
+  .arrange button.icon-button.arrange-danger { color: var(--danger); }
+  @container (max-width: 960px) {
+    .arrange-bar { flex-wrap: wrap; }
+    .arrange-picked { order: 1; flex-basis: 100%; min-height: var(--control-size, 32px); }
+    .arrange-picked .arrange-tools { margin-inline-start: 0; }
+  }
 
   .arrange-board { position: relative; overflow: hidden; background: var(--surface-base); touch-action: none; user-select: none; -webkit-user-select: none; }
   .arrange-space { position: absolute; display: grid; place-items: center; box-sizing: border-box; padding: 10px; background: var(--surface-base); cursor: crosshair; }
@@ -124,11 +139,16 @@
   .arrange-check:hover { background: var(--selection); }
   .arrange-check span { min-width: 0; overflow-wrap: anywhere; }
   .arrange-check input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
-  .arrange-parts { display: grid; grid-template-columns: 1fr repeat(3, 40px); gap: var(--space); align-items: center; padding-inline-start: var(--space); }
+  .arrange-parts { display: grid; grid-template-columns: var(--control-size, 32px) repeat(3, 40px); gap: var(--space); align-items: center; }
+  .arrange-parts > span { display: flex; justify-content: center; }
+  .arrange-choices, .arrange-actions { display: flex; flex-wrap: wrap; gap: var(--space); }
+  .arrange-actions > .arrange-danger { margin-inline-start: auto; }
+  .arrange-named { display: flex; flex-wrap: wrap; gap: var(--space); }
+  .arrange .arrange-named button { max-width: 100%; box-shadow: inset 0 0 0 1px var(--border-control); overflow-wrap: anywhere; }
   .arrange .arrange-parts button { padding: 0; box-shadow: inset 0 0 0 1px var(--border-control); }
-  .arrange-actions { display: grid; }
-  .arrange .arrange-actions button { padding: 0 var(--space); text-align: start; }
-  .arrange .arrange-actions .arrange-danger { color: var(--danger); }
+  .arrange .arrange-line-actions { display: grid; }
+  .arrange .arrange-line-actions button { padding: 0 var(--space); text-align: start; }
+  .arrange .arrange-line-actions .arrange-danger { color: var(--danger); }
   .arrange-field { display: grid; gap: var(--space); }
   .arrange-rect { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space) calc(2 * var(--space)); }
   .arrange-rect label { display: grid; grid-template-columns: 4em minmax(0, 1fr); align-items: center; gap: var(--space); color: var(--text-secondary); font-size: var(--label-size); }
