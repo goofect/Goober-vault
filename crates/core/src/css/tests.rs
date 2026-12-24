@@ -1,4 +1,4 @@
-use super::read_free_form_css;
+use super::{read_free_form_css, with_theme_names};
 
 fn codes(css: &str) -> Vec<String> {
     read_free_form_css(css)
@@ -273,4 +273,65 @@ fn a_rule_that_does_not_parse_drops_alone() {
 
 fn codes_of(loaded: &super::FreeFormCss) -> Vec<&str> {
     loaded.diagnostics.iter().map(|d| d.code.as_str()).collect()
+}
+
+#[test]
+fn a_theme_file_name_sets_and_reads_the_pages_value() {
+    let set = read_free_form_css(
+        ":root { --color-accent: #2b5b84; }\n[data-part=\"sidebar\"] { --surface-sidebar: #17161a !important; }",
+    )
+    .css;
+    assert!(
+        set.contains("--color-accent: #2b5b84;--accent: #2b5b84;"),
+        "{set}"
+    );
+    assert!(
+        set.contains("--surface-elevated: #17161a !important;"),
+        "{set}"
+    );
+
+    // The page's own name, said in the same rule, wins whichever comes first.
+    for css in [
+        ":root { --accent: red; --color-accent: blue; }",
+        ":root { --color-accent: blue; --accent: red; }",
+    ] {
+        let read = read_free_form_css(css).css;
+        assert!(
+            read.rfind("--accent: red") > read.rfind("--accent: blue"),
+            "{read}"
+        );
+    }
+    // A value made from the page's name would refer to itself.
+    let own =
+        read_free_form_css(":root { --color-accent: color-mix(in srgb, var(--accent), red); }").css;
+    assert!(!own.contains(";--accent:"), "{own}");
+
+    let read = with_theme_names(".item { color: var(--color-accent); }".into());
+    assert!(
+        read.starts_with(":where(:root){--color-accent:var(--accent);}"),
+        "{read}"
+    );
+    let unread = ".item { color: var(--accent); }".to_string();
+    assert_eq!(with_theme_names(unread.clone()), unread);
+}
+
+#[test]
+fn each_theme_file_color_name_is_the_one_a_theme_sets() {
+    for (theme, page) in super::THEME_NAMES {
+        let file = serde_json::json!({
+            "id": "alpha", "name": "Alpha",
+            "tokens": { theme: "#808080" }, "dark": {}
+        });
+        let document = serde_json::from_value::<crate::theme::ThemeDocument>(file).unwrap();
+        // A gray may fail contrast; then only the name itself has to be accepted.
+        match crate::theme::preview_theme(&document) {
+            Ok(drawn) => assert!(
+                drawn
+                    .light_css_variables
+                    .is_some_and(|light| light.contains_key(page)),
+                "{theme} {page}"
+            ),
+            Err(message) => assert!(!message.contains("not a supported"), "{theme}: {message}"),
+        }
+    }
 }

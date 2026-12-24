@@ -6,6 +6,53 @@ use cssparser::{
 
 pub(crate) const MAX_FREE_FORM_CSS_BYTES: usize = 256 * 1024;
 
+/// The names a theme file gives colors, and the page's name for each. A stylesheet may use
+/// either (REQ-WRK-56).
+const THEME_NAMES: [(&str, &str); 13] = [
+    ("--surface-canvas", "--surface-base"),
+    ("--surface-sidebar", "--surface-elevated"),
+    ("--surface-menu", "--surface-overlay"),
+    ("--surface-code", "--code-bg"),
+    ("--surface-backdrop", "--surface-window"),
+    ("--ink-primary", "--text-primary"),
+    ("--ink-muted", "--text-secondary"),
+    ("--color-accent", "--accent"),
+    ("--color-ornament", "--ornament"),
+    ("--color-highlight", "--mark"),
+    ("--color-selection", "--selection"),
+    ("--color-link-hover", "--accent-strong"),
+    ("--color-on-accent", "--accent-contrast"),
+];
+
+/// A filtered stylesheet with the theme names it reads defined. The rule has no specificity, so
+/// whatever the stylesheet sets wins.
+pub(crate) fn with_theme_names(css: String) -> String {
+    let read: String = THEME_NAMES
+        .iter()
+        .filter(|(theme, _)| {
+            css.match_indices(theme)
+                .any(|(at, _)| css[..at].trim_end().ends_with("var("))
+        })
+        .map(|(theme, page)| format!("{theme}:var({page});"))
+        .collect();
+    if read.is_empty() {
+        return css;
+    }
+    format!(":where(:root){{{read}}}{css}")
+}
+
+/// The declaration again under the page's name, when `name` is a theme file's name for a color.
+/// A value that reads that page name would then refer to itself, so it gets none.
+fn page_declaration(name: &str, declaration: &str) -> Option<(&'static str, String)> {
+    let (_, page) = THEME_NAMES.iter().find(|(theme, _)| *theme == name)?;
+    let value = &declaration[declaration.find(':')?..];
+    let reads_itself = value.match_indices(page).any(|(at, _)| {
+        !value[at + page.len()..]
+            .starts_with(|next: char| next.is_ascii_alphanumeric() || next == '-' || next == '_')
+    });
+    (!reads_itself).then(|| (*page, format!("{page}{value}")))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CssDiagnostic {
     pub code: String,
@@ -94,6 +141,7 @@ enum ParsedItem {
 }
 
 struct ParsedDeclaration {
+    name: String,
     css: String,
     keep: bool,
 }
@@ -129,6 +177,7 @@ impl StylesheetReader {
         self.mode = mode;
         let mut output = String::new();
         let mut errors = Vec::new();
+        let mut declared = Vec::new();
         {
             let declarations = RuleBodyParser::new(input, self);
             for result in declarations {
@@ -137,6 +186,16 @@ impl StylesheetReader {
                     Ok(ParsedItem::Declaration(declaration)) if declaration.keep => {
                         output.push_str(&declaration.css);
                         output.push(';');
+                        // Unless the rule already named the page's own value itself.
+                        if mode == RuleBodyMode::Mixed
+                            && let Some((page, css)) =
+                                page_declaration(&declaration.name, &declaration.css)
+                            && !declared.iter().any(|name| name == page)
+                        {
+                            output.push_str(&css);
+                            output.push(';');
+                        }
+                        declared.push(declaration.name);
                     }
                     Ok(ParsedItem::Declaration(_)) => {}
                     Err((_, _, location)) => errors.push(location),
@@ -308,6 +367,7 @@ impl<'i> DeclarationParser<'i> for StylesheetReader {
             ));
         }
         Ok(ParsedItem::Declaration(ParsedDeclaration {
+            name: name.to_string(),
             css: input
                 .slice(declaration_start.position()..input.position())
                 .to_owned(),

@@ -2337,6 +2337,32 @@ A person MUST be able to make a theme, copy one, and change its colors, shapes, 
 - **Basis:** INV-OPEN-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#editing-a-theme)
 
+#### REQ-WRK-56: A theme's color names work in CSS
+
+In a theme's stylesheet and in `free-form.css`, a theme file's name for a color MUST set that color and MUST be readable with `var()`. Where a rule also names the page's own value, that MUST win.
+
+- **Done when:** `a_theme_file_name_sets_and_reads_the_pages_value` and `each_theme_file_color_name_is_the_one_a_theme_sets` pass.
+- **Approval:** approved
+- **Detail:** [Free-form CSS](free-form-css.md#18-hooks-contract)
+
+#### REQ-WRK-57: Light or dark and density are kept
+
+A person's choice of light or dark, and of compact density, MUST be kept on this device for the next start, outside the vault. Choosing the appearance the system shows MUST follow the system again at the next start.
+
+- **Done when:** `appearance.test.ts` passes.
+- **Approval:** approved
+- **Basis:** INV-SYNC-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#look)
+
+#### REQ-WRK-58: A folder's layout and theme can be named in the app
+
+A person MUST be able to make the layout in use the one the folder opens in, and the theme drawn the folder's theme, without editing a file. The app MUST write only on that action, MUST keep the other members of the file, and MUST NOT replace a file it cannot read.
+
+- **Done when:** `a_folder_names_its_layout_and_theme_and_keeps_what_else_the_file_holds`, `a_folder_default_is_refused_for_what_is_not_there_and_leaves_a_broken_file` and "offers what is in use, writes it, and offers nothing in a read-only folder" in `themeChoice.test.ts` pass.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#a-layout-as-a-whole-design)
+
 ### EXT: Extensions and CLI
 
 #### REQ-EXT-01: Extensions run in a sandbox with limits

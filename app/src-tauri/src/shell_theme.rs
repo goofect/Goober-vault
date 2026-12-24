@@ -153,6 +153,32 @@ pub(crate) async fn theme_choose(
     tauri::async_runtime::spawn_blocking(move || active.workspace_state.choose_theme(id)).await?
 }
 
+/// Names the layout this folder opens in (REQ-WRK-58).
+#[tauri::command]
+pub(crate) async fn folder_layout_set(
+    id: String,
+    generation: u64,
+    state: State<'_, crate::AppState>,
+) -> crate::HostResult<()> {
+    let active = state.active_vault()?;
+    crate::require_current_generation(active.generation, generation)?;
+    let session = active.session;
+    Ok(tauri::async_runtime::spawn_blocking(move || session.set_folder_layout(&id)).await??)
+}
+
+/// Names the theme this folder is drawn with (REQ-WRK-58).
+#[tauri::command]
+pub(crate) async fn folder_theme_set(
+    id: String,
+    generation: u64,
+    state: State<'_, crate::AppState>,
+) -> crate::HostResult<()> {
+    let active = state.active_vault()?;
+    crate::require_current_generation(active.generation, generation)?;
+    let session = active.session;
+    Ok(tauri::async_runtime::spawn_blocking(move || session.set_folder_theme(&id)).await??)
+}
+
 /// A theme's content as its file writes it, for the theme editor.
 #[tauri::command]
 pub(crate) async fn theme_read(
