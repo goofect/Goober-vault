@@ -595,7 +595,7 @@ impl Vault {
         let wanted = name_fold(rel);
         self.notes().any(|note| {
             name_fold(&note.path) == wanted
-                && crate::ops::same_entry(&self.root.join(rel), &self.root.join(&note.path))
+                && same_entry(&self.root.join(rel), &self.root.join(&note.path))
         })
     }
 
@@ -716,6 +716,23 @@ impl Vault {
             })
             .min_by_key(|entry| (entry.path.len(), entry.path.clone()))
     }
+}
+
+/// Whether two paths are one entry on disk.
+#[cfg(unix)]
+pub(crate) fn same_entry(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let id = |p| {
+        std::fs::symlink_metadata(p)
+            .map(|m| (m.dev(), m.ino()))
+            .ok()
+    };
+    id(a).is_some() && id(a) == id(b)
+}
+
+#[cfg(not(unix))]
+pub(crate) fn same_entry(a: &Path, b: &Path) -> bool {
+    matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
 }
 
 /// How names are compared when a link looks for a file: letter case and the Unicode form of

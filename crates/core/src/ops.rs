@@ -24,7 +24,7 @@ use crate::index::IndexReader;
 use crate::link_source::{link_parts, note_property_links, property_links};
 use crate::markdown::{LinkKind, link_name, link_spans};
 use crate::note::write_atomic;
-use crate::vault::{EntryKind, Vault, is_note, name_fold};
+use crate::vault::{EntryKind, Vault, is_note, name_fold, same_entry};
 use crate::{Error, Result};
 
 /// What a rename did. Paths are vault-relative, after the move.
@@ -138,18 +138,6 @@ fn io_err(path: &Path) -> impl FnOnce(io::Error) -> Error + '_ {
 
 fn exists(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok()
-}
-
-#[cfg(unix)]
-pub(crate) fn same_entry(a: &Path, b: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    let id = |p| fs::symlink_metadata(p).map(|m| (m.dev(), m.ino())).ok();
-    id(a).is_some() && id(a) == id(b)
-}
-
-#[cfg(not(unix))]
-pub(crate) fn same_entry(a: &Path, b: &Path) -> bool {
-    matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
 }
 
 /// Whether moving `from` to `to` would replace something. A case-only rename on a
