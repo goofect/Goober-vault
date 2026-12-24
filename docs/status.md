@@ -303,6 +303,9 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-WRK-53 | verified | "shows and hides a side from a command, and says when there is none" in `Workspace.test.tsx` (CI). Tried in the real app on Linux |
 | REQ-WRK-54 | verified | "remembers the strip on this device, and opens it when its name is chosen" in `Workspace.test.tsx` (CI). Tried in the real app on Linux |
 | REQ-WRK-55 | verified | `ThemeEditor.test.tsx`, `a_saved_theme_changes_only_what_was_edited`, `a_theme_save_is_refused_when_the_file_changed_or_a_value_is_wrong`, `a_new_theme_is_empty_or_a_copy_and_never_replaces_a_file`, `a_preview_draws_what_a_save_would` (CI). Tried in the real app on Linux |
+| REQ-WRK-56 | verified | `a_theme_file_name_sets_and_reads_the_pages_value`, `each_theme_file_color_name_is_the_one_a_theme_sets` (CI) |
+| REQ-WRK-57 | verified | `appearance.test.ts` (CI). Not tried in the real app |
+| REQ-WRK-58 | verified | `a_folder_names_its_layout_and_theme_and_keeps_what_else_the_file_holds`, `a_folder_default_is_refused_for_what_is_not_there_and_leaves_a_broken_file`, "offers what is in use, writes it, and offers nothing in a read-only folder" in `themeChoice.test.ts` (CI). Not tried in the real app |
 
 ## EXT: Extensions and CLI
 

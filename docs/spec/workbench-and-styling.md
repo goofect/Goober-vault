@@ -167,7 +167,7 @@ The status bar is set with `status`, and the arrangement with `root` and `docks`
 
 The app writes no theme and no layout on its own (`REQ-WRK-50`), so a new folder shows the built-in look and layout.
 
-`layouts.json`, holding `{ "default": "<layout id>" }`, names the layout a folder opens in. A name of a layout that is not there opens the built-in one, and a file that cannot be read is reported as `layout_default_invalid`.
+`layouts.json`, holding `{ "default": "<layout id>" }`, names the layout a folder opens in on a device that has not chosen one. "Open this folder in this layout" writes it (`REQ-WRK-58`). A name of a layout that is not there opens the built-in one, and a file that cannot be read is reported as `layout_default_invalid`.
 
 ## Note tabs
 
@@ -287,10 +287,14 @@ Three things change how the app looks, from broad to narrow:
 
    **Choosing one.** The palette lists "Use theme: <name>" for every theme file that loads, and "Use the vault's own theme" once this device has chosen (`REQ-WRK-52`). The choice is kept outside the vault and comes before `bindings.json`; a layout that names a theme comes before both.
 2. **Visual rules.** `[[style]]` entries in `rules/*.toml` choose which items look different by setting `--rule-*` tokens and a `style_tag` (`REQ-WRK-15`, `REQ-WRK-16`).
+   "Use this theme for this folder" writes `themes/bindings.json`, for devices that have not chosen a theme. Both commands keep what else the file holds, leave a file that cannot be read as it is, and are not offered in a read-only folder (`REQ-WRK-58`).
+
+   **Light or dark, and density.** "Switch light and dark" and "Toggle compact density" are kept on this device for the next start. Switching back to what the system shows follows the system again (`REQ-WRK-57`).
 3. **CSS.** `themes/free-form.css` decides how things are drawn, after the chosen theme's own `themes/<id>.css` when it has one. Neither decides which notes a rule matches.
 
 The full contract for CSS, its makers, limits, diagnostics, and tests is [free-form-css.md](../free-form-css.md). In short:
 
+- A theme file's color names, such as `--color-accent`, work in both stylesheets (`REQ-WRK-56`).
 - "Turn on free-form CSS" and "Turn off free-form CSS" in the palette switch it for this device only (`REQ-WRK-20`). Saving the file shows the change at once.
 - The core filters each file, and the page adopts the result as its last cascade layer (`REQ-WRK-19`).
 - The window, the workbench, the open palette and the height of a note's lines are protected. A version that still makes a line change height with the cursor is not applied, and the diagnostics panel says so (`REQ-WRK-21`).
@@ -332,7 +336,7 @@ Rule: REQ-WRK-30.
 "Style this note" is in the palette, in the note's menu in the file tree, and beside the note's path. It opens a panel with its own place in the window's frame, so every change is seen on the note itself. On a narrow window the panel is a sheet at the bottom. A value is drawn while it is dragged, and written when it is let go. Undo and Redo go through up to 50 changes, until the app closes.
 
 - **Icons.** The panel is made of icon buttons (`REQ-WRK-35`): what is styled, then the controls, then what can be done with the look. One control is open at a time. A button's name shows when the pointer rests on it or it has the focus, a dot marks a control the look sets, and the two color buttons show their color.
-- **What a look is.** A style maker block named `look-<name>` in `themes/free-form.css`, for `[data-part="editor"][data-style~="<name>"]`. The first change to a note without a look makes one named after the note. Its name is a style tag, so it has at most 32 lowercase letters, digits, and hyphens.
+- **What a look is.** A style maker block named `look-<name>` in `themes/free-form.css`, for `[data-part="editor"][data-look~="<name>"]`. A block that selects `data-style`, as they first did, is read the same and rewritten at its next change. The first change to a note without a look makes one named after the note. Its name is a style tag, so it has at most 32 lowercase letters, digits, and hyphens.
 - **Who has it.** The catalog event `note.look` holds the note's ID and the look's name, or no name when the look is taken away. The newest event of a note counts, and a checkpoint keeps only that one. A note with a look counts as one that holds something a person would miss, so moving it outside the app asks which note it is now.
 - **Several notes.** Another note can be given the same look, and the panel says how many notes a change reaches. "Copy to a new look" makes one that only this note has. "Delete this look" takes it from every note and out of the file, and Undo brings it back.
 - **Looks written by hand.** Any style tag the file names can be given to a note. The panel cannot change a look that is not a block it made, and says why.
