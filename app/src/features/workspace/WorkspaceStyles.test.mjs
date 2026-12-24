@@ -62,4 +62,10 @@ describe("application overlay styles", () => {
   it("counts a list row's padding inside its height and width", () => {
     expect(rule(".query-list-option")).toMatch(/\bbox-border\b/);
   });
+
+  it("scrolls the layout file dialog's body in a narrow window, so Save and Cancel stay in reach", () => {
+    const styles = readFileSync("src/styles/components.css", "utf8");
+    const narrow = styles.slice(styles.indexOf("@media (max-width: 42rem)"));
+    expect(narrow.match(/\.layout-editor-body\s*\{([^}]*)\}/)?.[1]).toMatch(/grid-auto-rows:\s*max-content;.*overflow:\s*auto;/);
+  });
 });
