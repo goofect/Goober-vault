@@ -252,7 +252,6 @@ export function QueryTree(props: {
       return;
     }
     lastFocusedIndex = index;
-    virtual.scrollToIndex(index, { align: "auto" });
   });
 
   function itemId(row: QueryRow) {
@@ -261,7 +260,10 @@ export function QueryTree(props: {
 
   function moveFocus(index: number) {
     const node = visibleNodes()[index];
-    if (node) setActiveEntityId(node.row.entity_id);
+    if (!node) return;
+    setActiveEntityId(node.row.entity_id);
+    // Only a move by the person scrolls: rows read again leave the view where it is.
+    virtual.scrollToIndex(index, { align: "auto" });
   }
 
   function toggleCollapsed(entityId: string) {

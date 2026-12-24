@@ -56,6 +56,11 @@ type PanelPreferences = Pick<PanelViewState, "fields" | "sort">;
 /** Only device-local column and sort changes travel with a layout panel query. */
 type ViewRequest = Pick<SavedViewRequest, "overrides">;
 
+/** As many rows as are loaded now, up to the core's page limit. */
+function loadedPageSize(rows: readonly QueryRow[]): number {
+  return Math.min(1000, Math.max(PAGE_SIZE, rows.length));
+}
+
 function viewRequest(view: RenderableView): ViewRequest {
   return { overrides: { fields: view.fields, sort: view.sort } };
 }
@@ -441,8 +446,7 @@ export function SavedViewPanel(props: {
         panel_id: current.panelId,
         focused_note: current.focusedNote,
         cursor: null,
-        // As many rows as are loaded now, up to the core's page limit.
-        page_size: Math.min(1000, Math.max(PAGE_SIZE, current.rows.length)),
+        page_size: loadedPageSize(current.rows),
         ...current.request,
         ...(current.filter ? { filter: current.filter } : {}),
       });
@@ -459,7 +463,7 @@ export function SavedViewPanel(props: {
         availableFields: current.availableFields,
         nextCursor: current.nextCursor,
       };
-      // Redraw only on a change: a redraw loses the scroll position and open menus.
+      // Only a change is drawn.
       if (JSON.stringify(next) !== JSON.stringify(drawn)) setPanelState({ ...current, ...next });
     } catch (error: unknown) {
       if (sequence === requestSequence) {
@@ -520,7 +524,7 @@ export function SavedViewPanel(props: {
         panel_id: current.panelId,
         focused_note: current.focusedNote,
         cursor: null,
-        page_size: PAGE_SIZE,
+        page_size: loadedPageSize(current.rows),
         ...request,
         ...asked(),
       });
@@ -634,7 +638,7 @@ export function SavedViewPanel(props: {
       panel_id: current.panelId,
       focused_note: current.focusedNote,
       cursor: null,
-      page_size: PAGE_SIZE,
+      page_size: loadedPageSize(current.rows),
       ...request,
       ...asked(),
     }).then((result) => {
