@@ -242,44 +242,46 @@ export function QueryTable(props: {
           </div>
           <div class="query-table-canvas" style={{ height: `${virtual.getTotalSize()}px` }}>
             <For each={virtualItems()}>
-              {(item) => {
-                const row = () => props.rows[item.index];
-                return (
-                  <div
-                    class="query-table-row"
-                    role="row"
-                    aria-rowindex={item.index + 2}
-                    data-style={ruleStyleTags(row().rules, "row")}
-                    style={{
-                      transform: `translateY(${item.start}px)`,
-                      "grid-template-columns": columnTemplate(),
-                      ...ruleStyleVariables(row().rules, "row"),
-                    }}
-                  >
-                    <For each={columns()}>
-                      {(column, index) => (
-                        <div
-                          id={cellId(row(), column)}
-                          class={`query-table-cell${column.kind === "entry" ? " query-table-pinned" : ""}`}
-                          role="gridcell"
-                          aria-colindex={index() + 1}
-                          aria-selected={focus()?.entityId === row().entity_id && sameColumn(focus()!.column, column)}
-                          aria-label={cellAccessibleName(row(), column)}
-                          title={column.kind === "entry" ? row().note : cellText(row(), column)}
-                          onClick={() => {
-                            setFocus({ entityId: row().entity_id, column });
-                            setOnHeader(false);
-                            scroller.focus();
-                            if (column.kind === "entry") props.onOpenEntry?.(row());
-                          }}
-                        >
-                          {cellText(row(), column)}
-                        </div>
-                      )}
-                    </For>
-                  </div>
-                );
-              }}
+              {(item) => (
+                // rows can shrink before the virtualizer drops the item: no row, no element.
+                <Show when={props.rows[item.index]}>
+                  {(row) => (
+                    <div
+                      class="query-table-row"
+                      role="row"
+                      aria-rowindex={item.index + 2}
+                      data-style={ruleStyleTags(row().rules, "row")}
+                      style={{
+                        transform: `translateY(${item.start}px)`,
+                        "grid-template-columns": columnTemplate(),
+                        ...ruleStyleVariables(row().rules, "row"),
+                      }}
+                    >
+                      <For each={columns()}>
+                        {(column, index) => (
+                          <div
+                            id={cellId(row(), column)}
+                            class={`query-table-cell${column.kind === "entry" ? " query-table-pinned" : ""}`}
+                            role="gridcell"
+                            aria-colindex={index() + 1}
+                            aria-selected={focus()?.entityId === row().entity_id && sameColumn(focus()!.column, column)}
+                            aria-label={cellAccessibleName(row(), column)}
+                            title={column.kind === "entry" ? row().note : cellText(row(), column)}
+                            onClick={() => {
+                              setFocus({ entityId: row().entity_id, column });
+                              setOnHeader(false);
+                              scroller.focus();
+                              if (column.kind === "entry") props.onOpenEntry?.(row());
+                            }}
+                          >
+                            {cellText(row(), column)}
+                          </div>
+                        )}
+                      </For>
+                    </div>
+                  )}
+                </Show>
+              )}
             </For>
           </div>
           <Show when={focusedOutsideWindow()}>

@@ -185,45 +185,47 @@ function BoardColumn(props: {
         >
           <div class="workspace-board-canvas" style={{ height: `${virtual.getTotalSize()}px` }}>
             <For each={virtualItems()}>
-              {(item) => {
-                const row = () => props.column.rows[item.index];
-                return (
-                  <div
-                    id={optionId(row().entity_id)}
-                    class={`workspace-board-card${props.readOnly ? " view-block-static-board-card" : ""}`}
-                    role={props.readOnly ? "listitem" : "option"}
-                    aria-posinset={item.index + 1}
-                    aria-setsize={props.partial ? -1 : props.column.count}
-                    aria-selected={props.readOnly ? undefined : focusedEntityId() === row().entity_id}
-                    aria-keyshortcuts={props.moves.enabled() ? "Alt+ArrowLeft Alt+ArrowRight" : undefined}
-                    draggable={props.moves.enabled()}
-                    onDragStart={(event) => props.moves.dragStart(event, row())}
-                    onDragEnd={() => props.moves.dragEnd()}
-                    aria-label={boardAccessibleName(row(), props.fields)}
-                    title={row().note}
-                    data-style={ruleStyleTags(row().rules, "card")}
-                    style={{ transform: `translateY(${item.start}px)`, ...ruleStyleVariables(row().rules, "card") }}
-                    onClick={props.readOnly ? undefined : () => {
-                      setFocusedEntityId(row().entity_id);
-                      scroller.focus();
-                      props.onOpenEntry?.(row());
-                    }}
-                  >
-                    <span class="workspace-board-entry">{fileName(row().note)}</span>
-                    <Show when={folderName(row().note)}>{(folder) => <span class="workspace-board-path">{folder()}</span>}</Show>
-                    <span class="workspace-board-fields">
-                      <For each={props.fields.filter((field) => fieldKey(field) !== "file:name")}>
-                        {(field) => (
-                          <span class="workspace-board-field">
-                            <span class="workspace-board-field-name" title={fieldLabel(field)}>{fieldLabel(field)}</span>
-                            <span title={fieldValue(row(), field)}>{fieldValue(row(), field)}</span>
-                          </span>
-                        )}
-                      </For>
-                    </span>
-                  </div>
-                );
-              }}
+              {(item) => (
+                // rows can shrink before the virtualizer drops the item: no row, no element.
+                <Show when={props.column.rows[item.index]}>
+                  {(row) => (
+                    <div
+                      id={optionId(row().entity_id)}
+                      class={`workspace-board-card${props.readOnly ? " view-block-static-board-card" : ""}`}
+                      role={props.readOnly ? "listitem" : "option"}
+                      aria-posinset={item.index + 1}
+                      aria-setsize={props.partial ? -1 : props.column.count}
+                      aria-selected={props.readOnly ? undefined : focusedEntityId() === row().entity_id}
+                      aria-keyshortcuts={props.moves.enabled() ? "Alt+ArrowLeft Alt+ArrowRight" : undefined}
+                      draggable={props.moves.enabled()}
+                      onDragStart={(event) => props.moves.dragStart(event, row())}
+                      onDragEnd={() => props.moves.dragEnd()}
+                      aria-label={boardAccessibleName(row(), props.fields)}
+                      title={row().note}
+                      data-style={ruleStyleTags(row().rules, "card")}
+                      style={{ transform: `translateY(${item.start}px)`, ...ruleStyleVariables(row().rules, "card") }}
+                      onClick={props.readOnly ? undefined : () => {
+                        setFocusedEntityId(row().entity_id);
+                        scroller.focus();
+                        props.onOpenEntry?.(row());
+                      }}
+                    >
+                      <span class="workspace-board-entry">{fileName(row().note)}</span>
+                      <Show when={folderName(row().note)}>{(folder) => <span class="workspace-board-path">{folder()}</span>}</Show>
+                      <span class="workspace-board-fields">
+                        <For each={props.fields.filter((field) => fieldKey(field) !== "file:name")}>
+                          {(field) => (
+                            <span class="workspace-board-field">
+                              <span class="workspace-board-field-name" title={fieldLabel(field)}>{fieldLabel(field)}</span>
+                              <span title={fieldValue(row(), field)}>{fieldValue(row(), field)}</span>
+                            </span>
+                          )}
+                        </For>
+                      </span>
+                    </div>
+                  )}
+                </Show>
+              )}
             </For>
           </div>
         </div>

@@ -172,6 +172,35 @@ describe("QueryTable", () => {
     expect(root.querySelectorAll("[role='row']").length).toBeLessThan(100);
   });
 
+  it("shrinks a scrolled table again and again, and each row still shows one entry", async () => {
+    document.documentElement.style.setProperty("--row-height", "64px");
+    let left = Array.from({ length: 100 }, (_, index) => row(index));
+    const [rows, setRows] = createSignal(left);
+    const open = vi.fn();
+    dispose = render(() => <QueryTable view={view} rows={rows()} onOpenEntry={open} />, root);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const grid = root.querySelector<HTMLElement>(".query-table-scroll")!;
+    Object.defineProperty(grid, "scrollTop", { configurable: true, writable: true, value: 0 });
+    for (const top of [1540, 3080, 6160, 2053, 0, 3080, 6160]) {
+      grid.scrollTop = top;
+      grid.dispatchEvent(new Event("scroll"));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+
+    for (const gone of [90, 95, 85, 97]) {
+      left = left.filter((entry) => entry.entity_id !== `entry-${gone}`);
+      setRows(left);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const names = [...root.querySelectorAll<HTMLElement>(".query-table-row .query-table-pinned")];
+      expect(names.map((cell) => cell.textContent)).not.toContain(`entry-${gone}`);
+      expect(names.map((cell) => cell.textContent)).toContain("entry-99");
+      for (const cell of names) {
+        cell.click();
+        expect(open.mock.lastCall![0].note).toBe(`${cell.textContent}.md`);
+      }
+    }
+  });
+
   it("sizes virtual rows from the semantic row-height token", async () => {
     document.documentElement.style.setProperty("--row-height", "40px");
     const rows = Array.from({ length: 1_000 }, (_, index) => row(index));
