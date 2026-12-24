@@ -5,14 +5,13 @@ import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Sh
 import { host, type LayoutLine, type LayoutOrnament, type SavedViewSpec } from "../../host";
 import { composing } from "../../ime";
 import { state } from "../../state/vault";
-import { layoutMakerOpen } from "../workspace/layoutMakerState";
 import { LinePiece, OrnamentPiece, PicturePiece } from "../workspace/Pieces";
 import {
   aside, changeSpace, divide, findSpace, findSplit, isSplit, join, LEAST, LEAST_STRETCHING, EDGES, newFloat, newItem, place, placeFrom, rectOf, resized, remove, settle, slide, space, styleLine, toggleKeep, trade,
   type Direction, type Float, type Item, type PlacedLine, type PlacedSpace, type Rect, type Space, type Tree, type Edge,
 } from "./arrangeTree";
 import { styleThis } from "../looks/looks";
-import { closeArrange } from "./arrangeState";
+import { closeArrange, editLayoutJson } from "./arrangeState";
 import { createArrangeSession } from "./arrangeSession";
 import { labelOf, titleOf, type Choice } from "./contents";
 import { draw, newLines, snapped, type Drawn } from "./drawing";
@@ -95,7 +94,7 @@ export function Arrange() {
       else button?.focus();
     });
   });
-  createEffect(on(() => [state.vaultKey, layoutMakerOpen()] as const, closeArrange, { defer: true }));
+  createEffect(on(() => state.vaultKey, closeArrange, { defer: true }));
 
   const point = (event: PointerEvent): Point => {
     const box = board.getBoundingClientRect();
@@ -969,6 +968,7 @@ export function Arrange() {
             close={shut}
             rename={(name) => void session.rename(name)}
             duplicate={() => { setOpen(null); void session.duplicate(); }}
+            editJson={() => void session.flush().then(() => editLayoutJson(session.editingId()))}
             remove={() => { setOpen(null); void session.removeLayout(); }}
           />
         </Show>

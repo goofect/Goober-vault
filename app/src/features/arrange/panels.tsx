@@ -69,6 +69,44 @@ const CHOICE_ICONS: Readonly<Record<string, Component>> = {
   ornament: GraphicIcon,
 };
 
+/** Pieces that are drawn: they have no tab, and nothing to follow. */
+const DRAWN = ["heading", "text", "picture", "line", "ornament"];
+const CAN_FOLLOW = ["editor", "record", "list", "table", "board", "tree"];
+
+/** What a panel's tab says, and whether it shows the note in focus. A panel pinned to one note
+ * cannot follow another. */
+function PanelSettings(props: { item: Item; change: (panel: Record<string, unknown>) => void }) {
+  const panel = () => props.item.panel;
+  const kind = () => String(panel().kind ?? "");
+  // What the layout reader takes a panel to do when the file does not say.
+  const follows = () => typeof panel().follow_focus === "boolean"
+    ? panel().follow_focus === true
+    : kind() === "record" || kind() === "tree" || (panel().source as { focus?: unknown } | undefined)?.focus === true;
+  const rename = (name: string) => {
+    const { name: _old, ...rest } = panel();
+    props.change(name.trim() ? { ...rest, name: name.trim() } : rest);
+  };
+  return (
+    <div class="arrange-settings">
+      <label class="arrange-field">
+        <span>Tab name</span>
+        <input
+          type="text"
+          placeholder={labelOf({ ...props.item, panel: { ...panel(), name: undefined } })}
+          value={typeof panel().name === "string" ? String(panel().name) : ""}
+          onChange={(event) => rename(event.currentTarget.value)}
+        />
+      </label>
+      <Show when={CAN_FOLLOW.includes(kind()) && panel().target === undefined}>
+        <label class="arrange-check">
+          <input type="checkbox" checked={follows()} onChange={(event) => props.change({ ...panel(), follow_focus: event.currentTarget.checked })} />
+          <span>Follow the open note</span>
+        </label>
+      </Show>
+    </div>
+  );
+}
+
 /** What a space or a floating piece holds. More than one of them makes tabs. */
 function Contents(props: Holding) {
   const heldBy = (key: string) => props.items.find((item) => choiceOf(item.panel) === key)?.uid ?? null;
@@ -109,6 +147,9 @@ function Contents(props: Holding) {
           <For each={viewChoices(props.views)} fallback={<p>Views you save will be listed here.</p>}>{named}</For>
         </div>
       </fieldset>
+      <Index each={props.items.filter(({ panel }) => !DRAWN.includes(String(panel.kind)))}>
+        {(item) => <PanelSettings item={item()} change={(panel) => props.rewrite(item().uid, panel)} />}
+      </Index>
     </>
   );
 }
@@ -306,6 +347,8 @@ export function LayoutMenu(props: {
   close: () => void;
   rename: (name: string) => void;
   duplicate: () => void;
+  /** Opens the layout's file in the JSON editor. */
+  editJson: () => void;
   remove: () => void;
 }) {
   return (
@@ -327,6 +370,7 @@ export function LayoutMenu(props: {
       </label>
       <div class="arrange-line-actions">
         <button type="button" disabled={props.readOnly} onClick={() => props.duplicate()}>Duplicate this layout</button>
+        <button type="button" onClick={() => props.editJson()}>Edit as JSON</button>
         <button type="button" disabled={props.readOnly} class="arrange-danger" onClick={() => props.remove()}>Delete this layout</button>
       </div>
     </Panel>

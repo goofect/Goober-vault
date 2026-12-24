@@ -42,7 +42,7 @@ describe("choosing a theme", () => {
     const document = { spec, hash: "1", read_only: false, diagnostics: [], raw: {} };
     vi.spyOn(host, "layoutReadText").mockResolvedValue({ text: "{}", hash: "1" });
     const edit = vi.spyOn(host, "layoutMakerEdit").mockResolvedValue({
-      document: { ...document, spec: { ...spec, theme: "beta" }, hash: "2" }, text: "{}", previous_text: "{}", changed: true,
+      document: { ...document, spec: { ...spec, theme: "beta" }, hash: "2" }, text: "{}", previous_text: "{}", changed: true, reapplied: false,
     });
     setState({ vaultKey: "vault", readOnly: false, activeLayoutId: "main", layoutRegistry: { layouts: [document], diagnostics: [] } });
 

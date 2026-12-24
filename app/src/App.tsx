@@ -10,7 +10,6 @@ import { libraryOpen } from "./features/library/state";
 import { lookPanelFor } from "./features/looks/looks";
 import { themeEditorOpen } from "./features/theme/editorOpen";
 import { arrangeOpen } from "./features/arrange/arrangeState";
-import { layoutMakerOpen } from "./features/workspace/layoutMakerState";
 
 const Arrange = lazy(() => import("./features/arrange/Arrange").then(({ Arrange: component }) => ({ default: component })));
 const Workspace = lazy(() => import("./features/workspace/Workspace").then(({ Workspace: component }) => ({ default: component })));
@@ -20,7 +19,6 @@ const DefineTypeDialog = lazy(() => import("./features/definitions/DefineTypeDia
 const NewConceptDialog = lazy(() => import("./features/definitions/NewConceptDialog").then(({ NewConceptDialog: component }) => ({ default: component })));
 const ExtractDialog = lazy(() => import("./features/extract/ExtractDialog").then(({ ExtractDialog: component }) => ({ default: component })));
 const LayoutEditor = lazy(() => import("./features/workspace/LayoutEditor").then(({ LayoutEditor: component }) => ({ default: component })));
-const LayoutMaker = lazy(() => import("./features/workspace/LayoutMaker").then(({ LayoutMaker: component }) => ({ default: component })));
 const ThemeEditor = lazy(() => import("./features/theme/editor/ThemeEditor").then(({ ThemeEditor: component }) => ({ default: component })));
 const LookPanel = lazy(() => import("./features/looks/LookPanel").then(({ LookPanel: component }) => ({ default: component })));
 const LibraryDrawer = lazy(() => import("./features/library/LibraryDrawer").then(({ LibraryDrawer: component }) => ({ default: component })));
@@ -33,7 +31,6 @@ export function App() {
       data-part="workbench"
       aria-busy={state.opening}
       data-library-open={libraryOpen() ? "" : undefined}
-      data-layout-maker-open={layoutMakerOpen() ? "" : undefined}
       data-look-open={lookPanelFor() || themeEditorOpen() ? "" : undefined}
     >
       {/* Before the workspace when on top, so reading and Tab order match what is seen. */}
@@ -46,11 +43,6 @@ export function App() {
       <Show when={arrangeOpen()}>
         <Suspense>
           <Arrange />
-        </Suspense>
-      </Show>
-      <Show when={layoutMakerOpen()}>
-        <Suspense>
-          <LayoutMaker />
         </Suspense>
       </Show>
       <Show when={libraryOpen()}>
