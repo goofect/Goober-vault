@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { startCompletion } from "@codemirror/autocomplete";
+import { completionStatus, startCompletion } from "@codemirror/autocomplete";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { describe, expect, it, vi } from "vitest";
@@ -98,6 +98,38 @@ describe("completion popover positioning", () => {
       const popover = parent.querySelector(".cm-tooltip-autocomplete");
       expect(popover?.classList.contains("cm-completion-rect-fallback")).toBe(true);
       expect(supports).toHaveBeenCalledWith("anchor-scope: --completion-caret, --link-preview-target");
+    } finally {
+      view.destroy();
+      parent.remove();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("stays open while its own list scrolls, and closes when the page does", async () => {
+    vi.stubGlobal("CSS", { supports: vi.fn(() => true) });
+    const parent = document.createElement("div");
+    document.body.append(parent);
+    const view = new EditorView({
+      parent,
+      state: EditorState.create({
+        doc: "[[it",
+        selection: { anchor: 4 },
+        extensions: [suggestions({
+          notes: async () => [{ path: "item.md", title: "item", alias: null }],
+          anchors: async () => ({ headings: [], blocks: [] }),
+          tags: async () => [],
+        })],
+      }),
+    });
+
+    try {
+      expect(startCompletion(view)).toBe(true);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+
+      parent.querySelector(".cm-tooltip-autocomplete ul")!.dispatchEvent(new Event("scroll"));
+      expect(completionStatus(view.state)).toBe("active");
+      parent.dispatchEvent(new Event("scroll"));
+      expect(completionStatus(view.state)).toBeNull();
     } finally {
       view.destroy();
       parent.remove();
