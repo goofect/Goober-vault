@@ -16,6 +16,7 @@ The `record` panel follows the active note or block.
 - A muted default has "Set value". A field with no default has no such action (`REQ-EDT-08`).
 - A failed load says why. The message goes when a later load succeeds.
 - A box saves when it is left. Clicking another note leaves it, and the edit still goes to the note it was typed for.
+- A control that cannot hold the stored value shows the value as written instead, and says what is wrong with it: not one of the choices, not a date, not yes or no, not a number. A datetime with a time zone is sound, and is shown and edited as text so that the zone stays. Nothing is rewritten by being shown.
 - A value on several lines is shown with its lines and is edited only through "Edit YAML", since a one-line box would drop the breaks. A list with such an item is read-only.
 - Text a box cannot read as its type, such as letters for a number or a date with a part missing, writes nothing, and the panel says so. A number box for a saved value then shows that value again. Numbers are typed into a text box with a number keypad, so that what was typed can be read. Emptying a number box still clears the value.
 

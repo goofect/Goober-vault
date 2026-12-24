@@ -1,5 +1,6 @@
 import { createMemo } from "solid-js";
 import type { AppPropertyState, EffectiveProperty, PropertyInspector as PropertyInspectorData, PropertyTarget } from "../../../host";
+import { isCalendarDate } from "../AddPropertyForm";
 
 export type AppWrite = { key: string; before: AppPropertyState; value: unknown; written: AppPropertyState | undefined };
 
@@ -135,6 +136,46 @@ export function undeclaredItemSpec(field: PropertyInspectorData["fields"][number
 
 /** A one-line box drops line breaks, so such a value is only edited as YAML. */
 export const severalLines = (value: unknown): boolean => typeof value === "string" && /[\r\n]/.test(value);
+
+const DATETIME = /^(\d{4}-\d{2}-\d{2})[T ]([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/;
+
+/** Whether text is a date and time, with or without a time zone. */
+export function isDateTime(text: string): boolean {
+  const match = DATETIME.exec(text);
+  return match !== null && isCalendarDate(match[1]);
+}
+
+/** Whether a field's own control can show a stored value as it is. Null when it can, "" when
+ *  the value is sound but the control has no way to hold it, and otherwise what is wrong with
+ *  it. A control that cannot hold a value shows an empty or a default one in its place. */
+export function controlGap(field: PropertyInspectorData["fields"][number], value: unknown): string | null {
+  if (value === null || value === undefined || field.value_type === "list") return null;
+  if (field.enum_values.length) {
+    const chosen = JSON.stringify(value);
+    return field.enum_values.some((option) => JSON.stringify(option) === chosen) ? null : "Not one of the choices.";
+  }
+  const text = typeof value === "string" ? value : undefined;
+  switch (field.value_type) {
+    case "boolean":
+      return typeof value === "boolean" ? null : "Not yes or no.";
+    case "number": {
+      // A large integer arrives as text, to keep every digit.
+      if (typeof value !== "number" && !(text?.trim() && Number.isFinite(Number(text)))) return "Not a number.";
+      const rating = field.widget === "rating" && field.minimum !== null && field.maximum !== null;
+      return rating && !(Number.isInteger(value) && Number(value) >= field.minimum! && Number(value) <= field.maximum!)
+        ? "Not on the rating scale." : null;
+    }
+    case "date":
+      return text !== undefined && isCalendarDate(text) ? null : "Not a date (year-month-day).";
+    case "datetime": {
+      if (text === undefined || !isDateTime(text)) return "Not a date and time.";
+      // The date and time control has no time zone.
+      return /(Z|[+-]\d{2}:?\d{2})$/.test(text) || /\.\d{4}/.test(text) ? "" : null;
+    }
+    default:
+      return null;
+  }
+}
 
 export function listItemMatches(spec: ListItemControlSpec, value: unknown): boolean {
   if (spec.kind === "enum") return spec.enumValues?.some((option) => JSON.stringify(option) === JSON.stringify(value)) ?? false;

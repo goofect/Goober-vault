@@ -86,6 +86,9 @@
   .property-inspector-list-readonly ul { @apply m-0 p-0 list-none; }
   .property-inspector-list-readonly li { @apply break-words; }
   .property-inspector-multiline { @apply whitespace-pre-wrap break-words; }
+  .property-inspector-stored { @apply grid min-w-0; }
+  .property-inspector-stored > .property-inspector-control { @apply w-full; }
+  .property-inspector-invalid { @apply text-label text-fg-muted; padding-inline-start: calc(2 * var(--space) + 1px); }
   .property-inspector-list-readonly > span { @apply text-label text-fg-muted; }
 
   /* Where a value comes from and what can be done about it, under the value. */
@@ -199,7 +202,7 @@
   .note-properties .property-inspector-row > :is(.property-inspector-control:not([type="checkbox"], select), .property-inspector-value),
   .note-properties .property-inspector-row > .property-inspector-link-picker > .property-inspector-control { padding-inline: calc(var(--cell-inset) - 1px); }
   .note-properties .property-inspector-control[type="checkbox"] { margin-inline: var(--cell-inset); }
-  .note-properties :is(.property-inspector-list-editor, .property-inspector-foot, .property-inspector-rating, .property-inspector-list-readonly) { padding-inline: var(--cell-inset); }
+  .note-properties :is(.property-inspector-list-editor, .property-inspector-foot, .property-inspector-rating, .property-inspector-list-readonly, .property-inspector-invalid) { padding-inline: var(--cell-inset); }
   .note-properties .property-inspector-row > select.property-inspector-control { margin-inline: calc(var(--cell-inset) - 2 * var(--space) - 1px); }
   /* The box around it already says there is something to fill in. */
   .note-properties .property-inspector-row[data-origin="empty"] .property-inspector-control:not(:hover, :focus-visible) { border-color: transparent; }

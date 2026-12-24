@@ -1,9 +1,9 @@
-import { createMemo, For, Show, type Setter } from "solid-js";
+import { createMemo, For, Show, type JSX, type Setter } from "solid-js";
 import type { EffectiveProperty, PropertyInspector as PropertyInspectorData, PropertyTarget } from "../../../host";
 import { CloseIcon, PlusIcon } from "../../icons";
-import { propertyValue } from "../AddPropertyForm";
 import { plainLinks } from "../properties";
-import { listItemControlSpec, listItemMatches, propertyLinkInputId, severalLines, textValue, undeclaredItemSpec, type ListItemControlSpec } from "./model";
+import { isCalendarDate, propertyValue } from "../AddPropertyForm";
+import { controlGap, isDateTime, listItemControlSpec, listItemMatches, propertyLinkInputId, severalLines, textValue, undeclaredItemSpec, type ListItemControlSpec } from "./model";
 import { NoteLinkPicker } from "./NoteLinkPicker";
 import type { Inspector } from "./types";
 import type { Writes } from "./writes";
@@ -392,6 +392,16 @@ export function createFieldControls(inspector: Inspector, writes: Writes, drafts
       );
     }
 
+    // A row is rebuilt when this changes (it is part of the row's key).
+    const gap = controlGap(field, current());
+    /** The control beside what is wrong with the stored value, which stays until it is changed. */
+    const marked = (element: JSX.Element) => gap ? (
+      <div class="property-inspector-stored">
+        {element}
+        <span class="property-inspector-invalid">{gap}</span>
+      </div>
+    ) : element;
+
     if (field.value_type === "link" || field.relation_cardinality === "one") {
       return (
         <NoteLinkPicker
@@ -407,6 +417,7 @@ export function createFieldControls(inspector: Inspector, writes: Writes, drafts
     }
 
     if (
+      gap === null &&
       field.widget === "rating" &&
       field.value_type === "number" &&
       field.minimum !== null &&
@@ -435,10 +446,11 @@ export function createFieldControls(inspector: Inspector, writes: Writes, drafts
     }
 
     if (field.enum_values.length) {
-      return (
+      return marked(
         <select
           class="property-inspector-control"
           aria-label={label}
+          aria-invalid={gap ? "true" : undefined}
           value={enumIndex()}
           disabled={disabled()}
           onChange={({ currentTarget: select }) => {
@@ -446,9 +458,28 @@ export function createFieldControls(inspector: Inspector, writes: Writes, drafts
             if (index >= 0) save(field.enum_values[index], () => { select.value = enumIndex(); });
           }}
         >
-          <option value="-1">Choose…</option>
+          <option value="-1">{gap ? textValue(current()) : "Choose…"}</option>
           <For each={field.enum_values}>{(option, index) => <option value={String(index())}>{textValue(option)}</option>}</For>
-        </select>
+        </select>,
+      );
+    }
+
+    if (field.value_type === "boolean" && gap) {
+      return marked(
+        <select
+          class="property-inspector-control"
+          aria-label={label}
+          aria-invalid="true"
+          value=""
+          disabled={disabled()}
+          onChange={({ currentTarget: select }) => {
+            if (select.value !== "") save(select.value === "true", () => { select.value = ""; });
+          }}
+        >
+          <option value="">{textValue(current())}</option>
+          <option value="true">True</option>
+          <option value="false">False</option>
+        </select>,
       );
     }
 
@@ -456,13 +487,15 @@ export function createFieldControls(inspector: Inspector, writes: Writes, drafts
       return <input class="property-inspector-control" type="checkbox" aria-label={label} checked={current() === true} disabled={disabled()} onChange={({ currentTarget: box }) => save(box.checked, () => { box.checked = current() === true; })} />;
     }
 
-    const type = field.value_type === "date" ? "date" : field.value_type === "datetime" ? "datetime-local" : "text";
-    return (
+    // A date control given a value it cannot hold shows none, so the value is shown as text.
+    const type = gap !== null ? "text" : field.value_type === "date" ? "date" : field.value_type === "datetime" ? "datetime-local" : "text";
+    return marked(
       <input
         class="property-inspector-control"
         type={type}
         inputMode={field.value_type === "number" ? "decimal" : undefined}
         aria-label={label}
+        aria-invalid={gap ? "true" : undefined}
         value={textValue(current())}
         min={field.minimum ?? undefined}
         max={field.maximum ?? undefined}
@@ -470,13 +503,24 @@ export function createFieldControls(inspector: Inspector, writes: Writes, drafts
         onChange={({ currentTarget: input }) => {
           const restore = () => { input.value = textValue(current()); };
           if (incomplete(input)) return void notSaved(field.key, "the date is not complete.");
+          // Text typed where a date control could not be used must still be of the type.
+          if (type === "text" && gap !== null && input.value.trim() !== "" && field.value_type !== "number") {
+            if (field.value_type === "date" && !isCalendarDate(input.value)) {
+              notSaved(field.key, `“${input.value}” is not a date (year-month-day).`);
+              return restore();
+            }
+            if (field.value_type === "datetime" && !isDateTime(input.value)) {
+              notSaved(field.key, `“${input.value}” is not a date and time.`);
+              return restore();
+            }
+          }
           if (field.value_type !== "number") return save(input.value, restore);
           const next = input.value.trim() === "" ? null : numberIn(input.value);
           if (next !== undefined) return save(next, restore);
           notANumber(field.key, input.value);
           restore();
         }}
-      />
+      />,
     );
   }
 
