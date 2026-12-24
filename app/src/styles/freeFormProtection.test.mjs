@@ -13,10 +13,11 @@ const propertiesFor = (part) => rules
   .flatMap(({ declarations }) => declarations.map((declaration) => declaration.split(":")[0]));
 
 describe("protected rules", () => {
-  it("sit in an earlier layer than the user's, where !important wins", () => {
+  it("sit in an earlier layer than the user's and the looks', where !important wins", () => {
     const layers = index.match(/@layer ([^;]+);/)[1].split(",").map((name) => name.trim());
     expect(index).toContain('@import "./protected.css" layer(tokens);');
-    expect(layers.at(-1)).toBe("user-override");
+    // Looks a person chose sit over their CSS, and their CSS over a theme's (REQ-WRK-59).
+    expect(layers.slice(-3)).toEqual(["theme-css", "user-override", "looks"]);
     expect(layers.indexOf("tokens")).toBeLessThan(layers.indexOf("shell"));
     // Loaded later than the others, so it names its layer itself.
     expect(readFileSync("src/styles/guards.css", "utf8")).toContain("@layer tokens {");

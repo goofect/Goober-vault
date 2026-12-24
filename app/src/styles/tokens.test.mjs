@@ -50,7 +50,7 @@ describe("theme token contract", () => {
 
   it("declares the app layer order before the Tailwind reference and layered files", () => {
     const index = read("./index.css");
-    const order = "@layer reset, tokens, shell, editor, plugin, user-override;";
+    const order = "@layer reset, tokens, shell, editor, plugin, theme-parts, theme-css, user-override, looks;";
     expect(index.indexOf(order)).toBeGreaterThanOrEqual(0);
     expect(index.indexOf(order)).toBeLessThan(index.indexOf('@reference "tailwindcss";'));
     expect(index).toContain('@import "./tokens.css" layer(tokens);');

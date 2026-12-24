@@ -8,8 +8,9 @@ import { state } from "../../../state/vault";
 import {
   BackgroundIcon, BlurIcon, BorderIcon, CloseIcon, CodeIcon, ControlCornersIcon, CopyIcon, CornersIcon, DarkLightIcon,
   FrameGapIcon, GlowIcon, GraphicIcon, HeadingCaseIcon, HeadingIcon, LabelCaseIcon, LineSpacingIcon, NoteIcon, OwnDarkIcon,
-  PaddingIcon, PaneGapIcon, PaneStyleIcon, PlusIcon, PressIcon, RedoIcon, ShadowIcon, ShadowKindIcon, TextSizeIcon,
-  TextWidthIcon, TitleSizeIcon, TypefaceIcon, UndoIcon, WeightIcon, WindowIcon,
+  MenusIcon, PaddingIcon, PaneGapIcon, PaneStyleIcon, PlusIcon, PressIcon, RedoIcon, ShadowIcon, ShadowKindIcon, SpaceIcon,
+  StatusBarIcon, TabsIcon, TextColorIcon, TextSizeIcon, TextWidthIcon, TitleSizeIcon, TypefaceIcon, UndoIcon, WeightIcon,
+  WindowIcon,
 } from "../../icons";
 import { ColorField } from "../../looks/ColorField";
 import { parseColor, toHex } from "../../looks/color";
@@ -19,18 +20,28 @@ import { NumberField } from "../../looks/NumberField";
 import { applyTheme, currentThemeWarnings, drawnTheme, loadActiveTheme } from "../apply";
 import { closeThemeEditor } from "../editorOpen";
 import { chooseTheme, refreshThemes, themeList } from "../themeChoice";
-import { CHOICES, COLORS, firstFamily, FONTS, freeThemeName, joinAlpha, PAINTS, SIZES, splitAlpha, valueOf, withOwnDark, withValue } from "./themeEdits";
+import {
+  CHOICES, COLORS, firstFamily, FONTS, freeThemeName, joinAlpha, PAINTS, PART_NAMES, partSettings, SIZES, splitAlpha, valueOf,
+  withOwnDark, withValue,
+} from "./themeEdits";
 import "../../looks/looks.css";
 import "./themeEditor.css";
 
-type Section = "colors" | "shapes" | "fonts" | "paints";
+type Section = "colors" | "shapes" | "fonts" | "parts" | "paints";
+type Part = (typeof PART_NAMES)[number]["part"];
 type Icon = Component<{ "aria-hidden"?: "true" }>;
 const SECTIONS: readonly { id: Section; tip: string; icon: Icon }[] = [
   { id: "colors", tip: "Colors", icon: BackgroundIcon },
   { id: "shapes", tip: "Shapes and spacing", icon: CornersIcon },
   { id: "fonts", tip: "Typefaces", icon: TypefaceIcon },
+  { id: "parts", tip: "Parts of the window", icon: TabsIcon },
   { id: "paints", tip: "Gradients and shadows", icon: GraphicIcon },
 ];
+const PART_ICONS: Record<Part, Icon> = { space: SpaceIcon, tab: TabsIcon, bar: StatusBarIcon, menu: MenusIcon };
+const SETTING_ICONS: Record<string, Icon> = {
+  "Text color": TextColorIcon, "Typeface": TypefaceIcon, "Text size": TextSizeIcon, "Weight": WeightIcon, "Corners": CornersIcon,
+  "Space around": PaddingIcon, "Border": BorderIcon, "Border line": LineSpacingIcon, "Border color": BackgroundIcon,
+};
 const SHAPE_ICONS: Record<string, Icon> = {
   "--radius": CornersIcon, "--control-radius": ControlCornersIcon, "--border-width": BorderIcon, "--space-unit": PaddingIcon,
   "--frame-gap": FrameGapIcon, "--pane-gap": PaneGapIcon, "--shadow-size": ShadowIcon, "--blur": BlurIcon,
@@ -40,7 +51,10 @@ const SHAPE_ICONS: Record<string, Icon> = {
 };
 const FONT_ICONS: Record<string, Icon> = { "--font-ui": LineSpacingIcon, "--font-text": NoteIcon, "--font-heading": HeadingIcon, "--font-code": CodeIcon };
 
-const NAMES = new Map([...COLORS, ...SIZES, ...CHOICES, ...FONTS, ...PAINTS].map((each) => [each.token, each.tip]));
+const NAMES = new Map([
+  ...[...COLORS, ...SIZES, ...CHOICES, ...FONTS, ...PAINTS].map((each) => [each.token, each.tip] as const),
+  ...PART_NAMES.flatMap(({ part, tip }) => partSettings(part).map((each) => [each.token, `${tip}: ${each.tip.toLowerCase()}`] as const)),
+]);
 
 const showsDark = () => {
   const chosen = document.documentElement.dataset.theme;
@@ -52,6 +66,7 @@ export function ThemeEditor() {
   const [problem, setProblem] = createSignal<string | null>(null);
   const [section, setSection] = createSignal<Section>("colors");
   const [picked, setPicked] = createSignal<string | null>(null);
+  const [part, setPart] = createSignal<Part>("space");
   const [past, setPast] = createSignal<ThemeDocument[]>([]);
   const [future, setFuture] = createSignal<ThemeDocument[]>([]);
   const [dark, setDark] = createSignal(showsDark());
@@ -181,10 +196,30 @@ export function ThemeEditor() {
     });
   });
 
-  const chosenColor = () => (section() === "colors" ? COLORS.find((color) => color.token === picked()) : undefined);
-  const chosenSize = () => (section() === "shapes" ? SIZES.find((each) => each.token === picked()) : undefined);
-  const chosenChoice = () => (section() === "shapes" ? CHOICES.find((each) => each.token === picked()) : undefined);
-  const chosenFont = () => (section() === "fonts" ? FONTS.find((font) => font.token === picked()) : undefined);
+  /** The picked setting of a part, in the shape its control takes. */
+  const ofPart = createMemo(() => (section() === "parts" ? partSettings(part()).find((each) => each.token === picked()) : undefined));
+  const chosenColor = () => {
+    if (section() === "colors") return COLORS.find((color) => color.token === picked());
+    const setting = ofPart();
+    if (setting?.kind !== "color") return undefined;
+    const line = setting.token.endsWith("border-color");
+    return { token: setting.token, tip: setting.tip, shows: line ? "--border-subtle" : "--text-primary", seeThrough: line ? true as const : undefined };
+  };
+  const chosenSize = () => {
+    if (section() === "shapes") return SIZES.find((each) => each.token === picked());
+    const setting = ofPart();
+    return setting?.kind === "size" ? { token: setting.token, tip: setting.tip, unit: "px" as const, min: setting.min, max: setting.max, step: 1, shows: "" } : undefined;
+  };
+  const chosenChoice = () => {
+    if (section() === "shapes") return CHOICES.find((each) => each.token === picked());
+    const setting = ofPart();
+    return setting?.kind === "choice" ? setting : undefined;
+  };
+  const chosenFont = () => {
+    if (section() === "fonts") return FONTS.find((font) => font.token === picked());
+    const setting = ofPart();
+    return setting?.kind === "font" ? { token: setting.token, tip: setting.tip, fallback: "system-ui, sans-serif" } : undefined;
+  };
   const open = (next: Section) => { setSection(next); setPicked(null); };
   const pick = (token: string) => setPicked(picked() === token ? null : token);
 
@@ -262,6 +297,18 @@ export function ThemeEditor() {
                 <div class="look-cells" data-few="" role="group" aria-label="Typefaces">
                   <For each={FONTS}>
                     {(font) => <IconButton tip={font.tip} icon={FONT_ICONS[font.token]} on={picked() === font.token} mark={value(font.token) !== undefined} press={() => pick(font.token)} />}
+                  </For>
+                </div>
+              </Match>
+              <Match when={section() === "parts"}>
+                <div class="look-cells" data-few="" role="group" aria-label="Part of the window">
+                  <For each={PART_NAMES}>
+                    {(each) => <IconButton tip={each.tip} icon={PART_ICONS[each.part]} on={part() === each.part} press={() => { setPart(each.part); setPicked(null); }} />}
+                  </For>
+                </div>
+                <div class="look-cells look-inner" role="group" aria-label="What to change on it">
+                  <For each={partSettings(part())}>
+                    {(each) => <IconButton tip={each.tip} icon={SETTING_ICONS[each.tip]} on={picked() === each.token} mark={value(each.token) !== undefined} press={() => pick(each.token)} />}
                   </For>
                 </div>
               </Match>

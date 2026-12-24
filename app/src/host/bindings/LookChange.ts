@@ -3,4 +3,8 @@
 /**
  * One change to a look: a new value, or none to take the property out.
  */
-export type LookChange = { property: string, value: string | null, };
+export type LookChange = { property: string, value: string | null,
+/**
+ * The change is to what the look shows in dark.
+ */
+dark: boolean, };

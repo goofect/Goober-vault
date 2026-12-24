@@ -3,6 +3,7 @@ import { createEffect, createMemo, untrack, type Accessor, type Setter } from "s
 import type { LayoutNode } from "../../../host";
 import { state } from "../../../state/vault";
 import { lookNamed, spaceLooks } from "../../looks/looks";
+import { themeParts } from "../../theme/apply";
 import type { Keep } from "../fitSizes";
 import type { DockAreaProjection, FloatingProjection } from "../layoutProjection";
 import { withoutProblems } from "../problemsDock";
@@ -64,6 +65,7 @@ export function createSpaces(deps: {
       spec: state.layoutRegistry?.layouts.find((layout) => layout.spec.id === layoutId)?.spec,
       given: layoutId === null ? {} : spaceLooks(layoutId),
       look: lookNamed,
+      themed: themeParts(),
     });
   };
   createEffect(() => {

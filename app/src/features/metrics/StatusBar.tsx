@@ -9,7 +9,7 @@ import { backupAndRecreateVaultIdentity, chooseDataFolder, openUnsaved, refreshM
 import type { Diagnostic, KeymapDiagnostic, LayoutDiagnostic, LayoutRegistry } from "../../host";
 import { arrangeOpen, toggleArrange } from "../arrange/arrangeState";
 import { ActiveLayoutSelect } from "../workspace/ActiveLayoutSelect";
-import { dressOf, surfaceOf } from "../looks/looks";
+import { dressOf } from "../theme/apply";
 import { LayoutButtonView } from "../workspace/ButtonsPanel";
 import { attachContextMenu, type MenuItem } from "../file-tree/ContextMenu";
 import { moveStatusItem, PART_NAMES, placeStatus, resetStatus, STATUS_PARTS, statusItems, statusPlace, toggleStatusPart } from "./statusSetting";
@@ -156,8 +156,7 @@ export function StatusBar() {
       class="status-bar"
       data-part="statusbar"
       data-place={statusPlace()}
-      {...dressOf("status_bar")}
-      style={{ "--space-surface": surfaceOf("status_bar") }}
+      {...dressOf("bar")}
     >
       <Show when={state.readOnly && state.info}>
         <Show when={identityIssue()}>

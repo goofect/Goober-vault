@@ -3,6 +3,7 @@
 
 import type { DockviewApi } from "dockview";
 import type { LayoutLine, LayoutNode, LayoutSpec, NoteLook } from "../../host";
+import { shownValues } from "../looks/looks";
 
 /** The lines at the left and top of one space. */
 export interface Edges { left?: LayoutLine; top?: LayoutLine }
@@ -49,7 +50,9 @@ export interface Dress {
   spec: LayoutSpec | undefined;
   /** The look of each space, by its ID. */
   given: Readonly<Record<string, string>>;
-  look: (name: string | undefined, target: "space" | "all_spaces") => NoteLook | undefined;
+  look: (name: string | undefined, target: "space") => NoteLook | undefined;
+  /** What the theme sets on parts of the window, such as `space-ink`. */
+  themed: ReadonlySet<string>;
 }
 
 /** What a space's look sets, so that what is in the space can follow (workspace.css). */
@@ -59,9 +62,12 @@ export const FACETS = [
   ["data-own-font", ["font-family"]],
 ] as const;
 
-export function dressSpaces(shell: HTMLElement, areas: readonly DockviewApi[], { spec, given, look }: Dress) {
+export function dressSpaces(shell: HTMLElement, areas: readonly DockviewApi[], { spec, given, look, themed }: Dress) {
   const edges = spec ? edgesOf(spec.root) : new Map<string, Edges>();
-  const everywhere = look("", "all_spaces")?.values ?? [];
+  const everywhere = [
+    ...(themed.has("space-ink") ? ["color"] : []),
+    ...(themed.has("space-font") ? ["font-family"] : []),
+  ].map((property) => ({ property }));
   shell.querySelectorAll(`.${OWN_LINE}`).forEach((view) => view.classList.remove(OWN_LINE));
   const wear = (element: HTMLElement, id: string) => {
     const name = given[id];
@@ -69,14 +75,10 @@ export function dressSpaces(shell: HTMLElement, areas: readonly DockviewApi[], {
     element.dataset.spaceId = id;
     if (name) element.dataset.style = name;
     else delete element.dataset.style;
-    const values = [...everywhere, ...(look(name, "space")?.values ?? [])];
+    const values = [...everywhere, ...shownValues(look(name, "space"))];
     for (const [attribute, properties] of FACETS) {
       element.toggleAttribute(attribute, values.some(({ property }) => (properties as readonly string[]).includes(property)));
     }
-    // Lists and menus in the space need a surface nothing shows through.
-    const surface = values.filter(({ property }) => property === "background-color").at(-1)?.value;
-    if (surface) element.style.setProperty("--space-surface", surface);
-    else element.style.removeProperty("--space-surface");
   };
   // A floating piece wears a look like any other space. No line of the layout runs along it.
   shell.querySelectorAll<HTMLElement>(".floating-piece").forEach((element) => wear(element, element.dataset.spaceId ?? ""));
