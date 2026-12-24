@@ -518,7 +518,8 @@
     box-shadow: var(--shadow);
   }
   .diagnostic-list { max-width: calc(100vw - 1rem); }
-  .diagnostic-list.start { @apply left-0 right-auto; }
+  /* Opens rightward from its own word, so a narrow window leaves it room past the words before it. */
+  .diagnostic-list.start { @apply left-0 right-auto; max-width: calc(100vw - 12rem); }
   .diagnostic-list li { @apply py-1; }
   .review-actions { @apply flex flex-wrap gap-3 pt-1; }
   .diagnostic-list strong { @apply block truncate font-normal text-fg; }
