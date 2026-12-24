@@ -4,7 +4,7 @@ import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Sh
 import { host, type PropertyInspector as PropertyInspectorData, type PropertyPatch, type PropertyTarget } from "../../host";
 import { cursorPosition } from "../editor/cursor";
 import { readFrontMatter } from "../editor/properties";
-import { editorSessionFor, focusEditorForNote } from "../editor/registry";
+import { editorSessionFor, focusEditorForNote, holdEditorSession } from "../editor/registry";
 import { showPropertiesOf, type ShownPlace } from "../editor/shownProperties";
 import { PropertyInspector } from "../editor/PropertyInspector";
 import { OverlaySections } from "./OverlaySections";
@@ -168,15 +168,21 @@ export function RecordPanel(props: { path?: string; target?: PropertyTarget; pla
                   if (!vault || state.readOnly || !active || !base || base.hash !== expectedRevision.hash) return false;
                   const source = active.text;
                   const generation = active.generation;
-                  const edits = await host.propertyPatchPreview(note, base, source, target, key, patch);
-                  if (
-                    edits === null
-                    || state.readOnly
-                    || state.vaultKey !== vault
-                    || (!props.path && state.current !== note)
-                    || editorSessionFor(vault, note) !== active
-                  ) return false;
-                  return active.applySessionEditsIfCurrent(edits, "inspector", source, generation);
+                  // A box saves as it is left, and clicking another note is one way to leave it.
+                  // The edit still belongs to this note, so its session is kept until it is in.
+                  const release = holdEditorSession(vault, note);
+                  try {
+                    const edits = await host.propertyPatchPreview(note, base, source, target, key, patch);
+                    if (
+                      edits === null
+                      || state.readOnly
+                      || state.vaultKey !== vault
+                      || editorSessionFor(vault, note) !== active
+                    ) return false;
+                    return active.applySessionEditsIfCurrent(edits, "inspector", source, generation);
+                  } finally {
+                    release();
+                  }
                 }}
                 recordAppStep={(part) => {
                   const vault = vaultKey();
