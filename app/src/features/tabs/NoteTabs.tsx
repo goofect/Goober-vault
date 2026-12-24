@@ -3,7 +3,7 @@ import { attachContextMenu, type MenuItem } from "../file-tree/ContextMenu";
 import { CloseIcon } from "../icons";
 import { IconButton } from "../icons/IconButton";
 import { state } from "../../state/vault";
-import { closeTab, moveTab, openTabs, selectTab } from "./noteTabs";
+import { closeTab, moveTab, openTabs, selectTab } from "./tabState";
 import "./tabs.css";
 
 const DRAG_TYPE = "application/x-note-tab";
