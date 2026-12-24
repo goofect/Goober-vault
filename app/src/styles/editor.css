@@ -378,7 +378,7 @@
 .editor .cm-lp-html-sub { vertical-align: sub; }
 .editor :is(.cm-lp-html-u, .cm-lp-html-ins) { @apply underline; }
 .editor :is(.cm-lp-html-del, .cm-lp-html-s) { text-decoration: line-through; }
-.editor .cm-lp-html-mark { background: var(--mark); }
+.editor .cm-lp-html-mark { background: var(--mark); color: inherit; }
 .editor :is(.cm-lp-html-b, .cm-lp-html-strong) { @apply font-semibold; }
 .editor :is(.cm-lp-html-i, .cm-lp-html-em, .cm-lp-html-cite, .cm-lp-html-var) { font-style: italic; }
 .editor .cm-lp-html-small { font-size: 0.85em; }
