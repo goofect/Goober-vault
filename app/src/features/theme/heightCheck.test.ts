@@ -41,6 +41,7 @@ describe("line height check", () => {
   });
 
   it("finds tags in every spelling, once each", () => {
-    expect(styleTagsIn(`[data-style~="late"] {} [data-style~=big][data-style~='late'] {}`)).toEqual(["late", "big"]);
+    expect(styleTagsIn(`[data-style~="late"] {} [data-style~=big][data-look~='late'] {} [data-look~="wide"] {}`))
+      .toEqual(["late", "big", "wide"]);
   });
 });
