@@ -24,6 +24,20 @@
       ]
     },
     {
+      "name": "aliased links in a table escape their bar",
+      "markdown": "| a | b |\n|---|---|\n| [[Note\\|alias]] | ![[pic.png\\|300]] |",
+      "links": [
+        [
+          "wikilink",
+          "Note"
+        ],
+        [
+          "embed",
+          "pic.png"
+        ]
+      ]
+    },
+    {
       "name": "embeds",
       "markdown": "![[diagram.png]]\n\n![[Note#Section|shown]]",
       "links": [

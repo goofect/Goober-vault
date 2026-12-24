@@ -6,7 +6,8 @@ export interface LinkSpan {
   targetFrom: number;
 }
 
-const WIKILINK = /!?\[\[([^\[\]|]+)(?:\|[^\[\]]*)?\]\]/g;
+/** In a table cell the alias bar is written `\|`; the backslash is not part of the name. */
+const WIKILINK = /!?\[\[([^\[\]|]+?)(?:\\?\|[^\[\]]*)?\]\]/g;
 /** The destination is `<…>`, which may hold spaces, or runs to the first space. */
 const MD_LINK = /!?\[[^\]]*\]\(\s*(?:<([^<>\n]+)>|([^)\s<>]+))(?:\s+"[^"]*")?\s*\)/g;
 

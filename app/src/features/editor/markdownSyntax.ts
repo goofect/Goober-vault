@@ -30,13 +30,15 @@ export const Wikilink: MarkdownConfig = {
         if (/[[\]\n]/.test(inner)) return -1;
         const end = open + close + 2;
         const bar = inner.indexOf("|");
+        // In a table cell the bar is written `\|`, and the backslash goes with the mark.
+        const stop = bar > 0 && inner[bar - 1] === "\\" ? bar - 1 : bar;
         const children = [cx.elt("WikilinkMark", pos, open)];
         if (bar < 0) {
           children.push(cx.elt("WikilinkTarget", open, open + close));
         } else {
           children.push(
-            cx.elt("WikilinkTarget", open, open + bar),
-            cx.elt("WikilinkMark", open + bar, open + bar + 1),
+            cx.elt("WikilinkTarget", open, open + stop),
+            cx.elt("WikilinkMark", open + stop, open + bar + 1),
             cx.elt("WikilinkAlias", open + bar + 1, open + close),
           );
         }

@@ -18,6 +18,14 @@ describe("link target source positions", () => {
     expect(span?.targetFrom).toBe(line.indexOf("(Alpha") + 1);
   });
 
+  it("leaves the table's backslash out of an aliased link in a cell", () => {
+    const line = "| [[Alpha\\|x]] |";
+    const span = linkSpanAt(line, line.indexOf("Alpha"));
+
+    expect(span?.target).toBe("Alpha");
+    expect(span?.to).toBe(line.indexOf("]]") + 2);
+  });
+
   it("takes a whole destination written in angle brackets", () => {
     const line = 'Read [x](<My note (old).md> "Title")';
     const span = linkSpanAt(line, line.indexOf("["));
