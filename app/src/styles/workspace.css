@@ -183,7 +183,8 @@
   .workspace-board-status { @apply m-0; padding: calc(2 * var(--space)); color: var(--text-secondary); font-size: var(--label-size); }
   .workspace-board-load-more { @apply shrink-0 border-t border-line bg-bg-raised text-fg; min-height: var(--row-height); padding: var(--space) calc(2 * var(--space)); }
   .workspace-board-load-more:focus-visible { outline: var(--focus-ring); outline-offset: calc(-1 * var(--border-width)); }
-  .problems-panel { @apply flex min-h-0 flex-col overflow-hidden bg-bg text-fg; }
+  /* A short panel scrolls as a whole, so the list of problems is never squeezed to nothing. */
+  .problems-panel { @apply flex min-h-0 flex-col overflow-y-auto bg-bg text-fg; }
   .problems-panel-header { @apply flex shrink-0 items-center justify-between gap-2 border-b border-line px-3 py-2; }
   .problems-panel-header h2 { @apply m-0 text-label font-semibold; }
   .problems-panel-reviews { @apply shrink-0 border-b border-line px-3 py-2; }
@@ -195,10 +196,10 @@
   .problems-panel-review-list button { @apply min-h-8 min-w-0 text-left; overflow-wrap: anywhere; }
   .problems-panel-header span, .problems-panel-status { @apply text-label text-fg-muted; }
   .problems-panel-status, .problems-panel-error { @apply m-0 px-3 py-2; }
-  .problems-panel-scroll { @apply min-h-0 flex-1 overflow-auto; }
+  .problems-panel-scroll { @apply flex-1 overflow-auto; min-height: calc(3 * var(--row-height)); }
   .problems-panel-scroll:focus-visible { outline: var(--focus-ring); outline-offset: calc(-1 * var(--border-width)); }
   .problems-panel-canvas { @apply relative w-full; }
-  .problems-panel-item { @apply absolute left-0 top-0 w-full border-b border-line px-3 py-2; min-height: calc(3 * var(--row-height)); }
+  .problems-panel-item { @apply absolute left-0 top-0 box-border w-full border-b border-line px-3 py-2; min-height: calc(3 * var(--row-height)); }
   .problems-panel-item[data-opens] { @apply cursor-pointer; }
   .problems-panel-item-heading { @apply flex flex-wrap items-baseline gap-2 text-label; }
   .problems-panel-item-heading strong { @apply text-fg; overflow-wrap: anywhere; }
@@ -210,7 +211,7 @@
   .problems-panel-error { @apply text-danger; }
   .problems-panel-filters { @apply flex shrink-0 flex-wrap gap-2 border-b border-line px-3 py-2 text-label; }
   .problems-panel-filters button[aria-pressed="true"] { @apply underline; }
-  .problems-panel-part { @apply min-h-0 overflow-auto border-t border-line; max-height: 40%; }
+  .problems-panel-part { @apply min-h-0 shrink-0 overflow-auto border-t border-line; max-height: 40%; }
   .problems-panel:is([data-filter="conflicts"], [data-filter="theme"]) .problems-panel-part { @apply flex-1; max-height: none; }
   .problems-panel-section { @apply px-3 py-2 text-label; }
   .problems-panel-section h3 { @apply mb-2 mt-0 text-label font-semibold; }
