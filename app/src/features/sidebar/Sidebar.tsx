@@ -1,5 +1,6 @@
 import { createUniqueId, For, Match, Show, Suspense, Switch } from "solid-js";
 import { pickAndOpenFolder, setState, state } from "../../state/vault";
+import { keyLabel } from "../file-tree/ContextMenu";
 import { FileTree } from "../file-tree/FileTree";
 import { SearchField, SearchResults } from "../search/Search";
 import { FilesIcon, OutlineIcon, TagIcon, VaultIcon } from "../icons";
@@ -38,7 +39,7 @@ export function Sidebar() {
   return (
     <nav class="sidebar" data-part="sidebar" aria-label={state.info?.name ?? "Folder"} hidden={sidebarHidden() || !state.info}>
       <header class="sidebar-head">
-        <button class="vault-switch" title={state.info?.name ? `${state.info.name}\nOpen another folder (Mod+O)` : "Open another folder (Mod+O)"} onClick={() => void pickAndOpenFolder()}>
+        <button class="vault-switch" title={`${state.info?.name ? `${state.info.name}\n` : ""}Open another folder (${keyLabel("Mod+O")})`} onClick={() => void pickAndOpenFolder()}>
           <span class="vault-switch-name">{state.info?.name ?? "Open folder"}</span>
           <VaultIcon aria-hidden="true" />
         </button>

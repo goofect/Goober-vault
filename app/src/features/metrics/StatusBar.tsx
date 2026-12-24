@@ -61,7 +61,7 @@ function FileDiagnostics(props: { summary: string; source: string; issues: reado
   return (
     <details class="status-diagnostics">
       <summary>{props.summary}</summary>
-      <ul class="diagnostic-list">
+      <ul class="diagnostic-list start">
         <For each={props.issues}>
           {(issue) => (
             <li>

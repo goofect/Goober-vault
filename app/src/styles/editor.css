@@ -363,7 +363,9 @@
 [data-scope-id="view-block"] .view-block-more:not([data-scope-id="view-block"] [data-scope-id]:not([data-scope-id="view-block"]) .view-block-more) { @apply text-fg-muted; }
 
 /* Tables */
-.editor .cm-lp-table-wrap { @apply overflow-x-auto py-1 cursor-text; }
+/* A wide table scrolls sideways. Its cells do not take the note's line wrapping, which breaks inside words, and it
+   counts for no width of its own, or the whole text would grow to fit it. */
+.editor .cm-lp-table-wrap { @apply overflow-x-auto py-1 cursor-text; width: 0; min-width: 100%; word-break: normal; overflow-wrap: normal; }
 .editor .cm-lp-table-widget { @apply border-collapse; }
 .editor .cm-lp-table-widget :is(th, td) { @apply px-2 py-1 border border-line align-top; }
 .editor .cm-lp-table-widget th { @apply font-semibold bg-bg-raised; }
@@ -376,7 +378,7 @@
 .editor .cm-lp-html-sub { vertical-align: sub; }
 .editor :is(.cm-lp-html-u, .cm-lp-html-ins) { @apply underline; }
 .editor :is(.cm-lp-html-del, .cm-lp-html-s) { text-decoration: line-through; }
-.editor .cm-lp-html-mark { background: var(--mark); }
+.editor .cm-lp-html-mark { background: var(--mark); color: inherit; }
 .editor :is(.cm-lp-html-b, .cm-lp-html-strong) { @apply font-semibold; }
 .editor :is(.cm-lp-html-i, .cm-lp-html-em, .cm-lp-html-cite, .cm-lp-html-var) { font-style: italic; }
 .editor .cm-lp-html-small { font-size: 0.85em; }

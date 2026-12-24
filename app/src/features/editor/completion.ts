@@ -97,7 +97,9 @@ const completionPopover = ViewPlugin.fromClass(class {
     this.activePosition = tooltip.pos;
   }
 
-  private closeOnGeometryChange = () => {
+  private closeOnGeometryChange = (change?: Event | ResizeObserverEntry[]) => {
+    // Scrolling the list itself, by wheel or by the arrow keys, does not move the popup.
+    if (change instanceof Event && change.target instanceof Node && this.activeDom?.contains(change.target)) return;
     if (this.activeDom) closeCompletion(this.view);
   };
 

@@ -257,6 +257,8 @@
   .workspace-theme .dv-tabs-container .dv-tab { max-width: calc(48 * var(--space)); }
   .workspace-theme .dv-tab .dv-default-tab-content { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .workspace-theme .dv-sash[role="separator"]:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+  /* Dockview draws a tab's focus ring in the divider color, which is transparent here. */
+  .workspace-theme .dv-tab:is(:focus-visible, :has(:focus-visible))::after { outline: var(--focus-ring) !important; outline-offset: -2px !important; }
   /* Declared query tables keep their first identity column pinned while virtual rows recycle. */
   .query-table-shell { @apply flex h-full min-h-0 min-w-0 flex-col overflow-hidden; }
   .query-table-scroll { @apply relative min-h-0 min-w-0 flex-1 overflow-auto bg-bg; }
