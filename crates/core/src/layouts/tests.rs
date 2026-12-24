@@ -2874,7 +2874,10 @@ fn a_part_the_app_cannot_read_moves_as_it_is() {
         )
         .unwrap();
         assert_eq!(edited["root"]["children"][0], node, "{node}");
-        assert_eq!(edited["root"]["children"][1]["tabs"][0]["kind"], "editor", "{node}");
+        assert_eq!(
+            edited["root"]["children"][1]["tabs"][0]["kind"], "editor",
+            "{node}"
+        );
     }
 }
 
@@ -2912,7 +2915,13 @@ fn a_floating_piece_written_with_decimal_points_is_the_same_piece() {
 /// Numbers that are not a place stay in the file, reported and not shown.
 #[test]
 fn a_floating_piece_with_a_fraction_or_a_huge_number_is_reported_and_kept() {
-    for x in [json!(12.5), json!(-1.0), json!(1e18), json!(10_001), json!("12")] {
+    for x in [
+        json!(12.5),
+        json!(-1.0),
+        json!(1e18),
+        json!(10_001),
+        json!("12"),
+    ] {
         let file = json!({
             "format": 2, "id": "main",
             "root": { "tabs": [] },
@@ -2920,7 +2929,10 @@ fn a_floating_piece_with_a_fraction_or_a_huge_number_is_reported_and_kept() {
         });
         let document = parse(file.clone());
         assert_eq!(document.spec.floating.len(), 0, "{x}");
-        assert_eq!(document.diagnostics[0].code, "layout_floating_invalid", "{x}");
+        assert_eq!(
+            document.diagnostics[0].code, "layout_floating_invalid",
+            "{x}"
+        );
         let edited = arrange(
             &file,
             json!({ "op": "arrange", "root": { "node": "tabs", "from": null, "panels": [] }, "docks": [] }),
