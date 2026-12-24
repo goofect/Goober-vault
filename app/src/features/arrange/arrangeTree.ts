@@ -463,6 +463,20 @@ export function placeFrom(rect: Rect, w: number, h: number, bare: boolean): Layo
   };
 }
 
+const ASIDE = 24;
+
+/** Where a new piece starts: the rectangle given, or a step aside from the pieces already lying
+ *  there, so that none hides another. Down and to the right first, then up and to the left. */
+export function aside(rect: Rect, taken: readonly Rect[], w: number, h: number): Rect {
+  const clear = (at: Rect) => taken.every((each) => Math.abs(each.left - at.left) >= ASIDE || Math.abs(each.top - at.top) >= ASIDE);
+  for (const step of [ASIDE, -ASIDE]) {
+    for (let at = rect; at.left >= 0 && at.top >= 0 && at.left + at.width <= w && at.top + at.height <= h; at = { ...at, left: at.left + step, top: at.top + step }) {
+      if (clear(at)) return at;
+    }
+  }
+  return rect;
+}
+
 /** The pieces over the window that the app can show, as the core reads them. The rest stay in the file. */
 export function readFloats(raw: unknown): Float[] {
   const written = object(raw)?.floating;
