@@ -414,6 +414,9 @@ export function notePathChanged(path: string) {
   });
 }
 
+/** A link written from the note's own folder, with a `./` or `../` step. These are not resolved. */
+export const isRelativeLink = (target: string) => /(^|\/)\.{1,2}\//.test(target.split("#", 1)[0]!);
+
 /** Follows a [[wikilink]] or relative Markdown link from the open note. */
 export async function followLink(target: string, onMissing?: () => Promise<void> | void) {
   if (isReferenceLink(target)) {
@@ -432,7 +435,10 @@ export async function followLink(target: string, onMissing?: () => Promise<void>
     return;
   }
   if (!resolved) {
-    if (onMissing) {
+    if (isRelativeLink(target)) {
+      // It may name a note that exists, and no note can be created under this name.
+      setState("notice", `Links with ./ or ../ don’t open yet: ${target}`);
+    } else if (onMissing) {
       try {
         await onMissing();
       } catch (error) {
