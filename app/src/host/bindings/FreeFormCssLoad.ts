@@ -17,6 +17,10 @@ safe_start: boolean,
  */
 css: string,
 /**
+ * The chosen theme's own stylesheet, filtered. It goes in a layer under the vault's.
+ */
+theme_css: string,
+/**
  * Names this version of the file. Empty when nothing was read.
  */
 hash: string,

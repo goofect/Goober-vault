@@ -1,5 +1,5 @@
 /* One cascade contract for core styles, extensions and user overrides. */
-@layer reset, tokens, shell, editor, plugin, user-override;
+@layer reset, tokens, shell, editor, plugin, theme-parts, theme-css, user-override, looks;
 
 /* Tailwind supplies the reset and @apply compiler; app rules live in named layers. */
 @reference "tailwindcss";

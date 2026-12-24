@@ -1,21 +1,18 @@
-// Which note, space and part of the window has which look (REQ-WRK-30, REQ-WRK-31, REQ-WRK-35). Small enough for startup: the panel that changes
-// looks loads on demand.
+// Which note and space has which look, and the CSS of the looks (REQ-WRK-30, REQ-WRK-31, REQ-WRK-59).
+// Small enough for startup: the panel that changes looks loads on demand.
 
 import { createSignal } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
-import { errorText, host, type LayoutNode, type LookTarget, type NoteLook, type NoteLooks, type VaultEvent } from "../../host";
-import { state } from "../../state/vault";
+import { errorText, host, type LayoutNode, type LookTarget, type LookValue, type NoteLook, type NoteLooks, type VaultEvent } from "../../host";
+import { notifyAppearanceChanged, showsDark } from "../../state/appearance";
+import { setState, state } from "../../state/vault";
 
-/** The looks there is only one of, so they need no name: every space at once, and parts of the window. */
-export type OnlyLook = Exclude<LookTarget, "note" | "space">;
 /** What a look can be given to. */
 export type Styled =
   | { kind: "note"; path: string }
-  | { kind: "space"; layout: string; id: string }
-  | { kind: OnlyLook };
-export const isOnly = (target: LookTarget): target is OnlyLook => target !== "note" && target !== "space";
+  | { kind: "space"; layout: string; id: string };
 
-const [known, setKnown] = createStore<NoteLooks>({ looks: [], notes: {} });
+const [known, setKnown] = createStore<Omit<NoteLooks, "css">>({ looks: [], notes: {} });
 const [panelFor, setPanelFor] = createSignal<Styled | null>(null);
 
 /** What the panel styles, or null while it is closed. */
@@ -24,8 +21,10 @@ export const styleThis = (styled: Styled) => setPanelFor(styled);
 export const openLookPanel = (path: string) => styleThis({ kind: "note", path });
 export const closeLookPanel = () => setPanelFor(null);
 /** A space of the layout in use. The app's own arrangement has no file to keep its look in. */
-export const styleSpace = (id: string | undefined) =>
-  styleThis(id && state.activeLayoutId !== null ? { kind: "space", layout: state.activeLayoutId, id } : { kind: "all_spaces" });
+export const styleSpace = (id: string | undefined) => {
+  if (id && state.activeLayoutId !== null) styleThis({ kind: "space", layout: state.activeLayoutId, id });
+  else setState("notice", "One space can be styled once the folder has a layout. \"Edit theme\" styles every space.");
+};
 
 export const looks = (): readonly NoteLook[] => known.looks;
 export const lookOf = (path: string): string | undefined => known.notes[path];
@@ -48,11 +47,9 @@ export function spaceLooks(layoutId: string): Record<string, string> {
   return found;
 }
 
-/** The name of the look something has. A look there is only one of has the empty name. */
-export function lookNameOf(styled: Styled): string | undefined {
-  if (styled.kind === "note") return lookOf(styled.path);
-  return styled.kind === "space" ? spaceLooks(styled.layout)[styled.id] : lookNamed("", styled.kind)?.name;
-}
+/** The name of the look something has. */
+export const lookNameOf = (styled: Styled): string | undefined =>
+  styled.kind === "note" ? lookOf(styled.path) : spaceLooks(styled.layout)[styled.id];
 
 /** How many notes, or spaces of any layout, have a look. */
 export const countWith = (name: string, target: LookTarget): number => target === "note"
@@ -60,17 +57,17 @@ export const countWith = (name: string, target: LookTarget): number => target ==
   : (state.layoutRegistry?.layouts ?? []).reduce((sum, { spec }) => sum + Object.values(spaceLooks(spec.id)).filter((look) => look === name).length, 0);
 export const notesWith = (name: string) => Object.keys(known.notes).filter((path) => known.notes[path] === name);
 
+/** What a look shows now: its values, with those for dark over them while dark shows. */
+export function shownValues(look: NoteLook | undefined): LookValue[] {
+  if (!look) return [];
+  if (!showsDark() || !look.dark?.length) return look.values;
+  const replaced = new Set(look.dark.map(({ property }) => property));
+  return [...look.values.filter(({ property }) => !replaced.has(property)), ...look.dark];
+}
+
 /** A look that sets a color takes the app's own text shades along with it. */
 export const hasOwnColors = (name: string | undefined, target: LookTarget = "note"): boolean =>
-  lookNamed(name, target)?.values.some(({ property }) => property === "color" || property === "background-color") ?? false;
-
-/** What the look of a part of the window sets, so that what is in the part can follow (workspace.css). */
-export function dressOf(target: OnlyLook) {
-  const values = lookNamed("", target)?.values ?? [];
-  const sets = (...properties: string[]) => (values.some(({ property }) => properties.includes(property)) ? "" : undefined);
-  return { "data-own-colors": sets("color", "background-color"), "data-own-size": sets("font-size") };
-}
-export const surfaceOf = (target: OnlyLook) => lookNamed("", target)?.values.find(({ property }) => property === "background-color")?.value;
+  shownValues(lookNamed(name, target)).some(({ property }) => property === "color" || property === "background-color");
 
 /** A typeface chosen for a note is for its headings too, unless they have their own. */
 export const hasOwnFont = (name: string | undefined): boolean => {
@@ -80,10 +77,34 @@ export const hasOwnFont = (name: string | undefined): boolean => {
 };
 
 let request = 0;
+let sheet: CSSStyleSheet | null = null;
+let drawn = "";
+
+/** Puts the CSS of the looks in the last layer, over the theme and the vault's own CSS. */
+function draw(css: string): void {
+  if (css === drawn) return;
+  drawn = css;
+  const others = document.adoptedStyleSheets.filter((other) => other !== sheet);
+  sheet = css ? new CSSStyleSheet() : null;
+  sheet?.replaceSync(`@layer looks {\n${css}\n}`);
+  document.adoptedStyleSheets = sheet ? [...others, sheet] : others;
+  notifyAppearanceChanged();
+}
+
+/** False when the looks as drawn make a line of a note change height with the cursor. */
+export async function looksKeepLines(): Promise<boolean> {
+  const checked = sheet;
+  if (!checked) return true;
+  // The check draws a real note. Taking it from the workspace keeps the editor in that one
+  // chunk, which is loading anyway.
+  const { lineHeightsMove } = await import("../workspace/Workspace");
+  return checked !== sheet || !lineHeightsMove(drawn, checked);
+}
 
 /** Shows what the host answered. An older read still on its way no longer counts. */
 export function adoptLooks(next: NoteLooks): void {
   request += 1;
+  draw(next.css);
   setKnown("looks", reconcile(next.looks, { key: null }));
   setKnown("notes", reconcile(next.notes));
 }
@@ -91,7 +112,7 @@ export function adoptLooks(next: NoteLooks): void {
 /** Reads the looks again. A read that fails keeps what is known, unless another vault opened. */
 export async function refreshLooks(reset = false): Promise<void> {
   if (reset) {
-    adoptLooks({ looks: [], notes: {} });
+    adoptLooks({ looks: [], notes: {}, css: "" });
     closeLookPanel();
   }
   const mine = ++request;

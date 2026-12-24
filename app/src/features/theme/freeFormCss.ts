@@ -7,7 +7,7 @@ import type { FreeFormCssLoad } from "../../host";
 import { notifyAppearanceChanged } from "../../state/appearance";
 import { setState } from "../../state/vault";
 
-const nothing: FreeFormCssLoad = { enabled: false, safe_start: false, css: "", hash: "", keep_previous: false };
+const nothing: FreeFormCssLoad = { enabled: false, safe_start: false, css: "", theme_css: "", hash: "", keep_previous: false };
 
 let applied: { hash: string; sheet: CSSStyleSheet } | null = null;
 /** The version whose line heights moved, so a reload does not measure it again. */
@@ -17,7 +17,8 @@ const [cssOn, setCssOn] = createSignal(false);
 /** This device applies the vault's own stylesheet. */
 export const freeFormCssOn = cssOn;
 
-const layered = (css: string) => `@layer user-override {\n${css}\n}`;
+/** The theme's own file goes under the vault's, whatever their selectors. */
+const layered = ({ theme_css, css }: FreeFormCssLoad) => `@layer theme-css {\n${theme_css}\n}\n@layer user-override {\n${css}\n}`;
 
 function show(next: { hash: string; sheet: CSSStyleSheet } | null): void {
   const others = document.adoptedStyleSheets.filter((sheet) => sheet !== applied?.sheet);
@@ -38,7 +39,7 @@ async function workbenchPainted(current: () => boolean): Promise<void> {
 /** False when the file is on but this version of it was not kept. */
 async function apply(loaded: FreeFormCssLoad, current: () => boolean): Promise<boolean> {
   setCssOn(loaded.enabled);
-  if (!loaded.enabled || (!loaded.css && !loaded.keep_previous)) {
+  if (!loaded.enabled || (!loaded.css && !loaded.theme_css && !loaded.keep_previous)) {
     show(null);
     return true;
   }
@@ -49,11 +50,11 @@ async function apply(loaded: FreeFormCssLoad, current: () => boolean): Promise<b
   const { lineHeightsMove } = await import("../workspace/Workspace");
   if (!current()) return true;
   const sheet = new CSSStyleSheet();
-  sheet.replaceSync(layered(loaded.css));
+  sheet.replaceSync(layered(loaded));
   const previous = applied;
   show({ hash: loaded.hash, sheet });
   // Measured and taken back before the browser paints, so a refused version never shows.
-  const kept = !lineHeightsMove(loaded.css, sheet);
+  const kept = !lineHeightsMove(loaded.theme_css + loaded.css, sheet);
   if (!kept) {
     show(previous);
     refused = loaded.hash;

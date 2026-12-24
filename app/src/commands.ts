@@ -256,7 +256,7 @@ export const commands: Command[] = [
   },
   { id: "note.properties", title: "Go to this note's properties", run: toggleProperties },
   { id: "style.maker.open", title: "Style this note", run: styleNote },
-  { id: "layout.style", title: "Style this space, or every space", run: styleThisSpace },
+  { id: "layout.style", title: "Style this space", run: styleThisSpace },
   { id: "layout.fill", title: "Fill the window with this space, or show all", run: () => toggleFill() },
   { id: "layout.fold", title: "Fold this space to a strip, or open it", run: () => toggleFold() },
   { id: "status.top", title: "Status bar: move to the top", run: () => void placeStatus("top") },

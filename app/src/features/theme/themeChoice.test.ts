@@ -14,7 +14,7 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 beforeEach(async () => {
   vi.restoreAllMocks();
   vi.spyOn(host, "themeActive").mockResolvedValue({ theme_id: null, css_variables: {}, diagnostics: [] });
-  vi.spyOn(host, "freeFormCssLoad").mockResolvedValue({ enabled: false, safe_start: false, css: "", hash: "", keep_previous: false });
+  vi.spyOn(host, "freeFormCssLoad").mockResolvedValue({ enabled: false, safe_start: false, css: "", theme_css: "", hash: "", keep_previous: false });
   vi.spyOn(host, "themeList").mockResolvedValue({ themes, chosen: null });
   setState({ activeLayoutId: null, layoutRegistry: null, keymapFile: null, notice: null });
   await refreshThemes();

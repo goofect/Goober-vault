@@ -4,9 +4,13 @@ import type { LookValue } from "./LookValue";
 
 export type NoteLook = { target: LookTarget,
 /**
- * The style tag, which is also the look's name. Empty for a look there is only one of.
+ * The style tag, which is also the look's name.
  */
 name: string, values: Array<LookValue>,
+/**
+ * What replaces them in dark.
+ */
+dark: Array<LookValue>,
 /**
  * Why only the stylesheet itself can change this look. Absent when the controls can.
  */

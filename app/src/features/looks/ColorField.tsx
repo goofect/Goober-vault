@@ -24,6 +24,7 @@ export function ColorField(props: {
   preview: (color: string) => void;
   commit: (color: string) => void;
   clear: () => void;
+  clearTip?: string;
 }) {
   const shown = () => parseColor(props.value) ?? { r: 0, g: 0, b: 0 };
   const [hsv, setHsv] = createSignal<Hsv>(toHsv(shown()));
@@ -115,7 +116,7 @@ export function ColorField(props: {
             <IconButton tip="Pick from screen" icon={PickIcon} press={() => void new (Dropper())().open().then((found) => pick(found.sRGBHex), () => undefined)} />
           )}
         </Show>
-        <IconButton tip="Reset" icon={ResetIcon} disabled={!props.own} press={() => props.clear()} />
+        <IconButton tip={props.clearTip ?? "Reset"} icon={ResetIcon} disabled={!props.own} press={() => props.clear()} />
       </div>
       <Show when={props.used.length}>
         <div class="look-used" role="group" aria-label="Colors in use">

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { render } from "solid-js/web";
 import { host, type ThemeLoad } from "../../host";
-import { applyTheme, applyThemeForGeneration, loadActiveTheme } from "./apply";
+import { applyTheme, applyThemeForGeneration, dressOf, loadActiveTheme } from "./apply";
 import { ThemeDiagnostics } from "./ThemeDiagnostics";
 import "../../styles/tokens.css";
 
@@ -46,6 +46,18 @@ describe("active theme application", () => {
 
     applyTheme(theme("paper", { "--accent": "#2b5b84" }));
     expect(document.documentElement.dataset.materials).toBeUndefined();
+  });
+
+  it("flags what a theme says about parts of the window, so only those rules apply", () => {
+    applyTheme({ ...theme("paper", { "--tab-size": "13px", "--space-unit": "4px" }), dark_css_variables: { "--bar-ink": "#eeeeee" } });
+    expect(document.documentElement.dataset.themeParts?.split(" ").sort()).toEqual(["bar-ink", "tab-size"]);
+    expect([dressOf("bar"), dressOf("menu")]).toEqual([
+      { "data-own-colors": "", "data-own-size": undefined },
+      { "data-own-colors": undefined, "data-own-size": undefined },
+    ]);
+
+    applyTheme(theme("paper", { "--accent": "#2b5b84" }));
+    expect(document.documentElement.dataset.themeParts).toBeUndefined();
   });
 
   it("gives a theme's light and dark colors each to their own appearance", () => {

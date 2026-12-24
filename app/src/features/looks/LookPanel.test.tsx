@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import { Show } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LayoutDocument, LookChange, LookTarget, LookValue, NoteLooks } from "../../host";
@@ -25,23 +24,27 @@ vi.mock("../workspace/Workspace", () => ({ lineHeightsMove: () => moves.next }))
 import { setState, state } from "../../state/vault";
 import { loadFreeFormCss } from "../theme/freeFormCss";
 import { LookPanel } from "./LookPanel";
-import { closeLookPanel, dressOf, handleLooksEvent, hasOwnFont, lookOf, looks, openLookPanel, lookPanelFor, refreshLooks } from "./looks";
+import { closeLookPanel, handleLooksEvent, hasOwnFont, lookOf, looks, openLookPanel, lookPanelFor, refreshLooks } from "./looks";
 
 /** A small stand-in for the core: looks by name, and the notes that have them. */
 let sheet: Map<string, LookValue[]>;
 let notes: Record<string, string>;
 let on: boolean;
+/** The colors of dark, kept apart from the rest, and the looks only the CSS file has. */
+let darkSheet: Map<string, LookValue[]>;
+let byHand: string[];
 const answer = (): NoteLooks => structuredClone({
-  looks: [...sheet].map(([key, values]) => {
-    const [, kind, name] = /^(?:(space|all_spaces|tabs|status_bar|menus):)?(.*)$/.exec(key)!;
-    return { target: (kind ?? "note") as LookTarget, name, values, by_hand: null };
-  }),
+  looks: [
+    ...[...new Set([...sheet.keys(), ...darkSheet.keys()])].map((key) => {
+      const [, kind, name] = /^(?:(space):)?(.*)$/.exec(key)!;
+      return { target: (kind ?? "note") as LookTarget, name, values: sheet.get(key) ?? [], dark: darkSheet.get(key) ?? [], by_hand: null as string | null };
+    }),
+    ...byHand.map((name) => ({ target: "note" as LookTarget, name, values: [], dark: [], by_hand: "it is written by hand" })),
+  ],
   notes,
+  css: sheet.size ? `/* ${JSON.stringify([...sheet])} */ a {}` : "",
 });
-const loaded = () => {
-  const css = JSON.stringify([...sheet]);
-  return { enabled: on, safe_start: false, css: on ? `/* ${css} */ a {}` : "", hash: on ? css : "", keep_previous: false };
-};
+const loaded = () => ({ enabled: on, safe_start: false, css: on ? "a {}" : "", theme_css: "", hash: on ? "a" : "", keep_previous: false });
 const valuesOf = (name: string) => Object.fromEntries((sheet.get(name) ?? []).map(({ property, value }) => [property, value]));
 
 /** jsdom has no constructed stylesheets; the preview sets values on the one rule it holds. */
@@ -87,6 +90,8 @@ beforeEach(async () => {
   vi.stubGlobal("CSSStyleSheet", FakeSheet);
   Object.defineProperty(document, "adoptedStyleSheets", { value: [], writable: true, configurable: true });
   sheet = new Map();
+  darkSheet = new Map();
+  byHand = [];
   notes = {};
   on = true;
   moves.next = false;
@@ -100,13 +105,16 @@ beforeEach(async () => {
   });
   hostMock.noteLookChange.mockImplementation(async (target: LookTarget, tag: string, changes: LookChange[]) => {
     const name = target === "note" ? tag : `${target}:${tag}`;
-    const values = new Map((sheet.get(name) ?? []).map(({ property, value }) => [property, value]));
-    for (const { property, value } of changes) {
-      if (value === null) values.delete(property);
-      else values.set(property, value);
+    for (const [set, dark] of [[sheet, false], [darkSheet, true]] as const) {
+      const values = new Map((set.get(name) ?? []).map(({ property, value }) => [property, value]));
+      for (const change of changes) {
+        if (change.dark !== dark) continue;
+        if (change.value === null) values.delete(change.property);
+        else values.set(change.property, change.value);
+      }
+      if (values.size) set.set(name, [...values].map(([property, value]) => ({ property, value })));
+      else set.delete(name);
     }
-    if (values.size) sheet.set(name, [...values].map(([property, value]) => ({ property, value })));
-    else sheet.delete(name);
     return answer();
   });
   hostMock.deviceFonts.mockResolvedValue(["Alpha Sans", "Beta Serif"]);
@@ -233,16 +241,44 @@ describe("Style this note", () => {
     expect(state.error).toMatch(/That is not a size/);
   });
 
-  it("offers to turn the CSS file on, and changes nothing until then", async () => {
+  it("works with the CSS file off, and offers to turn it on for a look written there", async () => {
     dispose();
     on = false;
+    byHand = ["plain"];
+    notes = { "Notes/Alpha item.md": "plain" };
     await loadFreeFormCss();
+    await refreshLooks();
     dispose = render(() => <LookPanel styled={{ kind: "note", path: "Notes/Alpha item.md" }} />, root);
     await settle();
     await open("Text size");
     expect(box().disabled).toBe(true);
     await press("Turn it on");
-    expect(box().disabled).toBe(false);
+    expect(hostMock.freeFormCssSetEnabled).toHaveBeenCalledWith(true);
+    on = false;
+    await loadFreeFormCss();
+    await open("Looks");
+    await press("The app's own");
+    await type("Text size", "20");
+    expect(valuesOf("alpha-item")).toMatchObject({ "font-size": "20px" });
+  });
+
+  it("gives colors picked in dark to dark alone, and takes those back first", async () => {
+    await code("Text color", "#202020");
+    document.documentElement.dataset.theme = "dark";
+    try {
+      await code("Text color", "#e0e0e0");
+      await type("Text size", "20");
+      expect(valuesOf("alpha-item")).toMatchObject({ color: "#202020", "font-size": "20px" });
+      expect(darkSheet.get("alpha-item")).toEqual([{ property: "color", value: "#e0e0e0" }]);
+      await open("Text color");
+      expect(root.textContent).toContain("Colors picked now are for dark.");
+      await press("Back to theme");
+      expect([darkSheet.size, valuesOf("alpha-item").color]).toEqual([0, "#202020"]);
+      await press("Undo");
+      expect(darkSheet.get("alpha-item")).toEqual([{ property: "color", value: "#e0e0e0" }]);
+    } finally {
+      delete document.documentElement.dataset.theme;
+    }
   });
 
   it("follows a rename, and closes when another vault opens", async () => {
@@ -256,7 +292,7 @@ describe("Style this note", () => {
     closeLookPanel();
   });
 
-  it("styles the note's space, then every space, and undoes each where it was made", async () => {
+  it("styles the note's space, and undoes it where it was made", async () => {
     const space = document.createElement("div");
     space.innerHTML = `<div data-panel-name="Notes"></div>`;
     Object.assign(space.dataset, { part: "space", spaceId: "alpha:/root/children/1" });
@@ -291,11 +327,7 @@ describe("Style this note", () => {
       id: "alpha", expected_hash: "one", edit: { op: "set_look", node_path: ["root", "children", 1], look: "notes" },
     }));
     expect(valuesOf("space:notes")).toMatchObject({ "--text-size": "17px", "--editor-line-height": "1.6em" });
-    await press("Every space");
-    await code("Background", "#102040");
-    expect(valuesOf("all_spaces:")).toEqual({ "background-color": "#102040", color: "#f5f5f5" });
     expect(notes).toEqual({});
-    await press("Undo");
     await press("Undo");
     expect([sheet.size, look]).toEqual([0, undefined]);
     dispose();
@@ -324,37 +356,8 @@ describe("Style this note", () => {
     await press("None");
     expect(valuesOf("alpha-item")).not.toHaveProperty("--graphic-curl");
     await press("Heading typeface");
-    await press("Reset");
+    await press("Back to theme");
     expect(hasOwnFont("alpha-item")).toBe(true);
-  });
-
-  it("styles the tabs, the status bar and the menus, each once, and comes back to the note", async () => {
-    dispose();
-    openLookPanel("Notes/Alpha item.md");
-    dispose = render(() => <Show when={lookPanelFor()}>{(styled) => <LookPanel styled={styled()} />}</Show>, root);
-    await settle();
-    await open("Graphic");
-    await press("Status bar");
-    // What only a note has is not offered, so another control is open.
-    expect([button("Graphic"), button("Text size").getAttribute("aria-pressed")]).toEqual([undefined, "true"]);
-    await type("Text size", "15");
-    await type("Space around", "20");
-    expect(valuesOf("status_bar:")).toEqual({ "font-size": "15px", "padding-inline": "20px" });
-    expect(root.querySelector("[data-part='menu']")).toBeNull();
-    await press("Menus");
-    await code("Background", "#102040");
-    expect(dressOf("menus")).toEqual({ "data-own-colors": "", "data-own-size": undefined });
-    expect(root.querySelector("[data-part='menu']")!.hasAttribute("data-own-colors")).toBe(true);
-    await press("Tabs");
-    await type("Corners", "6");
-    expect(valuesOf("tabs:")).toEqual({ "border-radius": "6px" });
-    expect(notes).toEqual({});
-    expect([off(button("Looks")), off(button("Copy to a new look"))]).toEqual([true, true]);
-    await press("Delete this look");
-    expect(sheet.has("tabs:")).toBe(false);
-    await press("This note");
-    expect(lookPanelFor()).toEqual({ kind: "note", path: "Notes/Alpha item.md" });
-    closeLookPanel();
   });
 
   it("has a name for every picture, and one control open at a time", async () => {

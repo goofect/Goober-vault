@@ -16,6 +16,7 @@ export function NumberField(props: {
   preview: (value: number) => void;
   commit: (value: number) => void;
   clear: () => void;
+  clearTip?: string;
 }) {
   const typed = (event: { currentTarget: HTMLInputElement }) => {
     const value = event.currentTarget.valueAsNumber;
@@ -38,7 +39,7 @@ export function NumberField(props: {
         onChange={(event) => props.commit(event.currentTarget.valueAsNumber)}
       />
       <input class="look-box" type="number" min={0} step="any" aria-label={exact()} title={exact()} value={props.value} disabled={props.disabled} onChange={typed} />
-      <IconButton tip="Reset" icon={ResetIcon} disabled={!props.own || props.disabled} press={() => props.clear()} />
+      <IconButton tip={props.clearTip ?? "Reset"} icon={ResetIcon} disabled={!props.own || props.disabled} press={() => props.clear()} />
     </div>
   );
 }

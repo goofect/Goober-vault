@@ -4,9 +4,8 @@
 import { createEffect, createRoot, createSignal, on } from "solid-js";
 import { errorText, host, type LayoutPathSegment, type LookChange, type LookTarget } from "../../host";
 import { setState, state } from "../../state/vault";
-import { loadFreeFormCss } from "../theme/freeFormCss";
 import { FACETS } from "../workspace/spaceDress";
-import { adoptLooks, isOnly, lookNamed, lookNameOf, looks, notesWith, refreshLooks, type OnlyLook, type Styled } from "./looks";
+import { adoptLooks, lookNamed, lookNameOf, looks, looksKeepLines, notesWith, refreshLooks, type Styled } from "./looks";
 
 /** One change and its way back: a look's values, and which look some notes or spaces have. */
 interface Step {
@@ -42,20 +41,20 @@ const reversed = (step: Step): Step =>
 
 let sheet: CSSStyleSheet | null = null;
 
-const PARTS: Record<OnlyLook, string> = { all_spaces: "space", tabs: "tab", status_bar: "statusbar", menus: "menu" };
 const quoted = (text: string) => text.replace(/["\\]/g, "\\$&");
 export const selectorOf = (styled: Styled): string => styled.kind === "note"
   ? `[data-part="editor"][data-note-path="${quoted(styled.path)}"]`
-  : styled.kind === "space" ? `[data-part="space"][data-space-id="${quoted(styled.id)}"]` : `[data-part="${PARTS[styled.kind]}"]`;
+  : `[data-part="space"][data-space-id="${quoted(styled.id)}"]`;
 
 /** Draws values on a note or on spaces before they are written. */
 export function previewLook(styled: Styled, changes: readonly LookChange[]): void {
   endPreview();
   sheet = new CSSStyleSheet();
-  sheet.replaceSync(`@layer user-override { ${selectorOf(styled)} {} }`);
+  sheet.replaceSync(`@layer looks { ${selectorOf(styled)} {} }`);
   const rule = (sheet.cssRules[0] as CSSLayerBlockRule).cssRules[0] as CSSStyleRule;
   // One property at a time, so no value can hold more than itself.
-  for (const { property, value } of changes) rule.style.setProperty(property, value);
+  // Over what the look already draws, whose selectors are no more exact than this one.
+  for (const { property, value } of changes) rule.style.setProperty(property, value, value === null ? "" : "important");
   if (styled.kind !== "note") {
     const surface = changes.find(({ property }) => property === "background-color")?.value;
     // Over the variable that the space's own look set on the element.
@@ -93,7 +92,7 @@ async function apply(step: Step): Promise<boolean> {
   if (step.from !== step.to) await give(step.things, step.to);
   if (step.name === null || !step.after.length) return true;
   adoptLooks(await host.noteLookChange(step.target, step.name, step.after));
-  return loadFreeFormCss();
+  return looksKeepLines();
 }
 
 let queue: Promise<unknown> = Promise.resolve();
@@ -158,41 +157,46 @@ export function freeName(words: string, target: LookTarget = "note"): string {
   return name;
 }
 
+/** What a look holds for `property`, in light or in dark. */
+const valueIn = (name: string | null, target: LookTarget, property: string, dark: boolean) => {
+  const look = lookNamed(name ?? undefined, target);
+  return (dark ? look?.dark : look?.values)?.find((value) => value.property === property)?.value ?? null;
+};
+
 /** Changes the look of something. A note or space without one gets its own, named after `title`. */
 export function changeLook(styled: Styled, title: string, changes: LookChange[]): Promise<boolean> {
   const target = styled.kind;
   const from = lookNameOf(styled) ?? null;
-  const name = isOnly(target) ? "" : from ?? freeName(title, target);
-  const values = lookNamed(name, target)?.values ?? [];
-  const before = changes.map(({ property }) =>
-    ({ property, value: values.find((value) => value.property === property)?.value ?? null }));
-  return isOnly(target)
-    ? make({ target, name, before, after: changes, things: [], from: null, to: null })
-    : make({ target, name, before, after: changes, things: [styled], from, to: name });
+  const name = from ?? freeName(title, target);
+  const before = changes.map(({ property, dark }) => ({ property, value: valueIn(name, target, property, dark), dark }));
+  return make({ target, name, before, after: changes, things: [styled], from, to: name });
 }
 
 export function giveLook(styled: Styled, to: string | null): Promise<boolean> {
   return make({ target: styled.kind, name: null, before: [], after: [], things: [styled], from: lookNameOf(styled) ?? null, to });
 }
 
-const valuesOf = (name: string | null, target: LookTarget) =>
-  (lookNamed(name ?? undefined, target)?.values ?? []).map(({ property, value }) => ({ property, value }));
+/** Everything a look holds, as the changes that would make it. */
+const valuesOf = (name: string | null, target: LookTarget): LookChange[] => {
+  const look = lookNamed(name ?? undefined, target);
+  return [
+    ...(look?.values ?? []).map(({ property, value }) => ({ property, value, dark: false })),
+    ...(look?.dark ?? []).map(({ property, value }) => ({ property, value, dark: true })),
+  ];
+};
+const without = (changes: LookChange[]): LookChange[] => changes.map((change) => ({ ...change, value: null }));
 
 /** Gives a note or space a look of its own that starts as a copy of the one it has. */
 export function copyLook(styled: Styled, words: string): Promise<boolean> {
   const from = lookNameOf(styled) ?? null;
   const after = valuesOf(from, styled.kind);
   const name = freeName(words, styled.kind);
-  return make({
-    target: styled.kind, name, before: after.map(({ property }) => ({ property, value: null })), after, things: [styled], from, to: name,
-  });
+  return make({ target: styled.kind, name, before: without(after), after, things: [styled], from, to: name });
 }
 
 /** Takes a look away from every note that has it, or from this space, and out of the file. */
 export function deleteLook(styled: Styled, name: string): Promise<boolean> {
   const before = valuesOf(name, styled.kind);
-  const after = before.map(({ property }) => ({ property, value: null }));
-  if (isOnly(styled.kind)) return make({ target: styled.kind, name, before, after, things: [], from: null, to: null });
   const things: Styled[] = styled.kind === "note" ? notesWith(name).map((path) => ({ kind: "note", path })) : [styled];
-  return make({ target: styled.kind, name, before, after, things, from: name, to: null });
+  return make({ target: styled.kind, name, before, after: without(before), things, from: name, to: null });
 }
