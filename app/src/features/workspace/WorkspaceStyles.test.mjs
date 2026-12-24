@@ -48,4 +48,8 @@ describe("application overlay styles", () => {
     expect(rule(".workspace-board-columns")).toMatch(/\bmin-h-0\b/);
     expect(rule(".workspace-board-columns")).not.toContain("min-h-full");
   });
+
+  it.each([".workspace-board-entry", ".workspace-board-path"])("never squeezes %s on a full card", (selector) => {
+    expect(rule(selector)).toMatch(/\bshrink-0\b/);
+  });
 });

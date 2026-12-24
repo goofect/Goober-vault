@@ -173,8 +173,9 @@
   .view-block-static-board .workspace-board-card { cursor: default; }
   .workspace-board-card[aria-selected="true"] { background: var(--selection); box-shadow: inset var(--border-width) 0 var(--accent); }
   .workspace-board-card::after { content: var(--rule-badge-text, none); position: absolute; inset-block-start: var(--space); inset-inline-end: var(--space); }
-  .workspace-board-entry { @apply overflow-hidden text-ellipsis whitespace-nowrap font-semibold; }
-  .workspace-board-path { @apply overflow-hidden text-ellipsis whitespace-nowrap text-fg-muted; font-size: var(--label-size); }
+  /* A card has a fixed height: the fields give way, never the name or folder. */
+  .workspace-board-entry { @apply shrink-0 overflow-hidden text-ellipsis whitespace-nowrap font-semibold; }
+  .workspace-board-path { @apply shrink-0 overflow-hidden text-ellipsis whitespace-nowrap text-fg-muted; font-size: var(--label-size); }
   .workspace-board-fields { @apply flex min-h-0 flex-wrap overflow-hidden; gap: var(--space); }
   .workspace-board-field { @apply flex min-w-0 items-baseline overflow-hidden; gap: var(--space); }
   .workspace-board-field-name { @apply shrink-0 overflow-hidden text-ellipsis whitespace-nowrap text-fg-muted; max-inline-size: calc(16 * var(--space)); font-size: var(--label-size); }
