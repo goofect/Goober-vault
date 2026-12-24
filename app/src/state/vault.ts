@@ -236,7 +236,8 @@ export async function openFolder(path: string) {
   }
 }
 
-async function refreshLayouts() {
+/** Re-reads the folder's layouts. The watcher ignores the app's own writes, so whoever writes one calls this. */
+export async function refreshLayouts() {
   const vaultKey = state.vaultKey;
   if (!vaultKey) return;
   const seq = ++layoutRefreshSeq;
