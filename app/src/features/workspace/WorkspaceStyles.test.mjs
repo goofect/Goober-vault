@@ -63,6 +63,14 @@ describe("application overlay styles", () => {
     expect(rule(".query-list-option")).toMatch(/\bbox-border\b/);
   });
 
+  it("keeps room for the list of problems in a short panel", () => {
+    expect(rule(".problems-panel")).toMatch(/\boverflow-y-auto\b/);
+    expect(rule(".problems-panel-scroll")).toMatch(/min-height:\s*calc\(3 \* var\(--row-height\)\);/);
+    expect(rule(".problems-panel-part")).toMatch(/\bshrink-0\b/);
+    // Its padding counts inside its width, or the list scrolls sideways.
+    expect(rule(".problems-panel-item")).toMatch(/\bbox-border\b/);
+  });
+
   it("puts the list of hidden tabs above the panel", () => {
     expect(rule(".workspace-theme")).toMatch(/--dv-overlay-z-index:\s*var\(--layer-popover\);/);
   });
