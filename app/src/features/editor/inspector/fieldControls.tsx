@@ -3,7 +3,7 @@ import type { EffectiveProperty, PropertyInspector as PropertyInspectorData, Pro
 import { CloseIcon, PlusIcon } from "../../icons";
 import { propertyValue } from "../AddPropertyForm";
 import { plainLinks } from "../properties";
-import { listItemControlSpec, listItemMatches, propertyLinkInputId, textValue, undeclaredItemSpec, type ListItemControlSpec } from "./model";
+import { listItemControlSpec, listItemMatches, propertyLinkInputId, severalLines, textValue, undeclaredItemSpec, type ListItemControlSpec } from "./model";
 import { NoteLinkPicker } from "./NoteLinkPicker";
 import type { Inspector } from "./types";
 import type { Writes } from "./writes";
@@ -380,6 +380,17 @@ export function createFieldControls(inspector: Inspector, writes: Writes, drafts
     const label = field.key;
 
     if (field.value_type === "list") return listControl(field, value(), snapshot.target);
+
+    // A row is rebuilt when its value gains or loses lines (`severalLines` is part of its key).
+    if (severalLines(current())) {
+      return (
+        <div class="property-inspector-list-readonly">
+          <span class="property-inspector-multiline">{textValue(current())}</span>
+          <span>Text on several lines can only be edited as YAML.</span>
+          <button class="property-inspector-transfer" onClick={() => props.onEditInSource?.()}>Edit YAML</button>
+        </div>
+      );
+    }
 
     if (field.value_type === "link" || field.relation_cardinality === "one") {
       return (
