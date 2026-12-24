@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  aside,
   arrangeEdit, carve, changeSpace, cut, divide, isSplit, join, keepAsDrawn, LEAST, newItem, place, readTree, rebase, remove, settle, slide, space, spacesOf, styleLine, toggleKeep, trade,
   resized, type Split, type Tree,
 } from "./arrangeTree";
@@ -214,5 +215,16 @@ describe("pulling a side or corner", () => {
     expect(resized(rect, "w", 500, 0, 1000, 800)).toEqual({ ...rect, left: 260, width: 40 });
     expect(resized(rect, "n", 0, -500, 1000, 800)).toEqual({ ...rect, top: 0, height: 200 });
     expect(resized(rect, "se", 5000, 5000, 1000, 800)).toEqual({ ...rect, width: 900, height: 700 });
+  });
+});
+
+describe("where a new piece starts", () => {
+  const rect = { left: 40, top: 40, width: 100, height: 50 };
+
+  it("steps up and to the left when there is no room below, and stays in the window", () => {
+    expect(aside(rect, [], 140, 90)).toEqual(rect);
+    expect(aside(rect, [rect], 140, 90)).toEqual({ ...rect, left: 16, top: 16 });
+    // With no room either way it goes where it was asked to.
+    expect(aside(rect, [rect], 100, 50)).toEqual(rect);
   });
 });

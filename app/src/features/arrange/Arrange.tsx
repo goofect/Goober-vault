@@ -8,7 +8,7 @@ import { state } from "../../state/vault";
 import { layoutMakerOpen } from "../workspace/layoutMakerState";
 import { LinePiece, OrnamentPiece, PicturePiece } from "../workspace/Pieces";
 import {
-  changeSpace, divide, findSpace, findSplit, isSplit, join, LEAST, LEAST_STRETCHING, EDGES, newFloat, newItem, place, placeFrom, rectOf, resized, remove, settle, slide, space, styleLine, toggleKeep, trade,
+  aside, changeSpace, divide, findSpace, findSplit, isSplit, join, LEAST, LEAST_STRETCHING, EDGES, newFloat, newItem, place, placeFrom, rectOf, resized, remove, settle, slide, space, styleLine, toggleKeep, trade,
   type Direction, type Float, type Item, type PlacedLine, type PlacedSpace, type Rect, type Space, type Tree, type Edge,
 } from "./arrangeTree";
 import { styleThis } from "../looks/looks";
@@ -17,7 +17,7 @@ import { createArrangeSession } from "./arrangeSession";
 import { labelOf, titleOf, type Choice } from "./contents";
 import { draw, newLines, snapped, type Drawn } from "./drawing";
 import { align, boundsOf, copied, copies, flagged, group, heldStill, placed as putAt, reorder, setCopied, spaceOut, tidy, ungroup, unitOf, unitsOf, type Align, type Order } from "./groups";
-import { LockIcon, PiecesIcon } from "../icons";
+import { CheckIcon, FloatIcon, LockIcon, PiecesIcon, PlusIcon, RedoIcon, StartOverIcon, UndoIcon } from "../icons";
 import { IconButton } from "../icons/IconButton";
 import { FloatPanel, LayoutMenu, LinePanel, PieceList, SpacePanel } from "./panels";
 import { PickedTools } from "./PickedTools";
@@ -310,7 +310,8 @@ export function Arrange() {
   /** What is picked and still there. Undo and a change of layout leave numbers that name nothing. */
   const held = createMemo(() => new Set(session.floats().filter((piece) => picked().has(piece.id)).map((piece) => piece.id)));
   const units = createMemo(() => unitsOf(session.floats(), held()));
-  const pick = (ids: Iterable<number>) => setPicked(new Set(ids));
+  /** What was said about the last change is over once something else is picked. */
+  const pick = (ids: Iterable<number>) => { session.setSaid(""); setPicked(new Set(ids)); };
   /** Adds a piece and its group to what is picked, or takes them out. */
   const togglePick = (id: number) => {
     const unit = unitOf(session.floats(), id);
@@ -395,7 +396,8 @@ export function Arrange() {
   };
   const addFloat = () => {
     const { w, h } = bounds();
-    const piece = newFloat([], placeFrom({ ...NEW_PIECE, left: (w - NEW_PIECE.width) / 2, top: (h - NEW_PIECE.height) / 2 }, w, h, false));
+    const middle = { ...NEW_PIECE, left: Math.round((w - NEW_PIECE.width) / 2), top: Math.round((h - NEW_PIECE.height) / 2) };
+    const piece = newFloat([], placeFrom(aside(middle, session.floats().map(rectFor), w, h), w, h, false));
     pick([piece.id]);
     session.changePlan({ floats: [...session.floats(), piece] });
     byKey = false;
@@ -545,7 +547,10 @@ export function Arrange() {
     if (session.said()) return session.said();
     if (state.readOnly) return "This folder is read-only here, so its layouts can't be changed.";
     if (blank()) return "Your window is one empty space.";
-    if (open()?.kind === "float") return "Drag the piece anywhere, or pull a side or corner. Arrow keys move it, and with Alt they size it.";
+    const picked = pickedPieces().length;
+    if (picked && allLocked()) return picked === 1 ? "This piece is locked. Unlock it to move or size it." : "These pieces are locked. Unlock them to move or size them.";
+    if (picked > 1) return `${picked} pieces picked. Drag one to move them all, or use the buttons above. Escape lets them go.`;
+    if (picked === 1 || open()?.kind === "float") return "Drag the piece anywhere, or pull a side or corner. Arrow keys move it, and with Alt they size it.";
     return placed().spaces.some(({ space: part }) => part.items.length === 0 && !part.unknown)
       ? "Click a space to fill it. An empty one is left out when you are done."
       : "Draw a line, a corner or a box. Scribble over a line to rub it out. Drag a name onto another space to swap them.";
@@ -625,7 +630,7 @@ export function Arrange() {
           release?.();
           setSwapFrom(null);
           if (open()) shut();
-          else setPicked(new Set<number>());
+          else pick([]);
         }
       }}
     >
@@ -659,32 +664,38 @@ export function Arrange() {
               );
             }}
           </For>
-          <button type="button" disabled={state.readOnly} onClick={() => { setOpen(null); void session.add(); }}>New</button>
+          <IconButton label="New layout" icon={PlusIcon} disabled={state.readOnly} press={() => { setOpen(null); void session.add(); }} />
         </div>
-        {/* In the bar, where they cover no piece. */}
-        <Show when={held().size > 0 && session.canEdit()}>
-          <PickedTools units={units().length} canGroup={canGroup()} canUngroup={canUngroup()} locked={allLocked()} hidden={allHidden()} {...tools} />
+        {/* In the bar, where they cover no piece. Their place is kept while there is a piece to pick,
+            so that in a narrow window, where it is a row of its own, picking one does not move the plan. */}
+        <Show when={floatIds().length > 0 && session.canEdit()}>
+          <div class="arrange-picked">
+            <Show when={held().size > 0}>
+              <PickedTools units={units().length} canGroup={canGroup()} canUngroup={canUngroup()} locked={allLocked()} hidden={allHidden()} {...tools} />
+            </Show>
+          </div>
         </Show>
-        <Show when={floatIds().length > 0}>
+        <div class="arrange-main">
+          <Show when={floatIds().length > 0}>
+            <IconButton
+              label="List of pieces"
+              icon={PiecesIcon}
+              data-pieces-button=""
+              pressed={open()?.kind === "list"}
+              press={() => { setSwapFrom(null); setOpen(open()?.kind === "list" ? null : { kind: "list" }); }}
+            />
+          </Show>
+          <IconButton label="Float a piece" icon={FloatIcon} disabled={!session.canEdit()} press={() => { setSwapFrom(null); setOpen(null); addFloat(); }} />
+          <IconButton label="Undo" icon={UndoIcon} disabled={!session.canUndo()} press={() => { setOpen(null); void session.undo(); }} />
+          <IconButton label="Redo" icon={RedoIcon} disabled={!session.canRedo()} press={() => { setOpen(null); void session.redo(); }} />
           <IconButton
-            label="List of pieces"
-            icon={PiecesIcon}
-            data-pieces-button=""
-            pressed={open()?.kind === "list"}
-            press={() => { setSwapFrom(null); setOpen(open()?.kind === "list" ? null : { kind: "list" }); }}
+            label="Start over"
+            icon={StartOverIcon}
+            disabled={!session.canEdit() || blank()}
+            press={() => { setOpen(null); session.changePlan({ tree: space(), floats: [] }, "The window is one empty space again."); }}
           />
-        </Show>
-        <button type="button" disabled={!session.canEdit()} onClick={() => { setSwapFrom(null); setOpen(null); addFloat(); }}>Float a piece</button>
-        <button type="button" disabled={!session.canUndo()} onClick={() => { setOpen(null); void session.undo(); }}>Undo</button>
-        <button type="button" disabled={!session.canRedo()} onClick={() => { setOpen(null); void session.redo(); }}>Redo</button>
-        <button
-          type="button"
-          disabled={!session.canEdit() || blank()}
-          onClick={() => { setOpen(null); session.changePlan({ tree: space(), floats: [] }, "The window is one empty space again."); }}
-        >
-          Start over
-        </button>
-        <button type="button" class="arrange-done" onClick={closeArrange}>Done</button>
+          <IconButton label="Done" icon={CheckIcon} class="arrange-done" press={closeArrange} />
+        </div>
       </header>
 
       <div ref={board} class="arrange-board" data-drawing={drag()?.kind === "draw" ? "" : undefined}>
@@ -869,7 +880,6 @@ export function Arrange() {
                 alone={alone()}
                 byKey={byKey}
                 style={panelPlace(part().x + part().w / 2 - PANEL_WIDTH / 2, part().y + part().h / 2 - 230, 460)}
-                close={shut}
                 toggle={(choice, held) => toggle(part().space.id, choice, held)}
                 rewrite={(uid, panel) => rewrite(part().space.id, uid, panel)}
                 divide={(dir, count) => parts(part().space.id, dir, count)}
@@ -907,7 +917,6 @@ export function Arrange() {
                   }}
                   byKey={byKey}
                   style={panelPlace(box().x + box().w + 12 + PANEL_WIDTH > size().w ? box().x - PANEL_WIDTH - 12 : box().x + box().w + 12, box().y, 460)}
-                  close={shut}
                   toggle={(choice, held) => changeFloat(piece().id, (each) => ({ ...each, items: toggled(each.items, choice, held) }))}
                   rewrite={(uid, panel) => changeFloat(piece().id, (each) => ({ ...each, items: rewritten(each.items, uid, panel) }))}
                   frame={(bare) => changeFloat(piece().id, (each) => ({ ...each, place: { ...each.place, bare } }))}
