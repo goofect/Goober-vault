@@ -919,6 +919,15 @@ A rename MUST plan from an index that holds every save made before it. If saves 
 - **Basis:** INV-SAFE-01
 - **Detail:** [Patching and moves](spec/patching-and-moves.md#renames)
 
+#### REQ-PAT-21: A rewritten link changes only its name
+
+A rename or block move that updates a link MUST change only the note name or block ID the link spells, leaving its label, escapes, title and quoting as written. A `[[link]]` that is the whole of a quoted front matter value is such a link: it MUST be rewritten too, and MUST be listed among the links to its target.
+
+- **Done when:** `a_rename_keeps_the_escaped_pipe_of_a_table_link`, `a_rename_rewrites_a_link_wrapped_around_another_link`, `a_rename_replaces_the_whole_destination_of_a_markdown_link`, `a_rename_rewrites_links_written_in_front_matter`, `a_front_matter_link_stays_valid_yaml_when_the_new_name_needs_escaping`, `a_link_written_as_a_property_shows_on_both_notes`, `move_rewrites_block_links_in_tables_and_around_parentheses` pass.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Patching and moves](spec/patching-and-moves.md#renames)
+
 ### PRP: Properties and schemas
 
 #### REQ-PRP-01: Add any property from the inspector

@@ -463,6 +463,17 @@ fn create_and_trash() {
     assert!(!root.join("Folder").exists());
 }
 
+/// One link's source text, pointed at `name` as a rename does it.
+fn rewrite_link(text: &str, wiki: bool, name: &str) -> Option<String> {
+    let target = link_spans(text).first()?.target.clone();
+    let (range, new_text) = rename_edit(text, wiki, &target, name)?;
+    Some(format!(
+        "{}{new_text}{}",
+        &text[..range.start],
+        &text[range.end..]
+    ))
+}
+
 #[test]
 fn link_rewriting_keeps_fragments_aliases_and_labels() {
     assert_eq!(
@@ -628,4 +639,197 @@ fn a_wikilink_is_never_rewritten_into_a_folder_it_cannot_spell() {
     assert!(!f.journal().exists());
     assert_eq!(f.read("Uses.md"), "[[A/Entry]]");
     assert_eq!(f.read("A/Entry.md"), "");
+}
+
+/// Renames `from` to `to` in a vault where `Uses.md` holds `text`, and returns `Uses.md`.
+fn renamed(from: &str, to: &str, text: &str) -> String {
+    let mut f = Fixture::new(&[(from, "# Alpha\n"), ("Uses.md", text)]);
+    f.rename(from, to).unwrap();
+    f.read("Uses.md")
+}
+
+#[test]
+fn a_rename_keeps_the_escaped_pipe_of_a_table_link() {
+    // Unescaped, the pipe would end the table cell and cut the link in two.
+    assert_eq!(
+        renamed(
+            "Alpha.md",
+            "Bravo.md",
+            "| a | b |\n|---|---|\n| [[Alpha\\|x]] | ![[Alpha#S\\|y]] |\n"
+        ),
+        "| a | b |\n|---|---|\n| [[Bravo\\|x]] | ![[Bravo#S\\|y]] |\n"
+    );
+}
+
+#[test]
+fn a_rename_rewrites_a_link_wrapped_around_another_link() {
+    let mut f = Fixture::new(&[
+        ("Old/Alpha.md", ""),
+        ("Old/pic.png", "png"),
+        ("Uses.md", "[![i](Old/pic.png)](Old/Alpha.md) end\n"),
+    ]);
+    f.rename("Old", "New").unwrap();
+    assert_eq!(f.read("Uses.md"), "[![i](New/pic.png)](New/Alpha.md) end\n");
+}
+
+#[test]
+fn a_rename_replaces_the_whole_destination_of_a_markdown_link() {
+    for (from, text, after) in [
+        (
+            "file(1).png",
+            "![x](file(1).png) after\n",
+            "![x](Bravo.png) after\n",
+        ),
+        ("a)b.md", "[x](a\\)b.md) after\n", "[x](Bravo.md) after\n"),
+        ("a&b.md", "[x](a&amp;b.md) after\n", "[x](Bravo.md) after\n"),
+        (
+            "Alpha.md",
+            "[x](Alpha.md \"a](b\") after\n",
+            "[x](Bravo.md \"a](b\") after\n",
+        ),
+        (
+            "Alpha.md",
+            "> [x](\n> Alpha.md\n> ) after\n",
+            "> [x](\n> Bravo.md\n> ) after\n",
+        ),
+        (
+            "Alpha.md",
+            "[x](Alpha.md#S(2)) after\n",
+            "[x](Bravo.md#S(2)) after\n",
+        ),
+    ] {
+        let to = if from.ends_with(".png") {
+            "Bravo.png"
+        } else {
+            "Bravo.md"
+        };
+        assert_eq!(renamed(from, to, text), after, "{text:?}");
+    }
+}
+
+#[test]
+fn a_rename_rewrites_links_written_in_front_matter() {
+    let text = concat!(
+        "---\n",
+        "one: \"[[Alpha]]\"\n",
+        "many:\n",
+        "  - '[[Alpha|x]]'\n",
+        "  - \"[[Alpha#S]]\" # \"[[Alpha]]\"\n",
+        "flow: [\"[[Alpha]]\", '[[Other]]']\n",
+        "prose: \"see [[Alpha]]\"\n",
+        "bare: [[Alpha]]\n",
+        "---\n",
+        "body [[Alpha]]\n",
+    );
+    let mut f = Fixture::new(&[("Alpha.md", ""), ("Other.md", ""), ("Uses.md", text)]);
+    let report = f.rename("Alpha.md", "Bravo.md").unwrap();
+    assert_eq!(report.rewritten, ["Uses.md"]);
+    assert_eq!(
+        f.read("Uses.md"),
+        concat!(
+            "---\n",
+            "one: \"[[Bravo]]\"\n",
+            "many:\n",
+            "  - '[[Bravo|x]]'\n",
+            "  - \"[[Bravo#S]]\" # \"[[Alpha]]\"\n",
+            "flow: [\"[[Bravo]]\", '[[Other]]']\n",
+            "prose: \"see [[Alpha]]\"\n",
+            "bare: [[Alpha]]\n",
+            "---\n",
+            "body [[Bravo]]\n",
+        )
+    );
+    undo_last_rename(f.vault_dir.path(), &f.journal()).unwrap();
+    assert_eq!(f.read("Uses.md"), text);
+}
+
+#[test]
+fn a_front_matter_link_stays_valid_yaml_when_the_new_name_needs_escaping() {
+    // A front-matter-only note: nothing in the body points the rename at it.
+    let mut f = Fixture::new(&[
+        ("Alpha.md", ""),
+        (
+            "Uses.md",
+            "---\r\na: '[[Alpha]]'\r\nb: \"[[Alpha]]\"\r\n---\r\n",
+        ),
+    ]);
+    f.rename("Alpha.md", "Alex's notes.md").unwrap();
+    assert_eq!(
+        f.read("Uses.md"),
+        "---\r\na: '[[Alex''s notes]]'\r\nb: \"[[Alex's notes]]\"\r\n---\r\n"
+    );
+    // The escaped spelling is read back, so a second rename finds it.
+    f.rename("Alex's notes.md", "Alpha.md").unwrap();
+    assert_eq!(
+        f.read("Uses.md"),
+        "---\r\na: '[[Alpha]]'\r\nb: \"[[Alpha]]\"\r\n---\r\n"
+    );
+}
+
+#[test]
+fn a_note_with_a_very_long_name_can_be_created() {
+    let vault = tempfile::tempdir().unwrap();
+    // 243 bytes with `.md`: a legal file name that leaves no room to spell it twice.
+    let name = "é".repeat(120);
+    let path = create_note(vault.path(), &name, "text").unwrap();
+    assert_eq!(fs::read_to_string(vault.path().join(path)).unwrap(), "text");
+}
+
+#[test]
+fn a_link_finds_a_name_stored_in_another_unicode_form() {
+    // Some macOS apps store "é" as "e" and a combining accent; a keyboard types one letter.
+    let stored = "Cafe\u{301}.md";
+    let mut f = Fixture::new(&[
+        (stored, ""),
+        ("Group/Re\u{301}sume\u{301}.png", "png"),
+        ("Uses.md", "[[Caf\u{e9}]] ![[R\u{e9}sum\u{e9}.png]]"),
+    ]);
+    let vault = f.vault();
+    assert_eq!(vault.resolve_link("Caf\u{e9}").unwrap().path, stored);
+    let reader = f.index.reader().unwrap();
+    assert_eq!(reader.backlinks(&vault, stored).unwrap().len(), 1);
+    assert!(
+        !reader
+            .outgoing(&vault, "Uses.md")
+            .unwrap()
+            .iter()
+            .any(|link| link.missing)
+    );
+    drop(reader);
+    f.rename(stored, "Bravo.md").unwrap();
+    assert_eq!(f.read("Uses.md"), "[[Bravo]] ![[R\u{e9}sum\u{e9}.png]]");
+}
+
+#[test]
+fn a_link_written_as_a_property_shows_on_both_notes() {
+    let f = Fixture::new(&[
+        ("Alpha.md", ""),
+        (
+            "Uses.md",
+            "---\nrelated:\n  - \"[[Alpha]]\"\n  - '[[Bravo]]'\n---\n\n[[Alpha]]\n",
+        ),
+    ]);
+    let vault = f.vault();
+    let reader = f.index.reader().unwrap();
+    let lines: Vec<u32> = reader
+        .backlinks(&vault, "Alpha.md")
+        .unwrap()
+        .iter()
+        .map(|link| link.line)
+        .collect();
+    assert_eq!(lines, [3, 7]);
+    let out: Vec<(String, bool, u32)> = reader
+        .outgoing(&vault, "Uses.md")
+        .unwrap()
+        .into_iter()
+        .map(|link| (link.path, link.missing, link.line))
+        .collect();
+    assert_eq!(
+        out,
+        [
+            ("Alpha.md".to_string(), false, 3),
+            ("Bravo.md".to_string(), true, 4),
+            ("Alpha.md".to_string(), false, 7),
+        ]
+    );
 }

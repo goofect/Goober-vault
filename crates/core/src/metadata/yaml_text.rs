@@ -78,7 +78,7 @@ pub(super) fn parse_value(raw: &str) -> Value {
         .unwrap_or_else(|| Value::String(raw.to_string()))
 }
 
-pub(super) fn line_table(source: &str) -> Vec<(usize, usize, usize)> {
+pub(crate) fn line_table(source: &str) -> Vec<(usize, usize, usize)> {
     let mut lines = Vec::new();
     let mut start = 0;
     for (i, b) in source.bytes().enumerate() {
@@ -101,7 +101,7 @@ pub(super) fn line_table(source: &str) -> Vec<(usize, usize, usize)> {
     lines
 }
 
-pub(super) fn frontmatter_bounds(
+pub(crate) fn frontmatter_bounds(
     source: &str,
     lines: &[(usize, usize, usize)],
 ) -> Option<(usize, usize)> {

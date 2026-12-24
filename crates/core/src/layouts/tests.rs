@@ -2841,3 +2841,103 @@ fn the_contrasting_designs_load_with_nothing_to_report() {
         );
     }
 }
+
+/// A part the app cannot read is shown as a placeholder. Arranging around it has to keep saving.
+#[test]
+fn a_part_the_app_cannot_read_moves_as_it_is() {
+    let unreadable = [
+        json!({ "type": "tabs", "tabs": [{ "kind": "editor" }] }),
+        json!({ "type": "row", "children": [] }),
+        json!({ "type": "column", "children": "editor" }),
+        json!({ "type": "row" }),
+        json!({ "type": 5 }),
+        json!(null),
+        json!("editor"),
+    ];
+    for node in unreadable {
+        let file = json!({
+            "format": 2, "id": "main",
+            "root": { "type": "row", "children": [{ "tabs": [{ "kind": "editor" }] }, node] }
+        });
+        let edited = arrange(
+            &file,
+            json!({
+                "op": "arrange",
+                "root": { "node": "split", "from": ["root"], "direction": "row", "weights": [1, 1], "children": [
+                    { "node": "unknown", "from": ["root", "children", 1] },
+                    { "node": "tabs", "from": ["root", "children", 0], "panels": [
+                        { "panel": "keep", "from": ["root", "children", 0, "tabs", 0] }
+                    ] }
+                ] },
+                "docks": []
+            }),
+        )
+        .unwrap();
+        assert_eq!(edited["root"]["children"][0], node, "{node}");
+        assert_eq!(
+            edited["root"]["children"][1]["tabs"][0]["kind"], "editor",
+            "{node}"
+        );
+    }
+}
+
+/// `12.0` is a whole number, and the editor that wrote it may not be this app.
+#[test]
+fn a_floating_piece_written_with_decimal_points_is_the_same_piece() {
+    let file = json!({
+        "format": 2, "id": "main",
+        "root": { "tabs": [] },
+        "floating": [{ "tabs": [{ "kind": "editor" }], "x": 12.0, "y": 8.0, "width": 300.0, "height": 200.0, "group": 1.0 }]
+    });
+    let document = parse(file.clone());
+    assert_eq!(document.diagnostics, []);
+    assert_eq!(document.spec.floating.len(), 1);
+    assert_eq!(document.spec.floating[0].place.x, 12);
+
+    let moved = arrange(
+        &file,
+        json!({
+            "op": "arrange",
+            "root": { "node": "tabs", "from": ["root"], "panels": [] },
+            "docks": [],
+            "floating": [{
+                "from": ["floating", 0],
+                "panels": [{ "panel": "keep", "from": ["floating", 0, "tabs", 0] }],
+                "place": { "x": 40, "y": 8, "width": 300, "height": 200, "anchor": "top-left", "bare": false, "group": 1 }
+            }]
+        }),
+    )
+    .unwrap();
+    assert_eq!(moved["floating"].as_array().unwrap().len(), 1, "{moved}");
+    assert_eq!(moved["floating"][0]["x"], 40);
+}
+
+/// Numbers that are not a place stay in the file, reported and not shown.
+#[test]
+fn a_floating_piece_with_a_fraction_or_a_huge_number_is_reported_and_kept() {
+    for x in [
+        json!(12.5),
+        json!(-1.0),
+        json!(1e18),
+        json!(10_001),
+        json!("12"),
+    ] {
+        let file = json!({
+            "format": 2, "id": "main",
+            "root": { "tabs": [] },
+            "floating": [{ "tabs": [{ "kind": "editor" }], "x": x, "y": 0, "width": 300, "height": 200 }]
+        });
+        let document = parse(file.clone());
+        assert_eq!(document.spec.floating.len(), 0, "{x}");
+        assert_eq!(
+            document.diagnostics[0].code, "layout_floating_invalid",
+            "{x}"
+        );
+        let edited = arrange(
+            &file,
+            json!({ "op": "arrange", "root": { "node": "tabs", "from": null, "panels": [] }, "docks": [] }),
+        )
+        .unwrap();
+        assert_eq!(edited["floating"], file["floating"], "{x}");
+    }
+}

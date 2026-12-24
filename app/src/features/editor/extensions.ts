@@ -372,6 +372,10 @@ export function noteEditorExtensions(hooks: EditorHooks): Extension[] {
       },
       mousedown(e, view) {
         if ((e.button !== 0 && e.button !== 1) || e.shiftKey || e.altKey) return false;
+        // Past the end of a line, or below the text, the nearest position may end a link
+        // the pointer is nowhere near: only a click on the text itself follows.
+        const on = e.target instanceof Element ? e.target : null;
+        if (on?.matches(".cm-line, .cm-content, .cm-scroller")) return false;
         const pos = view.posAtCoords(e);
         if (pos === null) return false;
         // Ctrl or Cmd with the click, or the middle button, opens the link in a new tab.

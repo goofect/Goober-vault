@@ -429,13 +429,7 @@ impl LayoutArranger<'_> {
                 write_layout_keep(&mut value, keep.unwrap_or_default())?;
                 Some(value)
             }
-            LayoutArrangement::Unknown { from } => self.take(from).filter(|value| {
-                !layout_is_split(value)
-                    && value
-                        .get("tabs")
-                        .and_then(OrderedLayoutValue::array)
-                        .is_none()
-            }),
+            LayoutArrangement::Unknown { from } => self.take(from).filter(reads_as_placeholder),
         }
     }
 
@@ -478,6 +472,21 @@ impl LayoutArranger<'_> {
                 }
             })
             .collect()
+    }
+}
+
+/// Whether the reader shows this node as a placeholder: the same cases as `parse_node`.
+fn reads_as_placeholder(value: &OrderedLayoutValue) -> bool {
+    match value.get("type").and_then(OrderedLayoutValue::string) {
+        None => value
+            .get("tabs")
+            .and_then(OrderedLayoutValue::array)
+            .is_none(),
+        Some("row" | "column") => value
+            .get("children")
+            .and_then(OrderedLayoutValue::array)
+            .is_none_or(<[_]>::is_empty),
+        Some(_) => true,
     }
 }
 
