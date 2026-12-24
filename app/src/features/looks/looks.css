@@ -3,8 +3,6 @@
 @layer shell {
   .app[data-look-open] { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "workspace look" "status status"; }
   .app[data-look-open][data-library-open] { grid-template-columns: minmax(0, 1fr) auto var(--library-width, min(26rem, 30vw)); grid-template-areas: "workspace look library" "status status status"; }
-  .app[data-look-open][data-layout-maker-open] { grid-template-columns: minmax(0, 1fr) auto var(--layout-maker-width, min(24rem, 40vw)); grid-template-areas: "workspace look maker" "status status status"; }
-  .app[data-look-open][data-layout-maker-open][data-library-open] { grid-template-columns: minmax(0, 1fr) auto var(--layout-maker-width, min(24rem, 30vw)) var(--library-width, min(26rem, 30vw)); grid-template-areas: "workspace look maker library" "status status status status"; }
 
   .look-panel { grid-area: look; box-sizing: border-box; width: 300px; min-height: 0; padding: calc(2 * var(--space)); border-left: 1px solid var(--border-subtle); outline: none; }
   .look-block {
@@ -88,7 +86,7 @@
 
   /* Too narrow for a place of its own: it lies over the bottom of the window. */
   @media (max-width: 52rem) {
-    .app[data-look-open]:not([data-library-open], [data-layout-maker-open]) { grid-template-columns: minmax(0, 1fr); grid-template-areas: "workspace" "status"; }
+    .app[data-look-open]:not([data-library-open]) { grid-template-columns: minmax(0, 1fr); grid-template-areas: "workspace" "status"; }
     .app[data-look-open] > .look-panel { position: fixed; right: 0; bottom: 0; left: 0; z-index: var(--layer-popover); width: auto; max-height: 60vh; padding: 0; border: 0; }
     .look-panel > .look-block { max-height: 60vh; height: auto; }
     .look-menu { right: auto; left: calc(4 * var(--space)); }

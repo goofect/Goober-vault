@@ -21,9 +21,8 @@ import { focusNextPart } from "./features/commands/regions";
 import type { BlockMenuRequest } from "./features/editor/extensions";
 import { bringPanelForward } from "./features/workspace/panelsOnScreen";
 import { toggleFill, toggleFold, toggleSide } from "./features/workspace/filledSpace";
-import { toggleArrange } from "./features/arrange/arrangeState";
+import { editLayoutJson, toggleArrange } from "./features/arrange/arrangeState";
 import { openLookPanel, styleSpace } from "./features/looks/looks";
-import { LAYOUT_MAKER_ACTIONS, openLayoutMaker, runLayoutMakerAction } from "./features/workspace/layoutMakerState";
 import { goBack, goForward } from "./features/history/noteHistory";
 import { toggleNoteBar } from "./features/workspace/layoutSetting";
 import { drawnTheme } from "./features/theme/apply";
@@ -256,7 +255,7 @@ export const commands: Command[] = [
   },
   { id: "note.properties", title: "Go to this note's properties", run: toggleProperties },
   { id: "style.maker.open", title: "Style this note", run: styleNote },
-  { id: "layout.style", title: "Style this space, or every space", run: styleThisSpace },
+  { id: "layout.style", title: "Style this space", run: styleThisSpace },
   { id: "layout.fill", title: "Fill the window with this space, or show all", run: () => toggleFill() },
   { id: "layout.fold", title: "Fold this space to a strip, or open it", run: () => toggleFold() },
   { id: "status.top", title: "Status bar: move to the top", run: () => void placeStatus("top") },
@@ -272,12 +271,7 @@ export const commands: Command[] = [
   { id: "side.right", title: "Show or hide the right side", keys: "Mod+Alt+\\", run: () => toggleSide("right") },
   { id: "side.bottom", title: "Show or hide the bottom", keys: "Mod+J", run: () => toggleSide("bottom") },
   { id: "layout.arrange", title: "Arrange the layout", run: toggleArrange },
-  { id: "layout.maker.open", title: "Open the layout maker", run: openLayoutMaker },
-  ...LAYOUT_MAKER_ACTIONS.map((action) => ({
-    id: action.id,
-    title: action.title,
-    run: () => runLayoutMakerAction(action.id),
-  })),
+  { id: "layout.edit_json", title: "Edit the layout file as JSON", run: () => editLayoutJson() },
   { id: "import-vault", title: "Import a vault into a new folder", run: () => void importVault() },
   { id: "canvas.import", title: "Import an Obsidian canvas", run: () => void import("./features/canvas/transfer").then((m) => m.importObsidianCanvas()) },
   { id: "library.search", title: "Search encyclopedias", run: () => openLibrary("search") },

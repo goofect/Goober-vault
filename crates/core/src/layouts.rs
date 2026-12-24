@@ -21,7 +21,9 @@ pub use edit::{apply_layout_edit, apply_layout_maker_edit, validate_layout_text}
 pub(crate) use ordered::check_unique_members;
 pub use parse::{parse_layout, safe_layout_id};
 pub(crate) use registry::read_layout_bytes;
-pub use registry::{apply_layout_draft_edit, copy_layout, encode_layout_for_save, read_layout};
+pub use registry::{
+    apply_layout_draft_edit, copy_layout, encode_layout_for_save, layout_looks, read_layout,
+};
 
 pub const CURRENT_LAYOUT_FORMAT: u64 = 2;
 

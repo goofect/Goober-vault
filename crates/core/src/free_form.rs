@@ -29,6 +29,8 @@ pub struct FreeFormCssLoad {
     pub safe_start: bool,
     /// The filtered stylesheet, without its layer. Empty when nothing applies.
     pub css: String,
+    /// The chosen theme's own stylesheet, filtered. It goes in a layer under the vault's.
+    pub theme_css: String,
     /// Names this version of the file. Empty when nothing was read.
     pub hash: String,
     /// The file was skipped as a whole, so a stylesheet already applied stays.
@@ -245,6 +247,7 @@ pub fn load(root: &Path, store: Option<&Path>, theme: Option<&str>) -> Result<Lo
             let mut loaded = check(root, theme)?;
             loaded.load.enabled = true;
             loaded.load.css = with_theme_names(loaded.load.css);
+            loaded.load.theme_css = with_theme_names(loaded.load.theme_css);
             Ok(loaded)
         }
         Switch::Off => Ok(Loaded {
@@ -271,7 +274,7 @@ pub fn load(root: &Path, store: Option<&Path>, theme: Option<&str>) -> Result<Lo
 }
 
 /// Reads and filters the stylesheets whether or not the switch is on: the chosen theme's
-/// own file, then the vault's, so that the vault's rules win where both speak.
+/// own file and the vault's, each on its own, so that the vault's rules win where both speak.
 pub fn check(root: &Path, theme: Option<&str>) -> Result<Loaded> {
     let mut loaded = check_file(root, STYLESHEET_PATH)?;
     let Some(path) = theme.and_then(theme_stylesheet_path) else {
@@ -291,7 +294,7 @@ pub fn check(root: &Path, theme: Option<&str>) -> Result<Loaded> {
         }
     };
     if !own.load.css.is_empty() {
-        loaded.load.css = own.load.css + &loaded.load.css;
+        loaded.load.theme_css = own.load.css;
         loaded.load.hash = if loaded.load.hash.is_empty() {
             own.load.hash
         } else {
@@ -467,8 +470,8 @@ mod tests {
         let theme = chosen_theme(root, None);
         assert_eq!(theme.as_deref(), Some("alpha"));
         let both = load(root, Some(fixture.store()), theme.as_deref()).unwrap();
-        let own = both.load.css.find(".entry").unwrap();
-        assert!(own < both.load.css.find(".item").unwrap());
+        assert!(both.load.theme_css.contains(".entry") && !both.load.css.contains(".entry"));
+        assert!(both.load.css.contains(".item"));
         assert_ne!(both.load.hash, alone.hash);
 
         // This device's choice wins, and a theme with no values brings nothing.
@@ -477,7 +480,9 @@ mod tests {
         // The switch holds the theme's file back too.
         write_switch(fixture.store(), false).unwrap();
         let off = load(root, Some(fixture.store()), Some("alpha")).unwrap();
-        assert!(off.load.css.is_empty() && off.problems.is_empty());
+        assert!(
+            off.load.css.is_empty() && off.load.theme_css.is_empty() && off.problems.is_empty()
+        );
     }
 
     #[test]

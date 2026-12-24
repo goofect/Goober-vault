@@ -1,5 +1,5 @@
 /* What a person's own CSS cannot change (REQ-WRK-21). For `!important`, the earlier layer
-   wins, so these rules sit in the tokens layer and the user's layer comes last.
+   wins, so these rules sit in the tokens layer, before the theme's, the user's and the looks' layers.
    `freeFormProtection.test.mjs` checks the list. */
 
 /* The way in: the window, the workbench, and the command palette while it is open. */

@@ -66,9 +66,9 @@ export const FONTS: readonly { token: string; tip: string; fallback: string }[] 
 
 /** Gradients and shadow lists, written by hand. The core refuses anything that names a file. */
 export const PAINTS: readonly { token: string; tip: string; example: string }[] = [
-  ...["window", "space", "sidebar", "bar", "menu", "control"].map((part) => ({
+  ...["window", "space", "tab", "sidebar", "bar", "menu", "control"].map((part) => ({
     token: `--paint-${part}`,
-    tip: `Gradient on ${part === "window" ? "the window" : part === "bar" ? "bars" : `the ${part}`}`,
+    tip: `Gradient on ${part === "window" ? "the window" : part === "bar" ? "bars" : part === "tab" ? "tabs" : `the ${part}`}`,
     example: "linear-gradient(135deg, #ffffff, #eef0ff)",
   })),
   ...["space", "menu", "control", "pressed"].map((part) => ({
@@ -79,7 +79,38 @@ export const PAINTS: readonly { token: string; tip: string; example: string }[] 
   { token: "--heading-glow", tip: "Glow of headings", example: "0 0 12px #88aaff" },
 ];
 
-const OF_AN_APPEARANCE = new Set([...COLORS, ...PAINTS].map((each) => each.token));
+/** The parts of the window a theme can set apart, and what it can say about each. */
+export const PART_NAMES: readonly { part: "space" | "tab" | "bar" | "menu"; tip: string }[] = [
+  { part: "space", tip: "Every space" },
+  { part: "tab", tip: "Tabs" },
+  { part: "bar", tip: "Status bar" },
+  { part: "menu", tip: "Menus" },
+];
+export type PartSetting =
+  | { token: string; tip: string; kind: "color" }
+  | { token: string; tip: string; kind: "font" }
+  | { token: string; tip: string; kind: "size"; min: number; max: number }
+  | { token: string; tip: string; kind: "choice"; choices: readonly string[] };
+export function partSettings(part: (typeof PART_NAMES)[number]["part"]): PartSetting[] {
+  const of = (what: string) => `--${part}-${what}`;
+  return [
+    { token: of("ink"), tip: "Text color", kind: "color" },
+    { token: of("font"), tip: "Typeface", kind: "font" },
+    // Text in a space follows the theme's text size, so that lines keep their height.
+    ...(part === "space" ? [] : [{ token: of("size"), tip: "Text size", kind: "size", min: 10, max: 24 } as const]),
+    { token: of("weight"), tip: "Weight", kind: "choice", choices: ["100", "300", "400", "500", "600", "700", "900"] },
+    { token: of("radius"), tip: "Corners", kind: "size", min: 0, max: 48 },
+    { token: of("pad"), tip: "Space around", kind: "size", min: 0, max: 60 },
+    { token: of("border"), tip: "Border", kind: "size", min: 0, max: 8 },
+    { token: of("border-style"), tip: "Border line", kind: "choice", choices: ["solid", "dashed", "dotted", "double"] },
+    { token: of("border-color"), tip: "Border color", kind: "color" },
+  ];
+}
+
+const OF_AN_APPEARANCE = new Set([
+  ...[...COLORS, ...PAINTS].map((each) => each.token),
+  ...PART_NAMES.flatMap(({ part }) => partSettings(part)).filter((each) => each.kind === "color").map((each) => each.token),
+]);
 
 /** The value `token` has where `dark` is shown. */
 export const valueOf = (document: ThemeDocument, token: string, dark: boolean): string | undefined =>

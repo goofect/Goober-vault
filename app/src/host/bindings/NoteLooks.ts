@@ -5,4 +5,8 @@ export type NoteLooks = { looks: Array<NoteLook>,
 /**
  * The look of each note that has one, by path.
  */
-notes: { [key in string]: string }, };
+notes: { [key in string]: string },
+/**
+ * The CSS of the looks above, written by the app.
+ */
+css: string, };

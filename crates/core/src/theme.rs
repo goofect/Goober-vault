@@ -16,6 +16,7 @@ use serde_json::{Map, Value};
 use ts_rs::TS;
 
 mod edit;
+mod parts;
 mod values;
 
 pub use edit::{ThemeDocument, preview_theme};
@@ -49,9 +50,10 @@ const MAX_DISPLAY_EM: f64 = 4.0;
 const SELECTION_ALPHA: f64 = 0.09;
 const MARK_ALPHA: f64 = 0.35;
 /// Gradients a theme may lay on parts of the window: theme name and page name.
-const PAINTS: [(&str, &str); 6] = [
+const PAINTS: [(&str, &str); 7] = [
     ("--paint-window", "--surface-window"),
     ("--paint-space", "--space-paint"),
+    ("--paint-tab", "--tab-paint"),
     ("--paint-sidebar", "--sidebar-paint"),
     ("--paint-bar", "--bar-paint"),
     ("--paint-menu", "--menu-paint"),
@@ -829,7 +831,12 @@ fn parse_flat_theme(
                     shared.insert("--ornament-clip".into(), "none".into());
                 }
             }
-            _ => colors.push((name, value)),
+            _ => match parts::setting(name, value)? {
+                Some(css) => {
+                    shared.insert(name.clone(), css);
+                }
+                None => colors.push((name, value)),
+            },
         }
     }
     if let Some(size) = shadow_size {
@@ -929,6 +936,9 @@ fn parse_colors(
             "--color-selection" => &["--selection"],
             "--color-link-hover" => &["--accent-strong"],
             "--color-on-accent" => &["--accent-contrast"],
+            _ if parts::color(name).is_some() => {
+                std::slice::from_ref(parts::color(name).expect("just checked"))
+            }
             _ => {
                 return Err(ThemeError::invalid(format!(
                     "Flat theme token `{name}` is not a supported semantic token there."
@@ -940,7 +950,9 @@ fn parse_colors(
         })?;
         // Lines, edges and washes behind text may be see-through; text colors may not.
         let wash = matches!(name.as_str(), "--color-selection" | "--color-highlight");
-        let see_through = wash || matches!(name.as_str(), "--border-subtle" | "--border-control");
+        let see_through = wash
+            || matches!(name.as_str(), "--border-subtle" | "--border-control")
+            || name.ends_with("-border-color");
         let (linear_rgb, alpha) = if see_through {
             hex.strip_prefix('#')
                 .and_then(values::hex)
@@ -1032,6 +1044,7 @@ fn parse_colors(
     check_contrast(&color_values, appearances)?;
     for &dark in appearances {
         warnings.extend(paint_warnings(&paints, &color_values, dark));
+        warnings.extend(parts::warnings(&color_values, dark));
     }
     Ok(css_variables)
 }
@@ -1704,6 +1717,18 @@ fn check_contrast(
         }
     }
     Ok(())
+}
+
+/// The contrast of two six-digit hex colors, or nothing for colors written another way.
+pub(crate) fn hex_contrast(text: &str, background: &str) -> Option<f64> {
+    let color = |hex: &str| {
+        Some(ThemeColor {
+            css: String::new(),
+            linear_rgb: hex_to_linear_srgb(hex)?,
+            alpha: 1.0,
+        })
+    };
+    Some(contrast_ratio(&color(text)?, &color(background)?))
 }
 
 fn contrast_ratio(foreground: &ThemeColor, background: &ThemeColor) -> f64 {

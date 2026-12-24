@@ -24,6 +24,14 @@ const DENSITY = "notes.density";
 
 const systemIsDark = () => globalThis.matchMedia?.("(prefers-color-scheme: dark)").matches === true;
 
+/** Light or dark is what shows now: the person's choice, or else the system's. Reading it
+ *  inside an effect runs that again when it changes. */
+export function showsDark(): boolean {
+  appearanceVersion();
+  const chosen = document.documentElement.dataset.theme;
+  return chosen ? chosen === "dark" : systemIsDark();
+}
+
 function keep(key: string, value: string | null) {
   if (value === null) localStorage.removeItem(key);
   else localStorage.setItem(key, value);
@@ -34,6 +42,7 @@ export function restoreAppearance(): void {
   const mode = localStorage.getItem(MODE);
   if (mode === "light" || mode === "dark") root.dataset.theme = mode;
   if (localStorage.getItem(DENSITY) === "compact") root.dataset.density = "compact";
+  globalThis.matchMedia?.("(prefers-color-scheme: dark)").addEventListener?.("change", notifyAppearanceChanged);
 }
 
 export function toggleLightDark(): void {

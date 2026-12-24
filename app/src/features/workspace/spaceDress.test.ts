@@ -38,22 +38,25 @@ describe("the look of a space", () => {
       root: split("row", [tabs("a")], [tabs("b"), THICK]),
       docks: [{ id: "left", side: "left", line: RED, root: tabs("left") }],
     } as unknown as LayoutSpec;
-    const quiet: NoteLook = { target: "space", name: "quiet", by_hand: null, values: [{ property: "background-color", value: "#102040" }] };
+    const quiet: NoteLook = { target: "space", name: "quiet", by_hand: null, dark: [], values: [{ property: "background-color", value: "#102040" }] };
     const look = (name: string | undefined) => (name === "quiet" ? quiet : undefined);
-    dressSpaces(shell, areas, { spec, given: { b: "quiet" }, look });
+    dressSpaces(shell, areas, { spec, given: { b: "quiet" }, look, themed: new Set<string>() });
     const b = group("b").element;
     expect(b.dataset).toMatchObject({ part: "space", spaceId: "b", style: "quiet" });
     expect(b.hasAttribute("data-own-colors")).toBe(true);
     expect(b.hasAttribute("data-own-size")).toBe(false);
-    expect(b.style.getPropertyValue("--space-surface")).toBe("#102040");
     expect(b.style.getPropertyValue("--line-left-width")).toBe("4px");
     expect(b.closest(".dv-view")!.classList.contains("workspace-line-own")).toBe(true);
     expect(shell.querySelector(".dv-sash")!.classList.contains("workspace-line-own")).toBe(true);
     expect(shell.querySelector<HTMLElement>("section")!.style.getPropertyValue("--line-right-color")).toBe("#aa0000");
 
-    dressSpaces(shell, areas, { spec: { ...spec, root: split("row", [tabs("a")], [tabs("b")]), docks: [] }, given: {}, look });
+    dressSpaces(shell, areas, { spec: { ...spec, root: split("row", [tabs("a")], [tabs("b")]), docks: [] }, given: {}, look, themed: new Set<string>() });
     expect(b.dataset.style).toBeUndefined();
     expect(b.getAttribute("style") ?? "").toBe("");
     expect(shell.querySelector(".workspace-line-own, [data-own-colors], [data-line-left], [data-line-right]")).toBeNull();
+
+    // What the theme says about every space reaches what is in each.
+    dressSpaces(shell, areas, { spec, given: {}, look, themed: new Set(["space-ink", "space-font", "tab-size"]) });
+    expect([b.hasAttribute("data-own-colors"), b.hasAttribute("data-own-font"), b.hasAttribute("data-own-size")]).toEqual([true, true, false]);
   });
 });

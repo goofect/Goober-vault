@@ -150,6 +150,7 @@
   .arrange .arrange-line-actions button { padding: 0 var(--space); text-align: start; }
   .arrange .arrange-line-actions .arrange-danger { color: var(--danger); }
   .arrange-field { display: grid; gap: var(--space); }
+  .arrange-settings { display: grid; gap: var(--space); }
   .arrange-rect { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space) calc(2 * var(--space)); }
   .arrange-rect label { display: grid; grid-template-columns: 4em minmax(0, 1fr); align-items: center; gap: var(--space); color: var(--text-secondary); font-size: var(--label-size); }
   .arrange-rect input { box-sizing: border-box; width: 100%; min-width: 0; min-height: 30px; padding: 0 var(--space); border: 1px solid var(--border-control); border-radius: var(--radius); background: transparent; color: var(--text-primary); font: inherit; font-size: inherit; appearance: textfield; }

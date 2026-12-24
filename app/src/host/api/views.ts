@@ -28,9 +28,9 @@ export const viewsApi = {
   /** Applies one layout-tree edit to unsaved draft text in the core. Nothing is written. */
   layoutEditDraft: (request: LayoutDraftEditRequest) =>
     invoke<LayoutDraftEditResult>("layout_edit_draft", { request }),
-  /** A layout file's exact text and revision: the text the maker last read. */
+  /** A layout file's exact text and revision, which the next edit starts from. */
   layoutReadText: (id: string) => read<LayoutTextRead>("layout_read_text", { id }),
-  /** The layout maker's write: one core edit applied to the file as it is now. */
+  /** One core layout edit, applied to the file as it is now. */
   layoutMakerEdit: (request: LayoutMakerEditRequest) =>
     invoke<LayoutMakerEditResult>("layout_maker_edit", { request, generation }),
   /** Undo and redo: exact earlier text, only while the file is at the revision last written. */

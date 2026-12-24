@@ -672,6 +672,43 @@ describe("Arrange", () => {
     expect(hint()).toContain("These pieces are locked");
   });
 
+  it("names a tab and says whether it follows the open note", async () => {
+    await open("alpha");
+    await stroke(spaceAt(1), [[900, 100]]);
+    const named = () => root.querySelector<HTMLInputElement>(".arrange-settings input[type='text']")!;
+    const follow = () => root.querySelector<HTMLInputElement>(".arrange-settings input[type='checkbox']")!;
+    const note = () => (json("alpha").root.children[1] as unknown as Tabs).tabs[0];
+
+    expect(named().placeholder).toBe("Note");
+    named().value = "Entry";
+    named().dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+    expect(note()).toEqual({ kind: "editor", name: "Entry" });
+    expect(names()).toEqual(["Files", "Entry"]);
+
+    expect(follow().checked).toBe(false);
+    follow().click();
+    await settle();
+    expect(note()).toEqual({ kind: "editor", name: "Entry", follow_focus: true });
+
+    named().value = "";
+    named().dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+    expect(note()).toEqual({ kind: "editor", follow_focus: true });
+  });
+
+  it("opens the layout's file in the JSON editor from its menu", async () => {
+    const asked = vi.fn();
+    window.addEventListener("workspace:layout-edit", asked);
+    await open("alpha");
+    root.querySelector<HTMLButtonElement>("[aria-haspopup='dialog']")!.click();
+    await settle();
+    button("Edit as JSON").click();
+    await settle();
+    window.removeEventListener("workspace:layout-edit", asked);
+    expect(asked.mock.calls.map(([event]) => (event as CustomEvent).detail)).toEqual([{ layoutId: "alpha" }]);
+  });
+
   it("opens and closes from one command", () => {
     toggleArrange();
     expect(arrangeOpen()).toBe(true);

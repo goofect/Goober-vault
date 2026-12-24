@@ -57,7 +57,7 @@ describe("the status bar", () => {
   it("shows the app's own items when the layout says nothing", () => {
     mount();
     expect(bar().dataset.place).toBe("bottom");
-    expect(text()).toEqual(["2 notes", expect.stringContaining("Layout"), "Arrange", ""]);
+    expect(text()).toEqual(["2 notes", expect.stringContaining("Design"), "Arrange", ""]);
   });
 
   it("shows what the layout names, in that order, with its buttons", () => {
