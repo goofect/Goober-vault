@@ -532,7 +532,8 @@ export class EditorSession {
 
   /** Compares with the disk directly; covers watcher events that were missed. */
   async checkDisk(): Promise<void> {
-    if (!this.base || this.inFlight || this.status().kind === "loading") return;
+    if (this.inFlight || this.status().kind === "loading") return;
+    if (!this.base) return this.findReturned();
     try {
       const st = await this.backend.check(this.path(), this.base);
       if (st.state === "changed") await this.diskChanged(st.disk);
@@ -557,8 +558,36 @@ export class EditorSession {
   async recheckRemoved(): Promise<void> {
     const status = this.status();
     if (status.kind !== "conflict" || status.reason !== "removed") return;
-    if (this.base) await this.checkDisk();
-    else if (!this.restored && !this.dirty) await this.load();
+    if (this.base || this.restored || this.dirty) await this.checkDisk();
+    else await this.load();
+  }
+
+  /** A note that was gone when it was opened (a kept draft) has no revision to check
+   *  against. Once its file is back the person chooses, as in any conflict. */
+  private async findReturned(): Promise<void> {
+    const status = this.status();
+    if (status.kind !== "conflict" || status.reason !== "removed" || !(this.restored || this.dirty)) return;
+    let doc: NoteSource;
+    try {
+      doc = await this.backend.read(this.path());
+    } catch (e) {
+      if (!NOT_FOUND_CODES.has(hostErrorCode(e) ?? "")) this.fail(e);
+      return;
+    }
+    if (this.base) return; // another event got here first
+    if (!this.restored) {
+      this.restored = true;
+      this.baseSource = this.text;
+      this.pendingEdits = [];
+      this.untrackedEditGen = 0;
+    }
+    const gen = this.editGen;
+    if (await this.materializeCurrent() === doc.text && this.editGen === gen) {
+      this.adoptDisk(doc.text, doc.revision, !doc.lossy, lockedBy(doc));
+    } else {
+      this.base = doc.revision;
+      this.conflict("changed_on_disk", doc.revision);
+    }
   }
 
   /** Runs a write made outside this session (make portable) on a settled note, then takes
@@ -832,6 +861,7 @@ export class EditorSession {
     if (this.base && disk.hash === this.base.hash) return; // our own write, or no change
     const kind = this.status().kind;
     if (kind === "loading") return; // the load in progress reads the latest version
+    if (!this.base && kind === "conflict") return this.findReturned();
     if (this.dirty || kind === "conflict") {
       this.conflict("changed_on_disk", disk);
       return;
