@@ -513,6 +513,7 @@ fn parse_attribute(parser: &mut Parser<'_>) -> Result<(&'static str, String, Str
         "data-part" => ("data-part", "="),
         "data-panel-kind" => ("data-panel-kind", "="),
         "data-style" => ("data-style", "~="),
+        "data-look" => ("data-look", "~="),
         _ => return Err(unbuildable()),
     };
     match (parser.next(), operator) {
@@ -590,7 +591,10 @@ pub fn parse_selector_list(text: &str) -> Result<Vec<String>, String> {
                         ParseErrorKind::Custom(message) => message,
                         _ => unbuildable(),
                     })?;
-                if attribute != "data-style" && current.attributes.contains(&attribute) {
+                // Only the tag lists can be asked for twice in one compound.
+                if !matches!(attribute, "data-style" | "data-look")
+                    && current.attributes.contains(&attribute)
+                {
                     return Err(unbuildable());
                 }
                 current.attributes.push(attribute);
