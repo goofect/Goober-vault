@@ -710,6 +710,22 @@ describe("EditorSession", () => {
   });
 });
 
+describe("text that is not on disk yet", () => {
+  it("saves at a bounded interval while typing never pauses", async () => {
+    const { disk, buf, s } = setup();
+    await s.load();
+    // 20 s of typing with no gap as long as the autosave pause.
+    for (let i = 0; i < 40; i++) {
+      buf.type("w");
+      await vi.advanceTimersByTimeAsync(500);
+    }
+    // No more than the last 5 s (10 keystrokes) may be only in memory.
+    expect(disk.text.length).toBeGreaterThanOrEqual("hello".length + 30);
+    expect(disk.saves.length).toBeLessThanOrEqual(5); // bounded, not once a keystroke
+    await s.close();
+  });
+});
+
 describe("linkAt", () => {
   it("finds the wikilink or Markdown link under the cursor", () => {
     const line = "See [[Save contract|the contract]] and [docs](Notes%20app.md#Index).";
