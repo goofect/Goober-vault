@@ -280,7 +280,9 @@ pub(crate) fn parse_looks(source: &str) -> LooksFile {
                         },
                         None => format!("{property} must be text."),
                     };
-                    found.problems.push(format!("The look \"{name}\": {problem}"));
+                    found
+                        .problems
+                        .push(format!("The look \"{name}\": {problem}"));
                 }
                 values
             };
@@ -322,7 +324,9 @@ pub(crate) fn change_looks(
     let section = target.section();
     let empty = || OrderedValue::Object(Vec::new());
     if document.get(section).is_none() {
-        document.insert(section, empty()).map_err(Error::InvalidQuery)?;
+        document
+            .insert(section, empty())
+            .map_err(Error::InvalidQuery)?;
     }
     let looks = document.get_mut(section).ok_or_else(refused_file)?;
     if looks.get(name).is_none() {
@@ -347,7 +351,11 @@ pub(crate) fn change_looks(
         }
     }
     for set in ["values", "dark"] {
-        if look.get(set).and_then(OrderedValue::object).is_some_and(<[_]>::is_empty) {
+        if look
+            .get(set)
+            .and_then(OrderedValue::object)
+            .is_some_and(<[_]>::is_empty)
+        {
             look.remove(set);
         }
     }
@@ -357,9 +365,19 @@ pub(crate) fn change_looks(
     if looks.object().is_some_and(<[_]>::is_empty) {
         document.remove(section);
     }
-    let marked = source.is_some_and(|source| source.starts_with(BOM));
-    let mut next = if marked { BOM.to_string() } else { String::new() };
-    next += &serde_json::to_string_pretty(&document).map_err(|_| refused_file())?;
+    encode(
+        &document,
+        source.is_some_and(|source| source.starts_with(BOM)),
+    )
+}
+
+fn encode(document: &OrderedValue, marked: bool) -> Result<String> {
+    let mut next = if marked {
+        BOM.to_string()
+    } else {
+        String::new()
+    };
+    next += &serde_json::to_string_pretty(document).map_err(|_| refused_file())?;
     next.push('\n');
     if next.len() > MAX_LOOKS_BYTES {
         return Err(Error::InvalidQuery(
@@ -367,6 +385,23 @@ pub(crate) fn change_looks(
         ));
     }
     Ok(next)
+}
+
+/// `source` with a second copy of one look under `copy`, including what this version does not
+/// know about it.
+pub(crate) fn copy_look(
+    source: &str,
+    target: LookTarget,
+    name: &str,
+    copy: &str,
+) -> Result<String> {
+    let mut document = document(source).ok_or_else(refused_file)?;
+    let looks = document
+        .get_mut(target.section())
+        .ok_or_else(refused_file)?;
+    let look = looks.get(name).ok_or_else(refused_file)?.clone();
+    looks.insert(copy, look).map_err(|_| refused_file())?;
+    encode(&document, source.starts_with(BOM))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -526,7 +561,10 @@ pub fn looks_css(looks: &[NoteLook]) -> String {
     for look in looks.iter().filter(|look| look.by_hand.is_none()) {
         let selector = look.target.selector(&look.name);
         if !look.values.is_empty() {
-            css += &format!("{selector} {{\n{}}}\n", rule_body(look.target, &look.values));
+            css += &format!(
+                "{selector} {{\n{}}}\n",
+                rule_body(look.target, &look.values)
+            );
         }
         if !look.dark.is_empty() {
             let body = rule_body(look.target, &look.dark);
@@ -578,7 +616,10 @@ fn hard_to_read(look: &NoteLook) -> Option<String> {
             .find(|value| value.property == property)
             .map(|value| value.value.clone())
     };
-    let light = (set(&look.values, "color"), set(&look.values, "background-color"));
+    let light = (
+        set(&look.values, "color"),
+        set(&look.values, "background-color"),
+    );
     let dark = (
         set(&look.dark, "color").or_else(|| light.0.clone()),
         set(&look.dark, "background-color").or_else(|| light.1.clone()),

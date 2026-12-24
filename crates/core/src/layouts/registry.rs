@@ -1,5 +1,6 @@
 //! Loading the vault's layout files, and reading, copying and encoding one for saving.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Read;
 use std::path::Path;
@@ -283,12 +284,40 @@ pub fn encode_layout_for_save(id: &str, raw: &Value) -> Result<(LayoutDocument, 
     Ok((document, bytes))
 }
 
-/// Produces the bytes for a new layout based on an existing declaration.
+/// Calls `each` on the name of every look a layout gives a space, dock or piece.
+fn each_look(value: &mut OrderedLayoutValue, each: &mut dyn FnMut(&mut String)) {
+    if let Some(values) = value.array_mut() {
+        values.iter_mut().for_each(|value| each_look(value, each));
+    } else if let Some(members) = value.object_mut() {
+        for (key, member) in members {
+            match member {
+                OrderedLayoutValue::String(name) if key == "look" => each(name),
+                member => each_look(member, each),
+            }
+        }
+    }
+}
+
+/// The names of the looks a layout file uses.
+pub fn layout_looks(bytes: &[u8]) -> Result<BTreeSet<String>, String> {
+    let mut raw = serde_json::from_slice::<OrderedLayoutValue>(bytes)
+        .map_err(|error| format!("layout JSON is invalid: {error}"))?;
+    let mut found = BTreeSet::new();
+    each_look(&mut raw, &mut |name| {
+        found.insert(name.clone());
+    });
+    Ok(found)
+}
+
+/// Produces the bytes for a new layout based on an existing declaration. A `theme` replaces the
+/// one it names, and `looks` renames the looks it uses.
 pub fn copy_layout(
     bytes: &[u8],
     source_id: &str,
     new_id: &str,
     name: Option<&str>,
+    theme: Option<&str>,
+    looks: &BTreeMap<String, String>,
 ) -> Result<Vec<u8>, String> {
     let original = parse_layout(bytes, source_id)?;
     if original.read_only {
@@ -308,6 +337,14 @@ pub fn copy_layout(
             raw.remove("name");
         }
     }
+    if let Some(theme) = theme {
+        raw.insert("theme", OrderedLayoutValue::String(theme.into()))?;
+    }
+    each_look(&mut raw, &mut |look| {
+        if let Some(renamed) = looks.get(look.as_str()) {
+            look.clone_from(renamed);
+        }
+    });
     let mut copied = serde_json::to_vec_pretty(&raw)
         .map_err(|error| format!("layout JSON could not be encoded: {error}"))?;
     copied.push(b'\n');

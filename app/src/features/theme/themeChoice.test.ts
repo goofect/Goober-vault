@@ -36,14 +36,22 @@ describe("choosing a theme", () => {
     expect(choose).toHaveBeenLastCalledWith(null);
   });
 
-  it("says when the layout's own theme stands before the choice", async () => {
-    vi.spyOn(host, "themeChoose").mockResolvedValue();
-    setState({
-      activeLayoutId: "main",
-      layoutRegistry: { layouts: [{ spec: { format: 2, id: "main", name: null, theme: "alpha", root: { node_type: "tabs", id: "tabs", panels: [] }, docks: [] }, hash: "1", read_only: false, diagnostics: [], raw: {} }], diagnostics: [] },
+  it("changes the theme of a layout that names one", async () => {
+    const choose = vi.spyOn(host, "themeChoose").mockResolvedValue();
+    const spec = { format: 2, id: "main", name: null, theme: "alpha", root: { node_type: "tabs" as const, id: "tabs", panels: [] }, docks: [] };
+    const document = { spec, hash: "1", read_only: false, diagnostics: [], raw: {} };
+    vi.spyOn(host, "layoutReadText").mockResolvedValue({ text: "{}", hash: "1" });
+    const edit = vi.spyOn(host, "layoutMakerEdit").mockResolvedValue({
+      document: { ...document, spec: { ...spec, theme: "beta" }, hash: "2" }, text: "{}", previous_text: "{}", changed: true,
     });
+    setState({ vaultKey: "vault", readOnly: false, activeLayoutId: "main", layoutRegistry: { layouts: [document], diagnostics: [] } });
+
     run("theme.use.beta");
-    await vi.waitFor(() => expect(state.notice).toContain("own theme"));
+
+    await vi.waitFor(() => expect(state.layoutRegistry?.layouts[0].spec.theme).toBe("beta"));
+    expect(edit).toHaveBeenCalledWith(expect.objectContaining({ id: "main", edit: { op: "set_theme", theme: "beta" } }));
+    // The choice kept for layouts without a theme stays as it was.
+    expect(choose).not.toHaveBeenCalled();
   });
 
   it("knows a key bound to a theme", () => {
