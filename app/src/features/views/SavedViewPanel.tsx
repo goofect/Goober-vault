@@ -239,6 +239,11 @@ export function SavedViewPanel(props: {
     return preferences !== undefined && preferences !== null;
   });
   let requestSequence = 0;
+  let refreshSequence = 0;
+  /** The index version the drawn rows were read at. */
+  let readVersion = 0;
+  /** Reads again when an index pass landed while something else was being read. */
+  const catchUp = () => { if (state.indexVersion !== readVersion) void refresh(); };
   /** Bumped to start over when an index pass arrives and there are no rows to refresh. */
   const [reload, setReload] = createSignal(0);
 
@@ -384,6 +389,7 @@ export function SavedViewPanel(props: {
           : {};
         // Past an `await`, so typing does not start the whole load over.
         const narrowed = filter();
+        const version = untrack(() => state.indexVersion);
         const result = await host.layoutPanelViewRun({
           layout_id: layoutId,
           panel_id: panelId,
@@ -423,6 +429,8 @@ export function SavedViewPanel(props: {
           updating: false,
           filter: narrowed,
         });
+        readVersion = version;
+        catchUp();
       } catch (error: unknown) {
         if (sequence === requestSequence) {
           setPanelState({ status: "error", text: `View could not be loaded: ${errorText(error)}` });
@@ -437,9 +445,12 @@ export function SavedViewPanel(props: {
   async function refresh() {
     const current = panelState();
     if (current.status !== "ready") return void setReload((count) => count + 1);
-    // shortcut: a pass that lands while a change or page is loading is picked up by the next one.
+    // A change or page under way reads again when it ends.
     if (current.updating || current.loadingMore) return;
+    const version = state.indexVersion;
     const sequence = requestSequence;
+    const mine = ++refreshSequence;
+    const stale = () => sequence !== requestSequence || mine !== refreshSequence || panelState() !== current;
     try {
       const result = await host.layoutPanelViewRun({
         layout_id: current.layoutId,
@@ -450,7 +461,8 @@ export function SavedViewPanel(props: {
         ...current.request,
         ...(current.filter ? { filter: current.filter } : {}),
       });
-      if (sequence !== requestSequence || panelState() !== current) return;
+      if (stale()) return;
+      readVersion = version;
       const next = {
         rows: result.page.rows,
         edges: result.edges,
@@ -466,16 +478,14 @@ export function SavedViewPanel(props: {
       // Only a change is drawn.
       if (JSON.stringify(next) !== JSON.stringify(drawn)) setPanelState({ ...current, ...next });
     } catch (error: unknown) {
-      if (sequence === requestSequence) {
-        setPanelState({ status: "error", text: `View could not be loaded: ${errorText(error)}` });
-      }
+      if (!stale()) setPanelState({ status: "error", text: `View could not be loaded: ${errorText(error)}` });
     }
   }
 
   async function loadMore(current: ReadyState) {
     const sequence = requestSequence;
     const focusedNote = current.focusedNote;
-    if (current.nextCursor === null || current.loadingMore) return;
+    if (current.nextCursor === null || current.loadingMore || current.updating) return;
     setPanelState({ ...current, loadingMore: true });
     try {
       const result = await host.layoutPanelViewRun({
@@ -500,8 +510,14 @@ export function SavedViewPanel(props: {
         nextCursor: result.page.next_cursor,
         loadingMore: false,
       });
+      catchUp();
     } catch (error: unknown) {
-      if (sequence === requestSequence) {
+      if (sequence !== requestSequence) return;
+      // A page cut from rows that have since changed is asked for again, not reported.
+      if (state.indexVersion !== readVersion) {
+        setPanelState({ ...current, loadingMore: false });
+        void refresh();
+      } else {
         setPanelState({ status: "error", text: `More entries could not be loaded: ${errorText(error)}` });
       }
     }
@@ -518,6 +534,7 @@ export function SavedViewPanel(props: {
     const request = viewRequest(view);
     const narrowed = filter();
     setPanelState({ ...current, view, request, updating: true, loadingMore: false });
+    const version = state.indexVersion;
     try {
       const result = await host.layoutPanelViewRun({
         layout_id: current.layoutId,
@@ -544,11 +561,14 @@ export function SavedViewPanel(props: {
         updating: false,
         filter: narrowed,
       });
+      readVersion = version;
+      catchUp();
       props.onPanelPreferencesChange?.({ fields: [...view.fields], sort: [...view.sort] });
     } catch (error: unknown) {
       if (sequence === requestSequence) {
         setPanelState({ ...current, updating: false });
         setControlError(`View settings could not be applied: ${errorText(error)}`);
+        catchUp();
       }
     }
   }
@@ -633,6 +653,7 @@ export function SavedViewPanel(props: {
     const request: ViewRequest = {};
     const narrowed = filter();
     setPanelState({ ...current, view, request, updating: true, loadingMore: false });
+    const version = state.indexVersion;
     void host.layoutPanelViewRun({
       layout_id: current.layoutId,
       panel_id: current.panelId,
@@ -656,11 +677,14 @@ export function SavedViewPanel(props: {
         updating: false,
         filter: narrowed,
       });
+      readVersion = version;
+      catchUp();
       props.onPanelPreferencesChange?.(null);
     }).catch((error: unknown) => {
       if (sequence === requestSequence) {
         setPanelState({ ...current, updating: false });
         setControlError(`View settings could not be applied: ${errorText(error)}`);
+        catchUp();
       }
     });
   }
@@ -677,6 +701,7 @@ export function SavedViewPanel(props: {
   async function narrow(current: ReadyState, wanted: string) {
     const sequence = ++requestSequence;
     setControlError(null);
+    const version = state.indexVersion;
     try {
       const result = await host.layoutPanelViewRun({
         layout_id: current.layoutId,
@@ -695,6 +720,8 @@ export function SavedViewPanel(props: {
         nextCursor: result.page.next_cursor,
         filter: wanted,
       });
+      readVersion = version;
+      catchUp();
     } catch (error: unknown) {
       if (sequence === requestSequence) setControlError(`Entries could not be filtered: ${errorText(error)}`);
     }
@@ -878,7 +905,7 @@ export function SavedViewPanel(props: {
           <button
             class="saved-view-load-more"
             type="button"
-            disabled={current().loadingMore}
+            disabled={current().loadingMore || current().updating}
             onClick={() => void loadMore(current())}
           >
             {current().loadingMore ? "Loading…" : "Load more entries"}
