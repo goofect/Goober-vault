@@ -3,7 +3,7 @@
 
 import { createEffect, createRoot, createSignal, on } from "solid-js";
 import { noteInTree, openNote, openUnsaved, setState, state } from "../../state/vault";
-import { parkedPaths } from "../editor/registry";
+import { focusEditorForNote, parkedPaths } from "../editor/registry";
 
 const CLOSED_LIMIT = 20;
 
@@ -110,6 +110,17 @@ export function closeTab(path: string | null = state.current) {
   if (!front) return;
   if (neighbor === null) setState("current", null);
   else show(neighbor);
+  keepKeyboard(neighbor);
+}
+
+/** After a tab closes, puts focus in the note now shown, or on the first thing to do. */
+function keepKeyboard(path: string | null, tries = 20) {
+  setTimeout(() => {
+    if (document.activeElement !== document.body) return;
+    if (path === null) document.querySelector<HTMLElement>(".start-empty button")?.focus();
+    else if (state.vaultKey) focusEditorForNote(state.vaultKey, path);
+    if (document.activeElement === document.body && tries > 0) keepKeyboard(path, tries - 1);
+  }, 25);
 }
 
 /** Whether a closed tab can be brought back. */

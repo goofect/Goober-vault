@@ -11730,3 +11730,20 @@ fn a_text_card_takes_new_text_and_keeps_the_rest_of_the_view() {
     assert_eq!(card.text.as_deref(), Some("Changed"));
     assert_eq!((card.x, card.y, card.color.as_deref()), (3, 4, Some("1")));
 }
+
+#[test]
+fn a_rename_lists_a_linking_note_that_is_not_utf8() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("Alpha.md"), "# Alpha\n").unwrap();
+    fs::write(dir.path().join("Bravo.md"), b"[[Alpha]] \xff\n").unwrap();
+    let (_idx, session, _events) = open(&dir);
+    session.wait_for_index_barrier().unwrap();
+
+    let report = session.rename("Alpha.md", "Delta.md").unwrap();
+
+    assert_eq!(report.skipped, ["Bravo.md"]);
+    assert_eq!(
+        fs::read(dir.path().join("Bravo.md")).unwrap(),
+        b"[[Alpha]] \xff\n"
+    );
+}

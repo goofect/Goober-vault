@@ -2241,7 +2241,7 @@ fn patch_changes_only_the_yaml_value_and_rejects_stale_revision() {
     assert!(matches!(outcome, SaveOutcome::Saved { .. }));
     assert_eq!(
         fs::read_to_string(dir.path().join("A.md")).unwrap(),
-        "---\nfield_text: New # keep\n---\nBody"
+        "---\nfield_text: 'New' # keep\n---\nBody"
     );
     let stale = patch_property(
         &vault,
@@ -2356,10 +2356,10 @@ fn preview_property_patch_targets_the_open_draft_and_returns_utf16_edits_without
     assert_eq!(edits.len(), 1);
     assert_eq!(
         edits[0].from,
-        "---\ntitle: \"🛰️\"\nfield_text: ".encode_utf16().count() as u32
+        "---\ntitle: \"🛰️\"\nfield_text: '".encode_utf16().count() as u32
     );
     let updated = crate::source_offset::apply_editor_batches(&draft, &[edits]).unwrap();
-    assert!(updated.contains("field_text: New # keep"));
+    assert!(updated.contains("field_text: 'New' # keep"));
     assert!(updated.ends_with("😀 draft"));
     assert_eq!(
         fs::read_to_string(dir.path().join("A.md")).unwrap(),

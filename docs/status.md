@@ -133,7 +133,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-PRP-13 | verified | `property_match_selectors_support_operators_composition_and_no_default_match`, `match_selectors_support_all_normalized_text_nested_tags_and_specificity` (CI) |
 | REQ-PRP-14 | verified | `unsupported_schema_keywords_are_reported_once_as_info_on_the_schema_file`, `pattern_and_format_report_values_that_do_not_match` (CI) |
 | REQ-PRP-15 | verified | `schema_validation_diagnostics_do_not_block_revision_checked_saves` (CI) |
-| REQ-PRP-16 | built | `applies_to` is read and block schemas are matched and checked (`a_note_schema_matches_notes_only_and_a_block_schema_blocks_only`, `a_block_schema_reports_on_the_block_that_matches_it`); their types and merge modes do not yet compose into inherited values |
+| REQ-PRP-16 | built | Block schemas are matched, checked and applied to inherited values (`a_note_schema_matches_notes_only_and_a_block_schema_blocks_only`, `a_block_schema_reports_on_the_block_that_matches_it`, `a_block_schema_merge_mode_applies_to_the_value_inherited_at_that_block`); their formulas are not computed and the editor's field list follows the note's schemas |
 | REQ-PRP-17 | verified | `declared_task_statuses_drive_rollups_diagnostics_and_reload`, `open_tasks_are_not_undeclared_with_or_without_a_status_file` (CI) |
 | REQ-PRP-18 | verified | `declared_task_statuses_drive_rollups_diagnostics_and_reload` (CI) |
 | REQ-PRP-19 | verified | `effective_properties_report_the_structural_axis_and_defer_declared_axes` (CI) |

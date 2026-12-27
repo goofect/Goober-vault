@@ -1165,7 +1165,8 @@ fn layout_edits_handle_empty_bom_crlf_unicode_and_size_boundaries() {
     let valid = br#"{"format":2,"id":"main","root":{"tabs":[]}}"#;
     let mut bom = b"\xef\xbb\xbf".to_vec();
     bom.extend_from_slice(valid);
-    assert!(apply_layout_edit(&bom, "main", edit.clone()).is_err());
+    let edited = apply_layout_edit(&bom, "main", edit.clone()).unwrap();
+    assert!(edited.starts_with(b"\xef\xbb\xbf{"));
 
     let crlf = std::str::from_utf8(valid)
         .unwrap()

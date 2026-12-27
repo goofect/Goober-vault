@@ -25,7 +25,7 @@ pub fn apply_layout_edit(bytes: &[u8], id: &str, edit: LayoutEdit) -> Result<Vec
     if original.read_only {
         return Err("a layout with a newer format cannot be edited".into());
     }
-    let mut raw = serde_json::from_slice::<OrderedLayoutValue>(bytes)
+    let mut raw = serde_json::from_slice::<OrderedLayoutValue>(super::parse::without_bom(bytes))
         .map_err(|error| format!("layout JSON is invalid: {error}"))?;
     // A copy of a node carries its existing reader issues along; every other edit must not add any.
     let copies_existing_issues = matches!(edit, LayoutEdit::DuplicateNode { .. });
@@ -90,6 +90,9 @@ pub fn apply_layout_edit(bytes: &[u8], id: &str, edit: LayoutEdit) -> Result<Vec
     let mut edited = serde_json::to_vec_pretty(&raw)
         .map_err(|error| format!("layout JSON could not be encoded: {error}"))?;
     edited.push(b'\n');
+    if super::parse::without_bom(bytes).len() < bytes.len() {
+        edited.splice(0..0, *b"\xEF\xBB\xBF");
+    }
     if edited.len() as u64 > MAX_LAYOUT_BYTES {
         return Err(format!(
             "layout file exceeds the {MAX_LAYOUT_BYTES}-byte size limit"
@@ -203,9 +206,11 @@ pub fn apply_layout_maker_edit(
             )
         };
         let base_value =
-            serde_json::from_slice::<OrderedLayoutValue>(base).map_err(|_| conflict())?;
+            serde_json::from_slice::<OrderedLayoutValue>(super::parse::without_bom(base))
+                .map_err(|_| conflict())?;
         let current_value =
-            serde_json::from_slice::<OrderedLayoutValue>(current).map_err(|_| conflict())?;
+            serde_json::from_slice::<OrderedLayoutValue>(super::parse::without_bom(current))
+                .map_err(|_| conflict())?;
         for region in layout_edit_regions(&edit) {
             let before = layout_value_at_path(&base_value, &region);
             let now = layout_value_at_path(&current_value, &region);
