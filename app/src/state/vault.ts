@@ -10,6 +10,7 @@ import { clearExtensions, refreshExtensions } from "../features/extensions/regis
 import { deliverQueryDelta } from "../features/rules";
 import { loadActiveTheme } from "../features/theme/apply";
 import { isReferenceLink, openReference } from "../features/library/state";
+import { splitRelation } from "../features/editor/typedLink";
 import { setDefineRelationRequest, setDefineTypeRequest } from "../features/definitions/dialogState";
 
 const LAST_FOLDER = "notes.lastFolder"; // a preference only; the vault holds all content
@@ -415,7 +416,9 @@ export function notePathChanged(path: string) {
 }
 
 /** Follows a [[wikilink]] or relative Markdown link from the open note. */
-export async function followLink(target: string, onMissing?: () => Promise<void> | void) {
+export async function followLink(written: string, onMissing?: () => Promise<void> | void) {
+  // A link value can still hold the relation it states: `supports:: Alpha` names Alpha.
+  const { target } = splitRelation(written);
   if (isReferenceLink(target)) {
     openReference(target);
     return;

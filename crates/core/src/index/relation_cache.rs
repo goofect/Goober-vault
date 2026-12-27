@@ -200,6 +200,7 @@ pub(super) fn refresh_relation_caches(
         let has_relations: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM relation_edges)
                  OR EXISTS(SELECT 1 FROM cache_relation_edges)
+                 OR EXISTS(SELECT 1 FROM links WHERE relation IS NOT NULL)
                  OR EXISTS(SELECT 1 FROM field_rules
                             WHERE mirror IS NOT NULL OR relation=1)
                  OR EXISTS(SELECT 1 FROM properties
@@ -313,7 +314,7 @@ pub(super) fn refresh_relation_caches(
         };
         let query = format!(
             "SELECT f.path,p.key,NULLIF(p.scope_id,p.file_id),p.value_type,p.value_text,p.value_json,
-                    p.byte_start,p.byte_end,f.file_id
+                    p.byte_start,p.byte_end,f.file_id,p.origin
              FROM properties p JOIN files f ON f.file_id=p.file_id
              WHERE p.conflict=0 AND p.value_type IN ('link','list') {source_filter}
              ORDER BY f.path,p.key,NULLIF(p.scope_id,p.file_id),p.prop_id"
@@ -331,6 +332,7 @@ pub(super) fn refresh_relation_caches(
                     row.get::<_, Option<u32>>(6)?,
                     row.get::<_, Option<u32>>(7)?,
                     row.get::<_, String>(8)?,
+                    row.get::<_, String>(9)?,
                 ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -344,7 +346,8 @@ pub(super) fn refresh_relation_caches(
             .collect::<rusqlite::Result<HashSet<_>>>()?
         };
         let mut pending = Vec::new();
-        for (_, predicate, block_id, value_type, text, json, byte_start, byte_end, file_id) in rows
+        for (_, key, block_id, value_type, text, json, byte_start, byte_end, file_id, origin) in
+            rows
         {
             let Some(value) = relation_property_value(&value_type, text, json) else {
                 continue;
@@ -352,20 +355,26 @@ pub(super) fn refresh_relation_caches(
             // A declared relation may name its targets without brackets. An undeclared list
             // counts only its `[[...]]` items.
             let targets = if value_type != "list"
-                || predicates.definitions.contains_key(&predicate)
-                || relation_fields.contains(&(file_id.clone(), predicate.clone()))
+                || predicates.definitions.contains_key(&key)
+                || relation_fields.contains(&(file_id.clone(), key.clone()))
             {
-                relation_link_targets(&value)
+                typed_link_targets(&value)
             } else {
                 bracketed_link_targets(&value)
             };
-            for target_text in targets {
+            for (relation, target_text) in targets {
+                // A typed link states its own relation, not the property's. One in the body
+                // is read from the link itself below, so only front matter adds it here.
+                if relation.is_some() && origin != "frontmatter" {
+                    continue;
+                }
+                let predicate = relation.unwrap_or_else(|| key.clone());
                 let target_path = vault
                     .resolve_link(&link_name(&target_text, LinkKind::Wikilink))
                     .filter(|entry| entry.kind == EntryKind::Note)
                     .map(|entry| entry.path.clone());
                 pending.push(PendingEdge {
-                    predicate: predicate.clone(),
+                    predicate,
                     source_file_id: file_id.clone(),
                     target_path,
                     target_text,
@@ -376,6 +385,41 @@ pub(super) fn refresh_relation_caches(
                     promoted_span: None,
                 });
             }
+        }
+        // `[[name:: target]]` links in the body (REQ-ONT-35).
+        let link_filter = if full_rebuild {
+            ""
+        } else {
+            "AND f.path IN (SELECT path FROM relation_dirty_paths)"
+        };
+        let links = {
+            let mut stmt = tx.prepare_cached(&format!(
+                "SELECT l.relation,f.file_id,l.target_raw,l.source_block_id,l.byte_start,l.byte_end
+                   FROM links l JOIN files f ON f.file_id=l.source_file_id
+                  WHERE l.relation IS NOT NULL {link_filter}
+                  ORDER BY f.path,l.link_id"
+            ))?;
+            stmt.query_map([], |row| {
+                Ok(PendingEdge {
+                    predicate: row.get(0)?,
+                    source_file_id: row.get(1)?,
+                    target_path: None,
+                    target_text: row.get(2)?,
+                    origin: "authored",
+                    block_id: row.get(3)?,
+                    byte_start: row.get(4)?,
+                    byte_end: row.get(5)?,
+                    promoted_span: None,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        for mut edge in links {
+            edge.target_path = vault
+                .resolve_link(&link_name(&edge.target_text, LinkKind::Wikilink))
+                .filter(|entry| entry.kind == EntryKind::Note)
+                .map(|entry| entry.path.clone());
+            pending.push(edge);
         }
         authored_edges = pending;
     }
@@ -406,7 +450,8 @@ pub(super) fn refresh_relation_caches(
                             AND h.heading_path IS NOT NULL
                           ORDER BY a.depth LIMIT 1)
                    FROM links l JOIN files f ON f.file_id=l.source_file_id
-                  WHERE l.wiki=1 AND l.kind='wikilink' AND l.source_block_id IS NOT NULL
+                  WHERE l.wiki=1 AND l.kind='wikilink' AND l.relation IS NULL
+                    AND l.source_block_id IS NOT NULL
                     AND l.byte_start IS NOT NULL AND l.byte_end IS NOT NULL {source_filter}
                   ORDER BY f.path,l.link_id"
         );
