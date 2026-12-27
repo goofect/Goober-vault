@@ -3040,6 +3040,7 @@ dependencies = [
  "notes-core",
  "notes-ext",
  "notes-library",
+ "objc2-foundation",
  "percent-encoding",
  "rusqlite",
  "serde",
