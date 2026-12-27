@@ -5,6 +5,7 @@ import { createSignal } from "solid-js";
 import { errorText, host } from "../../host";
 import type { FreeFormCssLoad } from "../../host";
 import { notifyAppearanceChanged } from "../../state/appearance";
+import { installGuard } from "./guard";
 import { setState } from "../../state/vault";
 
 const nothing: FreeFormCssLoad = { enabled: false, safe_start: false, css: "", theme_css: "", hash: "", keep_previous: false };
@@ -16,6 +17,10 @@ let request = 0;
 const [cssOn, setCssOn] = createSignal(false);
 /** This device applies the vault's own stylesheet. */
 export const freeFormCssOn = cssOn;
+
+// Its own way back, which the stylesheet cannot reach (REQ-WRK-61).
+installGuard(() => applied !== null, () => void setFreeFormCssEnabled(false).catch((error: unknown) =>
+  setState("error", `Free-form CSS could not be turned off: ${errorText(error)}`)));
 
 /** The theme's own file goes under the vault's, whatever their selectors. */
 const layered = ({ theme_css, css }: FreeFormCssLoad) => `@layer theme-css {\n${theme_css}\n}\n@layer user-override {\n${css}\n}`;

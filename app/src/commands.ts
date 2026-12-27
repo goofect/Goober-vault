@@ -74,7 +74,7 @@ function switchFreeFormCss(enabled: boolean) {
     (loaded) => setState("notice", loaded.safe_start
       ? "Free-form CSS applies after a normal start. This is a safe start."
       : enabled
-        ? "Free-form CSS is on for this device. It comes from .notes-app/themes/free-form.css."
+        ? `Free-form CSS is on for this device. It comes from .notes-app/themes/free-form.css. ${isMac ? "Cmd" : "Ctrl"}, Alt, Shift and Backspace turn it off.`
         : "Free-form CSS is off for this device."),
     (error: unknown) => setState("error", `Free-form CSS could not be turned ${enabled ? "on" : "off"}: ${errorText(error)}`),
   );
