@@ -6,6 +6,8 @@ How the `COL` rules of [the rulebook](../implementation-roadmap.md#col-canvas-an
 
 A canvas is a saved view with card positions. Cards are notes or blocks bound to their identity. It draws with Canvas2D and the DOM, and uses WebGPU for lines when a device is there (`REQ-COL-01`). A card mounts an editor only while focused (`REQ-COL-02`). Drawing a connection is a view write-back, so it follows the rules under Queries and views. Moves and JSON Canvas files are `REQ-COL-03` and `REQ-COL-04`.
 
+Dragging the background scrolls the canvas (`REQ-COL-10`). A text card is edited by double-clicking it or with its pencil button: the text is saved when the box loses focus or on Cmd or Ctrl with Enter, Escape leaves it as it was, and an emptied box keeps the old text. The arrows a canvas file holds are drawn straight from border to border with their labels and arrowheads. The sides a file names for them are kept but not yet followed.
+
 ## Collaboration
 
 Co-editing uses Yrs logs. The synced `.notes-app/collab.json` names the shared folders or the whole vault (`REQ-COL-05`). One device holds a lease and writes the Markdown file (`REQ-COL-06`). Undo is scoped to the client (`REQ-COL-07`). When histories start from different text, the person decides (`REQ-COL-08`). Retries follow `REQ-COL-09`.

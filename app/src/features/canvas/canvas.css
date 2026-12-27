@@ -27,6 +27,31 @@
     scroll-behavior: auto;
   }
 
+  .spatial-canvas-viewport {
+    cursor: grab;
+  }
+
+  .spatial-canvas-viewport[data-panning] {
+    cursor: grabbing;
+    user-select: none;
+  }
+
+  .spatial-canvas-viewport [data-canvas-node-id] {
+    cursor: auto;
+  }
+
+  .spatial-canvas-card-input {
+    flex: 1;
+    min-height: 0;
+    margin: 0;
+    padding: calc(2 * var(--space));
+    border: 0;
+    resize: none;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+  }
+
   .spatial-canvas-viewport:focus-visible {
     outline: var(--border-width) solid var(--focus-ring);
     outline-offset: calc(-1 * var(--border-width));
@@ -428,6 +453,7 @@
     display: flex;
     gap: var(--space);
   }
+  .spatial-canvas-edit-control,
   .spatial-canvas-remove-control {
     flex: 0 0 auto;
     min-width: calc(11 * var(--space));

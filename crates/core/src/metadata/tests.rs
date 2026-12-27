@@ -2769,3 +2769,49 @@ fn setting_an_empty_list_item_keeps_its_comment_apart() {
         }
     }
 }
+
+#[test]
+fn a_note_schema_matches_notes_only_and_a_block_schema_blocks_only() {
+    let schema = |id: &str, applies_to: &str| {
+        (
+            id.to_string(),
+            serde_json::json!({
+                "$id": id,
+                "required": ["owner"],
+                "x-notes": {
+                    "applies_to": applies_to,
+                    "match": [{"tag": "fixture_tag"}, {"folder": "**"}]
+                }
+            }),
+        )
+    };
+    let registry = SchemaRegistry::from_json_documents([
+        schema("for-note", "note"),
+        schema("for-block", "block"),
+        schema("for-both", "both"),
+    ]);
+    let tags = ["fixture_tag".to_string()];
+    assert_eq!(
+        registry.resolve_with_tags("Alpha.md", &[], &tags).matched,
+        ["for-both", "for-note"]
+    );
+    assert_eq!(
+        registry.resolve_block(&[], &tags).matched,
+        ["for-block", "for-both"]
+    );
+    // A folder selector never matches a block.
+    assert!(registry.resolve_block(&[], &[]).matched.is_empty());
+}
+
+#[test]
+fn removing_the_last_block_list_item_leaves_no_blank_line() {
+    for newline in ["\n", "\r\n"] {
+        let source =
+            "---\nentries:\n  - one\n  - two\nowner: Alpha\n---\nBody.\n".replace('\n', newline);
+        let changed = patched(&source, "entries", PropertyPatch::RemoveListItem(1)).unwrap();
+        assert_eq!(
+            changed,
+            "---\nentries:\n  - one\nowner: Alpha\n---\nBody.\n".replace('\n', newline)
+        );
+    }
+}

@@ -52,7 +52,8 @@ pub(super) fn selector_property_matches(
 
 pub(super) fn selector_matches(
     selector: &MatchSelector,
-    path: &str,
+    // None for a block, which a folder selector never matches.
+    path: Option<&str>,
     properties: &[ExtractedProperty],
     tags: &[String],
 ) -> bool {
@@ -73,7 +74,7 @@ pub(super) fn selector_matches(
             } else {
                 format!("{}/**", folder.trim_end_matches('/'))
             };
-            glob_match(&pattern, path)
+            path.is_some_and(|path| glob_match(&pattern, path))
         }
         MatchSelector::All(items) => {
             !items.is_empty()
@@ -140,7 +141,7 @@ pub(super) fn folder_specificities(
                 .filter(|segment| !segment.contains('*') && !segment.is_empty())
                 .count();
             let wildcards = folder.matches('*').count();
-            if selector_matches(selector, path, &[], &[]) {
+            if selector_matches(selector, Some(path), &[], &[]) {
                 vec![(
                     usize::MAX - literal_segments,
                     wildcards,

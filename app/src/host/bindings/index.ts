@@ -29,6 +29,7 @@ export type * from "./CanvasMoveRequest";
 export type * from "./CanvasNode";
 export type * from "./CanvasNodeKind";
 export type * from "./CanvasPosition";
+export type * from "./CanvasTextEdit";
 export type * from "./CatalogDeviceState";
 export type * from "./CatalogSyncState";
 export type * from "./CitingNote";

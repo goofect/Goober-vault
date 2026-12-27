@@ -8148,6 +8148,7 @@ fn canvas_cards_are_added_bound_to_note_identity_and_removed_without_touching_no
                 },
             ],
             remove: vec!["text".into()],
+            texts: Vec::new(),
         })
         .unwrap();
     let nodes = &saved.view.canvas.nodes;
@@ -8176,6 +8177,7 @@ fn canvas_cards_are_added_bound_to_note_identity_and_removed_without_touching_no
             y: 0,
         }],
         remove: Vec::new(),
+        texts: Vec::new(),
     });
     assert!(matches!(missing, Err(Error::InvalidQuery(_))));
     let stale = session.save_canvas_edits(crate::views::CanvasEditRequest {
@@ -8183,6 +8185,7 @@ fn canvas_cards_are_added_bound_to_note_identity_and_removed_without_touching_no
         expected_hash: read.hash,
         add: Vec::new(),
         remove: vec![nodes[1].id.clone()],
+        texts: Vec::new(),
     });
     assert!(matches!(stale, Err(Error::StalePlan(_))));
     assert_eq!(
@@ -11700,4 +11703,30 @@ fn a_concept_card_shows_its_labels_replacement_and_mappings_both_ways() {
     assert!(problems.iter().any(|p| p.code == "concept_mapping_stale"));
     assert_eq!(session.concept_card("topics:none").unwrap(), None);
     assert_eq!(session.concept_card("no-scheme").unwrap(), None);
+}
+
+#[test]
+fn a_text_card_takes_new_text_and_keeps_the_rest_of_the_view() {
+    let dir = tempfile::tempdir().unwrap();
+    write_canvas_view(
+        &dir,
+        "[{ \"id\": \"text\", \"type\": \"text\", \"text\": \"Item\", \"x\": 3, \"y\": 4, \"width\": 10, \"height\": 10, \"color\": \"1\" }]",
+    );
+    let (_index_dir, session, _events) = open(&dir);
+    let read = session.read_saved_view("spatial").unwrap();
+    let saved = session
+        .save_canvas_edits(crate::views::CanvasEditRequest {
+            view_id: "spatial".into(),
+            expected_hash: read.hash,
+            add: Vec::new(),
+            remove: Vec::new(),
+            texts: vec![crate::views::CanvasTextEdit {
+                node_id: "text".into(),
+                text: "Changed".into(),
+            }],
+        })
+        .unwrap();
+    let card = &saved.view.canvas.nodes[0];
+    assert_eq!(card.text.as_deref(), Some("Changed"));
+    assert_eq!((card.x, card.y, card.color.as_deref()), (3, 4, Some("1")));
 }

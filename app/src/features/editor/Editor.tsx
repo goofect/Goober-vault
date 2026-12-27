@@ -634,7 +634,9 @@ export function Editor(props: EditorProps) {
                   Nothing has been overwritten.
                 </p>
                 <div class="editor-actions">
-                  <button class="editor-action" onClick={() => void session()?.reloadFromDisk()}>
+                  <button class="editor-action" onClick={async () => {
+                    if (await host.askYesNo("Discard what you typed and use the version on disk? This cannot be undone.", "Use the disk version?")) await session()?.reloadFromDisk();
+                  }}>
                     Use the disk version
                   </button>
                   <button class="editor-action" data-kind="danger" onClick={() => void session()?.keepMine()}>

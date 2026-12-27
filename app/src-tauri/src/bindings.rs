@@ -59,7 +59,7 @@ use notes_core::view_block::{
     ViewBlockSeverity, ViewBlockTarget,
 };
 use notes_core::views::{
-    CanvasCardAdd, CanvasEditRequest, CanvasMoveRequest, LayoutPanelViewSaveRequest,
+    CanvasCardAdd, CanvasEditRequest, CanvasMoveRequest, CanvasTextEdit, LayoutPanelViewSaveRequest,
 };
 use notes_core::views::{
     IntrinsicFileField, LayoutPanelViewRequest, SavedViewConnect, SavedViewDiagnostic,
@@ -395,6 +395,7 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         CanvasMoveRequest,
         CanvasCardAdd,
         CanvasEditRequest,
+        CanvasTextEdit,
     ];
 
     for entry in std::fs::read_dir(out_dir)? {

@@ -2698,6 +2698,15 @@ A transient sync failure MUST retry after 250 ms, doubling to 30 s with 20% jitt
 - **Approval:** approved
 - **Detail:** [Canvas and collaboration](spec/canvas-and-collaboration.md#collaboration)
 
+#### REQ-COL-10: A canvas is read and written on screen
+
+Dragging the background MUST scroll the canvas, a text card's text MUST be editable in place, and the arrows a canvas file holds MUST be drawn between their cards.
+
+- **Done when:** `a_text_card_takes_new_text_and_keeps_the_rest_of_the_view` and the tests "saves a text card's new text when the box loses focus", "scrolls the viewport until the button is let go" and "joins two cards by their IDs, with the arrowheads it asks for" pass.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Canvas and collaboration](spec/canvas-and-collaboration.md#the-canvas)
+
 ### LIB: Encyclopedia Library
 
 #### REQ-LIB-01: Reference works are never changed

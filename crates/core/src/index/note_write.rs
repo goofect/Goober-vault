@@ -604,21 +604,41 @@ pub(super) fn write_note(
              VALUES(?1,?2,?3,?4,'metadata',?5,?6,?7,?8)",
         )?;
         for diagnostic in schema_diagnostics {
-            let severity = if diagnostic.code.ends_with("_info") {
-                "info"
-            } else {
-                "warning"
-            };
             diag_stmt.execute(params![
                 id,
                 diagnostic.code,
-                severity,
+                severity(&diagnostic.code),
                 diagnostic.message,
                 diagnostic.schema_id,
                 diagnostic.key,
                 diagnostic.span.as_ref().map(|span| span.start),
                 diagnostic.span.as_ref().map(|span| span.end),
             ])?;
+        }
+        if options.schemas.describes_blocks() {
+            let diagnostics = block_schema_diagnostics(
+                options.schemas,
+                analysis,
+                options.block_ids,
+                &metadata.properties,
+            );
+            let mut stmt = tx.prepare_cached(
+                "INSERT INTO diagnostics(file_id,scope_id,code,severity,message,source_tag,schema_id,key,byte_start,byte_end)
+                 VALUES(?1,?2,?3,?4,?5,'metadata',?6,?7,?8,?9)",
+            )?;
+            for (block_id, diagnostic) in diagnostics {
+                stmt.execute(params![
+                    id,
+                    block_id,
+                    diagnostic.code,
+                    severity(&diagnostic.code),
+                    diagnostic.message,
+                    diagnostic.schema_id,
+                    diagnostic.key,
+                    diagnostic.span.as_ref().map(|span| span.start),
+                    diagnostic.span.as_ref().map(|span| span.end),
+                ])?;
+            }
         }
         for (key, field) in &resolved.fields {
             if let Some(source) = &field.formula {
@@ -773,4 +793,67 @@ fn search_values(value: &serde_json::Value, into: &mut Vec<String>) {
         serde_json::Value::Object(map) => map.values().for_each(|item| search_values(item, into)),
         _ => {}
     }
+}
+
+fn severity(code: &str) -> &'static str {
+    if code.ends_with("_info") {
+        "info"
+    } else {
+        "warning"
+    }
+}
+
+/// What the block schemas say about each block that has properties or tags of its own.
+fn block_schema_diagnostics(
+    schemas: &crate::metadata::SchemaRegistry,
+    analysis: &crate::markdown::Analysis,
+    block_ids: &[String],
+    properties: &[crate::metadata::ExtractedProperty],
+) -> Vec<(String, crate::metadata::SchemaDiagnostic)> {
+    // A tag belongs to the smallest block its line is in.
+    let mut tags = HashMap::<usize, Vec<String>>::new();
+    for tag in &analysis.tags {
+        let owner = analysis
+            .blocks
+            .iter()
+            .filter(|block| (block.line_start..=block.line_end).contains(&tag.line))
+            .min_by_key(|block| (block.line_end - block.line_start, block.kind == "list"));
+        if let Some(block) = owner {
+            tags.entry(block.ordinal as usize)
+                .or_default()
+                .push(tag.name.clone());
+        }
+    }
+    let mut found = Vec::new();
+    for (ordinal, block_id) in block_ids.iter().enumerate() {
+        let own = properties
+            .iter()
+            .filter(|property| property.block_id.as_ref() == Some(block_id))
+            .map(|property| crate::metadata::ExtractedProperty {
+                block_id: None,
+                ..property.clone()
+            })
+            .collect::<Vec<_>>();
+        let tags = tags.get(&ordinal).map(Vec::as_slice).unwrap_or_default();
+        if own.is_empty() && tags.is_empty() {
+            continue;
+        }
+        let resolved = schemas.resolve_block(&own, tags);
+        if resolved.matched.is_empty() {
+            continue;
+        }
+        let metadata = crate::metadata::Metadata {
+            properties: own,
+            diagnostics: Vec::new(),
+        };
+        let checked = schemas.validate(&resolved, &metadata);
+        found.extend(
+            resolved
+                .diagnostics
+                .into_iter()
+                .chain(checked)
+                .map(|diagnostic| (block_id.clone(), diagnostic)),
+        );
+    }
+    found
 }

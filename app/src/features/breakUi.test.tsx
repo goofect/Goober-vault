@@ -115,7 +115,8 @@ describe("sidebar", () => {
     hostMock.tagList.mockResolvedValue([{ name: `topic/${"t".repeat(80)}`, notes: 1200 }]);
     dispose = render(() => <Sidebar />, root);
     await settle();
-    expect(root.querySelector<HTMLElement>(".tag-row")!.title).toBe(`#topic/${"t".repeat(80)} (1200)`);
+    // The first row is the parent, which no note is tagged with.
+    expect([...root.querySelectorAll<HTMLElement>(".tag-row")].map((row) => row.title)).toEqual(["#topic", `#topic/${"t".repeat(80)} (1200)`]);
     setState("sidebarView", "files");
   });
 });
