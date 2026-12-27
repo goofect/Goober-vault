@@ -581,7 +581,8 @@ export class EditorSession {
     try {
       doc = await this.backend.read(this.path());
     } catch (e) {
-      if (!NOT_FOUND_CODES.has(hostErrorCode(e) ?? "")) this.fail(e);
+      // Still "removed": with no revision, an error banner could offer no working choice.
+      if (!NOT_FOUND_CODES.has(hostErrorCode(e) ?? "")) console.error("Unable to read the returned note", e);
       return;
     }
     if (this.base) return; // another event got here first
@@ -927,7 +928,7 @@ export class EditorSession {
           this.setStatus({ kind: this.dirty ? "dirty" : "clean" });
           if (this.dirty) {
             this.scheduleAutosave();
-            if (this.drafts.stored) this.drafts.poke(); // the stored copy is behind
+            void this.drafts.drop(); // a stored copy would now be older than the file
           }
         } else {
           this.conflict("save_rejected", r.disk);

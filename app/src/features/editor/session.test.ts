@@ -799,6 +799,29 @@ describe("drafts of text that cannot be saved", () => {
     expect([...drafts]).toEqual([]);
   });
 
+  it("keeps no draft older than the file once saving works again while typing goes on", async () => {
+    const { disk, buf, s, drafts } = await setupDrafts();
+    const save = disk.save.bind(disk);
+    disk.save = async () => { throw { code: "io", message: "not permitted" }; };
+    buf.type("!");
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(drafts.get("Note.md")).toBe("hello!");
+    let open!: () => void;
+    disk.gate = new Promise((r) => (open = r));
+    disk.save = save;
+    buf.type("2");
+    const saving = s.save();
+    buf.type("3"); // still unsaved when the save lands
+    open();
+    disk.gate = null;
+    await saving;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(disk.text).toBe("hello!2");
+    const stored = drafts.get("Note.md");
+    expect(stored === undefined || stored === "hello!23").toBe(true);
+    await s.close();
+  });
+
   it("drops the draft when the person takes the disk version or keeps theirs", async () => {
     for (const choose of ["reloadFromDisk", "keepMine"] as const) {
       const { s, drafts } = await conflicted();
@@ -880,6 +903,20 @@ describe("a kept draft of a note that was gone when it was reopened", () => {
     await s.checkDisk();
     expect(s.status().kind).toBe("clean");
     expect(s.dirty).toBe(false);
+  });
+
+  it("stays removed, and can be tried again, when the returned file cannot be read yet", async () => {
+    const { disk, s } = await reopenedMissing();
+    const read = disk.read.bind(disk);
+    disk.read = async () => { throw { code: "io", message: "busy" }; };
+    await s.checkDisk();
+    await s.handleEvent({ type: "file_changed", path: "Note.md", revision: rev(disk.hash) });
+    expect(s.status()).toMatchObject({ kind: "conflict", reason: "removed" });
+    disk.read = read;
+    await s.checkDisk();
+    expect(s.status()).toMatchObject({ kind: "conflict", reason: "changed_on_disk" });
+    await s.keepMine();
+    expect(disk.text).toBe("base DIRTY");
   });
 
   it("stays removed while the file is still missing", async () => {
