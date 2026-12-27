@@ -734,3 +734,20 @@ describe("the command list", () => {
     expect(listed()).toContain("note.copy_id");
   });
 });
+
+describe("a shortcut on a bracket key", () => {
+  afterEach(() => setState("keymapFile", null));
+
+  it("runs whether Shift leaves the key as the bracket or the brace", () => {
+    setState("keymapFile", { bindings: [{ chord: "mod+shift+]", command: "toggle-density", when: null }], diagnostics: [] });
+    const isMac = navigator.platform.toLowerCase().includes("mac");
+    const run = vi.spyOn(commands.find((command) => command.id === "toggle-density")!, "run").mockImplementation(() => {});
+    const uninstall = installKeys();
+    for (const key of ["]", "}"]) {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key, code: "BracketRight", shiftKey: true, metaKey: isMac, ctrlKey: !isMac }));
+    }
+    expect(run).toHaveBeenCalledTimes(2);
+    run.mockRestore();
+    uninstall();
+  });
+});

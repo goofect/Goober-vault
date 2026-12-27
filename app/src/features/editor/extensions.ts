@@ -277,6 +277,15 @@ function addProperties(view: EditorView): boolean {
   return true;
 }
 
+/** Whether a point is on a line's own text, not beside, below or between lines. */
+function onText(view: EditorView, pos: number, x: number, y: number): boolean {
+  const line = view.state.doc.lineAt(pos);
+  if (!line.length) return false;
+  const start = view.coordsAtPos(line.from);
+  const end = view.coordsAtPos(line.to);
+  return !!start && !!end && x >= start.left && y >= start.top && y <= end.bottom && (y < end.top || x <= end.right);
+}
+
 /** The note editor: live preview over plain Markdown (see livePreview.ts). */
 export function noteEditorExtensions(hooks: EditorHooks): Extension[] {
   let blockDragGhost: HTMLElement | undefined;
@@ -363,6 +372,8 @@ export function noteEditorExtensions(hooks: EditorHooks): Extension[] {
         if (pos === null) return false;
         const { from, to } = view.state.selection.main;
         if (from !== to && pos >= from && pos <= to) return false;
+        // On the text itself the system's menu stays (cut, copy, paste, spelling).
+        if (!keyboard && onText(view, pos, e.clientX, e.clientY)) return false;
         const at = keyboard ? view.coordsAtPos(pos) : { left: e.clientX, bottom: e.clientY };
         if (!at) return false;
         if (!keyboard) view.dispatch({ selection: { anchor: pos } });

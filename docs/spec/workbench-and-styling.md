@@ -70,6 +70,8 @@ A dock may carry `size`, its share of the window from 0.02 to 0.9. Without one i
 
 **A space's menu.** A right click on a space's tabs, buttons or background offers what the buttons do: fill the window, fold to a strip and, in a vault that can be written, style the space (`REQ-WRK-54`). A right click on a text field, the editor, selected text, a link, a picture or anything with a menu of its own is left to it.
 
+**The text's menu.** A right click on a note's own text gets the system's menu, with cut, copy, paste and spelling. A right click beside a line, or the Menu key, offers "Extract to note".
+
 **Names for your CSS.** A space, a dock or a floating piece may carry `hooks`, such as `"hooks": ["alpha"]`, with up to eight names, each a lowercase letter and then up to 31 lowercase letters, digits and hyphens (`REQ-WRK-64`). Each shows as `data-hook` on what carries it, for the [free-form CSS](../free-form-css.md#18-hooks-contract). A name that cannot be used is reported as `layout_hooks_invalid` and left out. The app gives no name a meaning. In Arrange, the panel of a space or floating piece has a "CSS names" box for them, separated by spaces or commas; a list with a name that cannot be used changes nothing. A dock's names are those of the space that shows it.
 
 **Keeping a size.** A space or a dock may carry `keep`, such as `"keep": { "width": 240 }`, with a width, a height, or both, from 20 to 10,000 pixels (`REQ-WRK-29`). When the window changes size, it keeps that and the others share the rest in their own proportion. A width kept by one space holds for the whole column it is in, and a height for the whole row. It gives way only when a space that stretches would get under 100 pixels, or when every space in the row keeps its size. A dock uses the direction it is sized in, takes at most half the window, and `keep` goes before `size`. A value that cannot be used is reported as `layout_keep_invalid`, and the space stretches. Dragging a space that keeps its size stores the new pixels in this device's `kept_sizes`.
@@ -182,7 +184,7 @@ One note fills a note space, as before. Asking for a new tab keeps the note in f
 | Do this | And this happens |
 | --- | --- |
 | Ctrl or Cmd and click a link or a file, click it with the middle button, or choose "Open in new tab" in a file's menu | The note opens in a new tab after the one in front. Ctrl or Cmd with Enter does the same in the file tree |
-| Choose a tab, or `tab.next` and `tab.previous` (Ctrl or Cmd with Page Down and Page Up) | That note comes forward |
+| Choose a tab, or `tab.next` and `tab.previous` (Ctrl with Page Down and Page Up; on a Mac, Cmd+Shift+] and Cmd+Shift+[) | That note comes forward |
 | Choose a tab's cross, click it with the middle button, or `tab.close` (Ctrl or Cmd and W) | The tab closes and the one to its right comes forward, or else the one to its left |
 | `tab.reopen` (Ctrl or Cmd, Shift and T) | The last closed note opens in a new tab |
 | Drag a tab, or `tab.move_left` and `tab.move_right` (with Shift and Page Up or Down) | The tab moves |
