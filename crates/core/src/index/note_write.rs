@@ -148,6 +148,7 @@ pub(super) fn write_note(
             tx.execute("DELETE FROM tags WHERE file_id=?1", [id])?;
             tx.execute("DELETE FROM aliases WHERE file_id=?1", [id])?;
             tx.execute("DELETE FROM links WHERE source_file_id=?1", [id])?;
+            tx.execute("DELETE FROM reference_links WHERE source_file_id=?1", [id])?;
             let fts_rowid: i64 = tx.query_row(
                 "SELECT fts_rowid FROM files WHERE file_id=?1",
                 [id],
@@ -711,6 +712,12 @@ pub(super) fn write_note(
             l.kind == LinkKind::Embed,
             l.relation,
         ])?;
+    }
+    let mut stmt = tx.prepare_cached(
+        "INSERT INTO reference_links(source_file_id, work_id, article_id, line) VALUES(?1, ?2, ?3, ?4)",
+    )?;
+    for c in &analysis.citations {
+        stmt.execute(params![id, c.work_id, c.article_id, c.line])?;
     }
     let fm_value = fm.and_then(|f| f.value.as_ref());
     let mut stmt =

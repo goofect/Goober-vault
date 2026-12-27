@@ -366,5 +366,5 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-LIB-06 | built | A `ref:` link is external to the index; no test names the counts |
 | REQ-LIB-07 | verified | `excerpts_quote_and_credit` (CI) |
 | REQ-LIB-08 | verified | "drops an answer that a newer question overtook" in `library.test.tsx` (CI) |
-| REQ-LIB-09 | not built | No `reference_links` table exists |
+| REQ-LIB-09 | verified | `notes_citing_a_work_are_listed_apart_from_note_links`; `library.test.tsx` |
 | REQ-LIB-10 | waiting | Deferred |

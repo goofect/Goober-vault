@@ -4,8 +4,9 @@
 
 import { createEffect, createResource, createSignal, For, on, Show } from "solid-js";
 import { libraryApi } from "../../host/api/library";
-import { errorText } from "../../host";
+import { errorText, host } from "../../host";
 import type { ArticleView } from "../../host";
+import { openNote } from "../../state/vault";
 import { currentNoteEditor, insertIntoEditor } from "./editorBridge";
 import { libraryReaderHref, openReference } from "./state";
 import { parseRef } from "./refs";
@@ -61,6 +62,12 @@ export function ReaderPanel() {
     if (!target) throw { message: `Not a library link: ${href}` };
     return libraryApi.libraryArticle(target.workId, target.articleId);
   });
+
+  // Asked again for each article, so a citation added since shows up on the next one.
+  const [citing] = createResource(
+    () => (article.error ? undefined : article()),
+    (shown) => host.linkCitingNotes(shown.work_id),
+  );
 
   function attach(frame: HTMLIFrameElement) {
     const doc = frame.contentDocument;
@@ -126,6 +133,22 @@ export function ReaderPanel() {
                     <ul class="library-reasons" aria-label="Categories">
                       <For each={shown().categories}>{(name) => <li class="library-reason">{name}</li>}</For>
                     </ul>
+                  </Show>
+                  <Show when={!citing.error && citing.latest?.length}>
+                    <details class="library-citing">
+                      <summary>Notes citing this work ({citing.latest!.length})</summary>
+                      <ul>
+                        <For each={citing.latest}>
+                          {(note) => (
+                            <li>
+                              <button type="button" onClick={() => void openNote(note.source_path, note.line)}>
+                                {note.source_path.replace(/\.md$/i, "")}, line {note.line}
+                              </button>
+                            </li>
+                          )}
+                        </For>
+                      </ul>
+                    </details>
                   </Show>
                   <p>
                     {shown().attribution ?? shown().work_name}. License: {shown().license ?? "not declared by the work"}.

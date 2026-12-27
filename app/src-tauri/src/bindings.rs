@@ -72,15 +72,15 @@ use notes_core::views::{
 use notes_core::{
     Backlink, BlockAnchor, BlockExtractPlanSummary, BlockMoveChangedNote, BlockMoveDestination,
     BlockMoveFinish, BlockMovePlanSummary, BlockMovePosition, BlockMoveReferrer, BlockMoveReport,
-    BlockMoveState, BlockRef, ConceptCheck, ConceptQuery, Diagnostic, DiagnosticKind, EntryKind,
-    ExistingConcept, ExtractInheritedValue, ExtractLostPromotedEdge, HeadingAnchor, Hit, HitKind,
-    IncompleteBlockMove, IndexedBlock, InferredEdges, LinkSuggestion, LinkTarget, NewConcept,
-    NoteAnchors, NoteBadge, NoteBlocks, NoteIdentityReview, NoteOverlay, NoteSource, NoteState,
-    OutgoingLink, OverlayConcept, PortableEdit, PropertyKey, RelationDefinition, RelationDraft,
-    RelationRename, RelationSchema, RelationSchemas, RenameLine, RenameReport, RenderedNote,
-    Revision, SaveOutcome, SchemaOutcome, SchemaResolution, SchemaSeverity, SchemaState,
-    SchemaStatus, SchemaStatusDiagnostic, SchemeOption, SkippedBlockReferrer, TagCount, TreeEntry,
-    TypeDraft, TypeField, TypeMatch, VaultEvent, VaultInfo,
+    BlockMoveState, BlockRef, CitingNote, ConceptCheck, ConceptQuery, Diagnostic, DiagnosticKind,
+    EntryKind, ExistingConcept, ExtractInheritedValue, ExtractLostPromotedEdge, HeadingAnchor, Hit,
+    HitKind, IncompleteBlockMove, IndexedBlock, InferredEdges, LinkSuggestion, LinkTarget,
+    NewConcept, NoteAnchors, NoteBadge, NoteBlocks, NoteIdentityReview, NoteOverlay, NoteSource,
+    NoteState, OutgoingLink, OverlayConcept, PortableEdit, PropertyKey, RelationDefinition,
+    RelationDraft, RelationRename, RelationSchema, RelationSchemas, RenameLine, RenameReport,
+    RenderedNote, Revision, SaveOutcome, SchemaOutcome, SchemaResolution, SchemaSeverity,
+    SchemaState, SchemaStatus, SchemaStatusDiagnostic, SchemeOption, SkippedBlockReferrer,
+    TagCount, TreeEntry, TypeDraft, TypeField, TypeMatch, VaultEvent, VaultInfo,
 };
 use notes_core::{NoteFolders, PageOp};
 use notes_library::citation::RefTarget;
@@ -126,6 +126,7 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         CollabState,
         CollabSync,
         Backlink,
+        CitingNote,
         OutgoingLink,
         BlockAnchor,
         BlockMoveDestination,

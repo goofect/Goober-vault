@@ -138,6 +138,16 @@ pub struct Backlink {
     pub line: u32,
 }
 
+/// A note that cites a library work (REQ-LIB-09).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct CitingNote {
+    /// The vault-relative path of the citing note.
+    pub source_path: String,
+    pub article_id: String,
+    /// The 1-based source line of the citation.
+    pub line: u32,
+}
+
 /// One link written in a note, and the note it goes to.
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 pub struct OutgoingLink {
@@ -260,7 +270,7 @@ pub fn live_index_schema() -> &'static str {
 }
 
 /// Bump when the schema changes; an index with another version is rebuilt.
-const SCHEMA_VERSION: i64 = 50;
+const SCHEMA_VERSION: i64 = 51;
 /// A line this short that is in several places is not offered as moved
 /// (`docs/contracts/defaults.toml`).
 pub(crate) const SHORT_LINE_CHARS: usize = 20;

@@ -16,7 +16,7 @@ const libraryMock = vi.hoisted(() => ({
   librarySearch: vi.fn(),
   onLibraryEvent: vi.fn(),
 }));
-const hostMock = vi.hoisted(() => ({ linkResolve: vi.fn(), pickFolder: vi.fn(), pickFile: vi.fn(), askYesNo: vi.fn() }));
+const hostMock = vi.hoisted(() => ({ linkCitingNotes: vi.fn(async () => [] as unknown[]), linkResolve: vi.fn(), pickFolder: vi.fn(), pickFile: vi.fn(), askYesNo: vi.fn() }));
 
 vi.mock("../../host", () => ({
   host: hostMock,
@@ -185,6 +185,34 @@ describe("reader", () => {
     expect(srcdoc).toContain("default-src &#39;none&#39;".replace(/&#39;/g, "'"));
     expect(srcdoc).toContain("<a href=\"ref:reference-one/beta\">Beta</a>");
     expect(root.textContent).toContain("License: not declared by the work");
+    // REQ-LIB-09: the notes citing the work are listed under the article.
+    expect(hostMock.linkCitingNotes).toHaveBeenCalledWith("reference-one");
+  });
+});
+
+describe("notes citing a work", () => {
+  it("lists them under the article", async () => {
+    libraryMock.libraryArticle.mockResolvedValue({
+      work_id: "reference-one",
+      work_name: "Reference One",
+      article_id: "alpha",
+      title: "Alpha",
+      aliases: [],
+      lead: "Alpha.",
+      html: "<p>Alpha</p>",
+      categories: [],
+      license: null,
+      attribution: null,
+      source_url: null,
+      href: "ref:reference-one/alpha",
+    });
+    hostMock.linkCitingNotes.mockResolvedValue([{ source_path: "Group/Entry.md", article_id: "alpha", line: 3 }]);
+    const root = document.createElement("div");
+    document.body.append(root);
+    cleanup = render(() => <ReaderPanel />, root);
+    openReference("ref:reference-one/alpha");
+    await vi.waitFor(() => expect(root.querySelector(".library-citing")).not.toBeNull());
+    expect(root.querySelector(".library-citing li")?.textContent).toBe("Group/Entry, line 3");
   });
 });
 

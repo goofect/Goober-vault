@@ -155,7 +155,7 @@ index_meta(source_hash, index_version, passes_done)
 - **Excerpts** insert as a block quote with an attribution line and the work's license note, only on explicit request and never in bulk (E9).
 - **Pins and dismissals** are app-only data in the catalog by default, so notes are not cluttered (E4). A pin can be promoted to a citation explicitly.
 - **Resolution.** `ref:` links resolve by work and article ID, falling back to title. If the work is removed or unavailable, the link shows as unresolved. The note is never modified.
-- **Indexing citations.** Reference links are indexed in a separate `reference_links` table, so they do not change `backlink_count` or `in_degree_distinct` (E10). This allows queries like "notes that cite this work" and a possible `citation_count` formula.
+- **Indexing citations.** Reference links are indexed in a separate `reference_links` table, so they do not change `backlink_count` or `in_degree_distinct` (E10). The reader lists the notes citing the open article's work, with the line of each citation. This allows queries like "notes that cite this work" and a possible `citation_count` formula.
 - **Other tools.** Obsidian export keeps citations as ordinary links; `.notes-app/` data is omitted as usual.
 
 ## 9. Architecture and interfaces
