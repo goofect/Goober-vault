@@ -86,12 +86,17 @@ describe("FileTree", () => {
     host.remove();
   });
 
-  /** A tree of 100 notes scrolled to its last row, as jsdom can stand for one. */
-  async function scrolledToBottom() {
+  /** jsdom lays nothing out: give every element a 600 px tall box, like a window. */
+  function windowSized() {
     const rect = { x: 0, y: 0, top: 0, left: 0, right: 280, bottom: 600, width: 280, height: 600, toJSON() {} };
     HTMLElement.prototype.getBoundingClientRect = () => rect as DOMRect;
     Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 600 });
     Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 280 });
+  }
+
+  /** A tree of 100 notes scrolled to its last row, as jsdom can stand for one. */
+  async function scrolledToBottom() {
+    windowSized();
     setState("cursor", null);
     setState("entries", reconcile(entries(100), { key: "path" }));
     const root = document.createElement("div");
@@ -200,6 +205,7 @@ describe("FileTree", () => {
     setState("entries", reconcile(entries(3), { key: "path" }));
     const rename = vi.spyOn(appHost, "pathRename").mockResolvedValue({ moved: [], rewritten: [], skipped: [] } as never);
     const root = document.createElement("div");
+    windowSized();
     const other = document.createElement("button");
     document.body.append(root, other);
     const dispose = render(() => <FileTree />, root);
@@ -215,6 +221,39 @@ describe("FileTree", () => {
     dispose();
     root.remove();
     other.remove();
+  });
+
+  it("stays usable when an expanded folder is renamed and its new name is still closed", async () => {
+    const entry = (id: number, path: string, kind: TreeEntry["kind"], parent: number | null = null): TreeEntry =>
+      ({ id, path, name: path.split("/").pop()!, depth: parent === null ? 0 : 1, kind, parent });
+    const folder = (name: string) => [
+      entry(0, name, "folder"), entry(1, `${name}/Alpha.md`, "note", 0), entry(2, "Root.md", "note"),
+    ];
+    windowSized();
+    setState("cursor", null);
+    setState("expanded", reconcile({ dir: true }));
+    setState("entries", reconcile(folder("dir"), { key: "path" }));
+    const root = document.createElement("div");
+    document.body.append(root);
+    const dispose = render(() => <FileTree />, root);
+    await new Promise((r) => setTimeout(r, 50));
+    const names = () => [...root.querySelectorAll(".tree-row .tree-name")].map((name) => name.textContent);
+    expect(names()).toEqual(["dir", "Alpha.md", "Root.md"]);
+
+    // One row fewer than the list still holds: the renamed folder is not yet marked open.
+    setState("cursor", "moved");
+    setState("entries", reconcile(folder("moved"), { key: "path" }));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(names()).toEqual(["moved", "Root.md"]);
+
+    root.querySelector<HTMLElement>(".tree-row")!.click();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(names()).toEqual(["moved", "Alpha.md", "Root.md"]);
+
+    dispose();
+    root.remove();
+    setState("expanded", reconcile({}));
+    setState("cursor", null);
   });
 
   it("drops the active descendant when its file disappears", async () => {
