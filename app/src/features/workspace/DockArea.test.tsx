@@ -246,6 +246,28 @@ describe("D86 dock area", () => {
     expect(onActivePanel.mock.calls.at(-1)).toEqual(["dock-left", "dock-tabs", "dock-panel-two"]);
   });
 
+  it("shows a tab picked from the list of hidden tabs", () => {
+    const { api, onActivePanel } = mount(false, "folded", true);
+    // Dockview's list picks as the person, and whatever is changed inside that pick is theirs too.
+    let picking = false;
+    const pick = (panel: typeof api.panel) => {
+      api.group.activePanel = panel;
+      dockMock.activeCallback!({ panel, origin: "user" });
+    };
+    for (const panel of [api.panel, api.secondPanel]) {
+      panel.api.setActive.mockImplementation(() => {
+        api.group.activePanel = panel;
+        dockMock.activeCallback!({ panel, origin: picking ? "user" : "api" });
+      });
+    }
+    api.panel.api.setActive();
+    picking = true;
+    pick(api.secondPanel);
+
+    expect(api.group.activePanel).toBe(api.secondPanel);
+    expect(onActivePanel).toHaveBeenLastCalledWith("dock-left", "dock-tabs", "dock-panel-two");
+  });
+
   it("transitions to a sibling from an expanded always-visible dock strip", async () => {
     const { api, onActivePanel } = mount(false, "always", true);
     let transitionUpdate: (() => void) | undefined;
