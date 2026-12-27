@@ -137,7 +137,7 @@ pub(super) fn parse_panel(
     let raw = raw.clone();
 
     match kind {
-        "file_tree" | "diagnostics" | "search" | "tags" | "outline" | "links" => {
+        "file_tree" | "diagnostics" | "search" | "tags" | "outline" | "links" | "relations" => {
             if ["source", "scope", "follow_focus", "target", "view"]
                 .iter()
                 .any(|field| object.contains_key(*field))
@@ -151,6 +151,7 @@ pub(super) fn parse_panel(
                 "tags" => LayoutPanelEntry::Tags { id, name, raw },
                 "outline" => LayoutPanelEntry::Outline { id, name, raw },
                 "links" => LayoutPanelEntry::Links { id, name, raw },
+                "relations" => LayoutPanelEntry::Relations { id, name, raw },
                 _ => unreachable!(),
             }
         }
@@ -591,6 +592,7 @@ pub(super) fn panel_label(kind: &str) -> Option<&'static str> {
         "tags" => Some("Tags"),
         "outline" => Some("Outline"),
         "links" => Some("Links"),
+        "relations" => Some("Relations"),
         "buttons" => Some("Buttons"),
         "heading" => Some("Heading"),
         "text" => Some("Text"),

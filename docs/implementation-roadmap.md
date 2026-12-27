@@ -1455,6 +1455,24 @@ The `trig-1.1` export MUST write each relation that resolves as a triple in its 
 - **Approval:** provisional
 - **Detail:** [Ontology and relations](spec/ontology-and-relations.md#rdf-export)
 
+#### REQ-ONT-40: A relation declaration says what its statements should be
+
+A relation MAY be labelled, described, deprecated with a successor, or abstract; limit targets per note and notes per target; require a fewest number for its domain; and limit a qualifier's values, range and repetition, or close the list of qualifiers. Every breach MUST only warn.
+
+- **Done when:** `a_deprecated_or_abstract_relation_warns_where_it_is_written`, `max_and_target_max_count_each_end`, `min_reaches_a_note_in_the_domain_that_names_nothing`, `qualifier_values_bounds_and_a_closed_list_are_checked` pass.
+- **Approval:** provisional
+- **Basis:** INV-OPEN-01
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#what-a-declaration-can-limit)
+
+#### REQ-ONT-41: Relations can be declared, changed and deleted in a panel
+
+The app MUST list every declared or written relation and let the person declare, change and delete declarations. A change MUST keep what the form does not show and be refused when the file changed. Deleting MUST say what it touches first, remove the mentions in other relations, and leave notes and other files unchanged.
+
+- **Done when:** `the_relations_list_has_declared_and_written_relations_with_their_uses`, `saving_a_relation_schema_keeps_the_rest_and_refuses_a_new_problem`, `deleting_a_relation_forgets_it_elsewhere_and_leaves_notes_alone`, `RelationsPanel.test.tsx` pass.
+- **Approval:** provisional
+- **Basis:** INV-OPEN-01
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#the-relations-panel)
+
 ### VUE: Queries and views
 
 #### REQ-VUE-01: Expressions are bounded

@@ -141,6 +141,24 @@ pub struct PredicateDefinition {
     pub graph: Option<String>,
     /// What may or must be said under a statement of this relation (REQ-ONT-36).
     pub qualifiers: BTreeMap<String, QualifierRule>,
+    /// Warn about a qualifier that `qualifiers` does not name. `None` takes what `extends`
+    /// says, else no (REQ-ONT-40).
+    pub closed_qualifiers: Option<bool>,
+    /// A readable name and what the relation means. They change no check.
+    pub label: Option<String>,
+    pub description: Option<String>,
+    /// Writing the relation warns. `replaced_by` names what to write instead and implies it.
+    pub deprecated: bool,
+    pub replaced_by: Option<String>,
+    /// Declared only to be extended: writing it warns.
+    #[serde(rename = "abstract")]
+    pub abstract_relation: bool,
+    /// Most distinct targets one note may name. 1 is the same as `cardinality: "one"`.
+    pub max: Option<u32>,
+    /// Fewest distinct targets a note in the `domain` names.
+    pub min: Option<u32>,
+    /// Most distinct notes that may name one target.
+    pub target_max: Option<u32>,
 }
 
 /// One rule for a qualifier written under a relation.
@@ -155,6 +173,13 @@ pub struct QualifierRule {
     pub relation: Option<String>,
     /// The vocabulary term the qualifier stands for.
     pub term: Option<String>,
+    /// The only values it may take, as written.
+    pub values: Vec<String>,
+    /// The least and greatest number it may be.
+    pub min: Option<serde_json::Number>,
+    pub max: Option<serde_json::Number>,
+    /// It may be said once under a statement.
+    pub single: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -264,8 +289,30 @@ impl PredicateRegistry {
                 extends: extended(object, name, &mut registry),
                 graph: optional_string(object, "graph", name, &mut registry),
                 qualifiers: qualifier_rules(object, name, &mut registry),
+                closed_qualifiers: object
+                    .contains_key("closed_qualifiers")
+                    .then(|| boolean(object, "closed_qualifiers", false, name, &mut registry)),
+                label: optional_string(object, "label", name, &mut registry),
+                description: optional_string(object, "description", name, &mut registry),
+                deprecated: boolean(object, "deprecated", false, name, &mut registry),
+                replaced_by: replacement(object, name, &mut registry),
+                abstract_relation: boolean(object, "abstract", false, name, &mut registry),
+                max: count(object, "max", name, &mut registry),
+                min: count(object, "min", name, &mut registry),
+                target_max: count(object, "target_max", name, &mut registry),
                 ..PredicateDefinition::default()
             };
+            definition.deprecated |= definition.replaced_by.is_some();
+            if definition.cardinality == Some(PredicateCardinality::One)
+                && definition.max.is_some_and(|max| max > 1)
+            {
+                invalid_rule(
+                    &mut registry,
+                    name,
+                    "max is above 1 but cardinality is 'one'".into(),
+                );
+                definition.max = None;
+            }
             definition.cycle_policy = cycle_policy(object, definition.acyclic, name, &mut registry);
             if definition.symmetric && definition.asymmetric {
                 registry.diagnostics.push(PredicateDiagnostic {
@@ -324,8 +371,38 @@ impl PredicateRegistry {
             registry.definitions.insert(name.clone(), definition);
         }
         registry.inherit_extended();
+        registry.settle_counts();
         registry.synthesize_inverse_definitions();
         registry
+    }
+
+    /// Makes `cardinality: "one"` and `max: 1` say the same thing, and reports a `min` that
+    /// cannot be checked. It runs after `extends`, which may supply the domain or the maximum.
+    fn settle_counts(&mut self) {
+        let mut problems = Vec::new();
+        for (name, definition) in &mut self.definitions {
+            if definition.cardinality == Some(PredicateCardinality::One) {
+                definition.max = Some(1);
+            } else if definition.max == Some(1) {
+                definition.cardinality = Some(PredicateCardinality::One);
+            }
+            let Some(min) = definition.min else {
+                continue;
+            };
+            if definition.domain.is_empty() {
+                problems.push((
+                    name.clone(),
+                    "min needs a domain that says which notes it is for",
+                ));
+                definition.min = None;
+            } else if definition.max.is_some_and(|max| min > max) {
+                problems.push((name.clone(), "min is above max"));
+                definition.min = None;
+            }
+        }
+        for (name, message) in problems {
+            invalid_rule(self, &name, message.into());
+        }
     }
 
     /// Fills what an `extends` relation leaves unsaid from the ones it names, nearest first.
@@ -387,6 +464,14 @@ impl PredicateRegistry {
                         .entry(key.clone())
                         .or_insert_with(|| rule.clone());
                 }
+                child.closed_qualifiers = child.closed_qualifiers.or(parent.closed_qualifiers);
+                // `cardinality: "many"` is a declaration: it keeps a parent's maximum out.
+                if child.max.is_none() && child.cardinality.is_none() {
+                    child.max = parent.max;
+                    child.cardinality = parent.cardinality;
+                }
+                child.min = child.min.or(parent.min);
+                child.target_max = child.target_max.or(parent.target_max);
             }
         }
     }
@@ -411,6 +496,13 @@ impl PredicateRegistry {
                             irreflexive: definition.irreflexive,
                             domain: definition.range.clone(),
                             range: definition.domain.clone(),
+                            deprecated: definition.deprecated,
+                            abstract_relation: definition.abstract_relation,
+                            // Seen from the other end the two maxima trade places.
+                            max: definition.target_max,
+                            cardinality: (definition.target_max == Some(1))
+                                .then_some(PredicateCardinality::One),
+                            target_max: definition.max,
                             ..PredicateDefinition::default()
                         };
                         if !inverse_definition.transitive {
@@ -476,6 +568,45 @@ fn optional_string(
             None
         }
     }
+}
+
+/// A whole number, 1 or more.
+fn count(
+    object: &serde_json::Map<String, Value>,
+    key: &str,
+    predicate: &str,
+    registry: &mut PredicateRegistry,
+) -> Option<u32> {
+    let value = object.get(key).filter(|value| !value.is_null())?;
+    let number = value
+        .as_u64()
+        .and_then(|number| u32::try_from(number).ok())
+        .filter(|number| *number > 0);
+    if number.is_none() {
+        invalid_rule(
+            registry,
+            predicate,
+            format!("{key} must be a whole number, 1 or more"),
+        );
+    }
+    number
+}
+
+fn replacement(
+    object: &serde_json::Map<String, Value>,
+    predicate: &str,
+    registry: &mut PredicateRegistry,
+) -> Option<String> {
+    let name = optional_string(object, "replaced_by", predicate, registry)?;
+    if name == predicate {
+        invalid_rule(
+            registry,
+            predicate,
+            "replaced_by names the relation itself".into(),
+        );
+        return None;
+    }
+    Some(name)
 }
 
 fn boolean(
@@ -677,8 +808,8 @@ fn extended(
     out
 }
 
-/// `qualifiers`: an object from qualifier key to `required`, `type`, `range`, `relation` and
-/// `term`. A rule that cannot be read is dropped and reported; the others still apply.
+/// `qualifiers`: an object from qualifier key to `required`, `type`, `range`, `relation`,
+/// `term`, `values`, `min`, `max` and `single`. A rule that cannot be read is dropped and reported; the others still apply.
 fn qualifier_rules(
     object: &serde_json::Map<String, Value>,
     predicate: &str,
@@ -708,6 +839,10 @@ fn qualifier_rules(
             range: string_list(rule, "range", predicate, registry),
             relation: optional_string(rule, "relation", predicate, registry),
             term: optional_string(rule, "term", predicate, registry),
+            values: allowed_values(rule, key, predicate, registry),
+            min: bound(rule, "min", key, predicate, registry),
+            max: bound(rule, "max", key, predicate, registry),
+            single: boolean(rule, "single", false, predicate, registry),
         };
         if let Some(kind) = &parsed.value_type
             && !TYPES.contains(&kind.as_str())
@@ -722,6 +857,57 @@ fn qualifier_rules(
         out.insert(key.clone(), parsed);
     }
     out
+}
+
+/// A qualifier's `values`: an array of text, numbers or booleans, compared as written.
+fn allowed_values(
+    rule: &serde_json::Map<String, Value>,
+    key: &str,
+    predicate: &str,
+    registry: &mut PredicateRegistry,
+) -> Vec<String> {
+    let Some(values) = rule.get("values") else {
+        return Vec::new();
+    };
+    let read = values.as_array().and_then(|values| {
+        values
+            .iter()
+            .map(|value| match value {
+                Value::String(text) => Some(text.clone()),
+                Value::Number(_) | Value::Bool(_) => Some(value.to_string()),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()
+    });
+    read.unwrap_or_else(|| {
+        invalid_rule(
+            registry,
+            predicate,
+            format!("qualifier '{key}' values must be a list of plain values"),
+        );
+        Vec::new()
+    })
+}
+
+fn bound(
+    rule: &serde_json::Map<String, Value>,
+    bound: &str,
+    key: &str,
+    predicate: &str,
+    registry: &mut PredicateRegistry,
+) -> Option<serde_json::Number> {
+    match rule.get(bound)? {
+        Value::Null => None,
+        Value::Number(number) => Some(number.clone()),
+        _ => {
+            invalid_rule(
+                registry,
+                predicate,
+                format!("qualifier '{key}' {bound} must be a number"),
+            );
+            None
+        }
+    }
 }
 
 fn propagated_qualifiers(

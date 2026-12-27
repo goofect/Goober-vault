@@ -205,6 +205,8 @@ export type * from "./ReferenceSuggestRequest";
 export type * from "./RelationCardinality";
 export type * from "./RelationDefinition";
 export type * from "./RelationDraft";
+export type * from "./RelationSchema";
+export type * from "./RelationSchemas";
 export type * from "./RenameReport";
 export type * from "./Rendered";
 export type * from "./Revision";

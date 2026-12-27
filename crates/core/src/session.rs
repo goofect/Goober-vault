@@ -961,7 +961,7 @@ pub struct SessionStorage {
 
 pub use crate::drafts::note_has_unsaved_draft;
 pub use concepts::{ConceptCheck, ConceptQuery, ExistingConcept, NewConcept, SchemeOption};
-pub use definitions::{RelationDefinition, RelationDraft, TypeDraft, TypeField, TypeMatch};
+pub use definitions::*;
 
 /// In a vault's store folder.
 const INDEX_FILE: &str = "index.sqlite";

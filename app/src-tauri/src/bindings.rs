@@ -77,10 +77,10 @@ use notes_core::{
     IncompleteBlockMove, IndexedBlock, InferredEdges, LinkSuggestion, LinkTarget, NewConcept,
     NoteAnchors, NoteBadge, NoteBlocks, NoteIdentityReview, NoteOverlay, NoteSource, NoteState,
     OutgoingLink, OverlayConcept, PortableEdit, PropertyKey, RelationDefinition, RelationDraft,
-    RenameReport, RenderedNote, Revision, SaveOutcome, SchemaOutcome, SchemaResolution,
-    SchemaSeverity, SchemaState, SchemaStatus, SchemaStatusDiagnostic, SchemeOption,
-    SkippedBlockReferrer, TagCount, TreeEntry, TypeDraft, TypeField, TypeMatch, VaultEvent,
-    VaultInfo,
+    RelationSchema, RelationSchemas, RenameReport, RenderedNote, Revision, SaveOutcome,
+    SchemaOutcome, SchemaResolution, SchemaSeverity, SchemaState, SchemaStatus,
+    SchemaStatusDiagnostic, SchemeOption, SkippedBlockReferrer, TagCount, TreeEntry, TypeDraft,
+    TypeField, TypeMatch, VaultEvent, VaultInfo,
 };
 use notes_core::{NoteFolders, PageOp};
 use notes_library::citation::RefTarget;
@@ -146,6 +146,8 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         OverlayConcept,
         RelationDefinition,
         RelationDraft,
+        RelationSchema,
+        RelationSchemas,
         TypeDraft,
         TypeField,
         TypeMatch,
