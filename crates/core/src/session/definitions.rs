@@ -5,7 +5,9 @@
 use serde::ser::{SerializeMap, Serializer};
 
 mod relations;
+mod rename;
 pub use relations::{RelationSchema, RelationSchemas};
+pub use rename::{RelationRename, RenameLine};
 
 use super::*;
 use crate::metadata::PropertyType;

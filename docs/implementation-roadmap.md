@@ -1473,6 +1473,15 @@ The app MUST list every declared or written relation and let the person declare,
 - **Basis:** INV-OPEN-01
 - **Detail:** [Ontology and relations](spec/ontology-and-relations.md#the-relations-panel)
 
+#### REQ-ONT-42: A relation can be renamed everywhere it is written
+
+The app MUST show every note line and file a rename would change, and what it would leave, before writing. It MUST apply only that preview as a migration that rewrites property keys, typed links and the declarations that name the relation, and MUST refuse a name that would merge two declared relations.
+
+- **Done when:** `renaming_a_relation_previews_then_rewrites_every_place_it_is_written`, `a_rename_skips_what_it_would_merge_and_refuses_a_stale_preview`, `RelationsPanel.test.tsx` pass.
+- **Approval:** provisional
+- **Basis:** INV-SAFE-01
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#renaming-a-relation)
+
 ### VUE: Queries and views
 
 #### REQ-VUE-01: Expressions are bounded

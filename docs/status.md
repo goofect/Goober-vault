@@ -187,6 +187,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-ONT-39 | verified | `statements_carry_subject_predicate_object_graph_and_term`, `trig_and_note_id_carry_the_relations_and_an_old_id_still_finds_its_note` |
 | REQ-ONT-40 | verified | `a_deprecated_or_abstract_relation_warns_where_it_is_written`, `max_and_target_max_count_each_end`, `min_reaches_a_note_in_the_domain_that_names_nothing`, `qualifier_values_bounds_and_a_closed_list_are_checked` |
 | REQ-ONT-41 | verified | `the_relations_list_has_declared_and_written_relations_with_their_uses`, `saving_a_relation_schema_keeps_the_rest_and_refuses_a_new_problem`, `deleting_a_relation_forgets_it_elsewhere_and_leaves_notes_alone`, `RelationsPanel.test.tsx`; tried in the real app on Linux |
+| REQ-ONT-42 | verified | `renaming_a_relation_previews_then_rewrites_every_place_it_is_written`, `a_rename_skips_what_it_would_merge_and_refuses_a_stale_preview`, `RelationsPanel.test.tsx`; tried in the real app on Linux |
 
 ## VUE: Queries and views
 

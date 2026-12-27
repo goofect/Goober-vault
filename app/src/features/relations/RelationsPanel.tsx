@@ -1,16 +1,18 @@
 // Every relation of the folder, and the form that declares, changes and deletes one
-// (REQ-ONT-41). It writes only `.notes-app/predicates.json`, never a note.
+// (REQ-ONT-41). Saving and deleting write only `.notes-app/predicates.json`; renaming, which
+// rewrites notes, is previewed first (REQ-ONT-42).
 
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 import { host, type RelationSchema, type RelationSchemas } from "../../host";
 import { state } from "../../state/vault";
 import { CHANGED_MESSAGE, dialogError, errorCode } from "../definitions/dialogText";
-import { BackIcon, PlusIcon, SaveViewIcon, TrashIcon, UndoIcon, WarningIcon } from "../icons";
+import { BackIcon, PlusIcon, RenameIcon, SaveViewIcon, TrashIcon, UndoIcon, WarningIcon } from "../icons";
 import { IconButton } from "../icons/IconButton";
 import { PanelNotice } from "../states/PanelNotice";
 import { parseEntry, type Entry } from "./entry";
 import { RelationFields } from "./RelationFields";
+import { RenameRelation } from "./RenameRelation";
 import { relationToShow, showRelation } from "./state";
 import "./relations.css";
 
@@ -42,6 +44,7 @@ export default function RelationsPanel() {
   const [error, setError] = createSignal("");
   const [status, setStatus] = createSignal("");
   const [confirming, setConfirming] = createSignal(false);
+  const [renaming, setRenaming] = createSignal<string | null>(null);
   const [busy, setBusy] = createSignal(false);
   let generation = 0;
   let version = 0;
@@ -80,6 +83,7 @@ export default function RelationsPanel() {
     setError("");
     setStatus("");
     setConfirming(false);
+    setRenaming(null);
   };
 
   createEffect(on(() => [state.vaultKey, state.info !== null, state.indexVersion] as const, ([key, ready]) => {
@@ -172,6 +176,13 @@ export default function RelationsPanel() {
     );
   }
 
+  function renamed(to: string, message: string) {
+    setDrafts(renaming()!, undefined);
+    open(to);
+    setStatus(message);
+    void load();
+  }
+
   const add = (event: Event) => {
     event.preventDefault();
     const name = added().trim();
@@ -184,9 +195,13 @@ export default function RelationsPanel() {
     <section class="side-panel relations-panel" data-side-panel="relations" aria-label="Relations">
       <Show when={state.info} fallback={<PanelNotice kind="empty" class="empty" text="No folder open." />}>
         <Show when={list()?.unreadable}>{(reason) => <p class="relation-error" role="alert">{reason()}</p>}</Show>
+        <Show when={renaming()}>
+          {(from) => <RenameRelation from={from()} generation={generation} back={() => setRenaming(null)} done={renamed} />}
+        </Show>
         <Show
-          when={relation()}
+          when={!renaming() && relation()}
           fallback={
+            <Show when={!renaming()}>
             <div class="relation-scroll">
               <form class="relation-add" onSubmit={add}>
                 <label class="relation-field">
@@ -216,6 +231,7 @@ export default function RelationsPanel() {
                 )}</For>
               </ul>
             </div>
+            </Show>
           }
         >
           {(current) => (
@@ -227,6 +243,14 @@ export default function RelationsPanel() {
                   <IconButton label="Undo changes" icon={UndoIcon} disabled={busy()} press={() => { setDrafts(current().name, undefined); setError(""); }} />
                 </Show>
                 <IconButton label="Save" icon={SaveViewIcon} type="submit" disabled={locked()} press={() => undefined} />
+                <Show when={find(current().name) && !state.readOnly}>
+                  <IconButton
+                    label={`Rename the relation ${current().name}`}
+                    icon={RenameIcon}
+                    disabled={busy() || dirty(current().name)}
+                    press={() => setRenaming(current().name)}
+                  />
+                </Show>
                 <Show when={current().declared && !state.readOnly}>
                   <IconButton label={`Delete the relation ${current().name}`} icon={TrashIcon} press={() => setConfirming(true)} />
                 </Show>
