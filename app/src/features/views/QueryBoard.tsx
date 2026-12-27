@@ -209,6 +209,7 @@ function BoardColumn(props: {
                       onDragEnd={() => props.moves.dragEnd()}
                       aria-label={boardAccessibleName(row(), props.fields)}
                       title={row().note}
+                      data-note={row().note}
                       data-style={ruleStyleTags(row().rules, "card")}
                       style={{ transform: `translateY(${item.start}px)`, ...ruleStyleVariables(row().rules, "card") }}
                       onClick={props.readOnly ? undefined : () => {

@@ -61,7 +61,7 @@ describe("ActiveLayoutSelect", () => {
     ), root);
 
     const select = root.querySelector<HTMLSelectElement>("select")!;
-    expect(select.getAttribute("aria-label")).toBe("Design");
+    expect(select.getAttribute("aria-label")).toBe("Layout");
     expect(select.value).toBe("");
     expect([...select.options].map((option) => option.textContent)).toEqual(["Fallback", "Alpha", "bravo"]);
 

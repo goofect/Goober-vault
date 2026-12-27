@@ -4,7 +4,7 @@
 //! - `note_fts` is a contentless FTS5 table (`content=''`, `contentless_delete=1`,
 //!   `contentless_unindexed=1`) keyed by `file_id`. It stores the search terms only;
 //!   snippets are cut from the file itself, read on demand. Its `tags` column holds the
-//!   note's frontmatter and body tags.
+//!   note's tags, front matter values and link targets.
 //! - The only triggers keep `scopes` and the block-key rules (cycles, id collisions).
 //!   Every change to a note is written by `write_note` inside the sync transaction,
 //!   which deletes the note's old FTS row and inserts the new one.
@@ -270,7 +270,7 @@ pub fn live_index_schema() -> &'static str {
 }
 
 /// Bump when the schema changes; an index with another version is rebuilt.
-const SCHEMA_VERSION: i64 = 51;
+const SCHEMA_VERSION: i64 = 52;
 /// A line this short that is in several places is not offered as moved
 /// (`docs/contracts/defaults.toml`).
 pub(crate) const SHORT_LINE_CHARS: usize = 20;

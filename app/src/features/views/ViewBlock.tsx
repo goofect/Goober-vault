@@ -13,6 +13,7 @@ import type {
 import { errorText } from "../../host";
 import { openNote, state as vault } from "../../state/vault";
 import { QueryList } from "./QueryList";
+import { rowMenu } from "./rowMenu";
 import { ruleStyleTags, ruleStyleVariables } from "../rules";
 import { movableField, writeCardMove } from "./boardDrag";
 import { QueryBoard, mergeBoardGroups } from "./QueryBoard";
@@ -234,7 +235,7 @@ export function ViewBlock(props: ViewBlockProps) {
       </Match>
       <Match when={state().status === "ready" ? (state() as Ready) : null}>
         {(ready) => (
-          <section class="view-block-body" aria-label={ready().caption ?? ready().view.name}>
+          <section ref={rowMenu} class="view-block-body" aria-label={ready().caption ?? ready().view.name}>
             <Show when={ready().caption || info(ready()) || (props.save && ready().inline)}>
               <div class="view-block-header">
                 <Show when={ready().caption}>

@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
-import { commandsForCurrentWorkspace, keyLabelsForCommand, type Command } from "../../commands";
+import { commandListed, commandsForCurrentWorkspace, keyLabelsForCommand, type Command } from "../../commands";
 import { errorText, host, type LinkSuggestion } from "../../host";
 import { openNote } from "../../state/vault";
 import { composing } from "../../ime";
@@ -36,7 +36,7 @@ export function CommandPalette(props: CommandPaletteProps = {}) {
   const availableCommands = createMemo<readonly Command[]>(() => {
     if (props.commands) return props.commands;
     const registry = commandsForCurrentWorkspace();
-    return registry.map((command) => ({
+    return registry.filter((command) => commandListed(command.id)).map((command) => ({
       ...command,
       keys: keyLabelsForCommand(command.id, registry).map(keyLabel).join(" · ") || undefined,
     }));

@@ -255,6 +255,7 @@ export function QueryTable(props: {
                       class="query-table-row"
                       role="row"
                       aria-rowindex={item.index + 2}
+                      data-note={row().note}
                       data-style={ruleStyleTags(row().rules, "row")}
                       style={{
                         transform: `translateY(${item.start}px)`,

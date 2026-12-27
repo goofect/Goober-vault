@@ -112,6 +112,11 @@ export function closeTab(path: string | null = state.current) {
   else show(neighbor);
 }
 
+/** Whether a closed tab can be brought back. */
+export function canReopenTab(): boolean {
+  return closed.some((path) => !tabs().notes.includes(path) && (noteInTree(path) || unsaved(path)));
+}
+
 export function reopenTab() {
   while (closed.length) {
     const path = closed.pop()!;

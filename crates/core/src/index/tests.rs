@@ -3250,6 +3250,30 @@ fn assert_file_effective_properties_match_view(index: &Index) {
     assert_eq!(actual, expected, "file_effective_properties view parity");
 }
 
+/// What search also reads of a note: its tags, front matter values and link targets.
+fn text_outside_the_body(analysis: &crate::markdown::Analysis) -> String {
+    fn leaves(value: &Value, into: &mut String) {
+        match value {
+            Value::Array(items) => items.iter().for_each(|item| leaves(item, into)),
+            Value::Object(map) => map.values().for_each(|item| leaves(item, into)),
+            Value::String(text) => into.push_str(&format!(" {text}")),
+            Value::Number(number) => into.push_str(&format!(" {number}")),
+            _ => {}
+        }
+    }
+    let mut out = String::new();
+    if let Some(value) = analysis.frontmatter.as_ref().and_then(|f| f.value.as_ref()) {
+        leaves(value, &mut out);
+    }
+    for tag in &analysis.tags {
+        out.push_str(&format!(" {}", tag.name));
+    }
+    for link in &analysis.links {
+        out.push_str(&format!(" {}", link.target));
+    }
+    out
+}
+
 fn assert_search_matches_oracle(index: &Index, vault: &Vault) {
     const QUERIES: &[&str] = &[
         "alpha",
@@ -3282,7 +3306,7 @@ fn assert_search_matches_oracle(index: &Index, vault: &Vault) {
         .execute_batch(
             "CREATE TABLE notes(note_id INTEGER PRIMARY KEY,path TEXT NOT NULL);
                  CREATE VIRTUAL TABLE note_fts USING fts5(
-                   title,body,tokenize='unicode61 remove_diacritics 2'
+                   title,body,outside,tokenize='unicode61 remove_diacritics 2'
                  );",
         )
         .unwrap();
@@ -3313,8 +3337,13 @@ fn assert_search_matches_oracle(index: &Index, vault: &Vault) {
             .unwrap();
         oracle
             .execute(
-                "INSERT INTO note_fts(rowid,title,body) VALUES(?1,?2,?3)",
-                params![note_id, title, analysis.text],
+                "INSERT INTO note_fts(rowid,title,body,outside) VALUES(?1,?2,?3,?4)",
+                params![
+                    note_id,
+                    title,
+                    analysis.text,
+                    text_outside_the_body(&analysis)
+                ],
             )
             .unwrap();
     }
@@ -3325,7 +3354,7 @@ fn assert_search_matches_oracle(index: &Index, vault: &Vault) {
         let mut expected = oracle
             .prepare(
                 "SELECT n.path FROM note_fts JOIN notes n ON n.note_id=note_fts.rowid
-                      WHERE note_fts MATCH ?1 ORDER BY bm25(note_fts,10.0,1.0) LIMIT 100",
+                      WHERE note_fts MATCH ?1 ORDER BY bm25(note_fts,10.0,1.0,1.0) LIMIT 100",
             )
             .unwrap()
             .query_map([query_terms], |row| row.get::<_, String>(0))
@@ -9374,4 +9403,21 @@ fn notes_citing_a_work_are_listed_apart_from_note_links() {
     fs::write(dir.path().join("Citer.md"), "No citation here.\n").unwrap();
     index.sync(&vault).unwrap();
     assert_eq!(cited().len(), 1);
+}
+
+#[test]
+fn search_finds_front_matter_values_and_link_targets() {
+    let dir = sample();
+    fs::write(
+        dir.path().join("Holder.md"),
+        "---\nowner: Quartz\nlist:\n  - 4711\n---\nSee [[Basalt|this]] and [there](Folder/Granite.md).\n",
+    )
+    .unwrap();
+    let vault = Vault::open(dir.path()).unwrap();
+    let (_index_dir, mut index) = index_for(&dir);
+    index.sync(&vault).unwrap();
+    let reader = index.reader().unwrap();
+    for word in ["quartz", "4711", "basalt", "granite"] {
+        assert_eq!(reader.search(word, 10).unwrap(), ["Holder.md"], "{word}");
+    }
 }

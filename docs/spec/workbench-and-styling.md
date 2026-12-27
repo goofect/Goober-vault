@@ -64,7 +64,9 @@ Any other value is reported as `layout_properties_invalid`, and the card is used
 
 A dock may carry `size`, its share of the window from 0.02 to 0.9. Without one it is 0.2. A value outside that range is reported as `layout_dock_size_invalid` and 0.2 is used. A size this device has set by dragging still wins (`REQ-WRK-09`).
 
-**Sides.** `side.left`, `side.right` and `side.bottom` fold the dock on that side to its strip and open it again (`REQ-WRK-53`; Ctrl or Cmd, Alt and backslash for the right, Ctrl or Cmd and J for the bottom). They change this device only, and say so when the layout has nothing there.
+**Sides.** `side.left`, `side.right` and `side.bottom` fold the dock on that side to its strip and open it again (`REQ-WRK-53`; Ctrl or Cmd, Alt and backslash for the right, Ctrl or Cmd and J for the bottom). They change this device only, and say so when the layout has nothing there. The palette lists one command for the left side, "Show or hide the left side" (Ctrl or Cmd and backslash), which hides the sidebar in the plain window.
+
+**The command list** leaves out a command that could do nothing now, such as one for a note when none is open.
 
 **A space's menu.** A right click on a space's tabs, buttons or background offers what the buttons do: fill the window, fold to a strip and, in a vault that can be written, style the space (`REQ-WRK-54`). A right click on a text field, the editor, selected text, a link, a picture or anything with a menu of its own is left to it.
 
@@ -148,7 +150,7 @@ A layout may carry `status` (`REQ-WRK-45`):
 
 `place` is `bottom` (the usual), `top` or `hidden`. `items` names what shows, in order: `notes`, `layout`, `arrange`, `position`, and buttons written as in a `buttons` panel. Without `items` the first four show. A value that cannot be used is reported as `layout_status_invalid`.
 
-Right-click the bar to hide or show an item, move the one under the pointer, move the bar, hide it, or reset it. The `status.*` commands do the same apart from moving one item. Errors, problem counts, unsaved notes and other warnings are not items: they always show, and a hidden bar returns while there is one.
+Right-click the bar to hide or show an item, move the one under the pointer, move the bar, hide it, or reset it. The command "Status bar…" opens the same menu, and keys can name the `status.*` commands, which the palette does not list. Errors, problem counts, unsaved notes and other warnings are not items: they always show, and a hidden bar returns while there is one.
 
 The first change made on the built-in layout saves it as a layout file and switches to it. A read-only folder writes nothing.
 
@@ -227,7 +229,7 @@ The tabs are in the row only when the note has a page. Copying a selection that 
 
 A note lives in one folder, where its file is. It can be listed in others (`REQ-WRK-61`): choose "Show in other folders" in its menu, tick the folders, and tick pages under a folder to open only those from there. No ticked page means the whole note.
 
-A listed row has its own icon and comes after the folder's own files. Choosing it opens the note with that folder's pages and a "Show all pages" button. "Remove from this folder", Delete, or Ctrl or Cmd with Backspace takes only the listing away. Rename acts on the note itself. A listed row cannot be dragged.
+A listed row has its own icon and comes after the folder's own files. Choosing it opens the note with that folder's pages and a "More pages" button that shows the rest. "Remove from this folder", Delete, or Ctrl or Cmd with Backspace takes only the listing away. Rename acts on the note itself. A listed row cannot be dragged.
 
 The list is kept in the catalog as `note.folder` events, one record for each note and folder, the newest one winning, so it syncs like the rest of `.notes-app/`. Schema rules, queries, and other apps see the note only in the folder where its file is.
 
@@ -341,7 +343,7 @@ Three things change how the app looks, from broad to narrow:
 The full contract for CSS, its makers, limits, diagnostics, and tests is [free-form-css.md](../free-form-css.md). In short:
 
 - A theme file's color names, such as `--color-accent`, work in both stylesheets (`REQ-WRK-56`).
-- "Turn on free-form CSS" and "Turn off free-form CSS" in the palette switch it for this device only (`REQ-WRK-20`). Saving the file shows the change at once.
+- "Free-form CSS: on or off" in the palette switches it for this device only (`REQ-WRK-20`). Saving the file shows the change at once.
 - The core filters each file. The page puts a theme's stylesheet in the `theme-css` layer and the vault's own in `user-override` above it (`REQ-WRK-19`). [Looks](#where-looks-are-kept) are in the last layer, `looks`.
 - The window, the workbench, the open palette and the height of a note's lines are protected. A version that still makes a line change height with the cursor is not applied, and the diagnostics panel says so (`REQ-WRK-21`).
 - `notes-app --safe`, `notes css disable`, and a guard that notices a start which never finished each lead back to a usable app (`REQ-WRK-21`).

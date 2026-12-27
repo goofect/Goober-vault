@@ -15,7 +15,7 @@ vi.mock("./host", async (importOriginal) => ({
 import { createRoot } from "solid-js";
 import { EditorState } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType } from "@codemirror/view";
-import { commands, commandsForCurrentWorkspace, installKeys, keyLabelsForCommand, unknownCommandDiagnostics } from "./commands";
+import { commandListed, commands, commandsForCurrentWorkspace, installKeys, keyLabelsForCommand, unknownCommandDiagnostics } from "./commands";
 import type { LayoutDocument } from "./host";
 import { onAppearanceChange } from "./state/appearance";
 import { setState, state } from "./state/vault";
@@ -654,7 +654,7 @@ describe("block context menu", () => {
     return { x: 10, y: 20, view: { contentDOM: content } };
   };
 
-  it("offers Extract to note and returns focus to the editor before running it", async () => {
+  it("offers Extract block to note and returns focus to the editor before running it", async () => {
     const uninstall = installKeys();
     const detail = request();
     window.dispatchEvent(new CustomEvent("editor:block-menu", { detail }));
@@ -664,7 +664,7 @@ describe("block context menu", () => {
     document.body.append(host);
     const dispose = render(() => ContextMenu(), host);
     const item = host.querySelector<HTMLButtonElement>("[role='menuitem']");
-    expect(item?.textContent).toContain("Extract to note");
+    expect(item?.textContent).toContain("Extract block to note");
     expect(host.querySelectorAll("[role='menuitem']")).toHaveLength(1);
     const extract = commands.find((command) => command.id === "block.extract_to_note")!;
     const run = vi.spyOn(extract, "run").mockImplementation(() => {});
@@ -715,6 +715,23 @@ describe("free-form CSS commands", () => {
       expect(hostMock.freeFormCssSetEnabled).toHaveBeenLastCalledWith(enabled);
     }
     setState({ info: null, notice: null });
+  });
+});
+
+describe("the command list", () => {
+  afterEach(() => setState({ info: null, current: null }));
+
+  it("lists one command for the left side and the status bar, and hides what a note is needed for", () => {
+    setState({ info: { name: "Alpha" } as never, current: null });
+    const listed = () => commandsForCurrentWorkspace().map((command) => command.id).filter(commandListed);
+    expect(listed()).toContain("toggle-sidebar");
+    expect(listed()).toContain("status.menu");
+    expect(listed()).toContain("css.free_form.toggle");
+    for (const id of ["side.left", "status.hide", "status.toggle.notes", "css.free_form.enable", "css.free_form.disable", "note.copy_id", "tab.next"]) {
+      expect(listed()).not.toContain(id);
+    }
+    setState("current", "Alpha.md");
+    expect(listed()).toContain("note.copy_id");
   });
 });
 
