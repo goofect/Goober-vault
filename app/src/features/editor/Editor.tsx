@@ -361,12 +361,16 @@ export function Editor(props: EditorProps) {
         unregisterFocus = registerEditorFocus(s, () => view?.focus());
         const line = props.line;
         if (lease.created) {
+          const unreadable = () => (s.holdDraft(null), null); // not the same as absent
           void lease.ready
-            .then(() => Promise.all([s.load(), takeParked(scope, path).catch(() => null)]))
+            .then(() => Promise.all([s.load(), takeParked(scope, path).catch(unreadable)]))
             .then(([, left]) => {
               if (left !== null) {
                 if (open === entry && s.restore(left)) hadDraft = true;
-                else returnParked(scope, path, left); // not restored: keep it listed
+                else {
+                  s.holdDraft(left); // an embed may keep this session open
+                  returnParked(scope, path, left); // not restored: keep it listed
+                }
               }
               if (open === entry) goToLine(line);
             });
