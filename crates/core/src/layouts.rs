@@ -132,6 +132,12 @@ pub enum LayoutEdit {
         node_path: LayoutPath,
         look: Option<String>,
     },
+    /// Gives a space or dock the names the person's own CSS selects it by, or takes them all
+    /// away (REQ-WRK-62). A list the reader would not keep whole changes nothing.
+    SetHooks {
+        node_path: LayoutPath,
+        hooks: Vec<String>,
+    },
     /// Says where the status bar sits and what it shows, or leaves both to the app (REQ-WRK-45).
     SetStatus {
         status: Option<LayoutStatus>,

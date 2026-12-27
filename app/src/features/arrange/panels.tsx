@@ -154,6 +154,40 @@ function Contents(props: Holding) {
   );
 }
 
+/** A name is what `data-hook` can carry (REQ-WRK-62). */
+const NAME = /^[a-z][a-z0-9-]{0,31}$/;
+
+export interface Naming {
+  held: readonly string[];
+  set: (names: string[]) => void;
+  refuse: (why: string) => void;
+}
+
+function Names(props: Naming) {
+  return (
+    <label class="arrange-names">
+      <span>CSS names</span>
+      <input
+        type="text"
+        aria-label="Names for your CSS"
+        data-tip="Your CSS selects each as [data-hook~=&quot;name&quot;]"
+        placeholder="alpha bravo"
+        spellcheck={false}
+        autocapitalize="off"
+        value={props.held.join(" ")}
+        onChange={(event) => {
+          const names = [...new Set(event.currentTarget.value.split(/[\s,]+/).filter(Boolean))];
+          // The box goes back to what the file has, until the file has something else.
+          event.currentTarget.value = props.held.join(" ");
+          if (names.length > 8 || !names.every((name) => NAME.test(name))) {
+            props.refuse("Up to 8 names, each a lowercase letter, then lowercase letters, digits and hyphens.");
+          } else props.set(names);
+        }}
+      />
+    </label>
+  );
+}
+
 export function SpacePanel(props: {
   space: Space;
   views: readonly SavedViewSpec[];
@@ -169,6 +203,8 @@ export function SpacePanel(props: {
   swap: () => void;
   /** Opens the look of this space in the window. Absent where a look has no file to be kept in. */
   look?: () => void;
+  /** The names it has for the person's own CSS. Absent where there is no file to keep them in. */
+  names?: Naming;
   /** Lifts what the space holds over the window. Absent while it holds nothing. */
   float?: () => void;
   remove: () => void;
@@ -212,6 +248,7 @@ export function SpacePanel(props: {
           )}
         </For>
         <Contents items={props.space.items} views={props.views} toggle={props.toggle} rewrite={props.rewrite} />
+        <Show when={props.names}>{(names) => <Names {...names()} />}</Show>
       </Show>
     </Panel>
   );
@@ -228,6 +265,7 @@ export function FloatPanel(props: Holding & {
   style: JSX.CSSProperties;
   frame: (bare: boolean) => void;
   look?: () => void;
+  names?: Naming;
   /** Puts what it holds into the space under it. Absent where there is none that can take it. */
   putBack?: () => void;
   raise?: () => void;
@@ -263,6 +301,7 @@ export function FloatPanel(props: Holding & {
         )}</For>
       </div>
       <Contents items={props.items} views={props.views} toggle={props.toggle} rewrite={props.rewrite} />
+      <Show when={props.names}>{(names) => <Names {...names()} />}</Show>
     </Panel>
   );
 }

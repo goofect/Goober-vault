@@ -2384,9 +2384,9 @@ While the vault's CSS is on the page, one keyboard shortcut MUST open a panel th
 
 #### REQ-WRK-62: A layout can name its spaces for your CSS
 
-A space, a dock and a floating piece MUST be able to carry up to eight names of the person's choosing (`hooks` in the layout file), and MUST show them as `data-hook`. A name that cannot be used MUST be reported and left out. The app MUST give no name a meaning of its own.
+A space, a dock and a floating piece MUST be able to carry up to eight names of the person's choosing (`hooks` in the layout file), and MUST show them as `data-hook`. Arrange MUST let a person give and take away these names without opening the file. A name that cannot be used MUST be reported and left out, and Arrange MUST write none of what was typed while any of it cannot be used. The app MUST give no name a meaning of its own.
 
-- **Done when:** `a_space_a_dock_and_a_floating_piece_carry_the_names_a_person_gives_them` passes, as does "carries the names the file gives each space and dock, and its layer" in `spaceDress.test.ts`.
+- **Done when:** `a_space_a_dock_and_a_floating_piece_carry_the_names_a_person_gives_them` and `a_space_is_given_names_and_has_them_taken_away` pass, as do "carries the names the file gives each space and dock, and its layer" in `spaceDress.test.ts` and "gives a space names for the person's own CSS, and takes them away" in `Arrange.test.tsx`.
 - **Approval:** approved
 - **Basis:** INV-OPEN-01
 - **Detail:** [Free-form CSS](free-form-css.md#18-hooks-contract)
