@@ -224,7 +224,7 @@ A note's full ID is `<stored ID>~<digest>` (`REQ-ONT-38`). The stored ID is the 
 
 The full ID changes when a relation is added, removed or points elsewhere, and returns when the relations return. Lookups drop the part after `~`, so an ID copied earlier still finds the note. An object is named by its template IRI or stored ID, never by its full ID, so two notes may point at each other.
 
-The note's URI is its subject template IRI, else `<base>note/<full ID>`. The default base is `urn:notes:`; the app does not register a link scheme that opens one. "Copy note ID" and "Copy note URI" are commands; `notes note-id <vault> <path or ID> --index <file>` prints both.
+The note's URI is its subject template IRI, else `<base>note/<stored ID>`, so a relation edit does not change it and two exports name the same note alike. `trig-1.1` records the full ID beside it with `http://purl.org/dc/terms/identifier`. The default base is `urn:notes:`; the app does not register a link scheme that opens one. "Copy note ID" and "Copy note URI" are commands; `notes note-id <vault> <path or ID> --index <file>` prints both.
 
 ## RDF export
 
