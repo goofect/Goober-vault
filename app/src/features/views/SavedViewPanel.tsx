@@ -5,6 +5,7 @@ import type {
 import { errorText, host } from "../../host";
 import { openNote, state } from "../../state/vault";
 import { QueryList } from "./QueryList";
+import { rowMenu } from "./rowMenu";
 import { QueryTable } from "./QueryTable";
 import { QueryTree } from "./QueryTree";
 import { fieldKey, fieldLabel } from "./viewField";
@@ -930,6 +931,7 @@ export function SavedViewPanel(props: {
 
   return (
     <div
+      ref={rowMenu}
       class="saved-view-panel-host"
       data-view-kind={panelViewKind()}
     >

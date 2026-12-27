@@ -36,6 +36,8 @@ A click opens the note of a list row, a tree row, a board card, or the name cell
 
 ## Rows and cards
 
+A right click, Shift+F10 or the Menu key on a row or card offers to open its note in a new tab, rename it (by typing over its title) or move it to the trash. A read-only folder offers only the new tab.
+
 A list row shows the note's name, its folder when it is in one, and the view's fields. A board card shows the same, with the fields below. Under 28rem of its own width a list puts the fields below the name (`REQ-VUE-26`). An embedded board and a board panel draw their columns with the same code.
 
 ## Linking notes
@@ -47,6 +49,8 @@ Under each note that links here the list shows the first linking line, started n
 In the links panel, under the linking notes, is each note the open note links to, in the order first written, with its folder. A link no file matches is marked as not created yet; choosing it opens the create dialog, and the new note takes the link's name. Attachments, `ref:` links, web addresses and links to the note itself are left out. The foot of a note lists only the linking notes, since its own links are already in its text (`REQ-VUE-30`).
 
 ## Search results
+
+A note is found by its name, its text, its tags, the values in its front matter and the targets its links name.
 
 Hits are gathered by note, in the order each note's first hit came: the note's name and folder, then its matching lines without their Markdown brackets, each with its line number (`REQ-VUE-28`). A word is marked where it starts one in the text, whatever its case.
 

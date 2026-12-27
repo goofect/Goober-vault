@@ -264,7 +264,7 @@ export function createNotePages(props: NotePagesProps) {
             title={`Opened from a folder that shows ${offered(pages()).length} of ${pages().pages.length} pages`}
             onClick={() => props.view()?.dispatch({ effects: [offerPages.of(null), showPage.of(current()?.name ?? null)] })}
           >
-            Show all pages
+            More pages ({pages().pages.length - offered(pages()).length})
           </button>
         </Show>
         <Show when={pages().pages.length > 0}>
