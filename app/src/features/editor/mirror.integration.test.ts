@@ -5,8 +5,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LiveParse, NoteSource, NoteState, Revision, SaveOutcome, SourceEdit } from "../../host/types";
 
 const liveHost = vi.hoisted(() => ({
-  liveOpen: vi.fn(async (_key: string, _path: string, revision: number, _source?: string): Promise<LiveParse> => ({ revision, blocks: [], view_blocks: [] })),
-  liveEdit: vi.fn(async (_key: string, revision: number, _batches: SourceEdit[][]): Promise<LiveParse> => ({ revision, blocks: [], view_blocks: [] })),
+  liveOpen: vi.fn(async (_key: string, _path: string, revision: number, _source?: string): Promise<LiveParse> => ({ revision, blocks: [], pages: [], view_blocks: [] })),
+  liveEdit: vi.fn(async (_key: string, revision: number, _batches: SourceEdit[][]): Promise<LiveParse> => ({ revision, blocks: [], pages: [], view_blocks: [] })),
   liveBlockOrdinal: vi.fn(async (_key: string, _path: string, _blockId: string): Promise<[number, number | null]> => [0, null]),
   liveClose: vi.fn(async (_key: string): Promise<void> => {}),
 }));
@@ -54,7 +54,7 @@ function liveParse(revision: number, source: string): LiveParse {
       task_status: /^\s*[-*+]\s+\[([ xX])\]/.exec(text)?.[1] ?? null,
     };
   });
-  return { revision, blocks, view_blocks: [] };
+  return { revision, blocks, pages: [], view_blocks: [] };
 }
 
 function makeBackend(initial: Record<string, string>) {
@@ -154,7 +154,7 @@ describe("mounted live mirrors", () => {
     };
     const parse: LiveParse = {
       revision: 4,
-      view_blocks: [], blocks: [
+      pages: [], view_blocks: [], blocks: [
         { ordinal: 0, kind: "heading", parent: null, from: 0, to: 8, anchor: null, heading_path: "Target#Alpha", heading_level: 1, section_to: 20, task_status: null },
         { ordinal: 1, kind: "paragraph", parent: 0, from: 9, to: 14, anchor: null, heading_path: null, heading_level: null, section_to: null, task_status: null },
       ],
@@ -168,7 +168,7 @@ describe("mounted live mirrors", () => {
     const { backend } = makeBackend({ "Target.md": source });
     liveHost.liveOpen.mockImplementation(async (_key, _path, revision) => ({
       revision,
-      view_blocks: [], blocks: [
+      pages: [], view_blocks: [], blocks: [
         { ordinal: 0, kind: "heading", parent: null, from: 0, to: 7, anchor: null, heading_path: "Target#Alpha", heading_level: 1, section_to: source.length, task_status: null },
         { ordinal: 1, kind: "paragraph", parent: 0, from: 9, to: 18, anchor: null, heading_path: null, heading_level: null, section_to: null, task_status: null },
         { ordinal: 2, kind: "paragraph", parent: 0, from: 20, to: 27, anchor: null, heading_path: null, heading_level: null, section_to: null, task_status: null },
@@ -275,7 +275,7 @@ describe("mounted live mirrors", () => {
       }
       return {
         revision,
-        view_blocks: [], blocks,
+        pages: [], view_blocks: [], blocks,
       };
     };
     liveHost.liveOpen.mockImplementation(async (key, path, revision, source) => {
@@ -286,7 +286,7 @@ describe("mounted live mirrors", () => {
     });
     liveHost.liveEdit.mockImplementation(async (key, revision, batches) => {
       const doc = liveDocuments.get(key);
-      if (!doc) return { revision, blocks: [], view_blocks: [] };
+      if (!doc) return { revision, blocks: [], pages: [], view_blocks: [] };
       doc.source = applyBatches(doc.source, batches);
       revisions.set(key, revision);
       return parseSource(revision, doc.source);
@@ -371,7 +371,7 @@ describe("mounted live mirrors", () => {
       const targetFrom = inserted ? 20 : 9;
       return {
         revision,
-        view_blocks: [], blocks: [
+        pages: [], view_blocks: [], blocks: [
           { ordinal: 0, kind: "heading", parent: null, from: 0, to: 7, anchor: null, heading_path: "Target#Alpha", heading_level: 1, section_to: source.length, task_status: null },
           ...(inserted ? [{ ordinal: 1, kind: "paragraph", parent: 0, from: 9, to: 18, anchor: null, heading_path: null, heading_level: null, section_to: null, task_status: null }] : []),
           { ordinal: targetOrdinal, kind: "paragraph", parent: 0, from: targetFrom, to: targetFrom + 7, anchor: null, heading_path: null, heading_level: null, section_to: null, task_status: null },
@@ -529,7 +529,7 @@ describe("mounted live mirrors", () => {
     acceptsSliceText.mockReturnValueOnce(false);
     liveHost.liveOpen.mockResolvedValue({
       revision: 1,
-      view_blocks: [], blocks: [
+      pages: [], view_blocks: [], blocks: [
         { ordinal: 0, kind: "heading", parent: null, from: 0, to: 8, anchor: null, heading_path: "Target#Alpha", heading_level: 1, section_to: source.length, task_status: null },
         { ordinal: 1, kind: "paragraph", parent: 0, from: 9, to: 20, anchor: null, heading_path: null, heading_level: null, section_to: null, task_status: null },
       ],
@@ -579,7 +579,7 @@ describe("mounted live mirrors", () => {
     });
     liveHost.liveEdit.mockImplementation(async (key, revision, batches) => {
       const doc = liveDocuments.get(key);
-      if (!doc) return { revision, blocks: [], view_blocks: [] };
+      if (!doc) return { revision, blocks: [], pages: [], view_blocks: [] };
       doc.source = applyBatches(doc.source, batches);
       return liveParse(revision, doc.source);
     });
@@ -669,7 +669,7 @@ describe("mounted live mirrors", () => {
         ordinal: 1, kind: "paragraph", parent: null, from: source.indexOf(block), to: source.indexOf(block) + block.length,
         anchor: "one", heading_path: null, heading_level: null, section_to: null, task_status: null,
       }],
-      view_blocks: [],
+      pages: [], view_blocks: [],
     }));
     const embed = async (): Promise<EmbedContent> => ({ path: "Self.md", html: "<p>see</p>", line: null, anchor: "one" });
     const root = document.createElement("div");
@@ -713,7 +713,7 @@ describe("mounted live mirrors", () => {
     });
     liveHost.liveEdit.mockImplementation(async (key, revision, batches) => {
       const doc = liveDocuments.get(key);
-      if (!doc) return { revision, blocks: [], view_blocks: [] };
+      if (!doc) return { revision, blocks: [], pages: [], view_blocks: [] };
       doc.source = applyBatches(doc.source, batches);
       return liveParse(revision, doc.source);
     });
@@ -822,7 +822,7 @@ describe("mounted live mirrors", () => {
     });
     liveHost.liveEdit.mockImplementation(async (key, revision, batches) => {
       const doc = liveDocuments.get(key);
-      if (!doc) return { revision, blocks: [], view_blocks: [] };
+      if (!doc) return { revision, blocks: [], pages: [], view_blocks: [] };
       doc.source = applyBatches(doc.source, batches);
       return liveParse(revision, doc.source);
     });

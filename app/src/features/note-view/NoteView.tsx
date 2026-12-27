@@ -13,6 +13,7 @@ import { NoteNav } from "../history/NoteNav";
 import { NoteTabs } from "../tabs/NoteTabs";
 import { openBeside } from "../tabs/tabState";
 import { FolderOpenIcon } from "../icons";
+import { pagesFor } from "../folders/noteFolders";
 import { StartActions } from "../start/StartActions";
 import { previewBadge, statusBadge } from "./badges";
 
@@ -153,6 +154,7 @@ export function NoteView(props: { path?: string; properties?: NotePropertiesPlac
                 vaultKey={state.vaultKey ?? ""}
                 indexVersion={state.indexVersion}
                 line={props.path ? null : state.scrollToLine}
+                onlyPages={props.path ? null : pagesFor(path(), state.via)}
                 backend={hostBackend}
                 properties={(place, close) => <RecordPanel path={path()} place={place} onClose={close} />}
                 propertiesPlace={props.properties}
