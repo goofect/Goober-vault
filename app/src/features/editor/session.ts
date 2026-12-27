@@ -14,6 +14,8 @@
 // - Typing that never pauses is still saved, at most AUTOSAVE_MAX_MS after it began.
 // - Text that cannot be saved while the note is open goes to the draft store, not only to
 //   memory, and leaves it again once it is saved or discarded (draftKeeper.ts).
+// - A stored draft the session could not take in (the note is locked) is never written over
+//   or removed; it is offered once the note can be written.
 
 import { createSignal, type Accessor } from "solid-js";
 import { redo, undo, history, invertedEffects, isolateHistory } from "@codemirror/commands";
@@ -172,6 +174,8 @@ export class EditorSession {
   private closed = false;
   /** A restored draft not yet resolved: only an explicit choice may write it. */
   private restored = false;
+  /** A stored draft this session has not taken in; `text` is null if it could not be read. */
+  private held: { text: string | null } | null = null;
   private cliPatchPending = false;
   private noteEntityId: string | null = null;
   private noteIdentityRegistrar: ((id: string) => boolean) | null = null;
@@ -286,7 +290,8 @@ export class EditorSession {
   /** Text here that is not on disk: unsaved edits, or a conflict with a note that was
    *  loaded (one that never opened has nothing to keep). */
   private get holdsUnsaved(): boolean {
-    return this.dirty || (this.status().kind === "conflict" && this.base !== null);
+    // Beside a held draft, only new typing counts: the file's own text must not replace it.
+    return this.dirty || (!this.held && this.status().kind === "conflict" && this.base !== null);
   }
 
   /** Where this note's unsaved text is kept while it cannot be saved. */
@@ -297,6 +302,11 @@ export class EditorSession {
   /** The store holds this note's text; it goes once the text is saved or discarded. */
   draftStored(): void {
     this.drafts.markStored();
+  }
+
+  /** The store has a draft of this note that the editor does not show: leave it there. */
+  holdDraft(text: string | null): void {
+    this.held = { text };
   }
 
   /** The text that is not on disk (edits not yet saved, or a conflict), or null. */
@@ -817,7 +827,11 @@ export class EditorSession {
    *  when it differs from the disk, the person chooses, as in any conflict. */
   restore(mine: string): boolean {
     const kind = this.status().kind;
-    if (kind === "loading" || kind === "read_only") return false;
+    if (kind === "loading" || kind === "read_only") {
+      this.holdDraft(mine);
+      return false;
+    }
+    this.held = null;
     if (kind !== "conflict" && (mine === this.text || mine === this.baseSource)) return true;
     this.restored = true;
     this.drafts.markStored();
@@ -855,6 +869,8 @@ export class EditorSession {
     this.savedGen = this.editGen;
     this.setDiskText(null);
     this.setStatus(readOnly ? { kind: "read_only", reason: readOnly } : { kind: "clean" });
+    const held = this.held?.text;
+    if (!readOnly && held != null) this.restore(held);
   }
 
   private async diskChanged(disk: Revision): Promise<void> {
