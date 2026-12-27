@@ -250,9 +250,18 @@ export async function takeParked(scope: string, path: string): Promise<string | 
   return text;
 }
 
-/** Puts a taken draft back on the list, when it could not be restored into the editor. */
-export function returnParked(scope: string, path: string, text: string): void {
-  setParked((m) => new Map(m).set(key(scope, path), text));
+/** Puts a taken draft back on the list, when it could not be restored into the editor.
+ *  The returned function takes it off again, for when the editor takes it in after all. */
+export function returnParked(scope: string, path: string, text: string): () => void {
+  const k = key(scope, path);
+  setParked((m) => new Map(m).set(k, text));
+  return () =>
+    setParked((m) => {
+      if (m.get(k) !== text) return m;
+      const next = new Map(m);
+      next.delete(k);
+      return next;
+    });
 }
 
 /** The note was closed with everything saved: its draft is no longer needed. */

@@ -436,7 +436,7 @@ export async function mountLiveMirror(options: MirrorOptions): Promise<() => voi
         const [, draft] = await Promise.all([session.load(), takeParked(options.scope, content.path).catch(unreadable)]);
         if (draft !== null) {
           if (session.restore(draft)) hadDraft = true;
-          else returnParked(options.scope, content.path, draft);
+          else session.holdDraft(draft, returnParked(options.scope, content.path, draft));
         }
       });
       mirrorLoads.set(session, loading);
