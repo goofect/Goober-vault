@@ -1482,6 +1482,15 @@ The app MUST show every note line and file a rename would change, and what it wo
 - **Basis:** INV-SAFE-01
 - **Detail:** [Ontology and relations](spec/ontology-and-relations.md#renaming-a-relation)
 
+#### REQ-ONT-43: A concept says how it corresponds to terms elsewhere
+
+The app MUST read correspondences from SSSOM files in `.notes-app/mappings/` without rewriting them, skipping an invalid or over-limit file whole with a diagnostic. It MUST show a concept's rows when a `scheme:id` link to it is followed, export them in `trig-1.1` with their justification, never export a row marked `Not` as holding, and report a row that names a missing or retired concept.
+
+- **Done when:** `a_mapping_file_is_read_as_sssom_writes_it`, `an_invalid_mapping_file_is_reported_and_gives_no_rows`, `a_row_naming_a_missing_or_retired_concept_is_reported`, `a_mapping_file_is_exported_with_why_each_row_is_there`, `a_concept_card_shows_its_labels_replacement_and_mappings_both_ways`, `ConceptCardDialog.test.tsx` pass.
+- **Approval:** provisional
+- **Basis:** INV-OPEN-01
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#concept-mappings)
+
 ### VUE: Queries and views
 
 #### REQ-VUE-01: Expressions are bounded
