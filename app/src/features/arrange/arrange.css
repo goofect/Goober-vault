@@ -87,7 +87,7 @@
   .arrange-ornaments { display: flex; flex-wrap: wrap; gap: var(--space); }
   .arrange .arrange-ornaments button { width: 44px; height: 44px; padding: 8px; border: 1px solid var(--border-control); }
   .arrange .arrange-ornaments button[aria-pressed="true"] { background: var(--selection); box-shadow: inset 0 0 0 2px var(--accent); }
-  .arrange-ornaments .layout-ornament[data-ornament="dots"] > span { background-size: 9px 9px; }
+  .arrange-ornaments [data-part="ornament"][data-ornament="dots"] > span { background-size: 9px 9px; }
   .arrange-field textarea { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; }
   /* A piece over the window lies over the plan, with a corner to pull. */
   .arrange-float { position: absolute; z-index: 3; display: grid; place-items: center; box-sizing: border-box; padding: 4px; border: 1px solid var(--border-control); background: var(--surface-overlay); box-shadow: 0 0 0 1px var(--surface-base), 3px 3px 0 var(--border-control); cursor: grab; }

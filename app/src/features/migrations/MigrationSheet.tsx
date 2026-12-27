@@ -110,7 +110,7 @@ export function MigrationSheet() {
   return (
     <dialog
       data-layer="overlay"
-      class="command-palette migration-sheet"
+      data-dialog="migration"
       aria-labelledby="migration-sheet-title"
       onCancel={(event) => { if (busy() === "Applying…") event.preventDefault(); }}
       onClose={() => {

@@ -122,7 +122,7 @@ export function Workspace() {
 
   return (
     <div
-      class="workspace workspace-shell"
+      data-part="shell"
       data-layer="shell"
       aria-label="Workspace"
       data-fallback={fallbackProtected() ? "" : undefined}
@@ -143,7 +143,7 @@ export function Workspace() {
       <For each={dockAreas().filter(({ dock }) => dock.side === "top")}>{renderDockArea}</For>
       <For each={dockAreas().filter(({ dock }) => dock.side === "left")}>{renderDockArea}</For>
       <div
-        class="workspace-main"
+        data-part="main"
         data-fallback={fallbackProtected() ? "" : undefined}
         role="main"
         aria-label={fallbackProtected() ? "Editor" : "Main workspace"}

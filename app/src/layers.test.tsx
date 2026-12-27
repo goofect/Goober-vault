@@ -4,7 +4,7 @@
 import { render } from "solid-js/web";
 import { afterEach, expect, it, vi } from "vitest";
 
-vi.mock("./features/workspace/Workspace", () => ({ Workspace: () => <div class="workspace" /> }));
+vi.mock("./features/workspace/Workspace", () => ({ Workspace: () => <div data-part="shell" /> }));
 
 import { App } from "./App";
 import { setState } from "./state/vault";

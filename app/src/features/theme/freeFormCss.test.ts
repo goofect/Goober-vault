@@ -32,7 +32,7 @@ const shown = () => (document.adoptedStyleSheets as unknown as FakeSheet[]).map(
 beforeEach(async () => {
   vi.stubGlobal("CSSStyleSheet", FakeSheet);
   Object.defineProperty(document, "adoptedStyleSheets", { value: [], writable: true, configurable: true });
-  document.body.innerHTML = '<div class="workspace-shell"></div><dialog data-part="palette"></dialog>';
+  document.body.innerHTML = '<div data-part="shell"></div><dialog data-part="palette"></dialog>';
   host.freeFormCssLoad.mockResolvedValue(off);
   await loadFreeFormCss(true);
   vi.clearAllMocks();
@@ -65,7 +65,7 @@ describe("the vault's own stylesheet", () => {
     await loadFreeFormCss();
     await new Promise((resolve) => setTimeout(resolve, 120));
     expect(host.freeFormCssReady).not.toHaveBeenCalled();
-    document.body.innerHTML = '<div class="workspace-shell"></div><dialog data-part="palette"></dialog>';
+    document.body.innerHTML = '<div data-part="shell"></div><dialog data-part="palette"></dialog>';
     await vi.waitFor(() => expect(host.freeFormCssReady).toHaveBeenCalledWith("alpha", true));
   });
 

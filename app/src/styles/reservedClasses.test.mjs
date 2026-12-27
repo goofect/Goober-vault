@@ -24,7 +24,7 @@ describe("fixed-position app styles", () => {
         }
       }
     }
-    expect(reserved).toContain("context-menu");
+    expect(reserved).toContain("look-panel");
     expect(attributes).toContain("data-part");
     expect(open).toEqual([]);
   });

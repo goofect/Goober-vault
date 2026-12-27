@@ -63,8 +63,8 @@ function showSidebarView(sidebarView: "tags" | "outline") {
   setState({ sidebarView, query: "", hits: [] });
   setSidebarHidden(false);
   // A declared layout folds its docks on its own flag, not on the sidebar's.
-  document.querySelector(".sidebar")?.closest(".workspace-dock-folded")
-    ?.querySelector<HTMLElement>(".workspace-dock-fold")?.click();
+  document.querySelector(".sidebar")?.closest("[data-folded]")
+    ?.querySelector<HTMLElement>("[data-part=dock-fold]")?.click();
   focus('.sidebar-view[aria-selected="true"]');
 }
 
@@ -326,7 +326,7 @@ export function commandsForCurrentWorkspace(target?: Element | null): Command[] 
   }));
   const focused = () => {
     const element = target ?? globalThis.document.activeElement;
-    return element?.closest(".command-palette") ? paletteFocus : element;
+    return element?.closest("[data-dialog]") ? paletteFocus : element;
   };
   const extensions = extensionCommands(
     () => focusContextFor(focused()),

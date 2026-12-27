@@ -112,7 +112,7 @@ function DockBadge(props: { viewId: string }) {
     });
   }));
   onCleanup(() => { sequence += 1; });
-  return <span class="workspace-dock-badge" aria-label={count() === null ? "Count unavailable" : `${count()} rows`}>
+  return <span data-part="dock-badge" aria-label={count() === null ? "Count unavailable" : `${count()} rows`}>
     {count() === null ? "–" : count()}
   </span>;
 }
@@ -372,9 +372,11 @@ export function DockArea(props: DockAreaProps) {
 
   return (
     <section
-      class={`workspace-dock workspace-dock-${props.dock.side}`}
       data-part="dock"
-      classList={{ "workspace-dock-folded": props.folded, "workspace-dock-strip-always": props.dock.strip === "always", "workspace-dock-drag-over": dragOver() }}
+      data-side={props.dock.side}
+      data-folded={props.folded ? "" : undefined}
+      data-strip={props.dock.strip}
+      data-drag-over={dragOver() ? "" : undefined}
       role="region"
       aria-label={`Dock ${props.dock.id}`}
       data-dock-id={props.dock.id}
@@ -398,10 +400,10 @@ export function DockArea(props: DockAreaProps) {
         props.onDropPanel(panelId, props.dock.id, groupId);
       }}
     >
-      <div class="workspace-dock-strip" role="toolbar" aria-label={`Panels in dock ${props.dock.id}`}>
+      <div data-part="dock-strip" role="toolbar" aria-label={`Panels in dock ${props.dock.id}`}>
         <Show when={props.dock.strip === "always" || props.folded}>
           <For each={items()}>{(item) => (
-            <button type="button" class="workspace-dock-strip-item" aria-label={item.name} title={item.name} onClick={(event) => focusPanel(item.id, event)}>
+            <button type="button" data-part="dock-strip-item" aria-label={item.name} title={item.name} onClick={(event) => focusPanel(item.id, event)}>
               <DockIcon name={item.icon} label={item.name} />
               <Show when={item.badgeView}><DockBadge viewId={item.badgeView!} /></Show>
             </button>
@@ -410,7 +412,7 @@ export function DockArea(props: DockAreaProps) {
       </div>
       <button
         type="button"
-        class="workspace-dock-fold"
+        data-part="dock-fold"
         aria-expanded={!props.folded}
         aria-label={`${props.folded ? "Open" : "Fold"} dock ${props.dock.id}`}
         onClick={(event) => {
@@ -419,11 +421,11 @@ export function DockArea(props: DockAreaProps) {
           });
         }}
       >{props.folded ? "Open" : "Fold"}</button>
-      <div class="workspace-dock-viewport" hidden={props.folded}>
-        <div class="workspace-dock-root" ref={hostElement} />
+      <div data-part="dock-viewport" hidden={props.folded}>
+        <div data-part="dock-root" ref={hostElement} />
       </div>
       <div
-        class="workspace-dock-sash"
+        data-part="dock-sash"
         role="separator"
         tabindex="0"
         aria-label={`Resize dock ${props.dock.id}`}

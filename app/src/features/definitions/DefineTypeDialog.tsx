@@ -159,7 +159,7 @@ export function DefineTypeDialog() {
   return (
     <dialog
       data-layer="overlay"
-      class="command-palette definition-dialog"
+      data-dialog="definition"
       aria-labelledby="define-type-title"
       onCancel={(event) => { if (saving()) event.preventDefault(); }}
       onClose={() => {

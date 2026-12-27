@@ -2,7 +2,7 @@
    marked with `data-layer`. The shell keeps its panels to itself (workspace.css), so nothing
    in one covers an overlay. */
 @layer shell {
-  .app { isolation: isolate; }
+  [data-part="workbench"] { isolation: isolate; }
   [data-layer="backdrop"] { position: fixed; inset: 0; z-index: -1; }
 }
 

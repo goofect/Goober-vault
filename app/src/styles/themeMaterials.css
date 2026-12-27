@@ -3,13 +3,13 @@
    built-in look. */
 @layer shell {
   /* A painted window, or space between spaces, shows through the frame. */
-  :root:is([data-materials~="window"], [data-materials~="gap"]) :is(.app, .workspace-dock, .workspace-theme, .dv-dockview) {
+  :root:is([data-materials~="window"], [data-materials~="gap"]) :is([data-part="workbench"], [data-part="dock"], .workspace-theme, .dv-dockview) {
     background: transparent;
     border-color: transparent;
     --dv-group-view-background-color: transparent;
   }
 
-  :root:is([data-materials~="gap"], [data-materials~="space"], [data-materials~="space-shadow"]) [data-part="space"]:not(.floating-piece) {
+  :root:is([data-materials~="gap"], [data-materials~="space"], [data-materials~="space-shadow"]) [data-part="space"]:not([data-floating]) {
     box-sizing: border-box;
     margin: calc(var(--pane-gap) / 2);
     /* The panel library writes each space's size on the element, so only !important fits it in. */
@@ -44,20 +44,20 @@
 
   :root[data-materials~="sidebar"] [data-part="sidebar"] { background: var(--sidebar-paint, var(--surface-elevated)); }
   :root[data-materials~="bar"] [data-part="statusbar"] { background: var(--bar-paint, var(--surface-elevated)); }
-  :root[data-materials~="menu"] :is(.context-menu, .command-palette, [data-part="palette"]) { background: var(--menu-paint, var(--surface-overlay)); }
-  :root[data-materials~="blur"] :is([data-part="space"]:not([data-bare]), [data-part="statusbar"], [data-part="palette"], .context-menu) {
+  :root[data-materials~="menu"] :is([data-part="menu"], [data-dialog], [data-part="palette"]) { background: var(--menu-paint, var(--surface-overlay)); }
+  :root[data-materials~="blur"] :is([data-part="space"]:not([data-bare]), [data-part="statusbar"], [data-part="palette"], [data-part="menu"]) {
     -webkit-backdrop-filter: var(--blur);
     backdrop-filter: var(--blur);
   }
 
   /* Controls: the things drawn with an edge of their own. */
   :root[data-materials~="control-radius"] :is(button:not(.tree-row, .sidebar-view, .dv-tab, [role="tab"]), input, select, .search-field) { border-radius: var(--control-radius); }
-  :root[data-materials~="control-paint"] :is(.layout-buttons button, .search-field, .icon-button, .editor-action:not([data-kind="link"]), .view-block-save) { background-image: var(--control-paint); }
-  :root[data-materials~="control-shadow"] :is(.layout-buttons button, .search-field, .icon-button, .editor-action:not([data-kind="link"]), .view-block-save) { box-shadow: var(--control-shadow); }
-  :root[data-materials~="pressed"] :is(.layout-buttons button, .icon-button, .editor-action:not([data-kind="link"]), .view-block-save):is(:active, [aria-pressed="true"]) { box-shadow: var(--pressed-shadow); }
-  :root[data-materials~="press"] :is(.layout-buttons button, .icon-button, .editor-action, .view-block-save):active { transform: translate(var(--press-offset), var(--press-offset)); }
+  :root[data-materials~="control-paint"] :is([data-part="buttons"] button, .search-field, .icon-button, .editor-action:not([data-kind="link"]), .view-block-save) { background-image: var(--control-paint); }
+  :root[data-materials~="control-shadow"] :is([data-part="buttons"] button, .search-field, .icon-button, .editor-action:not([data-kind="link"]), .view-block-save) { box-shadow: var(--control-shadow); }
+  :root[data-materials~="pressed"] :is([data-part="buttons"] button, .icon-button, .editor-action:not([data-kind="link"]), .view-block-save):is(:active, [aria-pressed="true"]) { box-shadow: var(--pressed-shadow); }
+  :root[data-materials~="press"] :is([data-part="buttons"] button, .icon-button, .editor-action, .view-block-save):active { transform: translate(var(--press-offset), var(--press-offset)); }
 
-  :root[data-materials~="glow"] :is(.editor :is(.editor-title, .cm-lp-heading), .layout-heading, .vault-switch-name) { text-shadow: var(--heading-glow); }
+  :root[data-materials~="glow"] :is(.editor :is(.editor-title, .cm-lp-heading), [data-part="heading"], .vault-switch-name) { text-shadow: var(--heading-glow); }
 }
 
 /* What a theme says about one part: every space, the tabs, the status bar and the menus
@@ -67,7 +67,7 @@
   /* What floats over a see-through space is opaque: the theme's surface under the space's own
      paint. A note with a paper color of its own keeps that on its card. It is in this later layer to
      stand over the card's own rule. */
-  :root[data-materials~="space"] [data-part="space"] :is(.workspace-panel-tools, .editor:not([data-own-paper], [style*="--rule-surface"]) .note-properties[data-place="card"]) {
+  :root[data-materials~="space"] [data-part="space"] :is([data-part="pane-tools"], .editor:not([data-own-paper], [style*="--rule-surface"]) .note-properties[data-place="card"]) {
     background-color: var(--app-surface);
     background-image: linear-gradient(var(--space-surface, var(--space-paint, var(--app-surface))), var(--space-surface, var(--space-paint, var(--app-surface))));
   }

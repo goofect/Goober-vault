@@ -29,7 +29,7 @@ function Content(props: { tab: FloatingTab; shown: boolean; create: FloatingFact
     holder.append(view.element);
     onCleanup(() => view.dispose());
   });
-  return <div class="floating-content" ref={holder} hidden={!props.shown} />;
+  return <div data-part="floating-content" ref={holder} hidden={!props.shown} />;
 }
 
 function Piece(props: {
@@ -49,7 +49,7 @@ function Piece(props: {
   return (
     <Show when={props.place}>{(place) => (
       <section
-        class="floating-piece"
+        data-floating
         data-part="space"
         data-space-id={props.piece.id}
         data-bare={place().bare ? "" : undefined}
@@ -57,7 +57,7 @@ function Piece(props: {
         style={placeStyle(place())}
       >
         <Show when={props.piece.tabs.length > 1}>
-          <div class="floating-tabs" role="tablist">
+          <div data-part="floating-tabs" role="tablist">
             <For each={props.piece.tabs}>{(tab) => (
               <button type="button" role="tab" aria-selected={tab.id === props.active} onClick={() => props.onTab(tab.id)}>{tab.title}</button>
             )}</For>
@@ -80,7 +80,7 @@ export function FloatingPieces(props: {
   away: boolean;
 }) {
   return (
-    <div class="floating-layer" data-layer="overlay" hidden={props.away}>
+    <div data-part="floating-layer" data-layer="overlay" hidden={props.away}>
       <For each={props.pieces}>{(piece) => {
         const active = () => {
           const chosen = props.chosen[piece.id];
