@@ -175,7 +175,7 @@ export class EditorSession {
   /** A restored draft not yet resolved: only an explicit choice may write it. */
   private restored = false;
   /** A stored draft this session has not taken in; `text` is null if it could not be read. */
-  private held: { text: string | null } | null = null;
+  private held: { text: string | null; taken?: () => void } | null = null;
   private cliPatchPending = false;
   private noteEntityId: string | null = null;
   private noteIdentityRegistrar: ((id: string) => boolean) | null = null;
@@ -305,8 +305,8 @@ export class EditorSession {
   }
 
   /** The store has a draft of this note that the editor does not show: leave it there. */
-  holdDraft(text: string | null): void {
-    this.held = { text };
+  holdDraft(text: string | null, taken?: () => void): void {
+    this.held = { text, taken };
   }
 
   /** The text that is not on disk (edits not yet saved, or a conflict), or null. */
@@ -832,7 +832,9 @@ export class EditorSession {
       this.holdDraft(mine);
       return false;
     }
+    const held = this.held;
     this.held = null;
+    held?.taken?.();
     if (kind !== "conflict" && (mine === this.text || mine === this.baseSource)) return true;
     this.restored = true;
     this.drafts.markStored();

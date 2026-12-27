@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NoteSource, NoteState, Revision, SaveOutcome, SourceEdit } from "../../host/types";
 import type { EditorBackend } from "./contract";
 import { linkAt } from "./extensions";
+import { parkedPaths, returnParked } from "./registry";
 import { EditorSession, editorSessionKey, editorTextOf, type EditorBuffer } from "./session";
 import { resolveMerge, threeWayMerge } from "./threeWay";
 import { LiveSync } from "./liveSync";
@@ -974,6 +975,15 @@ describe("a kept draft the editor could not take in", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(disk.text).toBe("kept draft");
     expect([...drafts]).toEqual([]);
+  });
+
+  it("takes it off the parked list once the editor has it, so a later open cannot bring it back", async () => {
+    const { disk, s } = await locked();
+    s.holdDraft("kept draft", returnParked("held-scope", "Note.md", "kept draft"));
+    expect(parkedPaths("held-scope")).toEqual(["Note.md"]);
+    disk.vaultReadOnly = false;
+    await s.handleEvent({ type: "file_changed", path: "Note.md", revision: disk.external("newer") });
+    expect(parkedPaths("held-scope")).toEqual([]);
   });
 
   it("leaves a draft it could not read where it is", async () => {

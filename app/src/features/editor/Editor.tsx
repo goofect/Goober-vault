@@ -368,8 +368,9 @@ export function Editor(props: EditorProps) {
               if (left !== null) {
                 if (open === entry && s.restore(left)) hadDraft = true;
                 else {
-                  s.holdDraft(left); // an embed may keep this session open
-                  returnParked(scope, path, left); // not restored: keep it listed
+                  // Not restored: keep it listed until the session, which an embed may
+                  // keep open, can take it in.
+                  s.holdDraft(left, returnParked(scope, path, left));
                 }
               }
               if (open === entry) goToLine(line);
