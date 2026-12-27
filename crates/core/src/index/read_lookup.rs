@@ -41,6 +41,23 @@ where
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// The notes that cite a library work, in path and line order (REQ-LIB-09).
+    pub fn citing_notes(&self, work_id: &str) -> Result<Vec<CitingNote>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT f.path, r.article_id, r.line FROM reference_links r
+             JOIN files f ON f.file_id = r.source_file_id
+             WHERE r.work_id = ?1 ORDER BY f.path, r.line",
+        )?;
+        let rows = stmt.query_map([work_id], |row| {
+            Ok(CitingNote {
+                source_path: row.get(0)?,
+                article_id: row.get(1)?,
+                line: row.get(2)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// Finds links whose current vault resolution points at `target_path`. This scans the
     /// indexed link rows, not note bodies, so aliases, fragments, and note-name resolution
     /// follow the same rules as `Vault::resolve_link`.

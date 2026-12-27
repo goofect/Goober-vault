@@ -16,6 +16,8 @@ use yaml_rust2::{Yaml, YamlLoader};
 
 use crate::diagnostic::DiagnosticKind;
 
+mod citations;
+pub use citations::{Citation, parse_ref_link};
 mod pages;
 mod relation;
 pub use pages::{
@@ -513,6 +515,8 @@ pub struct Analysis {
     pub frontmatter: Option<Frontmatter>,
     pub blocks: Vec<Block>,
     pub links: Vec<Link>,
+    /// Links to library articles, in order.
+    pub citations: Vec<Citation>,
     pub tags: Vec<Tag>,
     pub diagnostics: Vec<(DiagnosticKind, String)>,
     /// Byte ranges of code blocks and inline code at any depth.
@@ -871,6 +875,7 @@ pub fn analyze(source: &str) -> Analysis {
                     ),
                 })
             }
+            NodeValue::Link(l) => a.citations.extend(citations::citation(&l.url, line)),
             NodeValue::Image(l) if !is_external(&l.url) => a.links.push(Link {
                 target: l.url.clone(),
                 relation: None,

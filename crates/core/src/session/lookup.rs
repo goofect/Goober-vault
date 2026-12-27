@@ -54,6 +54,12 @@ impl VaultSession {
         self.shared.reader.lock().unwrap().backlinks(&vault, path)
     }
 
+    /// Lists the notes that cite a library work (REQ-LIB-09).
+    pub fn citing_notes(&self, work_id: &str) -> Result<Vec<CitingNote>> {
+        let _published = self.shared.published.read().unwrap();
+        self.shared.reader.lock().unwrap().citing_notes(work_id)
+    }
+
     /// Lists the notes the note at `path` links to, including ones that don't exist yet.
     pub fn outgoing_links(&self, path: &str) -> Result<Vec<OutgoingLink>> {
         let _published = self.shared.published.read().unwrap();

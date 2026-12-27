@@ -8,8 +8,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::normalize::decode_component;
-use crate::sanitize::{REF_SCHEME, ref_href};
+use crate::sanitize::ref_href;
 
 /// Where a `ref:` link points.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -20,14 +19,8 @@ pub struct RefTarget {
 
 /// Reads `ref:<work-id>/<article-id>`. Anything else gives `None`.
 pub fn parse_ref(href: &str) -> Option<RefTarget> {
-    let rest = href.trim().strip_prefix(REF_SCHEME)?.strip_prefix(':')?;
-    let rest = rest.trim_start_matches('/');
-    let rest = rest.split('#').next()?;
-    let (work, article) = rest.split_once('/')?;
-    // Editors may hand over a link that was already decoded, so a stray `%` is kept.
-    let work_id = decode_component(work).unwrap_or_else(|| work.to_string());
-    let article_id = decode_component(article).unwrap_or_else(|| article.to_string());
-    (!work_id.is_empty() && !article_id.is_empty()).then_some(RefTarget {
+    let (work_id, article_id) = notes_core::markdown::parse_ref_link(href)?;
+    Some(RefTarget {
         work_id,
         article_id,
     })
