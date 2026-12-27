@@ -44,7 +44,7 @@ function partAfter(element: HTMLElement, side: "left" | "top"): HTMLElement | nu
   return null;
 }
 
-/** The names the file gives each space, for a person's own CSS (REQ-WRK-62). */
+/** The names the file gives each space, for a person's own CSS (REQ-WRK-64). */
 export function hooksOf(spec: LayoutSpec): Map<string, string> {
   const found = new Map<string, string>();
   const visit = (node: LayoutNode) => {

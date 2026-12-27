@@ -2364,7 +2364,7 @@ The looks of notes and spaces MUST be kept in `.notes-app/looks.json`, apart fro
 - **Basis:** INV-SAFE-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#where-looks-are-kept)
 
-#### REQ-WRK-60: The window is in four marked layers
+#### REQ-WRK-62: The window is in four marked layers
 
 The window MUST be drawn as a backdrop, a shell, panels and overlays, each marked with `data-layer` (`backdrop`, `shell`, `panel`, `overlay`). The backdrop MUST be behind everything, MUST hold nothing and MUST never take a click. Nothing in a panel MUST be able to cover an overlay.
 
@@ -2373,7 +2373,7 @@ The window MUST be drawn as a backdrop, a shell, panels and overlays, each marke
 - **Basis:** INV-OPEN-01
 - **Detail:** [Free-form CSS](free-form-css.md#18-hooks-contract)
 
-#### REQ-WRK-61: A way back that your CSS cannot reach
+#### REQ-WRK-63: A way back that your CSS cannot reach
 
 While the vault's CSS is on the page, one keyboard shortcut MUST open a panel that turns it off. The panel MUST be in a closed shadow root that the page's selectors cannot reach, MUST be seen over any open dialog, and the shortcut MUST NOT be read from a keymap file. Note HTML MUST NOT carry the attributes the app's own styles find its parts by.
 
@@ -2382,7 +2382,7 @@ While the vault's CSS is on the page, one keyboard shortcut MUST open a panel th
 - **Basis:** INV-SAFE-01
 - **Detail:** [Free-form CSS](free-form-css.md#17-recovery)
 
-#### REQ-WRK-62: A layout can name its spaces for your CSS
+#### REQ-WRK-64: A layout can name its spaces for your CSS
 
 A space, a dock and a floating piece MUST be able to carry up to eight names of the person's choosing (`hooks` in the layout file), and MUST show them as `data-hook`. Arrange MUST let a person give and take away these names without opening the file. A name that cannot be used MUST be reported and left out, and Arrange MUST write none of what was typed while any of it cannot be used. The app MUST give no name a meaning of its own.
 
@@ -2391,7 +2391,7 @@ A space, a dock and a floating piece MUST be able to carry up to eight names of 
 - **Basis:** INV-OPEN-01
 - **Detail:** [Free-form CSS](free-form-css.md#18-hooks-contract)
 
-#### REQ-WRK-63: The frame is named by data attributes
+#### REQ-WRK-65: The frame is named by data attributes
 
 The window's frame (workbench, shell, docks, spaces and their panes, floating pieces and the status bar), the palette, the menus and the tooltip MUST name their parts by data attributes and MUST carry no class names of their own. A look that controls share, such as the one an icon takes, is not a name of a part. A dialog that takes the app's dialog look MUST say which it is with `data-dialog`.
 

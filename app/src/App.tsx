@@ -33,7 +33,7 @@ export function App() {
       data-library-open={libraryOpen() ? "" : undefined}
       data-look-open={lookPanelFor() || themeEditorOpen() ? "" : undefined}
     >
-      {/* Behind everything and empty: a theme's or a person's own CSS paints it (REQ-WRK-60). */}
+      {/* Behind everything and empty: a theme's or a person's own CSS paints it (REQ-WRK-62). */}
       <div data-layer="backdrop" aria-hidden="true" />
       {/* Before the workspace when on top, so reading and Tab order match what is seen. */}
       <Show when={statusPlace() === "top"}>

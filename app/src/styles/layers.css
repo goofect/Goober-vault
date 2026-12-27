@@ -1,4 +1,4 @@
-/* The window's layers, from the back (REQ-WRK-60): backdrop, shell, panels, overlays. Each is
+/* The window's layers, from the back (REQ-WRK-62): backdrop, shell, panels, overlays. Each is
    marked with `data-layer`. The shell keeps its panels to itself (workspace.css), so nothing
    in one covers an overlay. */
 @layer shell {

@@ -133,7 +133,7 @@ pub enum LayoutEdit {
         look: Option<String>,
     },
     /// Gives a space or dock the names the person's own CSS selects it by, or takes them all
-    /// away (REQ-WRK-62). A list the reader would not keep whole changes nothing.
+    /// away (REQ-WRK-64). A list the reader would not keep whole changes nothing.
     SetHooks {
         node_path: LayoutPath,
         hooks: Vec<String>,
@@ -463,7 +463,7 @@ pub enum LayoutNode {
         #[serde(skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         look: Option<String>,
-        /// The names the person gives it, for their own CSS (REQ-WRK-62).
+        /// The names the person gives it, for their own CSS (REQ-WRK-64).
         #[serde(skip_serializing_if = "Vec::is_empty")]
         #[ts(optional, as = "Option<Vec<String>>")]
         hooks: Vec<String>,

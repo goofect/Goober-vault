@@ -154,7 +154,7 @@ function Contents(props: Holding) {
   );
 }
 
-/** A name is what `data-hook` can carry (REQ-WRK-62). */
+/** A name is what `data-hook` can carry (REQ-WRK-64). */
 const NAME = /^[a-z][a-z0-9-]{0,31}$/;
 
 export interface Naming {
