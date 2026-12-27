@@ -10,6 +10,8 @@ import {
 } from "../catalog/catalog";
 import { onAppearanceChange } from "../../state/appearance";
 import { openNote, state } from "../../state/vault";
+import { unknownCommandDiagnostics } from "../../commands";
+import { layoutDiagnostics } from "../metrics/StatusBar";
 import { ConflictList } from "../conflicts/ConflictList";
 import { ThemeDiagnostics } from "../theme/ThemeDiagnostics";
 
@@ -173,14 +175,22 @@ export function ProblemsPanel() {
       .forEach((row) => virtual.measureElement(row));
   });
   const rows = createMemo(() => virtual.getVirtualItems());
-  const countLabel = createMemo(() => new Intl.NumberFormat().format(problems().length));
+  // Keymap and layout files are read by the app, not the index, so the index reports none.
+  const fileIssues = createMemo(() => [
+    ...[...(state.keymapFile?.diagnostics ?? []), ...unknownCommandDiagnostics()]
+      .map((issue) => ({ path: issue.path || "Keymap", message: issue.message })),
+    ...layoutDiagnostics(state.layoutRegistry)
+      .map((issue) => ({ path: issue.path || "Layouts", message: issue.message })),
+  ]);
+  const total = () => problems().length + fileIssues().length;
+  const countLabel = createMemo(() => new Intl.NumberFormat().format(total()));
 
   return (
     <section class="problems-panel" aria-label="Problems" data-filter={filter()}>
       <header class="problems-panel-header">
         <h2>Problems</h2>
         <span aria-live="polite">
-          {countLabel()} {problems().length === 1 ? "diagnostic" : "diagnostics"}
+          {countLabel()} {total() === 1 ? "diagnostic" : "diagnostics"}
         </span>
       </header>
       <div class="problems-panel-filters" role="group" aria-label="Show">
@@ -212,8 +222,15 @@ export function ProblemsPanel() {
       <Show when={filter() === "all" && loading()}>
         <p class="problems-panel-status" role="status">Loading problems…</p>
       </Show>
-      <Show when={filter() === "all" && !loading() && problems().length === 0 && !error()}>
+      <Show when={filter() === "all" && !loading() && total() === 0 && !error()}>
         <p class="problems-panel-status" role="status">No problems found.</p>
+      </Show>
+      <Show when={filter() === "all" && fileIssues().length > 0}>
+        <ul class="problems-panel-review-list" role="list" aria-label="Keymap and layout diagnostics">
+          <For each={fileIssues()}>
+            {(issue) => <li role="listitem"><strong>{issue.path}</strong><span>{issue.message}</span></li>}
+          </For>
+        </ul>
       </Show>
       <div
         ref={scroller}
