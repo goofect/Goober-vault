@@ -28,6 +28,8 @@ A `board` panel needs a saved view, because a layout panel declares no grouping 
 
 A `tree` panel that follows focus may omit `source`; it then shows the tree under the open note.
 
+A tree in a note's `view` block roots at that note. When the note takes no part in the relation, or is outside the view's source, it shows every branch instead, starting from the notes with nothing above them.
+
 ## Opening entries
 
 A click opens the note of a list row, a tree row, a board card, or the name cell of a table row (`REQ-VUE-23`). Other table cells are only selected, which matches Enter. A tree row's arrow folds the branch.
@@ -55,6 +57,8 @@ A list with no rows says so in one line. A read in progress shows its line only 
 ## View controls
 
 A saved view carries its controls in one row: columns, sort, filter, reset columns and save as view. Each is an icon, with its name in the tooltip and as its accessible label (`REQ-VUE-29`). Columns and sort open a small menu under the icon. Save opens a form for the name and ID. These take the theme's menu, control and accent values, and a menu scrolls rather than run past the bottom of its panel (`REQ-VUE-31`).
+
+The command "Insert a view" asks for the kind, an optional name and folder, and what the kind needs (a board's column property, a tree's or graph's relation), then writes the `view` block into the open note (`REQ-VUE-34`).
 
 A list or a table also has a switch to the other one (`REQ-VUE-32`). It redraws the rows already read and writes nothing. The choice lasts while the panel shows that view; "Save as view" writes it as the new view's kind.
 
