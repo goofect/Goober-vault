@@ -1,6 +1,6 @@
 //! Catalog: the folders a note is also listed in, and the pages each one opens
 //! (REQ-WRK-60). The note's file stays where it is. The record names the note's ID, so it
-//! follows renames, and a page names a heading's block ID, so it follows an edited heading.
+//! follows renames, and pages are named as the note names them.
 
 use super::*;
 use std::collections::BTreeMap;
@@ -9,17 +9,9 @@ use std::collections::BTreeMap;
 /// two devices that each add a folder keep both.
 pub(super) const FOLDER_EVENT: &str = "note.folder";
 
-/// A heading section of a note, chosen to open from one folder.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-pub struct NotePage {
-    /// The heading's block ID.
-    pub block_id: String,
-    /// The heading path when it was chosen, for a heading whose ID is no longer found.
-    pub heading: String,
-}
-
-/// The pages of each folder a note is listed in, by the folder's path. "" is the top.
-pub(crate) type FolderPages = BTreeMap<String, Vec<NotePage>>;
+/// The pages each folder opens, by the folder's path. "" is the top, and no page names is
+/// the whole note.
+pub(crate) type FolderPages = BTreeMap<String, Vec<String>>;
 
 pub(super) fn note_folders_from_events(events: &[CatalogEvent]) -> HashMap<String, FolderPages> {
     let mut notes = HashMap::<String, FolderPages>::new();
@@ -30,7 +22,7 @@ pub(super) fn note_folders_from_events(events: &[CatalogEvent]) -> HashMap<Strin
         let pages = event
             .payload
             .get("pages")
-            .and_then(|pages| Vec::<NotePage>::deserialize(pages).ok());
+            .and_then(|pages| Vec::<String>::deserialize(pages).ok());
         match pages {
             Some(pages) => {
                 notes
@@ -90,7 +82,7 @@ impl Catalog {
         &self,
         note_id: &str,
         folder: &str,
-        pages: Option<&[NotePage]>,
+        pages: Option<&[String]>,
     ) -> Result<()> {
         let _operation = self.operation.lock()?;
         self.refresh_locked()?;
@@ -104,6 +96,24 @@ impl Catalog {
             note_id,
             serde_json::json!({"note_id":note_id,"folder":folder,"pages":pages}),
         )?;
+        Ok(())
+    }
+
+    /// Follows a page of a note that was renamed.
+    pub(crate) fn rename_folder_page(&self, note_id: &str, from: &str, to: &str) -> Result<()> {
+        let folders = self.note_folders().remove(note_id).unwrap_or_default();
+        for (folder, mut pages) in folders {
+            let mut renamed = false;
+            for page in &mut pages {
+                if crate::markdown::same_page_name(page, from) {
+                    *page = to.to_owned();
+                    renamed = true;
+                }
+            }
+            if renamed {
+                self.set_note_folder(note_id, &folder, Some(&pages))?;
+            }
+        }
         Ok(())
     }
 
@@ -129,13 +139,7 @@ impl Catalog {
 mod tests {
     use super::*;
 
-    fn listed(
-        lamport: u64,
-        device: &str,
-        note: &str,
-        folder: &str,
-        here: bool,
-    ) -> CatalogEvent {
+    fn listed(lamport: u64, device: &str, note: &str, folder: &str, here: bool) -> CatalogEvent {
         CatalogEvent {
             event_id: None,
             format_version: FORMAT_VERSION,
@@ -147,7 +151,7 @@ mod tests {
             payload: serde_json::json!({
                 "note_id": note,
                 "folder": folder,
-                "pages": here.then(Vec::<NotePage>::new),
+                "pages": here.then(Vec::<String>::new),
             }),
         }
     }
