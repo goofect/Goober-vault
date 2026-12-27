@@ -4522,20 +4522,15 @@ fn declared_sync_root_is_reported_by_session_startup() {
         settings_dir: Some(settings_dir),
         ..SessionStorage::default()
     };
-    let session = VaultSession::open_with(&vault, &storage, |_| {}).unwrap();
-    let warning = session
-        .diagnostics()
-        .into_iter()
-        .find(|diagnostic| diagnostic.kind == crate::vault::DiagnosticKind::IndexInSyncRoot)
-        .expect("a declared sync root produces a startup warning");
+    let error = VaultSession::open_with(&vault, &storage, |_| {})
+        .err()
+        .expect("an index folder inside a declared sync root is refused");
 
-    assert_eq!(warning.path, index_dir.display().to_string());
     assert!(
-        warning
-            .message
-            .contains(&declared_root.display().to_string())
+        matches!(&error, crate::Error::IndexInSyncRoot(dir, root) if *dir == index_dir && *root == declared_root),
+        "{error}"
     );
-    assert!(warning.message.contains("declared in sync.json"));
+    assert!(fs::read_dir(&index_dir).unwrap().next().is_none());
 }
 
 #[test]
@@ -11600,4 +11595,51 @@ fn a_rename_skips_what_it_would_merge_and_refuses_a_stale_preview() {
     session.wait_for_index_barrier().unwrap();
     let again = session.relation_rename_plan("old", "new").unwrap();
     assert_eq!(again.plan.id, "rename-relation-2");
+}
+
+#[test]
+fn a_note_emptied_from_outside_is_flagged_until_it_has_text_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("vault");
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("a.md"), "text\n").unwrap();
+    fs::write(root.join("b.md"), "text\n").unwrap();
+    let storage = SessionStorage {
+        data_dir: dir.path().join("data"),
+        ..SessionStorage::default()
+    };
+    let flagged = |session: &VaultSession| {
+        session
+            .diagnostics()
+            .into_iter()
+            .filter(|diagnostic| diagnostic.kind == crate::vault::DiagnosticKind::NoteEmptied)
+            .map(|diagnostic| diagnostic.path)
+            .collect::<Vec<_>>()
+    };
+    let session = VaultSession::open_with(&root, &storage, |_| {}).unwrap();
+
+    // The app's own save of an empty note is what the person asked for.
+    let revision = session.read_note_source("b.md").unwrap().revision;
+    session.save_note("b.md", "", &revision).unwrap();
+    session.wait_for_index_barrier().unwrap();
+    assert_eq!(flagged(&session), Vec::<String>::new());
+
+    fs::write(root.join("a.md"), "").unwrap();
+    session.reconcile();
+    session.wait_for_index_barrier().unwrap();
+    assert_eq!(flagged(&session), ["a.md"]);
+
+    drop(session);
+    let session = VaultSession::open_with(&root, &storage, |_| {}).unwrap();
+    assert_eq!(flagged(&session), ["a.md"], "the flag outlives a restart");
+
+    fs::write(root.join("a.md"), "back\n").unwrap();
+    session.reconcile();
+    session.wait_for_index_barrier().unwrap();
+    assert_eq!(flagged(&session), Vec::<String>::new());
+
+    drop(session);
+    fs::write(root.join("a.md"), "").unwrap();
+    let session = VaultSession::open_with(&root, &storage, |_| {}).unwrap();
+    assert_eq!(flagged(&session), ["a.md"], "emptied while the app was closed");
 }
