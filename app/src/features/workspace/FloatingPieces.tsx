@@ -80,7 +80,7 @@ export function FloatingPieces(props: {
   away: boolean;
 }) {
   return (
-    <div class="floating-layer" hidden={props.away}>
+    <div class="floating-layer" data-layer="overlay" hidden={props.away}>
       <For each={props.pieces}>{(piece) => {
         const active = () => {
           const chosen = props.chosen[piece.id];

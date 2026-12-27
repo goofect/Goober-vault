@@ -46,6 +46,17 @@ function partAfter(element: HTMLElement, side: "left" | "top"): HTMLElement | nu
   return null;
 }
 
+/** The names the file gives each space, for a person's own CSS (REQ-WRK-62). */
+export function hooksOf(spec: LayoutSpec): Map<string, string> {
+  const found = new Map<string, string>();
+  const visit = (node: LayoutNode) => {
+    if (node.node_type === "split") node.children.forEach((child) => visit(child.node));
+    else if (node.node_type === "tabs" && node.id !== null && node.hooks?.length) found.set(node.id, node.hooks.join(" "));
+  };
+  for (const part of [spec, ...spec.docks, ...(spec.floating ?? [])]) visit(part.root);
+  return found;
+}
+
 export interface Dress {
   spec: LayoutSpec | undefined;
   /** The look of each space, by its ID. */
@@ -64,6 +75,7 @@ export const FACETS = [
 
 export function dressSpaces(shell: HTMLElement, areas: readonly DockviewApi[], { spec, given, look, themed }: Dress) {
   const edges = spec ? edgesOf(spec.root) : new Map<string, Edges>();
+  const hooks = spec ? hooksOf(spec) : new Map<string, string>();
   const everywhere = [
     ...(themed.has("space-ink") ? ["color"] : []),
     ...(themed.has("space-font") ? ["font-family"] : []),
@@ -73,6 +85,10 @@ export function dressSpaces(shell: HTMLElement, areas: readonly DockviewApi[], {
     const name = given[id];
     element.dataset.part = "space";
     element.dataset.spaceId = id;
+    element.dataset.layer = "panel";
+    const hook = hooks.get(id);
+    if (hook) element.dataset.hook = hook;
+    else delete element.dataset.hook;
     if (name) element.dataset.style = name;
     else delete element.dataset.style;
     const values = [...everywhere, ...shownValues(look(name, "space"))];
@@ -98,6 +114,9 @@ export function dressSpaces(shell: HTMLElement, areas: readonly DockviewApi[], {
   }
   for (const element of shell.querySelectorAll<HTMLElement>(".workspace-dock[data-dock-id]")) {
     const dock = spec?.docks.find((each) => each.id === element.dataset.dockId);
+    const hook = dock && hooks.get(dock.root.node_type === "tabs" ? dock.root.id : "");
+    if (hook) element.dataset.hook = hook;
+    else delete element.dataset.hook;
     for (const [at, side] of [["left", "right"], ["right", "left"], ["bottom", "top"]] as const) {
       if (element.classList.contains(`workspace-dock-${at}`)) drawLine(element, side, dock?.line);
     }

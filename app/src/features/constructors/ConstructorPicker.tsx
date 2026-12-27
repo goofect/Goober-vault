@@ -173,6 +173,7 @@ export function ConstructorPicker() {
 
   return (
     <dialog
+      data-layer="overlay"
       class="command-palette constructor-picker"
       aria-labelledby="constructor-picker-title"
       onCancel={(event) => { if (creating()) event.preventDefault(); }}

@@ -125,6 +125,7 @@ export function ContextMenu() {
             ref={el}
             class="context-menu"
             data-part="menu"
+            data-layer="overlay"
             {...dressOf("menu")}
             role="menu"
             style={{ left: `${m().x}px`, top: `${m().y}px` }}
