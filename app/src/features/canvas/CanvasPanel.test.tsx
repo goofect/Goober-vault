@@ -2122,3 +2122,23 @@ describe("CanvasPanel", () => {
     });
   });
 });
+
+describe("an empty canvas over a view with a source", () => {
+  it("offers to add the matching notes, and adds each once", async () => {
+    hostMock.savedViewRead.mockResolvedValue(documentWith([]));
+    hostMock.savedViewRun.mockResolvedValue(queryResult([
+      nodeStyleRow("a", "Alpha.md", "x"),
+      nodeStyleRow("b", "Bravo.md", "x"),
+      nodeStyleRow("b2", "Bravo.md", "x", "block"),
+    ]));
+    hostMock.canvasCardsEdit.mockResolvedValue(documentWith([node("first", 0)]));
+    mount();
+    const button = () => [...root.querySelectorAll("button")].find((each) => each.textContent?.trim() === "Add matching notes");
+    await vi.waitFor(() => expect(button()).toBeDefined());
+    expect(hostMock.canvasCardsEdit).not.toHaveBeenCalled();
+    button()!.click();
+    await vi.waitFor(() => expect(hostMock.canvasCardsEdit).toHaveBeenCalledWith(expect.objectContaining({
+      add: [{ kind: "note", path: "Alpha.md", x: 0, y: 0 }, { kind: "note", path: "Bravo.md", x: 440, y: 0 }],
+    })));
+  });
+});

@@ -484,6 +484,16 @@ function CanvasViewport(props: { view: CanvasView; hash: string; vaultKey: strin
     });
   };
 
+  // The notes the view's source matches, offered to a canvas that has no cards yet.
+  const [matched, setMatched] = createSignal<string[]>([]);
+  const addMatched = () => {
+    // shortcut: the first 50 in a four-wide grid; page or lay out properly when views need more.
+    const add = matched().slice(0, 50).map((path, index) => (
+      { kind: "note" as const, path, x: (index % 4) * 440, y: Math.floor(index / 4) * 440 }
+    ));
+    void editCards({ add }, `Added ${add.length} of ${matched().length} matching notes.`);
+  };
+
   const refreshEdges = async () => {
     const sequence = ++edgeRequest;
     setEdgeError(null);
@@ -513,6 +523,7 @@ function CanvasViewport(props: { view: CanvasView; hash: string; vaultKey: strin
       if (sequence === edgeRequest && firstResult) {
         setProjectedEdges(firstResult.edges);
         setNodeRuleStyles(canvasNodeStyleRows(rows));
+        setMatched([...new Set(rows.map((row) => row.note))]);
       }
     } catch (error: unknown) {
       if (sequence === edgeRequest) {
@@ -772,7 +783,16 @@ function CanvasViewport(props: { view: CanvasView; hash: string; vaultKey: strin
         }}
       >
         <Show when={hasViewport()} fallback={<p class="spatial-canvas-message" role="status">Canvas viewport is unavailable.</p>}>
-          <Show when={nodes().length > 0} fallback={<p class="spatial-canvas-message" role="status">This canvas has no cards.</p>}>
+          <Show when={nodes().length > 0} fallback={
+            <div class="spatial-canvas-message" role="status">
+              <p>This canvas has no cards.</p>
+              <Show when={matched().length}>
+                <button type="button" class="editor-action" disabled={editing()} onClick={addMatched}>
+                  Add matching notes
+                </button>
+              </Show>
+            </div>
+          }>
             <div
               ref={sizerElement}
               class="spatial-canvas-sizer"
@@ -897,7 +917,7 @@ function CanvasViewport(props: { view: CanvasView; hash: string; vaultKey: strin
           title={state.current ? `Add ${state.current}` : "Open a note to add it"}
           onClick={addCurrentNote}
         >
-          Add note
+          Add open note
         </button>
         <button type="button" class="editor-action" disabled={editing()} onClick={() => setTextDraft((draft) => draft ?? "")}>Add text</button>
         <button type="button" class="editor-action" disabled={editing()} aria-label="Export as an Obsidian canvas" onClick={() => void exportCanvas()}>Export</button>

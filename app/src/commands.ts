@@ -219,8 +219,8 @@ export const commands: Command[] = [
   { id: "note.forward", title: "Go forward", keys: "Mod+Alt+ArrowRight", run: goForward },
   { id: "tab.close", title: "Close this note", keys: "Mod+W", run: () => closeTab() },
   { id: "tab.reopen", title: "Reopen the last closed note", keys: "Mod+Shift+T", run: reopenTab },
-  { id: "tab.next", title: "Next tab", keys: "Mod+PageDown", run: () => stepTab(1) },
-  { id: "tab.previous", title: "Previous tab", keys: "Mod+PageUp", run: () => stepTab(-1) },
+  { id: "tab.next", title: "Next tab", keys: isMac ? "Mod+Shift+}" : "Mod+PageDown", run: () => stepTab(1) },
+  { id: "tab.previous", title: "Previous tab", keys: isMac ? "Mod+Shift+{" : "Mod+PageUp", run: () => stepTab(-1) },
   { id: "tab.move_right", title: "Move this tab right", keys: "Mod+Shift+PageDown", run: () => shiftTab(1) },
   { id: "tab.move_left", title: "Move this tab left", keys: "Mod+Shift+PageUp", run: () => shiftTab(-1) },
   { id: "open-folder", title: "Open folder", keys: "Mod+O", run: () => void pickAndOpenFolder() },
@@ -546,6 +546,12 @@ function keyIsText(e: KeyboardEvent): boolean {
   const editable = e.target instanceof Element ? e.target.closest("[contenteditable]") : null;
   return !!editable && editable.getAttribute("contenteditable") !== "false"
     && !e.altKey && ([...e.key].length === 1 || EDITING_KEYS.has(e.key));
+}
+
+/** Runs a command chosen away from the keyboard, under the same rules as its shortcut. */
+export function runCommand(id: string) {
+  const command = commandsForCurrentWorkspace(document.activeElement).find((each) => each.id === id);
+  if (command && !behindModal(id)) command.run();
 }
 
 export function installKeys() {
