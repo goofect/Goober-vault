@@ -1,6 +1,7 @@
 import type { DockviewApi } from "dockview";
 import { batch, createEffect, createSignal, For, on, onMount } from "solid-js";
 import "../../styles/fonts-more.css";
+import "../../styles/layers.css";
 import "../../styles/workspace.css";
 import "../../styles/workspace-vendor.css";
 import { state } from "../../state/vault";
@@ -122,6 +123,7 @@ export function Workspace() {
   return (
     <div
       class="workspace workspace-shell"
+      data-layer="shell"
       aria-label="Workspace"
       data-fallback={fallbackProtected() ? "" : undefined}
       data-layout={state.activeLayoutId ?? undefined}

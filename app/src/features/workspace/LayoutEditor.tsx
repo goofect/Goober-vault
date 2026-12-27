@@ -473,6 +473,7 @@ export function LayoutEditor() {
 
   return (
     <dialog
+      data-layer="overlay"
       class="layout-editor"
       aria-labelledby="layout-editor-title"
       onCancel={(event) => {

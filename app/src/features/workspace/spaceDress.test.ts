@@ -26,6 +26,22 @@ describe("lines between spaces", () => {
 });
 
 describe("the look of a space", () => {
+  it("carries the names the file gives each space and dock, and its layer", () => {
+    const shell = document.createElement("div");
+    shell.innerHTML = `<div id="a"></div><section class="workspace-dock workspace-dock-left" data-dock-id="left"></section>`;
+    const element = shell.querySelector<HTMLElement>("#a")!;
+    const areas = [{ groups: [{ id: "a", element }] }] as unknown as DockviewApi[];
+    const named = (id: string, hooks: string[]) => ({ ...tabs(id), hooks }) as unknown as LayoutNode;
+    const spec = { root: named("a", ["alpha", "bravo"]), docks: [{ id: "left", side: "left", root: named("left", ["charlie"]) }] } as unknown as LayoutSpec;
+    dressSpaces(shell, areas, { spec, given: {}, look: () => undefined, themed: new Set<string>() });
+    expect(element.dataset).toMatchObject({ layer: "panel", hook: "alpha bravo" });
+    expect(shell.querySelector<HTMLElement>("section")!.dataset.hook).toBe("charlie");
+
+    dressSpaces(shell, areas, { spec: { ...spec, root: tabs("a"), docks: [] }, given: {}, look: () => undefined, themed: new Set<string>() });
+    expect(element.dataset.hook).toBeUndefined();
+    expect(shell.querySelector<HTMLElement>("section")!.dataset.hook).toBeUndefined();
+  });
+
   it("marks the space, and is taken off again", () => {
     const shell = document.createElement("div");
     shell.innerHTML = `<div class="dv-split-view-container dv-horizontal"><div class="dv-view-container">

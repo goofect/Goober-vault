@@ -123,6 +123,7 @@ export function CommandPalette(props: CommandPaletteProps = {}) {
 
   return (
     <dialog
+      data-layer="overlay"
       class="command-palette"
       data-part="palette"
       aria-labelledby="command-palette-title"

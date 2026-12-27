@@ -33,6 +33,7 @@ export function installTooltips(keysFor: (command: string) => string = () => "")
   box.className = "app-tooltip";
   box.id = "app-tooltip";
   box.setAttribute("data-part", "tooltip");
+  box.setAttribute("data-layer", "overlay");
   box.setAttribute("role", "tooltip");
   box.setAttribute("popover", "manual");
 

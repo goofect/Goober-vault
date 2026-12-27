@@ -12,12 +12,6 @@
   filter: none !important;
   clip-path: none !important;
   transform: none !important;
-  translate: none !important;
-  scale: none !important;
-  rotate: none !important;
-  zoom: 1 !important;
-  mask: none !important;
-  content-visibility: visible !important;
 }
 
 /* A note's lines keep one height wherever the cursor is. The tokens set that height. */

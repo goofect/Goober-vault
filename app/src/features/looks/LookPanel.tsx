@@ -287,6 +287,7 @@ export function LookPanel(props: { styled: Styled }) {
       <section
         ref={panel}
         class="look-panel"
+        data-layer="overlay"
         role="dialog"
         aria-labelledby={`${id}-title`}
         tabIndex={-1}

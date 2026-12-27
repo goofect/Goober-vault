@@ -155,6 +155,7 @@ export function StatusBar() {
       ref={barMenu}
       class="status-bar"
       data-part="statusbar"
+      data-layer="shell"
       data-place={statusPlace()}
       {...dressOf("bar")}
     >
