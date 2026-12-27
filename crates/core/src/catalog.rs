@@ -195,9 +195,9 @@ use event_log::*;
 use identity_graph::*;
 pub use links::IdentityLink;
 use links::*;
-#[allow(unused_imports)]
 pub(crate) use note_folders::FolderPages;
 use note_folders::*;
+#[allow(unused_imports)]
 use note_identities::*;
 use note_looks::*;
 #[allow(unused_imports)]

@@ -79,9 +79,8 @@ pub use index::{
 #[cfg(windows)]
 pub use lock::windows_file_id;
 pub use markdown::{
-    PageOp, edit_pages,
-    Analysis, AnchorStatus, Block, Frontmatter, Link, LinkKind, Rendered, SyntaxFacts, Tag,
-    analyze, render_markdown, sanitize_html, syntax_facts,
+    Analysis, AnchorStatus, Block, Frontmatter, Link, LinkKind, PageOp, Rendered, SyntaxFacts, Tag,
+    analyze, edit_pages, render_markdown, sanitize_html, syntax_facts,
 };
 pub use metadata::{
     PortableEdit, SchemaOutcome, SchemaSeverity, SchemaState, SchemaStatus, SchemaStatusDiagnostic,

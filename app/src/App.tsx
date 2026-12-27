@@ -1,7 +1,7 @@
-import { folderDialogFor } from "./features/folders/noteFolders";
 import { ContextMenu } from "./features/file-tree/ContextMenu";
 import { CommandPalette } from "./features/commands/CommandPalette";
 import { StatusBar } from "./features/metrics/StatusBar";
+import { folderDialogFor } from "./features/folders/noteFolders";
 import { followLayoutTheme } from "./features/theme/layoutTheme";
 import { statusPlace } from "./features/metrics/statusSetting";
 import { lazy, Show, Suspense } from "solid-js";

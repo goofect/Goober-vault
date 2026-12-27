@@ -116,6 +116,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
 
+use notes_core::PageOp;
 use notes_core::catalog::{
     AppPropertyRestore, AppPropertyState, AppPropertyWrite, CatalogDeviceState, CatalogSyncState,
 };
@@ -127,7 +128,6 @@ use notes_core::metadata::{
 use notes_core::source_offset::{SourceEdit, apply_editor_batches};
 use notes_core::storage::SyncSettings;
 use notes_core::transfer::{BackupOptions, BackupReport, ImportReport};
-use notes_core::PageOp;
 use notes_core::{
     Backlink, BlockExtractPlan, BlockExtractPlanSummary, BlockMoveDestination, BlockMoveFinish,
     BlockMovePlan, BlockMovePlanSummary, BlockMoveReport, BlockRef, Diagnostic, EmbedSlice,

@@ -32,10 +32,7 @@ pub(crate) async fn note_folder_set(
     state: State<'_, AppState>,
 ) -> HostResult<NoteFolders> {
     let session = state.session()?;
-    Ok(
-        spawn_blocking(move || session.set_note_folder(&path, &folder, pages.as_deref()))
-            .await??,
-    )
+    Ok(spawn_blocking(move || session.set_note_folder(&path, &folder, pages.as_deref())).await??)
 }
 
 #[tauri::command]
