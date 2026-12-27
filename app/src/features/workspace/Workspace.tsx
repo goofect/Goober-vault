@@ -1,6 +1,7 @@
 import type { DockviewApi } from "dockview";
 import { batch, createEffect, createSignal, For, on, onMount } from "solid-js";
 import "../../styles/fonts-more.css";
+import "../../styles/layers.css";
 import "../../styles/workspace.css";
 import "../../styles/workspace-vendor.css";
 import { state } from "../../state/vault";
@@ -121,7 +122,8 @@ export function Workspace() {
 
   return (
     <div
-      class="workspace workspace-shell"
+      data-part="shell"
+      data-layer="shell"
       aria-label="Workspace"
       data-fallback={fallbackProtected() ? "" : undefined}
       data-layout={state.activeLayoutId ?? undefined}
@@ -141,7 +143,7 @@ export function Workspace() {
       <For each={dockAreas().filter(({ dock }) => dock.side === "top")}>{renderDockArea}</For>
       <For each={dockAreas().filter(({ dock }) => dock.side === "left")}>{renderDockArea}</For>
       <div
-        class="workspace-main"
+        data-part="main"
         data-fallback={fallbackProtected() ? "" : undefined}
         role="main"
         aria-label={fallbackProtected() ? "Editor" : "Main workspace"}

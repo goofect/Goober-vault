@@ -42,7 +42,7 @@ describe("workspace panel drag transport", () => {
     } as unknown as DockviewGroupPanel;
     const ghost = createPanelGroupDragGhost(group);
 
-    expect(ghost.element.className).toBe("workspace-tab-drag-ghost");
+    expect(ghost.element.dataset.part).toBe("tab-drag-ghost");
     expect(ghost.element.textContent).toBe("Bravo + 1");
     expect(ghost.element.getAttribute("aria-hidden")).toBe("true");
     document.body.append(ghost.element);

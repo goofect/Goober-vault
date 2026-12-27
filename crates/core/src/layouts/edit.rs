@@ -3,8 +3,8 @@
 use std::collections::{HashMap, HashSet};
 
 use super::arrange::{
-    arrange_layout, indent_layout_node, outdent_layout_node, resize_layout_split, set_layout_look,
-    set_layout_name, set_layout_status, set_layout_theme,
+    arrange_layout, indent_layout_node, outdent_layout_node, resize_layout_split, set_layout_hooks,
+    set_layout_look, set_layout_name, set_layout_status, set_layout_theme,
 };
 use super::parse::parse_layout;
 use super::parse_panel::panel_label;
@@ -75,6 +75,7 @@ pub fn apply_layout_edit(bytes: &[u8], id: &str, edit: LayoutEdit) -> Result<Vec
         LayoutEdit::SetLook { node_path, look } => {
             set_layout_look(&mut raw, &node_path, look.as_deref())
         }
+        LayoutEdit::SetHooks { node_path, hooks } => set_layout_hooks(&mut raw, &node_path, &hooks),
         LayoutEdit::SetStatus { status } => set_layout_status(&mut raw, status.as_ref())?,
         LayoutEdit::SetTheme { theme } => set_layout_theme(&mut raw, theme.as_deref())?,
         LayoutEdit::SetNoteBar { hidden: true } => raw
@@ -172,7 +173,9 @@ pub(super) fn layout_edit_regions(edit: &LayoutEdit) -> Vec<LayoutPath> {
         LayoutEdit::SetDockHidden { dock, .. } => vec![dock.clone()],
         // It rewrites the whole arrangement, so any other change to the file is a conflict.
         LayoutEdit::Arrange { .. } => vec![Vec::new()],
-        LayoutEdit::SetLook { node_path, .. } => vec![node_path.clone()],
+        LayoutEdit::SetLook { node_path, .. } | LayoutEdit::SetHooks { node_path, .. } => {
+            vec![node_path.clone()]
+        }
     }
 }
 

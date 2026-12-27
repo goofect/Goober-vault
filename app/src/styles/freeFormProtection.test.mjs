@@ -3,7 +3,9 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 const index = readFileSync("src/styles/index.css", "utf8");
-const css = ["protected.css", "guards.css"].map((name) => readFileSync(`src/styles/${name}`, "utf8")).join("\n").replace(/\/\*[\s\S]*?\*\//g, "");
+const css = ["protected.css", "guards.css", "layers.css"].map((name) => readFileSync(`src/styles/${name}`, "utf8")).join("\n").replace(/\/\*[\s\S]*?\*\//g, "")
+  // layers.css also places the layers, which anyone's CSS may change.
+  .replace(/@layer shell \{(?:[^{}]*\{[^{}]*\})*\s*\}/g, "");
 const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, selector, body]) => ({
   selector: selector.trim(),
   declarations: body.split(";").map((part) => part.trim()).filter(Boolean),
@@ -29,7 +31,7 @@ describe("protected rules", () => {
 
   it.each([":root", "body", '[data-part="workbench"]', '[data-part="palette"][open]'])("keep %s visible and usable", (part) => {
     expect(propertiesFor(part)).toEqual(expect.arrayContaining(
-      ["display", "visibility", "opacity", "pointer-events", "filter", "clip-path", "transform"],
+      ["display", "visibility", "opacity", "pointer-events", "filter", "clip-path", "transform", "translate", "scale", "rotate", "zoom", "mask", "content-visibility"],
     ));
   });
 
