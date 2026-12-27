@@ -17,9 +17,11 @@ use yaml_rust2::{Yaml, YamlLoader};
 use crate::diagnostic::DiagnosticKind;
 
 mod pages;
+mod relation;
 pub use pages::{
     PAGE_NAME_MAX_CHARS, PageBreak, PageOp, edit_pages, same_page_name, valid_page_name,
 };
+pub use relation::split_relation;
 
 fn options() -> Options<'static> {
     let mut o = Options::default();
@@ -237,18 +239,31 @@ const STYLE_PROPERTIES: &[&str] = &[
 /// kept. `app/src/styles/reservedClasses.test.mjs` checks the app's CSS against this list;
 /// `cm-announced` is CodeMirror's own, set from JavaScript.
 const RESERVED_CLASSES: &[&str] = &[
-    "app-tooltip",
     "cm-announced",
     "cm-completion-anchor",
     "cm-link-preview-anchor",
     "cm-link-preview-rect-fallback",
-    "context-menu",
     "editor-block-drag-ghost",
     "look-panel",
     "look-ring",
     "query-table-active-proxy",
     "theme-status-diagnostics",
-    "workspace-drag-ghost",
+];
+
+/// Attributes the app's own styles and scripts find its parts by, so a note may not carry
+/// them: with one, note HTML could pose as the palette or cover the window. Every other
+/// `data-` attribute is kept, `data-style` included, which a person's CSS designs.
+const RESERVED_ATTRIBUTES: &[&str] = &[
+    "data-dialog",
+    "data-dock-id",
+    "data-floating",
+    "data-hook",
+    "data-layer",
+    "data-note-path",
+    "data-panel-kind",
+    "data-part",
+    "data-scope-id",
+    "data-space-id",
 ];
 
 /// Goes in front of every id in note HTML (comrak's footnote and block ids included), so a
@@ -290,7 +305,7 @@ fn prefix_fragment(href: &str) -> Cow<'_, str> {
 
 /// The one HTML sanitiser, for note HTML the editor draws and for rendered embeds. It
 /// keeps formatting, classes, `data-`/`aria-` attributes and inline `style` (filtered to
-/// `STYLE_PROPERTIES`; classes in `RESERVED_CLASSES` are dropped), puts `ID_PREFIX` on ids and
+/// `STYLE_PROPERTIES`; `RESERVED_CLASSES` and `RESERVED_ATTRIBUTES` are dropped), puts `ID_PREFIX` on ids and
 /// on what points at them, and removes scripts, event handlers, `javascript:` URLs, frames,
 /// objects, forms and `<style>` elements (which would restyle the whole app).
 fn sanitizer() -> ammonia::Builder<'static> {
@@ -319,6 +334,9 @@ fn sanitizer() -> ammonia::Builder<'static> {
         .filter_style_properties(STYLE_PROPERTIES.iter().copied().collect())
         .id_prefix(Some(ID_PREFIX))
         .attribute_filter(|_, attribute, value| {
+            if RESERVED_ATTRIBUTES.contains(&attribute) {
+                return None;
+            }
             Some(match attribute {
                 "class" => value
                     .split_ascii_whitespace()
@@ -1006,25 +1024,6 @@ pub fn percent_decode(s: &str) -> String {
         i += 1;
     }
     String::from_utf8(out).unwrap_or_else(|_| s.to_string())
-}
-
-/// Splits what stands between `[[` and `]]` into the relation it states and what it names:
-/// `supports:: Alpha` states `supports` (REQ-ONT-35). A relation name is what a `key::` line
-/// allows, so `[[Alpha]]`, `[[scheme:id]]` and `[[Alpha#a::b]]` state none.
-pub fn split_relation(inner: &str) -> (Option<&str>, &str) {
-    let Some((name, target)) = inner.split_once("::") else {
-        return (None, inner);
-    };
-    let (name, target) = (name.trim(), target.trim_start());
-    let named = !name.is_empty()
-        && name
-            .chars()
-            .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | ' '));
-    if named && !target.trim().is_empty() && !target.starts_with('|') {
-        (Some(name), target)
-    } else {
-        (None, inner)
-    }
 }
 
 /// The name a link target resolves by: Markdown URLs are percent-decoded.

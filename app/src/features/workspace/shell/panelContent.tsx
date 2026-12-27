@@ -105,7 +105,6 @@ export function panelContent(
   onMovePanel: (panelId: string, targetGroupId: string, targetAreaId: string, sourceAreaId: string) => void,
 ) {
   const element = document.createElement("div");
-  element.className = "workspace-panel-content";
   element.dataset.part = "pane";
   // The keymap's `panel` variable is the declared kind (D31), not the component name.
   if (name !== "layout-placeholder") {
@@ -148,13 +147,13 @@ export function panelContent(
         if (name === "ornament") {
           return <OrnamentPiece ornament={params?.ornament as LayoutOrnament} color={typeof params?.color === "string" ? params.color : undefined} />;
         }
-        if (name === "heading") return <h2 class="layout-heading">{typeof params?.text === "string" ? params.text : ""}</h2>;
+        if (name === "heading") return <h2 data-part="heading">{typeof params?.text === "string" ? params.text : ""}</h2>;
         if (name === "layout-placeholder") {
           const message = typeof params?.message === "string"
             ? params.message
             : "This layout entry cannot be displayed.";
           return (
-            <section class="layout-placeholder" aria-label="Unavailable panel">
+            <section data-part="placeholder" aria-label="Unavailable panel">
               <h2>Unavailable panel</h2>
               <p role="status">{message}</p>
             </section>
@@ -210,11 +209,11 @@ export function panelContent(
         return <p role="status">This panel is unavailable.</p>;
       };
       dispose = render(() => (
-        <div class="workspace-panel-shell" data-panel-name={panelName}>
-          <div class="workspace-panel-tools" classList={{ "workspace-panel-tools-shown": filledSpace() !== null }}>
+        <div data-part="pane-shell" data-panel-name={panelName}>
+          <div data-part="pane-tools" data-shown={filledSpace() !== null ? "" : undefined}>
             <button
               type="button"
-              class="workspace-panel-drag"
+              data-part="pane-drag"
               draggable={true}
               aria-label={`Drag ${panelName} to another area`}
               title={`Drag ${panelName} to another area`}
@@ -222,12 +221,12 @@ export function panelContent(
                 const ghost = setPanelDragPayload(event, panelId, panelName);
                 ghost?.addEventListener("dragend", () => ghost.remove(), { once: true });
               }}
-              onDragEnd={() => document.querySelectorAll(".workspace-drag-ghost").forEach((ghost) => ghost.remove())}
+              onDragEnd={() => document.querySelectorAll("[data-part=drag-ghost]").forEach((ghost) => ghost.remove())}
             ><GripVerticalIcon class="icon" aria-hidden="true" /></button>
             <Show when={!state.readOnly}>
               <button
                 type="button"
-                class="workspace-panel-style"
+                data-part="pane-style"
                 aria-label={`Style the space with ${panelName}`}
                 title={`Style the space with ${panelName}`}
                 onClick={() => styleSpace(element.closest<HTMLElement>("[data-part='space']")?.dataset.spaceId)}
@@ -235,14 +234,14 @@ export function panelContent(
             </Show>
             <button
               type="button"
-              class="workspace-panel-fold"
+              data-part="pane-fold"
               aria-label={`Fold ${panelName} to a strip`}
               title={`Fold ${panelName} to a strip`}
               onClick={() => toggleFold(panelId)}
             ><FoldIcon class="icon" aria-hidden="true" /></button>
             <button
               type="button"
-              class="workspace-panel-fill"
+              data-part="pane-fill"
               aria-label={filledSpace() ? "Show all spaces" : `Fill the window with ${panelName}`}
               title={filledSpace() ? "Show all spaces" : `Fill the window with ${panelName}`}
               onClick={() => toggleFill(panelId)}
@@ -250,7 +249,7 @@ export function panelContent(
               <Show when={filledSpace()} fallback={<FillIcon class="icon" aria-hidden="true" />}><UnfillIcon class="icon" aria-hidden="true" /></Show>
             </button>
             <Show when={moveTargets().length > 0}>
-              <details class="workspace-panel-move">
+              <details data-part="pane-move">
                 <summary>Move to</summary>
                 <div role="group" aria-label={`Move ${panelName} to`}>
                   <For each={moveTargets()}>{(target) => (
@@ -261,7 +260,7 @@ export function panelContent(
             </Show>
           </div>
           {/* Its own boundary: a panel that waits for a reply must not blank the workspace. */}
-          <div class="workspace-panel-body"><Suspense>{content()}</Suspense></div>
+          <div data-part="pane-body"><Suspense>{content()}</Suspense></div>
         </div>
       ), element);
     },

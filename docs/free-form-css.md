@@ -181,7 +181,8 @@ For `!important` declarations the order reverses: an earlier layer wins over a l
 Protected:
 
 * **Editor vertical metrics.** Line height, block padding, block margin, `height`, `min-height`, and `max-height` on editor lines and on inline syntax markers. The values come from the base tokens, so the file changes the editor's line height by setting `--editor-line-height`, or `--editor-h1-line-height` to `--editor-h6-line-height` for headings, on `:root`, which applies in every cursor state, and not by targeting one state (D23, D102). Themes cannot set these tokens. Text larger than its line overlaps the next one, so raise both together. The text size of notes is `--note-size`; `--text-size` on `:root` is the size of the app's own words, and notes follow it at 8/7 of that size unless `--note-size` is set.
-* **The way in.** `display`, `visibility`, `opacity`, `pointer-events`, `filter`, `clip-path`, and `transform` on `:root`, `body`, and the workbench root.
+* **The way in.** `display`, `visibility`, `content-visibility`, `opacity`, `pointer-events`, `filter`, `mask`, `clip-path`, `transform`, `translate`, `scale`, `rotate`, and `zoom` on `:root`, `body`, and the workbench root.
+* **The backdrop** stays behind everything and never takes a click.
 * **The command palette while open.** The palette is a modal `<dialog>` opened with `showModal()`. It lives in the browser's top layer, so no `z-index` or overlay from the file can cover it. The same properties as above are protected on it while it is open.
 
 Two more are guarded, and you can switch each off for this device (REQ-WRK-37). Both start on, and the switch is not in the vault, so a shared vault cannot turn it off.
@@ -225,22 +226,34 @@ A platform result counts only for the OS and webview combinations actually teste
 
 ## 17. Recovery
 
-Four independent ways back, so one failing does not strand the user:
+Five independent ways back, so one failing does not strand the user:
 
 1. **Command palette.** "Turn off free-form CSS" is always listed, and the palette is protected (section 13).
 2. **Safe start.** `notes-app --safe` applies no CSS file and changes no CSS state on disk.
 3. **CLI.** Works when the UI is unusable (section 19).
-4. **Boot guard.** Before it hands a new version of the file to the window, the app writes `free-form-css-boot.json` in the per-vault app data: the file's content hash, `ready: false`, and which start of the app this is. It sets `ready: true` when the workbench has been painted and the palette is there, and records that hash as `last_good` if the version was kept. At the next start:
+4. **The shortcut.** Ctrl or Cmd, Alt, Shift and Backspace, while your CSS is on the page, opens a panel that turns it off ([below](#the-protected-panel)). Enter confirms.
+5. **Boot guard.** Before it hands a new version of the file to the window, the app writes `free-form-css-boot.json` in the per-vault app data: the file's content hash, `ready: false`, and which start of the app this is. It sets `ready: true` when the workbench has been painted and the palette is there, and records that hash as `last_good` if the version was kept. At the next start:
    * If the last start did not reach `ready` and its hash differs from `last_good`, the app sets `enabled` to `false` in `free-form-css.json` and reports `css.boot_disabled` until the CSS is turned on again.
    * If the hash equals `last_good`, the failure was unrelated and nothing changes.
 
+### The protected panel
+
+The panel is the one part of the app your CSS cannot reach (`REQ-WRK-63`). It lives in a closed shadow root, where the page's selectors do not match, uses the system's own colors so that no token changes it, and is outside `body`. It is a modal dialog, so it lies over the palette. The shortcut is read before any other key handler and is not in `keymap.json`, so a shared vault cannot move it. The palette can be styled, so a rule can hide what is in it; this panel cannot be.
+
+It is only the way back. The rest of the app is not behind a shadow root, because that would keep your CSS out as well. A note's own HTML cannot carry `data-part`, `data-layer`, `data-hook` or the other attributes the app finds its parts by, so a note cannot pose as a part of the window.
+
 ## 18. Hooks contract
 
-These attributes are the supported way to select app parts. The build provides them, and a test asserts each one exists. Class names inside CodeMirror (`.cm-*`) and generated class names work today but are not a contract and may change between releases.
+These attributes are the supported way to select app parts. The build provides them, and a test asserts each one exists. The window's frame and what lies over it carry no class names of their own (`REQ-WRK-65`): a rule written for an earlier build, such as `.workspace-main` or `.status-bar`, now matches nothing and has to use the attribute. What a panel or a dialog holds still has class names, which are not a contract. Class names inside CodeMirror (`.cm-*`) and generated class names work today but are not a contract and may change between releases.
 
 | Attribute | Values |
 | ----- | ----- |
-| `data-part` | `workbench`, `titlebar`, `sidebar`, `dock`, `pane`, `tab`, `statusbar`, `palette`, `editor`, `space`, `menu`, `tooltip` (the name of a picture button), `start` (the buttons on an empty screen) |
+| `data-part` | The frame: `workbench`, `shell` (where the spaces are), `main`, `dock`, `space`, `pane`, `pane-shell`, `pane-tools`, `pane-body`, `floating-layer`, `tab`, `statusbar`. What it holds: `titlebar`, `sidebar`, `editor`, `notetabs`, `notenav`, `pagetabs` (the pages of a note), `start` (the buttons on an empty screen). Over it: `palette`, `palette-options`, `palette-option`, `menu`, `menu-item`, `tooltip` (the name of a picture button) |
+| `data-dialog` | Which dialog: `palette`, `constructor`, `definition`, `migration` |
+| `data-side`, `data-folded`, `data-floating` | A dock's side (`left`, `right`, `top`, `bottom`), a closed dock, and a space that floats |
+| `data-layer` | The window's four layers (`REQ-WRK-62`): `backdrop` (behind everything, empty, for you to paint), `shell` (the frame of spaces and the status bar), `panel` (each space, floating ones too), `overlay` (floating pieces together, menus, tooltips, dialogs, the palette, the style and theme panels, the library) |
+| `data-hook` | The names you gave a space, a dock or a floating piece, in Arrange under "CSS names" or in the layout file as `"hooks": ["alpha"]` (`REQ-WRK-64`). Select with `[data-hook~="alpha"]` |
+| `data-layout` | The id of the layout in use, on the workbench. Absent for the built-in one |
 | `data-panel-kind` | The closed panel kinds: `editor`, `file_tree`, `record`, `list`, `table`, `board`, `tree`, `diagnostics`, `canvas`, `search`, `tags`, `outline`, `links`, `buttons`, `heading`, `text`, `picture`, `line`, `ornament` (D31) |
 | `data-active-theme` | The active theme's id, on `:root`. Absent for the built-in look |
 | `data-theme` | `light` or `dark`, on `:root`, once a person has chosen one. Absent while the app follows the system |
@@ -260,6 +273,23 @@ These attributes are the supported way to select app parts. The build provides t
 | `--color-selection`, `--color-link-hover`, `--color-on-accent` | `--selection`, `--accent-strong`, `--accent-contrast` |
 
 `--border-subtle` and `--border-control` are the same in both. CSS sets that one value only, while a theme also derives others from some of them, such as the selection tint from the accent. Where a rule names both, the page's own name wins. A value made from that name, such as `--color-accent: var(--accent)`, is not passed on. `var()` of a theme name reads the value set for the whole window.
+
+**Scope and rule hooks.** A scope hook is a name you give a part of a layout, or the layout itself. A rule hook is a `style_tag` your visual rules put on an item. Both work in a plain selector and in `@scope`:
+
+```css
+/* One space, by the name you gave it. */
+@scope ([data-hook~="alpha"]) {
+  :scope { --surface-canvas: #101418; }
+  [data-style~="late"] { font-weight: 700; }
+}
+
+/* One whole design. */
+[data-layout="quiet"] [data-layer="backdrop"] {
+  background: linear-gradient(160deg, #1d2430, #0c0f14);
+}
+```
+
+The backdrop shows where what lies over it is see-through, which a theme's colors with alpha can say.
 
 Visual rules (`W3`) expose their tokens as `--rule-<token>` variables, which the file can read.
 

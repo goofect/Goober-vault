@@ -1,6 +1,6 @@
 /* In a layer, so the vault's own CSS still wins over it. Loaded with tooltip.ts. */
 @layer shell {
-  .app-tooltip {
+  [data-part="tooltip"] {
     position: fixed;
     inset: auto;
     z-index: var(--layer-popover, 100);
@@ -19,7 +19,7 @@
     font: var(--label-size) / 1.5 var(--font-ui);
     overflow-wrap: anywhere;
   }
-  .app-tooltip kbd { color: var(--text-secondary); font: inherit; white-space: nowrap; }
+  [data-part="tooltip"] kbd { color: var(--text-secondary); font: inherit; white-space: nowrap; }
 }
 
 /* "Show icon names" (state/iconNames.ts): the name beside each picture, for buttons that already
@@ -38,5 +38,5 @@
     width: auto;
     padding-inline: var(--space);
   }
-  :root[data-icon-names] .workspace-panel-tools { flex-wrap: wrap; justify-content: flex-end; max-width: calc(100% - 2 * var(--space)); }
+  :root[data-icon-names] [data-part="pane-tools"] { flex-wrap: wrap; justify-content: flex-end; max-width: calc(100% - 2 * var(--space)); }
 }

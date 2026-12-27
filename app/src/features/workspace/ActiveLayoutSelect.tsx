@@ -39,7 +39,7 @@ export function ActiveLayoutSelect(props: {
 
   return (
     <>
-      <label class="status-layout-select" onPointerDown={() => { inputModality = "pointer"; }}>
+      <label data-part="design-select" onPointerDown={() => { inputModality = "pointer"; }}>
         <span>Design</span>
         <select
           ref={select}
@@ -69,7 +69,7 @@ export function ActiveLayoutSelect(props: {
         </select>
       </label>
       {props.layouts.length > 1 && props.activeId === null && (
-        <span class="status-layout-prompt" role="status">Choose a design</span>
+        <span data-part="design-prompt" role="status">Choose a design</span>
       )}
     </>
   );

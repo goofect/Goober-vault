@@ -539,6 +539,15 @@ export function Arrange() {
     setLineInHand(null);
     session.change(styleLine(settled(), id, change));
   };
+  const naming = (id: number) => {
+    if (session.editingId() === null) return undefined;
+    const from = () => (findSpace(session.tree(), id) ?? floatOf(id))?.from;
+    return {
+      held: session.namesAt(from()),
+      set: (names: string[]) => void session.setNames(from, names),
+      refuse: session.setSaid,
+    };
+  };
   /** The look is seen on the space itself, so this goes back to the window. */
   const styleSpaceOf = async (id: number) => {
     setOpen(null);
@@ -896,6 +905,7 @@ export function Arrange() {
                 ]}
                 keep={(axis) => keep(part().space.id, axis)}
                 look={session.editingId() !== null && part().space.items.length > 0 ? () => void styleSpaceOf(part().space.id) : undefined}
+                names={naming(part().space.id)}
                 float={part().space.items.length > 0 && !part().space.unknown ? () => lift(part().space.id) : undefined}
                 swap={() => { setSwapFrom(part().space.id); setOpen(null); }}
                 remove={() => removeSpace(part().space.id)}
@@ -928,6 +938,7 @@ export function Arrange() {
                   rewrite={(uid, panel) => changeFloat(piece().id, (each) => ({ ...each, items: rewritten(each.items, uid, panel) }))}
                   frame={(bare) => changeFloat(piece().id, (each) => ({ ...each, place: { ...each.place, bare } }))}
                   look={session.editingId() !== null && piece().items.length > 0 ? () => void styleSpaceOf(piece().id) : undefined}
+                  names={naming(piece().id)}
                   putBack={!still().has(piece().id) && under(piece()) ? () => putBack(piece().id) : undefined}
                   raise={floatIds().at(-1) !== piece().id ? () => raise(piece().id) : undefined}
                   remove={() => removeFloats([piece().id])}
