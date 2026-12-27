@@ -160,7 +160,7 @@
   .workspace-board-shell { @apply flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden; background: var(--surface-base); color: var(--text-primary); }
   .workspace-board-scroll { @apply flex min-h-0 min-w-0 flex-1 flex-col overflow-auto; padding: var(--space); }
   /* No taller than the panel, so each column scrolls its own cards under its heading. */
-  .workspace-board-columns { @apply flex min-h-0 w-max flex-auto items-stretch; gap: calc(2 * var(--space)); }
+  .workspace-board-columns { @apply flex w-max flex-auto items-stretch; min-block-size: calc(6 * var(--row-height)); gap: calc(2 * var(--space)); }
   .workspace-board-column { @apply flex min-h-0 flex-col overflow-hidden; inline-size: calc(40 * var(--space)); min-inline-size: calc(28 * var(--space)); border: var(--border-width) solid var(--border-subtle); background: var(--surface-elevated); color: var(--text-primary); }
   .workspace-board-heading { @apply m-0 flex shrink-0 items-baseline justify-between; gap: var(--space); padding: calc(2 * var(--space)); border-bottom: var(--border-width) solid var(--border-subtle); font-size: var(--label-size); }
   .workspace-board-group-label { min-inline-size: 0; overflow-wrap: anywhere; }
