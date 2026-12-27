@@ -9,6 +9,7 @@ export type NoteName = {
  */
 id: string,
 /**
- * The IRI a subject template gives, else one minted from `id`.
+ * The IRI a subject template gives, else one minted from the stored identity, so that
+ * it does not change with the note's relations.
  */
 iri: string, };

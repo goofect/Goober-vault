@@ -9,6 +9,8 @@ A relation could be stated only by a property key or a promoting heading, so a l
 - `[[name:: target]]` states `name`. It reuses the `::` of inline properties, and the name is data, never code.
 - A note's full ID is its stored random ID, then `~` and a digest of its stated relations. The person chose this over a fixed ID with a derived URI.
 
+- A note's default URI is `<base>note/<stored ID>`, and the export records the full ID beside it. At first the URI held the full ID, so a relation edit renamed the note and every export that pointed at it. The person chose a stable address.
+
 ## Why the stored ID stays
 
 An ID made only from relations would break every saved reference on each edit, could not be computed for two notes that point at each other, and would differ between two devices that edited apart. Keeping the stored ID as the first part avoids all three: lookups use it, the digest names objects by IRI or stored ID, and the digest is worked out from the files, so devices that hold the same files agree.
