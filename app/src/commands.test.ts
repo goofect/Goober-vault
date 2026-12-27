@@ -410,6 +410,8 @@ describe("zoom commands", () => {
         { chord: "j", command: "zoom-in", when: null },
         { chord: "shift+j", command: "zoom-in", when: null },
         { chord: "enter", command: "zoom-in", when: null },
+        ...["tab", "backspace", "delete", " ", "dead", "process", "escape", "pageup", "pagedown", "home", "arrowup", "insert"]
+          .map((chord) => ({ chord, command: "zoom-in", when: null })),
         { chord: "f9", command: "zoom-out", when: null },
         { chord: "alt+j", command: "zoom-reset", when: null },
       ],
@@ -430,9 +432,16 @@ describe("zoom commands", () => {
     expect(press({ key: "Enter" })).toBe(true);
     expect(hostMock.windowZoom).not.toHaveBeenCalled();
 
+    for (const key of ["Tab", "Backspace", "Delete", " ", "Dead", "Process"]) expect(press({ key })).toBe(true);
+
     press({ key: "F9" });
     press({ key: "j", altKey: true });
     expect(hostMock.windowZoom.mock.calls).toEqual([["out"], ["reset"]]);
+
+    // Escape, the page keys and the like type nothing, so a declared binding runs.
+    hostMock.windowZoom.mockClear();
+    for (const key of ["Escape", "PageUp", "PageDown", "Home", "ArrowUp", "Insert"]) press({ key });
+    expect(hostMock.windowZoom).toHaveBeenCalledTimes(6);
 
     // Text that cannot be edited takes no typing, so the key is the command's.
     content.setAttribute("contenteditable", "false");
