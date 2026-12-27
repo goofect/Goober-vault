@@ -444,6 +444,23 @@ pub fn add_canvas_card(document: &mut Value, node: &CanvasNode) -> Result<(), St
     Ok(())
 }
 
+/// Replaces a text card's text in a saved view's JSON, changing nothing else.
+pub fn set_canvas_card_text(document: &mut Value, node_id: &str, text: &str) -> Result<(), String> {
+    let node = document
+        .get_mut("nodes")
+        .and_then(Value::as_array_mut)
+        .ok_or("the saved view has no canvas cards")?
+        .iter_mut()
+        .find(|node| node.get("id").and_then(Value::as_str) == Some(node_id))
+        .and_then(Value::as_object_mut)
+        .ok_or_else(|| format!("canvas card '{node_id}' is missing"))?;
+    if node.get("type").and_then(Value::as_str) != Some("text") {
+        return Err(format!("canvas card '{node_id}' is not a text card"));
+    }
+    node.insert("text".into(), text.into());
+    Ok(())
+}
+
 /// Removes a card from a saved view's JSON (W6), with the JSON Canvas edges that end on it,
 /// and its stored position once no other card shows the same note or block. The note or
 /// block itself is not touched.
