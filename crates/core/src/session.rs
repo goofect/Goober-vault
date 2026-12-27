@@ -2326,7 +2326,6 @@ mod looks;
 mod lookup;
 mod migrations;
 mod move_reports;
-mod naming;
 mod note_folders;
 mod properties;
 mod query_subscriptions;
