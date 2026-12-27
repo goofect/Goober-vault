@@ -29,9 +29,9 @@ const SAMPLE = [
 /** Tags past this many are not measured one by one. */
 const MAX_TAGS = 24;
 
-/** The style tags a stylesheet names, as `[data-style~="name"]`. */
+/** The style tags a stylesheet names, as `[data-style~="name"]` or `[data-look~="name"]`. */
 export function styleTagsIn(css: string): string[] {
-  const names = [...css.matchAll(/data-style\s*[~|^$*]?=\s*["']?([a-z][a-z0-9-]{0,31})/g)].map((match) => match[1]);
+  const names = [...css.matchAll(/data-(?:style|look)\s*[~|^$*]?=\s*["']?([a-z][a-z0-9-]{0,31})/g)].map((match) => match[1]);
   return [...new Set(names)].slice(0, MAX_TAGS);
 }
 
@@ -48,7 +48,7 @@ function drawSample(tag: string | undefined): { view: EditorView; remove: () => 
   const editor = document.createElement("div");
   editor.className = "editor";
   editor.dataset.part = "editor";
-  if (tag) editor.dataset.style = tag;
+  if (tag) editor.dataset.style = editor.dataset.look = tag;
   pane.append(editor);
   (document.querySelector('[data-part="workbench"]') ?? document.body).append(pane);
   const tagged = Decoration.line({ attributes: { "data-style": tag ?? "" } });

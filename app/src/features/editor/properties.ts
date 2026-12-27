@@ -10,6 +10,7 @@
 // through the Rust revision-checked patcher; this module never writes YAML.
 
 import type { Text } from "@codemirror/state";
+import { splitRelation } from "./typedLink";
 
 export type PropertyKind = "text" | "number" | "bool" | "list" | "empty" | "complex";
 
@@ -136,5 +137,5 @@ function splitFlow(s: string): string[] {
 /** Text with each `[[link]]` as a person would say it: its alias, or the note's name. */
 export function plainLinks(text: string): string {
   return text.replace(/\[\[([^[\]|]+)(?:\|([^[\]]+))?\]\]/g, (_link, target: string, alias?: string) =>
-    alias?.trim() || target.split("/").pop()!.trim());
+    alias?.trim() || splitRelation(target).target.split("/").pop()!.trim());
 }

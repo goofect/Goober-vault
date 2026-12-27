@@ -46,11 +46,36 @@ fn sanitizer_keeps_styling() {
 #[test]
 fn sanitizer_drops_only_the_classes_that_cover_the_window() {
     let out = sanitize_html(
-        r#"<div class="cm-link-preview-rect-fallback&#32;mine&#9;workspace-drag-ghost cm-mine query-x">a</div><span class="context-menu">b</span>"#,
+        r#"<div class="cm-link-preview-rect-fallback&#32;mine&#9;editor-block-drag-ghost cm-mine query-x">a</div><span class="look-panel">b</span>"#,
     );
     assert_eq!(
         out,
         r#"<div class="mine cm-mine query-x">a</div><span class="">b</span>"#
+    );
+}
+
+#[test]
+fn sanitizer_drops_the_names_the_app_styles_itself_by() {
+    let out = sanitize_html(
+        r#"<div data-part="palette" data-layer="overlay" DATA-HOOK="alpha" data-panel-kind="editor" data-dock-id="left" data-dialog="palette" data-floating data-space-id="a" data-note-path="Alpha.md" data-scope-id="b" data-style="alpha" data-k="v">x</div>"#,
+    );
+    for name in [
+        "data-part",
+        "data-layer",
+        "data-hook",
+        "data-panel-kind",
+        "data-dock-id",
+        "data-dialog",
+        "data-floating",
+        "data-space-id",
+        "data-note-path",
+        "data-scope-id",
+    ] {
+        assert!(!out.to_ascii_lowercase().contains(name), "{name}: {out}");
+    }
+    assert!(
+        out.contains(r#"data-style="alpha""#) && out.contains(r#"data-k="v""#),
+        "{out}"
     );
 }
 

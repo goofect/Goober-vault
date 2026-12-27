@@ -3,7 +3,9 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 const index = readFileSync("src/styles/index.css", "utf8");
-const css = ["protected.css", "guards.css"].map((name) => readFileSync(`src/styles/${name}`, "utf8")).join("\n").replace(/\/\*[\s\S]*?\*\//g, "");
+const css = ["protected.css", "guards.css", "layers.css"].map((name) => readFileSync(`src/styles/${name}`, "utf8")).join("\n").replace(/\/\*[\s\S]*?\*\//g, "")
+  // layers.css also places the layers, which anyone's CSS may change.
+  .replace(/@layer shell \{(?:[^{}]*\{[^{}]*\})*\s*\}/g, "");
 const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, selector, body]) => ({
   selector: selector.trim(),
   declarations: body.split(";").map((part) => part.trim()).filter(Boolean),
@@ -13,10 +15,11 @@ const propertiesFor = (part) => rules
   .flatMap(({ declarations }) => declarations.map((declaration) => declaration.split(":")[0]));
 
 describe("protected rules", () => {
-  it("sit in an earlier layer than the user's, where !important wins", () => {
+  it("sit in an earlier layer than the user's and the looks', where !important wins", () => {
     const layers = index.match(/@layer ([^;]+);/)[1].split(",").map((name) => name.trim());
     expect(index).toContain('@import "./protected.css" layer(tokens);');
-    expect(layers.at(-1)).toBe("user-override");
+    // Looks a person chose sit over their CSS, and their CSS over a theme's (REQ-WRK-59).
+    expect(layers.slice(-3)).toEqual(["theme-css", "user-override", "looks"]);
     expect(layers.indexOf("tokens")).toBeLessThan(layers.indexOf("shell"));
     // Loaded later than the others, so it names its layer itself.
     expect(readFileSync("src/styles/guards.css", "utf8")).toContain("@layer tokens {");
@@ -28,7 +31,7 @@ describe("protected rules", () => {
 
   it.each([":root", "body", '[data-part="workbench"]', '[data-part="palette"][open]'])("keep %s visible and usable", (part) => {
     expect(propertiesFor(part)).toEqual(expect.arrayContaining(
-      ["display", "visibility", "opacity", "pointer-events", "filter", "clip-path", "transform"],
+      ["display", "visibility", "opacity", "pointer-events", "filter", "clip-path", "transform", "translate", "scale", "rotate", "zoom", "mask", "content-visibility"],
     ));
   });
 

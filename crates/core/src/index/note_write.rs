@@ -673,8 +673,8 @@ pub(super) fn write_note(
         }
     }
     let mut stmt = tx.prepare_cached(
-        "INSERT INTO links(source_file_id,target_raw,kind,line,wiki,source_block_id,byte_start,byte_end,target_anchor,is_embed)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+        "INSERT INTO links(source_file_id,target_raw,kind,line,wiki,source_block_id,byte_start,byte_end,target_anchor,is_embed,relation)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
     )?;
     for l in &analysis.links {
         let kind = serde_json::to_value(l.kind)
@@ -686,7 +686,14 @@ pub(super) fn write_note(
                 .blocks
                 .iter()
                 .filter(|block| block.byte_start <= l.start && l.end <= block.byte_end)
-                .min_by_key(|block| block.byte_end.saturating_sub(block.byte_start))
+                // A one-item list spans exactly its item: the item owns what is written
+                // there, as it does a property.
+                .min_by_key(|block| {
+                    (
+                        block.byte_end.saturating_sub(block.byte_start),
+                        block.kind == "list",
+                    )
+                })
                 .and_then(|block| options.block_ids.get(block.ordinal as usize))
         };
         // `target_file_id` is filled once every note of the pass is indexed.
@@ -702,6 +709,7 @@ pub(super) fn write_note(
             l.end,
             anchor,
             l.kind == LinkKind::Embed,
+            l.relation,
         ])?;
     }
     let fm_value = fm.and_then(|f| f.value.as_ref());

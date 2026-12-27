@@ -36,7 +36,7 @@ function parse(rev: number): LiveParse {
   return {
     revision: rev,
     blocks: [],
-    view_blocks: [source.indexOf("```view"), source.lastIndexOf("```view")],
+    pages: [], view_blocks: [source.indexOf("```view"), source.lastIndexOf("```view")],
   };
 }
 
@@ -98,7 +98,7 @@ describe("static view block requests", () => {
     mocks.host.liveOpen.mockResolvedValue({
       revision: 19,
       blocks: [],
-      view_blocks: [editorSource.indexOf("```view"), editorSource.lastIndexOf("```view")],
+      pages: [], view_blocks: [editorSource.indexOf("```view"), editorSource.lastIndexOf("```view")],
     } satisfies LiveParse);
     mocks.host.liveClose.mockResolvedValue(undefined);
     mocks.host.viewBlockRun.mockResolvedValue({
@@ -166,7 +166,7 @@ describe("live view block requests", () => {
       "```",
     ].join("\n");
     const visiblePosition = source.lastIndexOf("```view");
-    const coreParse: LiveParse = { revision: 23, blocks: [], view_blocks: [visiblePosition] };
+    const coreParse: LiveParse = { revision: 23, blocks: [], pages: [], view_blocks: [visiblePosition] };
     const flush = vi.fn(async () => {});
     const live = {
       key: "item-session",

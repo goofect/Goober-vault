@@ -11,21 +11,23 @@ import { extensionCommandIds, extensionCommands, refreshExtensions } from "./fea
 import { editorSessionFor } from "./features/editor/registry";
 import { liveBlockEnd } from "./features/rules/noteRuleStyles";
 import { pickAndOpenFolder, setState, state } from "./state/vault";
-import { notifyAppearanceChanged } from "./state/appearance";
+import { toggleDensity, toggleLightDark } from "./state/appearance";
 import { toggleGuard, type Guard } from "./state/guards";
 import { toggleIconNames } from "./state/iconNames";
 import { errorText, host, type KeymapDiagnostic, type ZoomChange } from "./host";
-import { EditorView } from "@codemirror/view";
+import { viewAt } from "./features/editor/viewAt";
 import { openMenu } from "./features/file-tree/ContextMenu";
 import { focusNextPart } from "./features/commands/regions";
 import type { BlockMenuRequest } from "./features/editor/extensions";
 import { bringPanelForward } from "./features/workspace/panelsOnScreen";
 import { toggleFill, toggleFold, toggleSide } from "./features/workspace/filledSpace";
-import { toggleArrange } from "./features/arrange/arrangeState";
+import { editLayoutJson, toggleArrange } from "./features/arrange/arrangeState";
 import { openLookPanel, styleSpace } from "./features/looks/looks";
-import { LAYOUT_MAKER_ACTIONS, openLayoutMaker, runLayoutMakerAction } from "./features/workspace/layoutMakerState";
+import { chooseFoldersFor } from "./features/folders/noteFolders";
+import type { PageCommand } from "./features/pages/notePages";
 import { goBack, goForward } from "./features/history/noteHistory";
 import { toggleNoteBar } from "./features/workspace/layoutSetting";
+import { drawnTheme } from "./features/theme/apply";
 import { chooseTheme, themeList } from "./features/theme/themeChoice";
 import { openThemeEditor } from "./features/theme/editorOpen";
 import { placeStatus, resetStatus, toggleStatusPart } from "./features/metrics/statusSetting";
@@ -63,25 +65,9 @@ function showSidebarView(sidebarView: "tags" | "outline") {
   setState({ sidebarView, query: "", hits: [] });
   setSidebarHidden(false);
   // A declared layout folds its docks on its own flag, not on the sidebar's.
-  document.querySelector(".sidebar")?.closest(".workspace-dock-folded")
-    ?.querySelector<HTMLElement>(".workspace-dock-fold")?.click();
+  document.querySelector(".sidebar")?.closest("[data-folded]")
+    ?.querySelector<HTMLElement>("[data-part=dock-fold]")?.click();
   focus('.sidebar-view[aria-selected="true"]');
-}
-
-function toggleTheme() {
-  const root = document.documentElement;
-  const dark =
-    root.dataset.theme === "dark" ||
-    (!root.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches);
-  root.dataset.theme = dark ? "light" : "dark";
-  notifyAppearanceChanged();
-}
-
-function toggleDensity() {
-  const root = document.documentElement;
-  if (root.dataset.density === "compact") delete root.dataset.density;
-  else root.dataset.density = "compact";
-  notifyAppearanceChanged();
 }
 
 function switchFreeFormCss(enabled: boolean) {
@@ -90,7 +76,7 @@ function switchFreeFormCss(enabled: boolean) {
     (loaded) => setState("notice", loaded.safe_start
       ? "Free-form CSS applies after a normal start. This is a safe start."
       : enabled
-        ? "Free-form CSS is on for this device. It comes from .notes-app/themes/free-form.css."
+        ? `Free-form CSS is on for this device. It comes from .notes-app/themes/free-form.css. ${isMac ? "Cmd" : "Ctrl"}, Alt, Shift and Backspace turn it off.`
         : "Free-form CSS is off for this device."),
     (error: unknown) => setState("error", `Free-form CSS could not be turned ${enabled ? "on" : "off"}: ${errorText(error)}`),
   );
@@ -117,6 +103,21 @@ function styleNote() {
   if (state.readOnly) return;
   const note = focusedNotePath(document.activeElement);
   if (note) openLookPanel(note);
+  else setState("notice", "Open a note first.");
+}
+
+/** Asks the editor that has the note to add a page. */
+function askForPage(action: PageCommand["action"]) {
+  if (state.readOnly) return;
+  const path = focusedNotePath(document.activeElement);
+  if (path) window.dispatchEvent(new CustomEvent<PageCommand>("note:page", { detail: { path, action } }));
+  else setState("notice", "Open a note first.");
+}
+
+function chooseFolders() {
+  if (state.readOnly) return;
+  const note = focusedNotePath(document.activeElement);
+  if (note) chooseFoldersFor(note);
   else setState("notice", "Open a note first.");
 }
 
@@ -153,7 +154,7 @@ function makeTypeFromNote() {
 /** The saved, indexed block under the cursor of the focused editor, or null after a notice says why. */
 async function blockAtCursor() {
   const notice = (message: string) => { setState("notice", message); return null; };
-  const view = document.activeElement instanceof HTMLElement ? EditorView.findFromDOM(document.activeElement) : null;
+  const view = viewAt(document.activeElement);
   // Embedded notes have their own views; only the pane's own text names this note's lines.
   const path = view?.dom.parentElement?.classList.contains("editor-surface")
     ? view.dom.closest<HTMLElement>("[data-note-path]")?.dataset.notePath
@@ -231,7 +232,7 @@ export const commands: Command[] = [
   { id: "toggle-sidebar", title: "Show or hide the sidebar", keys: "Mod+\\", run: toggleSidebar },
   { id: "show-tags", title: "Show tags", run: () => showSidebarView("tags") },
   { id: "show-outline", title: "Show outline", run: () => showSidebarView("outline") },
-  { id: "toggle-theme", title: "Switch light and dark", keys: "Mod+Shift+H", run: toggleTheme },
+  { id: "toggle-theme", title: "Switch light and dark", keys: "Mod+Shift+H", run: toggleLightDark },
   // Not under `theme.`, which is where the themes to choose from are listed.
   { id: "edit-theme", title: "Edit theme", run: openThemeEditor },
   { id: "toggle-density", title: "Toggle compact density", run: toggleDensity },
@@ -270,8 +271,11 @@ export const commands: Command[] = [
     },
   },
   { id: "note.properties", title: "Go to this note's properties", run: toggleProperties },
+  { id: "note.page.add", title: "Add a page to this note", run: () => askForPage("add") },
+  { id: "note.page.break", title: "Start a new page here", run: () => askForPage("split") },
+  { id: "note.folders", title: "Show this note in other folders", run: chooseFolders },
   { id: "style.maker.open", title: "Style this note", run: styleNote },
-  { id: "layout.style", title: "Style this space, or every space", run: styleThisSpace },
+  { id: "layout.style", title: "Style this space", run: styleThisSpace },
   { id: "layout.fill", title: "Fill the window with this space, or show all", run: () => toggleFill() },
   { id: "layout.fold", title: "Fold this space to a strip, or open it", run: () => toggleFold() },
   { id: "status.top", title: "Status bar: move to the top", run: () => void placeStatus("top") },
@@ -287,12 +291,7 @@ export const commands: Command[] = [
   { id: "side.right", title: "Show or hide the right side", keys: "Mod+Alt+\\", run: () => toggleSide("right") },
   { id: "side.bottom", title: "Show or hide the bottom", keys: "Mod+J", run: () => toggleSide("bottom") },
   { id: "layout.arrange", title: "Arrange the layout", run: toggleArrange },
-  { id: "layout.maker.open", title: "Open the layout maker", run: openLayoutMaker },
-  ...LAYOUT_MAKER_ACTIONS.map((action) => ({
-    id: action.id,
-    title: action.title,
-    run: () => runLayoutMakerAction(action.id),
-  })),
+  { id: "layout.edit_json", title: "Edit the layout file as JSON", run: () => editLayoutJson() },
   { id: "import-vault", title: "Import a vault into a new folder", run: () => void importVault() },
   { id: "canvas.import", title: "Import an Obsidian canvas", run: () => void import("./features/canvas/transfer").then((m) => m.importObsidianCanvas()) },
   { id: "library.search", title: "Search encyclopedias", run: () => openLibrary("search") },
@@ -310,7 +309,10 @@ export const commands: Command[] = [
   { id: "inspector.fill_properties", title: "Fill in properties", run: fillProperties },
   { id: "constructor.choose", title: "Create note with constructor", run: () => openConstructorCreation() },
   { id: "relation.define", title: "Define a relation", run: () => { if (!state.readOnly) openDefineRelation(); } },
+  { id: "show-relations", title: "Show relations", run: () => { if (state.info) window.dispatchEvent(new Event("relations:open")); } },
   { id: "type.define", title: "Make a type from this note", run: makeTypeFromNote },
+  { id: "note.copy_id", title: "Copy note ID", run: () => void import("./features/commands/noteName").then((m) => m.copyNoteName("id")) },
+  { id: "note.copy_uri", title: "Copy note URI", run: () => void import("./features/commands/noteName").then((m) => m.copyNoteName("iri")) },
   // The workspace chunk opens the sheet on this event, so the entry bundle stays at budget.
   { id: "migration.run", title: "Run a migration", run: () => { if (state.info) window.dispatchEvent(new Event("migrations:open")); } },
   { id: "show-problems", title: "Show problems", run: () => window.dispatchEvent(new Event("problems:show")) },
@@ -347,13 +349,13 @@ export function commandsForCurrentWorkspace(target?: Element | null): Command[] 
   }));
   const focused = () => {
     const element = target ?? globalThis.document.activeElement;
-    return element?.closest(".command-palette") ? paletteFocus : element;
+    return element?.closest("[data-dialog]") ? paletteFocus : element;
   };
   const extensions = extensionCommands(
     () => focusContextFor(focused()),
     () => focusedNotePath(globalThis.document.activeElement),
   );
-  return [...baseCommands, ...dockCommands, ...themeCommands(), ...extensions];
+  return [...baseCommands, ...dockCommands, ...themeCommands(), ...folderCommands(), ...extensions];
 }
 
 /** One command for each theme there is, and the way back once this device has chosen. */
@@ -364,9 +366,26 @@ function themeCommands(): Command[] {
   return offered;
 }
 
+/** Names the layout or theme in use as this folder's own (REQ-WRK-58). */
+function folderCommands(): Command[] {
+  const layout = state.activeLayoutId;
+  const theme = drawnTheme().id;
+  const name = (write: Promise<void>, done: string) => void write.then(
+    () => setState("notice", done),
+    (error: unknown) => setState("error", errorText(error)),
+  );
+  const offered: Command[] = [];
+  if (state.readOnly) return offered;
+  if (layout !== null) offered.push({ id: "layout.folder_default", title: "Open this folder in this layout",
+    run: () => name(host.folderLayoutSet(layout), "A device that has not chosen a layout now opens this folder in this one.") });
+  if (theme !== null) offered.push({ id: "theme.folder_default", title: "Use this theme for this folder",
+    run: () => name(host.folderThemeSet(theme), "A device that has not chosen a theme now draws this folder with this one.") });
+  return offered;
+}
+
 /** Keymap entries that name a command no registry holds; only the UI knows the IDs. */
 export function unknownCommandDiagnostics(): KeymapDiagnostic[] {
-  const known = new Set([...commands.map((command) => command.id), ...themeCommands().map((command) => command.id), "theme.use_vault", ...extensionCommandIds()]);
+  const known = new Set([...commands.map((command) => command.id), ...themeCommands().map((command) => command.id), "theme.use_vault", "layout.folder_default", "theme.folder_default", ...extensionCommandIds()]);
   for (const layout of state.layoutRegistry?.layouts ?? []) {
     for (const dock of layout.spec.docks) known.add(`dock.toggle.${dock.id}`);
   }
@@ -477,7 +496,7 @@ function focusContextFor(target: Element | null): KeymapFocusContext {
   }
   if (!element) return context;
 
-  const editor = EditorView.findFromDOM(element);
+  const editor = viewAt(element);
   const panel = element.closest<HTMLElement>("[data-view-kind]")?.dataset.viewKind
     ?? element.closest<HTMLElement>("[data-panel-kind]")?.dataset.panelKind
     ?? (editor ? "editor" : undefined);
@@ -516,12 +535,25 @@ function openBlockMenu(request: BlockMenuRequest) {
   }], request.view.contentDOM);
 }
 
+/** Keys with a name, rather than a character, that still type or edit text. The last three are
+ * what an input method or a dead key reports. */
+const EDITING_KEYS = new Set(["Enter", "Tab", "Backspace", "Delete", "Dead", "Process", "Unidentified"]);
+
+/** Whether a key without Mod belongs to what has the focus. An input or textarea takes them all;
+ * a note's text takes those that type or edit, and leaves the rest and Alt chords. */
+function keyIsText(e: KeyboardEvent): boolean {
+  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return true;
+  const editable = e.target instanceof Element ? e.target.closest("[contenteditable]") : null;
+  return !!editable && editable.getAttribute("contenteditable") !== "false"
+    && !e.altKey && ([...e.key].length === 1 || EDITING_KEYS.has(e.key));
+}
+
 export function installKeys() {
   const onBlockMenu = (event: Event) => openBlockMenu((event as CustomEvent<BlockMenuRequest>).detail);
   window.addEventListener("editor:block-menu", onBlockMenu);
   const onKeyDown = (e: KeyboardEvent) => {
     if (composing(e)) return;
-    const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
+    const typing = keyIsText(e);
     const target = e.target instanceof Element ? e.target : document.activeElement;
     const context = focusContextFor(target);
     const candidates = resolvedKeyBindings(commandsForCurrentWorkspace(target), (when) => matchesKeymapWhen(when, context))

@@ -65,4 +65,6 @@ pub enum DiagnosticKind {
     /// A `sub_property_of` or `propagate_qualifiers` declaration in
     /// `.notes-app/predicates.json`, or a `[[derive_edge]]` rule, that could not be applied.
     InvalidInferenceRule,
+    /// `.notes-app/mapping.json` could not be read or did not match its declared shape.
+    InvalidMappingDeclaration,
 }

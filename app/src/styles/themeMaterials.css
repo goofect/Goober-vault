@@ -3,13 +3,13 @@
    built-in look. */
 @layer shell {
   /* A painted window, or space between spaces, shows through the frame. */
-  :root:is([data-materials~="window"], [data-materials~="gap"]) :is(.app, .workspace-dock, .workspace-theme, .dv-dockview) {
+  :root:is([data-materials~="window"], [data-materials~="gap"]) :is([data-part="workbench"], [data-part="dock"], .workspace-theme, .dv-dockview) {
     background: transparent;
     border-color: transparent;
     --dv-group-view-background-color: transparent;
   }
 
-  :root:is([data-materials~="gap"], [data-materials~="space"], [data-materials~="space-shadow"]) [data-part="space"]:not(.floating-piece) {
+  :root:is([data-materials~="gap"], [data-materials~="space"], [data-materials~="space-shadow"]) [data-part="space"]:not([data-floating]) {
     box-sizing: border-box;
     margin: calc(var(--pane-gap) / 2);
     /* The panel library writes each space's size on the element, so only !important fits it in. */
@@ -44,18 +44,67 @@
 
   :root[data-materials~="sidebar"] [data-part="sidebar"] { background: var(--sidebar-paint, var(--surface-elevated)); }
   :root[data-materials~="bar"] [data-part="statusbar"] { background: var(--bar-paint, var(--surface-elevated)); }
-  :root[data-materials~="menu"] :is(.context-menu, .command-palette, [data-part="palette"]) { background: var(--menu-paint, var(--surface-overlay)); }
-  :root[data-materials~="blur"] :is([data-part="space"]:not([data-bare]), [data-part="statusbar"], [data-part="palette"], .context-menu) {
+  :root[data-materials~="menu"] :is([data-part="menu"], [data-dialog], [data-part="palette"]) { background: var(--menu-paint, var(--surface-overlay)); }
+  :root[data-materials~="blur"] :is([data-part="space"]:not([data-bare]), [data-part="statusbar"], [data-part="palette"], [data-part="menu"]) {
     -webkit-backdrop-filter: var(--blur);
     backdrop-filter: var(--blur);
   }
 
   /* Controls: the things drawn with an edge of their own. */
   :root[data-materials~="control-radius"] :is(button:not(.tree-row, .sidebar-view, .dv-tab, [role="tab"]), input, select, .search-field) { border-radius: var(--control-radius); }
-  :root[data-materials~="control-paint"] :is(.layout-buttons button, .search-field, .icon-button, .editor-action:not([data-kind="link"]), .view-block-save) { background-image: var(--control-paint); }
-  :root[data-materials~="control-shadow"] :is(.layout-buttons button, .search-field, .icon-button, .editor-action:not([data-kind="link"]), .view-block-save) { box-shadow: var(--control-shadow); }
-  :root[data-materials~="pressed"] :is(.layout-buttons button, .icon-button, .editor-action:not([data-kind="link"]), .view-block-save):is(:active, [aria-pressed="true"]) { box-shadow: var(--pressed-shadow); }
-  :root[data-materials~="press"] :is(.layout-buttons button, .icon-button, .editor-action, .view-block-save):active { transform: translate(var(--press-offset), var(--press-offset)); }
+  :root[data-materials~="control-paint"] :is([data-part="buttons"] button, .search-field, .icon-button, .editor-action:not([data-kind="link"]), .view-block-save) { background-image: var(--control-paint); }
+  :root[data-materials~="control-shadow"] :is([data-part="buttons"] button, .search-field, .icon-button, .editor-action:not([data-kind="link"]), .view-block-save) { box-shadow: var(--control-shadow); }
+  :root[data-materials~="pressed"] :is([data-part="buttons"] button, .icon-button, .editor-action:not([data-kind="link"]), .view-block-save):is(:active, [aria-pressed="true"]) { box-shadow: var(--pressed-shadow); }
+  :root[data-materials~="press"] :is([data-part="buttons"] button, .icon-button, .editor-action, .view-block-save):active { transform: translate(var(--press-offset), var(--press-offset)); }
 
-  :root[data-materials~="glow"] :is(.editor :is(.editor-title, .cm-lp-heading), .layout-heading, .vault-switch-name) { text-shadow: var(--heading-glow); }
+  :root[data-materials~="glow"] :is(.editor :is(.editor-title, .cm-lp-heading), [data-part="heading"], .vault-switch-name) { text-shadow: var(--heading-glow); }
+}
+
+/* What a theme says about one part: every space, the tabs, the status bar and the menus
+   (REQ-WRK-35). Each rule waits for its own flag in the root's data-theme-parts. A color set
+   for dark alone leaves light as it was. */
+@layer theme-parts {
+  /* What floats over a see-through space is opaque: the theme's surface under the space's own
+     paint. A note with a paper color of its own keeps that on its card. It is in this later layer to
+     stand over the card's own rule. */
+  :root[data-materials~="space"] [data-part="space"] :is([data-part="pane-tools"], .editor:not([data-own-paper], [style*="--rule-surface"]) .note-properties[data-place="card"]) {
+    background-color: var(--app-surface);
+    background-image: linear-gradient(var(--space-surface, var(--space-paint, var(--app-surface))), var(--space-surface, var(--space-paint, var(--app-surface))));
+  }
+  :root[data-theme-parts~="space-ink"] [data-part="space"] { color: var(--space-ink, revert-layer); --space-surface: var(--space-paint, var(--app-surface)); }
+  :root[data-theme-parts~="space-font"] [data-part="space"] { font-family: var(--space-font); }
+  :root[data-theme-parts~="space-weight"] [data-part="space"] { font-weight: var(--space-weight); }
+  :root[data-theme-parts~="space-radius"] [data-part="space"] { border-radius: var(--space-radius); }
+  :root[data-theme-parts~="space-pad"] [data-part="space"] { padding: var(--space-pad); }
+  :root[data-theme-parts~="space-border"] [data-part="space"] { border-style: solid; border-width: var(--space-border); border-color: var(--border-subtle); }
+  :root[data-theme-parts~="space-border-style"] [data-part="space"] { border-style: var(--space-border-style); }
+  :root[data-theme-parts~="space-border-color"] [data-part="space"] { border-color: var(--space-border-color, revert-layer); }
+  :root[data-theme-parts~="tab-ink"] [data-part="tab"] { color: var(--tab-ink, revert-layer); }
+  :root[data-theme-parts~="tab-font"] [data-part="tab"] { font-family: var(--tab-font); }
+  :root[data-theme-parts~="tab-size"] [data-part="tab"] { font-size: var(--tab-size); }
+  :root[data-theme-parts~="tab-weight"] [data-part="tab"] { font-weight: var(--tab-weight); }
+  :root[data-theme-parts~="tab-radius"] [data-part="tab"] { border-radius: var(--tab-radius); }
+  :root[data-theme-parts~="tab-pad"] [data-part="tab"] { padding-inline: var(--tab-pad); }
+  :root[data-theme-parts~="tab-border"] [data-part="tab"] { border-style: solid; border-width: var(--tab-border); border-color: var(--border-subtle); }
+  :root[data-theme-parts~="tab-border-style"] [data-part="tab"] { border-style: var(--tab-border-style); }
+  :root[data-theme-parts~="tab-border-color"] [data-part="tab"] { border-color: var(--tab-border-color, revert-layer); }
+  :root[data-theme-parts~="bar-ink"] [data-part="statusbar"] { color: var(--bar-ink, revert-layer); --space-surface: var(--bar-paint, var(--app-surface)); }
+  :root[data-theme-parts~="bar-font"] [data-part="statusbar"] { font-family: var(--bar-font); }
+  :root[data-theme-parts~="bar-size"] [data-part="statusbar"] { font-size: var(--bar-size); }
+  :root[data-theme-parts~="bar-weight"] [data-part="statusbar"] { font-weight: var(--bar-weight); }
+  :root[data-theme-parts~="bar-radius"] [data-part="statusbar"] { border-radius: var(--bar-radius); }
+  :root[data-theme-parts~="bar-pad"] [data-part="statusbar"] { padding-inline: var(--bar-pad); }
+  :root[data-theme-parts~="bar-border"] [data-part="statusbar"] { border-style: solid; border-width: var(--bar-border); border-color: var(--border-subtle); }
+  :root[data-theme-parts~="bar-border-style"] [data-part="statusbar"] { border-style: var(--bar-border-style); }
+  :root[data-theme-parts~="bar-border-color"] [data-part="statusbar"] { border-color: var(--bar-border-color, revert-layer); }
+  :root[data-theme-parts~="menu-ink"] [data-part="menu"] { color: var(--menu-ink, revert-layer); --space-surface: var(--menu-paint, var(--app-surface)); }
+  :root[data-theme-parts~="menu-font"] [data-part="menu"] { font-family: var(--menu-font); }
+  :root[data-theme-parts~="menu-size"] [data-part="menu"] { font-size: var(--menu-size); }
+  :root[data-theme-parts~="menu-weight"] [data-part="menu"] { font-weight: var(--menu-weight); }
+  :root[data-theme-parts~="menu-radius"] [data-part="menu"] { border-radius: var(--menu-radius); }
+  :root[data-theme-parts~="menu-pad"] [data-part="menu"] { padding: var(--menu-pad); }
+  :root[data-theme-parts~="menu-border"] [data-part="menu"] { border-style: solid; border-width: var(--menu-border); border-color: var(--border-subtle); }
+  :root[data-theme-parts~="menu-border-style"] [data-part="menu"] { border-style: var(--menu-border-style); }
+  :root[data-theme-parts~="menu-border-color"] [data-part="menu"] { border-color: var(--menu-border-color, revert-layer); }
+  :root[data-materials~="tab"] [data-part="tab"] { background: var(--tab-paint, revert-layer); }
 }

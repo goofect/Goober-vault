@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { render } from "solid-js/web";
+import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { QueryRow, SavedViewEdge, SavedViewSpec } from "../../host";
 import { notifyAppearanceChanged } from "../../state/appearance";
@@ -72,6 +73,29 @@ afterEach(() => {
 });
 
 describe("QueryTree", () => {
+  it("draws a tree that arrives after the view said the note is not in it, and follows scrolling", async () => {
+    const many = Array.from({ length: 200 }, (_, index) => row(`entry-${index}.md`));
+    const links = many.slice(1).map((child) => edge("entry-0.md", child.note));
+    const [rows, setRows] = createSignal<QueryRow[]>([]);
+    dispose = render(() => <QueryTree view={view} rows={rows()} edges={links} focusedNote="entry-0.md" />, root);
+    const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
+    const drawn = () => [...root.querySelectorAll<HTMLElement>("[role='treeitem']")].map((element) => element.getAttribute("aria-label")!);
+    await tick();
+    setRows(many);
+    await tick();
+    expect(drawn().join()).toContain("entry-0.md");
+
+    setRows([]);
+    await tick();
+    setRows(many);
+    await tick();
+    const scroller = root.querySelector<HTMLElement>(".query-tree-scroll")!;
+    Object.defineProperty(scroller, "scrollTop", { configurable: true, get: () => 100 * 44 });
+    scroller.dispatchEvent(new Event("scroll"));
+    await tick();
+    expect(drawn().join()).toContain("entry-10");
+  });
+
   it("renders the focused root and reachable rows with levels and cycle protection", async () => {
     const rows = [row("entry.md"), row("item.md"), row("group.md")];
     const edges = [edge("entry.md", "item.md"), edge("item.md", "group.md"), edge("group.md", "entry.md")];
@@ -125,6 +149,26 @@ describe("QueryTree", () => {
     toggle.click();
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(root.querySelectorAll("[role='treeitem']")).toHaveLength(2);
+  });
+
+  it("keeps the stored hierarchy when inferred relations are shown, and marks what they add", async () => {
+    const rows = [row("entry.md"), row("item.md"), row("group.md"), row("topic.md")];
+    const inferred = (source_path: string, target_path: string) =>
+      ({ predicate: "owner", source_path, target_path, depth: 2, rule_kind: "transitive", via: [] });
+    hostMock.inferredEdges.mockResolvedValue({
+      truncated: false,
+      edges: [inferred("entry.md", "group.md"), inferred("entry.md", "topic.md")],
+    });
+    const edges = [edge("entry.md", "item.md"), edge("item.md", "group.md"), edge("group.md", "topic.md")];
+    dispose = render(() => <QueryTree view={view} rows={rows} edges={edges} focusedNote="entry.md" />, root);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    root.querySelector<HTMLInputElement>(".query-tree-inferred-toggle input")!.click();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const nodes = [...root.querySelectorAll<HTMLElement>("[role='treeitem']")];
+    expect(nodes.map((node) => node.getAttribute("aria-level"))).toEqual(["1", "2", "3", "4"]);
+    expect(nodes.map((node) => node.querySelector(".query-tree-inferred")?.textContent ?? "")).toEqual(["", "", "+1 inferred", "+1 inferred"]);
+    expect(nodes.map((node) => node.querySelector(".query-tree-also-under"))).toEqual([null, null, null, null]);
+    expect(nodes[2].getAttribute("aria-label")).toContain("inferred under: entry.md");
   });
 
   it("emits note style tags on the tree item root", async () => {

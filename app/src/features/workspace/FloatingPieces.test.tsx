@@ -49,11 +49,11 @@ describe("FloatingPieces", () => {
     expect(made).toEqual(["entry"]);
     setAt({ ...place, x: 40, bare: true });
     expect(made).toEqual(["entry"]);
-    expect(document.querySelector(".floating-piece")?.hasAttribute("data-bare")).toBe(true);
+    expect(document.querySelector("[data-floating]")?.hasAttribute("data-bare")).toBe(true);
 
     document.querySelectorAll<HTMLButtonElement>("[role=tab]")[1]!.click();
     expect(made).toEqual(["entry", "owner"]);
-    expect([...document.querySelectorAll<HTMLElement>(".floating-content")].map((content) => content.hidden)).toEqual([true, false]);
+    expect([...document.querySelectorAll<HTMLElement>("[data-part=floating-content]")].map((content) => content.hidden)).toEqual([true, false]);
     expect(gone).not.toHaveBeenCalled();
   });
 });

@@ -5,7 +5,9 @@ import type { Inspector } from "./types";
 /** The writes the inspector makes: to the note through its editor, or to the app's values. */
 export function createWrites({ props, data, busy, setBusy, setMessage }: Inspector) {
   /** One inspector action's app writes become one undo step on the open note (D98). */
-  function recordApp(entity: string, writes: AppWrite[]) {
+  function recordApp(path: string, entity: string, writes: AppWrite[]) {
+    // The history reached from here is that of the note on screen; another note's step stays out.
+    if (props.path !== path) return;
     props.recordAppStep?.({
       entity,
       keys: writes.map((write) => ({
@@ -27,9 +29,10 @@ export function createWrites({ props, data, busy, setBusy, setMessage }: Inspect
     if (!data() || props.disabled() || busy()) return false;
     setBusy(true);
     setMessage("");
+    const path = props.path;
     try {
       if (field.storage === "app") {
-        const entity = targetId(target) ?? props.path;
+        const entity = targetId(target) ?? path;
         const state = await host.appProperty(entity, field.key);
         if (state.conflicted) throw new Error("Resolve the competing app values before editing this field.");
         if (state.present && (!current || current.origin === "default")) {
@@ -37,7 +40,7 @@ export function createWrites({ props, data, busy, setBusy, setMessage }: Inspect
           throw new Error(`The app value changed while this ${source} was open. Review it and try again.`);
         }
         const written = await host.setAppProperty(entity, field.key, next, state.heads);
-        recordApp(entity, [{ key: field.key, before: state, value: next, written }]);
+        recordApp(path, entity, [{ key: field.key, before: state, value: next, written }]);
         return true;
       } else {
         const patch: PropertyPatch = current && directAt(current, target)
@@ -70,9 +73,10 @@ export function createWrites({ props, data, busy, setBusy, setMessage }: Inspect
     if (!data() || props.disabled() || busy()) return false;
     setBusy(true);
     setMessage("");
+    const path = props.path;
     try {
       if (field.storage === "app") {
-        const entity = targetId(target) ?? props.path;
+        const entity = targetId(target) ?? path;
         const state = await host.appProperty(entity, field.key);
         if (state.conflicted) throw new Error("Resolve the competing app values before editing this field.");
         if (!Array.isArray(state.value) || index > state.value.length) {
@@ -82,7 +86,7 @@ export function createWrites({ props, data, busy, setBusy, setMessage }: Inspect
         if (index === updated.length) updated.push(next);
         else updated[index] = next;
         const written = await host.setAppProperty(entity, field.key, updated, state.heads);
-        recordApp(entity, [{ key: field.key, before: state, value: updated, written }]);
+        recordApp(path, entity, [{ key: field.key, before: state, value: updated, written }]);
         return true;
       }
       const patch: PropertyPatch = { kind: "set_list_item", value: { index, value: next } };
@@ -106,9 +110,10 @@ export function createWrites({ props, data, busy, setBusy, setMessage }: Inspect
     if (!data() || props.disabled() || busy()) return false;
     setBusy(true);
     setMessage("");
+    const path = props.path;
     try {
       if (field.storage === "app") {
-        const entity = targetId(target) ?? props.path;
+        const entity = targetId(target) ?? path;
         const state = await host.appProperty(entity, field.key);
         if (state.conflicted) throw new Error("Resolve the competing app values before editing this field.");
         if (!Array.isArray(state.value) || index >= state.value.length) {
@@ -117,7 +122,7 @@ export function createWrites({ props, data, busy, setBusy, setMessage }: Inspect
         const updated = [...state.value];
         updated.splice(index, 1);
         const written = await host.setAppProperty(entity, field.key, updated, state.heads);
-        recordApp(entity, [{ key: field.key, before: state, value: updated, written }]);
+        recordApp(path, entity, [{ key: field.key, before: state, value: updated, written }]);
         return true;
       }
       const patch: PropertyPatch = { kind: "remove_list_item", value: index };

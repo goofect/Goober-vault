@@ -20,6 +20,8 @@ use super::{
     LayoutStatus, OrderedLayoutValue,
 };
 
+const MAX_HOOKS: usize = 8;
+
 pub(super) fn normalized_layout_weights(
     weights: &[f64],
     children: usize,
@@ -288,6 +290,39 @@ pub(super) fn parse_layout_look(
     look.map(str::to_owned)
 }
 
+/// Reads the names a person's own CSS finds a space by. A name it cannot use is reported and
+/// left out.
+pub(super) fn parse_layout_hooks(
+    object: &Map<String, Value>,
+    path: &str,
+    diagnostics: &mut Vec<LayoutDiagnostic>,
+) -> Vec<String> {
+    let Some(value) = object.get("hooks") else {
+        return Vec::new();
+    };
+    let mut hooks: Vec<String> = Vec::new();
+    let mut unusable = !value.is_array();
+    for entry in value.as_array().into_iter().flatten() {
+        match entry
+            .as_str()
+            .filter(|name| crate::style_maker::valid_style_tag(name))
+        {
+            Some(name) if hooks.iter().any(|held| held == name) => {}
+            Some(name) if hooks.len() < MAX_HOOKS => hooks.push(name.to_owned()),
+            _ => unusable = true,
+        }
+    }
+    if unusable {
+        diagnostics.push(LayoutDiagnostic {
+            path: format!("{path}/hooks"),
+            code: "layout_hooks_invalid".into(),
+            message: "hooks must list up to 8 names, each a lowercase letter, then up to 31 lowercase letters, digits and hyphens. What it cannot use is left out."
+                .into(),
+        });
+    }
+    hooks
+}
+
 pub(super) fn set_layout_look(
     root: &mut OrderedLayoutValue,
     node_path: &[LayoutPathSegment],
@@ -313,6 +348,46 @@ pub(super) fn set_layout_look(
             .unwrap_or(false),
         None => space.remove("look"),
     }
+}
+
+pub(super) fn set_layout_hooks(
+    root: &mut OrderedLayoutValue,
+    node_path: &[LayoutPathSegment],
+    hooks: &[String],
+) -> bool {
+    let mut names: Vec<&str> = Vec::new();
+    for name in hooks {
+        if !crate::style_maker::valid_style_tag(name) {
+            return false;
+        }
+        if !names.contains(&name.as_str()) {
+            names.push(name);
+        }
+    }
+    if names.len() > MAX_HOOKS {
+        return false;
+    }
+    let Some(space) = layout_value_at_path_mut(root, node_path) else {
+        return false;
+    };
+    if layout_is_split(space)
+        || space
+            .get("tabs")
+            .and_then(OrderedLayoutValue::array)
+            .is_none()
+    {
+        return false;
+    }
+    if names.is_empty() {
+        return space.remove("hooks");
+    }
+    let names = names
+        .into_iter()
+        .map(|name| OrderedLayoutValue::String(name.into()))
+        .collect();
+    space
+        .insert("hooks", OrderedLayoutValue::Array(names))
+        .unwrap_or(false)
 }
 
 pub(super) fn valid_layout_keep(size: f64) -> bool {
@@ -429,13 +504,7 @@ impl LayoutArranger<'_> {
                 write_layout_keep(&mut value, keep.unwrap_or_default())?;
                 Some(value)
             }
-            LayoutArrangement::Unknown { from } => self.take(from).filter(|value| {
-                !layout_is_split(value)
-                    && value
-                        .get("tabs")
-                        .and_then(OrderedLayoutValue::array)
-                        .is_none()
-            }),
+            LayoutArrangement::Unknown { from } => self.take(from).filter(reads_as_placeholder),
         }
     }
 
@@ -478,6 +547,21 @@ impl LayoutArranger<'_> {
                 }
             })
             .collect()
+    }
+}
+
+/// Whether the reader shows this node as a placeholder: the same cases as `parse_node`.
+fn reads_as_placeholder(value: &OrderedLayoutValue) -> bool {
+    match value.get("type").and_then(OrderedLayoutValue::string) {
+        None => value
+            .get("tabs")
+            .and_then(OrderedLayoutValue::array)
+            .is_none(),
+        Some("row" | "column") => value
+            .get("children")
+            .and_then(OrderedLayoutValue::array)
+            .is_none_or(<[_]>::is_empty),
+        Some(_) => true,
     }
 }
 

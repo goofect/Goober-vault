@@ -1,7 +1,7 @@
 import { type Component, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import { CheckIcon } from "../icons";
-import { dressOf, surfaceOf } from "../looks/looks";
+import { dressOf } from "../theme/apply";
 
 export interface MenuItem {
   label: string;
@@ -115,7 +115,7 @@ export function ContextMenu() {
           else if (e.key.length === 1 && e.key !== " " && !e.ctrlKey && !e.metaKey && !e.altKey) {
             // A letter goes to the next item that starts with it.
             const after = [...buttons.slice(i + 1), ...buttons.slice(0, i + 1)];
-            after.find((button) => button.querySelector(".context-menu-label")?.textContent?.trim().toLowerCase().startsWith(e.key.toLowerCase()))?.focus();
+            after.find((button) => button.querySelector("[data-part=menu-label]")?.textContent?.trim().toLowerCase().startsWith(e.key.toLowerCase()))?.focus();
           }
           else return;
           e.preventDefault();
@@ -123,21 +123,21 @@ export function ContextMenu() {
         return (
           <div
             ref={el}
-            class="context-menu"
             data-part="menu"
-            {...dressOf("menus")}
+            data-layer="overlay"
+            {...dressOf("menu")}
             role="menu"
-            style={{ "--space-surface": surfaceOf("menus"), left: `${m().x}px`, top: `${m().y}px` }}
+            style={{ left: `${m().x}px`, top: `${m().y}px` }}
             onKeyDown={onKeyDown}
           >
             <For each={m().items}>
               {(item, i) => (
                 <>
                   <Show when={i() > 0 && (item.separated || (item.danger && !m().items[i() - 1].danger))}>
-                    <hr class="context-menu-separator" role="separator" />
+                    <hr data-part="menu-separator" role="separator" />
                   </Show>
                   <button
-                    class="context-menu-item"
+                    data-part="menu-item"
                     role={item.checked === undefined ? "menuitem" : "menuitemcheckbox"}
                     aria-checked={item.checked}
                     aria-disabled={item.disabled || undefined}
@@ -151,8 +151,8 @@ export function ContextMenu() {
                     <Show when={item.checked} fallback={<Show when={item.icon}>{(icon) => <Dynamic component={icon()} aria-hidden="true" />}</Show>}>
                       <CheckIcon aria-hidden="true" />
                     </Show>
-                    <span class="context-menu-label">{item.label}</span>
-                    <Show when={item.keys}>{(k) => <kbd class="context-menu-keys">{keyLabel(k())}</kbd>}</Show>
+                    <span data-part="menu-label">{item.label}</span>
+                    <Show when={item.keys}>{(k) => <kbd data-part="menu-keys">{keyLabel(k())}</kbd>}</Show>
                   </button>
                 </>
               )}

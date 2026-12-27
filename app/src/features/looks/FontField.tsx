@@ -16,6 +16,7 @@ export function FontField(props: {
   disabled: boolean;
   /** No name puts the app's own back. */
   pick: (family: string | null) => void;
+  clearTip?: string;
 }) {
   const [typed, setTyped] = createSignal("");
   const all = createMemo(() => [...SHIPPED, ...props.fonts.filter((font) => !SHIPPED.includes(font))]);
@@ -42,7 +43,7 @@ export function FontField(props: {
             setTyped("");
           }}
         />
-        <IconButton tip="Reset" icon={ResetIcon} disabled={!props.own || props.disabled} press={() => props.pick(null)} />
+        <IconButton tip={props.clearTip ?? "Reset"} icon={ResetIcon} disabled={!props.own || props.disabled} press={() => props.pick(null)} />
       </div>
       <div class="look-fonts" role="group" aria-label={props.label}>
         <For each={shown()}>

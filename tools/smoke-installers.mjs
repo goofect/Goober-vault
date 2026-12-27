@@ -105,7 +105,7 @@ async function drive(application, label) {
     const welcome = "Open a folder of Markdown notes";
     await until(
       "the start screen or the last folder",
-      "const text = document.body?.innerText ?? ''; return text.includes(arguments[0]) || text.includes('Index up to date')",
+      "return document.body?.innerText.includes(arguments[0]) || (document.querySelector('.app')?.getAttribute('aria-busy') !== 'true' && !!document.querySelector('.tree-row[title=\"Alpha.md\"]'))",
       welcome,
     );
     await script("localStorage.clear(); location.reload()");

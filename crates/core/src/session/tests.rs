@@ -1002,6 +1002,76 @@ fn next(rx: &Receiver<Vec<VaultEvent>>) -> Vec<VaultEvent> {
         .expect("an event batch")
 }
 
+/// The batches published until one reports `from` renamed to `to`, that one included.
+fn until_renamed(rx: &Receiver<Vec<VaultEvent>>, from: &str, to: &str) -> Vec<VaultEvent> {
+    let mut seen = Vec::new();
+    loop {
+        seen.extend(next(rx));
+        if seen.iter().any(|event| {
+            matches!(event, VaultEvent::FileRenamed { from: f, to: t, .. } if f == from && t == to)
+        }) {
+            return seen;
+        }
+    }
+}
+
+fn reports_change(dir: &tempfile::TempDir, events: &[VaultEvent], note: &str) -> bool {
+    let hash = blake3::hash(&fs::read(dir.path().join(note)).unwrap())
+        .to_hex()
+        .to_string();
+    events.iter().any(|event| {
+        matches!(event, VaultEvent::FileChanged { path, revision } if path == note && revision.hash == hash)
+    })
+}
+
+#[test]
+fn an_in_app_rename_reports_the_links_it_rewrote_in_the_renamed_note() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("group")).unwrap();
+    fs::write(dir.path().join("Alpha.md"), "a [[Alpha]]\n\nbody\n").unwrap();
+    fs::write(dir.path().join("group/Beta.md"), "see [[group/Gamma]]\n").unwrap();
+    fs::write(dir.path().join("group/Gamma.md"), "no links\n").unwrap();
+    let (_idx, session, events) = open(&dir);
+
+    // An open editor follows the rename, so it must hear that the bytes changed too.
+    session.rename("Alpha.md", "Omega.md").unwrap();
+    let seen = until_renamed(&events, "Alpha.md", "Omega.md");
+    assert!(reports_change(&dir, &seen, "Omega.md"), "{seen:?}");
+
+    session.undo_rename().unwrap();
+    let seen = until_renamed(&events, "Omega.md", "Alpha.md");
+    assert!(reports_change(&dir, &seen, "Alpha.md"), "{seen:?}");
+
+    session.rename("group", "moved").unwrap();
+    let seen = until_renamed(&events, "group/Beta.md", "moved/Beta.md");
+    assert!(reports_change(&dir, &seen, "moved/Beta.md"), "{seen:?}");
+    // A moved note whose bytes did not change is only renamed.
+    assert!(!reports_change(&dir, &seen, "moved/Gamma.md"), "{seen:?}");
+}
+
+#[test]
+fn a_migration_run_in_the_app_reports_the_notes_it_rewrote() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join(".notes-app/migrations")).unwrap();
+    fs::write(dir.path().join("Alpha.md"), "[status:: open] text\n").unwrap();
+    fs::write(
+        dir.path().join(".notes-app/migrations/rename-status.json"),
+        r#"{"id":"rename-status","steps":[{"rename_field":{"from":"status","to":"state"}}]}"#,
+    )
+    .unwrap();
+    let (_idx, session, events) = open(&dir);
+
+    let plan = session.plan_migration("rename-status").unwrap();
+    let applied = session.apply_migration(&plan).unwrap();
+    assert_eq!(applied.status, "applied", "{:?}", applied.skipped);
+
+    // The watcher ignores the app's own writes, so an open note hears of it only from this.
+    let mut seen = Vec::new();
+    while !reports_change(&dir, &seen, "Alpha.md") {
+        seen.extend(next(&events));
+    }
+}
+
 #[test]
 fn save_completes_while_a_large_vault_index_pass_is_active() {
     let temp = tempfile::tempdir().unwrap();
@@ -10996,4 +11066,394 @@ fn a_filter_keeps_the_panel_rows_that_hold_its_text() {
         run(&"a".repeat(257), &[], 10, None),
         Err(Error::InvalidQuery(message)) if message.contains("at most 256")
     ));
+}
+
+#[test]
+fn a_view_panel_without_an_id_of_its_own_loads() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join(".notes-app/layouts")).unwrap();
+    fs::create_dir_all(dir.path().join("Group")).unwrap();
+    // As the Layout maker adds it: the panel takes its ID from where it sits.
+    fs::write(
+        dir.path().join(".notes-app/layouts/main.json"),
+        r#"{"format":2,"id":"main","root":{"tabs":[{"kind":"table","source":{"folder":"Group"}}]}}"#,
+    )
+    .unwrap();
+    fs::write(dir.path().join("Group/Alpha.md"), "").unwrap();
+    let (_index_dir, session, _events) = open(&dir);
+    let layout = crate::layouts::read_layout(dir.path(), "main").unwrap();
+    let crate::layouts::LayoutNode::Tabs { panels, .. } = &layout.spec.root else {
+        panic!("a tab group: {:?}", layout.spec.root);
+    };
+    let panel_id = panels[0].id().unwrap().to_string();
+
+    let result = session
+        .run_layout_panel_view(&crate::views::LayoutPanelViewRequest {
+            layout_id: "main".into(),
+            panel_id: panel_id.clone(),
+            focused_note: None,
+            cursor: None,
+            page_size: 10,
+            today: "2026-12-13".into(),
+            overrides: None,
+            filter: None,
+        })
+        .unwrap();
+    // The renderer checks that the answer is for the panel it asked about.
+    assert_eq!(result.view_id, panel_id);
+    assert_eq!(result.page.rows.len(), 1);
+}
+
+/// A board-and-graph vault whose one note, A.md, holds `front` with CRLF line endings.
+fn empty_property_fixture(front: &str, cardinality: &str) -> (tempfile::TempDir, String) {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join(".notes-app/views")).unwrap();
+    fs::write(
+        dir.path().join(".notes-app/views/board.json"),
+        r#"{"id":"board","name":"Board","kind":"board","source":"notes",
+            "group_by":"status","on_drop":{"set":"status"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join(".notes-app/views/graph.json"),
+        r#"{"id":"graph","name":"Graph","kind":"graph","source":"notes",
+            "on_connect":{"predicate":"related"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join(".notes-app/predicates.json"),
+        format!(r#"{{"related":{{"cardinality":"{cardinality}"}}}}"#),
+    )
+    .unwrap();
+    let note = format!("---\r\n{front}\r\nowner: Alpha\r\n---\r\nA note.\r\n");
+    fs::write(dir.path().join("A.md"), &note).unwrap();
+    fs::write(dir.path().join("B.md"), "B note.\n").unwrap();
+    (dir, note)
+}
+
+#[test]
+fn saved_view_drop_fills_a_property_written_with_no_value() {
+    let (dir, note) = empty_property_fixture("status:", "many");
+    let (_index_dir, session, _events) = open(&dir);
+    let base = session.read_note_source("A.md").unwrap().revision;
+
+    let outcome = session
+        .saved_view_write_back(crate::views::SavedViewWriteBack::Drop {
+            view_id: "board".into(),
+            note_path: "A.md".into(),
+            base,
+            target: PropertyTarget::File,
+            value: Value::String("done".into()),
+        })
+        .unwrap();
+
+    assert!(matches!(
+        outcome,
+        crate::views::SavedViewWriteBackOutcome::Saved { .. }
+    ));
+    assert_eq!(
+        fs::read_to_string(dir.path().join("A.md")).unwrap(),
+        note.replace("status:", "status: done")
+    );
+}
+
+#[test]
+fn saved_view_connect_fills_a_relation_written_with_no_value() {
+    for (cardinality, written) in [
+        ("many", r#"related: ["[[B]]"]"#),
+        ("one", r#"related: "[[B]]""#),
+    ] {
+        let (dir, note) = empty_property_fixture("related:", cardinality);
+        let (_index_dir, session, _events) = open(&dir);
+        let base = session.read_note_source("A.md").unwrap().revision;
+
+        let outcome = session
+            .saved_view_write_back(connect_request("A.md", "B.md", base))
+            .unwrap_or_else(|error| panic!("{cardinality}: {error}"));
+
+        assert!(matches!(
+            outcome,
+            crate::views::SavedViewWriteBackOutcome::Saved { .. }
+        ));
+        assert_eq!(
+            fs::read_to_string(dir.path().join("A.md")).unwrap(),
+            note.replace("related:", written),
+            "{cardinality}"
+        );
+    }
+}
+
+/// Gives `key` app storage on every note of an empty-property fixture.
+fn declare_app_storage(dir: &tempfile::TempDir, key: &str) {
+    fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
+    fs::write(
+        dir.path().join(".notes-app/schemas/item.schema.json"),
+        format!(
+            r#"{{"$id":"item_schema","x-notes":{{"match":[{{"folder":"**"}}]}},
+                "properties":{{"{key}":{{"x-notes":{{"storage":"app"}}}}}}}}"#
+        ),
+    )
+    .unwrap();
+}
+
+fn status_drop(base: Revision) -> crate::views::SavedViewWriteBack {
+    crate::views::SavedViewWriteBack::Drop {
+        view_id: "board".into(),
+        note_path: "A.md".into(),
+        base,
+        target: PropertyTarget::File,
+        value: Value::String("done".into()),
+    }
+}
+
+#[test]
+fn saved_view_write_back_refuses_an_empty_property_that_also_has_an_app_value() {
+    for key in ["status", "related"] {
+        let (dir, note) = empty_property_fixture(&format!("{key}:"), "many");
+        declare_app_storage(&dir, key);
+        let (_index_dir, session, _events) = open(&dir);
+        session
+            .set_app_property("A.md", key, Value::String("app".into()), &[])
+            .unwrap();
+        session.wait_for_index_barrier().unwrap();
+        let base = session.read_note_source("A.md").unwrap().revision;
+
+        let request = if key == "status" {
+            status_drop(base)
+        } else {
+            connect_request("A.md", "B.md", base)
+        };
+        let error = session.saved_view_write_back(request).unwrap_err();
+
+        assert!(
+            error.to_string().contains("duplicate values"),
+            "{key}: {error}"
+        );
+        assert_eq!(fs::read_to_string(dir.path().join("A.md")).unwrap(), note);
+    }
+}
+
+#[test]
+fn saved_view_connect_takes_the_relation_from_the_file_while_the_index_lags() {
+    for (cardinality, outside, written) in [
+        // Removed outside the app: it must not come back.
+        ("many", "owner: Alpha", "related: [\"[[B]]\"]"),
+        ("one", "owner: Alpha", "related: \"[[B]]\""),
+        // Changed outside the app: the new link must not be lost.
+        (
+            "many",
+            "related: [\"[[D]]\"]\r\nowner: Alpha",
+            "related: [\"[[D]]\",\"[[B]]\"]",
+        ),
+    ] {
+        let (dir, _) = empty_property_fixture("related: [\"[[C]]\"]", cardinality);
+        let (_index_dir, session, _events) = open(&dir);
+        session.wait_for_index_barrier().unwrap();
+        // Dropped before the session, which waits for the index writer.
+        let _paused = session.writer_lock().unwrap();
+        let changed = format!("---\r\n{outside}\r\n---\r\nA note.\r\n");
+        fs::write(dir.path().join("A.md"), changed).unwrap();
+        let base = session.read_note_source("A.md").unwrap().revision;
+
+        let outcome = session
+            .saved_view_write_back(connect_request("A.md", "B.md", base))
+            .unwrap_or_else(|error| panic!("{cardinality}: {error}"));
+
+        assert!(matches!(
+            outcome,
+            crate::views::SavedViewWriteBackOutcome::Saved { .. }
+        ));
+        let saved = fs::read_to_string(dir.path().join("A.md")).unwrap();
+        assert!(saved.contains(written), "{cardinality}: {saved}");
+        assert!(!saved.contains("[[C]]"), "{cardinality}: {saved}");
+    }
+}
+
+#[test]
+fn saved_view_connect_does_not_copy_an_app_value_into_markdown() {
+    for cardinality in ["many", "one"] {
+        let (dir, note) = empty_property_fixture("status: todo", cardinality);
+        let (_index_dir, session, _events) = open(&dir);
+        session
+            .set_app_property("A.md", "related", Value::String("[[C]]".into()), &[])
+            .unwrap();
+        session.wait_for_index_barrier().unwrap();
+        let base = session.read_note_source("A.md").unwrap().revision;
+
+        let result = session.saved_view_write_back(connect_request("A.md", "B.md", base));
+
+        assert!(result.is_err(), "{cardinality}: {result:?}");
+        assert_eq!(fs::read_to_string(dir.path().join("A.md")).unwrap(), note);
+    }
+}
+
+#[test]
+fn saved_view_connect_stores_an_app_relation_for_a_note_that_stopped_being_utf8() {
+    let (dir, _) = empty_property_fixture("status: todo", "many");
+    declare_app_storage(&dir, "related");
+    let (_index_dir, session, _events) = open(&dir);
+    session.wait_for_index_barrier().unwrap();
+    // The index still says where `related` is stored; dropped before the session.
+    let _paused = session.writer_lock().unwrap();
+    fs::write(dir.path().join("A.md"), b"A note.\n\xff\n").unwrap();
+    let base = session.read_note_source("A.md").unwrap().revision;
+
+    let outcome = session
+        .saved_view_write_back(connect_request("A.md", "B.md", base))
+        .unwrap();
+
+    assert!(matches!(
+        outcome,
+        crate::views::SavedViewWriteBackOutcome::Saved { .. }
+    ));
+    assert_eq!(
+        fs::read(dir.path().join("A.md")).unwrap(),
+        b"A note.\n\xff\n"
+    );
+}
+
+#[test]
+fn saved_view_drop_from_a_stale_revision_conflicts_when_the_file_cannot_be_read_as_text() {
+    let (dir, _) = empty_property_fixture("topic: Alpha", "many");
+    let (_index_dir, session, _events) = open(&dir);
+    let base = session.read_note_source("A.md").unwrap().revision;
+    fs::write(dir.path().join("A.md"), b"\xff\n").unwrap();
+
+    let outcome = session.saved_view_write_back(status_drop(base)).unwrap();
+
+    assert!(matches!(
+        outcome,
+        crate::views::SavedViewWriteBackOutcome::Conflict { .. }
+    ));
+    assert_eq!(fs::read(dir.path().join("A.md")).unwrap(), b"\xff\n");
+}
+
+#[test]
+fn a_note_name_carries_relations_and_any_copy_of_it_finds_the_note() {
+    let dir = tempfile::tempdir().unwrap();
+    let (vault, data) = (dir.path().join("vault"), dir.path().join("data"));
+    std::fs::create_dir_all(&vault).unwrap();
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(vault.join("A.md"), "[[supports:: B]]\n").unwrap();
+    std::fs::write(vault.join("B.md"), "B\n").unwrap();
+    let session = VaultSession::open(&vault, &data, |_| {}).unwrap();
+    let name = session.note_name("A.md").unwrap().unwrap();
+    let stored = session.note_identity_id("A.md").unwrap().unwrap();
+    assert!(name.id.starts_with(&format!("{stored}~")), "{name:?}");
+    assert_eq!(name.iri, format!("urn:notes:note/{}", name.id));
+    for id in [&name.id, &stored] {
+        assert_eq!(
+            session.note_identity_path(id).unwrap().as_deref(),
+            Some("A.md")
+        );
+    }
+    assert_eq!(
+        session.note_name("B.md").unwrap().unwrap().id.len(),
+        stored.len()
+    );
+    assert_eq!(session.note_name("Missing.md").unwrap(), None);
+}
+
+#[test]
+fn the_relations_list_has_declared_and_written_relations_with_their_uses() {
+    let (dir, _file) = relation_vault(Some(
+        r#"{"wide":{"inverse":"narrow","label":"Wide"},"child":{"extends":"wide","min":1}}"#,
+    ));
+    fs::create_dir_all(dir.path().join(".notes-app/rules")).unwrap();
+    fs::write(
+        dir.path().join(".notes-app/rules/a.toml"),
+        "[[derive_edge]]\nchain = [\"^wide\"]\n",
+    )
+    .unwrap();
+    let (_idx, session, _events) = open(&dir);
+    session.wait_for_index_barrier().unwrap();
+
+    let list = session.relation_schemas().unwrap();
+    assert_eq!(list.unreadable, None);
+    let find = |name: &str| list.relations.iter().find(|r| r.name == name).unwrap();
+    let linked = find("linked");
+    assert_eq!((linked.declared, linked.uses, linked.notes), (false, 1, 1));
+    assert_eq!(linked.entry, "{}");
+    let wide = find("wide");
+    assert!(wide.declared);
+    assert_eq!(wide.referenced_by, ["child"]);
+    assert_eq!(wide.files, [".notes-app/rules/a.toml"]);
+    assert!(!find("narrow").declared);
+    assert!(
+        find("child")
+            .problems
+            .iter()
+            .any(|p| p.contains("min needs a domain")),
+        "{:?}",
+        find("child").problems
+    );
+}
+
+#[test]
+fn saving_a_relation_schema_keeps_the_rest_and_refuses_a_new_problem() {
+    let (dir, file) = relation_vault(Some(r#"{"other":{"symmetric":true}}"#));
+    let (_idx, session, _events) = open(&dir);
+    let hash = session.relation_schemas().unwrap().file_hash;
+
+    let saved = session
+        .relation_schema_save("linked", r#"{"max":2,"mine":true}"#, hash.as_deref())
+        .unwrap();
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(text.contains("\"mine\": true"), "{text}");
+    assert!(text.contains("\"symmetric\": true"), "{text}");
+
+    for (entry, expected) in [
+        (r#"{"min":1}"#, saved.file_hash.clone()),
+        ("[]", saved.file_hash.clone()),
+        ("{}", hash.clone()),
+    ] {
+        assert!(
+            session
+                .relation_schema_save("linked", entry, expected.as_deref())
+                .is_err(),
+            "{entry}"
+        );
+    }
+    assert!(
+        session
+            .relation_schema_save("a: b", "{}", saved.file_hash.as_deref())
+            .is_err()
+    );
+    assert_eq!(fs::read_to_string(&file).unwrap(), text);
+}
+
+#[test]
+fn deleting_a_relation_forgets_it_elsewhere_and_leaves_notes_alone() {
+    let (dir, file) = relation_vault(Some(
+        r#"{"linked":{"symmetric":true},
+            "a":{"extends":["linked","b"],"disjoint_with":"linked","inverse":"linked"},
+            "b":{"replaced_by":"linked","qualifiers":{"by":{"relation":"linked","required":true}}}}"#,
+    ));
+    let (_idx, session, _events) = open(&dir);
+    session.wait_for_index_barrier().unwrap();
+    let hash = session.relation_schemas().unwrap().file_hash;
+
+    let left = session
+        .relation_schema_delete("linked", hash.as_deref())
+        .unwrap();
+
+    let written: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(
+        written,
+        serde_json::json!({
+            "a": {"extends": ["b"]},
+            "b": {"deprecated": true, "qualifiers": {"by": {"required": true}}},
+        })
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("Alpha.md")).unwrap(),
+        "- linked:: [[Bravo]]\n"
+    );
+    let linked = left.relations.iter().find(|r| r.name == "linked").unwrap();
+    assert_eq!((linked.declared, linked.uses), (false, 1));
+    assert!(
+        session
+            .relation_schema_delete("linked", left.file_hash.as_deref())
+            .is_err()
+    );
 }

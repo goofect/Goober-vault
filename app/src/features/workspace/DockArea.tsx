@@ -112,7 +112,7 @@ function DockBadge(props: { viewId: string }) {
     });
   }));
   onCleanup(() => { sequence += 1; });
-  return <span class="workspace-dock-badge" aria-label={count() === null ? "Count unavailable" : `${count()} rows`}>
+  return <span data-part="dock-badge" aria-label={count() === null ? "Count unavailable" : `${count()} rows`}>
     {count() === null ? "–" : count()}
   </span>;
 }
@@ -235,8 +235,15 @@ export function DockArea(props: DockAreaProps) {
     hostElement.addEventListener("click", onTabClick, true);
     window.addEventListener("keyup", onTabKeyUp, true);
     window.addEventListener("blur", clearKeyboardTabSelection);
+    // Dockview reports a change made inside a person's pick as theirs too (the list of hidden
+    // tabs picks that way), so the changes made here come back and must not count as new picks.
+    let switching = false;
+    const show = (target: { api: { setActive(): void } }) => {
+      switching = true;
+      try { target.api.setActive(); } finally { switching = false; }
+    };
     const activeListener = dock.onDidActivePanelChange(({ panel, origin }) => {
-      if (!panel) return;
+      if (!panel || switching) return;
       const groupId = panel.group.id;
       const previousPanelId = activePanelsByGroup.get(groupId);
       if (origin !== "user") {
@@ -259,12 +266,12 @@ export function DockArea(props: DockAreaProps) {
         return;
       }
       const revision = nextActivePanelRevision(groupId);
-      previousPanel.api.setActive();
+      show(previousPanel);
       runWorkspaceTransition(() => {
         if (activePanelRevisionsByGroup.get(groupId) !== revision) return;
         const activePanel = dock.getPanel(panel.id);
         if (!activePanel || activePanel.group.id !== groupId) return;
-        activePanel.api.setActive();
+        show(activePanel);
         activePanelsByGroup.set(groupId, activePanel.id);
         update(activePanel);
       });
@@ -365,9 +372,11 @@ export function DockArea(props: DockAreaProps) {
 
   return (
     <section
-      class={`workspace-dock workspace-dock-${props.dock.side}`}
       data-part="dock"
-      classList={{ "workspace-dock-folded": props.folded, "workspace-dock-strip-always": props.dock.strip === "always", "workspace-dock-drag-over": dragOver() }}
+      data-side={props.dock.side}
+      data-folded={props.folded ? "" : undefined}
+      data-strip={props.dock.strip}
+      data-drag-over={dragOver() ? "" : undefined}
       role="region"
       aria-label={`Dock ${props.dock.id}`}
       data-dock-id={props.dock.id}
@@ -391,10 +400,10 @@ export function DockArea(props: DockAreaProps) {
         props.onDropPanel(panelId, props.dock.id, groupId);
       }}
     >
-      <div class="workspace-dock-strip" role="toolbar" aria-label={`Panels in dock ${props.dock.id}`}>
+      <div data-part="dock-strip" role="toolbar" aria-label={`Panels in dock ${props.dock.id}`}>
         <Show when={props.dock.strip === "always" || props.folded}>
           <For each={items()}>{(item) => (
-            <button type="button" class="workspace-dock-strip-item" aria-label={item.name} title={item.name} onClick={(event) => focusPanel(item.id, event)}>
+            <button type="button" data-part="dock-strip-item" aria-label={item.name} title={item.name} onClick={(event) => focusPanel(item.id, event)}>
               <DockIcon name={item.icon} label={item.name} />
               <Show when={item.badgeView}><DockBadge viewId={item.badgeView!} /></Show>
             </button>
@@ -403,7 +412,7 @@ export function DockArea(props: DockAreaProps) {
       </div>
       <button
         type="button"
-        class="workspace-dock-fold"
+        data-part="dock-fold"
         aria-expanded={!props.folded}
         aria-label={`${props.folded ? "Open" : "Fold"} dock ${props.dock.id}`}
         onClick={(event) => {
@@ -412,11 +421,11 @@ export function DockArea(props: DockAreaProps) {
           });
         }}
       >{props.folded ? "Open" : "Fold"}</button>
-      <div class="workspace-dock-viewport" hidden={props.folded}>
-        <div class="workspace-dock-root" ref={hostElement} />
+      <div data-part="dock-viewport" hidden={props.folded}>
+        <div data-part="dock-root" ref={hostElement} />
       </div>
       <div
-        class="workspace-dock-sash"
+        data-part="dock-sash"
         role="separator"
         tabindex="0"
         aria-label={`Resize dock ${props.dock.id}`}

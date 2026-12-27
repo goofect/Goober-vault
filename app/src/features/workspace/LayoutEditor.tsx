@@ -1,10 +1,11 @@
 import { createMemo, createSignal, For, onCleanup, onMount, Show, type Accessor } from "solid-js";
+import "./layoutEditor.css";
 import { errorText, host, type LayoutDocument, type LayoutEdit } from "../../host";
 import { setState, state } from "../../state/vault";
 import { LayoutPreviewView } from "./LayoutPreviewView";
 import { layoutPreview } from "./layoutPreview";
 import { fallbackLayoutDocument, fallbackLayoutRaw } from "./fallbackLayout";
-import { VIEW_SOURCES, viewSources } from "./layoutMakerModel";
+import { VIEW_SOURCES, viewSources } from "./viewSources";
 import {
   addLayoutNode,
   deleteLayoutNode,
@@ -22,7 +23,7 @@ import {
 type LayoutEditRequest = { layoutId?: unknown };
 
 const PANEL_KINDS = [
-  "editor", "file_tree", "record", "list", "table", "board", "tree", "diagnostics", "canvas", "search", "tags", "outline", "links", "buttons", "heading",
+  "editor", "file_tree", "record", "list", "table", "board", "tree", "diagnostics", "canvas", "search", "tags", "outline", "links", "relations", "buttons", "heading",
 ] as const;
 const VIEW_PANEL_KINDS = new Set(["list", "table", "board", "tree"]);
 
@@ -473,6 +474,7 @@ export function LayoutEditor() {
 
   return (
     <dialog
+      data-layer="overlay"
       class="layout-editor"
       aria-labelledby="layout-editor-title"
       onCancel={(event) => {

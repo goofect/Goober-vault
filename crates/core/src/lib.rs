@@ -26,9 +26,11 @@ pub mod index_keys;
 pub mod inference_rules;
 pub mod keymap;
 pub mod layouts;
+mod link_source;
 pub mod live;
 mod lock;
 pub mod looks;
+pub mod mapping;
 pub mod markdown;
 mod matching;
 pub mod metadata;
@@ -78,8 +80,8 @@ pub use index::{
 #[cfg(windows)]
 pub use lock::windows_file_id;
 pub use markdown::{
-    Analysis, AnchorStatus, Block, Frontmatter, Link, LinkKind, Rendered, SyntaxFacts, Tag,
-    analyze, render_markdown, sanitize_html, syntax_facts,
+    Analysis, AnchorStatus, Block, Frontmatter, Link, LinkKind, PageOp, Rendered, SyntaxFacts, Tag,
+    analyze, edit_pages, render_markdown, sanitize_html, syntax_facts,
 };
 pub use metadata::{
     PortableEdit, SchemaOutcome, SchemaSeverity, SchemaState, SchemaStatus, SchemaStatusDiagnostic,
@@ -92,9 +94,10 @@ pub use query::{
 };
 pub use search::{Hit, HitKind};
 pub use session::{
-    ConceptCheck, ConceptQuery, EventSink, ExistingConcept, LinkTarget, NewConcept,
-    NoteIdentityReview, NoteState, RelationDefinition, RelationDraft, SchemeOption, SessionStorage,
-    TypeDraft, TypeField, TypeMatch, VaultEvent, VaultSession,
+    ConceptCheck, ConceptQuery, EventSink, ExistingConcept, LinkTarget, NewConcept, NoteFolders,
+    NoteIdentityReview, NoteState, RelationDefinition, RelationDraft, RelationSchema,
+    RelationSchemas, SchemeOption, SessionStorage, TypeDraft, TypeField, TypeMatch, VaultEvent,
+    VaultSession,
 };
 pub use source_offset::{LineTerminator, OffsetMapError, SourceEdit, SourceOffsetMap};
 pub use vault::{Diagnostic, DiagnosticKind, EntryKind, TreeEntry, Vault, VaultInfo};

@@ -182,7 +182,7 @@ The order follows what a user meets first. The old stages and `W1`–`W8` descri
    | `property_chain` and `[[derive_edge]]` | `[[derive_edge]]` only |
    | Schema `formula` and `[[derive]]` | One idea, "computed property" |
    | Theme tokens, visual rules, and free-form CSS | One idea, "Look," with three levels |
-   | Layout maker and layout editor | Layout maker, with its "Edit as JSON" button |
+   | Layout maker and layout editor | Arrange, with its "Edit as JSON" button |
    | Problems panel, Conflicts panel, and separate rule and theme warnings | One Problems panel with filters; inline marks stay |
    | Graph view and canvas | "Canvas" |
    | `in_degree` | `in_degree_distinct` and `in_edge_count` |
@@ -919,6 +919,15 @@ A rename MUST plan from an index that holds every save made before it. If saves 
 - **Basis:** INV-SAFE-01
 - **Detail:** [Patching and moves](spec/patching-and-moves.md#renames)
 
+#### REQ-PAT-21: A rewritten link changes only its name
+
+A rename or block move that updates a link MUST change only the note name or block ID the link spells, leaving its label, escapes, title and quoting as written. A `[[link]]` that is the whole of a quoted front matter value is such a link: it MUST be rewritten too, and MUST be listed among the links to its target.
+
+- **Done when:** `a_rename_keeps_the_escaped_pipe_of_a_table_link`, `a_rename_rewrites_a_link_wrapped_around_another_link`, `a_rename_replaces_the_whole_destination_of_a_markdown_link`, `a_rename_rewrites_links_written_in_front_matter`, `a_front_matter_link_stays_valid_yaml_when_the_new_name_needs_escaping`, `a_link_written_as_a_property_shows_on_both_notes`, `move_rewrites_block_links_in_tables_and_around_parentheses` pass.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Patching and moves](spec/patching-and-moves.md#renames)
+
 ### PRP: Properties and schemas
 
 #### REQ-PRP-01: Add any property from the inspector
@@ -1401,6 +1410,68 @@ Adding a concept MUST append one line to the scheme's concepts file and leave ev
 - **Approval:** approved
 - **Basis:** INV-SAFE-01
 - **Detail:** [Ontology and relations](spec/ontology-and-relations.md#new-concepts)
+
+#### REQ-ONT-35: A typed link states one relation
+
+`[[name:: target]]` MUST link to `target` and state the relation `name` from its note to it, in the body and in front matter, once for each written link. A rename MUST keep `name`. A `scheme:id` link, a `::` inside a heading or a name holding a dot, and an empty target MUST state nothing.
+
+- **Done when:** `a_typed_link_states_its_relation_wherever_it_is_written`, `one_written_link_states_one_relation`, `a_typed_link_is_a_property_of_its_note_and_follows_edits`, `a_rename_of_a_typed_link_keeps_its_relation`, `comrak_meets_the_shared_syntax_spec` pass.
+- **Approval:** provisional
+- **Basis:** INV-OPEN-01
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#typed-links)
+
+#### REQ-ONT-36: Relation declarations build on each other
+
+A relation MAY name others it `extends` and declare the `qualifiers` said under its statements. A missing or wrong qualifier MUST only warn, and a relation that extends itself or an undeclared name MUST be reported.
+
+- **Done when:** `a_typed_link_takes_qualifiers_and_declared_rules`, `what_is_said_under_a_relation_is_checked_and_never_refused` pass.
+- **Approval:** provisional
+- **Basis:** INV-OPEN-01
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#declarations-that-build-on-each-other)
+
+#### REQ-ONT-37: The mapping is declared and never guessed
+
+Terms, subject and graph templates, datatypes and prefixes MUST come only from declared files. An invalid `.notes-app/mapping.json` MUST be skipped whole and reported. A template with a missing value MUST NOT be half filled.
+
+- **Done when:** `a_mapping_file_is_used_whole_or_not_at_all`, `what_cannot_be_mapped_is_reported_and_never_guessed` pass.
+- **Approval:** provisional
+- **Basis:** INV-OPEN-01
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#mapping-to-rdf)
+
+#### REQ-ONT-38: A note ID carries the relations the note states
+
+A note's full ID MUST be its stored ID, then, when the note states a relation, `~` and a digest of the predicate, object and graph of each. Every earlier full ID MUST still find the note. Nothing is written into the note or the catalog.
+
+- **Done when:** `a_note_id_carries_its_relations_and_still_finds_the_note`, `a_note_name_carries_relations_and_any_copy_of_it_finds_the_note`, `trig_and_note_id_carry_the_relations_and_an_old_id_still_finds_its_note` pass.
+- **Approval:** provisional
+- **Basis:** REQ-IDN-05
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#note-ids-and-uris)
+
+#### REQ-ONT-39: A statement has a subject, predicate, object, graph and term
+
+The `trig-1.1` export MUST write each relation that resolves as a triple in its graph, name each written one with a statement ID that carries its qualifiers, and report what it leaves out. An inferred relation MUST NOT be named as a written statement.
+
+- **Done when:** `statements_carry_subject_predicate_object_graph_and_term`, `trig_and_note_id_carry_the_relations_and_an_old_id_still_finds_its_note` pass.
+- **Approval:** provisional
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#rdf-export)
+
+#### REQ-ONT-40: A relation declaration says what its statements should be
+
+A relation MAY be labelled, described, deprecated with a successor, or abstract; limit targets per note and notes per target; require a fewest number for its domain; and limit a qualifier's values, range and repetition, or close the list of qualifiers. Every breach MUST only warn.
+
+- **Done when:** `a_deprecated_or_abstract_relation_warns_where_it_is_written`, `max_and_target_max_count_each_end`, `min_reaches_a_note_in_the_domain_that_names_nothing`, `qualifier_values_bounds_and_a_closed_list_are_checked` pass.
+- **Approval:** provisional
+- **Basis:** INV-OPEN-01
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#what-a-declaration-can-limit)
+
+#### REQ-ONT-41: Relations can be declared, changed and deleted in a panel
+
+The app MUST list every declared or written relation and let the person declare, change and delete declarations. A change MUST keep what the form does not show and be refused when the file changed. Deleting MUST say what it touches first, remove the mentions in other relations, and leave notes and other files unchanged.
+
+- **Done when:** `the_relations_list_has_declared_and_written_relations_with_their_uses`, `saving_a_relation_schema_keeps_the_rest_and_refuses_a_new_problem`, `deleting_a_relation_forgets_it_elsewhere_and_leaves_notes_alone`, `RelationsPanel.test.tsx` pass.
+- **Approval:** provisional
+- **Basis:** INV-OPEN-01
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#the-relations-panel)
 
 ### VUE: Queries and views
 
@@ -1924,7 +1995,7 @@ A layout write MUST keep unknown members and key order, refuse a stale revision,
 
 #### REQ-WRK-09: Resizing stays on the device
 
-Resizing a pane in the workbench MUST change device-local sizes, not the layout file. Only the layout maker's "Save current sizes to the layout" and Arrange (`REQ-WRK-26`) write sizes to the file.
+Resizing a pane in the workbench MUST change device-local sizes, not the layout file. Only Arrange (`REQ-WRK-26`) writes sizes to the file.
 
 - **Done when:** The test "stores resized split weights in device-local workspace state" passes.
 - **Approval:** approved
@@ -2043,32 +2114,24 @@ The app MUST put the `data-part` and `data-panel-kind` hooks on its parts.
 
 A style maker write MUST change only its own marked block, and MUST write nothing while a marker is unpaired.
 
-- **Done when:** `text_outside_the_markers_and_custom_blocks_is_untouched_by_a_write` and `an_unpaired_marker_gives_css_maker_unbalanced_and_blocks_every_write` pass, as does "gives the note its own look with the first change, and undoes it" in `LookPanel.test.tsx`, which drives the style maker in the app.
+- **Done when:** `text_outside_the_markers_and_custom_blocks_is_untouched_by_a_write` and `an_unpaired_marker_gives_css_maker_unbalanced_and_blocks_every_write` pass, as does `the_first_change_moves_the_blocks_and_keeps_a_copy_of_the_stylesheet`, which moves look blocks out of the file.
 - **Approval:** approved
 - **Basis:** INV-SAFE-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#look)
 
-#### REQ-WRK-24: Maker actions are commands
-
-Every layout maker action MUST be a registered command.
-
-- **Done when:** The test "registers the sheet and every maker action in the command registry" passes.
-- **Approval:** approved
-- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#commands-and-keys)
-
 #### REQ-WRK-25: The interface uses plain words
 
-Interface text MUST say "relation", "type", and "property", and MUST NOT say "predicate", "ontology", "facet", or "assertion". File keys and diagnostic codes keep their names. Layouts MUST have one way to the JSON editor: the layout maker's "Edit as JSON" button or command.
+Interface text MUST say "relation", "type", and "property", and MUST NOT say "predicate", "ontology", "facet", or "assertion". File keys and diagnostic codes keep their names. Layouts MUST have one way to the JSON editor: Arrange's "Edit as JSON" button or its command.
 
-- **Done when:** `wording.test.mjs` and `has no separate command for the JSON editor: the layout maker opens it` pass.
+- **Done when:** `wording.test.mjs` and `has one command for the JSON editor, which Arrange's button uses too` pass, as does "opens the layout's file in the JSON editor from its menu" in `Arrange.test.tsx`.
 - **Approval:** approved
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#layouts)
 
 #### REQ-WRK-26: A layout can be drawn
 
-The app MUST let you build a whole layout by drawing on the window: divide it anywhere with no grid, fill each space with panels or saved views, and move, swap, or rub out what is there. Each change MUST save itself as one layout edit under `REQ-WRK-08` and MUST be undoable. A change made outside Arrange MUST NOT be overwritten. Everything drawing does MUST also have a way that needs no dragging.
+The app MUST let you build a whole layout by drawing on the window: divide it anywhere with no grid, fill each space with panels or saved views, and move, swap, or rub out what is there. Each change MUST save itself as one layout edit under `REQ-WRK-08` and MUST be undoable. A change made outside Arrange MUST NOT be overwritten. Arrange MUST be able to name a panel's tab and set whether it follows the open note. Everything drawing does MUST also have a way that needs no dragging. The way out of Arrange, and what a panel can do, MUST be on screen at every window size the app allows.
 
-- **Done when:** `Arrange.test.tsx`, `arrangeTree.test.ts`, and `drawing.test.ts` pass, as do `arranging_moves_panels_with_their_ids_and_keeps_unknown_members`, `an_arrangement_that_copies_or_invents_a_part_changes_nothing`, and `an_arrangement_of_a_file_that_changed_is_a_conflict`.
+- **Done when:** `Arrange.test.tsx` (with "keeps what a space can do above what it can hold" and "says on the help line what is picked" and "names a tab and says whether it follows the open note"), `arrangeTree.test.ts`, and `drawing.test.ts` pass, as do `arranging_moves_panels_with_their_ids_and_keeps_unknown_members`, `an_arrangement_that_copies_or_invents_a_part_changes_nothing`, and `an_arrangement_of_a_file_that_changed_is_a_conflict`.
 - **Approval:** approved
 - **Basis:** INV-OPEN-01, INV-SAFE-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#arrange)
@@ -2101,18 +2164,18 @@ A layout file MUST be able to say that a space or dock keeps a width or height i
 
 #### REQ-WRK-30: A single note can have its own look
 
-A person MUST be able to choose a look for one note without writing CSS: typeface, a typeface for the headings, text size, line spacing, text width, colors, weight, space around the text, border, and graphics. Changes MUST show on the note itself and MUST be undoable. A look is one style maker block in the vault's stylesheet (`REQ-WRK-23`) for a style tag. The catalog MUST record which note has which look by the note's ID, so that the look follows a rename, and it MUST NOT be a property of the note or be written into its Markdown. A look MAY be given to several notes. Colors MUST NOT be limited to a list, and a color that is hard to read MUST be pointed out and MUST NOT be refused. `data-style` on the open note MUST carry the note's look after the tags its rules give it.
+A person MUST be able to choose a look for one note without writing CSS: typeface, a typeface for the headings, text size, line spacing, text width, colors, weight, space around the text, border, and graphics. Changes MUST show on the note itself and MUST be undoable. A look is a named set of values in `looks.json` (`REQ-WRK-59`). The catalog MUST record which note has which look by the note's ID, so that the look follows a rename, and it MUST NOT be a property of the note or be written into its Markdown. A look MAY be given to several notes. Colors MUST NOT be limited to a list, and a color that is hard to read MUST be pointed out and MUST NOT be refused. `data-style` on the open note MUST carry the note's look after the tags its rules give it.
 
-- **Done when:** `LookPanel.test.tsx`, `color.test.ts`, "carries the tags of rules and the note's own look, and says when the look sets colors or a typeface" in `Editor.test.tsx`, `a_look_is_one_block_and_the_rest_of_the_file_stays`, `a_look_stays_out_of_the_note_and_follows_a_rename`, `a_note_with_only_a_look_is_asked_about_when_it_is_moved_outside_the_app`, and `a_checkpoint_keeps_the_newest_look_of_each_note` pass.
+- **Done when:** `LookPanel.test.tsx`, `color.test.ts`, "carries the tags of rules and the note's own look, and says when the look sets colors or a typeface" in `Editor.test.tsx`, `a_look_is_kept_with_colors_for_dark_and_leaves_when_empty`, `a_look_stays_out_of_the_note_and_follows_a_rename`, `a_note_with_only_a_look_is_asked_about_when_it_is_moved_outside_the_app`, and `a_checkpoint_keeps_the_newest_look_of_each_note` pass.
 - **Approval:** approved
 - **Basis:** INV-IDX-01, INV-OPEN-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#a-look-for-one-note)
 
 #### REQ-WRK-31: Spaces and lines can have their own look
 
-A person MUST be able to choose a look for one space of a layout, or for every space, without writing CSS, with the same controls and the same undo as for a note (`REQ-WRK-30`). A line between two spaces, or beside a dock, MUST be able to have its own thickness, style, and color. The layout file MUST hold a line's style and the name of a space's look, and what the look is MUST be a style maker block (`REQ-WRK-23`). A change of look or line MUST NOT reopen the panels or change their sizes. Arrange MUST keep both when spaces move. A value that cannot be used MUST be reported, and that part is drawn as usual.
+A person MUST be able to choose a look for one space of a layout without writing CSS, with the same controls and the same undo as for a note (`REQ-WRK-30`). A line between two spaces, or beside a dock, MUST be able to have its own thickness, style, and color. The layout file MUST hold a line's style and the name of a space's look, and what the look is MUST be in `looks.json` (`REQ-WRK-59`). How every space looks is the theme's to say (`REQ-WRK-35`). A change of look or line MUST NOT reopen the panels or change their sizes. Arrange MUST keep both when spaces move. A value that cannot be used MUST be reported, and that part is drawn as usual.
 
-- **Done when:** `spaceDress.test.ts`, "styles the note's space, then every space, and undoes each where it was made", "styles a line, and undoes it", "projects the selected registry layout, reloads a refreshed document, and returns to fallback", `a_space_can_have_a_look_and_a_line_its_own_style`, `a_look_is_given_to_a_space_and_taken_away`, `arranging_writes_lines_and_leaves_looks_on_their_spaces`, and `a_space_and_every_space_have_looks_of_their_own` pass.
+- **Done when:** `spaceDress.test.ts`, "styles the note's space, and undoes it where it was made", "styles a line, and undoes it", "projects the selected registry layout, reloads a refreshed document, and returns to fallback", `a_space_can_have_a_look_and_a_line_its_own_style`, `a_look_is_given_to_a_space_and_taken_away`, `arranging_writes_lines_and_leaves_looks_on_their_spaces`, and `the_app_writes_the_css_and_dark_replaces_light` pass.
 - **Approval:** approved
 - **Basis:** INV-OPEN-01, INV-SAFE-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#a-look-for-spaces-and-lines)
@@ -2143,14 +2206,14 @@ A control that shows a picture and no words MUST have an accessible name, and th
 - **Approval:** approved
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#names-for-picture-buttons)
 
-#### REQ-WRK-35: The style panel is made of icons and reaches the tabs, the status bar, and the menus
+#### REQ-WRK-35: The style panel is made of icons, and a theme styles the parts of the window
 
-The panel that changes a look MUST have its own place beside what it styles and MUST NOT cover it on a wide window. Its controls MUST be icons, each with a name that shows on hover and on focus and that a screen reader reads, and one control MUST be open at a time. From the same panel a person MUST be able to choose a look for the tabs, the status bar, and the menus, with the same undo as for a note (`REQ-WRK-30`). Each of these looks MUST be a style maker block (`REQ-WRK-23`).
+The panel that changes a look MUST have its own place beside what it styles and MUST NOT cover it on a wide window. Its controls MUST be icons, each with a name that shows on hover and on focus and that a screen reader reads, and one control MUST be open at a time. A theme MUST be able to say how every space, the tabs, the status bar, and the menus look: text, text color, border, corners, and space inside, with colors of their own for dark. The theme editor (`REQ-WRK-55`) MUST offer these without editing a file. What a theme does not say about a part MUST look as before.
 
-- **Done when:** "has a name for every picture, and one control open at a time", "styles the tabs, the status bar and the menus, each once, and comes back to the note", and "gives headings a typeface of their own, and puts graphics on the note" in `LookPanel.test.tsx`, `styleHooks.test.tsx`, `each_part_of_the_window_has_one_look_without_a_name`, and `a_note_can_have_its_own_headings_and_graphics` pass.
+- **Done when:** "has a name for every picture, and one control open at a time" and "gives headings a typeface of their own, and puts graphics on the note" in `LookPanel.test.tsx`, "sets how one part of the window looks" in `ThemeEditor.test.tsx`, "flags what a theme says about parts of the window, so only those rules apply" in `apply.test.ts`, `styleHooks.test.tsx`, `a_theme_says_how_each_part_of_the_window_looks`, and `a_note_can_have_its_own_headings_and_graphics` pass.
 - **Approval:** approved
 - **Basis:** INV-OPEN-01
-- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#a-look-for-tabs-the-status-bar-and-menus)
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#the-parts-of-the-window)
 
 #### REQ-WRK-36: The window and its menus work from the keyboard
 
@@ -2213,9 +2276,9 @@ The app MUST let you go back to the note you were on before, and forward again, 
 
 #### REQ-WRK-43: A piece of a layout can float over the window
 
-A layout MUST be able to hold pieces that lie over the window and take no room from its spaces. A piece MUST be able to be anywhere, at any size from 40 by 16 pixels, and to overlap others, and nothing MUST snap it. It MUST stay inside the window when the window shrinks. It MUST hold what a space holds and take a look as a space does. Arrange MUST lift a space into a piece, move a piece by pointer and by keyboard, size it from any side or corner, take its place and size as typed numbers, and put it back, without editing JSON. A piece that cannot be used MUST be reported and left in the file as written.
+A layout MUST be able to hold pieces that lie over the window and take no room from its spaces. A piece MUST be able to be anywhere, at any size from 40 by 16 pixels, and to overlap others, and nothing MUST snap it. A new empty piece MUST NOT hide one already there while there is room beside it. It MUST stay inside the window when the window shrinks. It MUST hold what a space holds and take a look as a space does. Arrange MUST lift a space into a piece, move a piece by pointer and by keyboard, size it from any side or corner, take its place and size as typed numbers, and put it back, without editing JSON. A piece that cannot be used MUST be reported and left in the file as written.
 
-- **Done when:** `floating_pieces_are_read_and_a_bad_one_is_reported`, `arranging_lifts_a_panel_over_the_window_and_puts_it_back`, `FloatingPieces.test.tsx`, "floats what a space holds, moves and sizes it, and puts it back", "makes a new floating piece, fills it, and takes its frame off" and "sizes a piece from any side, and takes its place and size as numbers" in `Arrange.test.tsx`, "moves only what was pulled, and stops at the least size and at the window" in `arrangeTree.test.ts`, and "draws a floating piece over the spaces and brings its panel forward when asked" in `Workspace.test.tsx` pass.
+- **Done when:** `floating_pieces_are_read_and_a_bad_one_is_reported`, `arranging_lifts_a_panel_over_the_window_and_puts_it_back`, `FloatingPieces.test.tsx`, "floats what a space holds, moves and sizes it, and puts it back", "makes a new floating piece, fills it, and takes its frame off", "sizes a piece from any side, and takes its place and size as numbers" and "puts each new piece a step aside from the ones already there" in `Arrange.test.tsx`, "moves only what was pulled, and stops at the least size and at the window" and "steps up and to the left when there is no room below, and stays in the window" in `arrangeTree.test.ts`, and "draws a floating piece over the spaces and brings its panel forward when asked" in `Workspace.test.tsx` pass.
 - **Approval:** approved
 - **Basis:** INV-OPEN-01, INV-SAFE-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#floating-pieces)
@@ -2240,9 +2303,9 @@ A layout file MUST be able to say that the status bar is at the top, at the bott
 
 #### REQ-WRK-46: A layout can name its theme
 
-A layout file MUST be able to name a theme, and while that layout is in use the app MUST draw with that theme ahead of the person's own choice. Switching to a layout that names none MUST give their choice back. A theme that is missing or cannot be read MUST leave the app's own look and be reported, and the layout MUST still open. A change of theme MUST NOT reopen the panels.
+A layout file MUST be able to name a theme, and while that layout is in use the app MUST draw with that theme ahead of the person's own choice. Switching to a layout that names none MUST give their choice back. A theme that is missing or cannot be read MUST leave the app's own look and be reported, and the layout MUST still open. A change of theme MUST NOT reopen the panels. Copying a layout MUST give the copy its own copy of the theme it names, with the theme's stylesheet, and of the space looks it uses, so that changing the copy leaves the first as it was.
 
-- **Done when:** `layoutDesign.test.tsx` and `a_layout_names_a_theme_and_hides_the_note_bar` pass.
+- **Done when:** `layoutDesign.test.tsx` `a_layout_names_a_theme_and_hides_the_note_bar`, and `a_copied_design_has_its_own_theme_and_space_looks` pass.
 - **Approval:** approved
 - **Basis:** INV-OPEN-01, INV-SAFE-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#a-layout-as-a-whole-design)
@@ -2294,7 +2357,7 @@ Opening a note MUST take the place of the note in front, unless the person asks 
 
 #### REQ-WRK-52: A theme can be chosen in the app
 
-A person MUST be able to choose any of the vault's themes that loads, and to give the choice back, without editing a file. The choice MUST be this device's, kept outside the vault. While the layout in use names a theme (`REQ-WRK-46`), the app MUST say that the layout's theme stands before the choice.
+A person MUST be able to choose any of the vault's themes that loads, and to give the choice back, without editing a file. The choice MUST be this device's, kept outside the vault. While the layout in use names a theme (`REQ-WRK-46`), choosing a theme MUST change the theme that layout names, and MUST leave the choice kept for other layouts as it was.
 
 - **Done when:** `themeChoice.test.ts`, `the_themes_that_load_are_listed_by_name` and `choosing_a_theme_keeps_it_through_renderer_writes_until_cleared` pass.
 - **Approval:** approved
@@ -2327,6 +2390,95 @@ A person MUST be able to make a theme, copy one, and change its colors, shapes, 
 - **Approval:** approved
 - **Basis:** INV-OPEN-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#editing-a-theme)
+
+#### REQ-WRK-56: A theme's color names work in CSS
+
+In a theme's stylesheet and in `free-form.css`, a theme file's name for a color MUST set that color and MUST be readable with `var()`. Where a rule also names the page's own value, that MUST win.
+
+- **Done when:** `a_theme_file_name_sets_and_reads_the_pages_value` and `each_theme_file_color_name_is_the_one_a_theme_sets` pass.
+- **Approval:** approved
+- **Detail:** [Free-form CSS](free-form-css.md#18-hooks-contract)
+
+#### REQ-WRK-57: Light or dark and density are kept
+
+A person's choice of light or dark, and of compact density, MUST be kept on this device for the next start, outside the vault. Choosing the appearance the system shows MUST follow the system again at the next start.
+
+- **Done when:** `appearance.test.ts` passes.
+- **Approval:** approved
+- **Basis:** INV-SYNC-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#look)
+
+#### REQ-WRK-58: A folder's layout and theme can be named in the app
+
+A person MUST be able to make the layout in use the one the folder opens in, and the theme drawn the folder's theme, without editing a file. The app MUST write only on that action, MUST keep the other members of the file, and MUST NOT replace a file it cannot read.
+
+- **Done when:** `a_folder_names_its_layout_and_theme_and_keeps_what_else_the_file_holds`, `a_folder_default_is_refused_for_what_is_not_there_and_leaves_a_broken_file` and "offers what is in use, writes it, and offers nothing in a read-only folder" in `themeChoice.test.ts` pass.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#a-layout-as-a-whole-design)
+
+#### REQ-WRK-59: Looks are app data of their own
+
+The looks of notes and spaces MUST be kept in `.notes-app/looks.json`, apart from custom CSS, and MUST apply whether or not custom CSS is on. A look MUST set only properties that change how something looks and cannot hide it, each within bounds, and MAY have colors of its own for dark. A value that cannot be used MUST be reported, left out, and kept in the file, and a file that cannot be read MUST NOT be written over. A look written as a block in `free-form.css` MUST be read from there until the first change to a look, which MUST move the blocks into `looks.json` after keeping a copy of the stylesheet.
+
+- **Done when:** `a_look_is_kept_with_colors_for_dark_and_leaves_when_empty`, `a_change_keeps_what_the_file_holds_that_this_version_does_not_know`, `a_look_cannot_hide_what_it_is_on_or_name_an_address`, `blocks_are_read_until_the_first_change_moves_them`, `the_first_change_moves_the_blocks_and_keeps_a_copy_of_the_stylesheet`, and `a_broken_looks_file_is_left_as_it_is` pass, as does "works with the CSS file off, and offers to turn it on for a look written there" in `LookPanel.test.tsx`.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#where-looks-are-kept)
+
+#### REQ-WRK-60: A note can hold named pages
+
+A note MUST be able to hold pages that a person adds, names, reorders, and removes, and the editor MUST show one page at a time, chosen from a row of tabs, or the whole note. A page starts at a line holding only `<!-- page: Name -->`, outside any code block, list, quote, or comment, and the app MAY write that line into the note's Markdown. Text above the first page MUST show with every page. A page MUST NOT depend on a heading, and any heading MAY be used inside one. While one page shows, typing, pasting, and deleting MUST NOT change another page or a page line. Undo MUST show the page it changed. A link, a search hit, or the outline that points into another page MUST open it. Removing a page line MUST keep its text, and deleting a page with its text MUST be a separate, named choice.
+
+- **Done when:** `a_page_line_counts_only_at_the_top_level_of_the_note`, `a_heading_section_ends_at_a_page_line`, `pages_are_added_at_the_end_or_before_a_line`, `pages_are_renamed_moved_joined_and_deleted`, `a_change_the_note_would_not_take_is_refused`, and `positions_are_counted_in_editor_units` pass, as do the tests in `pageView.test.ts`.
+- **Approval:** approved
+- **Basis:** INV-PORT-01, INV-PARSE-01, INV-CORE-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#pages-in-a-note)
+
+#### REQ-WRK-61: A note can be listed in other folders
+
+A person MUST be able to list a note in folders besides the one it lives in, and MUST be able to choose which of its pages each of those folders opens. Listing MUST NOT copy, move, or write the note's file or any other note. The list MUST be kept by the note's ID in the synced catalog and MUST follow a rename of the note, of a listed folder, and of a page. A listed row MUST open the note, and deleting it MUST only take the note out of that folder, never trash the file. A folder that is gone and a page name that is gone MUST be kept and reported where the list is edited. A person MUST be able to show every page from a note opened this way.
+
+- **Done when:** `a_note_is_listed_in_other_folders_without_a_change_to_any_file`, `a_renamed_page_is_followed_and_a_removed_one_is_kept_on_the_list`, `a_folder_list_follows_a_renamed_note_and_a_renamed_folder`, `a_folder_list_is_kept_when_the_vault_is_reopened_and_its_folder_is_gone`, `a_folder_or_page_that_is_not_there_is_refused_and_records_nothing`, and `a_checkpoint_keeps_the_newest_record_of_each_note_and_folder` pass, as do the tests in `listed.test.tsx`.
+- **Approval:** approved
+- **Basis:** INV-PORT-01, INV-IDX-01, INV-OPEN-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#a-note-in-several-folders)
+
+#### REQ-WRK-62: The window is in four marked layers
+
+The window MUST be drawn as a backdrop, a shell, panels and overlays, each marked with `data-layer` (`backdrop`, `shell`, `panel`, `overlay`). The backdrop MUST be behind everything, MUST hold nothing and MUST never take a click. Nothing in a panel MUST be able to cover an overlay.
+
+- **Done when:** `layers.test.tsx` passes, as does "carries the names the file gives each space and dock, and its layer" in `spaceDress.test.ts`.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01
+- **Detail:** [Free-form CSS](free-form-css.md#18-hooks-contract)
+
+#### REQ-WRK-63: A way back that your CSS cannot reach
+
+While the vault's CSS is on the page, one keyboard shortcut MUST open a panel that turns it off. The panel MUST be in a closed shadow root that the page's selectors cannot reach, MUST be seen over any open dialog, and the shortcut MUST NOT be read from a keymap file. Note HTML MUST NOT carry the attributes the app's own styles find its parts by.
+
+- **Done when:** `guard.test.ts` and `sanitizer_drops_the_names_the_app_styles_itself_by` pass.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Free-form CSS](free-form-css.md#17-recovery)
+
+#### REQ-WRK-64: A layout can name its spaces for your CSS
+
+A space, a dock and a floating piece MUST be able to carry up to eight names of the person's choosing (`hooks` in the layout file), and MUST show them as `data-hook`. Arrange MUST let a person give and take away these names without opening the file. A name that cannot be used MUST be reported and left out, and Arrange MUST write none of what was typed while any of it cannot be used. The app MUST give no name a meaning of its own.
+
+- **Done when:** `a_space_a_dock_and_a_floating_piece_carry_the_names_a_person_gives_them` and `a_space_is_given_names_and_has_them_taken_away` pass, as do "carries the names the file gives each space and dock, and its layer" in `spaceDress.test.ts` and "gives a space names for the person's own CSS, and takes them away" in `Arrange.test.tsx`.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01
+- **Detail:** [Free-form CSS](free-form-css.md#18-hooks-contract)
+
+#### REQ-WRK-65: The frame is named by data attributes
+
+The window's frame (workbench, shell, docks, spaces and their panes, floating pieces and the status bar), the palette, the menus and the tooltip MUST name their parts by data attributes and MUST carry no class names of their own. A look that controls share, such as the one an icon takes, is not a name of a part. A dialog that takes the app's dialog look MUST say which it is with `data-dialog`.
+
+- **Done when:** `frameNames.test.mjs` passes.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01
+- **Detail:** [Free-form CSS](free-form-css.md#18-hooks-contract)
 
 ### EXT: Extensions and CLI
 
@@ -2419,7 +2571,7 @@ A migration MUST apply only the reviewed plan and record its spec hash and outco
 
 #### REQ-EXT-11: Graph export is lossy and offline
 
-Graph export MUST be optional, cover note-to-note edges only, and never fetch anything.
+Graph export MUST be optional and never fetch anything. The `csv-edges`, Turtle and JSON-LD formats cover note-to-note edges only; `trig-1.1` is `REQ-ONT-39`.
 
 - **Done when:** `turtle_round_trips_every_edge_including_awkward_paths`, `a_context_url_is_refused_and_never_fetched`, `csv_edges_lists_stored_edges_and_adds_inferred_ones_on_request` pass.
 - **Approval:** provisional
@@ -2712,7 +2864,7 @@ Parallel and deferred work:
 | Workstream | Starts after | Delivers | Companion or notes |
 | --- | --- | --- | --- |
 | **W1** | Stage 2, W2a *(editor panels need Stage 4)* | Workbench: layouts, commands, keymap, Constructors | [WRK](#wrk-workbench-and-styling) |
-| **W1b** | W1 | Layout maker | `docs/free-form-css.md` §4, §8–§9 |
+| **W1b** | W1 | Layout maker, since replaced by Arrange (`REQ-WRK-26`) | `docs/free-form-css.md` §4, §8–§9 |
 | **W2a** | Stage 0 | Base tokens, cascade layers, Live Preview height probe, theme loader, `@scope` / `[data-scope-id]` isolation | `docs/spikes/w2a-theme-loader.md` |
 | **W2b** | W2a | Native window materials behind `--window-material` (`none`, `auto`, `vibrancy`, `mica`, `acrylic`) | Reduced transparency falls back to `none` |
 | **W2c** | W2a, W1, W5 *(`data-style` needs W3)* | Free-form CSS file (`themes/free-form.css`, off per device) and style maker | `docs/free-form-css.md` §5–§9, §22–§23 |

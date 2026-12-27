@@ -14,7 +14,7 @@ vi.mock("./host", async (importOriginal) => ({
 
 import { createRoot } from "solid-js";
 import { EditorState } from "@codemirror/state";
-import { EditorView } from "@codemirror/view";
+import { Decoration, EditorView, WidgetType } from "@codemirror/view";
 import { commands, commandsForCurrentWorkspace, installKeys, keyLabelsForCommand, unknownCommandDiagnostics } from "./commands";
 import type { LayoutDocument } from "./host";
 import { onAppearanceChange } from "./state/appearance";
@@ -404,6 +404,53 @@ describe("zoom commands", () => {
     input.remove();
   });
 
+  it("leaves a plain key to the note's text being typed, and runs the keys that type nothing", () => {
+    setState("keymapFile", {
+      bindings: [
+        { chord: "j", command: "zoom-in", when: null },
+        { chord: "shift+j", command: "zoom-in", when: null },
+        { chord: "enter", command: "zoom-in", when: null },
+        ...["tab", "backspace", "delete", " ", "dead", "process", "escape", "pageup", "pagedown", "home", "arrowup", "insert"]
+          .map((chord) => ({ chord, command: "zoom-in", when: null })),
+        { chord: "f9", command: "zoom-out", when: null },
+        { chord: "alt+j", command: "zoom-reset", when: null },
+      ],
+      diagnostics: [],
+    });
+    hostMock.windowZoom.mockResolvedValue(100);
+    const uninstall = installKeys();
+    const content = document.createElement("div");
+    content.setAttribute("contenteditable", "true");
+    const line = document.createElement("div");
+    content.append(line);
+    document.body.append(content);
+    const press = (init: KeyboardEventInit) =>
+      line.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));
+
+    expect(press({ key: "j" })).toBe(true);
+    expect(press({ key: "J", shiftKey: true })).toBe(true);
+    expect(press({ key: "Enter" })).toBe(true);
+    expect(hostMock.windowZoom).not.toHaveBeenCalled();
+
+    for (const key of ["Tab", "Backspace", "Delete", " ", "Dead", "Process"]) expect(press({ key })).toBe(true);
+
+    press({ key: "F9" });
+    press({ key: "j", altKey: true });
+    expect(hostMock.windowZoom.mock.calls).toEqual([["out"], ["reset"]]);
+
+    // Escape, the page keys and the like type nothing, so a declared binding runs.
+    hostMock.windowZoom.mockClear();
+    for (const key of ["Escape", "PageUp", "PageDown", "Home", "ArrowUp", "Insert"]) press({ key });
+    expect(hostMock.windowZoom).toHaveBeenCalledTimes(6);
+
+    // Text that cannot be edited takes no typing, so the key is the command's.
+    content.setAttribute("contenteditable", "false");
+    press({ key: "j" });
+    expect(hostMock.windowZoom).toHaveBeenLastCalledWith("in");
+    uninstall();
+    content.remove();
+  });
+
   it("allows matching atom bindings while a text input has focus", () => {
     setState("keymapFile", {
       bindings: [
@@ -446,9 +493,14 @@ describe("layout editor command", () => {
     setState("layoutRegistry", null);
   });
 
-  it("has no separate command for the JSON editor: the layout maker opens it", () => {
+  it("has one command for the JSON editor, which Arrange's button uses too", () => {
+    const asked = vi.fn();
+    window.addEventListener("workspace:layout-edit", asked);
+    setState("activeLayoutId", "alpha");
+    commands.find((command) => command.id === "layout.edit_json")!.run();
+    window.removeEventListener("workspace:layout-edit", asked);
     expect(commands.some((command) => command.id === "layout.edit")).toBe(false);
-    expect(commands.some((command) => command.id === "layout.maker.show_json")).toBe(true);
+    expect(asked.mock.calls.map(([event]) => (event as CustomEvent).detail)).toEqual([{ layoutId: "alpha" }]);
   });
 });
 
@@ -516,6 +568,59 @@ describe("note commands", () => {
     await vi.waitFor(() => expect(state.notice).toContain("first line of a block"));
     expect(hostMock.blockMakePortable).toHaveBeenCalledOnce();
     view.destroy();
+  });
+
+  it("acts on the note with the focus when that note shows an embed with its own editor", async () => {
+    setState("vaultKey", "vault");
+    const session = {
+      dirty: false,
+      baseRevision: { hash: "a" },
+      live: null,
+      status: () => ({ kind: "clean" }),
+      save: vi.fn().mockResolvedValue(undefined),
+      reloadFromDisk: vi.fn(),
+    };
+    registryMock.editorSessionFor.mockReturnValue(session);
+    hostMock.noteBlocks.mockReset().mockResolvedValue({
+      revision: { hash: "a" },
+      blocks: [{ block: { note: "Alpha.md", block_id: "tail" }, kind: "paragraph", line: 3, can_make_portable: true }],
+    });
+    hostMock.blockMakePortable.mockReset().mockResolvedValue({ outcome: "saved" });
+    const nested: EditorView[] = [];
+    // As a note embed draws itself: a live editor of the other note inside this note's text.
+    class Embed extends WidgetType {
+      toDOM() {
+        const live = document.createElement("div");
+        live.className = "cm-lp-embed-live";
+        nested.push(new EditorView({ parent: live, state: EditorState.create({ doc: "embedded" }) }));
+        return live;
+      }
+    }
+    const pane = document.createElement("section");
+    pane.dataset.notePath = "Alpha.md";
+    const surface = document.createElement("div");
+    surface.className = "editor-surface";
+    pane.append(surface);
+    document.body.append(pane);
+    const view = new EditorView({
+      parent: surface,
+      state: EditorState.create({
+        doc: "![[Gamma]]\n\ntail",
+        extensions: EditorView.decorations.of(Decoration.set([Decoration.widget({ widget: new Embed(), side: 1 }).range(10)])),
+      }),
+    });
+    expect(nested).toHaveLength(1);
+    view.focus();
+    view.dispatch({ selection: { anchor: view.state.doc.length } });
+    setState("notice", null);
+
+    run("block.make_portable");
+
+    await vi.waitFor(() => expect(hostMock.blockMakePortable).toHaveBeenCalledWith("Alpha.md", { hash: "a" }, "tail"));
+    expect(state.notice).toBeNull();
+    nested.forEach((embedded) => embedded.destroy());
+    view.destroy();
+    pane.remove();
   });
 
   it("reports keymap entries that name no command", () => {
@@ -596,15 +701,6 @@ describe("a read-only vault", () => {
       expect(ids).not.toContain(id);
     }
     expect(ids).toContain("note.open");
-  });
-});
-
-describe("layout maker commands", () => {
-  it("registers the sheet and every maker action in the command registry", async () => {
-    const { LAYOUT_MAKER_ACTIONS } = await import("./features/workspace/layoutMakerState");
-    const ids = new Set(commands.map((command) => command.id));
-    expect(ids.has("layout.maker.open")).toBe(true);
-    for (const action of LAYOUT_MAKER_ACTIONS) expect(ids.has(action.id)).toBe(true);
   });
 });
 

@@ -1,6 +1,7 @@
 //! Rendering notes, reading their source, and identity lookups.
 
 use super::*;
+use crate::mapping::{Mapped, Mapping, NoteName};
 
 impl VaultSession {
     pub fn render_note(&self, path: &str) -> Result<RenderedNote> {
@@ -75,6 +76,58 @@ impl VaultSession {
         Ok((revision, value, storage))
     }
 
+    /// Whether a board drop sets `key` or adds it.
+    pub(super) fn has_droppable_property(
+        &self,
+        path: &str,
+        base: &Revision,
+        target: &crate::metadata::PropertyTarget,
+        key: &str,
+    ) -> Result<bool> {
+        // Runs first: it refuses a value held both in the file and by the app.
+        let indexed = self
+            .shared
+            .reader
+            .lock()
+            .unwrap()
+            .direct_property_value(path, target, key)?;
+        // The index has no value for `key:` alone, which is still there to be set. A stale
+        // base is left to the patch, which reports it as a conflict.
+        Ok(indexed.is_some()
+            || (matches!(self.check_note(path, base)?, NoteState::Unchanged)
+                && self.direct_property_value(path, target, key)?.1.is_some()))
+    }
+
+    /// A relation as its Markdown writes it now: the index can lag behind an outside edit,
+    /// and has no value for `key:` alone. A value only the app holds is not copied in.
+    pub(super) fn markdown_relation(
+        &self,
+        path: &str,
+        target: &crate::metadata::PropertyTarget,
+        key: &str,
+    ) -> Result<Option<Value>> {
+        let (_, authored, _) = self.direct_property_value(path, target, key)?;
+        if authored.is_none()
+            && self
+                .shared
+                .reader
+                .lock()
+                .unwrap()
+                .direct_property_value_with_storage(
+                    path,
+                    target,
+                    key,
+                    Some(crate::metadata::PropertyStorage::App),
+                )?
+                .is_some()
+        {
+            return Err(Error::UnsafePatch(format!(
+                "relation '{key}' has an app-stored value; it cannot be written to Markdown"
+            )));
+        }
+        Ok(authored)
+    }
+
     /// Returns the indexed catalog identity for a note without minting one. A note that
     /// has not reached the index yet uses its vault-relative path as a temporary session key.
     pub fn note_identity_id(&self, path: &str) -> Result<Option<String>> {
@@ -93,9 +146,27 @@ impl VaultSession {
         self.shared.reader.lock().unwrap().note_schema_ids(path)
     }
 
+    /// The note ID, which carries the relations the note states, and its IRI. `None` until
+    /// the note is indexed. Reads only: nothing is written to the note or the catalog.
+    pub fn note_name(&self, path: &str) -> Result<Option<NoteName>> {
+        let _published = self.shared.published.read().unwrap();
+        let mapping = Mapping::load(&self.shared.root)?;
+        let predicates = crate::predicates::PredicateRegistry::load(&self.shared.root)
+            .map_err(|error| Error::Catalog(error.to_string()))?;
+        let facts = self.shared.reader.lock().unwrap().mapping_facts(false)?;
+        let Some(note) = facts.notes.iter().find(|note| note.path == path) else {
+            return Ok(None);
+        };
+        Ok(Mapped::new(&mapping, &predicates, &facts)
+            .note_name(&note.id)
+            .cloned())
+    }
+
     /// Resolves a pinned layout note ID to its current indexed path without minting or
     /// repairing an identity. Missing paths remain unavailable until the person relinks.
+    /// A full note ID finds its note whatever relations it was copied with (REQ-ONT-38).
     pub fn note_identity_path(&self, note_id: &str) -> Result<Option<String>> {
+        let note_id = crate::mapping::stored_note_id(note_id);
         let _published = self.shared.published.read().unwrap();
         self.shared.catalog.refresh()?;
         let Some(identity) = self

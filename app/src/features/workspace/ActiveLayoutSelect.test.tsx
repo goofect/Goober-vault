@@ -61,7 +61,7 @@ describe("ActiveLayoutSelect", () => {
     ), root);
 
     const select = root.querySelector<HTMLSelectElement>("select")!;
-    expect(select.getAttribute("aria-label")).toBe("Workspace layout");
+    expect(select.getAttribute("aria-label")).toBe("Design");
     expect(select.value).toBe("");
     expect([...select.options].map((option) => option.textContent)).toEqual(["Fallback", "Alpha", "bravo"]);
 
@@ -108,7 +108,7 @@ describe("ActiveLayoutSelect", () => {
       />
     ), root);
 
-    expect(root.querySelector('[role="status"]')?.textContent).toBe("Choose a layout");
+    expect(root.querySelector('[role="status"]')?.textContent).toBe("Choose a design");
     expect(root.querySelector<HTMLSelectElement>("select")?.value).toBe("");
   });
 

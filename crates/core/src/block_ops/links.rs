@@ -3,13 +3,14 @@
 use std::ops::Range;
 
 use crate::index::IndexReader;
-use crate::markdown::{Block, LinkSpan, link_spans};
+use crate::link_source::link_parts;
+use crate::markdown::{Block, LinkSpan, link_spans, percent_decode};
 use crate::note::Revision;
 use crate::source_offset::SourceOffsetMap;
 use crate::vault::Vault;
 use crate::{Error, Result};
 
-use super::{ExtractedHeading, ExtractedLinkContext, LinkPatch};
+use super::{ExtractedLinkContext, LinkPatch};
 
 pub(super) fn primary_anchor(block: &Block) -> Option<&str> {
     (block.anchor_status == Some(crate::markdown::AnchorStatus::Primary))
@@ -58,103 +59,46 @@ pub(crate) fn indexed_note_referrer_set(
     Ok(set)
 }
 
-pub(super) fn raw_link_parts(raw: &str, wiki: bool) -> Option<(String, String, bool)> {
-    if wiki {
-        let open = raw.find("[[")? + 2;
-        let close = raw.rfind("]]")?;
-        let inner = &raw[open..close];
-        let target_end = inner.find('|').unwrap_or(inner.len());
-        let target = &inner[..target_end];
-        let hash = target.find('#')?;
-        return Some((
-            target[..hash].trim().to_string(),
-            target[hash + 1..].to_string(),
-            target.ends_with(".md") || target.ends_with(".MD"),
-        ));
-    }
-    let open = raw.rfind("](")? + 2;
-    let rest = &raw[open..];
-    let trimmed = rest.trim_start();
-    let angle = trimmed.starts_with('<');
-    let url = if angle {
-        &trimmed[1..trimmed.find('>')?]
-    } else {
-        let end = trimmed.find(|ch: char| ch.is_whitespace() || ch == ')')?;
-        &trimmed[..end]
-    };
-    let hash = url.find('#')?;
-    Some((
-        url[..hash].to_string(),
-        url[hash + 1..].to_string(),
-        url[..hash].ends_with(".md") || url[..hash].ends_with(".MD"),
-    ))
+/// The path and fragment of a link that has a fragment, as written.
+pub(super) fn raw_link_parts(raw: &str, span: &LinkSpan) -> Option<(String, String)> {
+    let parts = link_parts(raw, span.wiki, &span.target)?;
+    let path = &raw[parts.path];
+    let path = if span.wiki { path.trim() } else { path };
+    Some((path.to_string(), raw[parts.fragment?].to_string()))
 }
 
-pub(super) fn rewrite_link(
+/// The edit that points a link with a fragment at `destination`, and at `fragment` when one
+/// is given. It covers only the path and fragment, so a link in another's label stays apart.
+fn splice_link(
     raw: &str,
-    wiki: bool,
+    span: &LinkSpan,
     destination: &str,
-    anchor: &str,
-) -> Option<String> {
-    if wiki {
-        let open = raw.find("[[")? + 2;
-        let close = raw.rfind("]]")?;
-        let inner = &raw[open..close];
-        let alias_at = inner.find('|').unwrap_or(inner.len());
-        let old_target = &inner[..alias_at];
-        let has_extension = old_target
-            .split('#')
-            .next()
-            .is_some_and(|path| path.ends_with(".md") || path.ends_with(".MD"));
-        let destination = if has_extension {
-            destination.to_string()
-        } else {
-            destination
-                .strip_suffix(".md")
-                .or_else(|| destination.strip_suffix(".MD"))
-                .unwrap_or(destination)
-                .to_string()
-        };
-        return Some(format!(
-            "{}{}#^{}{}{}",
-            &raw[..open],
-            destination,
-            anchor,
-            &inner[alias_at..],
-            &raw[close..]
-        ));
-    }
-    let open = raw.rfind("](")? + 2;
-    let rest = &raw[open..];
-    let lead = rest.len() - rest.trim_start().len();
-    let trimmed = &rest[lead..];
-    let angle = trimmed.starts_with('<');
-    let url_start = open + lead + usize::from(angle);
-    let url_end = if angle {
-        url_start + trimmed[1..].find('>')?
-    } else {
-        url_start + trimmed.find(|ch: char| ch.is_whitespace() || ch == ')')?
-    };
-    let url = &raw[url_start..url_end];
-    let hash = url.find('#')?;
-    let old_path = &url[..hash];
+    fragment: Option<&str>,
+) -> Option<LinkPatch> {
+    let parts = link_parts(raw, span.wiki, &span.target)?;
+    let old_fragment = parts.fragment?;
+    let old_path = &raw[parts.path.clone()];
     let destination = if old_path.ends_with(".md") || old_path.ends_with(".MD") {
-        destination.to_string()
+        destination
     } else {
         destination
             .strip_suffix(".md")
             .or_else(|| destination.strip_suffix(".MD"))
             .unwrap_or(destination)
-            .to_string()
     };
-    let destination = encode_markdown_path(&destination);
-    Some(format!(
-        "{}{}#^{}{}",
-        &raw[..url_start],
-        destination,
-        anchor,
-        &raw[url_end..]
-    ))
+    let destination = if span.wiki {
+        destination.to_string()
+    } else {
+        encode_markdown_path(destination)
+    };
+    Some(LinkPatch {
+        range: span.start + parts.path.start..span.start + old_fragment.end,
+        replacement: format!(
+            "{destination}{}{}",
+            &raw[parts.path.end..old_fragment.start],
+            fragment.unwrap_or(&raw[old_fragment.clone()])
+        ),
+    })
 }
 
 pub(super) fn encode_markdown_path(path: &str) -> String {
@@ -172,6 +116,17 @@ pub(super) fn encode_markdown_path(path: &str) -> String {
     encoded
 }
 
+fn encode_fragment(fragment: &str) -> String {
+    fragment
+        .split('#')
+        .map(|part| match part.strip_prefix('^') {
+            Some(id) => format!("^{}", encode_markdown_path(id)),
+            None => encode_markdown_path(part),
+        })
+        .collect::<Vec<_>>()
+        .join("#")
+}
+
 pub(super) fn link_targets_block(
     vault: &Vault,
     note: &str,
@@ -183,7 +138,7 @@ pub(super) fn link_targets_block(
     let Some(raw) = text.get(span.start..span.end) else {
         return false;
     };
-    let Some((target_path, fragment, _)) = raw_link_parts(raw, span.wiki) else {
+    let Some((target_path, fragment)) = raw_link_parts(raw, span) else {
         return false;
     };
     if !fragment
@@ -234,11 +189,7 @@ pub(super) fn matching_link_patches(
                 .iter()
                 .find(|anchor| link_targets_block(vault, note, &span, text, source_note, anchor))?;
             let raw = text.get(span.start..span.end)?;
-            let replacement = rewrite_link(raw, span.wiki, destination, anchor)?;
-            Some(LinkPatch {
-                range: span.start..span.end,
-                replacement,
-            })
+            splice_link(raw, &span, destination, Some(&format!("^{anchor}")))
         })
         .collect()
 }
@@ -253,7 +204,7 @@ pub(super) fn link_targets_note(
     let Some(raw) = text.get(span.start..span.end) else {
         return false;
     };
-    let Some((target, _, _)) = raw_link_parts(raw, span.wiki) else {
+    let Some((target, _)) = raw_link_parts(raw, span) else {
         return false;
     };
     if target.is_empty() {
@@ -264,108 +215,16 @@ pub(super) fn link_targets_note(
         .is_some_and(|entry| entry.path == source_note)
 }
 
-pub(super) fn rewrite_note_path(raw: &str, wiki: bool, destination: &str) -> Option<String> {
-    let (_, _, has_extension) = raw_link_parts(raw, wiki)?;
-    let destination = if has_extension {
-        destination.to_string()
-    } else {
-        destination
-            .strip_suffix(".md")
-            .or_else(|| destination.strip_suffix(".MD"))
-            .unwrap_or(destination)
-            .to_string()
-    };
-    if wiki {
-        let start = raw.find("[[")? + 2;
-        let end = raw.rfind("]] ").or_else(|| raw.rfind("]]"))?;
-        let inner = &raw[start..end];
-        let alias_at = inner.find('|').unwrap_or(inner.len());
-        let target = &inner[..alias_at];
-        let path_end = target.find('#').unwrap_or(target.len());
-        Some(format!(
-            "{}{}{}",
-            &raw[..start],
-            destination,
-            &raw[start + path_end..]
-        ))
-    } else {
-        let open = raw.rfind("](")? + 2;
-        let rest = &raw[open..];
-        let leading = rest.len() - rest.trim_start().len();
-        let trimmed = &rest[leading..];
-        let angle = trimmed.starts_with('<');
-        let url_start = open + leading + usize::from(angle);
-        let url = if angle {
-            &trimmed[1..trimmed.find('>')?]
-        } else {
-            let end = trimmed.find(|ch: char| ch.is_whitespace() || ch == ')')?;
-            &trimmed[..end]
-        };
-        let path_end = url.find('#').unwrap_or(url.len());
-        let destination = encode_markdown_path(&destination);
-        Some(format!(
-            "{}{}{}",
-            &raw[..url_start],
-            destination,
-            &raw[url_start + path_end..]
-        ))
-    }
-}
-
-pub(super) fn rewrite_heading_link(
-    raw: &str,
-    wiki: bool,
-    destination: &str,
-    fragment: &str,
-) -> Option<String> {
-    let rewritten = rewrite_note_path(raw, wiki, destination)?;
-    if wiki {
-        let start = rewritten.find("[[")? + 2;
-        let end = rewritten.rfind("]] ").or_else(|| rewritten.rfind("]]"))?;
-        let inner = &rewritten[start..end];
-        let alias_at = inner.find('|').unwrap_or(inner.len());
-        let target = &inner[..alias_at];
-        let hash = target.find('#')?;
-        Some(format!(
-            "{}{}#{}{}{}",
-            &rewritten[..start],
-            &target[..hash],
-            fragment,
-            &inner[alias_at..],
-            &rewritten[end..]
-        ))
-    } else {
-        let open = rewritten.rfind("](")? + 2;
-        let rest = &rewritten[open..];
-        let leading = rest.len() - rest.trim_start().len();
-        let trimmed = &rest[leading..];
-        let angle = trimmed.starts_with('<');
-        let url_start = open + leading + usize::from(angle);
-        let url = if angle {
-            &trimmed[1..trimmed.find('>')?]
-        } else {
-            let end = trimmed.find(|ch: char| ch.is_whitespace() || ch == ')')?;
-            &trimmed[..end]
-        };
-        let hash = url.find('#')?;
-        let url_end = url_start + url.len();
-        Some(format!(
-            "{}{}#{}{}",
-            &rewritten[..url_start],
-            &url[..hash],
-            fragment,
-            &rewritten[url_end..]
-        ))
-    }
-}
-
-pub(super) fn fragment_targets_heading(fragment: &str, heading: &ExtractedHeading) -> bool {
+/// Whether a link's fragment names the heading at `path`: by its whole path or any tail of
+/// it, the way following a link finds a heading.
+pub(super) fn fragment_targets_heading(fragment: &str, path: &str) -> bool {
+    let tails = std::iter::successors(Some(path), |path| {
+        path.split_once('#').map(|(_, tail)| tail)
+    });
     !fragment.starts_with('^')
-        && (fragment.eq_ignore_ascii_case(&heading.source)
-            || heading
-                .source
-                .rsplit_once('#')
-                .is_some_and(|(_, last)| fragment.eq_ignore_ascii_case(last)))
+        && tails
+            .into_iter()
+            .any(|tail| fragment.eq_ignore_ascii_case(tail))
 }
 
 pub(super) fn matching_extracted_link_patches(
@@ -385,25 +244,42 @@ pub(super) fn matching_extracted_link_patches(
             if !link_targets_note(vault, note, &span, text, &context.source_note) {
                 return None;
             }
-            let (_, fragment, _) = raw_link_parts(raw, span.wiki)?;
+            let (_, written) = raw_link_parts(raw, &span)?;
+            let fragment = if span.wiki {
+                written
+            } else {
+                percent_decode(&written)
+            };
             let anchor = context.anchors.iter().find(|anchor| {
                 fragment
                     .strip_prefix('^')
                     .is_some_and(|id| id.eq_ignore_ascii_case(anchor))
             });
-            let replacement = if let Some(anchor) = anchor {
-                rewrite_link(raw, span.wiki, &context.destination, anchor)?
-            } else {
-                let heading = context
+            let fragment = match anchor {
+                Some(anchor) => format!("^{anchor}"),
+                // Following takes the first heading in the note that matches, so one before
+                // the section keeps the link.
+                None if context
+                    .earlier_headings
+                    .iter()
+                    .any(|path| fragment_targets_heading(&fragment, path)) =>
+                {
+                    return None;
+                }
+                None => context
                     .headings
                     .iter()
-                    .find(|heading| fragment_targets_heading(&fragment, heading))?;
-                rewrite_heading_link(raw, span.wiki, &context.destination, &heading.destination)?
+                    .find(|heading| fragment_targets_heading(&fragment, &heading.source))?
+                    .destination
+                    .clone(),
             };
-            Some(LinkPatch {
-                range: span.start..span.end,
-                replacement,
-            })
+            // A Markdown URL encodes the new fragment as it does the path; `#` and `^` stay.
+            let fragment = if span.wiki {
+                fragment
+            } else {
+                encode_fragment(&fragment)
+            };
+            splice_link(raw, &span, &context.destination, Some(&fragment))
         })
         .collect()
 }
@@ -429,10 +305,7 @@ pub(super) fn qualify_extracted_self_links(
                 return None;
             }
             let raw = moved_text.get(span.start..span.end)?;
-            Some(LinkPatch {
-                range: span.start..span.end,
-                replacement: rewrite_note_path(raw, span.wiki, &context.source_note)?,
-            })
+            splice_link(raw, &span, &context.source_note, None)
         })
         .collect::<Vec<_>>();
     apply_patches(&moved_text, &patches)

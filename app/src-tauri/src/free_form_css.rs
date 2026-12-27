@@ -67,7 +67,7 @@ fn load(
         });
     }
     if let Some(store) = session.store_dir()
-        && !loaded.css.is_empty()
+        && !(loaded.css.is_empty() && loaded.theme_css.is_empty())
         && !free_form::begin(store, run, &loaded.hash)?
     {
         return Ok(read(session, theme)?.load);
@@ -146,7 +146,7 @@ pub(crate) async fn note_look_set(
     Ok(spawn_blocking(move || active.session.set_note_look(&paths, look.as_deref())).await??)
 }
 
-/// The style maker's write for a look: the named properties, in its own block only.
+/// The style panel's write for a look: the named properties, in `looks.json`.
 #[tauri::command]
 pub(crate) async fn note_look_change(
     target: LookTarget,
@@ -185,7 +185,19 @@ fn family_names(found: impl Iterator<Item = String>) -> Vec<String> {
     names
 }
 
-/// What the stylesheet reports, for the diagnostics panel.
+fn look_problems(session: &VaultSession) -> impl Iterator<Item = WorkspaceProblem> {
+    notes_core::looks::problems(session.vault().root())
+        .into_iter()
+        .map(|message| WorkspaceProblem {
+            path: notes_core::looks::LOOKS_PATH.to_owned(),
+            code: "looks.invalid".to_owned(),
+            message,
+            severity: Some(notes_core::metadata::DiagnosticSeverity::Warning),
+            key: None,
+        })
+}
+
+/// What the stylesheet and the looks report, for the diagnostics panel.
 pub(crate) fn problems(
     session: &VaultSession,
     theme: Option<&str>,
@@ -201,6 +213,7 @@ pub(crate) fn problems(
         }
     };
     let mut problems = loaded.problems;
+    problems.extend(look_problems(session));
     if !refused.is_empty() && loaded.load.hash == refused {
         problems.push(free_form::problem(
             "css.height_check",

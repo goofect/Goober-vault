@@ -121,7 +121,8 @@ export function ExtractDialog() {
 
   return (
     <dialog
-      class="command-palette constructor-picker"
+      data-layer="overlay"
+      data-dialog="constructor"
       aria-labelledby="extract-dialog-title"
       onCancel={(event) => { if (busy()) event.preventDefault(); }}
       onClose={() => {

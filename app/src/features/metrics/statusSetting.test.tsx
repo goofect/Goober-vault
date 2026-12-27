@@ -35,8 +35,8 @@ function mount(status?: LayoutStatus) {
   dispose = render(() => <><StatusBar /><ContextMenu /></>, root);
 }
 
-const bar = () => root.querySelector<HTMLElement>(".status-bar")!;
-const text = () => [...root.querySelectorAll(".status-item")].map((item) => item.textContent);
+const bar = () => root.querySelector<HTMLElement>("[data-part=statusbar]")!;
+const text = () => [...root.querySelectorAll("[data-part=status-item]")].map((item) => item.textContent);
 const choose = (label: string) =>
   [...root.querySelectorAll<HTMLButtonElement>("[role^='menuitem']")].find((item) => item.textContent === label)!.click();
 const sent = () => (host.layoutMakerEdit.mock.calls.at(-1)![0] as { edit: { status: LayoutStatus | null } }).edit.status;
@@ -57,7 +57,7 @@ describe("the status bar", () => {
   it("shows the app's own items when the layout says nothing", () => {
     mount();
     expect(bar().dataset.place).toBe("bottom");
-    expect(text()).toEqual(["2 notes", expect.stringContaining("Layout"), "Arrange", ""]);
+    expect(text()).toEqual(["2 notes", expect.stringContaining("Design"), "Arrange", ""]);
   });
 
   it("shows what the layout names, in that order, with its buttons", () => {
