@@ -11,12 +11,18 @@ vi.mock("../../host", () => ({
   host: hostMock,
   errorText: (error: unknown) => String((error as { message?: unknown })?.message ?? error),
 }));
-vi.mock("../../state/vault", () => ({
-  openNote: openNoteMock,
-  state: { vaultKey: "vault", current: null, indexVersion: 1 },
-}));
+vi.mock("../../state/vault", async () => {
+  const { createStore } = await import("solid-js/store");
+  const [state, setState] = createStore({ vaultKey: "vault", current: null, indexVersion: 1 });
+  return { openNote: openNoteMock, state, setState };
+});
 
 import { BoardPanel } from "./BoardPanel";
+import * as vault from "../../state/vault";
+
+const indexPass = () => (vault as unknown as {
+  setState: (key: "indexVersion", value: (version: number) => number) => void;
+}).setState("indexVersion", (version) => version + 1);
 
 let root: HTMLDivElement;
 let dispose: (() => void) | undefined;
@@ -183,6 +189,84 @@ describe("BoardPanel", () => {
       cursor: "cursor-next",
       page_size: 100,
     });
+  });
+
+  const named = (from: number, to: number) => Array.from({ length: to - from }, (_, index) => row(`item-${from + index}`, `item-${from + index}.md`));
+  const inGroups = (groups: SavedViewResult["groups"], nextCursor: string | null = null): SavedViewResult => {
+    const rows = groups.flatMap((group) => group.entity_ids.map((id) => row(id, `${id}.md`)));
+    return { ...result(rows, nextCursor), groups };
+  };
+
+  it("stays in place after an index pass, with every page it had loaded", async () => {
+    hostMock.layoutPanelViewRun
+      .mockResolvedValueOnce(result(named(0, 100), "cursor-next"))
+      .mockResolvedValueOnce(result(named(100, 150), "cursor-last"))
+      .mockResolvedValue(result(named(0, 150), "cursor-last"));
+    mount();
+    await vi.waitFor(() => expect(root.querySelector('[role="option"]')).not.toBeNull());
+    root.querySelector<HTMLButtonElement>(".workspace-board-load-more")!.click();
+    await vi.waitFor(() => expect(root.querySelector(".workspace-board-count")?.textContent).toBe("150+"));
+    const scroll = root.querySelector(".workspace-board-scroll");
+    const list = root.querySelector('[role="listbox"]');
+
+    indexPass();
+    expect(root.textContent).not.toContain("Loading board");
+    await vi.waitFor(() => expect(hostMock.layoutPanelViewRun).toHaveBeenCalledTimes(3));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(hostMock.layoutPanelViewRun.mock.lastCall![0]).toMatchObject({ cursor: null, page_size: 150 });
+    expect(root.querySelector(".workspace-board-scroll")).toBe(scroll);
+    expect(root.querySelector('[role="listbox"]')).toBe(list);
+    expect(root.querySelector(".workspace-board-count")?.textContent).toBe("150+");
+  });
+
+  it("moves a card between columns in place, and keeps each column's list", async () => {
+    hostMock.layoutPanelViewRun
+      .mockResolvedValueOnce(inGroups([{ value: "open", entity_ids: ["item-a", "item-b"] }, { value: "done", entity_ids: ["item-c"] }]))
+      .mockResolvedValue(inGroups([{ value: "open", entity_ids: ["item-b"] }, { value: "done", entity_ids: ["item-c", "item-a"] }]));
+    mount();
+    await vi.waitFor(() => expect(root.querySelectorAll('[role="listbox"]')).toHaveLength(2));
+    const lists = [...root.querySelectorAll('[role="listbox"]')];
+
+    indexPass();
+    await vi.waitFor(() => expect(lists[1].querySelectorAll('[role="option"]')).toHaveLength(2));
+    expect([...root.querySelectorAll('[role="listbox"]')]).toEqual(lists);
+    expect(lists[0].querySelectorAll('[role="option"]')).toHaveLength(1);
+    expect(lists[0].querySelector('[role="option"]')?.getAttribute("title")).toBe("item-b.md");
+    expect([...root.querySelectorAll(".workspace-board-count")].map((count) => count.textContent)).toEqual(["1", "2"]);
+  });
+
+  it("reads again after an index pass that lands while a page is loading", async () => {
+    let finishPage!: (value: SavedViewResult) => void;
+    hostMock.layoutPanelViewRun
+      .mockResolvedValueOnce(result(named(0, 1), "cursor-next"))
+      .mockImplementationOnce(() => new Promise((resolve) => { finishPage = resolve; }))
+      .mockResolvedValue(result(named(0, 3)));
+    mount();
+    await vi.waitFor(() => expect(root.querySelector('[role="option"]')).not.toBeNull());
+    root.querySelector<HTMLButtonElement>(".workspace-board-load-more")!.click();
+
+    indexPass();
+    finishPage(result(named(1, 2)));
+    await vi.waitFor(() => expect(root.querySelectorAll('[role="option"]')).toHaveLength(3));
+    expect(root.querySelector(".workspace-board-load-more")).toBeNull();
+  });
+
+  it("does not lose a change when a page is asked for while the board is being read again", async () => {
+    let finishRefresh!: (value: SavedViewResult) => void;
+    hostMock.layoutPanelViewRun
+      .mockResolvedValueOnce(result(named(0, 1), "cursor-next"))
+      .mockImplementationOnce(() => new Promise((resolve) => { finishRefresh = resolve; }))
+      .mockResolvedValueOnce(result(named(1, 2)))
+      .mockResolvedValue(result(named(0, 3)));
+    mount();
+    await vi.waitFor(() => expect(root.querySelector('[role="option"]')).not.toBeNull());
+
+    indexPass();
+    root.querySelector<HTMLButtonElement>(".workspace-board-load-more")!.click();
+    finishRefresh(result(named(0, 3)));
+
+    await vi.waitFor(() => expect(root.querySelectorAll('[role="option"]')).toHaveLength(3));
+    expect(hostMock.layoutPanelViewRun).toHaveBeenCalledTimes(4);
   });
 
   it("keeps a large group virtualized with row position semantics", async () => {

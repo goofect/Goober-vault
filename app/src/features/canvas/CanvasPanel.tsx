@@ -19,6 +19,8 @@ import {
   CANVAS_ZOOM_MAX,
   CANVAS_ZOOM_MIN,
   canvasWorldBounds,
+  unionCanvasBounds,
+  type CanvasWorldBounds,
   clampCanvasZoom,
   effectiveCanvasNodes,
   fitCanvasZoom,
@@ -148,7 +150,16 @@ function CanvasViewport(props: { view: CanvasView; hash: string; vaultKey: strin
       return file ? { ...node, file } : node;
     });
   });
-  const bounds = createMemo(() => canvasWorldBounds(nodes()));
+  // The world as far as it has reached since this canvas opened, or since the last Fit.
+  const [fits, setFits] = createSignal(0);
+  let reached: { key: string; bounds: CanvasWorldBounds } | undefined;
+  const bounds = createMemo(() => {
+    const key = `${fits()} ${canvasView().id}`;
+    const tight = canvasWorldBounds(nodes());
+    const next = reached?.key === key ? unionCanvasBounds(reached.bounds, tight) : tight;
+    reached = nodes().length > 0 ? { key, bounds: next } : undefined;
+    return reached ? next : tight;
+  });
   const [viewport, setViewport] = createSignal({ left: 0, top: 0, width: 0, height: 0 });
   const [rendererMode, setRendererMode] = createSignal<CanvasRendererMode>("dom");
   const visible = createMemo(() => visibleCanvasNodes(nodes(), viewport(), bounds(), CANVAS_CARD_OVERSCAN));
@@ -261,6 +272,7 @@ function CanvasViewport(props: { view: CanvasView; hash: string; vaultKey: strin
   const zoomBy = (direction: 1 | -1) => zoomTo(nextCanvasZoom(zoom(), direction));
   const zoomToFit = () => {
     if (!viewportElement) return;
+    setFits((count) => count + 1);
     const fitted = fitCanvasZoom(bounds(), viewportElement.clientWidth, viewportElement.clientHeight);
     setZoom(fitted);
     viewportElement.scrollLeft = 0;
@@ -276,7 +288,7 @@ function CanvasViewport(props: { view: CanvasView; hash: string; vaultKey: strin
     zoomTo(zoom() * Math.exp(-delta / 300), { x: event.clientX - rect.left, y: event.clientY - rect.top });
   };
 
-  // Moving the outermost card moves the world's origin; scroll by the same amount so the
+  // A card moved past the top or left edge moves the world's origin; scroll by the same amount so the
   // cards that did not move stay where they are on screen.
   createEffect(on(bounds, (next, previous) => {
     if (!previous || !viewportElement) return;
@@ -442,6 +454,12 @@ function CanvasViewport(props: { view: CanvasView; hash: string; vaultKey: strin
     event.preventDefault();
     event.stopPropagation();
     moveCard(node, node.x + offset[0], node.y + offset[1], false);
+    // The view follows a card moved past its top or left edge.
+    const left = (node.x + offset[0] - bounds().left) * zoom();
+    const top = (node.y + offset[1] - bounds().top) * zoom();
+    if (left < viewportElement.scrollLeft) viewportElement.scrollLeft = left;
+    if (top < viewportElement.scrollTop) viewportElement.scrollTop = top;
+    measure();
   };
   const scheduleMeasure = () => {
     if (frame !== undefined) return;

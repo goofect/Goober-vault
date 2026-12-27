@@ -61,6 +61,28 @@ afterEach(() => {
 });
 
 describe("QueryTable", () => {
+  it("draws rows that arrive later, also after it had gone empty, and follows scrolling", async () => {
+    const [rows, setRows] = createSignal<QueryRow[]>([]);
+    dispose = render(() => <QueryTable view={view} rows={rows()} />, root);
+    const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
+    const drawn = () => [...root.querySelectorAll<HTMLElement>(".query-table-row")].map((element) => element.textContent!);
+    await tick();
+    const many = Array.from({ length: 200 }, (_, index) => row(index));
+    setRows(many);
+    await tick();
+    expect(drawn().join()).toContain("entry-0");
+
+    setRows([]);
+    await tick();
+    setRows(many);
+    await tick();
+    const scroller = root.querySelector<HTMLElement>(".query-table-scroll")!;
+    Object.defineProperty(scroller, "scrollTop", { configurable: true, get: () => 100 * 28 });
+    scroller.dispatchEvent(new Event("scroll"));
+    await tick();
+    expect(drawn().join()).toContain("entry-100");
+  });
+
   it("keeps the DOM bounded for a large result and retains grid semantics", async () => {
     const rows = Array.from({ length: 10_000 }, (_, index) => row(index));
     dispose = render(() => <QueryTable view={view} rows={rows} />, root);
@@ -172,6 +194,55 @@ describe("QueryTable", () => {
     expect(root.querySelectorAll("[role='row']").length).toBeLessThan(100);
   });
 
+  it("stays where it was scrolled when the rows are read again, and follows the arrow keys", async () => {
+    const [rows, setRows] = createSignal(Array.from({ length: 100 }, (_, index) => row(index)));
+    dispose = render(() => <QueryTable view={view} rows={rows()} />, root);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const grid = root.querySelector<HTMLElement>(".query-table-scroll")!;
+    Object.defineProperty(grid, "scrollTop", { configurable: true, writable: true, value: 1400 });
+    const scrollTo = vi.fn();
+    grid.scrollTo = scrollTo;
+    grid.dispatchEvent(new Event("scroll"));
+
+    // An index pass, then another page: the selection is still the first row.
+    setRows(rows().map((entry) => ({ ...entry })));
+    setRows([...rows(), row(100)]);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(scrollTo).not.toHaveBeenCalled();
+
+    grid.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    expect(scrollTo).toHaveBeenCalled();
+  });
+
+  it("shrinks a scrolled table again and again, and each row still shows one entry", async () => {
+    document.documentElement.style.setProperty("--row-height", "64px");
+    let left = Array.from({ length: 100 }, (_, index) => row(index));
+    const [rows, setRows] = createSignal(left);
+    const open = vi.fn();
+    dispose = render(() => <QueryTable view={view} rows={rows()} onOpenEntry={open} />, root);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const grid = root.querySelector<HTMLElement>(".query-table-scroll")!;
+    Object.defineProperty(grid, "scrollTop", { configurable: true, writable: true, value: 0 });
+    for (const top of [1540, 3080, 6160, 2053, 0, 3080, 6160]) {
+      grid.scrollTop = top;
+      grid.dispatchEvent(new Event("scroll"));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+
+    for (const gone of [90, 95, 85, 97]) {
+      left = left.filter((entry) => entry.entity_id !== `entry-${gone}`);
+      setRows(left);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const names = [...root.querySelectorAll<HTMLElement>(".query-table-row .query-table-pinned")];
+      expect(names.map((cell) => cell.textContent)).not.toContain(`entry-${gone}`);
+      expect(names.map((cell) => cell.textContent)).toContain("entry-99");
+      for (const cell of names) {
+        cell.click();
+        expect(open.mock.lastCall![0].note).toBe(`${cell.textContent}.md`);
+      }
+    }
+  });
+
   it("sizes virtual rows from the semantic row-height token", async () => {
     document.documentElement.style.setProperty("--row-height", "40px");
     const rows = Array.from({ length: 1_000 }, (_, index) => row(index));
@@ -190,6 +261,13 @@ describe("QueryTable", () => {
 
     const canvas = root.querySelector<HTMLElement>(".query-table-canvas")!;
     expect(parseFloat(canvas.style.height)).toBe(28_000);
+  });
+
+  it("keeps a heading and a value in their own box, so a long one is cut with an ellipsis", async () => {
+    dispose = render(() => <QueryTable view={view} rows={[row(0)]} />, root);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const texts = [...root.querySelectorAll(".query-table-header-cell > .query-table-text, .query-table-cell > .query-table-text")];
+    expect(texts.map((element) => element.textContent)).toEqual(["Name", "status", "entry-0", "Alpha"]);
   });
 
   it("opens an entry whose name is clicked, and only selects other cells", async () => {
