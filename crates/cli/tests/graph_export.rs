@@ -94,17 +94,70 @@ fn csv_edges_lists_stored_edges_and_adds_inferred_ones_on_request() {
 #[test]
 fn turtle_and_json_ld_carry_the_same_edges() {
     let f = fixture();
+    // Each note is named by its stored identity, as `trig-1.1` names it.
+    let note = |name: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_notes"))
+            .args(["note-id"])
+            .arg(&f.vault)
+            .arg(name)
+            .arg("--index")
+            .arg(&f.index)
+            .output()
+            .unwrap();
+        let text = String::from_utf8(out.stdout).unwrap();
+        let id = text
+            .lines()
+            .find_map(|line| line.strip_prefix("id\t"))
+            .unwrap();
+        id.split('~').next().unwrap().to_string()
+    };
+    let (a, b, c) = (note("A.md"), note("B.md"), note("C.md"));
     let turtle = String::from_utf8(export(&f, &["--format", "turtle-1.1"]).stdout).unwrap();
-    assert_eq!(
-        turtle,
-        "<urn:notes:note/A.md> <urn:notes:predicate/part> <urn:notes:note/B.md> .\n<urn:notes:note/B.md> <urn:notes:predicate/part> <urn:notes:note/C.md> .\n"
-    );
+    let mut expected = [
+        format!("<urn:notes:note/{a}> <urn:notes:predicate/part> <urn:notes:note/{b}> .\n"),
+        format!("<urn:notes:note/{b}> <urn:notes:predicate/part> <urn:notes:note/{c}> .\n"),
+    ];
+    expected.sort();
+    assert_eq!(turtle, expected.concat());
     let ld: serde_json::Value = serde_json::from_slice(
         &export(&f, &["--format", "json-ld-1.1", "--base", "urn:x:"]).stdout,
     )
     .unwrap();
-    assert_eq!(ld["@graph"][0]["@id"], "urn:x:note/A.md");
+    assert!(
+        ld["@graph"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|node| node["@id"] == format!("urn:x:note/{a}"))
+    );
     assert_eq!(ld["@context"]["part"]["@id"], "urn:x:predicate/part");
+}
+
+#[test]
+fn a_concept_target_is_not_reported_as_unresolved() {
+    let f = fixture();
+    let app = f.vault.join(".notes-app");
+    fs::create_dir_all(app.join("schemes")).unwrap();
+    fs::create_dir_all(app.join("concepts")).unwrap();
+    fs::write(app.join("schemes/s.json"), r#"{"title":"S"}"#).unwrap();
+    fs::write(
+        app.join("concepts/s.ndjson"),
+        "{\"id\":\"k1\",\"labels\":[{\"label\":\"K\"}]}\n",
+    )
+    .unwrap();
+    fs::write(app.join("predicates.json"), r#"{"cites":{}}"#).unwrap();
+    fs::write(
+        f.vault.join("C.md"),
+        "[[cites:: s:k1]] [[cites:: s:none]]\n",
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_notes"))
+        .arg("validate")
+        .arg(&f.vault)
+        .output()
+        .unwrap();
+    let text = String::from_utf8(out.stdout).unwrap() + &String::from_utf8(out.stderr).unwrap();
+    assert_eq!(text.matches("relation_unresolved").count(), 1, "{text}");
 }
 
 #[test]
@@ -247,4 +300,13 @@ fn trig_and_note_id_carry_the_relations_and_an_old_id_still_finds_its_note() {
         turtle.contains("<https://example.invalid/part>"),
         "{turtle}"
     );
+    // Every format names a note alike, base and all.
+    for format in ["trig-1.1", "turtle-1.1", "json-ld-1.1"] {
+        let out = run(&["graph-export", ".", "--format", format, "--base", "urn:x:"]);
+        assert!(
+            out.contains(&format!("urn:x:note/{stored}")),
+            "{format}: {out}"
+        );
+        assert!(!out.contains("note/A.md"), "{format}: {out}");
+    }
 }

@@ -39,6 +39,7 @@ linked: ["[[B]]"]
 - One written link states one relation. A front matter key or a `key:: ` line around it adds none, and a heading that promotes links leaves it alone.
 - `[[scheme:id]]`, `[[Note#a::b]]`, `[[a.b:: c]]`, `[[Beta|x:: y]]` and `[[name:: ]]` state nothing.
 - Qualifiers go on child bullets, as for any relation. Formulas and views read `supports` as a property of the note.
+- Quote a link in front matter. An unquoted `[[x]]` is a YAML list: its relation is still read, but it is not a link, so a rename does not rewrite it.
 - The app never writes a typed link. Obsidian reads the whole text inside the brackets as a note name, so a vault that uses them is not fully portable there.
 
 ## Predicates
@@ -202,7 +203,9 @@ A `when` guard is one expression over the source note's own file-level propertie
 
 ## Mapping to RDF
 
-`.notes-app/mapping.json` is optional. An unknown key or a wrong shape skips the whole file with a diagnostic (`REQ-ONT-37`).
+`.notes-app/mapping.json` is optional. An unknown key, at the top or inside an entry, or a wrong shape skips the whole file with a diagnostic (`REQ-ONT-37`). An unknown field in `predicates.json` is reported and the rest of that relation is read.
+
+A declared term is a full IRI with `//` after its scheme, a `urn:`, `tag:`, `mailto:`, `doi:`, `info:`, `did:`, `ark:`, `tel:`, `geo:`, `file:`, `data:` or `isbn:` IRI, or a name under a declared prefix. Anything else is reported and never written.
 
 ```json
 {
@@ -222,14 +225,14 @@ A `when` guard is one expression over the source note's own file-level propertie
 
 A note's full ID is `<stored ID>~<digest>` (`REQ-ONT-38`). The stored ID is the random one of `REQ-IDN-05` and never changes. The digest is 16 hexadecimal characters over the sorted predicate, object and graph of the relations the note states; inferred ones do not count. A note that states nothing has the stored ID alone.
 
-The full ID changes when a relation is added, removed or points elsewhere, and returns when the relations return. Lookups drop the part after `~`, so an ID copied earlier still finds the note. An object is named by its template IRI or stored ID, never by its full ID, so two notes may point at each other.
+The full ID changes when a relation is added, removed or points elsewhere, and returns when the relations return. Lookups drop the part after `~`, so an ID copied earlier still finds the note. The digest names a relation by its declared `term` as written, else its scheme term, else its name, a note by its stored ID, and a graph by its filled template before prefixes are expanded. So the base, the mapping file and a target's properties do not change it unless they change the graph, and two notes may point at each other.
 
-The note's URI is its subject template IRI, else `<base>note/<stored ID>`, so a relation edit does not change it and two exports name the same note alike. `trig-1.1` records the full ID beside it with `http://purl.org/dc/terms/identifier`. The default base is `urn:notes:`; the app does not register a link scheme that opens one. "Copy note ID" and "Copy note URI" are commands; `notes note-id <vault> <path or ID> --index <file>` prints both.
+The note's URI is its subject template IRI, else `<base>note/<stored ID>`, so a relation edit does not change it and two exports name the same note alike. `turtle-1.1` and `json-ld-1.1` use the same note URIs, base and relation terms. `trig-1.1` records the full ID beside it with `http://purl.org/dc/terms/identifier`. The default base is `urn:notes:`; the app does not register a link scheme that opens one. "Copy note ID" and "Copy note URI" are commands; `notes note-id <vault> <path or ID> --index <file>` prints both.
 
 ## RDF export
 
 `notes graph-export --format trig-1.1` writes, for each note, its types, its file-level properties that are not links, and its relations (`REQ-ONT-39`). Each written relation also has a statement `<base>statement/<digest>`, typed `rdf:Statement` with `rdf:subject`, `rdf:predicate` and `rdf:object`, which carries the qualifiers. The digest covers the source, predicate, object, graph and qualifiers, so identical statements are one. Named graphs hold both the triple and its statement. `--include-inferred` adds inferred triples without a statement.
 
-Left out: relations that point at no note or concept (counted and reported), and block properties. This maps notes only. RML also reads CSV, JSON, XML and databases, and this does not. RDF 1.2 triple terms wait (`REQ-EXT-13`).
+A list keeps its text beside its links. Left out: relations and qualifier links that point at no note or concept (reported), and block properties. This maps notes only. RML also reads CSV, JSON, XML and databases, and this does not. RDF 1.2 triple terms wait (`REQ-EXT-13`).
 
 The choice of ID is recorded in [A020](../adr/A020-typed-links-and-note-ids.md).
