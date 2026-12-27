@@ -3,7 +3,7 @@ import { createEffect, createMemo, createSignal, For, Match, onMount, Show, Swit
 import type { TreeEntry } from "../../host";
 import { openNote, setExpanded, setState, state } from "../../state/vault";
 import { onAppearanceChange } from "../../state/appearance";
-import { commitRename, moveTo, newFolder, newNote, renaming, setRenaming, trash } from "./actions";
+import { commitRename, keepRenameDraft, moveTo, newFolder, newNote, renameDraft, renaming, setRenaming, trash } from "./actions";
 import { openMenu, type MenuItem } from "./ContextMenu";
 import { openBeside } from "../tabs/tabState";
 import { composing } from "../../ime";
@@ -73,32 +73,47 @@ function dropFolder(e: TreeEntry): string {
 function RenameField(props: { entry: TreeEntry }) {
   let input!: HTMLInputElement;
   let done = false;
+  const draft = renameDraft?.path === props.entry.path ? renameDraft : null;
+  const remember = () => keepRenameDraft(props.entry.path, input);
   onMount(() => {
     input.focus();
-    input.select();
+    if (draft) input.setSelectionRange(draft.start, draft.end);
+    else input.select();
   });
   const finish = (keep: boolean) => {
     if (done) return;
     done = true;
     if (keep || input.value === editableName(props.entry)) setRenaming(null);
     else void commitRename(props.entry, input.value);
-    document.querySelector<HTMLElement>(".tree")?.focus();
   };
+  const toTree = () => document.querySelector<HTMLElement>(".tree")?.focus();
+  /** Some web views also say "blur" when the field is taken off the page to be drawn again
+   *  elsewhere: that is not the person leaving it. */
+  const left = () => queueMicrotask(() => {
+    if (done || (!input.isConnected && document.querySelector(".tree-rename"))) return;
+    finish(false);
+    // Focus stays where the person put it.
+    if (document.activeElement === document.body) toTree();
+  });
   return (
     <input
       ref={input}
       class="tree-rename"
       aria-label={`Rename ${props.entry.name}`}
-      value={editableName(props.entry)}
+      value={draft?.value ?? editableName(props.entry)}
       spellcheck={false}
+      onInput={remember}
+      onKeyUp={remember}
+      onMouseUp={remember}
       onClick={(ev) => ev.stopPropagation()}
       onKeyDown={(ev) => {
         ev.stopPropagation();
         if (composing(ev)) return;
-        if (ev.key === "Enter") finish(false);
-        else if (ev.key === "Escape") finish(true);
+        if (ev.key !== "Enter" && ev.key !== "Escape") return;
+        finish(ev.key === "Escape");
+        toTree();
       }}
-      onBlur={() => finish(false)}
+      onBlur={left}
     />
   );
 }
@@ -225,67 +240,73 @@ export function FileTree() {
       </Show>
       <div class="tree-canvas" style={{ height: `${virtual.getTotalSize()}px` }}>
         <For each={virtualItems()}>
-          {(item) => {
-            const e = () => rows()[item.index];
-            const siblings = () => siblingPositions().get(e().path);
-            return (
-              <div
-                id={rowId(e().path)}
-                class="tree-row"
-                role="treeitem"
-                data-kind={e().kind}
-                data-style={lookOf(e().path)}
-                data-look={lookOf(e().path)}
-                aria-level={e().depth + 1}
-                aria-expanded={e().kind === "folder" ? !!state.expanded[e().path] : undefined}
-                aria-selected={state.cursor === e().path}
-                aria-current={state.current === e().path ? "page" : undefined}
-                aria-posinset={siblings()?.position}
-                aria-setsize={siblings()?.setSize}
-                style={{ transform: `translateY(${item.start}px)`, "--depth": String(e().depth) }}
-                data-drop={dropTarget() === e().path ? "" : undefined}
-                onClick={(ev) => activate(e(), ev.ctrlKey || ev.metaKey)}
-                onMouseDown={(ev) => { if (ev.button === 1) ev.preventDefault(); }}
-                onAuxClick={(ev) => { if (ev.button === 1 && e().kind === "note") activate(e(), true); }}
-                onContextMenu={(ev) => {
-                  ev.preventDefault();
-                  ev.stopPropagation();
-                  setState("cursor", e().path);
-                  openMenu(ev.clientX, ev.clientY, rowActions(e()), scroller);
-                }}
-                draggable={!state.readOnly && renaming() !== e().path}
-                onDragStart={(ev) => {
-                  ev.dataTransfer?.setData(DRAG_TYPE, e().path);
-                  if (ev.dataTransfer) ev.dataTransfer.effectAllowed = "move";
-                }}
-                onDragOver={(ev) => {
-                  const folder = dropFolder(e());
-                  if (!ev.dataTransfer?.types.includes(DRAG_TYPE)) return;
-                  ev.preventDefault();
-                  ev.stopPropagation();
-                  setDropTarget(folder || null);
-                }}
-                onDragLeave={() => setDropTarget(null)}
-                onDrop={(ev) => {
-                  const from = ev.dataTransfer?.getData(DRAG_TYPE);
-                  setDropTarget(null);
-                  if (!from) return;
-                  ev.preventDefault();
-                  ev.stopPropagation();
-                  const folder = dropFolder(e());
-                  const name = from.split("/").pop()!;
-                  if (folder === from || folder.startsWith(`${from}/`)) return;
-                  void moveTo(from, folder ? `${folder}/${name}` : name);
-                }}
-                title={e().path}
-              >
-                <RowIcon entry={e()} open={!!state.expanded[e().path]} />
-                <Show when={renaming() === e().path} fallback={<span class="tree-name">{e().name.replace(/\.md$/i, "")}<span class="note-extension">{/\.md$/i.exec(e().name)?.[0]}</span></span>}>
-                  <RenameField entry={e()} />
-                </Show>
-              </div>
-            );
-          }}
+          {(item) => (
+            // One row, one entry: rows() can shrink or move before this list hears of it, so
+            // a row is rebuilt for a new entry and dropped when it has none.
+            <Show when={rows()[item.index]} keyed>
+              {(entry) => {
+                const e = () => entry;
+                const siblings = () => siblingPositions().get(entry.path);
+                return (
+                <div
+                  id={rowId(e().path)}
+                  class="tree-row"
+                  role="treeitem"
+                  data-kind={e().kind}
+                  data-style={lookOf(e().path)}
+                  data-look={lookOf(e().path)}
+                  aria-level={e().depth + 1}
+                  aria-expanded={e().kind === "folder" ? !!state.expanded[e().path] : undefined}
+                  aria-selected={state.cursor === e().path}
+                  aria-current={state.current === e().path ? "page" : undefined}
+                  aria-posinset={siblings()?.position}
+                  aria-setsize={siblings()?.setSize}
+                  style={{ transform: `translateY(${item.start}px)`, "--depth": String(e().depth) }}
+                  data-drop={dropTarget() === e().path ? "" : undefined}
+                  onClick={(ev) => activate(e(), ev.ctrlKey || ev.metaKey)}
+                  onMouseDown={(ev) => { if (ev.button === 1) ev.preventDefault(); }}
+                  onAuxClick={(ev) => { if (ev.button === 1 && e().kind === "note") activate(e(), true); }}
+                  onContextMenu={(ev) => {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    setState("cursor", e().path);
+                    openMenu(ev.clientX, ev.clientY, rowActions(e()), scroller);
+                  }}
+                  draggable={!state.readOnly && renaming() !== e().path}
+                  onDragStart={(ev) => {
+                    ev.dataTransfer?.setData(DRAG_TYPE, e().path);
+                    if (ev.dataTransfer) ev.dataTransfer.effectAllowed = "move";
+                  }}
+                  onDragOver={(ev) => {
+                    const folder = dropFolder(e());
+                    if (!ev.dataTransfer?.types.includes(DRAG_TYPE)) return;
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    setDropTarget(folder || null);
+                  }}
+                  onDragLeave={() => setDropTarget(null)}
+                  onDrop={(ev) => {
+                    const from = ev.dataTransfer?.getData(DRAG_TYPE);
+                    setDropTarget(null);
+                    if (!from) return;
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    const folder = dropFolder(e());
+                    const name = from.split("/").pop()!;
+                    if (folder === from || folder.startsWith(`${from}/`)) return;
+                    void moveTo(from, folder ? `${folder}/${name}` : name);
+                  }}
+                  title={e().path}
+                >
+                  <RowIcon entry={e()} open={!!state.expanded[e().path]} />
+                  <Show when={renaming() === e().path} fallback={<span class="tree-name">{e().name.replace(/\.md$/i, "")}<span class="note-extension">{/\.md$/i.exec(e().name)?.[0]}</span></span>}>
+                    <RenameField entry={e()} />
+                  </Show>
+                </div>
+                );
+              }}
+            </Show>
+          )}
         </For>
         <Show when={cursorOutsideVirtualRows() && cursorEntry()}>
           {(entry) => {

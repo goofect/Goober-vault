@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack, onMount } from "solid-js";
 import { createVirtualizer, defaultRangeExtractor } from "@tanstack/solid-virtual";
 import { host, type InferredEdgeRow, type QueryRow, type SavedViewEdge, type SavedViewSpec } from "../../host";
 import { onAppearanceChange } from "../../state/appearance";
@@ -20,6 +20,8 @@ type TreeBranch = {
   alternateParents: string[];
   /** Set when the edge from the parent exists only by inference. */
   inferred: InferredEdgeRow | null;
+  /** Parents this note has only by inference, besides the one it hangs under. */
+  inferredParents: string[];
   children: TreeBranch[];
 };
 
@@ -47,23 +49,27 @@ function treeBranches(
   });
   if (!rowsByPath.has(focusedNote)) return [];
 
-  const adjacency = new Map<string, Set<string>>();
-  const parentsByChild = new Map<string, Set<string>>();
-  const addEdge = (parent: string, child: string) => {
-    const children = adjacency.get(parent) ?? new Set<string>();
-    children.add(child);
-    adjacency.set(parent, children);
-    const parents = parentsByChild.get(child) ?? new Set<string>();
-    parents.add(parent);
-    parentsByChild.set(child, parents);
-  };
   const direction = view.tree.dir ?? "incoming";
   const maxDepth = view.tree.depth ?? 12;
+  type Links = Map<string, Set<string>>;
+  const link = (links: Links, from: string, to: string) => {
+    const linked = links.get(from) ?? new Set<string>();
+    linked.add(to);
+    links.set(from, linked);
+  };
+  // Stored edges and inferred ones are kept apart, since only stored ones shape the tree.
+  const stored = { children: new Map() as Links, parents: new Map() as Links };
+  const guessed = { children: new Map() as Links, parents: new Map() as Links };
   for (const edge of edges) {
     if (edge.predicate !== view.tree.predicate) continue;
-    if (direction === "outgoing") addEdge(edge.source, edge.target);
-    if (direction === "incoming") addEdge(edge.target, edge.source);
+    const [parent, child] = direction === "outgoing" ? [edge.source, edge.target] : [edge.target, edge.source];
+    const links = inferred.has(edgeKey(edge.source, edge.target)) ? guessed : stored;
+    link(links.children, parent, child);
+    link(links.parents, child, parent);
   }
+  const inferredEdge = (parent: string, child: string) => (direction === "outgoing"
+    ? inferred.get(edgeKey(parent, child))
+    : inferred.get(edgeKey(child, parent))) ?? null;
 
   const comparePaths = (left: string, right: string) =>
     (rowOrder.get(left) ?? Number.MAX_SAFE_INTEGER) - (rowOrder.get(right) ?? Number.MAX_SAFE_INTEGER)
@@ -78,38 +84,51 @@ function treeBranches(
     siblingCount: 1,
     alternateParents: [],
     inferred: null,
+    inferredParents: [],
     children: [],
   };
   const branchesByPath = new Map([[focusedNote, root]]);
   const queue = [root];
-  for (let offset = 0; offset < queue.length; offset += 1) {
-    const parent = queue[offset];
-    if (parent.depth >= maxDepth) continue;
-    const candidates = [...(adjacency.get(parent.row.note) ?? [])]
+  const expand = (parent: TreeBranch, children: Links) => {
+    if (parent.depth >= maxDepth) return;
+    const candidates = [...(children.get(parent.row.note) ?? [])]
       .filter((path) => rowsByPath.has(path) && !branchesByPath.has(path))
       .sort(comparePaths);
-    for (const [siblingIndex, path] of candidates.entries()) {
-      const row = rowsByPath.get(path)!;
+    for (const path of candidates) {
       const child: TreeBranch = {
-        row,
+        row: rowsByPath.get(path)!,
         depth: parent.depth + 1,
         parent: parent.row.note,
-        siblingIndex,
-        siblingCount: candidates.length,
+        siblingIndex: 0,
+        siblingCount: 1,
         alternateParents: [],
-        inferred: (direction === "outgoing"
-          ? inferred.get(edgeKey(parent.row.note, path))
-          : inferred.get(edgeKey(path, parent.row.note))) ?? null,
+        inferred: children === guessed.children ? inferredEdge(parent.row.note, path) : null,
+        inferredParents: [],
         children: [],
       };
       parent.children.push(child);
       branchesByPath.set(path, child);
       queue.push(child);
     }
+  };
+  // Every note a stored path reaches is placed by it; inferred edges only add the rest.
+  let walked = 0;
+  const walkStored = () => {
+    for (; walked < queue.length; walked += 1) expand(queue[walked], stored.children);
+  };
+  walkStored();
+  for (let offset = 0; offset < queue.length; offset += 1) {
+    expand(queue[offset], guessed.children);
+    walkStored();
   }
 
   for (const [path, branch] of branchesByPath) {
-    branch.alternateParents = [...(parentsByChild.get(path) ?? [])]
+    branch.children.forEach((child, siblingIndex) => {
+      child.siblingIndex = siblingIndex;
+      child.siblingCount = branch.children.length;
+    });
+    // A parent below this note would read as a loop, so it is not named.
+    const others = (parents: ReadonlySet<string> | undefined) => [...(parents ?? [])]
       .filter((parent) => {
         if (parent === branch.parent) return false;
         let candidate = branchesByPath.get(parent);
@@ -121,6 +140,8 @@ function treeBranches(
         return true;
       })
       .sort(comparePaths);
+    branch.alternateParents = others(stored.parents.get(path));
+    branch.inferredParents = others(guessed.parents.get(path));
   }
   return [root];
 }
@@ -136,6 +157,7 @@ function flattenVisible(branches: readonly TreeBranch[], collapsed: ReadonlySet<
       siblingCount: branch.siblingCount,
       alternateParents: branch.alternateParents,
       inferred: branch.inferred,
+      inferredParents: branch.inferredParents,
       hasChildren: branch.children.length > 0,
     });
     if (!collapsed.has(branch.row.entity_id)) branch.children.forEach(visit);
@@ -152,7 +174,9 @@ export function QueryTree(props: {
   focusedNote: string | null;
   onOpenEntry?: (row: QueryRow) => void;
 }) {
-  let scroller!: HTMLDivElement;
+  // A signal, so the virtualizer moves to each new scroller: it comes and goes with the rows.
+  // Set once mounted: before that the element belongs to no window and cannot be observed.
+  const [scroller, setScroller] = createSignal<HTMLDivElement>();
   const treeId = `query-tree-${++nextTreeId}`;
   const [activeEntityId, setActiveEntityId] = createSignal<string | null>(null);
   const [collapsed, setCollapsed] = createSignal<ReadonlySet<string>>(new Set());
@@ -201,7 +225,7 @@ export function QueryTree(props: {
   const rowHeight = () => Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--tree-row-height"));
   const virtual = createVirtualizer({
     get count() { return visibleNodes().length; },
-    getScrollElement: () => scroller,
+    getScrollElement: () => scroller() ?? null,
     estimateSize: rowHeight,
     overscan: 10,
     getItemKey: (index) => visibleNodes()[index]?.row.entity_id ?? index,
@@ -252,7 +276,6 @@ export function QueryTree(props: {
       return;
     }
     lastFocusedIndex = index;
-    virtual.scrollToIndex(index, { align: "auto" });
   });
 
   function itemId(row: QueryRow) {
@@ -261,7 +284,10 @@ export function QueryTree(props: {
 
   function moveFocus(index: number) {
     const node = visibleNodes()[index];
-    if (node) setActiveEntityId(node.row.entity_id);
+    if (!node) return;
+    setActiveEntityId(node.row.entity_id);
+    // Only a move by the person scrolls: rows read again leave the view where it is.
+    virtual.scrollToIndex(index, { align: "auto" });
   }
 
   function toggleCollapsed(entityId: string) {
@@ -316,7 +342,8 @@ export function QueryTree(props: {
       ? `also under ${node.alternateParents.length}: ${node.alternateParents.join(", ")}`
       : "";
     const inferred = node.inferred ? `inferred by ${node.inferred.rule_kind}` : "";
-    return [node.row.note, stateText, inferred, otherParents, ...fields].filter(Boolean).join(", ");
+    const inferredUnder = node.inferredParents.length ? `inferred under: ${node.inferredParents.join(", ")}` : "";
+    return [node.row.note, stateText, inferred, otherParents, inferredUnder, ...fields].filter(Boolean).join(", ");
   }
 
   const status = createMemo(() => {
@@ -335,7 +362,7 @@ export function QueryTree(props: {
       </Show>
       <Show when={status()} fallback={
         <div
-          ref={scroller}
+          ref={(element) => onMount(() => setScroller(element))}
           class="query-tree-scroll"
           role="tree"
           aria-label={props.view.name}
@@ -345,81 +372,90 @@ export function QueryTree(props: {
         >
           <div class="query-tree-canvas" style={{ height: `${virtual.getTotalSize()}px` }}>
             <For each={virtualItems()}>
-              {(item) => {
-                const node = () => visibleNodes()[item.index];
-                const row = () => node().row;
-                const isCollapsed = () => collapsed().has(row().entity_id);
-                return (
-                  <div
-                    id={itemId(row())}
-                    class="query-tree-item"
-                    role="treeitem"
-                    aria-level={node().depth + 1}
-                    aria-posinset={node().siblingIndex + 1}
-                    aria-setsize={node().siblingCount}
-                    aria-expanded={node().hasChildren ? !isCollapsed() : undefined}
-                    aria-selected={activeEntityId() === row().entity_id}
-                    aria-label={accessibleName(node())}
-                    data-style={ruleStyleTags(row().rules, "note")}
-                    style={{
-                      transform: `translateY(${item.start}px)`,
-                      "padding-left": `${node().depth * 1.25 + 0.5}rem`,
-                      ...ruleStyleVariables(row().rules, "note"),
-                    }}
-                    onClick={() => {
-                      setActiveEntityId(row().entity_id);
-                      scroller.focus();
-                      props.onOpenEntry?.(row());
-                    }}
-                  >
-                    <span
-                      class="query-tree-disclosure"
-                      aria-hidden="true"
-                      onClick={(event) => {
-                        if (!node().hasChildren) return;
-                        event.stopPropagation();
+              {(item) => (
+                // The tree can shrink before the virtualizer drops the item: no node, no element.
+                <Show when={visibleNodes()[item.index]}>
+                  {(node) => {
+                    const row = () => node().row;
+                    const isCollapsed = () => collapsed().has(row().entity_id);
+                    return (
+                    <div
+                      id={itemId(row())}
+                      class="query-tree-item"
+                      role="treeitem"
+                      aria-level={node().depth + 1}
+                      aria-posinset={node().siblingIndex + 1}
+                      aria-setsize={node().siblingCount}
+                      aria-expanded={node().hasChildren ? !isCollapsed() : undefined}
+                      aria-selected={activeEntityId() === row().entity_id}
+                      aria-label={accessibleName(node())}
+                      data-style={ruleStyleTags(row().rules, "note")}
+                      style={{
+                        transform: `translateY(${item.start}px)`,
+                        "padding-left": `${node().depth * 1.25 + 0.5}rem`,
+                        ...ruleStyleVariables(row().rules, "note"),
+                      }}
+                      onClick={() => {
                         setActiveEntityId(row().entity_id);
-                        scroller.focus();
-                        toggleCollapsed(row().entity_id);
+                        scroller()?.focus();
+                        props.onOpenEntry?.(row());
                       }}
                     >
-                      {node().hasChildren ? isCollapsed() ? "▸" : "▾" : "·"}
-                    </span>
-                    <span class="query-tree-entry-group">
-                      <span class="query-tree-entry">{row().note}</span>
-                      <Show when={node().inferred}>
-                        {(inferred) => (
+                      <span
+                        class="query-tree-disclosure"
+                        aria-hidden="true"
+                        onClick={(event) => {
+                          if (!node().hasChildren) return;
+                          event.stopPropagation();
+                          setActiveEntityId(row().entity_id);
+                          scroller()?.focus();
+                          toggleCollapsed(row().entity_id);
+                        }}
+                      >
+                        {node().hasChildren ? isCollapsed() ? "▸" : "▾" : "·"}
+                      </span>
+                      <span class="query-tree-entry-group">
+                        <span class="query-tree-entry">{row().note}</span>
+                        <Show when={node().inferred}>
+                          {(inferred) => (
+                            <span
+                              class="query-tree-inferred"
+                              title={`Inferred by ${inferred().rule_kind}${inferred().via.length ? `: ${inferred().via.join(" \u2192 ")}` : ""}`}
+                            >
+                              inferred
+                            </span>
+                          )}
+                        </Show>
+                        <Show when={node().inferredParents.length > 0}>
+                          <span class="query-tree-inferred" title={`Inferred under: ${node().inferredParents.join(", ")}`}>
+                            +{node().inferredParents.length} inferred
+                          </span>
+                        </Show>
+                        <Show when={node().alternateParents.length > 0}>
                           <span
-                            class="query-tree-inferred"
-                            title={`Inferred by ${inferred().rule_kind}${inferred().via.length ? `: ${inferred().via.join(" \u2192 ")}` : ""}`}
+                            class="query-tree-also-under"
+                            title={`Also under: ${node().alternateParents.join(", ")}`}
+                            aria-label={`Also under: ${node().alternateParents.join(", ")}`}
                           >
-                            inferred
+                            also under {node().alternateParents.length}
                           </span>
-                        )}
-                      </Show>
-                      <Show when={node().alternateParents.length > 0}>
-                        <span
-                          class="query-tree-also-under"
-                          title={`Also under: ${node().alternateParents.join(", ")}`}
-                          aria-label={`Also under: ${node().alternateParents.join(", ")}`}
-                        >
-                          also under {node().alternateParents.length}
-                        </span>
-                      </Show>
-                    </span>
-                    <span class="query-tree-fields">
-                      <For each={props.view.fields}>
-                        {(field) => (
-                          <span class="query-tree-field">
-                            <span class="query-tree-field-name">{fieldLabel(field)}</span>
-                            <span>{fieldValue(row(), field)}</span>
-                          </span>
-                        )}
-                      </For>
-                    </span>
-                  </div>
-                );
-              }}
+                        </Show>
+                      </span>
+                      <span class="query-tree-fields">
+                        <For each={props.view.fields}>
+                          {(field) => (
+                            <span class="query-tree-field">
+                              <span class="query-tree-field-name">{fieldLabel(field)}</span>
+                              <span>{fieldValue(row(), field)}</span>
+                            </span>
+                          )}
+                        </For>
+                      </span>
+                    </div>
+                    );
+                  }}
+                </Show>
+              )}
             </For>
           </div>
         </div>
