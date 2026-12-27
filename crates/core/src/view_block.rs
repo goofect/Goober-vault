@@ -78,6 +78,12 @@ pub fn default_view_sort() -> Vec<SavedViewSort> {
         .collect()
 }
 
+/// What an inline spec may say. Anything else is most likely a misspelled member.
+const BLOCK_KEYS: [&str; 16] = [
+    "name", "kind", "source", "fields", "sort", "group_by", "column_field", "tree",
+    "edge_predicates", "rules", "on_drop", "on_connect", "lens", "nodes", "edges", "positions",
+];
+
 /// Reads a block body: a saved view's ID alone on one line, or a JSON object that needs
 /// only `kind` and `source` (D99). An `id` in an inline spec is ignored with an info
 /// diagnostic, and `name` becomes the caption. A kind option with no sensible default
@@ -118,6 +124,18 @@ pub fn parse_view_block(body: &str) -> Result<ViewBlockBody, ViewBlockDiagnostic
             severity: ViewBlockSeverity::Info,
             code: "view_block_inline_id_ignored".into(),
             message: "An inline view has no ID, so this one is ignored. To draw a saved view, put its ID alone in the block.".into(),
+        });
+    }
+    let unknown = object
+        .keys()
+        .filter(|key| !BLOCK_KEYS.contains(&key.as_str()))
+        .map(|key| format!("`{key}`"))
+        .collect::<Vec<_>>();
+    if !unknown.is_empty() {
+        diagnostics.push(ViewBlockDiagnostic {
+            severity: ViewBlockSeverity::Info,
+            code: "view_block_unknown_member".into(),
+            message: format!("Ignored, because a view has no {}.", unknown.join(", ")),
         });
     }
     let caption = match object.remove("name") {
@@ -245,6 +263,10 @@ pub struct ViewBlockSaveRequest {
     /// The widget's session sort, written as the saved view's sort when present.
     #[serde(default)]
     pub sort: Option<Vec<SavedViewSort>>,
+    /// What the person called the view; the block's own `name` when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub name: Option<String>,
     pub today: String,
 }
 
@@ -354,6 +376,17 @@ mod tests {
         assert_eq!(diagnostics.len(), 1);
         assert_eq!(diagnostics[0].severity, ViewBlockSeverity::Info);
         assert_eq!(diagnostics[0].code, "view_block_inline_id_ignored");
+    }
+
+    #[test]
+    fn a_misspelled_member_is_named() {
+        let parsed = parse_view_block(r#"{"kind":"table","source":"notes","columns":["a"]}"#);
+        let Ok(ViewBlockBody::Inline { diagnostics, .. }) = parsed else {
+            panic!("{parsed:?}");
+        };
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(diagnostics[0].code, "view_block_unknown_member");
+        assert!(diagnostics[0].message.contains("`columns`"));
     }
 
     #[test]
