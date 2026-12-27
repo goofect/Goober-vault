@@ -13,7 +13,7 @@ A relation could be stated only by a property key or a promoting heading, so a l
 
 ## Why the stored ID stays
 
-An ID made only from relations would break every saved reference on each edit, could not be computed for two notes that point at each other, and would differ between two devices that edited apart. Keeping the stored ID as the first part avoids all three: lookups use it, the digest names objects by IRI or stored ID, and the digest is worked out from the files, so devices that hold the same files agree.
+An ID made only from relations would break every saved reference on each edit, could not be computed for two notes that point at each other, and would differ between two devices that edited apart. Keeping the stored ID as the first part avoids all three: lookups use it, the digest names objects by stored ID and no minted IRI, and the digest is worked out from the files, so devices that hold the same files agree.
 
 ## Consequences
 
