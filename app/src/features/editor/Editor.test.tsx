@@ -96,6 +96,7 @@ describe("Editor looks", () => {
     // The look alone, which is what its block selects, so a rule's tag of the same name cannot.
     expect(editor.dataset.look).toBe("plain");
     expect(editor.hasAttribute("data-own-colors")).toBe(true);
+    expect(editor.hasAttribute("data-own-paper")).toBe(true);
     expect(editor.style.getPropertyValue("--rule-accent")).toBe("red");
     expect(editor.hasAttribute("data-own-font")).toBe(false);
     adoptLooks({
@@ -105,6 +106,14 @@ describe("Editor looks", () => {
     });
     expect(editor.hasAttribute("data-own-font")).toBe(true);
     expect(editor.hasAttribute("data-own-colors")).toBe(false);
+    // A text color alone brings no paper, so what floats over the note still needs a surface.
+    adoptLooks({
+      looks: [{ target: "note", name: "plain", by_hand: null, dark: [], values: [{ property: "color", value: "#102040" }] }],
+      notes: { "Alpha.md": "plain" },
+      css: "",
+    });
+    expect(editor.hasAttribute("data-own-colors")).toBe(true);
+    expect(editor.hasAttribute("data-own-paper")).toBe(false);
     adoptLooks({ looks: [], notes: {}, css: "" });
     ownRules.show({ variables: {} });
     expect(editor.hasAttribute("data-style")).toBe(false);

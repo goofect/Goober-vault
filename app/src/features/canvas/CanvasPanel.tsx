@@ -111,6 +111,7 @@ export function CanvasPanel(props: { viewId: string; vaultKey: string; vaultRoot
 
 function CanvasViewport(props: { view: CanvasView; hash: string; vaultKey: string; vaultRoot: string }) {
   let viewportElement!: HTMLDivElement;
+  let sizerElement: HTMLDivElement | undefined;
   // The canvas as last read or saved; card moves update it before the save returns.
   const [canvasView, setCanvasView] = createSignal<CanvasView>(props.view);
   let viewHash = props.hash;
@@ -273,6 +274,8 @@ function CanvasViewport(props: { view: CanvasView; hash: string; vaultKey: strin
   const zoomToFit = () => {
     if (!viewportElement) return;
     setFits((count) => count + 1);
+    sizerElement?.style.removeProperty("min-width");
+    sizerElement?.style.removeProperty("min-height");
     const fitted = fitCanvasZoom(bounds(), viewportElement.clientWidth, viewportElement.clientHeight);
     setZoom(fitted);
     viewportElement.scrollLeft = 0;
@@ -291,14 +294,22 @@ function CanvasViewport(props: { view: CanvasView; hash: string; vaultKey: strin
   // A card moved past the top or left edge moves the world's origin; scroll by the same amount so the
   // cards that did not move stay where they are on screen.
   createEffect(on(bounds, (next, previous) => {
-    if (!previous || !viewportElement) return;
+    // Nothing to compensate on the first run, or when the cards have only just been read.
+    if (!previous || (previous.width === 0 && previous.height === 0) || !viewportElement) return;
     const dx = previous.left - next.left;
     const dy = previous.top - next.top;
     if (dx === 0 && dy === 0) return;
-    viewportElement.scrollLeft += dx * zoom();
-    viewportElement.scrollTop += dy * zoom();
+    const left = viewportElement.scrollLeft + dx * zoom();
+    const top = viewportElement.scrollTop + dy * zoom();
+    // Cards that all fit leave nothing to scroll, and the browser would ignore the scroll: make room first.
+    if (sizerElement) {
+      if (dx > 0) sizerElement.style.minWidth = `${left + viewportElement.clientWidth}px`;
+      if (dy > 0) sizerElement.style.minHeight = `${top + viewportElement.clientHeight}px`;
+    }
+    viewportElement.scrollLeft = left;
+    viewportElement.scrollTop = top;
     measure();
-  }, { defer: true }));
+  }));
 
   const pendingMoves = new Map<string, { x: number; y: number }>();
   let moveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -763,6 +774,7 @@ function CanvasViewport(props: { view: CanvasView; hash: string; vaultKey: strin
         <Show when={hasViewport()} fallback={<p class="spatial-canvas-message" role="status">Canvas viewport is unavailable.</p>}>
           <Show when={nodes().length > 0} fallback={<p class="spatial-canvas-message" role="status">This canvas has no cards.</p>}>
             <div
+              ref={sizerElement}
               class="spatial-canvas-sizer"
               style={{ width: `${bounds().width * zoom()}px`, height: `${bounds().height * zoom()}px` }}
             >
