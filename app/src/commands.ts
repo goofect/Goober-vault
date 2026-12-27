@@ -512,13 +512,17 @@ function openBlockMenu(request: BlockMenuRequest) {
   }], request.view.contentDOM);
 }
 
+/** Keys with a name, rather than a character, that still type or edit text. The last three are
+ * what an input method or a dead key reports. */
+const EDITING_KEYS = new Set(["Enter", "Tab", "Backspace", "Delete", "Dead", "Process", "Unidentified"]);
+
 /** Whether a key without Mod belongs to what has the focus. An input or textarea takes them all;
- * a note's text takes those that type or edit, and leaves function keys and Alt chords. */
+ * a note's text takes those that type or edit, and leaves the rest and Alt chords. */
 function keyIsText(e: KeyboardEvent): boolean {
   if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return true;
   const editable = e.target instanceof Element ? e.target.closest("[contenteditable]") : null;
   return !!editable && editable.getAttribute("contenteditable") !== "false"
-    && !e.altKey && !/^F\d{1,2}$/.test(e.key);
+    && !e.altKey && ([...e.key].length === 1 || EDITING_KEYS.has(e.key));
 }
 
 export function installKeys() {
