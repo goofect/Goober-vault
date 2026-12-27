@@ -12,9 +12,9 @@ const host = vi.hoisted(() => ({
   liveOpen: vi.fn(async (_k: string, _p: string, revision: number, source = "") => ({
     revision,
     blocks: [],
-    view_blocks: [...source.matchAll(/^(?: {0,3})(?:`{3,}|~{3,})[^\S\r\n]*view(?:\s|$)/gm)].map((match) => match.index!),
+    pages: [], view_blocks: [...source.matchAll(/^(?: {0,3})(?:`{3,}|~{3,})[^\S\r\n]*view(?:\s|$)/gm)].map((match) => match.index!),
   })),
-  liveEdit: vi.fn(async (_k: string, revision: number) => ({ revision, blocks: [], view_blocks: [] as number[] })),
+  liveEdit: vi.fn(async (_k: string, revision: number) => ({ revision, blocks: [], pages: [], view_blocks: [] as number[] })),
   liveClose: vi.fn(async () => {}),
   noteIdentityId: vi.fn(async () => null),
   noteSchemaIds: vi.fn(async () => [] as string[]),
@@ -257,7 +257,7 @@ describe("Editor view blocks", () => {
     await vi.waitFor(() => expect(widget()).toBeDefined());
     const before = widget();
     host.liveEdit.mockImplementationOnce(async (_key: string, revision: number) =>
-      ({ revision, blocks: [], view_blocks: [0] }));
+      ({ revision, blocks: [], pages: [], view_blocks: [0] }));
 
     view.dispatch({ changes: { from: source.length, insert: " more" } });
     expect(widget()).toBe(before); // the parse is stale here

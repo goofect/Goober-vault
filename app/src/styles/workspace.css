@@ -158,8 +158,9 @@
   .workspace-panel-body { @apply flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden; }
   .workspace-panel-body > * { @apply h-full min-h-0 min-w-0 flex-1; }
   .workspace-board-shell { @apply flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden; background: var(--surface-base); color: var(--text-primary); }
-  .workspace-board-scroll { @apply min-h-0 min-w-0 flex-1 overflow-auto; padding: var(--space); }
-  .workspace-board-columns { @apply flex min-h-full w-max items-stretch; gap: calc(2 * var(--space)); }
+  .workspace-board-scroll { @apply flex min-h-0 min-w-0 flex-1 flex-col overflow-auto; padding: var(--space); }
+  /* No taller than the panel, so each column scrolls its own cards under its heading. */
+  .workspace-board-columns { @apply flex w-max flex-auto items-stretch; min-block-size: calc(6 * var(--row-height)); gap: calc(2 * var(--space)); }
   .workspace-board-column { @apply flex min-h-0 flex-col overflow-hidden; inline-size: calc(40 * var(--space)); min-inline-size: calc(28 * var(--space)); border: var(--border-width) solid var(--border-subtle); background: var(--surface-elevated); color: var(--text-primary); }
   .workspace-board-heading { @apply m-0 flex shrink-0 items-baseline justify-between; gap: var(--space); padding: calc(2 * var(--space)); border-bottom: var(--border-width) solid var(--border-subtle); font-size: var(--label-size); }
   .workspace-board-group-label { min-inline-size: 0; overflow-wrap: anywhere; }
@@ -172,8 +173,9 @@
   .view-block-static-board .workspace-board-card { cursor: default; }
   .workspace-board-card[aria-selected="true"] { background: var(--selection); box-shadow: inset var(--border-width) 0 var(--accent); }
   .workspace-board-card::after { content: var(--rule-badge-text, none); position: absolute; inset-block-start: var(--space); inset-inline-end: var(--space); }
-  .workspace-board-entry { @apply overflow-hidden text-ellipsis whitespace-nowrap font-semibold; }
-  .workspace-board-path { @apply overflow-hidden text-ellipsis whitespace-nowrap text-fg-muted; font-size: var(--label-size); }
+  /* A card has a fixed height: the fields give way, never the name or folder. */
+  .workspace-board-entry { @apply shrink-0 overflow-hidden text-ellipsis whitespace-nowrap font-semibold; }
+  .workspace-board-path { @apply shrink-0 overflow-hidden text-ellipsis whitespace-nowrap text-fg-muted; font-size: var(--label-size); }
   .workspace-board-fields { @apply flex min-h-0 flex-wrap overflow-hidden; gap: var(--space); }
   .workspace-board-field { @apply flex min-w-0 items-baseline overflow-hidden; gap: var(--space); }
   .workspace-board-field-name { @apply shrink-0 overflow-hidden text-ellipsis whitespace-nowrap text-fg-muted; max-inline-size: calc(16 * var(--space)); font-size: var(--label-size); }
@@ -181,7 +183,8 @@
   .workspace-board-status { @apply m-0; padding: calc(2 * var(--space)); color: var(--text-secondary); font-size: var(--label-size); }
   .workspace-board-load-more { @apply shrink-0 border-t border-line bg-bg-raised text-fg; min-height: var(--row-height); padding: var(--space) calc(2 * var(--space)); }
   .workspace-board-load-more:focus-visible { outline: var(--focus-ring); outline-offset: calc(-1 * var(--border-width)); }
-  .problems-panel { @apply flex min-h-0 flex-col overflow-hidden bg-bg text-fg; }
+  /* A short panel scrolls as a whole, so the list of problems is never squeezed to nothing. */
+  .problems-panel { @apply flex min-h-0 flex-col overflow-y-auto bg-bg text-fg; }
   .problems-panel-header { @apply flex shrink-0 items-center justify-between gap-2 border-b border-line px-3 py-2; }
   .problems-panel-header h2 { @apply m-0 text-label font-semibold; }
   .problems-panel-reviews { @apply shrink-0 border-b border-line px-3 py-2; }
@@ -193,10 +196,10 @@
   .problems-panel-review-list button { @apply min-h-8 min-w-0 text-left; overflow-wrap: anywhere; }
   .problems-panel-header span, .problems-panel-status { @apply text-label text-fg-muted; }
   .problems-panel-status, .problems-panel-error { @apply m-0 px-3 py-2; }
-  .problems-panel-scroll { @apply min-h-0 flex-1 overflow-auto; }
+  .problems-panel-scroll { @apply flex-1 overflow-auto; min-height: calc(3 * var(--row-height)); }
   .problems-panel-scroll:focus-visible { outline: var(--focus-ring); outline-offset: calc(-1 * var(--border-width)); }
   .problems-panel-canvas { @apply relative w-full; }
-  .problems-panel-item { @apply absolute left-0 top-0 w-full border-b border-line px-3 py-2; min-height: calc(3 * var(--row-height)); }
+  .problems-panel-item { @apply absolute left-0 top-0 box-border w-full border-b border-line px-3 py-2; min-height: calc(3 * var(--row-height)); }
   .problems-panel-item[data-opens] { @apply cursor-pointer; }
   .problems-panel-item-heading { @apply flex flex-wrap items-baseline gap-2 text-label; }
   .problems-panel-item-heading strong { @apply text-fg; overflow-wrap: anywhere; }
@@ -208,7 +211,7 @@
   .problems-panel-error { @apply text-danger; }
   .problems-panel-filters { @apply flex shrink-0 flex-wrap gap-2 border-b border-line px-3 py-2 text-label; }
   .problems-panel-filters button[aria-pressed="true"] { @apply underline; }
-  .problems-panel-part { @apply min-h-0 overflow-auto border-t border-line; max-height: 40%; }
+  .problems-panel-part { @apply min-h-0 shrink-0 overflow-auto border-t border-line; max-height: 40%; }
   .problems-panel:is([data-filter="conflicts"], [data-filter="theme"]) .problems-panel-part { @apply flex-1; max-height: none; }
   .problems-panel-section { @apply px-3 py-2 text-label; }
   .problems-panel-section h3 { @apply mb-2 mt-0 text-label font-semibold; }
@@ -247,8 +250,11 @@
     --dv-drag-over-background-color: var(--selection);
     --dv-drag-over-border-color: var(--accent);
     --dv-drag-over-border: 2px solid var(--accent);
+    /* Dockview's own themes set this. Without it the list of hidden tabs opens behind the panel. */
+    --dv-overlay-z-index: var(--layer-popover);
   }
   .workspace-theme .dv-tabs-and-actions-container { border-bottom: var(--border-width) solid var(--border-subtle); }
+  .workspace-theme .dv-tabs-overflow-container { border-color: var(--border-subtle); box-shadow: var(--shadow); }
   .workspace-theme .dv-tabs-container { align-items: flex-end; gap: var(--space); padding-inline: calc(3 * var(--space)); }
   /* The open panel's name stands on a thicker piece of the bar's own line. */
   .workspace-theme .dv-tabs-container .dv-tab { height: calc(var(--row-height) + var(--space)); padding-inline: calc(3 * var(--space)); border-bottom: 2px solid transparent; }
@@ -257,28 +263,39 @@
   .workspace-theme .dv-tabs-container .dv-tab { max-width: calc(48 * var(--space)); }
   .workspace-theme .dv-tab .dv-default-tab-content { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .workspace-theme .dv-sash[role="separator"]:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+  /* A view inside a note takes the text column's width and scrolls inside it. Without this its
+     widest row sets the note's width, and the prose stops wrapping. Kept here, out of the entry
+     CSS. */
+  .editor .cm-lp-view-block { contain: inline-size; }
+  .view-block-static-scroll { overflow-x: auto; }
   /* Dockview draws a tab's focus ring in the divider color, which is transparent here. */
   .workspace-theme .dv-tab:is(:focus-visible, :has(:focus-visible))::after { outline: var(--focus-ring) !important; outline-offset: -2px !important; }
   /* Declared query tables keep their first identity column pinned while virtual rows recycle. */
   .query-table-shell { @apply flex h-full min-h-0 min-w-0 flex-col overflow-hidden; }
   .query-table-scroll { @apply relative min-h-0 min-w-0 flex-1 overflow-auto bg-bg; }
+  /* The header and every row are separate grids, so their tracks must come from the panel's width
+     alone. Sized to its own words, each row would set its own columns. */
   .query-table-header {
-    @apply sticky top-0 z-[3] grid min-w-full w-max border-b border-line bg-bg-raised;
+    @apply sticky top-0 z-[3] box-border grid w-full border-b border-line bg-bg-raised;
+    min-width: min-content;
+    border-inline-start: 2px solid transparent; /* a row's rule stripe, so columns line up */
   }
   .query-table-header-cell {
-    @apply flex min-w-0 items-center font-semibold text-fg;
+    @apply flex min-w-0 items-center overflow-hidden whitespace-nowrap font-semibold text-fg;
     padding-inline: var(--table-cell-padding);
     height: calc(var(--row-height) + var(--table-header-extra-height));
     border-right: var(--border-width) solid var(--border-subtle);
-    white-space: nowrap;
   }
-  .query-table-canvas { @apply relative min-w-full w-max; }
+  /* text-overflow does nothing on a flex container, so the words sit in their own box. */
+  .query-table-text { @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap; }
+  .query-table-canvas { @apply relative w-full; }
   .query-table-row {
-    @apply absolute left-0 top-0 grid min-w-full w-max;
+    @apply absolute left-0 top-0 box-border grid w-full;
+    min-width: min-content;
     height: var(--row-height);
   }
   .query-table-cell {
-    @apply flex min-w-0 items-center overflow-hidden text-ellipsis whitespace-nowrap text-fg;
+    @apply flex min-w-0 items-center overflow-hidden text-fg;
     padding-inline: var(--table-cell-padding);
     height: var(--row-height);
     border-bottom: var(--border-width) solid var(--border-subtle);
@@ -309,7 +326,7 @@
   .query-list-scroll { @apply relative min-h-0 min-w-0 flex-1 overflow-auto bg-bg; }
   .query-list-canvas { @apply relative min-w-full; }
   .query-list-option {
-    @apply absolute left-0 top-0 grid min-w-full items-center gap-3 px-3 py-2 border-b border-line bg-bg text-left;
+    @apply absolute left-0 top-0 box-border grid min-w-full items-center gap-3 px-3 py-2 border-b border-line bg-bg text-left;
     cursor: pointer;
     grid-template-columns: minmax(8rem, 0.8fr) minmax(0, 1.2fr);
     height: var(--list-row-height);
@@ -334,7 +351,7 @@
   .query-tree-scroll { @apply relative min-h-0 min-w-0 flex-1 overflow-auto bg-bg; }
   .query-tree-canvas { @apply relative min-w-full; }
   .query-tree-item {
-    @apply absolute left-0 top-0 grid min-w-full items-center gap-2 border-b border-line bg-bg px-2 text-left;
+    @apply absolute left-0 top-0 box-border grid min-w-full items-center gap-2 border-b border-line bg-bg px-2 text-left;
     cursor: pointer;
     grid-template-columns: 1.25rem minmax(8rem, 0.8fr) minmax(0, 1.2fr);
     height: var(--tree-row-height);
@@ -342,9 +359,10 @@
   .query-tree-item[aria-selected="true"] { background: var(--selection); box-shadow: inset 3px 0 var(--accent); }
   .query-tree-disclosure { @apply text-center text-fg-muted; }
   .query-tree-entry-group { @apply flex min-w-0 items-center gap-2 overflow-hidden; }
-  .query-tree-entry { @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap font-semibold; }
-  .query-tree-also-under { @apply shrink-0 rounded-md border border-line px-1 text-label text-fg-muted; }
-  .query-tree-inferred { @apply shrink-0 rounded-md border border-dashed border-line px-1 text-label text-fg-muted; }
+  /* The name keeps its width; the marks beside it give way. */
+  .query-tree-entry { @apply max-w-full shrink-0 overflow-hidden text-ellipsis whitespace-nowrap font-semibold; }
+  .query-tree-also-under { @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap rounded-md border border-line px-1 text-label text-fg-muted; }
+  .query-tree-inferred { @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap rounded-md border border-dashed border-line px-1 text-label text-fg-muted; }
   .query-tree-inferred-toggle { @apply flex shrink-0 items-center gap-2 border-b border-line px-2 py-1 text-label text-fg-muted; }
   .query-tree-fields { @apply flex min-w-0 gap-3 overflow-hidden; }
   .query-tree-field { @apply flex min-w-0 items-baseline gap-1 overflow-hidden; }

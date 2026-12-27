@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, on, onCleanup, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack } from "solid-js";
 import type { QueryRow, SavedViewField, SavedViewGroup, SavedViewResult } from "../../host";
 import { errorText, host } from "../../host";
 import { openNote, state } from "../../state/vault";
@@ -18,7 +18,6 @@ type PanelState =
     focusedNote: string | null;
     nextCursor: string | null;
     loadingMore: boolean;
-    indexVersion: number;
     viewId: string;
     /** The view declares a drop that this board's columns can give a value to. */
     movable: boolean;
@@ -76,12 +75,38 @@ export function BoardPanel(props: {
   /** Bumped to read the board again after it could not be read. */
   const [reload, setReload] = createSignal(0);
 
+  /** The last index pass that the drawn rows were read after. */
+  let readVersion = 0;
+  let refreshSequence = 0;
+
+  async function read(layoutId: string, panelId: string, focusedNote: string | null, pageSize: number) {
+    const result: SavedViewResult = await host.layoutPanelViewRun({
+      layout_id: layoutId,
+      panel_id: panelId,
+      focused_note: focusedNote,
+      cursor: null,
+      page_size: pageSize,
+    });
+    // The result names the view but not its drop; an unreadable view moves nothing.
+    const movable = await host.savedViewRead(result.view_id).then((document) => movableField(document.view) !== null, () => false);
+    return {
+      status: "ready" as const,
+      fields: withIdentityField(result.fields),
+      groups: result.groups,
+      rows: result.page.rows,
+      focusedNote,
+      nextCursor: result.page.next_cursor,
+      loadingMore: false,
+      viewId: result.view_id,
+      movable,
+    };
+  }
+
   createEffect(() => {
     const layoutId = props.layoutId;
     const panelId = props.panelId;
     const vaultKey = state.vaultKey;
     const focusedNote = props.followFocus ? state.current : null;
-    const indexVersion = state.indexVersion;
     reload();
     const sequence = ++requestSequence;
     onCleanup(() => {
@@ -98,34 +123,42 @@ export function BoardPanel(props: {
     }
 
     setPanel({ status: "loading" });
-    void host.layoutPanelViewRun({
-      layout_id: layoutId,
-      panel_id: panelId,
-      focused_note: focusedNote,
-      cursor: null,
-      page_size: PAGE_SIZE,
-    }).then(async (result: SavedViewResult) => {
-      // The result names the view but not its drop; an unreadable view moves nothing.
-      const movable = await host.savedViewRead(result.view_id).then((document) => movableField(document.view) !== null, () => false);
+    const version = untrack(() => state.indexVersion);
+    void read(layoutId, panelId, focusedNote, PAGE_SIZE).then((next) => {
       if (sequence !== requestSequence) return;
-      setPanel({
-        status: "ready",
-        fields: withIdentityField(result.fields),
-        groups: result.groups,
-        rows: result.page.rows,
-        focusedNote,
-        nextCursor: result.page.next_cursor,
-        loadingMore: false,
-        indexVersion,
-        viewId: result.view_id,
-        movable,
-      });
+      readVersion = version;
+      setPanel(next);
+      // A pass that landed during the load may have changed what was read.
+      if (state.indexVersion !== readVersion) void refresh();
     }).catch((error: unknown) => {
       if (sequence === requestSequence) {
         setPanel({ status: "error", text: `Board could not be loaded: ${errorText(error)}` });
       }
     });
   });
+
+  createEffect(on(() => state.indexVersion, () => void refresh(), { defer: true }));
+
+  /** Reads the loaded rows again with the board left on screen, so it keeps its place. */
+  async function refresh() {
+    const current = panel();
+    // A load or page under way reads again when it ends.
+    if (current.status === "loading" || (current.status === "ready" && current.loadingMore)) return;
+    if (current.status !== "ready") return void setReload((count) => count + 1);
+    const version = state.indexVersion;
+    const sequence = requestSequence;
+    const mine = ++refreshSequence;
+    const stale = () => sequence !== requestSequence || mine !== refreshSequence || panel() !== current;
+    try {
+      // As many rows as are loaded now, up to the core's page limit.
+      const next = await read(props.layoutId, props.panelId, current.focusedNote, Math.min(1000, Math.max(PAGE_SIZE, current.rows.length)));
+      if (stale()) return;
+      readVersion = version;
+      setPanel(next);
+    } catch (error: unknown) {
+      if (!stale()) setPanel({ status: "error", text: `Board could not be loaded: ${errorText(error)}` });
+    }
+  }
 
   const columns = createMemo(() => {
     const current = panel();
@@ -163,6 +196,8 @@ export function BoardPanel(props: {
     if (current.loadingMore || current.nextCursor === null) return;
     const sequence = requestSequence;
     setPanel({ ...current, loadingMore: true });
+    // A pass that lands during this page is not drawn until the page is in.
+    const changed = () => state.indexVersion !== readVersion;
     try {
       const result = await host.layoutPanelViewRun({
         layout_id: props.layoutId,
@@ -176,7 +211,6 @@ export function BoardPanel(props: {
         setPanel({ status: "error", text: "The board result did not match the requested view." });
         return;
       }
-      if (state.indexVersion !== current.indexVersion) return;
       setPanel({
         ...current,
         fields: result.fields.length ? withIdentityField(result.fields) : current.fields,
@@ -185,8 +219,14 @@ export function BoardPanel(props: {
         nextCursor: result.page.next_cursor,
         loadingMore: false,
       });
+      if (changed()) void refresh();
     } catch (error: unknown) {
-      if (sequence === requestSequence) {
+      if (sequence !== requestSequence) return;
+      // A page cut from rows that have since changed is asked for again, not reported.
+      if (changed()) {
+        setPanel({ ...current, loadingMore: false });
+        void refresh();
+      } else {
         setPanel({ status: "error", text: `More entries could not be loaded: ${errorText(error)}` });
       }
     }

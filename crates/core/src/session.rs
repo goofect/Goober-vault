@@ -1139,6 +1139,10 @@ fn preserve_moved_note_ids(
     catalog.refresh()?;
     let vault = Vault::open(root)?;
     for (from, to) in moved {
+        // A pair that is a folder carries the notes listed in it (REQ-WRK-60).
+        if root.join(to).is_dir() {
+            catalog.move_note_folder(from, to)?;
+        }
         if catalog.note_identity_for_path(from).is_some() {
             catalog.transition_note_identity(from, to)?;
             if let Ok(file) = vault.read_note(to) {
@@ -2306,6 +2310,7 @@ mod looks;
 mod lookup;
 mod migrations;
 mod move_reports;
+mod note_folders;
 mod properties;
 mod query_subscriptions;
 mod reading;
@@ -2317,6 +2322,7 @@ mod workspace;
 use move_reports::MoveReports;
 #[cfg(test)]
 use move_reports::{FINISHED_REPORTS_KEPT, remember_move_report};
+pub use note_folders::NoteFolders;
 use query_subscriptions::{QuerySubscriptions, RowChanges};
 
 impl VaultSession {

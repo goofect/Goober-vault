@@ -709,6 +709,20 @@ describe("Arrange", () => {
     expect(asked.mock.calls.map(([event]) => (event as CustomEvent).detail)).toEqual([{ layoutId: "alpha" }]);
   });
 
+  it("keeps its keys after a panel closes and leaves the page holding the focus", async () => {
+    await open("alpha");
+    button("Float a piece").click();
+    await settle();
+    const press = async (key: string, more: KeyboardEventInit = {}) => {
+      (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...more }));
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    };
+    await press("Escape");
+    expect(document.activeElement).toBe(document.body);
+    await press("z", { ctrlKey: true });
+    expect(root.querySelectorAll(".arrange-float")).toHaveLength(0);
+  });
+
   it("opens and closes from one command", () => {
     toggleArrange();
     expect(arrangeOpen()).toBe(true);
