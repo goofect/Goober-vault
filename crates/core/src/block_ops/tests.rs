@@ -2123,3 +2123,240 @@ fn an_extraction_into_a_constructor_that_leaves_a_fence_open_is_refused() {
     assert_eq!(note(&fixture, "Source.md"), source);
     assert!(!fixture.vault.root().join("Fresh.md").exists());
 }
+
+/// A block that has never been moved is named by a provisional handle over the note's
+/// text, so rewriting the note's own links must not lose the block (REQ-PAT-09).
+#[test]
+fn extraction_plans_when_the_source_note_links_to_what_moves() {
+    for (source_text, kind, line, expected) in [
+        (
+            "# Alpha\n\n## Part one\n\ntext\n\n## Part two\n\nend [[#Part one]]\n",
+            "heading",
+            3,
+            "end [[Gamma#Gamma]]",
+        ),
+        (
+            "# Alpha\n\n## Part one\n\ntext\n\n## Part two\n\nend [[Alpha#Part one]]\n",
+            "heading",
+            3,
+            "end [[Gamma#Gamma]]",
+        ),
+        (
+            "# Alpha\n\n- one\n- two ^two1\n  - kid ^x1\n- three\n\nsee [[#^two1]]\n",
+            "list_item",
+            4,
+            "see [[Gamma#^two1]]",
+        ),
+        (
+            "see [[#^two1]] and [[#^two1|again]]\r\n\r\ntwo ^two1\r\n\r\nlast\r\n",
+            "paragraph",
+            3,
+            "see [[Gamma#^two1]] and [[Gamma#^two1|again]]\r\n\r\n![[Gamma]]\r\n\r\nlast\r\n",
+        ),
+    ] {
+        let vault_dir = tempfile::tempdir().unwrap();
+        let local_dir = tempfile::tempdir().unwrap();
+        fs::write(vault_dir.path().join("Alpha.md"), source_text).unwrap();
+        let vault = Vault::open(vault_dir.path()).unwrap();
+        let catalog = Catalog::open(
+            vault_dir.path(),
+            &local_dir.path().join("catalog-device.json"),
+        )
+        .unwrap();
+        let source_file = vault.read_note("Alpha.md").unwrap();
+        let analysis = analyze(source_text);
+        let fingerprints = catalog.fingerprints("Alpha.md", source_text, &analysis);
+        let ids = catalog
+            .identities_or_provisional(&fingerprints, source_text)
+            .unwrap();
+        let ordinal = analysis
+            .blocks
+            .iter()
+            .position(|block| block.kind == kind && block.line_start == line)
+            .unwrap();
+        let (mut index, _) =
+            crate::index::Index::open(&local_dir.path().join("index.sqlite")).unwrap();
+        index.sync_with_catalog(&vault, &catalog).unwrap();
+
+        let plan = plan_block_extract(
+            &vault,
+            &catalog,
+            &index.reader().unwrap(),
+            BlockExtractRequest {
+                source: BlockRef {
+                    note: "Alpha.md".into(),
+                    block_id: ids[ordinal].clone(),
+                },
+                destination: "Gamma.md".into(),
+                title: "Gamma".into(),
+                skeleton: String::new(),
+                expected_source: source_file.revision,
+                carry_over: Vec::new(),
+            },
+        )
+        .unwrap_or_else(|error| panic!("{source_text:?}: {error}"));
+        let report = commit_block_extract(
+            &vault,
+            &catalog,
+            &local_dir.path().join("move-journals"),
+            plan,
+        )
+        .unwrap();
+
+        assert_eq!(report.state, BlockMoveState::Completed, "{source_text:?}");
+        let after = fs::read_to_string(vault_dir.path().join("Alpha.md")).unwrap();
+        assert!(after.contains(expected), "{source_text:?} became {after:?}");
+        assert!(after.contains("![[Gamma]]"), "{after:?}");
+    }
+}
+
+/// A heading link may name a heading by any tail of its path, as following it does.
+#[test]
+fn extraction_repairs_a_heading_link_that_names_part_of_the_path() {
+    let vault_dir = tempfile::tempdir().unwrap();
+    let local_dir = tempfile::tempdir().unwrap();
+    let source_text = "# Alpha\n\n## Part one\n\ntext\n\n### Sub\n\nmore\n";
+    fs::write(vault_dir.path().join("Alpha.md"), source_text).unwrap();
+    fs::write(
+        vault_dir.path().join("Refs.md"),
+        "[[Alpha#Part one#Sub]] [[Alpha#part ONE#sub|x]] [[Alpha#Sub]] [[Alpha#Alpha#Part one]] [[Alpha#one#Sub]]\n",
+    )
+    .unwrap();
+    let vault = Vault::open(vault_dir.path()).unwrap();
+    let catalog = Catalog::open(
+        vault_dir.path(),
+        &local_dir.path().join("catalog-device.json"),
+    )
+    .unwrap();
+    let source_file = vault.read_note("Alpha.md").unwrap();
+    let analysis = analyze(source_text);
+    let fingerprints = catalog.fingerprints("Alpha.md", source_text, &analysis);
+    let ids = catalog
+        .identities_or_provisional(&fingerprints, source_text)
+        .unwrap();
+    let ordinal = analysis
+        .blocks
+        .iter()
+        .position(|block| block.heading_path.as_deref() == Some("Alpha#Part one"))
+        .unwrap();
+    let (mut index, _) = crate::index::Index::open(&local_dir.path().join("index.sqlite")).unwrap();
+    index.sync_with_catalog(&vault, &catalog).unwrap();
+
+    let plan = plan_block_extract(
+        &vault,
+        &catalog,
+        &index.reader().unwrap(),
+        BlockExtractRequest {
+            source: BlockRef {
+                note: "Alpha.md".into(),
+                block_id: ids[ordinal].clone(),
+            },
+            destination: "Gamma.md".into(),
+            title: "Gamma".into(),
+            skeleton: String::new(),
+            expected_source: source_file.revision,
+            carry_over: Vec::new(),
+        },
+    )
+    .unwrap();
+    commit_block_extract(
+        &vault,
+        &catalog,
+        &local_dir.path().join("move-journals"),
+        plan,
+    )
+    .unwrap();
+
+    assert_eq!(
+        fs::read_to_string(vault_dir.path().join("Refs.md")).unwrap(),
+        "[[Gamma#Gamma#Sub]] [[Gamma#Gamma#Sub|x]] [[Gamma#Gamma#Sub]] [[Gamma#Gamma]] [[Alpha#one#Sub]]\n"
+    );
+}
+
+/// Extracts the section headed `heading_path` of `Alpha.md` into `<title>.md` and returns
+/// the vault folder, which also holds `Refs.md`.
+fn extract_section(
+    source_text: &str,
+    refs: &str,
+    heading_path: &str,
+    title: &str,
+) -> tempfile::TempDir {
+    let vault_dir = tempfile::tempdir().unwrap();
+    let local_dir = tempfile::tempdir().unwrap();
+    fs::write(vault_dir.path().join("Alpha.md"), source_text).unwrap();
+    fs::write(vault_dir.path().join("Refs.md"), refs).unwrap();
+    let vault = Vault::open(vault_dir.path()).unwrap();
+    let catalog = Catalog::open(
+        vault_dir.path(),
+        &local_dir.path().join("catalog-device.json"),
+    )
+    .unwrap();
+    let source_file = vault.read_note("Alpha.md").unwrap();
+    let analysis = analyze(source_text);
+    let fingerprints = catalog.fingerprints("Alpha.md", source_text, &analysis);
+    let ids = catalog
+        .identities_or_provisional(&fingerprints, source_text)
+        .unwrap();
+    let ordinal = analysis
+        .blocks
+        .iter()
+        .position(|block| block.heading_path.as_deref() == Some(heading_path))
+        .unwrap();
+    let (mut index, _) = crate::index::Index::open(&local_dir.path().join("index.sqlite")).unwrap();
+    index.sync_with_catalog(&vault, &catalog).unwrap();
+    let plan = plan_block_extract(
+        &vault,
+        &catalog,
+        &index.reader().unwrap(),
+        BlockExtractRequest {
+            source: BlockRef {
+                note: "Alpha.md".into(),
+                block_id: ids[ordinal].clone(),
+            },
+            destination: format!("{title}.md"),
+            title: title.into(),
+            skeleton: String::new(),
+            expected_source: source_file.revision,
+            carry_over: Vec::new(),
+        },
+    )
+    .unwrap();
+    commit_block_extract(
+        &vault,
+        &catalog,
+        &local_dir.path().join("move-journals"),
+        plan,
+    )
+    .unwrap();
+    vault_dir
+}
+
+/// A link that following resolves to a heading outside the section stays (REQ-PAT-09).
+#[test]
+fn extraction_leaves_a_heading_link_that_resolves_outside_the_section() {
+    let source = "# Log\n\n## Week\n\n### Notes\n\na\n\n# Archive\n\n## Week\n\n### Notes\n\nb [[#Week#Notes]]\n";
+    let refs = "[[Alpha#Week#Notes]] [[Alpha#Notes]] [[Alpha#week]] [[Alpha#Archive#Week#Notes]]\n";
+    let vault_dir = extract_section(source, refs, "Archive", "Gamma");
+    let read = |name: &str| fs::read_to_string(vault_dir.path().join(name)).unwrap();
+    assert_eq!(
+        read("Refs.md"),
+        "[[Alpha#Week#Notes]] [[Alpha#Notes]] [[Alpha#week]] [[Gamma#Gamma#Week#Notes]]\n"
+    );
+    assert!(
+        read("Gamma.md").contains("b [[Alpha#Week#Notes]]"),
+        "{}",
+        read("Gamma.md")
+    );
+}
+
+/// A rewritten Markdown link stays a link: its new fragment is encoded like its path.
+#[test]
+fn extraction_encodes_the_new_fragment_of_a_markdown_link() {
+    let source = "# Alpha\n\n## Sub\n\ntext\n\n### Part one\n\nmore\n";
+    let refs = "[x](Alpha.md#Sub) [y](Alpha.md#Sub#Part%20one) [[Alpha#Sub]]\n";
+    let vault_dir = extract_section(source, refs, "Alpha#Sub", "My Note");
+    assert_eq!(
+        fs::read_to_string(vault_dir.path().join("Refs.md")).unwrap(),
+        "[x](My%20Note.md#My%20Note) [y](My%20Note.md#My%20Note#Part%20one) [[My Note#My Note]]\n"
+    );
+}

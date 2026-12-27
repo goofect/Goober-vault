@@ -2,7 +2,7 @@ import { createEffect, createMemo, createResource, createSignal, For, on, Show }
 import { errorText, host, type PropertyInspector as PropertyInspectorData, type PropertyTarget } from "../../host";
 import { collectPaneDiagnostics } from "./paneDiagnostics";
 import { createFieldControls } from "./inspector/fieldControls";
-import { combined, directAt, fieldPlacementFits, kept, localValue, untypedField, type DirectInspectorRow, type TransitionListDraft } from "./inspector/model";
+import { combined, controlGap, directAt, fieldPlacementFits, kept, localValue, severalLines, untypedField, type DirectInspectorRow, type TransitionListDraft } from "./inspector/model";
 import { PropertyRow } from "./inspector/PropertyRow";
 import { AddPropertySection, InheritedSection, NoteDiagnostics, RuleWarnings, ValueDiagnostics } from "./inspector/sections";
 import { createTransitions } from "./inspector/transitions";
@@ -121,7 +121,7 @@ export function PropertyInspector(props: Props) {
   };
   // A row is rebuilt only when its shape changes; a list row, also when its items do.
   const rows = createMemo(() => new Map(directRows().map((row) => [
-    JSON.stringify([row.field, row.slot, row.readonly, data()?.target, row.field.value_type === "list" ? row.value?.value : null]),
+    JSON.stringify([row.field, row.slot, row.readonly, data()?.target, row.field.value_type === "list" ? row.value?.value : [severalLines(row.value?.value), controlGap(row.field, row.value?.value)]]),
     row,
   ])));
   const indirectRows = () => {

@@ -806,6 +806,9 @@ struct Shared {
     /// content-hash matching makes of them (a moved note whose links were rewritten has
     /// a new hash).
     pending_renames: Mutex<Vec<(String, String)>>,
+    /// New paths of renamed notes whose own links the app rewrote as it moved them. The
+    /// index pass sees only a rename there, so these are reported as changed as well.
+    moved_rewrites: Mutex<HashSet<String>>,
     /// Vault-relative paths the watcher or the app reported since the last pass. A pass
     /// that is not a full reconciliation hashes only these and notes whose size or
     /// modification time changed.
@@ -1660,6 +1663,19 @@ impl Shared {
                 in_app: in_app_renames.contains(&(from.clone(), to.clone())),
             });
         }
+        // After the renames, so an open note has followed to its new path by then.
+        for (from, to) in &renamed {
+            if in_app_renames.contains(&(from.clone(), to.clone()))
+                && self.moved_rewrites.lock().unwrap().remove(to)
+                && !report.changed.iter().any(|(path, _)| path == to)
+                && let Ok(file) = new.read_note(to)
+            {
+                events.push(VaultEvent::FileChanged {
+                    path: to.clone(),
+                    revision: file.revision,
+                });
+            }
+        }
         {
             let mut pending = self.pending_saves.lock().unwrap();
             for (path, revision) in &report.changed {
@@ -2498,6 +2514,7 @@ impl VaultSession {
             sink,
             journal_dir,
             pending_renames: Mutex::new(Vec::new()),
+            moved_rewrites: Mutex::new(HashSet::new()),
             touched: Mutex::new(HashSet::new()),
             watcher_gate: Mutex::new(()),
             last_report: Mutex::new(None),
@@ -2643,6 +2660,7 @@ impl VaultSession {
             sink,
             journal_dir: PathBuf::new(),
             pending_renames: Mutex::new(Vec::new()),
+            moved_rewrites: Mutex::new(HashSet::new()),
             touched: Mutex::new(HashSet::new()),
             watcher_gate: Mutex::new(()),
             last_report: Mutex::new(None),

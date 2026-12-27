@@ -2180,6 +2180,24 @@ describe("room to read (REQ-WRK-28)", () => {
     expect(hostMock.workspaceStateWrite.mock.calls.length).toBe(saves);
   });
 
+  it("still reaches the main area's spaces after a folder is opened, and after another is", async () => {
+    const maximize = vi.fn();
+    const exitMaximizedGroup = vi.fn();
+    mount(1200, 800);
+    Object.assign(dock.api, { exitMaximizedGroup });
+    dock.api.getPanel.mockImplementation((id: string) => id === "main-panel" ? { group: { id: "main-group" }, api: { maximize, setActive: vi.fn() } } : undefined);
+
+    for (const [index, vaultKey] of ["Alpha", "Bravo"].entries()) {
+      setState({ vaultKey });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      toggleFill("main-panel");
+      expect(maximize).toHaveBeenCalledTimes(index + 1);
+      expect(filledSpace()).toEqual({ areaId: "root", groupId: "main-group" });
+      toggleFill();
+      expect(filledSpace()).toBeNull();
+    }
+  });
+
   it("shows and hides a side from a command, and says when there is none", () => {
     mount(1200, 800);
     toggleSide("left");

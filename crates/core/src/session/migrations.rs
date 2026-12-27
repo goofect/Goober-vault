@@ -39,6 +39,10 @@ impl VaultSession {
             )));
         }
         let vault = self.fresh_vault()?;
-        crate::migrate::apply(&vault, &reviewed.id, &self.shared.storage.data_dir)
+        let applied = crate::migrate::apply(&vault, &reviewed.id, &self.shared.storage.data_dir);
+        // The watcher ignores the app's own writes: a pass indexes them and tells open
+        // notes their bytes changed, also after a run that stopped part way.
+        self.reconcile();
+        applied
     }
 }
