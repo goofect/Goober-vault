@@ -39,7 +39,8 @@
   .editor-three-way-message { color: var(--danger); }
   .editor-three-way-footer {
     position: sticky;
-    bottom: 0;
+    /* Flush with the banner's edge: its padding would otherwise show what scrolls under. */
+    bottom: calc(-2.5 * var(--space));
     display: flex;
     flex-wrap: wrap;
     align-items: center;

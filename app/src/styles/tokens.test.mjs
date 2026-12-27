@@ -145,7 +145,9 @@ describe("theme token contract", () => {
     expect(banner).toContain("max-height: 60%;");
     expect(banner).toContain("overflow-auto");
     expect(footer).toContain("position: sticky;");
-    expect(footer).toContain("bottom: 0;");
+    // Flush with the banner's edge, past its padding.
+    expect(banner).toContain("padding-block: calc(2.5 * var(--space));");
+    expect(footer).toContain("bottom: calc(-2.5 * var(--space));");
   });
 
   it("keeps compare text and focus colors readable in both themes", () => {
