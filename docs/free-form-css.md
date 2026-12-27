@@ -248,7 +248,7 @@ These attributes are the supported way to select app parts. The build provides t
 
 | Attribute | Values |
 | ----- | ----- |
-| `data-part` | The frame: `workbench`, `shell` (where the spaces are), `main`, `dock`, `space`, `pane`, `pane-shell`, `pane-tools`, `pane-body`, `floating-layer`, `tab`, `statusbar`. What it holds: `titlebar`, `sidebar`, `editor`, `notetabs`, `notenav`, `start` (the buttons on an empty screen). Over it: `palette`, `palette-options`, `palette-option`, `menu`, `menu-item`, `tooltip` (the name of a picture button) |
+| `data-part` | The frame: `workbench`, `shell` (where the spaces are), `main`, `dock`, `space`, `pane`, `pane-shell`, `pane-tools`, `pane-body`, `floating-layer`, `tab`, `statusbar`. What it holds: `titlebar`, `sidebar`, `editor`, `notetabs`, `notenav`, `pagetabs` (the pages of a note), `start` (the buttons on an empty screen). Over it: `palette`, `palette-options`, `palette-option`, `menu`, `menu-item`, `tooltip` (the name of a picture button) |
 | `data-dialog` | Which dialog: `palette`, `constructor`, `definition`, `migration` |
 | `data-side`, `data-folded`, `data-floating` | A dock's side (`left`, `right`, `top`, `bottom`), a closed dock, and a space that floats |
 | `data-layer` | The window's four layers (`REQ-WRK-62`): `backdrop` (behind everything, empty, for you to paint), `shell` (the frame of spaces and the status bar), `panel` (each space, floating ones too), `overlay` (floating pieces together, menus, tooltips, dialogs, the palette, the style and theme panels, the library) |

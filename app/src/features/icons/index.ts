@@ -101,6 +101,7 @@ export { default as GlowIcon } from "lucide-solid/icons/sun";
 export { default as WindowIcon } from "lucide-solid/icons/app-window";
 export { default as OwnDarkIcon } from "lucide-solid/icons/moon";
 export { default as LinkIcon } from "lucide-solid/icons/link";
+export { default as ListedNoteIcon } from "lucide-solid/icons/file-symlink";
 export { default as ButtonsIcon } from "lucide-solid/icons/mouse-pointer-click";
 export { default as RuleIcon } from "lucide-solid/icons/minus";
 export { default as FloatIcon } from "lucide-solid/icons/picture-in-picture";
