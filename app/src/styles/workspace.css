@@ -284,9 +284,9 @@
     height: calc(var(--row-height) + var(--table-header-extra-height));
     border-right: var(--border-width) solid var(--border-subtle);
   }
-  .query-table-canvas { @apply relative w-full; }
   /* text-overflow does nothing on a flex container, so the words sit in their own box. */
   .query-table-text { @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap; }
+  .query-table-canvas { @apply relative w-full; }
   .query-table-row {
     @apply absolute left-0 top-0 box-border grid w-full;
     min-width: min-content;
@@ -349,7 +349,7 @@
   .query-tree-scroll { @apply relative min-h-0 min-w-0 flex-1 overflow-auto bg-bg; }
   .query-tree-canvas { @apply relative min-w-full; }
   .query-tree-item {
-    @apply absolute left-0 top-0 grid min-w-full items-center gap-2 border-b border-line bg-bg px-2 text-left;
+    @apply absolute left-0 top-0 box-border grid min-w-full items-center gap-2 border-b border-line bg-bg px-2 text-left;
     cursor: pointer;
     grid-template-columns: 1.25rem minmax(8rem, 0.8fr) minmax(0, 1.2fr);
     height: var(--tree-row-height);
