@@ -1717,19 +1717,16 @@ fn run(cli: Cli) -> Result<(), CliError> {
             {
                 return Err(format!("unknown lint '{lint}'; only 'skos' exists").into());
             }
-            let mut options = notes_core::semantic_export::GraphExportOptions::default();
-            if let Some(base) = base {
-                options.base = base;
-            }
-            if let Some(path) = context_file {
-                options.context = Some(
+            let context = context_file
+                .map(|path| {
                     notes_core::semantic_export::load_cached_context(&path)
-                        .map_err(|error| error.to_string())?,
-                );
-            }
+                        .map_err(|error| error.to_string())
+                })
+                .transpose()?;
             let vault = open(&vault)?;
-            options.predicate_iris = naming::predicate_terms(&vault)?;
             let index = open_index(&vault, &index)?;
+            let mut options = naming::graph_options(&vault, &index, base)?;
+            options.context = context;
             let edges = index
                 .export_edges(include_inferred)
                 .map_err(|error| error.to_string())?;
