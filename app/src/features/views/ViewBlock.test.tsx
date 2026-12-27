@@ -305,7 +305,7 @@ describe("view blocks", () => {
     const load = vi.fn<Load>((_cursor, sort) => Promise.resolve(ready("table", sort?.[0]?.dir === "desc"
       ? [row("Alpha/Two.md"), row("Alpha/One.md")]
       : [row("Alpha/One.md"), row("Alpha/Two.md")], { inline: true, caption: null, info: "An inline view has no ID.", body: "{\"kind\":\"table\"}\n" })));
-    const save = vi.fn((_sort: SavedViewSort[] | null) => Promise.resolve({ view: { ...spec("table"), id: "view" }, hash: "h" } as SavedViewDocument));
+    const save = vi.fn((_sort: SavedViewSort[] | null, _name?: string) => Promise.resolve({ view: { ...spec("table"), id: "view" }, hash: "h" } as SavedViewDocument));
     const first = mount(load, { body: "{\"kind\":\"table\"}", save, path: "Sorted.md" });
     await settle();
     expect(first.container.querySelector(".view-block-caption")).toBeNull();
@@ -323,6 +323,12 @@ describe("view blocks", () => {
 
     (first.container.querySelector(".view-block-save") as HTMLButtonElement).click();
     await settle();
+    expect(save).not.toHaveBeenCalled();
+    const form = first.container.querySelector<HTMLFormElement>(".view-block-name")!;
+    form.querySelector("input")!.value = " Open items ";
+    form.requestSubmit();
+    await settle();
+    expect(save.mock.lastCall![1]).toBe("Open items");
     expect(save.mock.lastCall![0]![0]).toEqual({ field: { file: "name" }, dir: "desc" });
     expect(first.container.querySelector(".view-block-save-status")?.textContent).toContain("“view”");
     cleanup?.();

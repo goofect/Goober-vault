@@ -2764,7 +2764,7 @@ Suggestions MUST run off the UI thread and discard answers for an older context.
 
 Citations SHOULD be indexed apart from note links, so a vault can list the notes that cite a work.
 
-- **Done when:** A test to write lists the notes citing one work.
+- **Done when:** `notes_citing_a_work_are_listed_apart_from_note_links` lists the notes citing one work and shows a citation adds no note link, and the reader lists them under an article (`app/src/features/library/library.test.tsx`).
 - **Approval:** approved
 - **Detail:** [Encyclopedia library](encyclopedia-library.md#8-integration-with-the-vault)
 

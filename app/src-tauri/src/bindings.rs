@@ -72,7 +72,7 @@ use notes_core::views::{
 use notes_core::{
     Backlink, BlockAnchor, BlockExtractPlanSummary, BlockMoveChangedNote, BlockMoveDestination,
     BlockMoveFinish, BlockMovePlanSummary, BlockMovePosition, BlockMoveReferrer, BlockMoveReport,
-    BlockMoveState, BlockRef, ConceptCard, ConceptCheck, ConceptLabel, ConceptMapping,
+    BlockMoveState, BlockRef, CitingNote, ConceptCard, ConceptCheck, ConceptLabel, ConceptMapping,
     ConceptQuery, ConceptTerm, Diagnostic, DiagnosticKind, EntryKind, ExistingConcept,
     ExtractInheritedValue, ExtractLostPromotedEdge, HeadingAnchor, Hit, HitKind,
     IncompleteBlockMove, IndexedBlock, InferredEdges, LinkSuggestion, LinkTarget, NewConcept,
@@ -127,6 +127,7 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         CollabState,
         CollabSync,
         Backlink,
+        CitingNote,
         OutgoingLink,
         BlockAnchor,
         BlockMoveDestination,

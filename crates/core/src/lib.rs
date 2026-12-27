@@ -68,11 +68,11 @@ pub use catalog::SchemaResolution;
 pub use error::{Error, Result};
 pub use formula::{FormulaDiagnostic, FormulaResult, FormulaSeverity, FormulaValue};
 pub use index::{
-    Backlink, BlockAnchor, BlockRef, EmbedSlice, ExtractInheritedValue, ExtractLostPromotedEdge,
-    HeadingAnchor, IndexedBlock, InferredEdgeRow, InferredEdges, LinkSuggestion, NoteAnchors,
-    NoteBadge, NoteBlocks, NoteOverlay, OutgoingLink, OverlayAssertion, OverlayConcept,
-    OverlayDirection, OverlayEntityRef, OverlayInferredEdge, OverlayLabel, OverlayQualifier,
-    OverlayRedirect, OverlayTraceStep, PropertyKey, TagCount,
+    Backlink, BlockAnchor, BlockRef, CitingNote, EmbedSlice, ExtractInheritedValue,
+    ExtractLostPromotedEdge, HeadingAnchor, IndexedBlock, InferredEdgeRow, InferredEdges,
+    LinkSuggestion, NoteAnchors, NoteBadge, NoteBlocks, NoteOverlay, OutgoingLink,
+    OverlayAssertion, OverlayConcept, OverlayDirection, OverlayEntityRef, OverlayInferredEdge,
+    OverlayLabel, OverlayQualifier, OverlayRedirect, OverlayTraceStep, PropertyKey, TagCount,
 };
 pub use index::{
     DEFAULT_TRAVERSE_DEPTH, ExportEdge, MAX_TRAVERSE_DEPTH, MAX_TRAVERSE_NODES, OntologyScheme,

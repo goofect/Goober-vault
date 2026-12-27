@@ -31,6 +31,15 @@ pub(crate) async fn link_backlinks(
 }
 
 #[tauri::command]
+pub(crate) async fn link_citing_notes(
+    work_id: String,
+    state: State<'_, AppState>,
+) -> HostResult<Vec<notes_core::CitingNote>> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.citing_notes(&work_id)).await??)
+}
+
+#[tauri::command]
 pub(crate) async fn link_outgoing(
     path: String,
     state: State<'_, AppState>,

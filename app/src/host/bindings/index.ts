@@ -31,6 +31,7 @@ export type * from "./CanvasNodeKind";
 export type * from "./CanvasPosition";
 export type * from "./CatalogDeviceState";
 export type * from "./CatalogSyncState";
+export type * from "./CitingNote";
 export type * from "./CloseRequest";
 export type * from "./CloseRequestKind";
 export type * from "./CollabState";

@@ -662,6 +662,7 @@ pub fn run(started: Instant) {
             commands::lookup::search,
             commands::lookup::link_resolve,
             commands::lookup::link_backlinks,
+            commands::lookup::link_citing_notes,
             commands::lookup::link_outgoing,
             commands::lookup::link_suggest,
             commands::lookup::link_suggest_for_note,
