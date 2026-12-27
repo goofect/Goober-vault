@@ -143,7 +143,7 @@ export function Backlinks(props: { path: string }) {
               const source = () => group()?.[0] ?? "";
               const refs = () => group()?.[1] ?? [];
               const numbers = () => {
-                const values = refs().map((link) => link.line);
+                const values = [...new Set(refs().map((link) => link.line))];
                 if (values.length === 1) return `line ${values[0]}`;
                 if (values.length > 4) return `lines ${values.slice(0, 3).join(", ")}… (${values.length})`;
                 return `lines ${values.join(", ")}`;

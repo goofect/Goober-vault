@@ -84,7 +84,7 @@ export interface ViewBlockProps {
   /** Runs the block in the core; `cursor` pages and `sort` is the session sort. */
   load: (cursor: string | null, sort: SavedViewSort[] | null) => Promise<ViewBlockResult>;
   /** Save as view, for an inline spec in a live block. */
-  save?: (sort: SavedViewSort[] | null) => Promise<SavedViewDocument>;
+  save?: (sort: SavedViewSort[] | null, name?: string) => Promise<SavedViewDocument>;
   onOpenEntry?: (row: QueryRow) => void;
   /** Called when the drawn height may have changed. */
   onChange?: () => void;
@@ -93,6 +93,7 @@ export interface ViewBlockProps {
 export function ViewBlock(props: ViewBlockProps) {
   const [state, setState] = createSignal<BlockState>({ status: "loading" });
   const [saveStatus, setSaveStatus] = createSignal<string | null>(null);
+  const [naming, setNaming] = createSignal(false);
   const [moveStatus, setMoveStatus] = createSignal<string | null>(null);
   const key = sortKey(props.path, props.body);
   let alive = true;
@@ -198,11 +199,12 @@ export function ViewBlock(props: ViewBlockProps) {
     load();
   }
 
-  async function saveAsView() {
+  async function saveAsView(name?: string) {
     if (!props.save) return;
+    setNaming(false);
     setSaveStatus("Saving…");
     try {
-      const saved = await props.save(sort());
+      const saved = await props.save(sort(), name);
       if (alive) setSaveStatus(`Saved as view “${saved.view.id}”.`);
     } catch (error: unknown) {
       if (alive) setSaveStatus(`The view could not be saved: ${errorText(error)}`);
@@ -243,7 +245,21 @@ export function ViewBlock(props: ViewBlockProps) {
                   <span class="view-block-info" role="note" title={info(ready())} aria-label={info(ready())}>ⓘ</span>
                 </Show>
                 <Show when={props.mode === "live" && props.save && ready().inline}>
-                  <IconButton class="view-block-save" label="Save as view" icon={SaveViewIcon} press={() => void saveAsView()} />
+                  <IconButton class="view-block-save" label="Save as view" icon={SaveViewIcon} press={() => {
+                    // A captioned block has its name already.
+                    if (ready().caption) void saveAsView();
+                    else setNaming((open) => !open);
+                  }} />
+                </Show>
+                <Show when={naming()}>
+                  <form class="view-block-name" onSubmit={(event) => {
+                    event.preventDefault();
+                    const name = new FormData(event.currentTarget).get("name");
+                    void saveAsView(String(name ?? "").trim());
+                  }} onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); setNaming(false); } }}>
+                    <input name="name" aria-label="Name of the view" placeholder="Name" autocomplete="off" required
+                      ref={(input) => queueMicrotask(() => input.focus())} />
+                  </form>
                 </Show>
                 <Show when={saveStatus()}>
                   <span class="view-block-save-status" role="status">{saveStatus()}</span>
@@ -279,6 +295,7 @@ export function ViewBlock(props: ViewBlockProps) {
                       rows={ready().rows}
                       edges={ready().edges}
                       focusedNote={props.path}
+                      wholeWhenUnrelated
                       onOpenEntry={open}
                     />
                   )}

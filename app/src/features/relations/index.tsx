@@ -22,7 +22,10 @@ export function openRelations(name?: string) {
   document.body.append(dialog);
   const dispose = render(() => (
     <>
-      <IconButton class="relations-close" label="Close" icon={CloseIcon} press={() => dialog.close()} />
+      <div class="relations-head">
+        <h2>Relations</h2>
+        <IconButton label="Close" icon={CloseIcon} press={() => dialog.close()} />
+      </div>
       <RelationsPanel />
     </>
   ), dialog);

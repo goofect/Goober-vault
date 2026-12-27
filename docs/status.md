@@ -15,7 +15,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | ID | State | Evidence |
 | --- | --- | --- |
 | REQ-STO-01 | built | The vault and classification tests pass (CI); refusing a network drive is checked only by the opt-in `storage_detection_platform_probe` |
-| REQ-STO-02 | not built | Such a folder raises a warning (`index_sync_root_diagnostic`) and is still used |
+| REQ-STO-02 | verified | `declared_sync_root_is_reported_by_session_startup` passes: an index folder in a declared sync root is refused (CI) |
 | REQ-STO-03 | verified | `sqlite_version_policy_requires_3_54_1_or_later`, `linked_bundled_sqlite_meets_the_wal_reset_floor`, `the_bundled_sqlite_meets_the_version_rule`, `the_lockfile_has_one_sqlite_binding_at_the_required_versions` (CI) |
 | REQ-STO-04 | verified | `index_and_reader_connections_use_the_safe_sqlite_profile`, `draft_store_uses_the_supported_sqlite_floor_and_safe_profile` (CI) |
 | REQ-STO-05 | verified | `one_writer_takes_saves_from_many_threads_while_readers_search`, `reader_connection_cannot_write`, `parallel_indexing_matches_parsing_one_note_at_a_time` (CI) |
@@ -28,7 +28,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-STO-12 | verified | `token_matches_only_the_issued_bytes`, `deletion_token_matches_only_an_absent_path`, `app_saves_are_reported_as_saves_not_external_changes` (CI) |
 | REQ-STO-13 | verified | `reading_an_unavailable_note_keeps_its_indexed_blocks`, `rebuilding_with_an_unavailable_note_keeps_its_effective_cache_and_block_identity`, `unavailable_source_note_does_not_become_a_relink_review`, release gate 3 (`gate_sync_resilience`) (CI) |
 | REQ-STO-14 | built | Hydration workers and the download diagnostic exist; no test checks the bound |
-| REQ-STO-15 | not built | No check for a 0-byte overwrite was found |
+| REQ-STO-15 | verified | `a_note_emptied_from_outside_is_flagged_until_it_has_text_again` passes (CI) |
 | REQ-STO-16 | verified | `layered_cloud_and_syncthing_roots_produce_a_vault_warning`, `finds_markers_known_roots_and_dropbox_configuration` (CI) |
 | REQ-STO-17 | verified | `any_subset_of_artifacts_is_survivable`, `conflict_copies_are_flagged_and_left_in_place`, `conflict_copies_need_an_original_beside_them_and_case_collisions_are_flagged`, release gate 3 (`gate_sync_resilience`) (CI) |
 | REQ-STO-18 | verified | `sync_settings_declare_roots_and_add_or_remove_conflict_patterns`, `sync_settings_reload_when_the_file_changes`, `remembering_the_index_folder_keeps_other_keys_and_never_replaces_a_broken_file` (CI) |
@@ -36,7 +36,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-STO-20 | verified | `import_and_export_leave_the_source_untouched`, `import_preserves_hidden_files_and_never_follows_symlinks_or_overwrites`, `a_copy_that_fails_verification_is_reported_and_not_left_behind` (CI) |
 | REQ-STO-21 | verified | `obsidian_export_excludes_app_data_and_backup_verifies_manifest` (CI) |
 | REQ-STO-22 | verified | `default_workspace_backup_covers_every_declared_app_data_area`, `draft_snapshot_is_off_by_default_listed_with_the_vault_and_verified`, `a_backup_that_fails_verification_is_an_error` (CI) |
-| REQ-STO-23 | not built | No such warning was found |
+| REQ-STO-23 | verified | `syncthing_conflict_copies_among_app_files_are_warned_about` passes (CI) |
 | REQ-STO-24 | not built | The policy is not set; `SF_DATALESS` is checked before reading |
 | REQ-STO-25 | verified | `the_index_the_app_builds_is_the_contract_schema` (CI) |
 | REQ-STO-26 | verified | `a_rename_into_a_linked_folder_is_refused_and_changes_nothing`, `a_rename_out_of_a_folder_that_became_a_link_is_refused`, `undo_is_refused_when_the_old_folder_became_a_link`, `undo_is_refused_when_what_moved_is_now_behind_a_link`, `finishing_or_undoing_a_rename_never_rewrites_through_a_linked_folder` |
@@ -102,7 +102,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-PAT-08 | verified | `dismiss_before_the_commit_point_drops_only_the_journal`, `extract_recovery_rolls_forward_after_the_create_only_commit_point`, `dismiss_after_the_commit_point_keeps_both_copies_and_moves_the_identity`, `recovery_never_removes_a_block_edited_after_the_commit` (CI) |
 | REQ-PAT-09 | verified | `extract_heading_to_new_note_shifts_headings_heals_links_and_keeps_block_ids`, `extracting_a_heading_makes_a_note_beside_the_source_and_leaves_an_embed` (CI) |
 | REQ-PAT-10 | verified | `parses_declared_templates_without_expanding_them`, `keeps_unicode_constructor_templates_literal`, `template_values_that_look_like_templates_are_inserted_as_written` (CI) |
-| REQ-PAT-11 | not built | The shared syntax spec has a block `$$` case only |
+| REQ-PAT-11 | verified | `a_link_in_a_padded_table_cell_keeps_its_own_byte_range`, `a_wikilink_after_same_line_display_math_is_still_a_link`, `every_wikilink_in_a_front_matter_list_is_a_link` pass (CI) |
 | REQ-PAT-12 | waiting | The spike has not been run |
 | REQ-PAT-13 | verified | `moving_a_tab_nested_item_keeps_its_sibling`, `extracting_a_nested_item_keeps_the_list_around_it`, `a_move_that_would_change_a_remaining_block_is_refused`, `recovery_leaves_a_block_whose_removal_would_now_change_others` (CI) |
 | REQ-PAT-14 | verified | `moving_a_nested_item_with_children_completes`, `a_destination_ending_in_an_unclosed_fence_or_comment_is_refused`, `a_change_inside_a_list_item_is_refused` (CI) |
@@ -182,12 +182,13 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-ONT-34 | verified | `adding_a_concept_keeps_every_existing_byte`, `a_concept_is_refused_when_the_file_cannot_take_it_and_nothing_is_written`, `a_new_scheme_does_not_take_the_id_of_a_vocabulary_pack_scheme` (CI) |
 | REQ-ONT-35 | verified | `a_typed_link_states_its_relation_wherever_it_is_written`, `one_written_link_states_one_relation`, `a_typed_link_is_a_property_of_its_note_and_follows_edits`, `a_rename_of_a_typed_link_keeps_its_relation`, `comrak_meets_the_shared_syntax_spec` |
 | REQ-ONT-36 | verified | `a_typed_link_takes_qualifiers_and_declared_rules`, `what_is_said_under_a_relation_is_checked_and_never_refused` |
-| REQ-ONT-37 | verified | `a_mapping_file_is_used_whole_or_not_at_all`, `what_cannot_be_mapped_is_reported_and_never_guessed` |
-| REQ-ONT-38 | verified | `a_note_id_carries_its_relations_and_still_finds_the_note`, `a_note_name_carries_relations_and_any_copy_of_it_finds_the_note`, `trig_and_note_id_carry_the_relations_and_an_old_id_still_finds_its_note`, `an_exported_address_stays_when_relations_change` |
+| REQ-ONT-37 | verified | `a_mapping_file_is_used_whole_or_not_at_all`, `what_cannot_be_mapped_is_reported_and_never_guessed`, `an_undeclared_prefix_is_reported_and_never_written`, `a_misspelled_mapping_key_skips_the_file` |
+| REQ-ONT-38 | verified | `a_note_id_carries_its_relations_and_still_finds_the_note`, `a_note_name_carries_relations_and_any_copy_of_it_finds_the_note`, `trig_and_note_id_carry_the_relations_and_an_old_id_still_finds_its_note`, `an_exported_address_stays_when_relations_change`, `a_note_id_does_not_change_with_the_base_or_the_mapping_file` |
 | REQ-ONT-39 | verified | `statements_carry_subject_predicate_object_graph_and_term`, `trig_and_note_id_carry_the_relations_and_an_old_id_still_finds_its_note` |
 | REQ-ONT-40 | verified | `a_deprecated_or_abstract_relation_warns_where_it_is_written`, `max_and_target_max_count_each_end`, `min_reaches_a_note_in_the_domain_that_names_nothing`, `qualifier_values_bounds_and_a_closed_list_are_checked` |
 | REQ-ONT-41 | verified | `the_relations_list_has_declared_and_written_relations_with_their_uses`, `saving_a_relation_schema_keeps_the_rest_and_refuses_a_new_problem`, `deleting_a_relation_forgets_it_elsewhere_and_leaves_notes_alone`, `RelationsPanel.test.tsx`; tried in the real app on Linux |
 | REQ-ONT-42 | verified | `renaming_a_relation_previews_then_rewrites_every_place_it_is_written`, `a_rename_skips_what_it_would_merge_and_refuses_a_stale_preview`, `RelationsPanel.test.tsx`; tried in the real app on Linux |
+| REQ-ONT-43 | verified | `a_mapping_file_is_read_as_sssom_writes_it`, `an_invalid_mapping_file_is_reported_and_gives_no_rows`, `a_row_naming_a_missing_or_retired_concept_is_reported`, `a_mapping_file_is_exported_with_why_each_row_is_there`, `a_concept_card_shows_its_labels_replacement_and_mappings_both_ways`, `ConceptCardDialog.test.tsx` |
 
 ## VUE: Queries and views
 
@@ -226,6 +227,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-VUE-31 | verified | "ends an open menu inside its panel" (`SavedViewPanel.test.tsx`) (CI); seen under two test themes in the running app on Linux |
 | REQ-VUE-32 | verified | "draws a list as a table without writing, and save keeps what is shown" (`SavedViewPanel.test.tsx`), `saving_an_expression_panel_resolves_its_source_from_the_layout` (CI) |
 | REQ-VUE-33 | verified | `a_filter_keeps_the_panel_rows_that_hold_its_text`, "narrows a list by typed text through the core, and closing the box restores it" (`SavedViewPanel.test.tsx`) (CI) |
+| REQ-VUE-34 | verified | `the_blocks_the_insert_dialog_writes_are_read`, "insert a view" (`InsertViewDialog.test.tsx`) |
 
 ## EDT: Editor and inspector
 
@@ -336,7 +338,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-EXT-08 | verified | `racing_patch_commands_with_one_revision_produce_one_save_and_one_conflict` (CI) |
 | REQ-EXT-09 | verified | `migrations_from_the_app_apply_only_the_reviewed_plan`, `concurrent_apply_processes_record_one_migration_result` (CI) |
 | REQ-EXT-10 | verified | `concurrent_context_compiles_return_identical_bytes`, `context_max_chars_cuts_between_blocks_and_reports_left_out_counts`, `a_context_lens_adds_inferred_edges_only_when_asked_and_respects_its_hop_limit` (CI) |
-| REQ-EXT-11 | verified | `turtle_round_trips_every_edge_including_awkward_paths`, `a_context_url_is_refused_and_never_fetched`, `csv_edges_lists_stored_edges_and_adds_inferred_ones_on_request` (CI) |
+| REQ-EXT-11 | verified | `turtle_round_trips_every_edge_including_awkward_paths`, `a_context_url_is_refused_and_never_fetched`, `csv_edges_lists_stored_edges_and_adds_inferred_ones_on_request` (CI), `turtle_and_json_ld_carry_the_same_edges` |
 | REQ-EXT-12 | verified | `the_skos_lint_is_opt_in_and_never_changes_the_exit_code` (CI) |
 | REQ-EXT-13 | waiting | Deferred |
 
@@ -366,5 +368,5 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-LIB-06 | built | A `ref:` link is external to the index; no test names the counts |
 | REQ-LIB-07 | verified | `excerpts_quote_and_credit` (CI) |
 | REQ-LIB-08 | verified | "drops an answer that a newer question overtook" in `library.test.tsx` (CI) |
-| REQ-LIB-09 | not built | No `reference_links` table exists |
+| REQ-LIB-09 | verified | `notes_citing_a_work_are_listed_apart_from_note_links`; `library.test.tsx` |
 | REQ-LIB-10 | waiting | Deferred |

@@ -162,6 +162,77 @@ fn an_exported_address_stays_when_relations_change() {
 }
 
 #[test]
+fn a_note_id_does_not_change_with_the_base_or_the_mapping_file() {
+    let folder = Folder::new(&[("Alpha.md", ALPHA), ("Bravo.md", BRAVO)]);
+    let ids =
+        |names: BTreeMap<String, NoteName>| names.into_values().map(|n| n.id).collect::<Vec<_>>();
+    let before = ids(folder.mapped().2);
+    for mapping in [
+        "{}",
+        r#"{"base":"https://other.invalid/","prefixes":{"ex":"https://other.invalid/ns#"}}"#,
+    ] {
+        std::fs::write(folder.dir.path().join(MAPPING_PATH), mapping).unwrap();
+        assert_eq!(ids(folder.mapped().2), before, "{mapping}");
+    }
+}
+
+#[test]
+fn an_undeclared_prefix_is_reported_and_never_written() {
+    let folder = Folder::new(&[
+        ("Alpha.md", "---\ncode: a1\n---\n[[odd:: Bravo]]\n"),
+        ("Bravo.md", ""),
+    ]);
+    std::fs::write(
+        folder.dir.path().join(".notes-app/predicates.json"),
+        r#"{"odd":{"term":"nope:odd"}}"#,
+    )
+    .unwrap();
+    let (trig, report, _) = folder.mapped();
+    assert!(!trig.contains("<nope:"), "{trig}");
+    assert!(
+        trig.contains("<https://example.org/predicate/odd>"),
+        "{trig}"
+    );
+    assert!(
+        report.iter().any(|line| line.contains("'nope:odd'")),
+        "{report:?}"
+    );
+}
+
+#[test]
+fn a_list_keeps_its_text_and_an_unresolved_qualifier_link_is_reported() {
+    let folder = Folder::new(&[
+        (
+            "Alpha.md",
+            "---\nmixed: [\"[[Bravo]]\", \"plain text\"]\n---\n- [[supports:: Bravo]]\n  - gone:: [[Nowhere]]\n",
+        ),
+        ("Bravo.md", ""),
+    ]);
+    let (trig, report, _) = folder.mapped();
+    assert!(trig.contains("\"plain text\""), "{trig}");
+    assert!(!trig.contains("Nowhere"), "{trig}");
+    assert!(
+        report.iter().any(|line| line.contains("Qualifier 'gone'")),
+        "{report:?}"
+    );
+}
+
+#[test]
+fn a_misspelled_mapping_key_skips_the_file() {
+    for bad in [
+        r#"{"properties":{"title":{"trem":"ex:title"}}}"#,
+        r#"{"subjects":[{"schema":"item","type":["ex:Item"]}]}"#,
+    ] {
+        let mapping = Mapping::from_bytes(bad.as_bytes());
+        assert!(
+            mapping.diagnostics[0].contains("is not a known key"),
+            "{:?}",
+            mapping.diagnostics
+        );
+    }
+}
+
+#[test]
 fn what_cannot_be_mapped_is_reported_and_never_guessed() {
     let folder = Folder::new(&[
         ("Alpha.md", "---\ncode: same\n---\n[[supports:: Missing]]\n"),
@@ -271,5 +342,42 @@ fn what_is_said_under_a_relation_is_checked_and_never_refused() {
             .filter(|d| d.message.contains("leads back to itself"))
             .count(),
         2
+    );
+}
+
+#[test]
+fn a_mapping_file_is_exported_with_why_each_row_is_there() {
+    let folder = Folder::new(&[("Alpha.md", "Alpha\n")]);
+    std::fs::create_dir_all(folder.dir.path().join(".notes-app/mappings")).unwrap();
+    let mut facts = folder.index.reader().unwrap().mapping_facts(false).unwrap();
+    std::fs::write(
+        folder.dir.path().join(".notes-app/mappings/own.sssom.tsv"),
+        "#curie_map:\n#  other: https://other.example/\n\
+         subject_id\tpredicate_id\tobject_id\tmapping_justification\tpredicate_modifier\n\
+         topics:alpha\tskos:exactMatch\tother:A\tsemapv:ManualMappingCuration\t\n\
+         topics:alpha\tskos:exactMatch\tother:B\tsemapv:ManualMappingCuration\tNot\n\
+         topics:alpha\tskos:exactMatch\tnope:C\tsemapv:ManualMappingCuration\t\n",
+    )
+    .unwrap();
+    facts.concepts.insert("concept:topics:alpha".into(), None);
+    facts.correspondences = crate::correspondences::Correspondences::load(folder.dir.path());
+    let mapping = Mapping::load(folder.dir.path()).unwrap();
+    let predicates = PredicateRegistry::load(folder.dir.path()).unwrap();
+    let mut mapped = Mapped::new(&mapping, &predicates, &facts);
+    let trig = mapped.trig();
+    let triple = "<https://example.org/concept/topics%3Aalpha> \
+                  <http://www.w3.org/2004/02/skos/core#exactMatch> <https://other.example/A> .";
+    assert!(trig.contains(triple), "{trig}");
+    assert!(trig.contains(
+        "<https://w3id.org/sssom/mapping_justification> \
+         <https://w3id.org/semapv/vocab/ManualMappingCuration>"
+    ));
+    assert!(!trig.contains("https://other.example/B"));
+    assert!(mapped.report.iter().any(|line| line.contains("'nope:C'")));
+    assert!(
+        mapped
+            .report
+            .iter()
+            .any(|line| line.ends_with("left out: 1."))
     );
 }

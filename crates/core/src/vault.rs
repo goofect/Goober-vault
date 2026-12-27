@@ -235,6 +235,39 @@ fn conflict_copy_diagnostic(copy: &str, original: &str, provider: &str) -> Diagn
     }
 }
 
+/// The app's own files hold state that belongs together, so a Syncthing conflict copy among
+/// them means two devices edited it apart and the set may now disagree (REQ-STO-23). The walk
+/// does not list `.notes-app`, so it is read here.
+fn metadata_conflict_diagnostic(root: &Path) -> Option<Diagnostic> {
+    let mut copies = WalkDir::new(root.join(".notes-app"))
+        .follow_links(false)
+        .into_iter()
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.file_type().is_file())
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .contains(".sync-conflict-")
+        })
+        .filter_map(|entry| {
+            let relative = entry.path().strip_prefix(root).ok()?;
+            Some(relative.to_string_lossy().replace('\\', "/"))
+        })
+        .collect::<Vec<_>>();
+    copies.sort();
+    let first = copies.first()?.clone();
+    Some(Diagnostic {
+        message: format!(
+            "Syncthing kept two versions of {} of this vault's app files, so edits made while devices were offline may no longer agree with each other. Compare each copy with its original: {}.",
+            copies.len(),
+            copies.join(", ")
+        ),
+        path: first,
+        kind: DiagnosticKind::MetadataConflict,
+    })
+}
+
 /// Records case collisions, and conflict copies whose original exists beside them with
 /// different content (D51). A name match alone never decides. Sizes come from the walk;
 /// same-size notes are returned so the indexed hashes can decide.
@@ -447,6 +480,7 @@ impl Vault {
 
         let conflict_candidates =
             record_path_diagnostics(&entries, &meta, &by_path, conflict_patterns, &mut issues);
+        issues.list.extend(metadata_conflict_diagnostic(&root));
         let possibly_remote = possibly_remote
             || crate::storage::filesystem_kind(&root).possibly_remote()
             || crate::storage::has_cloud_attributes_above(&root);
@@ -1001,5 +1035,33 @@ mod respelling_tests {
         assert!(vault.confirms_note_gone("Target.md"));
         assert!(!vault.confirms_note_gone("target.md"));
         assert!(!vault.confirms_note_gone("Other.md"));
+    }
+
+    #[test]
+    fn syncthing_conflict_copies_among_app_files_are_warned_about() {
+        let dir = tempfile::tempdir().unwrap();
+        let themes = dir.path().join(".notes-app/themes");
+        std::fs::create_dir_all(&themes).unwrap();
+        std::fs::write(themes.join("a.json"), "{}").unwrap();
+        let warned = |root: &Path| {
+            Vault::open(root)
+                .unwrap()
+                .diagnostics()
+                .into_iter()
+                .filter(|issue| issue.kind == DiagnosticKind::MetadataConflict)
+                .map(|issue| issue.path)
+                .collect::<Vec<_>>()
+        };
+        assert!(warned(dir.path()).is_empty());
+
+        std::fs::write(
+            themes.join("a.sync-conflict-20261207-101500-ABCDEF7.json"),
+            "{}",
+        )
+        .unwrap();
+        assert_eq!(
+            warned(dir.path()),
+            [".notes-app/themes/a.sync-conflict-20261207-101500-ABCDEF7.json"]
+        );
     }
 }

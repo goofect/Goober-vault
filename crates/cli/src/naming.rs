@@ -1,12 +1,12 @@
 //! The ontological mapping from the command line: RDF export and note IDs (REQ-ONT-38,
 //! REQ-ONT-39). Reads the vault and an existing index, and writes neither.
 
-use std::collections::BTreeMap;
-
 use notes_core::Vault;
+use notes_core::correspondences::Correspondences;
 use notes_core::index::IndexReader;
 use notes_core::mapping::{GraphFacts, Mapped, Mapping, stored_note_id};
 use notes_core::predicates::PredicateRegistry;
+use notes_core::semantic_export::GraphExportOptions;
 
 fn inputs(
     vault: &Vault,
@@ -18,21 +18,42 @@ fn inputs(
         .and_then(|mapping| mapping.with_base(base))
         .map_err(|error| error.to_string())?;
     let predicates = PredicateRegistry::load(vault.root()).map_err(|error| error.to_string())?;
-    let facts = index
+    let mut facts = index
         .mapping_facts(include_inferred)
         .map_err(|error| error.to_string())?;
+    facts.correspondences = Correspondences::load(vault.root());
     Ok((mapping, predicates, facts))
 }
 
-/// The relation terms of a Turtle or JSON-LD export: the schemes' `rdf_map`, overridden by a
-/// relation's declared `term`.
-pub fn predicate_terms(vault: &Vault) -> Result<BTreeMap<String, String>, String> {
-    let mut terms = notes_core::semantic_export::load_rdf_maps(vault.root())
+/// How a Turtle or JSON-LD export names things, the same as `trig-1.1` does: the base, the
+/// relation terms and each note's URI.
+pub fn graph_options(
+    vault: &Vault,
+    index: &IndexReader,
+    base: Option<String>,
+) -> Result<GraphExportOptions, String> {
+    let (mapping, predicates, facts) = inputs(vault, index, base, false)?;
+    let mut predicate_iris = notes_core::semantic_export::load_rdf_maps(vault.root())
         .map_err(|error| error.to_string())?;
-    let mapping = Mapping::load(vault.root()).map_err(|error| error.to_string())?;
-    let predicates = PredicateRegistry::load(vault.root()).map_err(|error| error.to_string())?;
-    terms.extend(mapping.declared_terms(&predicates));
-    Ok(terms)
+    predicate_iris.extend(mapping.declared_terms(&predicates));
+    let mapped = Mapped::new(&mapping, &predicates, &facts);
+    let note_iris = facts
+        .notes
+        .iter()
+        .filter_map(|note| {
+            let name = mapped.note_name(&note.id)?;
+            Some((note.path.clone(), name.iri.clone()))
+        })
+        .collect();
+    for message in &mapped.report {
+        eprintln!("mapping\t{message}");
+    }
+    Ok(GraphExportOptions {
+        base: mapping.base().to_string(),
+        context: None,
+        predicate_iris,
+        note_iris,
+    })
 }
 
 /// Prints the vault as TriG 1.1. What could not be mapped as declared goes to stderr.

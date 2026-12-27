@@ -6,4 +6,8 @@ export type ViewBlockSaveRequest = { path: string, target: ViewBlockTarget,
 /**
  * The widget's session sort, written as the saved view's sort when present.
  */
-sort: Array<SavedViewSort> | null, today: string, };
+sort: Array<SavedViewSort> | null,
+/**
+ * What the person called the view; the block's own `name` when absent.
+ */
+name?: string, today: string, };

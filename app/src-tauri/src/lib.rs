@@ -1,6 +1,8 @@
 //! Thin Tauri Host API over the window-independent notes-core.
 
 pub mod bindings;
+#[cfg(target_os = "macos")]
+mod mac_text;
 mod constructor_create {
     use tauri::State;
     use tauri::async_runtime::spawn_blocking;
@@ -462,6 +464,8 @@ fn index_location_needed(error: &dyn std::fmt::Display) -> HostError {
 }
 
 pub fn run(started: Instant) {
+    #[cfg(target_os = "macos")]
+    mac_text::keep_typed_text();
     let (frame_changed, frame_changes) = std::sync::mpsc::channel();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -658,6 +662,7 @@ pub fn run(started: Instant) {
             commands::lookup::search,
             commands::lookup::link_resolve,
             commands::lookup::link_backlinks,
+            commands::lookup::link_citing_notes,
             commands::lookup::link_outgoing,
             commands::lookup::link_suggest,
             commands::lookup::link_suggest_for_note,
@@ -686,6 +691,7 @@ pub fn run(started: Instant) {
             commands::definitions::relation_rename,
             commands::definitions::type_define,
             commands::definitions::concept_field_takes,
+            commands::definitions::concept_card,
             commands::definitions::concept_check,
             commands::definitions::concept_add,
             commands::overlay::note_overlay,
@@ -820,6 +826,7 @@ mod command_registry_tests {
             "relation_rename",
             "type_define",
             "concept_field_takes",
+            "concept_card",
             "concept_check",
             "concept_add",
             "context_compile",

@@ -443,6 +443,19 @@ where
         self.run_saved_view_cancellable(vault, request, &|| false)
     }
 
+    /// The choices a schema declares for `key`, in their declared order. A failed read only
+    /// leaves the columns in value order.
+    fn declared_choices(&self, key: &str) -> Vec<Value> {
+        self.conn
+            .prepare_cached(
+                "SELECT enum_json FROM field_rules WHERE key=?1 AND enum_json<>'[]' ORDER BY enum_json LIMIT 1",
+            )
+            .and_then(|mut statement| statement.query_row([key], |row| row.get::<_, String>(0)))
+            .ok()
+            .and_then(|json| serde_json::from_str(&json).ok())
+            .unwrap_or_default()
+    }
+
     pub(crate) fn run_saved_view_cancellable(
         &self,
         vault: &Vault,
@@ -771,6 +784,31 @@ where
                     });
                 }
             }
+            // Columns keep their places when a card moves: the declared choices in their
+            // order, then other values in order, then the notes without one.
+            let declared = self.declared_choices(field);
+            let rank = |value: &Option<Value>| match value {
+                Some(value) => declared
+                    .iter()
+                    .position(|choice| choice == value)
+                    .map_or((1, 0), |at| (0, at)),
+                None => (2, 0),
+            };
+            groups.sort_by(|a, b| {
+                rank(&a.value)
+                    .cmp(&rank(&b.value))
+                    .then_with(|| match (&a.value, &b.value) {
+                        (Some(Value::Number(a)), Some(Value::Number(b))) => a
+                            .as_f64()
+                            .unwrap_or_default()
+                            .total_cmp(&b.as_f64().unwrap_or_default()),
+                        (Some(a), Some(b)) => a
+                            .to_string()
+                            .to_lowercase()
+                            .cmp(&b.to_string().to_lowercase()),
+                        _ => std::cmp::Ordering::Equal,
+                    })
+            });
             groups
         });
         let visible_ids = page_rows

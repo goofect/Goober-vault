@@ -258,7 +258,7 @@ The app's SQLite databases (`index.sqlite`, `drafts.sqlite`) MUST be kept in a l
 
 The app's SQLite databases MUST NOT be kept inside a sync-managed folder.
 
-- **Done when:** A test to write shows that an index folder inside a declared sync root is refused.
+- **Done when:** `declared_sync_root_is_reported_by_session_startup` passes.
 - **Approval:** approved
 - **Detail:** [Storage and sync](spec/storage-and-sync.md#where-the-databases-live)
 
@@ -362,7 +362,7 @@ Placeholder files MUST hydrate on demand with bounded concurrency and visible pr
 
 A suspicious 0-byte overwrite MUST be flagged, without silently wiping the note's index history.
 
-- **Done when:** A test to write empties an indexed note from outside and sees a flag.
+- **Done when:** `a_note_emptied_from_outside_is_flagged_until_it_has_text_again` passes.
 - **Approval:** approved
 - **Detail:** [Storage and sync](spec/storage-and-sync.md#cloud-placeholders)
 
@@ -426,7 +426,7 @@ A workspace backup MUST be verified with BLAKE3 and MUST leave out device-local 
 
 The app MUST warn when edits made on offline Syncthing devices may have corrupted metadata spread across several files.
 
-- **Done when:** A test to write builds such a vault and sees the warning.
+- **Done when:** `syncthing_conflict_copies_among_app_files_are_warned_about` passes.
 - **Approval:** approved
 - **Detail:** [Storage and sync](spec/storage-and-sync.md#conflict-copies)
 
@@ -837,7 +837,7 @@ Constructor templates (`{{slug}}`, `{{title}}`, `{{property}}`) MUST substitute 
 
 Tests MUST cover table `sourcepos`, same-line `$$...$$` followed by wikilinks, and frontmatter wikilink lists.
 
-- **Done when:** A test to write holds one fixture for each of the three cases.
+- **Done when:** `a_link_in_a_padded_table_cell_keeps_its_own_byte_range`, `a_wikilink_after_same_line_display_math_is_still_a_link`, `every_wikilink_in_a_front_matter_list_is_a_link` pass.
 - **Approval:** approved
 - **Detail:** [Patching and moves](spec/patching-and-moves.md#the-patcher)
 
@@ -1431,9 +1431,9 @@ A relation MAY name others it `extends` and declare the `qualifiers` said under 
 
 #### REQ-ONT-37: The mapping is declared and never guessed
 
-Terms, subject and graph templates, datatypes and prefixes MUST come only from declared files. An invalid `.notes-app/mapping.json` MUST be skipped whole and reported. A template with a missing value MUST NOT be half filled.
+Terms, subject and graph templates, datatypes and prefixes MUST come only from declared files. An invalid `.notes-app/mapping.json`, unknown keys included, MUST be skipped whole and reported. A term that is neither a full IRI nor under a declared prefix MUST be reported and not written. A template with a missing value MUST NOT be half filled.
 
-- **Done when:** `a_mapping_file_is_used_whole_or_not_at_all`, `what_cannot_be_mapped_is_reported_and_never_guessed` pass.
+- **Done when:** `a_mapping_file_is_used_whole_or_not_at_all`, `what_cannot_be_mapped_is_reported_and_never_guessed`, `an_undeclared_prefix_is_reported_and_never_written`, `a_misspelled_mapping_key_skips_the_file` pass.
 - **Approval:** provisional
 - **Basis:** INV-OPEN-01
 - **Detail:** [Ontology and relations](spec/ontology-and-relations.md#mapping-to-rdf)
@@ -1442,7 +1442,7 @@ Terms, subject and graph templates, datatypes and prefixes MUST come only from d
 
 A note's full ID MUST be its stored ID, then, when the note states a relation, `~` and a digest of the predicate, object and graph of each. Every earlier full ID MUST still find the note. A note's default URI MUST use the stored ID, so that it does not change with the relations, and the `trig-1.1` export MUST record the full ID beside it. Nothing is written into the note or the catalog.
 
-- **Done when:** `a_note_id_carries_its_relations_and_still_finds_the_note`, `a_note_name_carries_relations_and_any_copy_of_it_finds_the_note`, `trig_and_note_id_carry_the_relations_and_an_old_id_still_finds_its_note`, `an_exported_address_stays_when_relations_change` pass.
+- **Done when:** `a_note_id_carries_its_relations_and_still_finds_the_note`, `a_note_name_carries_relations_and_any_copy_of_it_finds_the_note`, `trig_and_note_id_carry_the_relations_and_an_old_id_still_finds_its_note`, `an_exported_address_stays_when_relations_change`, `a_note_id_does_not_change_with_the_base_or_the_mapping_file` pass.
 - **Approval:** provisional
 - **Basis:** REQ-IDN-05
 - **Detail:** [Ontology and relations](spec/ontology-and-relations.md#note-ids-and-uris)
@@ -1481,6 +1481,15 @@ The app MUST show every note line and file a rename would change, and what it wo
 - **Approval:** provisional
 - **Basis:** INV-SAFE-01
 - **Detail:** [Ontology and relations](spec/ontology-and-relations.md#renaming-a-relation)
+
+#### REQ-ONT-43: A concept says how it corresponds to terms elsewhere
+
+The app MUST read correspondences from SSSOM files in `.notes-app/mappings/` without rewriting them, skipping an invalid or over-limit file whole with a diagnostic. It MUST show a concept's rows when a `scheme:id` link to it is followed, export them in `trig-1.1` with their justification, never export a row marked `Not` as holding, and report a row that names a missing or retired concept.
+
+- **Done when:** `a_mapping_file_is_read_as_sssom_writes_it`, `an_invalid_mapping_file_is_reported_and_gives_no_rows`, `a_row_naming_a_missing_or_retired_concept_is_reported`, `a_mapping_file_is_exported_with_why_each_row_is_there`, `a_concept_card_shows_its_labels_replacement_and_mappings_both_ways`, `ConceptCardDialog.test.tsx` pass.
+- **Approval:** provisional
+- **Basis:** INV-OPEN-01
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#concept-mappings)
 
 ### VUE: Queries and views
 
@@ -1758,6 +1767,14 @@ A list or a table view MUST offer a box whose text narrows its rows to those who
 - **Done when:** The tests `a_filter_keeps_the_panel_rows_that_hold_its_text` and "narrows a list by typed text through the core, and closing the box restores it" pass.
 - **Approval:** provisional
 - **Basis:** INV-SAFE-01
+- **Detail:** [Queries and views](spec/queries-and-views.md#view-controls)
+
+#### REQ-VUE-34: A view can be put in a note without typing its spec
+
+A command SHOULD ask for a view's kind and what that kind needs, and write the `view` block into the open note at the cursor. It MUST NOT write when a needed answer is missing.
+
+- **Done when:** `the_blocks_the_insert_dialog_writes_are_read` and "insert a view" (`app/src/features/views/InsertViewDialog.test.tsx`) pass.
+- **Approval:** provisional
 - **Detail:** [Queries and views](spec/queries-and-views.md#view-controls)
 
 ### EDT: Editor and inspector
@@ -2580,9 +2597,9 @@ A migration MUST apply only the reviewed plan and record its spec hash and outco
 
 #### REQ-EXT-11: Graph export is lossy and offline
 
-Graph export MUST be optional and never fetch anything. The `csv-edges`, Turtle and JSON-LD formats cover note-to-note edges only; `trig-1.1` is `REQ-ONT-39`.
+Graph export MUST be optional and never fetch anything. The `csv-edges`, Turtle and JSON-LD formats cover note-to-note edges only; `trig-1.1` is `REQ-ONT-39`. Turtle and JSON-LD MUST name notes and relations as `trig-1.1` does.
 
-- **Done when:** `turtle_round_trips_every_edge_including_awkward_paths`, `a_context_url_is_refused_and_never_fetched`, `csv_edges_lists_stored_edges_and_adds_inferred_ones_on_request` pass.
+- **Done when:** `turtle_round_trips_every_edge_including_awkward_paths`, `a_context_url_is_refused_and_never_fetched`, `csv_edges_lists_stored_edges_and_adds_inferred_ones_on_request`, `turtle_and_json_ld_carry_the_same_edges` pass.
 - **Approval:** provisional
 - **Detail:** [Extensions and cli](spec/extensions-and-cli.md#graph-export)
 
@@ -2755,7 +2772,7 @@ Suggestions MUST run off the UI thread and discard answers for an older context.
 
 Citations SHOULD be indexed apart from note links, so a vault can list the notes that cite a work.
 
-- **Done when:** A test to write lists the notes citing one work.
+- **Done when:** `notes_citing_a_work_are_listed_apart_from_note_links` lists the notes citing one work and shows a citation adds no note link, and the reader lists them under an article (`app/src/features/library/library.test.tsx`).
 - **Approval:** approved
 - **Detail:** [Encyclopedia library](encyclopedia-library.md#8-integration-with-the-vault)
 
