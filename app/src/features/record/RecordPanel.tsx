@@ -1,10 +1,10 @@
 import { Text } from "@codemirror/state";
-import { EditorView } from "@codemirror/view";
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
 import { host, type PropertyInspector as PropertyInspectorData, type PropertyPatch, type PropertyTarget } from "../../host";
 import { cursorPosition } from "../editor/cursor";
 import { readFrontMatter } from "../editor/properties";
 import { editorSessionFor, focusEditorForNote, holdEditorSession } from "../editor/registry";
+import { viewAt } from "../editor/viewAt";
 import { showPropertiesOf, type ShownPlace } from "../editor/shownProperties";
 import { PropertyInspector } from "../editor/PropertyInspector";
 import { OverlaySections } from "./OverlaySections";
@@ -78,7 +78,7 @@ export function RecordPanel(props: { path?: string; target?: PropertyTarget; pla
     const note = path();
     if (!vault || !note) return;
     focusEditorForNote(vault, note);
-    const view = document.activeElement instanceof HTMLElement ? EditorView.findFromDOM(document.activeElement) : null;
+    const view = viewAt(document.activeElement);
     const first = view && readFrontMatter(view.state.doc)?.properties[0];
     if (first) view.dispatch({ selection: { anchor: first.from }, scrollIntoView: true });
   }
