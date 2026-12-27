@@ -45,7 +45,8 @@ describe("application overlay styles", () => {
 
   it("keeps the board no taller than its panel, so columns scroll on their own", () => {
     expect(rule(".workspace-board-scroll")).toMatch(/\bflex\b.*\bflex-col\b/);
-    expect(rule(".workspace-board-columns")).toMatch(/\bmin-h-0\b/);
+    // An explicit minimum lets the columns shrink to the panel, down to a heading and a card.
+    expect(rule(".workspace-board-columns")).toContain("min-block-size: calc(6 * var(--row-height))");
     expect(rule(".workspace-board-columns")).not.toContain("min-h-full");
   });
 
