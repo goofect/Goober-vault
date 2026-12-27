@@ -2,8 +2,8 @@
 
 use notes_core::migrate::MigrationReport;
 use notes_core::{
-    ConceptCheck, ConceptQuery, NewConcept, RelationDefinition, RelationDraft, RelationRename,
-    RelationSchemas, TypeDraft,
+    ConceptCard, ConceptCheck, ConceptQuery, NewConcept, RelationDefinition, RelationDraft,
+    RelationRename, RelationSchemas, TypeDraft,
 };
 
 use crate::*;
@@ -127,6 +127,15 @@ pub(crate) async fn concept_check(
 ) -> HostResult<ConceptCheck> {
     let session = state.session()?;
     Ok(spawn_blocking(move || session.concept_check(&query)).await??)
+}
+
+#[tauri::command]
+pub(crate) async fn concept_card(
+    link: String,
+    state: State<'_, AppState>,
+) -> HostResult<Option<ConceptCard>> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.concept_card(&link)).await??)
 }
 
 #[tauri::command]

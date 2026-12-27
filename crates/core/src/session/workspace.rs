@@ -76,6 +76,22 @@ impl VaultSession {
             }
         }));
 
+        let mappings = crate::correspondences::Correspondences::load(&self.shared.root);
+        if !mappings.rows.is_empty() || !mappings.problems.is_empty() {
+            problems.extend(
+                mappings
+                    .problems_with(&self.concept_registry())
+                    .into_iter()
+                    .map(|problem| crate::metadata::WorkspaceProblem {
+                        path: problem.path,
+                        code: problem.code.into(),
+                        message: problem.message,
+                        severity: Some(crate::metadata::DiagnosticSeverity::Warning),
+                        key: None,
+                    }),
+            );
+        }
+
         let vault = self.vault();
         let reader = self.shared.reader.lock().unwrap();
         problems.extend(reader.workspace_metadata_problems()?);

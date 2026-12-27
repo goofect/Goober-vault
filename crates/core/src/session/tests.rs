@@ -11666,3 +11666,33 @@ fn a_note_emptied_from_outside_is_flagged_until_it_has_text_again() {
         "emptied while the app was closed"
     );
 }
+
+#[test]
+fn a_concept_card_shows_its_labels_replacement_and_mappings_both_ways() {
+    let (_device, session) = declared(&[
+        TOPICS,
+        (
+            "concepts/topics.ndjson",
+            "{\"id\":\"alpha\",\"labels\":[{\"label\":\"Alpha\"}]}\n\
+             {\"id\":\"old\",\"status\":\"merged\",\"redirects\":[{\"to\":\"alpha\",\"kind\":\"merged_into\"}]}\n",
+        ),
+        (
+            "mappings/own.sssom.tsv",
+            "subject_id\tpredicate_id\tobject_id\tmapping_justification\tobject_label\n\
+             topics:alpha\tskos:exactMatch\tother:A\tsemapv:ManualMappingCuration\tOuter A\n\
+             topics:old\tskos:closeMatch\ttopics:alpha\tsemapv:ManualMappingCuration\t\n",
+        ),
+    ]);
+
+    let card = session.concept_card("topics:alpha|Alpha").unwrap().unwrap();
+    assert_eq!((card.title.as_str(), card.mappings.len()), ("Alpha", 2));
+    assert_eq!(card.mappings[0].other.label.as_deref(), Some("Outer A"));
+    assert!(card.mappings[0].from_this && !card.mappings[0].other.opens);
+    assert!(!card.mappings[1].from_this && card.mappings[1].other.opens);
+    let old = session.concept_card("topics:old").unwrap().unwrap();
+    assert_eq!(old.redirects[0].term, "topics:alpha");
+    let problems = session.workspace_problems("2026-01-01").unwrap();
+    assert!(problems.iter().any(|p| p.code == "concept_mapping_stale"));
+    assert_eq!(session.concept_card("topics:none").unwrap(), None);
+    assert_eq!(session.concept_card("no-scheme").unwrap(), None);
+}
