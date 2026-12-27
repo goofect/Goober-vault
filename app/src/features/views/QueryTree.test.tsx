@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { render } from "solid-js/web";
+import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { QueryRow, SavedViewEdge, SavedViewSpec } from "../../host";
 import { notifyAppearanceChanged } from "../../state/appearance";
@@ -72,6 +73,29 @@ afterEach(() => {
 });
 
 describe("QueryTree", () => {
+  it("draws a tree that arrives after the view said the note is not in it, and follows scrolling", async () => {
+    const many = Array.from({ length: 200 }, (_, index) => row(`entry-${index}.md`));
+    const links = many.slice(1).map((child) => edge("entry-0.md", child.note));
+    const [rows, setRows] = createSignal<QueryRow[]>([]);
+    dispose = render(() => <QueryTree view={view} rows={rows()} edges={links} focusedNote="entry-0.md" />, root);
+    const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
+    const drawn = () => [...root.querySelectorAll<HTMLElement>("[role='treeitem']")].map((element) => element.getAttribute("aria-label")!);
+    await tick();
+    setRows(many);
+    await tick();
+    expect(drawn().join()).toContain("entry-0.md");
+
+    setRows([]);
+    await tick();
+    setRows(many);
+    await tick();
+    const scroller = root.querySelector<HTMLElement>(".query-tree-scroll")!;
+    Object.defineProperty(scroller, "scrollTop", { configurable: true, get: () => 100 * 44 });
+    scroller.dispatchEvent(new Event("scroll"));
+    await tick();
+    expect(drawn().join()).toContain("entry-10");
+  });
+
   it("renders the focused root and reachable rows with levels and cycle protection", async () => {
     const rows = [row("entry.md"), row("item.md"), row("group.md")];
     const edges = [edge("entry.md", "item.md"), edge("item.md", "group.md"), edge("group.md", "entry.md")];
