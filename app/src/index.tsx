@@ -1,6 +1,6 @@
 import { render } from "solid-js/web";
 import { App } from "./App";
-import { installKeys, keyLabelsForCommand } from "./commands";
+import { installKeys, keyLabelsForCommand, runCommand } from "./commands";
 import { keyLabel } from "./features/file-tree/ContextMenu";
 import { errorText, host } from "./host";
 import { handleCatalogEvent, loadCatalog, resetCatalog } from "./features/catalog";
@@ -40,6 +40,11 @@ setVaultLifecycle({
 });
 
 installKeys();
+if (/mac/i.test(navigator.platform)) {
+  void import("./features/commands/menuBar")
+    .then(({ installMenuBar }) => installMenuBar(runCommand))
+    .catch((error) => console.error("Could not add the menu bar's commands:", error));
+}
 restoreAppearance();
 applyGuards();
 applyIconNames();
