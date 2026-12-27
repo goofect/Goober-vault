@@ -16,7 +16,7 @@ use super::drive::{drive_journal, refuse_read_only, renumbered_twins};
 use super::journal::{save_journal, validate_journal_dir, validate_journal_paths};
 use super::links::{
     apply_patches, indexed_note_referrer_set, matching_extracted_link_patches, primary_anchor,
-    qualify_extracted_self_links,
+    qualify_extracted_self_links, shift_before,
 };
 use super::note_fs::validate_new_note_path;
 use super::recovery::unique_move_anchor;
@@ -514,6 +514,10 @@ pub fn plan_block_extract(
             }
         })
         .collect::<Vec<_>>();
+    let earlier_headings = selected.analysis.blocks[..selected.ordinal]
+        .iter()
+        .filter_map(|block| block.heading_path.clone())
+        .collect::<Vec<_>>();
     let link_context = ExtractedLinkContext {
         source_note: source.note.clone(),
         destination: destination.clone(),
@@ -523,6 +527,7 @@ pub fn plan_block_extract(
             .cloned()
             .collect(),
         headings: extracted_headings.clone(),
+        earlier_headings: earlier_headings.clone(),
     };
     let offsets = SourceOffsetMap::new(source_text.as_bytes())
         .map_err(|error| Error::UnsafePatch(error.to_string()))?;
@@ -587,15 +592,24 @@ pub fn plan_block_extract(
     );
     let source_after_refs = apply_patches(source_text, &source_patches)?;
     let source_after_analysis = analyze(&source_after_refs);
-    let source_after_selected =
-        select_block(&source.note, &source_after_refs, catalog, &source.block_id)?;
-    let after_root = &source_after_analysis.blocks[source_after_selected.ordinal];
-    let after_span = extracted_subtree_span(
-        &source_after_refs,
-        &source_after_analysis,
-        source_after_selected.ordinal,
-    )?;
-    let replacement_range = after_span;
+    // The rewritten links lie outside the extracted bytes, so the block is still the one at
+    // the same place. It is not looked up by ID again: a provisional handle covers the text
+    // of the whole note, which those rewrites changed.
+    let same_place = || {
+        let after_root = source_after_analysis.blocks.get(selected.ordinal)?;
+        let after_span =
+            extracted_subtree_span(&source_after_refs, &source_after_analysis, selected.ordinal)
+                .ok()?;
+        (after_span.start == shift_before(span.start, &source_patches)
+            && source_after_refs.get(after_span.clone()) == source_text.get(span.clone()))
+        .then_some((after_root, after_span))
+    };
+    let (after_root, replacement_range) = same_place().ok_or_else(|| {
+        Error::UnsafePatch(
+            "rewriting this note's links would change the block around them; nothing was written"
+                .into(),
+        )
+    })?;
     // The embed names the destination file's stem, not the title, so it resolves even when a
     // schema path template yields a file name that differs from the title.
     let embed_name = Path::new(&destination)
@@ -701,6 +715,7 @@ pub fn plan_block_extract(
         destination_written: false,
         destination_create_only: true,
         extracted_headings,
+        earlier_headings,
         extracted_content_start: Some(content_start),
         keep_source_heading: root.kind == "heading",
         source_before_hash: source_file.revision.hash.clone(),

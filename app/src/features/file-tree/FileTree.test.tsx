@@ -191,6 +191,7 @@ describe("FileTree", () => {
     }
 
     field().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await new Promise((r) => setTimeout(r, 0)); // open notes are saved before the rename
     expect(rename.mock.calls).toEqual([["item-95.md", "typed.md"]]);
 
     // Opened again, the field starts from the file's name.

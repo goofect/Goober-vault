@@ -10,6 +10,8 @@ const { hostMock } = vi.hoisted(() => ({
   },
 }));
 vi.mock("../../host/api/migrations", () => ({ migrationsApi: hostMock }));
+const saveOpenNotes = vi.hoisted(() => vi.fn(async () => []));
+vi.mock("../editor/registry", () => ({ saveOpenNotes }));
 vi.mock("../../host", () => ({ host: {}, errorText: (error: unknown) => String((error as { message?: string }).message ?? error) }));
 
 import { commands } from "../../commands";
@@ -111,6 +113,21 @@ describe("migration sheet", () => {
     await vi.waitFor(() => expect(root.querySelector("[data-migration-status]")?.textContent).toBe("1 file changed."));
     expect(state.notice).toBe("Migration rename-owner applied to 1 file.");
     expect(root.querySelector("[data-migration-apply]")).toBeNull();
+  });
+
+  it("saves the open notes before it plans and before it writes", async () => {
+    const order: string[] = [];
+    saveOpenNotes.mockImplementation(async () => (order.push("saved"), []));
+    hostMock.migrationPlan.mockImplementation(async () => (order.push("plan"), plan()));
+    hostMock.migrationApply.mockImplementation(async () => (order.push("apply"), plan({ status: "applied", skipped: [] })));
+    dispose = render(() => <MigrationSheet />, root);
+    openMigrations();
+    await vi.waitFor(() => expect(button("[data-migration-id='rename-owner']")).not.toBeNull());
+    button("[data-migration-id='rename-owner']").click();
+    const apply = () => [...root.querySelectorAll("button")].find((b) => b.textContent === "Apply this plan")!;
+    await vi.waitFor(() => expect(apply()).toBeTruthy());
+    apply().click();
+    await vi.waitFor(() => expect(order).toEqual(["saved", "plan", "saved", "apply"]));
   });
 
   it("re-plans when the vault changed after review, and never applies the old plan twice", async () => {

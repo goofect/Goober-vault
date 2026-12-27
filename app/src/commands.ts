@@ -15,7 +15,7 @@ import { toggleDensity, toggleLightDark } from "./state/appearance";
 import { toggleGuard, type Guard } from "./state/guards";
 import { toggleIconNames } from "./state/iconNames";
 import { errorText, host, type KeymapDiagnostic, type ZoomChange } from "./host";
-import { EditorView } from "@codemirror/view";
+import { viewAt } from "./features/editor/viewAt";
 import { openMenu } from "./features/file-tree/ContextMenu";
 import { focusNextPart } from "./features/commands/regions";
 import type { BlockMenuRequest } from "./features/editor/extensions";
@@ -154,7 +154,7 @@ function makeTypeFromNote() {
 /** The saved, indexed block under the cursor of the focused editor, or null after a notice says why. */
 async function blockAtCursor() {
   const notice = (message: string) => { setState("notice", message); return null; };
-  const view = document.activeElement instanceof HTMLElement ? EditorView.findFromDOM(document.activeElement) : null;
+  const view = viewAt(document.activeElement);
   // Embedded notes have their own views; only the pane's own text names this note's lines.
   const path = view?.dom.parentElement?.classList.contains("editor-surface")
     ? view.dom.closest<HTMLElement>("[data-note-path]")?.dataset.notePath
@@ -495,7 +495,7 @@ function focusContextFor(target: Element | null): KeymapFocusContext {
   }
   if (!element) return context;
 
-  const editor = EditorView.findFromDOM(element);
+  const editor = viewAt(element);
   const panel = element.closest<HTMLElement>("[data-view-kind]")?.dataset.viewKind
     ?? element.closest<HTMLElement>("[data-panel-kind]")?.dataset.panelKind
     ?? (editor ? "editor" : undefined);
@@ -534,12 +534,25 @@ function openBlockMenu(request: BlockMenuRequest) {
   }], request.view.contentDOM);
 }
 
+/** Keys with a name, rather than a character, that still type or edit text. The last three are
+ * what an input method or a dead key reports. */
+const EDITING_KEYS = new Set(["Enter", "Tab", "Backspace", "Delete", "Dead", "Process", "Unidentified"]);
+
+/** Whether a key without Mod belongs to what has the focus. An input or textarea takes them all;
+ * a note's text takes those that type or edit, and leaves the rest and Alt chords. */
+function keyIsText(e: KeyboardEvent): boolean {
+  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return true;
+  const editable = e.target instanceof Element ? e.target.closest("[contenteditable]") : null;
+  return !!editable && editable.getAttribute("contenteditable") !== "false"
+    && !e.altKey && ([...e.key].length === 1 || EDITING_KEYS.has(e.key));
+}
+
 export function installKeys() {
   const onBlockMenu = (event: Event) => openBlockMenu((event as CustomEvent<BlockMenuRequest>).detail);
   window.addEventListener("editor:block-menu", onBlockMenu);
   const onKeyDown = (e: KeyboardEvent) => {
     if (composing(e)) return;
-    const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
+    const typing = keyIsText(e);
     const target = e.target instanceof Element ? e.target : document.activeElement;
     const context = focusContextFor(target);
     const candidates = resolvedKeyBindings(commandsForCurrentWorkspace(target), (when) => matchesKeymapWhen(when, context))
