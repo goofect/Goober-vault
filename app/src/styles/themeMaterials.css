@@ -64,6 +64,13 @@
    (REQ-WRK-35). Each rule waits for its own flag in the root's data-theme-parts. A color set
    for dark alone leaves light as it was. */
 @layer theme-parts {
+  /* What floats over a see-through space is opaque: the theme's surface under the space's own
+     paint. A note with a paper color of its own keeps that on its card. It is in this later layer to
+     stand over the card's own rule. */
+  :root[data-materials~="space"] [data-part="space"] :is(.workspace-panel-tools, .editor:not([data-own-paper], [style*="--rule-surface"]) .note-properties[data-place="card"]) {
+    background-color: var(--app-surface);
+    background-image: linear-gradient(var(--space-surface, var(--space-paint, var(--app-surface))), var(--space-surface, var(--space-paint, var(--app-surface))));
+  }
   :root[data-theme-parts~="space-ink"] [data-part="space"] { color: var(--space-ink, revert-layer); --space-surface: var(--space-paint, var(--app-surface)); }
   :root[data-theme-parts~="space-font"] [data-part="space"] { font-family: var(--space-font); }
   :root[data-theme-parts~="space-weight"] [data-part="space"] { font-weight: var(--space-weight); }
