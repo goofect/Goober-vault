@@ -428,3 +428,19 @@ describe("a note's properties (REQ-EDT-04)", () => {
     setState("current", null);
   });
 });
+
+describe("Editor right click on text", () => {
+  it("leaves the system's menu for a click on a line's own text", async () => {
+    const { view } = await open("item.md", "# Alpha\n\nbody\n");
+    const asked = vi.fn();
+    window.addEventListener("editor:block-menu", asked);
+    view.posAtCoords = () => 9;
+    view.coordsAtPos = () => ({ left: 10, right: 80, top: 50, bottom: 70 });
+    const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 40, clientY: 60 });
+    view.contentDOM.dispatchEvent(event);
+    window.removeEventListener("editor:block-menu", asked);
+
+    expect(event.defaultPrevented).toBe(false);
+    expect(asked).not.toHaveBeenCalled();
+  });
+});
