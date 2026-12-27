@@ -307,6 +307,9 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-WRK-57 | verified | `appearance.test.ts` (CI). Not tried in the real app |
 | REQ-WRK-58 | verified | `a_folder_names_its_layout_and_theme_and_keeps_what_else_the_file_holds`, `a_folder_default_is_refused_for_what_is_not_there_and_leaves_a_broken_file`, "offers what is in use, writes it, and offers nothing in a read-only folder" in `themeChoice.test.ts` (CI). Not tried in the real app |
 | REQ-WRK-59 | verified | `a_look_is_kept_with_colors_for_dark_and_leaves_when_empty`, `a_change_keeps_what_the_file_holds_that_this_version_does_not_know`, `a_look_cannot_hide_what_it_is_on_or_name_an_address`, `blocks_are_read_until_the_first_change_moves_them`, `the_first_change_moves_the_blocks_and_keeps_a_copy_of_the_stylesheet`, `a_broken_looks_file_is_left_as_it_is`, "works with the CSS file off, and offers to turn it on for a look written there" in `LookPanel.test.tsx` (CI). Not tried in the real app |
+| REQ-WRK-60 | verified | `layers.test.tsx`, "carries the names the file gives each space and dock, and its layer" in `spaceDress.test.ts` (CI) |
+| REQ-WRK-61 | verified | `guard.test.ts`, `sanitizer_drops_the_names_the_app_styles_itself_by` (CI). Tried against hostile CSS in Chromium. Not tried on Windows or macOS |
+| REQ-WRK-62 | verified | `a_space_a_dock_and_a_floating_piece_carry_the_names_a_person_gives_them`, "carries the names the file gives each space and dock, and its layer" in `spaceDress.test.ts` (CI) |
 
 ## EXT: Extensions and CLI
 

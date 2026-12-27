@@ -2364,6 +2364,33 @@ The looks of notes and spaces MUST be kept in `.notes-app/looks.json`, apart fro
 - **Basis:** INV-SAFE-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#where-looks-are-kept)
 
+#### REQ-WRK-60: The window is in four marked layers
+
+The window MUST be drawn as a backdrop, a shell, panels and overlays, each marked with `data-layer` (`backdrop`, `shell`, `panel`, `overlay`). The backdrop MUST be behind everything, MUST hold nothing and MUST never take a click. Nothing in a panel MUST be able to cover an overlay.
+
+- **Done when:** `layers.test.tsx` passes, as does "carries the names the file gives each space and dock, and its layer" in `spaceDress.test.ts`.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01
+- **Detail:** [Free-form CSS](free-form-css.md#18-hooks-contract)
+
+#### REQ-WRK-61: A way back that your CSS cannot reach
+
+While the vault's CSS is on the page, one keyboard shortcut MUST open a panel that turns it off. The panel MUST be in a closed shadow root that the page's selectors cannot reach, MUST be seen over any open dialog, and the shortcut MUST NOT be read from a keymap file. Note HTML MUST NOT carry the attributes the app's own styles find its parts by.
+
+- **Done when:** `guard.test.ts` and `sanitizer_drops_the_names_the_app_styles_itself_by` pass.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Free-form CSS](free-form-css.md#17-recovery)
+
+#### REQ-WRK-62: A layout can name its spaces for your CSS
+
+A space, a dock and a floating piece MUST be able to carry up to eight names of the person's choosing (`hooks` in the layout file), and MUST show them as `data-hook`. A name that cannot be used MUST be reported and left out. The app MUST give no name a meaning of its own.
+
+- **Done when:** `a_space_a_dock_and_a_floating_piece_carry_the_names_a_person_gives_them` passes, as does "carries the names the file gives each space and dock, and its layer" in `spaceDress.test.ts`.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01
+- **Detail:** [Free-form CSS](free-form-css.md#18-hooks-contract)
+
 ### EXT: Extensions and CLI
 
 #### REQ-EXT-01: Extensions run in a sandbox with limits
