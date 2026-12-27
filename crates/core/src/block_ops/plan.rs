@@ -311,6 +311,7 @@ pub fn plan_block_move(
         destination_written: false,
         destination_create_only: false,
         extracted_headings: Vec::new(),
+        earlier_headings: Vec::new(),
         extracted_content_start: None,
         keep_source_heading: false,
         source_before_hash: source_file.revision.hash.clone(),

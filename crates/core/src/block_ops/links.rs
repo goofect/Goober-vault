@@ -4,13 +4,13 @@ use std::ops::Range;
 
 use crate::index::IndexReader;
 use crate::link_source::link_parts;
-use crate::markdown::{Block, LinkSpan, link_spans};
+use crate::markdown::{Block, LinkSpan, link_spans, percent_decode};
 use crate::note::Revision;
 use crate::source_offset::SourceOffsetMap;
 use crate::vault::Vault;
 use crate::{Error, Result};
 
-use super::{ExtractedHeading, ExtractedLinkContext, LinkPatch};
+use super::{ExtractedLinkContext, LinkPatch};
 
 pub(super) fn primary_anchor(block: &Block) -> Option<&str> {
     (block.anchor_status == Some(crate::markdown::AnchorStatus::Primary))
@@ -116,6 +116,17 @@ pub(super) fn encode_markdown_path(path: &str) -> String {
     encoded
 }
 
+fn encode_fragment(fragment: &str) -> String {
+    fragment
+        .split('#')
+        .map(|part| match part.strip_prefix('^') {
+            Some(id) => format!("^{}", encode_markdown_path(id)),
+            None => encode_markdown_path(part),
+        })
+        .collect::<Vec<_>>()
+        .join("#")
+}
+
 pub(super) fn link_targets_block(
     vault: &Vault,
     note: &str,
@@ -204,10 +215,10 @@ pub(super) fn link_targets_note(
         .is_some_and(|entry| entry.path == source_note)
 }
 
-/// Whether a link's fragment names this heading: by its whole path or any tail of it, the
-/// way following a link finds a heading.
-pub(super) fn fragment_targets_heading(fragment: &str, heading: &ExtractedHeading) -> bool {
-    let tails = std::iter::successors(Some(heading.source.as_str()), |path| {
+/// Whether a link's fragment names the heading at `path`: by its whole path or any tail of
+/// it, the way following a link finds a heading.
+pub(super) fn fragment_targets_heading(fragment: &str, path: &str) -> bool {
+    let tails = std::iter::successors(Some(path), |path| {
         path.split_once('#').map(|(_, tail)| tail)
     });
     !fragment.starts_with('^')
@@ -233,7 +244,12 @@ pub(super) fn matching_extracted_link_patches(
             if !link_targets_note(vault, note, &span, text, &context.source_note) {
                 return None;
             }
-            let (_, fragment) = raw_link_parts(raw, &span)?;
+            let (_, written) = raw_link_parts(raw, &span)?;
+            let fragment = if span.wiki {
+                written
+            } else {
+                percent_decode(&written)
+            };
             let anchor = context.anchors.iter().find(|anchor| {
                 fragment
                     .strip_prefix('^')
@@ -241,12 +257,27 @@ pub(super) fn matching_extracted_link_patches(
             });
             let fragment = match anchor {
                 Some(anchor) => format!("^{anchor}"),
+                // Following takes the first heading in the note that matches, so one before
+                // the section keeps the link.
+                None if context
+                    .earlier_headings
+                    .iter()
+                    .any(|path| fragment_targets_heading(&fragment, path)) =>
+                {
+                    return None;
+                }
                 None => context
                     .headings
                     .iter()
-                    .find(|heading| fragment_targets_heading(&fragment, heading))?
+                    .find(|heading| fragment_targets_heading(&fragment, &heading.source))?
                     .destination
                     .clone(),
+            };
+            // A Markdown URL encodes the new fragment as it does the path; `#` and `^` stay.
+            let fragment = if span.wiki {
+                fragment
+            } else {
+                encode_fragment(&fragment)
             };
             splice_link(raw, &span, &context.destination, Some(&fragment))
         })
