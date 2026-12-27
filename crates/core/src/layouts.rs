@@ -457,6 +457,10 @@ pub enum LayoutNode {
         #[serde(skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         look: Option<String>,
+        /// The names the person gives it, for their own CSS (REQ-WRK-62).
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        #[ts(optional, as = "Option<Vec<String>>")]
+        hooks: Vec<String>,
     },
     Placeholder {
         id: Option<String>,
