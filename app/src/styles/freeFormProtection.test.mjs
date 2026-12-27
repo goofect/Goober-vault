@@ -29,7 +29,7 @@ describe("protected rules", () => {
 
   it.each([":root", "body", '[data-part="workbench"]', '[data-part="palette"][open]'])("keep %s visible and usable", (part) => {
     expect(propertiesFor(part)).toEqual(expect.arrayContaining(
-      ["display", "visibility", "opacity", "pointer-events", "filter", "clip-path", "transform"],
+      ["display", "visibility", "opacity", "pointer-events", "filter", "clip-path", "transform", "translate", "scale", "rotate", "zoom", "mask", "content-visibility"],
     ));
   });
 
