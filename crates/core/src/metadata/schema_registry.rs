@@ -132,6 +132,14 @@ impl SchemaRegistry {
         constructor_selection(constructors, schema_hints)
     }
 
+    /// Every schema ID the vault declares, in order.
+    pub(crate) fn ids(&self) -> std::collections::BTreeSet<String> {
+        self.documents
+            .iter()
+            .map(|document| document.id.clone())
+            .collect()
+    }
+
     /// Whether a schema file already claims this ID.
     pub(crate) fn declares(&self, schema_id: &str) -> bool {
         self.documents

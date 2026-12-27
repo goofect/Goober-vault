@@ -86,6 +86,7 @@ pub use read_overlay::{
 mod read_views;
 mod reader_open;
 mod relation_cache;
+mod relation_checks;
 mod relation_rows;
 mod sqlite_setup;
 mod sync_pass;
@@ -114,6 +115,7 @@ use reader_open::*;
 pub(crate) use relation_cache::local_today;
 #[allow(unused_imports)]
 use relation_cache::*;
+use relation_checks::check_relations;
 #[allow(unused_imports)]
 use sqlite_setup::*;
 pub use sqlite_setup::{

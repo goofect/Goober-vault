@@ -60,12 +60,36 @@ Each entry of `.notes-app/predicates.json` may also carry:
 
 | Key | Meaning |
 | --- | --- |
-| `extends` | Relations whose `domain`, `range`, `graph` and `qualifiers` fill what this one leaves out, nearest first |
+| `extends` | Relations whose `domain`, `range`, `graph`, `qualifiers` and limits (`max`, `min`, `target_max`, `closed_qualifiers`) fill what this one leaves out, nearest first |
 | `term` | The vocabulary term: an IRI or `prefix:name`. It is not inherited |
 | `graph` | An IRI template for the graph its statements belong to |
 | `qualifiers` | Per key: `required`, `type` (`text`, `number`, `boolean`, `date`, `datetime`, `link`), `range` (schema IDs), `relation` (another relation whose `range` also applies) and `term` |
 
-A missing or wrong qualifier is a warning on the note that wrote the relation (`relation_qualifier_missing`, `_type`, `_range`). Nothing is refused (`REQ-ONT-36`). `extends` does not make one relation imply another; that is `sub_property_of`. The Define dialog keeps these keys and does not edit them.
+A missing or wrong qualifier is a warning on the note that wrote the relation (`relation_qualifier_missing`, `_type`, `_range`). Nothing is refused (`REQ-ONT-36`). `extends` does not make one relation imply another; that is `sub_property_of`. The Define dialog keeps these keys and does not edit them; the Relations panel does.
+
+## What a declaration can limit
+
+| Key | Meaning | Diagnostic |
+| --- | --- | --- |
+| `label`, `description` | A readable name and what the relation means. They change no check | |
+| `deprecated` | Writing the relation warns | `relation_deprecated` |
+| `replaced_by` | The relation to write instead. It implies `deprecated` | `relation_deprecated` |
+| `abstract` | Declared only to be extended | `relation_abstract` |
+| `max` | Most distinct targets one note names. `1` is `cardinality: "one"` | `relation_cardinality` |
+| `min` | Fewest targets each note matching the `domain` names, so it needs a domain | `relation_min_cardinality` |
+| `target_max` | Most distinct notes that name one target | `relation_target_cardinality` |
+| `closed_qualifiers` | Only the keys in `qualifiers` may be said under a statement | `relation_qualifier_undeclared` |
+| `qualifiers.<key>.values` | The only values, compared as written | `relation_qualifier_value` |
+| `qualifiers.<key>.min`, `.max` | The number's bounds | `relation_qualifier_value` |
+| `qualifiers.<key>.single` | Said at most once under a statement | `relation_qualifier_repeated` |
+
+Counts look at what is written under that name, not at inverse or inferred rows. When only `inverse` names the other side, `max` there is this side's `target_max` and the other way round. A value that cannot be used is reported and left out. Every finding is a warning (`REQ-ONT-40`). `relation_min_cardinality` and the qualifier findings are listed in Problems; the others show on the property, like `domain` and `range`.
+
+## The Relations panel
+
+The `relations` panel kind, or "Show relations", which opens the layout's panel and otherwise a sheet (`REQ-ONT-41`). It lists every name that is declared, written in a note, or named as another relation's inverse, with how often it is written. Choosing one opens its declaration; "New relation" starts an empty one. The panel writes the whole entry, so keys it has no field for stay. A save that would add a diagnostic is refused, as is one made after the file changed.
+
+Delete removes the entry and every mention of it in other relations (`extends`, `disjoint_with`, `sub_property_of`, `inverse`, `replaced_by`, `qualifiers.<key>.relation`). A relation whose successor is deleted stays `deprecated`. Before it deletes, the panel names those relations and the files under `.notes-app/` (`rules`, `schemas`, `views`, `contexts`, `layouts`, `mapping.json`) that quote the name. Those files and the notes are not changed, so a note keeps linking and stating the relation, now undeclared.
 
 ## Promoted links
 

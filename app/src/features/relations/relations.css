@@ -1,0 +1,56 @@
+.relations-panel { container-type: inline-size; }
+/* The room below lets the last field scroll clear of a panel's own buttons. */
+.relation-scroll { flex: 1; min-height: 0; overflow: auto; padding-inline-end: calc(2 * var(--space)); padding-block-end: calc(10 * var(--space)); }
+.relation-form { display: flex; flex: 1; flex-direction: column; min-height: 0; gap: calc(2 * var(--space)); }
+.relation-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space); }
+.relation-head h3 { flex: 1 1 8em; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+
+.relation-list,
+.relation-names,
+.relation-problems { margin: 0; padding: 0; list-style: none; }
+.relation-list button { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space) calc(2 * var(--space)); width: 100%; min-height: var(--row-height); padding: var(--space) calc(2 * var(--space)); border: 0; border-radius: var(--radius-small); background: transparent; color: var(--text-primary); text-align: start; cursor: pointer; }
+.relation-list button:hover { background: var(--surface-hover); }
+.relation-name { min-width: 0; overflow-wrap: anywhere; }
+.relation-meta { color: var(--text-secondary); }
+.relation-list .relation-meta { margin-inline-start: auto; }
+.relation-warning { display: inline-flex; color: var(--danger); }
+
+.relation-add { display: flex; align-items: flex-end; gap: var(--space); margin-bottom: calc(2 * var(--space)); }
+.relation-add .relation-field { flex: 1; margin: 0; }
+.relation-field { display: grid; gap: var(--space); margin-bottom: calc(2 * var(--space)); color: var(--text-secondary); }
+.relation-check { display: flex; align-items: center; gap: calc(2 * var(--space)); margin-bottom: calc(2 * var(--space)); }
+.relation-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(8em, 1fr)); gap: calc(2 * var(--space)); }
+.relation-names li { display: inline-flex; align-items: center; gap: var(--space); margin-inline-end: calc(2 * var(--space)); color: var(--text-primary); overflow-wrap: anywhere; }
+
+.relations-panel :is(input:not([type="checkbox"]), select, textarea),
+.relation-actions button {
+  min-width: 0;
+  min-height: var(--field-height);
+  padding: 0 calc(2 * var(--space));
+  border: var(--border-width) solid var(--border-control);
+  border-radius: var(--radius-small);
+  background: var(--surface-base);
+  color: var(--text-primary);
+}
+.relations-panel textarea { padding-block: var(--space); resize: vertical; }
+.relations-panel :is(input, select, textarea, button, summary):focus-visible { outline: var(--focus-ring); outline-offset: calc(var(--space) / -2); }
+
+.relation-fields { min-width: 0; margin: 0; padding: 0; border: 0; }
+.relation-group { border-top: var(--border-width) solid var(--border-subtle); padding-block: var(--space); }
+.relation-group summary { min-height: var(--row-height); cursor: pointer; font-weight: 600; }
+.relation-rule { min-width: 0; margin: 0 0 calc(2 * var(--space)); padding: calc(2 * var(--space)); border: var(--border-width) solid var(--border-subtle); border-radius: var(--radius-small); }
+
+.relation-confirm { margin-bottom: calc(2 * var(--space)); padding: calc(2 * var(--space)); border: var(--border-width) solid var(--danger); border-radius: var(--radius-small); overflow-wrap: anywhere; }
+.relation-problems { margin-bottom: calc(2 * var(--space)); color: var(--danger); }
+.relation-error { color: var(--danger); }
+.relation-status:empty { display: none; }
+.relation-status,
+.relation-error { margin: 0; overflow-wrap: anywhere; }
+.relation-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: calc(2 * var(--space)); }
+.relation-actions button { cursor: pointer; }
+.relation-actions button:disabled { cursor: not-allowed; opacity: 0.6; }
+.relation-actions .relation-danger { border-color: var(--danger); color: var(--danger); }
+
+[data-dialog="relations"] { width: min(36rem, 92vw); height: 85vh; }
+[data-dialog="relations"][open] { display: flex; flex-direction: column; }
+.relations-close { align-self: flex-end; }

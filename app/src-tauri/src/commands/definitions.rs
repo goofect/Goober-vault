@@ -1,7 +1,8 @@
 //! Declarations written from the app. The core checks the file the person last saw.
 
 use notes_core::{
-    ConceptCheck, ConceptQuery, NewConcept, RelationDefinition, RelationDraft, TypeDraft,
+    ConceptCheck, ConceptQuery, NewConcept, RelationDefinition, RelationDraft, RelationSchemas,
+    TypeDraft,
 };
 
 use crate::*;
@@ -28,6 +29,45 @@ pub(crate) async fn relation_define(
     let session = active.session;
     Ok(
         spawn_blocking(move || session.define_relation(&name, &draft, expected_hash.as_deref()))
+            .await??,
+    )
+}
+
+#[tauri::command]
+pub(crate) async fn relation_schemas(state: State<'_, AppState>) -> HostResult<RelationSchemas> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.relation_schemas()).await??)
+}
+
+#[tauri::command]
+pub(crate) async fn relation_schema_save(
+    name: String,
+    entry: String,
+    expected_hash: Option<String>,
+    generation: u64,
+    state: State<'_, AppState>,
+) -> HostResult<RelationSchemas> {
+    let active = state.active_vault()?;
+    require_current_generation(active.generation, generation)?;
+    let session = active.session;
+    Ok(spawn_blocking(move || {
+        session.relation_schema_save(&name, &entry, expected_hash.as_deref())
+    })
+    .await??)
+}
+
+#[tauri::command]
+pub(crate) async fn relation_schema_delete(
+    name: String,
+    expected_hash: Option<String>,
+    generation: u64,
+    state: State<'_, AppState>,
+) -> HostResult<RelationSchemas> {
+    let active = state.active_vault()?;
+    require_current_generation(active.generation, generation)?;
+    let session = active.session;
+    Ok(
+        spawn_blocking(move || session.relation_schema_delete(&name, expected_hash.as_deref()))
             .await??,
     )
 }
