@@ -52,7 +52,7 @@ describe("live mirror binding", () => {
     };
     const parse: LiveParse = {
       revision: 4,
-      view_blocks: [],
+      pages: [], view_blocks: [],
       blocks: [{
         ordinal: 3,
         kind: "paragraph",
@@ -67,7 +67,7 @@ describe("live mirror binding", () => {
       }],
     };
     expect(resolveMirrorRange(content, parse, "before\n\nmoved ^stable\n")).toEqual({ from: 22, to: 38 });
-    expect(resolveMirrorRange(content, { revision: 5, blocks: [], view_blocks: [] }, "before\n")).toBeNull();
+    expect(resolveMirrorRange(content, { revision: 5, blocks: [], pages: [], view_blocks: [] }, "before\n")).toBeNull();
 
     const heading = resolveMirrorRange({
       ...content,
@@ -76,7 +76,7 @@ describe("live mirror binding", () => {
       headingPath: "Alpha#Entry",
     }, {
       revision: 6,
-      view_blocks: [],
+      pages: [], view_blocks: [],
       blocks: [{
         ordinal: 1,
         kind: "heading",
@@ -104,7 +104,7 @@ describe("live mirror binding", () => {
       headingPath: "Heading",
     }, {
       revision: 7,
-      view_blocks: [], blocks: [{
+      pages: [], view_blocks: [], blocks: [{
         ordinal: 4,
         kind: "heading",
         parent: null,
@@ -133,7 +133,7 @@ describe("live mirror binding", () => {
     };
     const parse: LiveParse = {
       revision: 8,
-      view_blocks: [], blocks: [{
+      pages: [], view_blocks: [], blocks: [{
         ordinal: 5,
         kind: "paragraph",
         parent: null,
@@ -156,7 +156,7 @@ describe("live mirror binding", () => {
       ordinal: 1, kind: "heading", parent: null, from: 0, to: 4, anchor: "Twin",
       heading_path: "Alpha#Entry", heading_level: 2, section_to: 4, task_status: null,
     };
-    const parse: LiveParse = { revision: 1, blocks: [block, { ...block, ordinal: 2, from: 5, to: 9, anchor: "twin", section_to: 9 }], view_blocks: [] };
+    const parse: LiveParse = { revision: 1, blocks: [block, { ...block, ordinal: 2, from: 5, to: 9, anchor: "twin", section_to: 9 }], pages: [], view_blocks: [] };
     const content = { path: "Target.md", html: "", line: null };
     expect(resolveMirrorRange({ ...content, anchor: "twin" }, parse, "text text")).toBeNull();
     expect(resolveMirrorRange({ ...content, headingPath: "alpha#entry" }, parse, "text text")).toBeNull();

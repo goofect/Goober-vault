@@ -11,6 +11,7 @@ pub(crate) mod library;
 pub(crate) mod lookup;
 pub(crate) mod migrations;
 pub(crate) mod overlay;
+pub(crate) mod pages;
 pub(crate) mod properties;
 pub(crate) mod schemas;
 pub(crate) mod shell;

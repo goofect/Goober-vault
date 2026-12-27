@@ -37,6 +37,16 @@ pub struct LiveBlock {
     pub task_status: Option<String>,
 }
 
+/// One page of the note, in editor coordinates (REQ-WRK-60).
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+pub struct LivePage {
+    pub name: String,
+    /// The start of its page line, of the text after it, and of the next page or the end.
+    pub from: u32,
+    pub body: u32,
+    pub to: u32,
+}
+
 /// The blocks of one live revision.
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 pub struct LiveParse {
@@ -45,6 +55,7 @@ pub struct LiveParse {
     pub blocks: Vec<LiveBlock>,
     /// Editor offsets of fenced `view` block lines, in the core's ordinal order.
     pub view_blocks: Vec<u32>,
+    pub pages: Vec<LivePage>,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq)]
@@ -147,7 +158,21 @@ impl LiveDoc {
                 task_status: block.task_status.map(String::from),
             })
             .collect::<Vec<_>>();
-        // A section runs to the next top-level heading of the same or a higher level.
+        let mut pages = analysis
+            .page_breaks
+            .iter()
+            .map(|page| LivePage {
+                name: page.name.clone(),
+                from: self.editor_position(page.byte_start as usize),
+                body: self.editor_position(page.byte_end as usize),
+                to: end,
+            })
+            .collect::<Vec<_>>();
+        for next in 1..pages.len() {
+            pages[next - 1].to = pages[next].from;
+        }
+        // A section runs to the next top-level heading of the same or a higher level, and
+        // never past a page line.
         // Headings inside a quote or list do not start sections: their parent is not a
         // heading (a heading's parent is the heading whose section holds it).
         let is_heading = |ordinal: Option<u32>| {
@@ -169,12 +194,19 @@ impl LiveDoc {
                 .find(|(_, _, next)| *next <= level)
                 .map(|&(_, from, _)| from)
                 .unwrap_or(end);
+            let start = blocks[index].from;
+            let section_to = pages
+                .iter()
+                .map(|page| page.from)
+                .find(|&from| from > start)
+                .map_or(section_to, |from| from.min(section_to));
             blocks[index].section_to = Some(section_to);
         }
         LiveParse {
             revision: self.revision,
             blocks,
             view_blocks,
+            pages,
         }
     }
 
