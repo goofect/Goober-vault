@@ -246,6 +246,20 @@ const RESERVED_CLASSES: &[&str] = &[
     "workspace-drag-ghost",
 ];
 
+/// Attributes the app's own styles and scripts find its parts by, so a note may not carry
+/// them: with one, note HTML could pose as the palette or cover the window. Every other
+/// `data-` attribute is kept, `data-style` included, which a person's CSS designs.
+const RESERVED_ATTRIBUTES: &[&str] = &[
+    "data-dock-id",
+    "data-hook",
+    "data-layer",
+    "data-note-path",
+    "data-panel-kind",
+    "data-part",
+    "data-scope-id",
+    "data-space-id",
+];
+
 /// Goes in front of every id in note HTML (comrak's footnote and block ids included), so a
 /// note cannot take an id the app uses or wins a `getElementById` with. No app element's id
 /// may start with it.
@@ -285,7 +299,7 @@ fn prefix_fragment(href: &str) -> Cow<'_, str> {
 
 /// The one HTML sanitiser, for note HTML the editor draws and for rendered embeds. It
 /// keeps formatting, classes, `data-`/`aria-` attributes and inline `style` (filtered to
-/// `STYLE_PROPERTIES`; classes in `RESERVED_CLASSES` are dropped), puts `ID_PREFIX` on ids and
+/// `STYLE_PROPERTIES`; `RESERVED_CLASSES` and `RESERVED_ATTRIBUTES` are dropped), puts `ID_PREFIX` on ids and
 /// on what points at them, and removes scripts, event handlers, `javascript:` URLs, frames,
 /// objects, forms and `<style>` elements (which would restyle the whole app).
 fn sanitizer() -> ammonia::Builder<'static> {
@@ -314,6 +328,9 @@ fn sanitizer() -> ammonia::Builder<'static> {
         .filter_style_properties(STYLE_PROPERTIES.iter().copied().collect())
         .id_prefix(Some(ID_PREFIX))
         .attribute_filter(|_, attribute, value| {
+            if RESERVED_ATTRIBUTES.contains(&attribute) {
+                return None;
+            }
             Some(match attribute {
                 "class" => value
                     .split_ascii_whitespace()
