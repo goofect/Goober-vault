@@ -32,7 +32,7 @@ import { drawnTheme } from "./features/theme/apply";
 import { chooseTheme, themeList } from "./features/theme/themeChoice";
 import { openThemeEditor } from "./features/theme/editorOpen";
 import { placeStatus, resetStatus, toggleStatusPart } from "./features/metrics/statusSetting";
-import { closeTab, reopenTab, shiftTab, stepTab } from "./features/tabs/tabState";
+import { canReopenTab, closeTab, openTabs, reopenTab, shiftTab, stepTab } from "./features/tabs/tabState";
 import { keymapSpecificity, matchesKeymapWhen, type KeymapFocusContext } from "./keymapWhen";
 import { composing } from "./ime";
 
@@ -57,6 +57,19 @@ function showSearch() {
   focus(".search-field");
 }
 
+/** One command for the left side: a declared layout folds its left dock, and the plain window
+ *  hides its sidebar. */
+function toggleLeftSide() {
+  if (state.layoutRegistry?.layouts.some((layout) => layout.spec.id === state.activeLayoutId)) toggleSide("left");
+  else toggleSidebar();
+}
+
+/** The status bar's own menu, for the keyboard and for a hidden bar. */
+function openStatusMenu() {
+  if (!state.vaultKey) return;
+  void import("./features/metrics/StatusBar").then((bar) => openMenu(16, window.innerHeight - 16, bar.statusMenu(-1)));
+}
+
 /** The list's own panel when the layout has one, or else its tab in the sidebar. */
 function showSidebarView(sidebarView: "tags" | "outline") {
   if (bringPanelForward(sidebarView)) {
@@ -71,16 +84,18 @@ function showSidebarView(sidebarView: "tags" | "outline") {
   focus('.sidebar-view[aria-selected="true"]');
 }
 
-function switchFreeFormCss(enabled: boolean) {
+/** Switches the vault's own stylesheet; with no answer given, to what it is not now. */
+function switchFreeFormCss(wanted?: boolean) {
   if (!state.info) return;
-  import("./features/theme/freeFormCss").then((css) => css.setFreeFormCssEnabled(enabled)).then(
-    (loaded) => setState("notice", loaded.safe_start
+  import("./features/theme/freeFormCss").then(async (css) => {
+    const enabled = wanted ?? !css.freeFormCssOn();
+    const loaded = await css.setFreeFormCssEnabled(enabled);
+    setState("notice", loaded.safe_start
       ? "Free-form CSS applies after a normal start. This is a safe start."
       : enabled
         ? `Free-form CSS is on for this device. It comes from .notes-app/themes/free-form.css. ${isMac ? "Cmd" : "Ctrl"}, Alt, Shift and Backspace turn it off.`
-        : "Free-form CSS is off for this device."),
-    (error: unknown) => setState("error", `Free-form CSS could not be turned ${enabled ? "on" : "off"}: ${errorText(error)}`),
-  );
+        : "Free-form CSS is off for this device.");
+  }).catch((error: unknown) => setState("error", `Free-form CSS could not be switched: ${errorText(error)}`));
 }
 
 function switchGuard(guard: Guard) {
@@ -230,15 +245,15 @@ export const commands: Command[] = [
   { id: "focus-note", title: "Focus the open note", keys: "Mod+Shift+N", run: () => focus(".cm-content") },
   { id: "focus-next-part", title: "Go to the next part of the window", keys: "F6", anywhere: true, run: () => focusNextPart(1) },
   { id: "focus-previous-part", title: "Go to the previous part of the window", keys: "Shift+F6", anywhere: true, run: () => focusNextPart(-1) },
-  { id: "toggle-sidebar", title: "Show or hide the sidebar", keys: "Mod+\\", run: toggleSidebar },
+  { id: "toggle-sidebar", title: "Show or hide the left side", keys: "Mod+\\", run: toggleLeftSide },
   { id: "show-tags", title: "Show tags", run: () => showSidebarView("tags") },
   { id: "show-outline", title: "Show outline", run: () => showSidebarView("outline") },
   { id: "toggle-theme", title: "Switch light and dark", keys: "Mod+Shift+H", run: toggleLightDark },
   // Not under `theme.`, which is where the themes to choose from are listed.
   { id: "edit-theme", title: "Edit theme", run: openThemeEditor },
   { id: "toggle-density", title: "Toggle compact density", run: toggleDensity },
+  { id: "css.free_form.toggle", title: "Free-form CSS: on or off", run: () => switchFreeFormCss() },
   { id: "css.free_form.enable", title: "Turn on free-form CSS", run: () => switchFreeFormCss(true) },
-  // Always listed: it is the way back from a stylesheet that went wrong (REQ-WRK-21).
   { id: "css.free_form.disable", title: "Turn off free-form CSS", run: () => switchFreeFormCss(false) },
   { id: "guard.focus.toggle", title: "Keep the focus outline over your own CSS: on or off", run: () => switchGuard("focus") },
   { id: "guard.motion.toggle", title: "Keep reduced motion over your own CSS: on or off", run: () => switchGuard("motion") },
@@ -279,6 +294,7 @@ export const commands: Command[] = [
   { id: "layout.style", title: "Style this space", run: styleThisSpace },
   { id: "layout.fill", title: "Fill the window with this space, or show all", run: () => toggleFill() },
   { id: "layout.fold", title: "Fold this space to a strip, or open it", run: () => toggleFold() },
+  { id: "status.menu", title: "Status bar…", run: openStatusMenu },
   { id: "status.top", title: "Status bar: move to the top", run: () => void placeStatus("top") },
   { id: "status.bottom", title: "Status bar: move to the bottom", run: () => void placeStatus("bottom") },
   { id: "status.hide", title: "Status bar: hide", run: () => void placeStatus("hidden") },
@@ -288,7 +304,7 @@ export const commands: Command[] = [
   { id: "status.toggle.arrange", title: "Status bar: show or hide Arrange", run: () => void toggleStatusPart("arrange") },
   { id: "status.toggle.position", title: "Status bar: show or hide line and column", run: () => void toggleStatusPart("position") },
   { id: "layout.note_bar", title: "Show or hide the bar over notes", run: () => void toggleNoteBar() },
-  { id: "side.left", title: "Show or hide the left side", run: () => toggleSide("left") },
+  { id: "side.left", title: "Show or hide the left side", run: toggleLeftSide },
   { id: "side.right", title: "Show or hide the right side", keys: "Mod+Alt+\\", run: () => toggleSide("right") },
   { id: "side.bottom", title: "Show or hide the bottom", keys: "Mod+J", run: () => toggleSide("bottom") },
   { id: "layout.arrange", title: "Arrange the layout", run: toggleArrange },
@@ -320,9 +336,9 @@ export const commands: Command[] = [
   { id: "show-problems", title: "Show problems", run: () => window.dispatchEvent(new Event("problems:show")) },
   {
     id: "block.make_portable",
-    title: "Make block portable",
+    title: "Add a block anchor",
     run: () => void makeBlockPortable().catch((error: unknown) => {
-      setState("error", `The block could not be made portable: ${errorText(error)}`);
+      setState("error", `The block could not be given an anchor: ${errorText(error)}`);
     }),
   },
   {
@@ -337,6 +353,28 @@ export const commands: Command[] = [
 
 /** Commands that only write a declaration; a read-only vault does not offer them. */
 const WRITING_COMMANDS = new Set(["relation.define", "type.define", "new-note", "new-folder", "rename", "trash"]);
+
+/** Commands the palette leaves out, since another listed one does the same. Keys and vaults'
+ *  keymaps can still name them. */
+const UNLISTED = /^(side\.left|css\.free_form\.(enable|disable)|status\.(top|bottom|hide|reset|toggle\..*))$/;
+const NEEDS_VAULT = new Set(["note.open", "search", "new-note", "new-folder", "constructor.choose", "relation.define", "show-relations", "migration.run", "status.menu", "css.free_form.toggle"]);
+const NEEDS_NOTE = new Set(["tab.close", "focus-note", "note.properties", "note.page.add", "note.page.break", "note.folders", "style.maker.open",
+  "type.define", "note.copy_id", "note.copy_uri", "view.insert", "inspector.fill_properties", "block.make_portable", "block.extract_to_note"]);
+const NEEDS_TABS = new Set(["tab.next", "tab.previous", "tab.move_right", "tab.move_left"]);
+const CHANGES_NOTE = new Set(["note.page.add", "note.page.break", "view.insert", "inspector.fill_properties", "block.make_portable", "block.extract_to_note"]);
+
+/** Whether the palette offers a command now: one that could do nothing is left out. */
+export function commandListed(id: string): boolean {
+  if (UNLISTED.test(id)) return false;
+  if (NEEDS_VAULT.has(id) && !state.info) return false;
+  if (NEEDS_NOTE.has(id) && !state.current) return false;
+  if (NEEDS_TABS.has(id) && openTabs().length < 2) return false;
+  if (CHANGES_NOTE.has(id) && state.readOnly) return false;
+  if (id === "rename" || id === "trash") return !!selected();
+  if (id === "undo-rename") return !!lastRename();
+  if (id === "tab.reopen") return canReopenTab();
+  return true;
+}
 
 export function commandsForCurrentWorkspace(target?: Element | null): Command[] {
   const layoutId = state.activeLayoutId;
@@ -535,7 +573,7 @@ function openBlockMenu(request: BlockMenuRequest) {
   const extract = commands.find((command) => command.id === "block.extract_to_note");
   if (!extract) return;
   openMenu(request.x, request.y, [{
-    label: "Extract to note",
+    label: "Extract block to note",
     run: extract.run,
   }], request.view.contentDOM);
 }

@@ -3,6 +3,7 @@ import type { QueryRow, SavedViewField, SavedViewGroup, SavedViewResult } from "
 import { errorText, host } from "../../host";
 import { openNote, state } from "../../state/vault";
 import { BoardColumns, mergeBoardGroups } from "../views/QueryBoard";
+import { rowMenu } from "../views/rowMenu";
 import { createCardMoves, movableField, writeCardMove } from "../views/boardDrag";
 import { PanelNotice } from "../states/PanelNotice";
 
@@ -233,7 +234,7 @@ export function BoardPanel(props: {
   }
 
   return (
-    <section class="workspace-board-shell" aria-label={props.name}>
+    <section ref={rowMenu} class="workspace-board-shell" aria-label={props.name}>
       <Show when={panel().status === "loading"}>
         <PanelNotice kind="loading" class="workspace-board-status" text="Loading board…" />
       </Show>

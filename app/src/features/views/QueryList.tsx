@@ -139,6 +139,7 @@ export function QueryList(props: {
                       aria-setsize={props.rows.length}
                       aria-selected={focusedEntityId() === row().entity_id}
                       aria-label={accessibleName(row())}
+                      data-note={row().note}
                       data-style={ruleStyleTags(row().rules, "row")}
                       style={{ transform: `translateY(${item.start}px)`, ...ruleStyleVariables(row().rules, "row") }}
                       onClick={() => {

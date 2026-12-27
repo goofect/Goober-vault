@@ -4,7 +4,7 @@ import { Menu, MenuItem, Submenu } from "@tauri-apps/api/menu";
 
 const COMMANDS: Record<string, [id: string, text: string][]> = {
   File: [["new-note", "New Note"], ["open-folder", "Open Folder…"], ["note.open", "Go to Note…"], ["tab.close", "Close Note"]],
-  View: [["palette.open", "Command Palette…"], ["toggle-sidebar", "Show or Hide Sidebar"], ["toggle-theme", "Switch Light and Dark"]],
+  View: [["palette.open", "Command Palette…"], ["toggle-sidebar", "Show or Hide Left Side"], ["toggle-theme", "Switch Light and Dark"]],
 };
 
 export async function installMenuBar(run: (id: string) => void) {
