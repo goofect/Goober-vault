@@ -60,7 +60,7 @@ describe("theme token contract", () => {
     expect(index).not.toContain('@import "tailwindcss"');
 
     const components = read("./components.css");
-    expect(components).toContain(".command-palette::backdrop { background: var(--backdrop-scrim); }");
+    expect(components).toContain("[data-dialog]::backdrop { background: var(--backdrop-scrim); }");
     expect(components).not.toContain("color-scheme: light dark");
   });
 
@@ -99,9 +99,9 @@ describe("theme token contract", () => {
   it("uses a semantic border width for workspace editor surfaces", () => {
     const tokens = read("./tokens.css");
     const root = tokens.match(/:root\s*\{([^}]*)\}/s)?.[1] ?? "";
-    const components = read("./components.css");
+    const editor = read("../features/workspace/layoutEditor.css");
     expect(root).toContain("--border-width:");
-    expect(components).toMatch(/\.layout-editor\s*\{[^}]*border:\s*var\(--border-width\) solid var\(--border-subtle\)/s);
+    expect(editor).toMatch(/\.layout-editor\s*\{[^}]*border:\s*var\(--border-width\) solid var\(--border-subtle\)/s);
   });
 
   it("uses contrast-validated theme colors for hover states", () => {

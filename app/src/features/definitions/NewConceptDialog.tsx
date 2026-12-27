@@ -138,7 +138,8 @@ export function NewConceptDialog() {
 
   return (
     <dialog
-      class="command-palette definition-dialog"
+      data-layer="overlay"
+      data-dialog="definition"
       aria-labelledby="new-concept-title"
       onCancel={(event) => { if (saving()) event.preventDefault(); }}
       onClose={() => {

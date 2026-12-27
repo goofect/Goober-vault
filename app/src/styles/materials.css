@@ -13,29 +13,29 @@
   :root[data-window-material],
   :root[data-window-material] body,
   :root[data-window-material] #root,
-  :root[data-window-material] .app,
-  :root[data-window-material] .workspace-shell {
+  :root[data-window-material] [data-part="workbench"],
+  :root[data-window-material] [data-part="shell"] {
     background-color: transparent;
   }
-  :root[data-window-material] .workspace-dock,
-  :root[data-window-material] .workspace-dock-strip,
-  :root[data-window-material] .status-bar {
+  :root[data-window-material] [data-part="dock"],
+  :root[data-window-material] [data-part="dock-strip"],
+  :root[data-window-material] [data-part="statusbar"] {
     background-color: var(--window-material-chrome);
   }
-  :root[data-window-material] .workspace-dock .sidebar,
-  :root[data-window-material] .workspace-dock .workspace-dock-strip-item {
+  :root[data-window-material] [data-part="dock"] .sidebar,
+  :root[data-window-material] [data-part="dock"] [data-part="dock-strip-item"] {
     background-color: transparent;
   }
-  :root[data-window-material] .workspace-dock .workspace-theme {
+  :root[data-window-material] [data-part="dock"] .workspace-theme {
     --dv-group-view-background-color: transparent;
     --dv-tabs-and-actions-container-background-color: transparent;
     --dv-activegroup-hiddenpanel-tab-background-color: transparent;
     --dv-inactivegroup-hiddenpanel-tab-background-color: transparent;
   }
   /* A dock can hold an editor or a canvas: those are reading surfaces and keep their backing. */
-  :root[data-window-material] .workspace-dock .workspace-panel-content[data-panel-kind="editor"],
-  :root[data-window-material] .workspace-dock .workspace-panel-content[data-panel-kind="canvas"],
-  :root[data-window-material] .workspace-main {
+  :root[data-window-material] [data-part="dock"] [data-part="pane"][data-panel-kind="editor"],
+  :root[data-window-material] [data-part="dock"] [data-part="pane"][data-panel-kind="canvas"],
+  :root[data-window-material] [data-part="main"] {
     background-color: var(--surface-base);
   }
 }
