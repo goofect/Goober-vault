@@ -822,6 +822,60 @@ describe("SavedViewPanel", () => {
     });
   });
 
+  function held() {
+    let answer!: (value: unknown) => void;
+    const promise = new Promise((resolve) => { answer = resolve; });
+    hostMock.layoutPanelViewRun.mockReturnValueOnce(promise);
+    return answer;
+  }
+  const names = () => [...root.querySelectorAll<HTMLElement>(".query-table-row .query-table-pinned")].map((cell) => cell.title);
+  const indexPass = () => setState("indexVersion", (version) => version + 1);
+  const loadMoreButton = () => root.querySelector<HTMLButtonElement>(".saved-view-load-more")!;
+  async function firstPage() {
+    hostMock.layoutPanelViewRun.mockResolvedValueOnce(resultFor("Alpha", [row("entry.md")], "next"));
+    dispose = render(() => <TestSavedViewPanel source={{ view: "Alpha" }} followFocus={false} />, root);
+    await settle();
+  }
+
+  it("reads again when more entries were asked for during a refresh or a pass landed meanwhile", async () => {
+    await firstPage();
+    for (const passFirst of [true, false]) {
+      let answerRefresh: ((value: unknown) => void) | undefined;
+      if (passFirst) { answerRefresh = held(); indexPass(); }
+      const answerPage = held();
+      hostMock.layoutPanelViewRun.mockResolvedValueOnce(resultFor("Alpha", [row(`fresh-${passFirst}.md`)], "next"));
+      loadMoreButton().click();
+      if (!passFirst) indexPass();
+      answerRefresh?.(resultFor("Alpha", [row("dropped.md")], "next"));
+      answerPage(resultFor("Alpha", [row("item.md")], "next"));
+      await settle();
+      expect(names()).toEqual([`fresh-${passFirst}.md`]);
+    }
+  });
+
+  it("keeps the newer of two refreshes that answer out of order", async () => {
+    await firstPage();
+    const older = held();
+    indexPass();
+    const newer = held();
+    indexPass();
+    older(resultFor("Alpha", [row("older.md")]));
+    await settle();
+    newer(resultFor("Alpha", [row("newer.md")]));
+    await settle();
+    expect(names()).toEqual(["newer.md"]);
+  });
+
+  it("holds Load more while a sort change is being read", async () => {
+    await firstPage();
+    held();
+    const direction = root.querySelector<HTMLSelectElement>("[aria-label='Sort direction']")!;
+    direction.value = "desc";
+    direction.dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+    expect(loadMoreButton().disabled).toBe(true);
+  });
+
   it("appends pages and keeps the next-page control available until exhausted", async () => {
     hostMock.layoutPanelViewRun
       .mockResolvedValueOnce(resultFor("Alpha", [row("entry.md")], "next"))
