@@ -278,20 +278,21 @@
     min-width: min-content;
   }
   .query-table-header-cell {
-    @apply flex min-w-0 items-center font-semibold text-fg;
+    @apply flex min-w-0 items-center overflow-hidden whitespace-nowrap font-semibold text-fg;
     padding-inline: var(--table-cell-padding);
     height: calc(var(--row-height) + var(--table-header-extra-height));
     border-right: var(--border-width) solid var(--border-subtle);
-    white-space: nowrap;
   }
   .query-table-canvas { @apply relative w-full; }
+  /* text-overflow does nothing on a flex container, so the words sit in their own box. */
+  .query-table-text { @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap; }
   .query-table-row {
     @apply absolute left-0 top-0 grid w-full;
     min-width: min-content;
     height: var(--row-height);
   }
   .query-table-cell {
-    @apply flex min-w-0 items-center overflow-hidden text-ellipsis whitespace-nowrap text-fg;
+    @apply flex min-w-0 items-center overflow-hidden text-fg;
     padding-inline: var(--table-cell-padding);
     height: var(--row-height);
     border-bottom: var(--border-width) solid var(--border-subtle);

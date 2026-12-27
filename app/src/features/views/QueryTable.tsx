@@ -235,7 +235,9 @@ export function QueryTable(props: {
                     scroller()?.focus();
                   } : undefined}
                 >
-                  {column.kind === "entry" ? "Name" : fieldLabel(column.field)}
+                  <span class="query-table-text" title={column.kind === "entry" ? "Name" : fieldLabel(column.field)}>
+                    {column.kind === "entry" ? "Name" : fieldLabel(column.field)}
+                  </span>
                   <Show when={props.onSort && sortState(column) !== "none"}>
                     <span class="query-table-sort-mark" aria-hidden="true">{sortState(column) === "ascending" ? " ↑" : " ↓"}</span>
                   </Show>
@@ -277,7 +279,7 @@ export function QueryTable(props: {
                               if (column.kind === "entry") props.onOpenEntry?.(row());
                             }}
                           >
-                            {cellText(row(), column)}
+                            <span class="query-table-text">{cellText(row(), column)}</span>
                           </div>
                         )}
                       </For>
