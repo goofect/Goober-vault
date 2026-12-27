@@ -90,7 +90,7 @@ describe("command palette", () => {
     input.value = "Zoom in";
     input.dispatchEvent(new Event("input", { bubbles: true }));
 
-    expect(root.querySelector(".command-palette-option kbd")?.textContent).toContain("Ctrl+K");
+    expect(root.querySelector("[data-part=palette-option] kbd")?.textContent).toContain("Ctrl+K");
   });
 
   it("filters and runs the keyboard-selected neutral command", () => {
@@ -165,7 +165,7 @@ describe("command palette", () => {
     const input = root.querySelector<HTMLInputElement>("input")!;
     input.value = "Toggle dock";
     input.dispatchEvent(new Event("input", { bubbles: true }));
-    const toggle = root.querySelector<HTMLButtonElement>(".command-palette-option")!;
+    const toggle = root.querySelector<HTMLButtonElement>("[data-part=palette-option]")!;
     expect(toggle.textContent).toContain("Toggle dock: dock-left");
     toggle.click();
     expect(onToggle).toHaveBeenCalledOnce();
@@ -217,7 +217,7 @@ describe("go to note", () => {
     ...extra,
   });
   const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
-  const options = () => [...root.querySelectorAll<HTMLElement>(".command-palette-option")];
+  const options = () => [...root.querySelectorAll<HTMLElement>("[data-part=palette-option]")];
   const input = () => root.querySelector<HTMLInputElement>("input")!;
   const type = (value: string) => {
     input().value = value;

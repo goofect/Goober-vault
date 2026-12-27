@@ -5,7 +5,7 @@ describe("Problems panel styles", () => {
   it("uses semantic tokens for row size, spacing, and severity color", () => {
     const styles = readFileSync("src/styles/workspace.css", "utf8");
     const indexStyles = readFileSync("src/styles/index.css", "utf8");
-    const panel = styles.slice(styles.indexOf(".problems-panel {"), styles.indexOf(".workspace-drag-ghost"));
+    const panel = styles.slice(styles.indexOf(".problems-panel {"), styles.indexOf('[data-part="drag-ghost"]'));
 
     expect(panel).toContain("var(--row-height)");
     expect(panel).toContain("px-3 py-2");

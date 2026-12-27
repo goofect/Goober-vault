@@ -18,11 +18,11 @@ export default function JoinedIds() {
 
   return (
     <Show when={links.latest?.length}>
-      <details class="status-diagnostics">
+      <details data-part="status-diagnostics">
         <summary>
           {links.latest!.length} {links.latest!.length === 1 ? "block had" : "blocks had"} two IDs
         </summary>
-        <ul class="diagnostic-list start" role="list" aria-label="Joined block IDs">
+        <ul class="start" data-part="diagnostic-list" role="list" aria-label="Joined block IDs">
           <For each={links.latest}>
             {(link) => (
               <li role="listitem">

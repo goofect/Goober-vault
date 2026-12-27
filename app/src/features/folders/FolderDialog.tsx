@@ -65,7 +65,7 @@ export function FolderDialog(props: { path: string }) {
   };
 
   return (
-    <dialog ref={dialog} class="folder-dialog" aria-labelledby="folder-dialog-title" onClose={() => { closeFolderDialog(); if (problem()) setState("notice", problem()); }}>
+    <dialog ref={dialog} class="folder-dialog" data-layer="overlay" aria-labelledby="folder-dialog-title" onClose={() => { closeFolderDialog(); if (problem()) setState("notice", problem()); }}>
       <h2 id="folder-dialog-title">Show “{name(props.path)}” in other folders</h2>
       <p class="folder-dialog-help">
         The note stays in {label(home())}. A ticked folder lists it too. Tick pages to open only those from that folder.

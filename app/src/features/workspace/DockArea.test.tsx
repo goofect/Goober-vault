@@ -180,7 +180,7 @@ describe("D86 dock area", () => {
     setState("indexVersion", (version) => version + 1);
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    expect(root.querySelector(".workspace-dock-badge")?.textContent).toBe("6");
+    expect(root.querySelector("[data-part=dock-badge]")?.textContent).toBe("6");
     expect(hostMock.savedViewRun.mock.calls.at(-1)?.[0]).not.toHaveProperty("view");
   });
 
@@ -204,7 +204,7 @@ describe("D86 dock area", () => {
 
     const tab = document.createElement("div");
     tab.className = "dv-tab";
-    root.querySelector(".workspace-dock-root")?.append(tab);
+    root.querySelector("[data-part=dock-root]")?.append(tab);
     tab.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
     api.group.activePanel = api.panel;
     dockMock.activeCallback?.({ panel: api.panel, origin: "user" });
@@ -312,7 +312,7 @@ describe("D86 dock area", () => {
     const tab = document.createElement("div");
     tab.className = "dv-tab";
     tab.dataset.tabPanelId = api.panel.id;
-    root.querySelector(".workspace-dock-root")?.append(tab);
+    root.querySelector("[data-part=dock-root]")?.append(tab);
     tab.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     tab.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter", bubbles: true }));
     transitionUpdate?.();
@@ -335,7 +335,7 @@ describe("D86 dock area", () => {
     const entry = root.querySelector<HTMLButtonElement>('button[aria-label="entry"]');
     expect(entry).not.toBeNull();
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(entry?.querySelector(".workspace-dock-badge")?.textContent).toBe("5");
+    expect(entry?.querySelector("[data-part=dock-badge]")?.textContent).toBe("5");
     entry?.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
 
     expect(startViewTransition).toHaveBeenCalledOnce();
@@ -371,7 +371,7 @@ describe("D86 dock area", () => {
     vi.stubGlobal("CSS", { supports: vi.fn().mockReturnValue(true) });
     detachTransitionRoot = attachWorkspaceTransitionRoot({ startViewTransition } as unknown as HTMLElement);
 
-    root.querySelector<HTMLButtonElement>(".workspace-dock-fold")!.dispatchEvent(
+    root.querySelector<HTMLButtonElement>("[data-part=dock-fold]")!.dispatchEvent(
       new MouseEvent("click", { bubbles: true, detail: 1 }),
     );
 
@@ -391,7 +391,7 @@ describe("D86 dock area", () => {
     vi.stubGlobal("CSS", { supports: vi.fn().mockReturnValue(true) });
     detachTransitionRoot = attachWorkspaceTransitionRoot({ startViewTransition } as unknown as HTMLElement);
 
-    root.querySelector<HTMLButtonElement>(".workspace-dock-fold")!.dispatchEvent(
+    root.querySelector<HTMLButtonElement>("[data-part=dock-fold]")!.dispatchEvent(
       new MouseEvent("click", { bubbles: true, detail: 1 }),
     );
 
@@ -408,7 +408,7 @@ describe("D86 dock area", () => {
     vi.stubGlobal("matchMedia", vi.fn().mockReturnValue({ matches: true }));
     detachTransitionRoot = attachWorkspaceTransitionRoot({ startViewTransition } as unknown as HTMLElement);
 
-    root.querySelector<HTMLButtonElement>(".workspace-dock-fold")!.dispatchEvent(
+    root.querySelector<HTMLButtonElement>("[data-part=dock-fold]")!.dispatchEvent(
       new MouseEvent("click", { bubbles: true, detail: 1 }),
     );
 
@@ -423,7 +423,7 @@ describe("D86 dock area", () => {
     vi.stubGlobal("matchMedia", vi.fn().mockReturnValue({ matches: true }));
     detachTransitionRoot = attachWorkspaceTransitionRoot({ startViewTransition } as unknown as HTMLElement);
 
-    root.querySelector<HTMLButtonElement>(".workspace-dock-fold")!.dispatchEvent(
+    root.querySelector<HTMLButtonElement>("[data-part=dock-fold]")!.dispatchEvent(
       new MouseEvent("click", { bubbles: true, detail: 1 }),
     );
 
@@ -437,7 +437,7 @@ describe("D86 dock area", () => {
     vi.stubGlobal("CSS", { supports: vi.fn().mockReturnValue(true) });
     detachTransitionRoot = attachWorkspaceTransitionRoot({ startViewTransition } as unknown as HTMLElement);
 
-    root.querySelector<HTMLButtonElement>(".workspace-dock-fold")!.dispatchEvent(
+    root.querySelector<HTMLButtonElement>("[data-part=dock-fold]")!.dispatchEvent(
       new MouseEvent("click", { bubbles: true, detail: 0 }),
     );
 
@@ -458,7 +458,7 @@ describe("D86 dock area", () => {
     vi.stubGlobal("CSS", { supports: vi.fn().mockReturnValue(true) });
     detachTransitionRoot = attachWorkspaceTransitionRoot({ startViewTransition } as unknown as HTMLElement);
 
-    const foldButton = root.querySelector<HTMLButtonElement>(".workspace-dock-fold")!;
+    const foldButton = root.querySelector<HTMLButtonElement>("[data-part=dock-fold]")!;
     foldButton.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
     foldButton.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0 }));
 
@@ -469,7 +469,7 @@ describe("D86 dock area", () => {
 
   it("keeps an always strip visible while the dock is expanded", () => {
     mount(false, "always");
-    expect(root.querySelector(".workspace-dock-strip-item")).not.toBeNull();
+    expect(root.querySelector("[data-part=dock-strip-item]")).not.toBeNull();
   });
 
   it("activates a panel from an expanded always strip without a workspace transition", async () => {
@@ -519,7 +519,7 @@ describe("D86 dock area", () => {
 
   it("reports a recursive dock sash resize to the workspace", async () => {
     const { api, onChanged } = mount(false);
-    const host = root.querySelector<HTMLElement>(".workspace-dock-root")!;
+    const host = root.querySelector<HTMLElement>("[data-part=dock-root]")!;
     const split = document.createElement("div");
     split.className = "dv-split-view-container dv-horizontal";
     const sash = document.createElement("div");

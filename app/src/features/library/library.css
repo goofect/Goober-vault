@@ -1,11 +1,11 @@
 /* The library drawer (W8). Loaded with the drawer, so none of it is in the startup CSS. */
 @layer shell {
-  .app[data-library-open] {
+  [data-part="workbench"][data-library-open] {
     grid-template-columns: minmax(0, 1fr) var(--library-width, min(26rem, 40vw));
     grid-template-areas: "workspace library" "status status";
   }
   /* A status bar at the top keeps its row, and the drawer still stands beside the workspace. */
-  .app[data-library-open]:has(> .status-bar[data-place="top"]) { grid-template-areas: "status status" "workspace library"; }
+  [data-part="workbench"][data-library-open]:has(> [data-part="statusbar"][data-place="top"]) { grid-template-areas: "status status" "workspace library"; }
 
   .library-drawer {
     grid-area: library;

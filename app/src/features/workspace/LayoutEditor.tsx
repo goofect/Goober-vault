@@ -1,4 +1,5 @@
 import { createMemo, createSignal, For, onCleanup, onMount, Show, type Accessor } from "solid-js";
+import "./layoutEditor.css";
 import { errorText, host, type LayoutDocument, type LayoutEdit } from "../../host";
 import { setState, state } from "../../state/vault";
 import { LayoutPreviewView } from "./LayoutPreviewView";
@@ -473,6 +474,7 @@ export function LayoutEditor() {
 
   return (
     <dialog
+      data-layer="overlay"
       class="layout-editor"
       aria-labelledby="layout-editor-title"
       onCancel={(event) => {
