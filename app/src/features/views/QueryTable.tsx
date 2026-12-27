@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Show, onMount } from "solid-js";
 import { createVirtualizer, defaultRangeExtractor } from "@tanstack/solid-virtual";
 import type { QueryRow, SavedViewField, SavedViewSort, SavedViewSpec } from "../../host";
 import { ruleStyleTags, ruleStyleVariables } from "../rules";
@@ -36,7 +36,9 @@ export function QueryTable(props: {
   sort?: readonly SavedViewSort[];
   onSort?: (field: SavedViewField) => void;
 }) {
-  let scroller!: HTMLDivElement;
+  // A signal, so the virtualizer moves to each new scroller: it comes and goes with the rows.
+  // Set once mounted: before that the element belongs to no window and cannot be observed.
+  const [scroller, setScroller] = createSignal<HTMLDivElement>();
   const gridId = `query-table-${++nextGridId}`;
   const columns = createMemo<Column[]>(() => [
     { kind: "entry" },
@@ -65,7 +67,7 @@ export function QueryTable(props: {
   };
   const virtual = createVirtualizer({
     get count() { return props.rows.length; },
-    getScrollElement: () => scroller,
+    getScrollElement: () => scroller() ?? null,
     estimateSize: rowHeight,
     overscan: 12,
     getItemKey: (index) => props.rows[index]?.entity_id ?? index,
@@ -109,7 +111,6 @@ export function QueryTable(props: {
     }
 
     lastFocusedIndex = rowIndex;
-    virtual.scrollToIndex(rowIndex, { align: "auto" });
   });
 
   function headerCellId(column: Column): string {
@@ -131,6 +132,8 @@ export function QueryTable(props: {
     const column = columns()[columnIndex];
     if (!row || !column) return;
     setFocus({ entityId: row.entity_id, column });
+    // Only a move by the person scrolls: rows read again leave the view where it is.
+    virtual.scrollToIndex(rowIndex, { align: "auto" });
   }
 
   function onKeyDown(event: KeyboardEvent) {
@@ -200,7 +203,7 @@ export function QueryTable(props: {
     <section class="query-table-shell" aria-label={props.view.name}>
       <Show when={props.rows.length > 0} fallback={<PanelNotice kind="empty" class="query-table-empty" text="No entries." />}>
         <div
-          ref={scroller}
+          ref={(element) => onMount(() => setScroller(element))}
           class="query-table-scroll"
           role="grid"
           aria-label={props.view.name}
@@ -229,10 +232,12 @@ export function QueryTable(props: {
                     setFocus((active) => active ? { ...active, column } : active);
                     setOnHeader(true);
                     props.onSort!(columnField(column));
-                    scroller.focus();
+                    scroller()?.focus();
                   } : undefined}
                 >
-                  {column.kind === "entry" ? "Name" : fieldLabel(column.field)}
+                  <span class="query-table-text" title={column.kind === "entry" ? "Name" : fieldLabel(column.field)}>
+                    {column.kind === "entry" ? "Name" : fieldLabel(column.field)}
+                  </span>
                   <Show when={props.onSort && sortState(column) !== "none"}>
                     <span class="query-table-sort-mark" aria-hidden="true">{sortState(column) === "ascending" ? " ↑" : " ↓"}</span>
                   </Show>
@@ -242,44 +247,46 @@ export function QueryTable(props: {
           </div>
           <div class="query-table-canvas" style={{ height: `${virtual.getTotalSize()}px` }}>
             <For each={virtualItems()}>
-              {(item) => {
-                const row = () => props.rows[item.index];
-                return (
-                  <div
-                    class="query-table-row"
-                    role="row"
-                    aria-rowindex={item.index + 2}
-                    data-style={ruleStyleTags(row().rules, "row")}
-                    style={{
-                      transform: `translateY(${item.start}px)`,
-                      "grid-template-columns": columnTemplate(),
-                      ...ruleStyleVariables(row().rules, "row"),
-                    }}
-                  >
-                    <For each={columns()}>
-                      {(column, index) => (
-                        <div
-                          id={cellId(row(), column)}
-                          class={`query-table-cell${column.kind === "entry" ? " query-table-pinned" : ""}`}
-                          role="gridcell"
-                          aria-colindex={index() + 1}
-                          aria-selected={focus()?.entityId === row().entity_id && sameColumn(focus()!.column, column)}
-                          aria-label={cellAccessibleName(row(), column)}
-                          title={column.kind === "entry" ? row().note : cellText(row(), column)}
-                          onClick={() => {
-                            setFocus({ entityId: row().entity_id, column });
-                            setOnHeader(false);
-                            scroller.focus();
-                            if (column.kind === "entry") props.onOpenEntry?.(row());
-                          }}
-                        >
-                          {cellText(row(), column)}
-                        </div>
-                      )}
-                    </For>
-                  </div>
-                );
-              }}
+              {(item) => (
+                // rows can shrink before the virtualizer drops the item: no row, no element.
+                <Show when={props.rows[item.index]}>
+                  {(row) => (
+                    <div
+                      class="query-table-row"
+                      role="row"
+                      aria-rowindex={item.index + 2}
+                      data-style={ruleStyleTags(row().rules, "row")}
+                      style={{
+                        transform: `translateY(${item.start}px)`,
+                        "grid-template-columns": columnTemplate(),
+                        ...ruleStyleVariables(row().rules, "row"),
+                      }}
+                    >
+                      <For each={columns()}>
+                        {(column, index) => (
+                          <div
+                            id={cellId(row(), column)}
+                            class={`query-table-cell${column.kind === "entry" ? " query-table-pinned" : ""}`}
+                            role="gridcell"
+                            aria-colindex={index() + 1}
+                            aria-selected={focus()?.entityId === row().entity_id && sameColumn(focus()!.column, column)}
+                            aria-label={cellAccessibleName(row(), column)}
+                            title={column.kind === "entry" ? row().note : cellText(row(), column)}
+                            onClick={() => {
+                              setFocus({ entityId: row().entity_id, column });
+                              setOnHeader(false);
+                              scroller()?.focus();
+                              if (column.kind === "entry") props.onOpenEntry?.(row());
+                            }}
+                          >
+                            <span class="query-table-text">{cellText(row(), column)}</span>
+                          </div>
+                        )}
+                      </For>
+                    </div>
+                  )}
+                </Show>
+              )}
             </For>
           </div>
           <Show when={focusedOutsideWindow()}>

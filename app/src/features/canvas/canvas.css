@@ -7,8 +7,15 @@
     height: 100%;
   }
 
+  /* The toolbar has a row of its own, so it never covers a card. */
   .spatial-canvas-stage {
     position: relative;
+    display: grid;
+    grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  }
+
+  .spatial-canvas-stage > .spatial-canvas-viewport {
+    grid-area: 2 / 1;
   }
 
   .spatial-canvas-viewport {
@@ -370,15 +377,14 @@
     vector-effect: non-scaling-stroke;
   }
   .spatial-canvas-toolbar {
-    position: absolute;
+    position: relative;
     z-index: 2;
-    inset-block-start: var(--space);
-    inset-inline-end: var(--space);
+    grid-area: 1 / 1;
     display: flex;
     flex-wrap: wrap;
     justify-content: flex-end;
     gap: var(--space);
-    max-width: calc(100% - 2 * var(--space));
+    padding: var(--space);
   }
   .spatial-canvas-edit,
   .spatial-canvas-zoom {

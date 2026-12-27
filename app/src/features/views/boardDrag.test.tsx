@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { render } from "solid-js/web";
+import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { QueryRow, SavedViewSpec } from "../../host";
 
@@ -141,4 +142,52 @@ describe("moving a board card", () => {
     await expect(writeCardMove("v", rows[0], "done")).resolves.toBe("Save Alpha.md first before moving its card.");
     expect(hostMock.savedViewWriteBack).not.toHaveBeenCalled();
   });
+});
+
+it("shrinks a scrolled column again and again without breaking", async () => {
+  let left = Array.from({ length: 100 }, (_, index) => row(`entry-${index}.md`));
+  const [rows, setRows] = createSignal(left);
+  const grouped = () => [{ value: "open", entity_ids: rows().map((entry) => entry.entity_id) }];
+  root = document.createElement("div");
+  document.body.append(root);
+  dispose = render(() => <QueryBoard view={view} groups={grouped()} rows={rows()} partial={false} />, root);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  const list = root.querySelector<HTMLElement>(".workspace-board-list")!;
+  Object.defineProperty(list, "scrollTop", { configurable: true, writable: true, value: 0 });
+  for (const top of [2800, 5600, 11200, 3600, 0, 5600, 11200]) {
+    list.scrollTop = top;
+    list.dispatchEvent(new Event("scroll"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
+  for (const gone of [90, 95, 85, 97]) {
+    left = left.filter((entry) => entry.entity_id !== `entry-${gone}.md`);
+    setRows(left);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const titles = [...root.querySelectorAll(".workspace-board-card")].map((element) => element.getAttribute("title"));
+    expect(titles).not.toContain(`entry-${gone}.md`);
+    expect(titles).toContain("entry-99.md");
+  }
+});
+
+it("keeps each column's scroll position when the columns change places", async () => {
+  const [order, setOrder] = createSignal(groups.slice(0, 2));
+  root = document.createElement("div");
+  document.body.append(root);
+  dispose = render(() => <QueryBoard view={view} groups={order()} rows={rows} partial={false} />, root);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const lists = [...root.querySelectorAll<HTMLElement>(".workspace-board-list")];
+  for (const list of lists) Object.defineProperty(list, "scrollTop", { configurable: true, writable: true, value: 300 });
+  // A browser scrolls an element that it moves back to its start; jsdom has no scrolling.
+  const columns = root.querySelector<HTMLElement>(".workspace-board-columns")!;
+  const insert = columns.insertBefore.bind(columns);
+  columns.insertBefore = <T extends Node>(node: T, before: Node | null): T => {
+    (node as unknown as Element).querySelector(".workspace-board-list")!.scrollTop = 0;
+    return insert(node, before) as T;
+  };
+
+  setOrder([groups[1], groups[0]]);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect([...root.querySelectorAll(".workspace-board-list")]).toEqual([lists[1], lists[0]]);
+  expect(lists.map((list) => list.scrollTop)).toEqual([300, 300]);
 });
