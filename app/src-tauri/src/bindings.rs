@@ -29,7 +29,6 @@ use notes_core::layouts::{
     LayoutUndeleteRequest,
 };
 use notes_core::live::{LiveBlock, LivePage, LiveParse};
-use notes_core::{NoteFolders, PageOp};
 use notes_core::looks::{LookChange, LookTarget, LookValue, NoteLook, NoteLooks};
 use notes_core::metadata::{
     DiagnosticSeverity, EffectiveProperty, InspectorField, MetadataDiagnostic, PropertyInspector,
@@ -82,6 +81,7 @@ use notes_core::{
     SkippedBlockReferrer, TagCount, TreeEntry, TypeDraft, TypeField, TypeMatch, VaultEvent,
     VaultInfo,
 };
+use notes_core::{NoteFolders, PageOp};
 use notes_library::citation::RefTarget;
 use notes_library::context::{ContextMode, SuggestContext};
 use notes_library::rank::{MatchReason, RankingWeights};
