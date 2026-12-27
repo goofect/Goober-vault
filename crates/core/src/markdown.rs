@@ -16,6 +16,11 @@ use yaml_rust2::{Yaml, YamlLoader};
 
 use crate::diagnostic::DiagnosticKind;
 
+mod pages;
+pub use pages::{
+    PAGE_NAME_MAX_CHARS, PageBreak, PageOp, edit_pages, same_page_name, valid_page_name,
+};
+
 fn options() -> Options<'static> {
     let mut o = Options::default();
     let e = &mut o.extension;
@@ -373,6 +378,19 @@ pub fn render_markdown(source: &str) -> Rendered {
             *text = target.into();
         }
     }
+    // A page line is a comment, which the sanitiser drops: draw it as a rule with the
+    // page's name, so a shown section can stop there (REQ-WRK-60).
+    for node in root.children() {
+        let mut data = node.data.borrow_mut();
+        let line = data.sourcepos.start.line;
+        if let NodeValue::HtmlBlock(html) = &mut data.value
+            && let Some(name) = html.literal.lines().next().and_then(pages::page_break_name)
+        {
+            let name = name.replace('&', "&amp;").replace('"', "&quot;");
+            html.literal =
+                format!("<hr data-page=\"{name}\" data-sourcepos=\"{line}:1-{line}:1\">\n");
+        }
+    }
     let mut html = String::new();
     // Writing into a String cannot fail.
     let _ = format_html(root, &options(), &mut html);
@@ -481,6 +499,8 @@ pub struct Analysis {
     pub diagnostics: Vec<(DiagnosticKind, String)>,
     /// Byte ranges of code blocks and inline code at any depth.
     pub code_spans: Vec<std::ops::Range<usize>>,
+    /// The lines that start a page, in order (REQ-WRK-60).
+    pub page_breaks: Vec<PageBreak>,
 }
 
 impl Analysis {
@@ -704,6 +724,8 @@ pub fn analyze(source: &str) -> Analysis {
     let mut block_index: HashMap<*const comrak::nodes::AstNode<'_>, usize> = HashMap::new();
     let mut headings: Vec<(u8, String, usize)> = Vec::new();
     let mut enclosing: Arc<[String]> = Arc::from(Vec::new());
+    // Headings before this block do not hold what comes after a page line.
+    let mut page_floor = 0;
     let mut seen_anchor: HashMap<String, ()> = HashMap::new();
     let mut set_anchor = |a: &mut Analysis, i: usize, name: &str| {
         let key = name.to_lowercase();
@@ -873,13 +895,18 @@ pub fn analyze(source: &str) -> Analysis {
                 .skip(1)
                 .filter_map(|ancestor| block_index.get(&(ancestor as *const _)).copied())
                 .find(|&i| a.blocks[i].kind != "list");
-            let mut parent =
-                nearest_parent.or_else(|| headings.last().map(|(_, _, ordinal)| *ordinal));
+            let section = |headings: &[(u8, String, usize)]| {
+                headings
+                    .last()
+                    .map(|(_, _, ordinal)| *ordinal)
+                    .filter(|&ordinal| ordinal >= page_floor)
+            };
+            let mut parent = nearest_parent.or_else(|| section(&headings));
             let heading_path = if let NodeValue::Heading(h) = &data.value {
                 let mut text = String::new();
                 inline_text(node, &mut text);
                 headings.retain(|(level, _, _)| *level < h.level);
-                parent = nearest_parent.or_else(|| headings.last().map(|(_, _, ordinal)| *ordinal));
+                parent = nearest_parent.or_else(|| section(&headings));
                 let text = text.trim().to_string();
                 let path = headings
                     .iter()
@@ -898,6 +925,24 @@ pub fn analyze(source: &str) -> Analysis {
                 _ => None,
             };
             let ordinal = a.blocks.len();
+            if let NodeValue::HtmlBlock(html) = &data.value
+                && node
+                    .parent()
+                    .is_some_and(|p| matches!(p.data.borrow().value, NodeValue::Document))
+                && let Some(name) = html.literal.lines().next().and_then(pages::page_break_name)
+            {
+                let start = line_starts.get(line as usize - 1).copied();
+                a.page_breaks.push(PageBreak {
+                    name: name.to_string(),
+                    byte_start: start.unwrap_or(source.len()) as u32,
+                    byte_end: line_starts
+                        .get(line as usize)
+                        .copied()
+                        .unwrap_or(source.len()) as u32,
+                });
+                parent = None;
+                page_floor = ordinal + 1;
+            }
             block_index.insert(node as *const _, ordinal);
             a.blocks.push(Block {
                 ordinal: ordinal as u32,

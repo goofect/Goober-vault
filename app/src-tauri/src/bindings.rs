@@ -28,7 +28,7 @@ use notes_core::layouts::{
     LayoutStatusItem, LayoutStatusPart, LayoutStatusPlace, LayoutTextRead, LayoutTreeNodeKind,
     LayoutUndeleteRequest,
 };
-use notes_core::live::{LiveBlock, LiveParse};
+use notes_core::live::{LiveBlock, LivePage, LiveParse};
 use notes_core::looks::{LookChange, LookTarget, LookValue, NoteLook, NoteLooks};
 use notes_core::mapping::NoteName;
 use notes_core::metadata::{
@@ -82,6 +82,7 @@ use notes_core::{
     SkippedBlockReferrer, TagCount, TreeEntry, TypeDraft, TypeField, TypeMatch, VaultEvent,
     VaultInfo,
 };
+use notes_core::{NoteFolders, PageOp};
 use notes_library::citation::RefTarget;
 use notes_library::context::{ContextMode, SuggestContext};
 use notes_library::rank::{MatchReason, RankingWeights};
@@ -166,6 +167,8 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         LookValue,
         NoteLook,
         NoteLooks,
+        NoteFolders,
+        PageOp,
         NoteName,
         ConstructorSelection,
         ContextFormat,
@@ -336,6 +339,7 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         SourceEdit,
         LiveBlock,
         LiveParse,
+        LivePage,
         SkippedBlockReferrer,
         TagCount,
         ThemeDiagnostic,

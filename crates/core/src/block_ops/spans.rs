@@ -383,6 +383,13 @@ pub(super) fn note_block_insertion(
                 .chars()
                 .take_while(|ch| *ch == '#')
                 .count();
+            // The section ends at the next page line, if that comes first (REQ-WRK-60).
+            let page = analysis
+                .page_breaks
+                .iter()
+                .map(|page| page.byte_start as usize)
+                .find(|&start| start > heading.byte_start as usize)
+                .unwrap_or(source.len());
             for block in analysis.blocks.iter().skip(ordinal + 1) {
                 if block.kind == "heading" {
                     let line = &lines[block.line_start as usize - 1];
@@ -394,11 +401,11 @@ pub(super) fn note_block_insertion(
                         .take_while(|ch| *ch == '#')
                         .count();
                     if other_level <= level {
-                        return Ok(line.0);
+                        return Ok(line.0.min(page));
                     }
                 }
             }
-            Ok(source.len())
+            Ok(page)
         }
     }
 }
