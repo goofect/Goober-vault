@@ -204,13 +204,16 @@ pub(super) fn link_targets_note(
         .is_some_and(|entry| entry.path == source_note)
 }
 
+/// Whether a link's fragment names this heading: by its whole path or any tail of it, the
+/// way following a link finds a heading.
 pub(super) fn fragment_targets_heading(fragment: &str, heading: &ExtractedHeading) -> bool {
+    let tails = std::iter::successors(Some(heading.source.as_str()), |path| {
+        path.split_once('#').map(|(_, tail)| tail)
+    });
     !fragment.starts_with('^')
-        && (fragment.eq_ignore_ascii_case(&heading.source)
-            || heading
-                .source
-                .rsplit_once('#')
-                .is_some_and(|(_, last)| fragment.eq_ignore_ascii_case(last)))
+        && tails
+            .into_iter()
+            .any(|tail| fragment.eq_ignore_ascii_case(tail))
 }
 
 pub(super) fn matching_extracted_link_patches(
