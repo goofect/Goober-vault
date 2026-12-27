@@ -189,6 +189,46 @@ On a focused tab, the arrow keys, Home and End choose another tab and Delete clo
 
 The tabs are kept in the app's storage on this device, by folder. With two or more, a folder opens on the note that was in front. The tab of a note that is gone is not shown. Closing the last tab leaves no note open. In a read-only folder the file menu offers nothing, so use Ctrl or Cmd.
 
+## Pages in a note
+
+A page is a named part of one note (`REQ-WRK-60`). In the file it starts with a line of its own:
+
+```markdown
+Text above the first page shows with every page.
+
+<!-- page: Alpha -->
+
+Alpha's text.
+
+<!-- page: Beta -->
+
+Beta's text.
+```
+
+The line is an HTML comment, so other Markdown tools show the note as one continuous text. A name is 1 to 100 characters, differs from the note's other page names in more than letter case, and cannot hold `-->`. A line like it inside a code block, a list, a quote, or a longer comment is ordinary text. A code fence that is left open takes in the lines after it, so later pages show as text until it is closed.
+
+| Do this | And this happens |
+| --- | --- |
+| "Add a page to this note", or the + tab | A new page at the end of the note |
+| "Start a new page here" | The text from the cursor's line on becomes a new page |
+| Choose a tab | That page shows, with the text above the first page, and the cursor goes to it |
+| Choose "Whole note" | Every page shows, each under a rule with its name |
+| Double-click a tab, or F2 on it | Rename it |
+| Drag a tab, or "Move left" and "Move right" in its menu | The page and its text move |
+| "Remove page break, keep text" | Its text joins the page before it |
+| "Delete page and its text" | Both go; Undo brings them back |
+| Select all while a page shows | Selects the page, or the shared text if the cursor is there |
+
+The tabs are in the row only when the note has a page. Copying a selection that runs from the shared text into the page also copies the hidden pages between them.
+
+## A note in several folders
+
+A note lives in one folder, where its file is. It can be listed in others (`REQ-WRK-61`): choose "Show in other folders" in its menu, tick the folders, and tick pages under a folder to open only those from there. No ticked page means the whole note.
+
+A listed row has its own icon and comes after the folder's own files. Choosing it opens the note with that folder's pages and a "Show all pages" button. "Remove from this folder", Delete, or Ctrl or Cmd with Backspace takes only the listing away. Rename acts on the note itself. A listed row cannot be dragged.
+
+The list is kept in the catalog as `note.folder` events, one record for each note and folder, the newest one winning, so it syncs like the rest of `.notes-app/`. Schema rules, queries, and other apps see the note only in the folder where its file is.
+
 ## Commands and keys
 
 Every action is a command in one registry, run from the palette or a key. `keymap.json` lies over the built-in bindings (`REQ-WRK-10`). A `when` clause joins atoms with `&&`: `panel:<kind>`, `selection`, `dirty`, `clean`, `schema:<id>`, each negatable with `!` (`REQ-WRK-11`). Schema matching order picks values, not `when` atoms, so a note that matches two schemas satisfies both. A key pressed while an input method is composing, such as the Enter that accepts a candidate, belongs to the input method: it runs no command and confirms no field.
