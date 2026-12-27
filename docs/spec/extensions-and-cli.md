@@ -18,6 +18,8 @@ Subcommands are `tree`, `search`, `render`, `index`, `validate`, `query`, `patch
 
 ## Migrations
 
+A `rename_predicate` step rewrites property keys, typed links and the declarations that name the relation ([Renaming a relation](ontology-and-relations.md#renaming-a-relation)).
+
 A migration is planned, shown, and applied. Applying records a `migration.apply` catalog event with the spec hash and outcome, so another device does not run it again (`REQ-EXT-09`).
 
 A run that skips notes, for example one with an unsaved draft or a changed revision, is recorded as `partial` and still counts as run: applying the same migration again answers `already_applied`. To retry the skipped notes, write the migration again under a new ID.

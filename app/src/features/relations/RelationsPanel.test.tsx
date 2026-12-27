@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { RelationSchema, RelationSchemas } from "../../host";
+import type { RelationRename, RelationSchema, RelationSchemas } from "../../host";
 
 const relation = (name: string, over: Partial<RelationSchema> = {}): RelationSchema => ({
   name, declared: true, entry: "{}", uses: 0, notes: 0, referenced_by: [], files: [], problems: [], ...over,
@@ -12,6 +12,8 @@ const host = vi.hoisted(() => ({
   relationSchemas: vi.fn(),
   relationSchemaSave: vi.fn(),
   relationSchemaDelete: vi.fn(),
+  relationRenamePlan: vi.fn(),
+  relationRename: vi.fn(),
 }));
 vi.mock("../../host", async (original) => ({
   ...(await original<typeof import("../../host")>()),
@@ -177,5 +179,73 @@ describe("Relations panel (REQ-ONT-41)", () => {
     expect(button("Save").getAttribute("aria-disabled")).toBe("true");
     submit();
     expect(host.relationSchemaSave).not.toHaveBeenCalled();
+  });
+});
+
+const preview: RelationRename = {
+  from: "wide",
+  to: "broad",
+  plan: {
+    id: "rename-relation-1", description: null, spec_hash: "s", status: "planned", catalog_changes: [], applied: [],
+    files: [
+      { path: ".notes-app/predicates.json", before_hash: "a", after_hash: "b", patches: [] },
+      { path: "Alpha.md", before_hash: "c", after_hash: "d", patches: [] },
+    ],
+    skipped: [{ path: "Bravo.md", reason: "dirty_open_note" }],
+  },
+  lines: [{ path: "Alpha.md", line: 3, before: "wide:: [[Charlie]]", after: "broad:: [[Charlie]]" }],
+  more_lines: 0,
+  by_hand: [".notes-app/rules/a.toml"],
+};
+
+describe("Renaming a relation (REQ-ONT-42)", () => {
+  const ask = async () => {
+    await choose("wide");
+    button("Rename the relation wide").click();
+    type("New name", "broad");
+    root.querySelector("form.relation-add")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await settle();
+  };
+
+  it("previews every change and writes only when told to", async () => {
+    host.relationRenamePlan.mockResolvedValue(preview);
+    host.relationRename.mockResolvedValue({ ...preview.plan, status: "partial" });
+    await ask();
+
+    expect(host.relationRenamePlan).toHaveBeenCalledWith("wide", "broad", 7);
+    expect(root.textContent).toContain("1 line in 1 note would change.");
+    expect(root.textContent).toContain("Declarations that would change: .notes-app/predicates.json.");
+    expect(root.textContent).toContain("Bravo.md: it has unsaved changes");
+    expect(root.textContent).toContain("Change them by hand: .notes-app/rules/a.toml.");
+    expect(root.querySelector("del")!.textContent).toBe("wide:: [[Charlie]]");
+    expect(root.querySelector("ins")!.textContent).toBe("broad:: [[Charlie]]");
+    expect(host.relationRename).not.toHaveBeenCalled();
+
+    button("Rename").click();
+    await settle();
+
+    expect(host.relationRename).toHaveBeenCalledWith(preview, 7);
+    expect(root.querySelector("h3")!.textContent).toBe("broad");
+    expect(root.textContent).toContain("Renamed wide to broad. 1 file could not be changed and still writes wide.");
+  });
+
+  it("shows a new preview when things changed since the last one", async () => {
+    host.relationRenamePlan.mockResolvedValue(preview);
+    host.relationRename.mockRejectedValue({ code: "stale_plan", message: "changed" });
+    await ask();
+    button("Rename").click();
+    await settle();
+
+    expect(host.relationRenamePlan).toHaveBeenCalledTimes(2);
+    expect(root.textContent).toContain("Something changed since the preview. This is a new one.");
+    expect(button("Rename")).toBeDefined();
+  });
+
+  it("forgets the preview when the name is changed", async () => {
+    host.relationRenamePlan.mockResolvedValue(preview);
+    await ask();
+    type("New name", "broader");
+
+    expect(button("Rename")).toBeUndefined();
   });
 });

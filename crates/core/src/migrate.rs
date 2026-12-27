@@ -20,6 +20,9 @@ use crate::storage::{FilesystemKind, SyncSettings};
 use crate::vault::{EntryKind, Vault};
 use crate::{Error, Result};
 
+mod rename;
+pub(crate) use rename::{NAME_LISTS, NAMES, preview, spec_directory};
+
 const JOURNAL_VERSION: u32 = 1;
 const MAX_MIGRATION_SPEC_BYTES: u64 = 1024 * 1024;
 const MAX_MIGRATION_CONFIG_BYTES: u64 = 16 * 1024 * 1024;
@@ -316,7 +319,11 @@ fn read_spec(vault: &Vault, id: &str) -> Result<(MigrationSpec, String)> {
     let path = format!(".notes-app/migrations/{id}.json");
     let (bytes, _) = read_app_file(vault.root(), &path, Some(MAX_MIGRATION_SPEC_BYTES))?
         .ok_or_else(|| invalid(format!("migration not found: {id}")))?;
-    let json = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
+    parse_spec(id, &bytes)
+}
+
+fn parse_spec(id: &str, bytes: &[u8]) -> Result<(MigrationSpec, String)> {
+    let json = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
     let spec: MigrationSpec = serde_json::from_slice(json)
         .map_err(|error| Error::Catalog(format!("invalid migration spec '{id}': {error}")))?;
     if spec.id != id || spec.steps.is_empty() {
@@ -364,7 +371,7 @@ fn read_spec(vault: &Vault, id: &str) -> Result<(MigrationSpec, String)> {
             }
         }
     }
-    let hash = blake3::hash(&bytes).to_hex().to_string();
+    let hash = blake3::hash(bytes).to_hex().to_string();
     Ok((spec, hash))
 }
 
@@ -597,7 +604,7 @@ fn rename_object_key_case_insensitive(
     let Some(existing) = case_insensitive_object_key(map, from)? else {
         return Ok(false);
     };
-    if map.keys().any(|key| key.eq_ignore_ascii_case(to)) {
+    if !from.eq_ignore_ascii_case(to) && map.keys().any(|key| key.eq_ignore_ascii_case(to)) {
         return Err(Error::Catalog(format!(
             "migration cannot rename '{from}' to existing key '{to}'"
         )));
@@ -833,11 +840,9 @@ fn apply_note_step(
     let mut value_edits = Vec::new();
     match step {
         MigrationStep::RenamePredicate(step) => {
-            validate_note_rename(
-                &metadata.properties,
-                &step.rename_predicate.from,
-                &step.rename_predicate.to,
-            )?;
+            let (from, to) = (&step.rename_predicate.from, &step.rename_predicate.to);
+            rename::validate_relation_rename(&metadata.properties, from, to)?;
+            value_edits = rename::typed_link_edits(source, &analysis, from, to)?;
             for property in &metadata.properties {
                 if property
                     .key
@@ -1554,6 +1559,7 @@ fn config_changes(root: &Path, spec: &MigrationSpec) -> Result<ConfigChangePlan>
             Ok::<_, Error>((value, bytes, revision, false))
         })
         .transpose()?;
+    let mut other_docs = Vec::new();
     for step in &spec.steps {
         if let MigrationStep::RenamePredicate(rename) = step
             && let Some((value, _, _, modified)) = predicate_doc.as_mut()
@@ -1561,15 +1567,23 @@ fn config_changes(root: &Path, spec: &MigrationSpec) -> Result<ConfigChangePlan>
             let object = value
                 .as_object_mut()
                 .ok_or_else(|| Error::Catalog("predicates.json must contain an object".into()))?;
-            *modified |= rename_object_key(
-                object,
-                &rename.rename_predicate.from,
-                &rename.rename_predicate.to,
-            )?;
+            let (from, to) = (&rename.rename_predicate.from, &rename.rename_predicate.to);
+            *modified |= rename_object_key(object, from, to)?;
+            for entry in object.values_mut().filter_map(Value::as_object_mut) {
+                *modified |= rename::rename_references(entry, from, to);
+            }
         }
         for (path, value, _, _, modified) in &mut schema_files {
             let id = schema_id(path, value);
             *modified |= mutate_schema(value, step, &id)?;
+            if let MigrationStep::RenamePredicate(step) = step {
+                let pair = &step.rename_predicate;
+                *modified |= rename::rename_in_schema(value, &pair.from, &pair.to);
+            }
+        }
+        if let MigrationStep::RenamePredicate(step) = step {
+            let pair = &step.rename_predicate;
+            rename::rename_mapped_terms(root, &pair.from, &pair.to, &mut other_docs)?;
         }
     }
     if let Some((value, original, revision, true)) = predicate_doc {
@@ -1585,7 +1599,7 @@ fn config_changes(root: &Path, spec: &MigrationSpec) -> Result<ConfigChangePlan>
             Err(error) => return Err(error),
         }
     }
-    for (path, value, original, revision, modified) in schema_files {
+    for (path, value, original, revision, modified) in schema_files.into_iter().chain(other_docs) {
         if modified {
             dependencies.push(path.clone());
             match json_bytes(&original, &value) {

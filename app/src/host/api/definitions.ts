@@ -3,7 +3,14 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { generation, read } from "../transport";
-import type { RelationDefinition, RelationDraft, RelationSchemas, TypeDraft } from "../types";
+import type {
+  MigrationReport,
+  RelationDefinition,
+  RelationDraft,
+  RelationRename,
+  RelationSchemas,
+  TypeDraft,
+} from "../types";
 
 export const definitionsApi = {
   /** One relation's answers as the definition file has them now. */
@@ -22,6 +29,12 @@ export const definitionsApi = {
   /** Removes one declaration and its mentions in other relations. Notes are not changed. */
   relationSchemaDelete: (name: string, expectedHash: string | null, openedIn: number) =>
     invoke<RelationSchemas>("relation_schema_delete", { name, expectedHash, generation: openedIn }),
+  /** What renaming a relation would change in notes and declarations. Writes nothing. */
+  relationRenamePlan: (from: string, to: string, openedIn: number) =>
+    invoke<RelationRename>("relation_rename_plan", { from, to, generation: openedIn }),
+  /** Writes the previewed rename. Refused if a fresh preview would differ. */
+  relationRename: (reviewed: RelationRename, openedIn: number) =>
+    invoke<MigrationReport>("relation_rename", { reviewed, generation: openedIn }),
   /** Writes a new type file and returns its path. An existing type is never replaced.
    *  Refused if another folder was opened since `openedIn`. */
   typeDefine: (draft: TypeDraft, openedIn: number) =>
