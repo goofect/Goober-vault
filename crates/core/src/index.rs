@@ -63,6 +63,7 @@ mod inferred;
 mod note_write;
 mod open_db;
 mod overlay;
+mod qualifier_rules;
 mod qualifiers;
 mod read_extract;
 pub(crate) use read_extract::ExtractScopePreview;
@@ -70,6 +71,7 @@ pub use read_extract::{ExtractInheritedValue, ExtractLostPromotedEdge};
 mod read_formulas;
 mod read_inspector;
 mod read_lookup;
+mod read_mapping;
 mod read_ontology_ops;
 pub use read_ontology_ops::{
     DEFAULT_TRAVERSE_DEPTH, ExportEdge, MAX_TRAVERSE_DEPTH, MAX_TRAVERSE_NODES, OntologyScheme,
@@ -86,6 +88,7 @@ mod reader_open;
 mod relation_cache;
 mod sqlite_setup;
 mod sync_pass;
+mod typed_links;
 mod view_rows;
 #[allow(unused_imports)]
 use displaced::*;
@@ -653,6 +656,8 @@ mod ontology_ops_tests;
 mod relation_shape_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod typed_link_tests;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct ValidationReport {

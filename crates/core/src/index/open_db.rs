@@ -127,6 +127,7 @@ impl DiagnosticKind {
             DiagnosticKind::PropertyMoveInterrupted => "property_move_interrupted",
             DiagnosticKind::InvalidConceptDeclaration => "invalid_concept_declaration",
             DiagnosticKind::InvalidInferenceRule => "invalid_inference_rule",
+            DiagnosticKind::InvalidMappingDeclaration => "invalid_mapping_declaration",
         }
     }
 
@@ -159,6 +160,7 @@ impl DiagnosticKind {
             DiagnosticKind::PropertyMoveInterrupted,
             DiagnosticKind::InvalidConceptDeclaration,
             DiagnosticKind::InvalidInferenceRule,
+            DiagnosticKind::InvalidMappingDeclaration,
         ]
         .into_iter()
         .find(|k| k.as_str() == s)

@@ -120,6 +120,7 @@ use notes_core::catalog::{
     AppPropertyRestore, AppPropertyState, AppPropertyWrite, CatalogDeviceState, CatalogSyncState,
 };
 use notes_core::identity::DuplicateChoice;
+use notes_core::mapping::NoteName;
 use notes_core::metadata::{
     EffectiveProperty, PortableEdit, PropertyInspector, PropertyMoveOutcome, PropertyMoveRequest,
     PropertyPatch, PropertyTarget, SchemaOutcome, SchemaStatus,
@@ -548,6 +549,7 @@ pub fn run(started: Instant) {
             commands::vault::note_identity_reviews,
             commands::vault::note_identity_id,
             commands::vault::note_schema_ids,
+            commands::vault::note_name,
             commands::vault::note_identity_path,
             commands::editor::block_identity_path,
             commands::vault::note_identity_relink,

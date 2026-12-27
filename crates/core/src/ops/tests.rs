@@ -662,6 +662,18 @@ fn a_rename_keeps_the_escaped_pipe_of_a_table_link() {
 }
 
 #[test]
+fn a_rename_of_a_typed_link_keeps_its_relation() {
+    assert_eq!(
+        renamed(
+            "Alpha.md",
+            "Bravo.md",
+            "---\none: \"[[supports:: Alpha]]\"\n---\n[[supports:: Alpha#S|x]] ![[quotes::Alpha]]\n",
+        ),
+        "---\none: \"[[supports:: Bravo]]\"\n---\n[[supports:: Bravo#S|x]] ![[quotes::Bravo]]\n"
+    );
+}
+
+#[test]
 fn a_rename_rewrites_a_link_wrapped_around_another_link() {
     let mut f = Fixture::new(&[
         ("Old/Alpha.md", ""),

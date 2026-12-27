@@ -290,6 +290,8 @@ export const commands: Command[] = [
   { id: "constructor.choose", title: "Create note with constructor", run: () => openConstructorCreation() },
   { id: "relation.define", title: "Define a relation", run: () => { if (!state.readOnly) openDefineRelation(); } },
   { id: "type.define", title: "Make a type from this note", run: makeTypeFromNote },
+  { id: "note.copy_id", title: "Copy note ID", run: () => void import("./features/commands/noteName").then((m) => m.copyNoteName("id")) },
+  { id: "note.copy_uri", title: "Copy note URI", run: () => void import("./features/commands/noteName").then((m) => m.copyNoteName("iri")) },
   // The workspace chunk opens the sheet on this event, so the entry bundle stays at budget.
   { id: "migration.run", title: "Run a migration", run: () => { if (state.info) window.dispatchEvent(new Event("migrations:open")); } },
   { id: "show-problems", title: "Show problems", run: () => window.dispatchEvent(new Event("problems:show")) },

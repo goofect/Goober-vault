@@ -11033,3 +11033,29 @@ fn a_view_panel_without_an_id_of_its_own_loads() {
     assert_eq!(result.view_id, panel_id);
     assert_eq!(result.page.rows.len(), 1);
 }
+
+#[test]
+fn a_note_name_carries_relations_and_any_copy_of_it_finds_the_note() {
+    let dir = tempfile::tempdir().unwrap();
+    let (vault, data) = (dir.path().join("vault"), dir.path().join("data"));
+    std::fs::create_dir_all(&vault).unwrap();
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(vault.join("A.md"), "[[supports:: B]]\n").unwrap();
+    std::fs::write(vault.join("B.md"), "B\n").unwrap();
+    let session = VaultSession::open(&vault, &data, |_| {}).unwrap();
+    let name = session.note_name("A.md").unwrap().unwrap();
+    let stored = session.note_identity_id("A.md").unwrap().unwrap();
+    assert!(name.id.starts_with(&format!("{stored}~")), "{name:?}");
+    assert_eq!(name.iri, format!("urn:notes:note/{}", name.id));
+    for id in [&name.id, &stored] {
+        assert_eq!(
+            session.note_identity_path(id).unwrap().as_deref(),
+            Some("A.md")
+        );
+    }
+    assert_eq!(
+        session.note_name("B.md").unwrap().unwrap().id.len(),
+        stored.len()
+    );
+    assert_eq!(session.note_name("Missing.md").unwrap(), None);
+}

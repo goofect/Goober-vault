@@ -30,6 +30,7 @@ mod link_source;
 pub mod live;
 mod lock;
 pub mod looks;
+pub mod mapping;
 pub mod markdown;
 mod matching;
 pub mod metadata;

@@ -197,3 +197,54 @@ fn a_scheme_rdf_map_sets_predicate_iris_and_drives_the_skos_graph_lint() {
         "{lint}"
     );
 }
+
+#[test]
+fn trig_and_note_id_carry_the_relations_and_an_old_id_still_finds_its_note() {
+    let f = fixture();
+    let run = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_notes"))
+            .args(args)
+            .arg("--index")
+            .arg(&f.index)
+            .current_dir(&f.vault)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let field = |text: &str, key: &str| {
+        text.lines()
+            .find_map(|line| line.strip_prefix(&format!("{key}\t")))
+            .unwrap()
+            .to_string()
+    };
+    let before = field(&run(&["note-id", ".", "A.md"]), "id");
+    let (stored, relations) = before.split_once('~').unwrap();
+    assert_eq!(relations.len(), 16);
+    // C states nothing, so its ID is the stored one.
+    assert!(!field(&run(&["note-id", ".", "C.md"]), "id").contains('~'));
+
+    fs::write(
+        f.vault.join(".notes-app/predicates.json"),
+        r#"{"part":{"term":"https://example.invalid/part","graph":"https://example.invalid/g"}}"#,
+    )
+    .unwrap();
+    let after = run(&["note-id", ".", &before]);
+    assert_eq!(field(&after, "path"), "A.md");
+    let id = field(&after, "id");
+    assert!(id.starts_with(stored) && id != before, "{id} {before}");
+
+    let trig = run(&["graph-export", ".", "--format", "trig-1.1"]);
+    assert!(trig.contains("<https://example.invalid/g> {"), "{trig}");
+    assert!(trig.contains("<https://example.invalid/part>"), "{trig}");
+    assert!(trig.contains("#subject> <"), "{trig}");
+    let turtle = run(&["graph-export", ".", "--format", "turtle-1.1"]);
+    assert!(
+        turtle.contains("<https://example.invalid/part>"),
+        "{turtle}"
+    );
+}

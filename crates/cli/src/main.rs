@@ -1,5 +1,6 @@
 //! notes: the core without a window. Patches use the core's revision-checked save path.
 
+mod naming;
 mod reference;
 
 use std::path::{Path, PathBuf};
@@ -153,7 +154,8 @@ enum Command {
         /// Existing per-user index file.
         #[arg(long)]
         index: PathBuf,
-        /// `csv-edges`, `turtle-1.1` (alias `rdf-1.1`) or `json-ld-1.1`.
+        /// `csv-edges`, `turtle-1.1` (alias `rdf-1.1`), `json-ld-1.1`, or `trig-1.1`
+        /// (RDF 1.1 with note IDs, qualifiers, graphs and `.notes-app/mapping.json`).
         #[arg(long)]
         format: String,
         /// Also export edges the declared rules infer.
@@ -169,6 +171,19 @@ enum Command {
         /// as `lint<TAB>code<TAB>severity<TAB>message` and never change the exit code.
         #[arg(long)]
         lint: Option<String>,
+    },
+    /// Print a note's ID, which carries the relations it states, and its URI. Takes a
+    /// note path or an ID copied earlier, and reads an existing index.
+    NoteId {
+        vault: PathBuf,
+        /// Path relative to the vault, or a note ID.
+        note: String,
+        /// Existing per-user index file.
+        #[arg(long)]
+        index: PathBuf,
+        /// Prefix of the generated IRIs. Defaults to the mapping file's, else `urn:notes:`.
+        #[arg(long)]
+        base: Option<String>,
     },
     /// Render one note to sanitised HTML.
     Render {
@@ -1682,10 +1697,19 @@ fn run(cli: Cli) -> Result<(), CliError> {
             context_file,
             lint,
         } => {
+            if format == "trig-1.1" {
+                if context_file.is_some() || lint.is_some() {
+                    return Err("--context-file and --lint do not apply to trig-1.1".into());
+                }
+                let vault = open(&vault)?;
+                let index = open_index(&vault, &index)?;
+                naming::trig(&vault, &index, base, include_inferred)?;
+                return Ok(());
+            }
             let format =
                 notes_core::semantic_export::GraphFormat::parse(&format).ok_or_else(|| {
                     format!(
-                        "unknown export format '{format}'; use csv-edges, turtle-1.1 or json-ld-1.1"
+                        "unknown export format '{format}'; use csv-edges, turtle-1.1, json-ld-1.1 or trig-1.1"
                     )
                 })?;
             if let Some(lint) = &lint
@@ -1704,8 +1728,7 @@ fn run(cli: Cli) -> Result<(), CliError> {
                 );
             }
             let vault = open(&vault)?;
-            options.predicate_iris = notes_core::semantic_export::load_rdf_maps(vault.root())
-                .map_err(|error| error.to_string())?;
+            options.predicate_iris = naming::predicate_terms(&vault)?;
             let index = open_index(&vault, &index)?;
             let edges = index
                 .export_edges(include_inferred)
@@ -1731,6 +1754,16 @@ fn run(cli: Cli) -> Result<(), CliError> {
                     );
                 }
             }
+        }
+        Command::NoteId {
+            vault,
+            note,
+            index,
+            base,
+        } => {
+            let vault = open(&vault)?;
+            let index = open_index(&vault, &index)?;
+            naming::note_id(&vault, &index, &note, base, json)?;
         }
         Command::Render { vault, note } => {
             let v = open(&vault)?;

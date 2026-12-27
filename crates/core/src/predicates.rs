@@ -132,6 +132,29 @@ pub struct PredicateDefinition {
     pub sub_property_of: Vec<String>,
     /// Qualifier keys copied onto the edges this predicate's rules produce.
     pub propagate_qualifiers: Vec<String>,
+    /// The vocabulary term this relation stands for: an IRI or `prefix:name` (REQ-ONT-37).
+    pub term: Option<String>,
+    /// Relations whose `domain`, `range`, `graph` and `qualifiers` this one reuses where it
+    /// declares none of its own (REQ-ONT-36).
+    pub extends: Vec<String>,
+    /// The named graph this relation's statements belong to: an IRI template (REQ-ONT-37).
+    pub graph: Option<String>,
+    /// What may or must be said under a statement of this relation (REQ-ONT-36).
+    pub qualifiers: BTreeMap<String, QualifierRule>,
+}
+
+/// One rule for a qualifier written under a relation.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QualifierRule {
+    pub required: bool,
+    /// The value type it must have, as `.notes-app/schemas` name them.
+    pub value_type: Option<String>,
+    /// Schema IDs the note it links to must match one of.
+    pub range: Vec<String>,
+    /// Another relation: the value is a link that relation could point at.
+    pub relation: Option<String>,
+    /// The vocabulary term the qualifier stands for.
+    pub term: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -237,6 +260,10 @@ impl PredicateRegistry {
                 promote: promotion_selectors(object, name, &mut registry),
                 sub_property_of: sub_properties(object, name, &mut registry),
                 propagate_qualifiers: propagated_qualifiers(object, name, &mut registry),
+                term: optional_string(object, "term", name, &mut registry),
+                extends: extended(object, name, &mut registry),
+                graph: optional_string(object, "graph", name, &mut registry),
+                qualifiers: qualifier_rules(object, name, &mut registry),
                 ..PredicateDefinition::default()
             };
             definition.cycle_policy = cycle_policy(object, definition.acyclic, name, &mut registry);
@@ -296,8 +323,72 @@ impl PredicateRegistry {
             }
             registry.definitions.insert(name.clone(), definition);
         }
+        registry.inherit_extended();
         registry.synthesize_inverse_definitions();
         registry
+    }
+
+    /// Fills what an `extends` relation leaves unsaid from the ones it names, nearest first.
+    /// A relation that extends itself, through any number of others, is reported and keeps
+    /// only what it declares.
+    fn inherit_extended(&mut self) {
+        let declared = self.definitions.clone();
+        for (name, definition) in &declared {
+            if definition.extends.is_empty() {
+                continue;
+            }
+            let mut queue = definition
+                .extends
+                .iter()
+                .collect::<std::collections::VecDeque<_>>();
+            let mut seen = std::collections::BTreeSet::new();
+            let mut parents = Vec::new();
+            let mut cycle = false;
+            while let Some(parent) = queue.pop_front() {
+                if parent == name {
+                    cycle = true;
+                    break;
+                }
+                if !seen.insert(parent) {
+                    continue;
+                }
+                match declared.get(parent) {
+                    Some(found) => {
+                        parents.push(found);
+                        queue.extend(&found.extends);
+                    }
+                    None => invalid_rule(
+                        self,
+                        name,
+                        format!("extends names '{parent}', which is not declared"),
+                    ),
+                }
+            }
+            if cycle {
+                invalid_rule(self, name, "extends leads back to itself".into());
+                continue;
+            }
+            let Some(child) = self.definitions.get_mut(name) else {
+                continue;
+            };
+            for parent in parents {
+                if child.domain.is_empty() {
+                    child.domain.clone_from(&parent.domain);
+                }
+                if child.range.is_empty() {
+                    child.range.clone_from(&parent.range);
+                }
+                if child.graph.is_none() {
+                    child.graph.clone_from(&parent.graph);
+                }
+                for (key, rule) in &parent.qualifiers {
+                    child
+                        .qualifiers
+                        .entry(key.clone())
+                        .or_insert_with(|| rule.clone());
+                }
+            }
+        }
     }
 
     fn synthesize_inverse_definitions(&mut self) {
@@ -558,6 +649,77 @@ fn sub_properties(
                 "sub_property_of must be a relation name or an array of names".into(),
             ),
         }
+    }
+    out
+}
+
+fn extended(
+    object: &serde_json::Map<String, Value>,
+    predicate: &str,
+    registry: &mut PredicateRegistry,
+) -> Vec<String> {
+    let names: Vec<&Value> = match object.get("extends") {
+        None => return Vec::new(),
+        Some(Value::Array(items)) => items.iter().collect(),
+        Some(single) => vec![single],
+    };
+    let mut out = Vec::new();
+    for name in names {
+        match name.as_str().filter(|n| valid_predicate_name(n)) {
+            Some(name) => out.push(name.to_string()),
+            None => invalid_rule(
+                registry,
+                predicate,
+                "extends must be a relation name or an array of names".into(),
+            ),
+        }
+    }
+    out
+}
+
+/// `qualifiers`: an object from qualifier key to `required`, `type`, `range`, `relation` and
+/// `term`. A rule that cannot be read is dropped and reported; the others still apply.
+fn qualifier_rules(
+    object: &serde_json::Map<String, Value>,
+    predicate: &str,
+    registry: &mut PredicateRegistry,
+) -> BTreeMap<String, QualifierRule> {
+    const TYPES: [&str; 6] = ["text", "number", "boolean", "date", "datetime", "link"];
+    let mut out = BTreeMap::new();
+    let Some(rules) = object.get("qualifiers") else {
+        return out;
+    };
+    let Some(rules) = rules.as_object() else {
+        invalid_rule(registry, predicate, "qualifiers must be an object".into());
+        return out;
+    };
+    for (key, rule) in rules {
+        let Some(rule) = rule.as_object() else {
+            invalid_rule(
+                registry,
+                predicate,
+                format!("qualifier '{key}' must be an object"),
+            );
+            continue;
+        };
+        let parsed = QualifierRule {
+            required: boolean(rule, "required", false, predicate, registry),
+            value_type: optional_string(rule, "type", predicate, registry),
+            range: string_list(rule, "range", predicate, registry),
+            relation: optional_string(rule, "relation", predicate, registry),
+            term: optional_string(rule, "term", predicate, registry),
+        };
+        if let Some(kind) = &parsed.value_type
+            && !TYPES.contains(&kind.as_str())
+        {
+            invalid_rule(
+                registry,
+                predicate,
+                format!("qualifier '{key}' has an unknown type '{kind}'"),
+            );
+            continue;
+        }
+        out.insert(key.clone(), parsed);
     }
     out
 }
