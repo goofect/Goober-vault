@@ -69,6 +69,10 @@ export function shownValues(look: NoteLook | undefined): LookValue[] {
 export const hasOwnColors = (name: string | undefined, target: LookTarget = "note"): boolean =>
   shownValues(lookNamed(name, target)).some(({ property }) => property === "color" || property === "background-color");
 
+/** A note with a paper color of its own, which what floats over the note takes too. */
+export const hasOwnPaper = (name: string | undefined): boolean =>
+  shownValues(lookNamed(name, "note")).some(({ property }) => property === "background-color");
+
 /** A typeface chosen for a note is for its headings too, unless they have their own. */
 export const hasOwnFont = (name: string | undefined): boolean => {
   const values = lookNamed(name, "note")?.values ?? [];

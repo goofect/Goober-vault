@@ -20,7 +20,7 @@ import { setCursorPosition } from "./cursor";
 import { propertiesShownBeside, type ShownPlace } from "./shownProperties";
 import { readFrontMatter } from "./properties";
 import { followNoteRuleStyles, followOwnRuleStyles, liveBlockEnd, type OwnRuleStyles, ruleLineStyles, setRuleLineStyles } from "../rules";
-import { closeLookPanel, hasOwnColors, hasOwnFont, lookOf, lookPanelFor, openLookPanel } from "../looks/looks";
+import { closeLookPanel, hasOwnColors, hasOwnFont, hasOwnPaper, lookOf, lookPanelFor, openLookPanel } from "../looks/looks";
 import { RuleDiagnostics } from "./RuleDiagnostics";
 import { onAppearanceChange } from "../../state/appearance";
 import { composing } from "../../ime";
@@ -512,6 +512,7 @@ export function Editor(props: EditorProps) {
       data-style={styleTags()}
       data-look={look()}
       data-own-colors={hasOwnColors(look()) ? "" : undefined}
+      data-own-paper={hasOwnPaper(look()) ? "" : undefined}
       data-own-font={hasOwnFont(look()) ? "" : undefined}
       style={ownRules().variables}
       role="group"

@@ -161,10 +161,11 @@
     text-anchor: middle;
   }
 
+  /* At the bottom: cards begin at the top, where the toolbar and zoom controls also are. */
   .spatial-canvas-feedback {
     position: absolute;
     z-index: 1;
-    inset-block-start: var(--space);
+    inset-block-end: var(--space);
     inset-inline-start: var(--space);
     display: grid;
     max-width: calc(100% - 2 * var(--space));
