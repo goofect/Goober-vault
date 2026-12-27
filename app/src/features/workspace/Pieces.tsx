@@ -5,7 +5,7 @@ import { createEffect, createSignal, on, Show } from "solid-js";
 import { host, type LayoutLine, type LayoutOrnament } from "../../host";
 import { state } from "../../state/vault";
 
-export const TextPiece = (props: { text: string }) => <p class="layout-text">{props.text}</p>;
+export const TextPiece = (props: { text: string }) => <p data-part="text">{props.text}</p>;
 
 /** An image of the folder, found by name or path as a link in a note would find it. */
 export function PicturePiece(props: { image: string; cover: boolean }) {
@@ -29,15 +29,15 @@ export function PicturePiece(props: { image: string; cover: boolean }) {
     })();
   }));
   return (
-    <Show when={found().url} fallback={<p class="layout-empty">{found().problem}</p>}>
-      {(url) => <img class="layout-picture" data-cover={props.cover ? "" : undefined} src={url()} alt={props.image} />}
+    <Show when={found().url} fallback={<p data-part="piece-problem">{found().problem}</p>}>
+      {(url) => <img data-part="picture" data-cover={props.cover ? "" : undefined} src={url()} alt={props.image} />}
     </Show>
   );
 }
 
 export const LinePiece = (props: { line?: LayoutLine }) => (
   <div
-    class="layout-line"
+    data-part="line"
     role="separator"
     style={{
       "--line-width": props.line?.width === undefined ? undefined : `${props.line.width}px`,
@@ -48,5 +48,5 @@ export const LinePiece = (props: { line?: LayoutLine }) => (
 );
 
 export const OrnamentPiece = (props: { ornament: LayoutOrnament; color?: string }) => (
-  <div class="layout-ornament" data-ornament={props.ornament} aria-hidden="true" style={{ color: props.color }}><span /></div>
+  <div data-part="ornament" data-ornament={props.ornament} aria-hidden="true" style={{ color: props.color }}><span /></div>
 );

@@ -145,7 +145,7 @@ export function DefineRelationDialog() {
   return (
     <dialog
       data-layer="overlay"
-      class="command-palette definition-dialog"
+      data-dialog="definition"
       aria-labelledby="define-relation-title"
       onCancel={(event) => { if (saving()) event.preventDefault(); }}
       onClose={() => {

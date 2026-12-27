@@ -37,7 +37,7 @@ describe("load failures", () => {
     const root = mount(() => <CommandPalette />);
     openCommandPalette("notes");
     await settle();
-    const empty = () => root.querySelector(".command-palette-empty")!.textContent;
+    const empty = () => root.querySelector("[data-part=palette-empty]")!.textContent;
     expect(empty()).toBe("Could not load: The index is busy.");
 
     const input = root.querySelector("input")!;

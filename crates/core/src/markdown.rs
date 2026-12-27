@@ -232,25 +232,24 @@ const STYLE_PROPERTIES: &[&str] = &[
 /// kept. `app/src/styles/reservedClasses.test.mjs` checks the app's CSS against this list;
 /// `cm-announced` is CodeMirror's own, set from JavaScript.
 const RESERVED_CLASSES: &[&str] = &[
-    "app-tooltip",
     "cm-announced",
     "cm-completion-anchor",
     "cm-link-preview-anchor",
     "cm-link-preview-rect-fallback",
-    "context-menu",
     "editor-block-drag-ghost",
     "look-panel",
     "look-ring",
     "query-table-active-proxy",
     "theme-status-diagnostics",
-    "workspace-drag-ghost",
 ];
 
 /// Attributes the app's own styles and scripts find its parts by, so a note may not carry
 /// them: with one, note HTML could pose as the palette or cover the window. Every other
 /// `data-` attribute is kept, `data-style` included, which a person's CSS designs.
 const RESERVED_ATTRIBUTES: &[&str] = &[
+    "data-dialog",
     "data-dock-id",
+    "data-floating",
     "data-hook",
     "data-layer",
     "data-note-path",

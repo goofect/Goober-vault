@@ -36,7 +36,7 @@ function show(next: { hash: string; sheet: CSSStyleSheet } | null): void {
 
 /** Resolves once the workbench and the palette are on screen and painted. */
 async function workbenchPainted(current: () => boolean): Promise<void> {
-  const up = () => document.querySelector(".workspace-shell") && document.querySelector('[data-part="palette"]');
+  const up = () => document.querySelector("[data-part=shell]") && document.querySelector('[data-part="palette"]');
   while (current() && !up()) await new Promise((resolve) => setTimeout(resolve, 50));
   await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 }

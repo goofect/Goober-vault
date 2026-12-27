@@ -55,10 +55,10 @@ describe("folding", () => {
     folds.apply(["a"]);
     expect(widths()[0]).toBe(36);
     expect(widths().reduce((sum, width) => sum + width)).toBe(1000);
-    expect(elementOf("a").classList.contains("workspace-space-folded")).toBe(true);
+    expect(elementOf("a").hasAttribute("data-space-folded")).toBe(true);
     folds.apply([]);
     expect(widths()[0]).toBe(200);
-    expect(elementOf("a").classList.contains("workspace-space-folded")).toBe(false);
+    expect(elementOf("a").hasAttribute("data-space-folded")).toBe(false);
   });
 
   it("folds a space in a column to the height of its name", () => {

@@ -3,10 +3,10 @@ import { describe, expect, it } from "vitest";
 
 // Layout is not run here. A panel beside the workspace names the grid's areas with the status bar
 // at the bottom, so each such rule needs a twin for a bar at the top, or the panel loses its place.
-const TOP = ':has(> .status-bar[data-place="top"])';
+const TOP = ':has(> [data-part="statusbar"][data-place="top"])';
 
 describe.each(["src/features/looks/looks.css", "src/features/library/library.css"])("%s", (file) => {
-  const rules = [...readFileSync(file, "utf8").matchAll(/(\.app\[[^{]*?)\s*\{[^}]*grid-template-areas:\s*([^;}]+)/g)]
+  const rules = [...readFileSync(file, "utf8").matchAll(/(\[data-part="workbench"\]\[[^{]*?)\s*\{[^}]*grid-template-areas:\s*([^;}]+)/g)]
     .map(([, selector, areas]) => ({ selector: selector.trim(), rows: areas.match(/"[^"]*"/g) }));
 
   it("keeps every panel's place with the status bar at the top", () => {

@@ -27,7 +27,6 @@ export function App() {
   followLayoutTheme();
   return (
     <div
-      class="app"
       data-part="workbench"
       aria-busy={state.opening}
       data-layout={state.activeLayoutId ?? undefined}
@@ -40,7 +39,7 @@ export function App() {
       <Show when={statusPlace() === "top"}>
         <StatusBar />
       </Show>
-      <Suspense fallback={<div class="workspace" aria-label="Workspace" aria-busy="true" />}>
+      <Suspense fallback={<div data-part="shell" aria-label="Workspace" aria-busy="true" />}>
         <Workspace />
       </Suspense>
       <Show when={arrangeOpen()}>
