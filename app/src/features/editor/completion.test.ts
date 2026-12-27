@@ -1,8 +1,10 @@
 // @vitest-environment node
 import { CompletionContext } from "@codemirror/autocomplete";
-import { EditorState } from "@codemirror/state";
+import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
+import { EditorState, type TransactionSpec } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
 import type { EditorView } from "@codemirror/view";
+import { obsidianMarkdown } from "./markdownSyntax";
 import { linkSource, type Suggestions, tagSource } from "./completion";
 
 const index: Suggestions = {
@@ -63,6 +65,46 @@ describe("New concept", () => {
 });
 
 describe("suggestions", () => {
+  it("writes the bar of a link as \\| inside a table cell, and plainly outside one", async () => {
+    const insertedBy = async (text: string, cursor: number, source: Suggestions, label: string) => {
+      const state = EditorState.create({
+        doc: text,
+        selection: { anchor: cursor },
+        extensions: markdown({ base: markdownLanguage, extensions: obsidianMarkdown }),
+      });
+      const context = new CompletionContext(state, cursor, false);
+      const result = (await linkSource(source)(context))!;
+      let next = state;
+      const view = {
+        get state() { return next; },
+        dispatch: (spec: TransactionSpec) => { next = next.update(spec).state; },
+        focus: () => {},
+      } as unknown as EditorView;
+      const option = result.options.find((each) => each.label === label)!;
+      if (typeof option.apply === "string") view.dispatch({ changes: { from: result.from, to: cursor, insert: option.apply } });
+      else option.apply!(view, option, result.from, cursor);
+      return next.doc.toString();
+    };
+    const table = "| A | B |\n| - | - |\n| x | y [[Ro |\n\nzz\n";
+    const inCell = table.indexOf("[[Ro") + 4;
+
+    expect(await insertedBy(table, inCell, index, "Road alias"))
+      .toBe("| A | B |\n| - | - |\n| x | y [[Road\\|Road alias]] |\n\nzz\n");
+    expect(await insertedBy("See [[Ro", 8, index, "Road alias")).toBe("See [[Road|Road alias]]");
+
+    const concepts: Suggestions = {
+      ...index,
+      notes: async () => [{ path: "", title: "Free Will", alias: null, concept: "topics:free-will" }],
+      newConcept: async () => (_name, done) => done("topics:new|New"),
+    };
+    expect(await insertedBy(table, inCell, concepts, "Free Will")).toContain("[[topics:free-will\\|Free Will]]");
+    expect(await insertedBy(table, inCell, concepts, "New concept \u201cRo\u201d")).toContain("[[topics:new\\|New]]");
+
+    const piped: Suggestions = { ...index, anchors: async () => ({ headings: [{ text: "A | B" }], blocks: [] }) };
+    const headingTable = table.replace("[[Ro", "[[Fixture#");
+    expect(await insertedBy(headingTable, headingTable.indexOf("#") + 1, piped, "A | B")).toContain("[[Fixture#A \\| B]]");
+  });
+
   it("offers notes after [[, by path when a name is shared, with aliases", async () => {
     const r = (await linkSource(index)(at("See [[fix")))!;
     expect(r.from).toBe(6);
