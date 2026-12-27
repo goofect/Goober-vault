@@ -263,6 +263,13 @@ describe("QueryTable", () => {
     expect(parseFloat(canvas.style.height)).toBe(28_000);
   });
 
+  it("keeps a heading and a value in their own box, so a long one is cut with an ellipsis", async () => {
+    dispose = render(() => <QueryTable view={view} rows={[row(0)]} />, root);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const texts = [...root.querySelectorAll(".query-table-header-cell > .query-table-text, .query-table-cell > .query-table-text")];
+    expect(texts.map((element) => element.textContent)).toEqual(["Name", "status", "entry-0", "Alpha"]);
+  });
+
   it("opens an entry whose name is clicked, and only selects other cells", async () => {
     const open = vi.fn();
     const edit = vi.fn();
