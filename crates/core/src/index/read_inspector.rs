@@ -600,11 +600,11 @@ where
                 field.computed = true;
             }
         }
-        let beside = match inspector.target {
+        let as_written = match inspector.target {
             crate::metadata::PropertyTarget::File => {
                 self.add_relation_rows(path, &metrics.relations, &mut inspector.properties)
             }
-            crate::metadata::PropertyTarget::Block(_) => Vec::new(),
+            crate::metadata::PropertyTarget::Block(_) => Default::default(),
         };
         self.add_relation_diagnostics(path, &metrics.relations, &mut inspector.properties);
         let request = QueryRequest {
@@ -635,8 +635,8 @@ where
                 known_properties: known_rule_properties.as_ref(),
             },
         )?;
-        // Last, so that rules and diagnostics above read the value the note holds.
-        inspector.properties.extend(beside);
+        // Last: rules and formulas above read the values a table reads.
+        as_written.show(&mut inspector.properties);
         let matched_schema_ids = {
             let mut stmt = self.conn.prepare_cached(
                 "SELECT schema_id FROM schema_matches WHERE file_id=?1 ORDER BY ordinal",
