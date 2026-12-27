@@ -9,7 +9,7 @@ import { styleSpace } from "../../looks/looks";
 import { filledSpace, setFilledSpace, toggleFill, toggleFold } from "../filledSpace";
 import type { DockAreaProjection, FloatingProjection } from "../layoutProjection";
 import { findPanel, findProblems, PROBLEMS_PANEL } from "../problemsDock";
-import { FOLDED_CLASS, foldable } from "../spaceSizes";
+import { FOLDED, foldable } from "../spaceSizes";
 import type { Applied, Timing } from "./applied";
 import type { Docks } from "./docks";
 import type { SavedState } from "./savedState";
@@ -111,7 +111,7 @@ export function createSpaceCommands(deps: {
   const openStrip = (event: MouseEvent | KeyboardEvent) => {
     if (event instanceof KeyboardEvent && event.key !== "Enter" && event.key !== " ") return;
     // Only its names: the button that folded it is inside the same space.
-    const strip = (event.target as Element).closest(".dv-tabs-and-actions-container")?.closest(`.${FOLDED_CLASS}`);
+    const strip = (event.target as Element).closest(".dv-tabs-and-actions-container")?.closest(`[${FOLDED}]`);
     const layoutId = state.activeLayoutId;
     if (!strip || !layoutId) return;
     for (const areaApi of Object.values(areaApis())) {
@@ -157,7 +157,7 @@ export function createSpaceCommands(deps: {
     if (!areaApi) return;
     // The area takes its usual size first, so the other spaces come back exactly as wide as they were.
     const area = filled.areaId === "root" ? root() : [...shell().querySelectorAll<HTMLElement>("[data-dock-id]")]
-      .find((dock) => dock.dataset.dockId === filled.areaId)?.querySelector(".workspace-dock-root");
+      .find((dock) => dock.dataset.dockId === filled.areaId)?.querySelector("[data-part=dock-root]");
     if (area && area.clientWidth > 0 && area.clientHeight > 0) areaApi.layout(area.clientWidth, area.clientHeight);
     areaApi.exitMaximizedGroup();
     if (area && area.clientWidth > 0 && area.clientHeight > 0) areaSizes.get(filled.areaId)?.layout(area.clientWidth, area.clientHeight);

@@ -2539,6 +2539,45 @@ fn a_look_is_given_to_a_space_and_taken_away() {
 }
 
 #[test]
+fn a_space_is_given_names_and_has_them_taken_away() {
+    let file = arranged_file();
+    let set = |path: Value, hooks: Value| {
+        arrange(
+            &file,
+            json!({ "op": "set_hooks", "node_path": path, "hooks": hooks }),
+        )
+        .unwrap()
+    };
+    let edited = set(
+        json!(["root", "children", 0]),
+        json!(["alpha", "bravo", "alpha"]),
+    );
+    assert_eq!(
+        edited["root"]["children"][0]["hooks"],
+        json!(["alpha", "bravo"])
+    );
+    let again = arrange(
+        &edited,
+        json!({ "op": "set_hooks", "node_path": ["root", "children", 0], "hooks": [] }),
+    )
+    .unwrap();
+    assert_eq!(again, file);
+    assert_eq!(
+        set(json!(["docks", "right"]), json!(["alpha"]))["docks"]["right"]["hooks"],
+        json!(["alpha"])
+    );
+    let nine = json!(["a", "b", "c", "d", "e", "f", "g", "h", "i"]);
+    for (path, hooks) in [
+        (json!(["root"]), json!(["alpha"])),
+        (json!(["root", "children", 2]), json!(["alpha"])),
+        (json!(["root", "children", 0]), json!(["alpha", "Not one"])),
+        (json!(["root", "children", 0]), nine),
+    ] {
+        assert_eq!(set(path, hooks), file);
+    }
+}
+
+#[test]
 fn arranging_writes_lines_and_leaves_looks_on_their_spaces() {
     let mut file = arranged_file();
     file["root"]["children"][0]["look"] = json!("quiet");
@@ -2948,4 +2987,44 @@ fn a_floating_piece_with_a_fraction_or_a_huge_number_is_reported_and_kept() {
         .unwrap();
         assert_eq!(edited["floating"], file["floating"], "{x}");
     }
+}
+
+#[test]
+fn a_space_a_dock_and_a_floating_piece_carry_the_names_a_person_gives_them() {
+    let document = parse_layout(
+        br#"{
+            "format": 2, "id": "main",
+            "root": { "type": "row", "children": [
+                { "tabs": [{ "kind": "editor" }], "hooks": ["alpha", "bravo-2", "alpha"] },
+                { "tabs": [{ "kind": "outline" }], "hooks": ["Upper", "charlie"] },
+                { "tabs": [{ "kind": "tags" }], "hooks": "delta" }
+            ] },
+            "docks": { "left": { "tabs": [{ "kind": "file_tree" }], "hooks": ["echo"] } },
+            "floating": [{ "tabs": [{ "kind": "links" }], "x": 0, "y": 0, "width": 200, "height": 200, "hooks": ["foxtrot"] }]
+        }"#,
+        "main",
+    )
+    .unwrap();
+    let hooks_of = |node: &LayoutNode| match node {
+        LayoutNode::Tabs { hooks, .. } => hooks.clone(),
+        _ => panic!("expected tabs"),
+    };
+    let LayoutNode::Split { children, .. } = &document.spec.root else {
+        panic!("expected a split");
+    };
+    assert_eq!(hooks_of(&children[0].node), ["alpha", "bravo-2"]);
+    assert_eq!(hooks_of(&children[1].node), ["charlie"]);
+    assert!(hooks_of(&children[2].node).is_empty());
+    assert_eq!(hooks_of(&document.spec.docks[0].root), ["echo"]);
+    assert_eq!(hooks_of(&document.spec.floating[0].root), ["foxtrot"]);
+    let reported = document
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == "layout_hooks_invalid")
+        .map(|diagnostic| diagnostic.path.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        reported,
+        ["/root/children/1/hooks", "/root/children/2/hooks"]
+    );
 }

@@ -59,9 +59,9 @@ export function layoutDiagnostics(registry: LayoutRegistry | null): LayoutDiagno
 
 function FileDiagnostics(props: { summary: string; source: string; issues: readonly KeymapDiagnostic[] }) {
   return (
-    <details class="status-diagnostics">
+    <details data-part="status-diagnostics">
       <summary>{props.summary}</summary>
-      <ul class="diagnostic-list start">
+      <ul class="start" data-part="diagnostic-list">
         <For each={props.issues}>
           {(issue) => (
             <li>
@@ -153,21 +153,21 @@ export function StatusBar() {
   return (
     <footer
       ref={barMenu}
-      class="status-bar"
       data-part="statusbar"
+      data-layer="shell"
       data-place={statusPlace()}
       {...dressOf("bar")}
     >
       <Show when={state.readOnly && state.info}>
         <Show when={identityIssue()}>
           {(issue) => (
-            <span class="status-error" role="alert">
+            <span data-part="status-error" role="alert">
               Read-only: {issue().message}
             </span>
           )}
         </Show>
         <Show when={!identityIssue()}>
-          <span class="status-error" role="alert">
+          <span data-part="status-error" role="alert">
             Read-only: no local folder can hold this vault's index and drafts, so nothing is saved.
             Changes made outside the app still show.
           </span>
@@ -179,7 +179,7 @@ export function StatusBar() {
           Choose a local folder
         </button>
         <Show when={identityIssue()}>
-          <span class="status-error">
+          <span data-part="status-error">
             Per-vault drafts and state under the old ID will not reattach after recovery.
           </span>
           <button class="link-button" onClick={() => void backupAndRecreateVaultIdentity()}>
@@ -187,7 +187,7 @@ export function StatusBar() {
           </button>
         </Show>
       </Show>
-      <Show when={state.error}>{(e) => <span class="status-error" role="alert">{e()}</span>}</Show>
+      <Show when={state.error}>{(e) => <span data-part="status-error" role="alert">{e()}</span>}</Show>
       <Show when={!state.error && state.notice}>{(n) => <span role="status">{n()}</span>}</Show>
       <Show when={keymapIssues().length}>
         <FileDiagnostics summary={keymapDiagnosticsSummary(keymapIssues())} source="Keymap" issues={keymapIssues()} />
@@ -208,11 +208,11 @@ export function StatusBar() {
         </button>
       </Show>
       <Show when={state.info && parkedPaths(state.info.root).length > 0}>
-        <span class="status-unsaved">
+        <span data-part="status-unsaved">
           Not saved:
           <For each={parkedPaths(state.info!.root)}>
             {(path) => (
-              <button class="link-button status-unsaved-path" title={path} onClick={() => openUnsaved(path)}>{path}</button>
+              <button class="link-button" data-part="status-unsaved-path" title={path} onClick={() => openUnsaved(path)}>{path}</button>
             )}
           </For>
         </span>
@@ -222,19 +222,19 @@ export function StatusBar() {
       </Suspense>
       <For each={statusPlace() === "hidden" ? [] : statusItems()}>
         {(item, index) => (
-          <span class="status-item" data-status-item={index()}>
+          <span data-part="status-item" data-status-item={index()}>
             {typeof item === "string" ? <StatusPart part={item} /> : <LayoutButtonView item={item} />}
           </span>
         )}
       </For>
-      <span class="status-spacer" />
+      <span data-part="status-spacer" />
       <Show when={currentThemeWarnings().length}>
         {(count) => <span role="status">{count()} theme {count() === 1 ? "warning" : "warnings"}</span>}
       </Show>
       <Show when={state.diagnostics.length > 0}>
-        <details class="status-diagnostics">
+        <details data-part="status-diagnostics">
           <summary>{diagnosticsSummary(state.diagnostics)}</summary>
-          <ul class="diagnostic-list">
+          <ul data-part="diagnostic-list">
             <For each={state.diagnostics}>
               {(issue) => (
                 <li>

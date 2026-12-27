@@ -65,8 +65,8 @@ function showSidebarView(sidebarView: "tags" | "outline") {
   setState({ sidebarView, query: "", hits: [] });
   setSidebarHidden(false);
   // A declared layout folds its docks on its own flag, not on the sidebar's.
-  document.querySelector(".sidebar")?.closest(".workspace-dock-folded")
-    ?.querySelector<HTMLElement>(".workspace-dock-fold")?.click();
+  document.querySelector(".sidebar")?.closest("[data-folded]")
+    ?.querySelector<HTMLElement>("[data-part=dock-fold]")?.click();
   focus('.sidebar-view[aria-selected="true"]');
 }
 
@@ -76,7 +76,7 @@ function switchFreeFormCss(enabled: boolean) {
     (loaded) => setState("notice", loaded.safe_start
       ? "Free-form CSS applies after a normal start. This is a safe start."
       : enabled
-        ? "Free-form CSS is on for this device. It comes from .notes-app/themes/free-form.css."
+        ? `Free-form CSS is on for this device. It comes from .notes-app/themes/free-form.css. ${isMac ? "Cmd" : "Ctrl"}, Alt, Shift and Backspace turn it off.`
         : "Free-form CSS is off for this device."),
     (error: unknown) => setState("error", `Free-form CSS could not be turned ${enabled ? "on" : "off"}: ${errorText(error)}`),
   );
@@ -348,7 +348,7 @@ export function commandsForCurrentWorkspace(target?: Element | null): Command[] 
   }));
   const focused = () => {
     const element = target ?? globalThis.document.activeElement;
-    return element?.closest(".command-palette") ? paletteFocus : element;
+    return element?.closest("[data-dialog]") ? paletteFocus : element;
   };
   const extensions = extensionCommands(
     () => focusContextFor(focused()),

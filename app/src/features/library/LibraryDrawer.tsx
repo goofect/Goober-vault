@@ -22,6 +22,7 @@ export function LibraryDrawer() {
   return (
     <aside
       class="library-drawer"
+      data-layer="overlay"
       aria-label="Encyclopedia library"
       onKeyDown={(event) => {
         if (event.key === "Escape" && !event.defaultPrevented && !composing(event)) closeLibrary();

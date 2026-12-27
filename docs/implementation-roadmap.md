@@ -2426,6 +2426,42 @@ A person MUST be able to list a note in folders besides the one it lives in, and
 - **Basis:** INV-PORT-01, INV-IDX-01, INV-OPEN-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#a-note-in-several-folders)
 
+#### REQ-WRK-62: The window is in four marked layers
+
+The window MUST be drawn as a backdrop, a shell, panels and overlays, each marked with `data-layer` (`backdrop`, `shell`, `panel`, `overlay`). The backdrop MUST be behind everything, MUST hold nothing and MUST never take a click. Nothing in a panel MUST be able to cover an overlay.
+
+- **Done when:** `layers.test.tsx` passes, as does "carries the names the file gives each space and dock, and its layer" in `spaceDress.test.ts`.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01
+- **Detail:** [Free-form CSS](free-form-css.md#18-hooks-contract)
+
+#### REQ-WRK-63: A way back that your CSS cannot reach
+
+While the vault's CSS is on the page, one keyboard shortcut MUST open a panel that turns it off. The panel MUST be in a closed shadow root that the page's selectors cannot reach, MUST be seen over any open dialog, and the shortcut MUST NOT be read from a keymap file. Note HTML MUST NOT carry the attributes the app's own styles find its parts by.
+
+- **Done when:** `guard.test.ts` and `sanitizer_drops_the_names_the_app_styles_itself_by` pass.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Free-form CSS](free-form-css.md#17-recovery)
+
+#### REQ-WRK-64: A layout can name its spaces for your CSS
+
+A space, a dock and a floating piece MUST be able to carry up to eight names of the person's choosing (`hooks` in the layout file), and MUST show them as `data-hook`. Arrange MUST let a person give and take away these names without opening the file. A name that cannot be used MUST be reported and left out, and Arrange MUST write none of what was typed while any of it cannot be used. The app MUST give no name a meaning of its own.
+
+- **Done when:** `a_space_a_dock_and_a_floating_piece_carry_the_names_a_person_gives_them` and `a_space_is_given_names_and_has_them_taken_away` pass, as do "carries the names the file gives each space and dock, and its layer" in `spaceDress.test.ts` and "gives a space names for the person's own CSS, and takes them away" in `Arrange.test.tsx`.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01
+- **Detail:** [Free-form CSS](free-form-css.md#18-hooks-contract)
+
+#### REQ-WRK-65: The frame is named by data attributes
+
+The window's frame (workbench, shell, docks, spaces and their panes, floating pieces and the status bar), the palette, the menus and the tooltip MUST name their parts by data attributes and MUST carry no class names of their own. A look that controls share, such as the one an icon takes, is not a name of a part. A dialog that takes the app's dialog look MUST say which it is with `data-dialog`.
+
+- **Done when:** `frameNames.test.mjs` passes.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01
+- **Detail:** [Free-form CSS](free-form-css.md#18-hooks-contract)
+
 ### EXT: Extensions and CLI
 
 #### REQ-EXT-01: Extensions run in a sandbox with limits

@@ -5,7 +5,7 @@ describe("application overlay styles", () => {
   it("hides Dockview close actions while the code fallback is active", () => {
     const styles = readFileSync("src/styles/workspace.css", "utf8");
 
-    expect(styles).toMatch(/\.workspace-shell\[data-fallback\]\s+\.dv-tab\s+\.dv-default-tab-action\s*\{\s*display:\s*none;\s*\}/);
+    expect(styles).toMatch(/\[data-part="shell"\]\[data-fallback\]\s+\.dv-tab\s+\.dv-default-tab-action\s*\{\s*display:\s*none;\s*\}/);
   });
 
   it("uses a fully logical position area in the editor popover rules", () => {
@@ -77,7 +77,7 @@ describe("application overlay styles", () => {
   });
 
   it("scrolls the layout file dialog's body in a narrow window, so Save and Cancel stay in reach", () => {
-    const styles = readFileSync("src/styles/components.css", "utf8");
+    const styles = readFileSync("src/features/workspace/layoutEditor.css", "utf8");
     const narrow = styles.slice(styles.indexOf("@media (max-width: 42rem)"));
     expect(narrow.match(/\.layout-editor-body\s*\{([^}]*)\}/)?.[1]).toMatch(/grid-auto-rows:\s*max-content;.*overflow:\s*auto;/);
   });

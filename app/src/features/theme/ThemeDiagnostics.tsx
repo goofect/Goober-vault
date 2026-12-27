@@ -9,7 +9,7 @@ export function ThemeDiagnostics() {
     <section class="problems-panel-section" aria-label="Theme warnings">
       <h3>Theme warnings</h3>
       <Show when={warnings().length > 0} fallback={<p>No theme warnings.</p>}>
-        <ul class="diagnostic-list">
+        <ul data-part="diagnostic-list">
           <For each={warnings()}>
             {(issue) => (
               <li>

@@ -139,7 +139,7 @@ function makeDock() {
       clientWidth: { configurable: true, value: dock.containerSize.width },
       clientHeight: { configurable: true, value: dock.containerSize.height },
     });
-    if (hostElement.classList.contains("workspace-main")) {
+    if (hostElement.dataset.part === "main") {
       dock.componentFactory = componentFactory;
       dock.workspaceElement = hostElement;
       return api;
@@ -405,7 +405,7 @@ describe("fallback workspace", () => {
     ]);
     showProblems();
     // Both sides fold by themselves here, and open when asked (REQ-WRK-28).
-    const columns = () => root.querySelector<HTMLElement>(".workspace-shell")!.style.gridTemplateColumns;
+    const columns = () => root.querySelector<HTMLElement>("[data-part=shell]")!.style.gridTemplateColumns;
     expect(columns()).toBe("var(--dock-strip-size) minmax(0, 1fr) var(--dock-strip-size)");
     for (const side of ["left", "problems"]) root.querySelector<HTMLButtonElement>(`[aria-label="Open dock ${side}"]`)!.click();
     const dockWidths = [...columns().matchAll(/([\d.]+)%/g)]
@@ -420,7 +420,7 @@ describe("fallback workspace", () => {
 
     const main = root.querySelector<HTMLElement>('[role="main"]')!;
     expect(root.querySelectorAll('main, [role="main"]')).toHaveLength(1);
-    expect(main.classList.contains("workspace-main")).toBe(true);
+    expect(main.dataset.part === "main").toBe(true);
     expect(main.parentElement!.closest('section, main, nav, aside, [role="region"]')).toBeNull();
     const headings = root.querySelectorAll("h1");
     expect(headings).toHaveLength(1);
@@ -438,7 +438,7 @@ describe("fallback workspace", () => {
     showProblems();
 
     for (const [dockId, delta] of [["left", 220], ["problems", -220]] as const) {
-      const sash = root.querySelector<HTMLElement>(`[data-dock-id="${dockId}"] .workspace-dock-sash`)!;
+      const sash = root.querySelector<HTMLElement>(`[data-dock-id="${dockId}"] [data-part=dock-sash]`)!;
       Object.defineProperty(sash, "setPointerCapture", { configurable: true, value: vi.fn() });
       const pointerDown = new MouseEvent("pointerdown", { bubbles: true, clientX: 100 });
       Object.defineProperty(pointerDown, "pointerId", { value: 1 });
@@ -447,13 +447,13 @@ describe("fallback workspace", () => {
       sash.dispatchEvent(new MouseEvent("pointerup", { bubbles: true }));
     }
 
-    const tracks = root.querySelector<HTMLElement>(".workspace-shell")!.style.gridTemplateColumns;
+    const tracks = root.querySelector<HTMLElement>("[data-part=shell]")!.style.gridTemplateColumns;
     const dockShares = [...tracks.matchAll(/([\d.]+)%/g)].map(([, width]) => Number(width));
     expect(dockShares).toHaveLength(2);
     const editorShare = 100 - dockShares[0]! - dockShares[1]!;
     expect(editorShare).toBeGreaterThanOrEqual(100 / 3 - 0.01);
 
-    const sashes = ["left", "problems"].map((dockId) => root.querySelector<HTMLElement>(`[data-dock-id="${dockId}"] .workspace-dock-sash`)!);
+    const sashes = ["left", "problems"].map((dockId) => root.querySelector<HTMLElement>(`[data-dock-id="${dockId}"] [data-part=dock-sash]`)!);
     expect(sashes.every((sash) => Number(sash.getAttribute("aria-valuemax")) < 50)).toBe(true);
     sashes[0]!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
     sashes[1]!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
@@ -463,7 +463,7 @@ describe("fallback workspace", () => {
   it("keeps the left fallback sash movable at a narrow workspace width", () => {
     mount(480, 600);
 
-    const sash = root.querySelector<HTMLElement>('[data-dock-id="left"] .workspace-dock-sash')!;
+    const sash = root.querySelector<HTMLElement>('[data-dock-id="left"] [data-part=dock-sash]')!;
     const startingSize = Number(sash.getAttribute("aria-valuenow"));
     sash.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
 
@@ -490,9 +490,9 @@ describe("fallback workspace", () => {
     mount(1000, 600);
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    const piece = root.querySelector<HTMLElement>(".floating-piece")!;
+    const piece = root.querySelector<HTMLElement>("[data-floating]")!;
     expect(piece.dataset).toMatchObject({ part: "space", spaceId: "alpha:/floating/0" });
-    expect(piece.querySelector(".layout-heading")?.textContent).toBe("Topic");
+    expect(piece.querySelector("[data-part=heading]")?.textContent).toBe("Topic");
     const event = new CustomEvent("panel:show", { detail: { kind: "buttons" }, cancelable: true });
     window.dispatchEvent(event);
     expect(event.defaultPrevented).toBe(true);
@@ -530,11 +530,11 @@ describe("fallback workspace", () => {
     mount(1000, 600);
 
     const dockRegion = root.querySelector<HTMLElement>('[data-dock-id="left"]')!;
-    const foldButton = dockRegion.querySelector<HTMLButtonElement>(".workspace-dock-fold")!;
+    const foldButton = dockRegion.querySelector<HTMLButtonElement>("[data-part=dock-fold]")!;
     foldButton.click();
-    expect(dockRegion.querySelector(".workspace-dock-strip-item")?.getAttribute("aria-label")).toBe("Files");
+    expect(dockRegion.querySelector("[data-part=dock-strip-item]")?.getAttribute("aria-label")).toBe("Files");
     foldButton.click();
-    expect(dockRegion.classList.contains("workspace-dock-folded")).toBe(false);
+    expect(dockRegion.hasAttribute("data-folded")).toBe(false);
   });
 
   it("mounts fallback panels in their areas with accessible, keyboard-resizable docks", () => {
@@ -555,7 +555,7 @@ describe("fallback workspace", () => {
     expect(dock.api.layout).toHaveBeenCalledWith(1000, 600);
     expect(sidebarWidth()).toBe(280);
 
-    const sash = root.querySelector<HTMLElement>('[data-dock-id="left"] .workspace-dock-sash')!;
+    const sash = root.querySelector<HTMLElement>('[data-dock-id="left"] [data-part=dock-sash]')!;
     expect(sash.getAttribute("role")).toBe("separator");
     expect(sash.getAttribute("aria-orientation")).toBe("vertical");
     expect(sash.getAttribute("aria-valuenow")).toBe("28");
@@ -564,19 +564,19 @@ describe("fallback workspace", () => {
     expect(sash.getAttribute("aria-valuenow")).toBe("30");
 
     toggleSidebar();
-    expect(root.querySelector('[data-dock-id="left"]')?.classList.contains("workspace-dock-folded")).toBe(true);
+    expect(root.querySelector('[data-dock-id="left"]')?.hasAttribute("data-folded")).toBe(true);
     toggleSidebar();
-    expect(root.querySelector('[data-dock-id="left"]')?.classList.contains("workspace-dock-folded")).toBe(false);
+    expect(root.querySelector('[data-dock-id="left"]')?.hasAttribute("data-folded")).toBe(false);
   });
 
   it("cannot close a fallback panel, by button or by key", async () => {
     mount(1000, 600);
-    const shell = root.querySelector<HTMLElement>(".workspace-shell")!;
-    const main = root.querySelector<HTMLElement>(".workspace-main")!;
+    const shell = root.querySelector<HTMLElement>("[data-part=shell]")!;
+    const main = root.querySelector<HTMLElement>("[data-part=main]")!;
     expect(shell.hasAttribute("data-fallback")).toBe(true); // workspace.css hides close buttons in all fallback areas
     const areas = [
       main,
-      root.querySelector<HTMLElement>('[data-dock-id="left"] .workspace-dock-root')!,
+      root.querySelector<HTMLElement>('[data-dock-id="left"] [data-part=dock-root]')!,
     ];
     const seen = areas.map((area) => {
       const tab = document.createElement("div");
@@ -628,8 +628,8 @@ describe("fallback workspace", () => {
     mount(1000, 600);
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    const shell = root.querySelector<HTMLElement>(".workspace-shell")!;
-    const main = root.querySelector<HTMLElement>(".workspace-main")!;
+    const shell = root.querySelector<HTMLElement>("[data-part=shell]")!;
+    const main = root.querySelector<HTMLElement>("[data-part=main]")!;
     expect(state.activeLayoutId).toBe("removed-layout");
     expect(shell.hasAttribute("data-fallback")).toBe(true);
     expect([...root.querySelectorAll('[role="region"], [role="main"]')].map((region) => region.getAttribute("aria-label"))).toEqual([
@@ -670,7 +670,7 @@ describe("fallback workspace", () => {
     }
     // As in the app: Dockview builds its panels under the one boundary above the workspace.
     dispose = render(() => <Suspense fallback="blank"><Panel /></Suspense>, root);
-    expect(root.querySelector(".workspace-panel-shell")).not.toBeNull();
+    expect(root.querySelector("[data-part=pane-shell]")).not.toBeNull();
     expect(root.textContent).not.toContain("blank");
   });
 
@@ -769,8 +769,8 @@ describe("fallback workspace", () => {
       vaultRoot: "",
     });
     expect(canvas.element.querySelector(".canvas-test-panel")).not.toBeNull();
-    expect(content.querySelector(".layout-placeholder h2")?.textContent).toBe("Unavailable panel");
-    expect(content.querySelector(".layout-placeholder [role='status']")?.textContent).toBe("This entry is not readable.");
+    expect(content.querySelector("[data-part=placeholder] h2")?.textContent).toBe("Unavailable panel");
+    expect(content.querySelector("[data-part=placeholder] [role='status']")?.textContent).toBe("This entry is not readable.");
 
     fileTree.dispose();
     note.dispose();
@@ -887,11 +887,11 @@ describe("fallback workspace", () => {
     expect(hostMock.workspaceStateRead).toHaveBeenCalledOnce();
     expect(sidebarWidth()).toBe(360);
     expect(sidebarHidden()).toBe(true);
-    expect(root.querySelector('[data-dock-id="left"]')?.classList.contains("workspace-dock-folded")).toBe(true);
+    expect(root.querySelector('[data-dock-id="left"]')?.hasAttribute("data-folded")).toBe(true);
 
     toggleSidebar();
     await new Promise((resolve) => setTimeout(resolve, 250));
-    expect(root.querySelector('[data-dock-id="left"]')?.classList.contains("workspace-dock-folded")).toBe(false);
+    expect(root.querySelector('[data-dock-id="left"]')?.hasAttribute("data-folded")).toBe(false);
     expect(hostMock.workspaceStateWrite).toHaveBeenCalledWith("Alpha", {
       format_version: 4,
       sidebar_width: 360,
@@ -1278,7 +1278,7 @@ describe("fallback workspace", () => {
     content.init({ params: projected.panels["panel-left"].params as Record<string, unknown> });
     const summary = content.element.querySelector("summary");
     expect(summary?.textContent).toBe("Move to");
-    const moveButton = content.element.querySelector<HTMLButtonElement>(".workspace-panel-move button");
+    const moveButton = content.element.querySelector<HTMLButtonElement>("[data-part=pane-move] button");
     expect(moveButton?.textContent).toBe("Group 2");
     moveButton?.click();
     expect(moveTo).toHaveBeenCalledWith({ group: targetGroup, position: "center" });
@@ -1385,7 +1385,7 @@ describe("fallback workspace", () => {
     const content = createComponent({ id: "panel-note", name: "note" });
     root.append(content.element);
     content.init({ params: dock.api.fromJSON.mock.calls[0][0].panels["panel-note"].params as Record<string, unknown> });
-    const moveButton = content.element.querySelector<HTMLButtonElement>(".workspace-panel-move button");
+    const moveButton = content.element.querySelector<HTMLButtonElement>("[data-part=pane-move] button");
     expect(moveButton?.textContent).toBe("left · Group 1");
     moveButton?.click();
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -1568,7 +1568,7 @@ describe("fallback workspace", () => {
     mount(1000, 600);
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    const shell = root.querySelector<HTMLElement>(".workspace-shell");
+    const shell = root.querySelector<HTMLElement>("[data-part=shell]");
     expect(root.querySelector("[data-dock-id]")).toBeNull();
     expect(shell?.style.gridTemplateColumns).toBe("0px minmax(0, 1fr) 0px");
     expect(dock.api.fromJSON.mock.calls.at(-1)?.[0].grid.width).toBe(1000);
@@ -1595,7 +1595,7 @@ describe("fallback workspace", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(state.activeLayoutId).toBe(document.spec.id);
-    expect(root.querySelector<HTMLElement>(".workspace-main")?.hidden).toBe(true);
+    expect(root.querySelector<HTMLElement>("[data-part=main]")?.hidden).toBe(true);
     expect(root.querySelector("[data-dock-id='left']")).not.toBeNull();
     expect(dock.api.clear).toHaveBeenCalledOnce();
   });
@@ -1678,13 +1678,13 @@ describe("fallback workspace", () => {
     let pendingUpdate: (() => void) | undefined;
     const dockElement = root.querySelector<HTMLElement>('[data-dock-id="left"]')!;
     const skipTransition = vi.fn(() => {
-      expect(dockElement.classList.contains("workspace-dock-folded")).toBe(false);
+      expect(dockElement.hasAttribute("data-folded")).toBe(false);
     });
     const startViewTransition = vi.fn((update: () => void) => {
       pendingUpdate = update;
       return { skipTransition };
     });
-    Object.defineProperty(root.querySelector(".workspace-shell"), "startViewTransition", {
+    Object.defineProperty(root.querySelector("[data-part=shell]"), "startViewTransition", {
       configurable: true,
       value: startViewTransition,
     });
@@ -1711,7 +1711,7 @@ describe("fallback workspace", () => {
 
     expect(skipTransition).toHaveBeenCalledOnce();
     expect(startViewTransition).toHaveBeenCalledOnce();
-    expect(dockElement.classList.contains("workspace-dock-folded")).toBe(true);
+    expect(dockElement.hasAttribute("data-folded")).toBe(true);
     pendingUpdate!();
     expect(state.activeLayoutId).toBe(nextDocument.spec.id);
   });
@@ -1904,7 +1904,7 @@ describe("fallback workspace", () => {
       transitionUpdate = update;
       return {};
     });
-    Object.defineProperty(root.querySelector(".workspace-shell"), "startViewTransition", {
+    Object.defineProperty(root.querySelector("[data-part=shell]"), "startViewTransition", {
       configurable: true,
       value: startViewTransition,
     });
@@ -2156,7 +2156,7 @@ describe("fallback workspace", () => {
 });
 
 describe("room to read (REQ-WRK-28)", () => {
-  const columns = () => root.querySelector<HTMLElement>(".workspace-shell")!.style.gridTemplateColumns;
+  const columns = () => root.querySelector<HTMLElement>("[data-part=shell]")!.style.gridTemplateColumns;
 
   it("lets one space fill the window, and shows them all again", () => {
     mount(1200, 800);
@@ -2216,7 +2216,7 @@ describe("folding a space (REQ-WRK-28)", () => {
 
     const element = globalThis.document.createElement("div");
     element.innerHTML = '<div class="dv-tabs-and-actions-container"><div class="dv-tab"></div></div>';
-    root.querySelector(".workspace-main")!.append(element);
+    root.querySelector("[data-part=main]")!.append(element);
     const group = { id: "two", element, api: { setConstraints: vi.fn(), setHeaderPosition: vi.fn(), setSize: vi.fn() } };
     const leaf = (id: string, view: string) => ({ type: "leaf", size: 500, data: { id, views: [view] } });
     dock.api.toJSON.mockReturnValue({
@@ -2230,15 +2230,15 @@ describe("folding a space (REQ-WRK-28)", () => {
 
     toggleFold(second.id!);
     expect(group.api.setConstraints).toHaveBeenLastCalledWith(expect.objectContaining({ minimumWidth: 36, maximumWidth: 36 }));
-    expect(element.classList.contains("workspace-space-folded")).toBe(true);
+    expect(element.hasAttribute("data-space-folded")).toBe(true);
     await new Promise((resolve) => setTimeout(resolve, 250));
     expect(hostMock.workspaceStateWrite).toHaveBeenLastCalledWith("Alpha", expect.objectContaining({ folded_spaces: { alpha: { two: true } } }));
     expect(hostMock.layoutSave).not.toHaveBeenCalled();
 
     element.click();
-    expect(element.classList.contains("workspace-space-folded")).toBe(true);
+    expect(element.hasAttribute("data-space-folded")).toBe(true);
     element.querySelector<HTMLElement>(".dv-tab")!.click();
-    expect(element.classList.contains("workspace-space-folded")).toBe(false);
+    expect(element.hasAttribute("data-space-folded")).toBe(false);
     expect(group.api.setConstraints).toHaveBeenCalledWith(expect.objectContaining({ minimumWidth: 500, maximumWidth: 500 }));
     expect(group.api.setConstraints).toHaveBeenLastCalledWith(expect.objectContaining({ maximumWidth: Number.MAX_SAFE_INTEGER }));
 
@@ -2254,10 +2254,10 @@ describe("folding a space (REQ-WRK-28)", () => {
     expect(rightClick(element.appendChild(globalThis.document.createElement("input")))).toBe(false);
     expect(rightClick(element.appendChild(globalThis.document.createElement("p")))).toBe(true);
     expect(rightClick(element.querySelector(".dv-tab")!)).toBe(true);
-    const items = () => [...globalThis.document.querySelectorAll<HTMLElement>(".context-menu-item")];
+    const items = () => [...globalThis.document.querySelectorAll<HTMLElement>("[data-part=menu-item]")];
     expect(items().map((item) => item.textContent)).toEqual(["Fill the window", "Fold to a strip", "Style this space"]);
     items()[1]!.click();
-    expect(element.classList.contains("workspace-space-folded")).toBe(true);
+    expect(element.hasAttribute("data-space-folded")).toBe(true);
     disposeMenu();
     menuHost.remove();
   });
@@ -2271,10 +2271,10 @@ describe("a dock that keeps its size (REQ-WRK-29)", () => {
     hostMock.workspaceStateRead.mockResolvedValue({ format_version: 4, sidebar_width: 280, sidebar_hidden: false, active_layout_id: "alpha", active_tabs: {}, panel_views: {} });
     mount(1200, 600);
     await new Promise((resolve) => setTimeout(resolve, 0));
-    const columns = () => root.querySelector<HTMLElement>(".workspace-shell")!.style.gridTemplateColumns;
+    const columns = () => root.querySelector<HTMLElement>("[data-part=shell]")!.style.gridTemplateColumns;
     expect(columns()).toBe("20% minmax(0, 1fr) 0px");
 
-    root.querySelector<HTMLElement>('[data-dock-id="left"] .workspace-dock-sash')!
+    root.querySelector<HTMLElement>('[data-dock-id="left"] [data-part=dock-sash]')!
       .dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
     await new Promise((resolve) => setTimeout(resolve, 250));
     const saved = hostMock.workspaceStateWrite.mock.calls.at(-1)![1];
