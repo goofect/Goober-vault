@@ -32,7 +32,8 @@ impl GraphFormat {
 
 #[derive(Debug, Clone)]
 pub struct GraphExportOptions {
-    /// Prefix of every generated IRI. Notes are `<base>note/<path>`, predicates
+    /// Prefix of every generated IRI. A note with no URI of its own is `<base>note/<path>`,
+    /// predicates
     /// `<base>predicate/<name>`.
     pub base: String,
     /// The `@context` object of a locally cached JSON-LD context, embedded by value.
@@ -40,6 +41,9 @@ pub struct GraphExportOptions {
     /// Predicate name to absolute IRI, from the `rdf_map` of `.notes-app/schemes/*.json`.
     /// A predicate with no entry gets `<base>predicate/<name>`.
     pub predicate_iris: BTreeMap<String, String>,
+    /// Note path to the note's URI under the vault's mapping, as `trig-1.1` names it. A path
+    /// with no entry gets `<base>note/<path>`.
+    pub note_iris: BTreeMap<String, String>,
 }
 
 impl Default for GraphExportOptions {
@@ -48,6 +52,7 @@ impl Default for GraphExportOptions {
             base: DEFAULT_BASE.to_string(),
             context: None,
             predicate_iris: BTreeMap::new(),
+            note_iris: BTreeMap::new(),
         }
     }
 }
@@ -86,6 +91,14 @@ fn predicate_iri_for(options: &GraphExportOptions, name: &str) -> String {
         .unwrap_or_else(|| predicate_iri(&options.base, name))
 }
 
+fn note_iri_for(options: &GraphExportOptions, path: &str) -> String {
+    options
+        .note_iris
+        .get(path)
+        .cloned()
+        .unwrap_or_else(|| note_iri(&options.base, path))
+}
+
 fn csv_field(text: &str) -> String {
     if text.contains([',', '"', '\n', '\r']) {
         format!("\"{}\"", text.replace('"', "\"\""))
@@ -114,9 +127,9 @@ fn turtle(edges: &[ExportEdge], options: &GraphExportOptions) -> String {
     for edge in edges {
         triples.insert(format!(
             "<{}> <{}> <{}> .\n",
-            note_iri(&options.base, &edge.source),
+            note_iri_for(options, &edge.source),
             predicate_iri_for(options, &edge.predicate),
-            note_iri(&options.base, &edge.target),
+            note_iri_for(options, &edge.target),
         ));
     }
     triples.into_iter().collect()
@@ -148,14 +161,14 @@ fn json_ld(edges: &[ExportEdge], options: &GraphExportOptions) -> Result<String>
             .entry(edge.predicate.clone())
             .or_insert_with(|| serde_json::Value::Array(Vec::new()));
         if let serde_json::Value::Array(items) = list {
-            items.push(serde_json::json!({"@id": note_iri(&options.base, &edge.target)}));
+            items.push(serde_json::json!({"@id": note_iri_for(options, &edge.target)}));
         }
     }
     let graph: Vec<serde_json::Value> = nodes
         .into_iter()
         .map(|(source, mut node)| {
             let mut object = serde_json::Map::new();
-            object.insert("@id".into(), note_iri(&options.base, &source).into());
+            object.insert("@id".into(), note_iri_for(options, &source).into());
             object.append(&mut node);
             serde_json::Value::Object(object)
         })

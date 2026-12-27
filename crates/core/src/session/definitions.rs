@@ -383,7 +383,8 @@ impl VaultSession {
             if let Some(problem) = PredicateRegistry::from_bytes(&bytes)
                 .diagnostics
                 .into_iter()
-                .find(|diagnostic| !known.contains(diagnostic))
+                // A field the app does not read may be the person's own: it warns, and saves.
+                .find(|d| d.code != "predicate_unknown_field" && !known.contains(d))
             {
                 return Err(Error::InvalidQuery(problem.message));
             }

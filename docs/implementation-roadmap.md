@@ -1431,9 +1431,9 @@ A relation MAY name others it `extends` and declare the `qualifiers` said under 
 
 #### REQ-ONT-37: The mapping is declared and never guessed
 
-Terms, subject and graph templates, datatypes and prefixes MUST come only from declared files. An invalid `.notes-app/mapping.json` MUST be skipped whole and reported. A template with a missing value MUST NOT be half filled.
+Terms, subject and graph templates, datatypes and prefixes MUST come only from declared files. An invalid `.notes-app/mapping.json`, unknown keys included, MUST be skipped whole and reported. A term that is neither a full IRI nor under a declared prefix MUST be reported and not written. A template with a missing value MUST NOT be half filled.
 
-- **Done when:** `a_mapping_file_is_used_whole_or_not_at_all`, `what_cannot_be_mapped_is_reported_and_never_guessed` pass.
+- **Done when:** `a_mapping_file_is_used_whole_or_not_at_all`, `what_cannot_be_mapped_is_reported_and_never_guessed`, `an_undeclared_prefix_is_reported_and_never_written`, `a_misspelled_mapping_key_skips_the_file` pass.
 - **Approval:** provisional
 - **Basis:** INV-OPEN-01
 - **Detail:** [Ontology and relations](spec/ontology-and-relations.md#mapping-to-rdf)
@@ -1442,7 +1442,7 @@ Terms, subject and graph templates, datatypes and prefixes MUST come only from d
 
 A note's full ID MUST be its stored ID, then, when the note states a relation, `~` and a digest of the predicate, object and graph of each. Every earlier full ID MUST still find the note. A note's default URI MUST use the stored ID, so that it does not change with the relations, and the `trig-1.1` export MUST record the full ID beside it. Nothing is written into the note or the catalog.
 
-- **Done when:** `a_note_id_carries_its_relations_and_still_finds_the_note`, `a_note_name_carries_relations_and_any_copy_of_it_finds_the_note`, `trig_and_note_id_carry_the_relations_and_an_old_id_still_finds_its_note`, `an_exported_address_stays_when_relations_change` pass.
+- **Done when:** `a_note_id_carries_its_relations_and_still_finds_the_note`, `a_note_name_carries_relations_and_any_copy_of_it_finds_the_note`, `trig_and_note_id_carry_the_relations_and_an_old_id_still_finds_its_note`, `an_exported_address_stays_when_relations_change`, `a_note_id_does_not_change_with_the_base_or_the_mapping_file` pass.
 - **Approval:** provisional
 - **Basis:** REQ-IDN-05
 - **Detail:** [Ontology and relations](spec/ontology-and-relations.md#note-ids-and-uris)
@@ -2580,9 +2580,9 @@ A migration MUST apply only the reviewed plan and record its spec hash and outco
 
 #### REQ-EXT-11: Graph export is lossy and offline
 
-Graph export MUST be optional and never fetch anything. The `csv-edges`, Turtle and JSON-LD formats cover note-to-note edges only; `trig-1.1` is `REQ-ONT-39`.
+Graph export MUST be optional and never fetch anything. The `csv-edges`, Turtle and JSON-LD formats cover note-to-note edges only; `trig-1.1` is `REQ-ONT-39`. Turtle and JSON-LD MUST name notes and relations as `trig-1.1` does.
 
-- **Done when:** `turtle_round_trips_every_edge_including_awkward_paths`, `a_context_url_is_refused_and_never_fetched`, `csv_edges_lists_stored_edges_and_adds_inferred_ones_on_request` pass.
+- **Done when:** `turtle_round_trips_every_edge_including_awkward_paths`, `a_context_url_is_refused_and_never_fetched`, `csv_edges_lists_stored_edges_and_adds_inferred_ones_on_request`, `turtle_and_json_ld_carry_the_same_edges` pass.
 - **Approval:** provisional
 - **Detail:** [Extensions and cli](spec/extensions-and-cli.md#graph-export)
 
