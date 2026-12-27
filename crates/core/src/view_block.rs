@@ -325,6 +325,19 @@ mod tests {
     }
 
     #[test]
+    fn the_blocks_the_insert_dialog_writes_are_read() {
+        for body in [
+            r#"{"kind":"table","source":{"folder":"Group"},"fields":[{"file":"name"},"status"]}"#,
+            r#"{"kind":"list","source":"notes"}"#,
+            r#"{"kind":"board","source":"notes","column_field":"status"}"#,
+            r#"{"kind":"tree","source":"notes","tree":{"predicate":"part_of"}}"#,
+            r#"{"kind":"graph","source":"notes","edge_predicates":["part_of"]}"#,
+        ] {
+            assert!(parse_view_block(body).is_ok(), "{body}");
+        }
+    }
+
+    #[test]
     fn live_view_block_requests_carry_the_core_note_revision_and_ordinal() {
         let input = serde_json::json!({
             "path": "item.md",

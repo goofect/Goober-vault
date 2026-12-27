@@ -1769,6 +1769,14 @@ A list or a table view MUST offer a box whose text narrows its rows to those who
 - **Basis:** INV-SAFE-01
 - **Detail:** [Queries and views](spec/queries-and-views.md#view-controls)
 
+#### REQ-VUE-34: A view can be put in a note without typing its spec
+
+A command SHOULD ask for a view's kind and what that kind needs, and write the `view` block into the open note at the cursor. It MUST NOT write when a needed answer is missing.
+
+- **Done when:** `the_blocks_the_insert_dialog_writes_are_read` and "insert a view" (`app/src/features/views/InsertViewDialog.test.tsx`) pass.
+- **Approval:** provisional
+- **Detail:** [Queries and views](spec/queries-and-views.md#view-controls)
+
 ### EDT: Editor and inspector
 
 #### REQ-EDT-01: Paste and drop images
