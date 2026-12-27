@@ -434,4 +434,35 @@ describe("ProblemsPanel", () => {
     expect(shownText()).toContain("Sync copy · entries/copy.md");
     expect(shownText()).toContain("Contrast is low.");
   });
+  it("shrinks a scrolled list again and again, and each row still opens the note it shows", async () => {
+    let left = Array.from({ length: 100 }, (_, index) => problem(index));
+    hostMock.workspaceProblems.mockResolvedValueOnce(left);
+    dispose = render(() => <ProblemsPanel />, root);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const scroller = root.querySelector<HTMLElement>(".problems-panel-scroll")!;
+    Object.defineProperty(scroller, "scrollTop", { configurable: true, writable: true, value: 0 });
+    // Down, back and down again: rows come and go, as they do under a real wheel.
+    for (const top of [2000, 4000, 8160, 3000, 0, 5000, 8160]) {
+      scroller.scrollTop = top;
+      scroller.dispatchEvent(new Event("scroll"));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+
+    let version = 0;
+    for (const gone of [90, 95, 85, 97]) {
+      left = left.filter((entry) => entry.path !== `entries/entry-${gone}.md`);
+      hostMock.workspaceProblems.mockResolvedValueOnce(left);
+      setState("problemsVersion", ++version);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      const shown = [...root.querySelectorAll<HTMLElement>(".problems-panel-item")];
+      const paths = shown.map((element) => element.querySelector("strong")!.textContent!);
+      expect(paths).not.toContain(`entries/entry-${gone}.md`);
+      expect(paths).toContain("entries/entry-99.md");
+      for (const [index, element] of shown.entries()) {
+        element.click();
+        expect(openNote).toHaveBeenLastCalledWith(paths[index]);
+      }
+    }
+  });
+
 });

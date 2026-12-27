@@ -75,6 +75,58 @@ impl VaultSession {
         Ok((revision, value, storage))
     }
 
+    /// Whether a board drop sets `key` or adds it.
+    pub(super) fn has_droppable_property(
+        &self,
+        path: &str,
+        base: &Revision,
+        target: &crate::metadata::PropertyTarget,
+        key: &str,
+    ) -> Result<bool> {
+        // Runs first: it refuses a value held both in the file and by the app.
+        let indexed = self
+            .shared
+            .reader
+            .lock()
+            .unwrap()
+            .direct_property_value(path, target, key)?;
+        // The index has no value for `key:` alone, which is still there to be set. A stale
+        // base is left to the patch, which reports it as a conflict.
+        Ok(indexed.is_some()
+            || (matches!(self.check_note(path, base)?, NoteState::Unchanged)
+                && self.direct_property_value(path, target, key)?.1.is_some()))
+    }
+
+    /// A relation as its Markdown writes it now: the index can lag behind an outside edit,
+    /// and has no value for `key:` alone. A value only the app holds is not copied in.
+    pub(super) fn markdown_relation(
+        &self,
+        path: &str,
+        target: &crate::metadata::PropertyTarget,
+        key: &str,
+    ) -> Result<Option<Value>> {
+        let (_, authored, _) = self.direct_property_value(path, target, key)?;
+        if authored.is_none()
+            && self
+                .shared
+                .reader
+                .lock()
+                .unwrap()
+                .direct_property_value_with_storage(
+                    path,
+                    target,
+                    key,
+                    Some(crate::metadata::PropertyStorage::App),
+                )?
+                .is_some()
+        {
+            return Err(Error::UnsafePatch(format!(
+                "relation '{key}' has an app-stored value; it cannot be written to Markdown"
+            )));
+        }
+        Ok(authored)
+    }
+
     /// Returns the indexed catalog identity for a note without minting one. A note that
     /// has not reached the index yet uses its vault-relative path as a temporary session key.
     pub fn note_identity_id(&self, path: &str) -> Result<Option<String>> {
