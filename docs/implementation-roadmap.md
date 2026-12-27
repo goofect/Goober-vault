@@ -1440,9 +1440,9 @@ Terms, subject and graph templates, datatypes and prefixes MUST come only from d
 
 #### REQ-ONT-38: A note ID carries the relations the note states
 
-A note's full ID MUST be its stored ID, then, when the note states a relation, `~` and a digest of the predicate, object and graph of each. Every earlier full ID MUST still find the note. Nothing is written into the note or the catalog.
+A note's full ID MUST be its stored ID, then, when the note states a relation, `~` and a digest of the predicate, object and graph of each. Every earlier full ID MUST still find the note. A note's default URI MUST use the stored ID, so that it does not change with the relations, and the `trig-1.1` export MUST record the full ID beside it. Nothing is written into the note or the catalog.
 
-- **Done when:** `a_note_id_carries_its_relations_and_still_finds_the_note`, `a_note_name_carries_relations_and_any_copy_of_it_finds_the_note`, `trig_and_note_id_carry_the_relations_and_an_old_id_still_finds_its_note` pass.
+- **Done when:** `a_note_id_carries_its_relations_and_still_finds_the_note`, `a_note_name_carries_relations_and_any_copy_of_it_finds_the_note`, `trig_and_note_id_carry_the_relations_and_an_old_id_still_finds_its_note`, `an_exported_address_stays_when_relations_change` pass.
 - **Approval:** provisional
 - **Basis:** REQ-IDN-05
 - **Detail:** [Ontology and relations](spec/ontology-and-relations.md#note-ids-and-uris)
