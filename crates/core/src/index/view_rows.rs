@@ -30,27 +30,40 @@ pub(super) fn link_targets_block_anchor(
 }
 
 pub(super) fn relation_link_targets(value: &Value) -> Vec<String> {
+    typed_link_targets(value)
+        .into_iter()
+        .map(|(_, target)| target)
+        .collect()
+}
+
+/// Each target with the relation its own `[[name:: target]]` states, if it states one.
+pub(super) fn typed_link_targets(value: &Value) -> Vec<(Option<String>, String)> {
     match value {
         Value::String(raw) => {
             let target = raw.trim();
-            let target = target
+            let bracketed = target
                 .strip_prefix("[[")
-                .and_then(|target| target.strip_suffix("]]"))
-                .unwrap_or(target);
+                .and_then(|target| target.strip_suffix("]]"));
+            let target = bracketed.unwrap_or(target);
             let target = target.split('|').next().unwrap_or(target).trim();
+            // Only a link states a relation: a bare value of a declared relation is a name.
+            let (relation, target) = match bracketed {
+                Some(_) => crate::markdown::split_relation(target),
+                None => (None, target),
+            };
             (!target.is_empty())
-                .then(|| target.to_string())
+                .then(|| (relation.map(str::to_string), target.to_string()))
                 .into_iter()
                 .collect()
         }
-        Value::Array(values) => values.iter().flat_map(relation_link_targets).collect(),
+        Value::Array(values) => values.iter().flat_map(typed_link_targets).collect(),
         _ => Vec::new(),
     }
 }
 
 /// Targets of the values written as `[[...]]`, and nothing else. An undeclared list is often
 /// plain words (`tags: [one, two]`), which are not links.
-pub(super) fn bracketed_link_targets(value: &Value) -> Vec<String> {
+pub(super) fn bracketed_link_targets(value: &Value) -> Vec<(Option<String>, String)> {
     match value {
         Value::String(raw) => {
             let is_link = raw
@@ -59,7 +72,7 @@ pub(super) fn bracketed_link_targets(value: &Value) -> Vec<String> {
                 .and_then(|target| target.strip_suffix("]]"))
                 .is_some_and(|inner| !inner.contains("[[") && !inner.contains("]]"));
             if is_link {
-                relation_link_targets(value)
+                typed_link_targets(value)
             } else {
                 Vec::new()
             }

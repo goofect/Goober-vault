@@ -1,0 +1,24 @@
+/* The window's layers, from the back (REQ-WRK-62): backdrop, shell, panels, overlays. Each is
+   marked with `data-layer`. The shell keeps its panels to itself (workspace.css), so nothing
+   in one covers an overlay. */
+@layer shell {
+  [data-part="workbench"] { isolation: isolate; }
+  [data-layer="backdrop"] { position: fixed; inset: 0; z-index: -1; }
+}
+
+/* Protected like protected.css, and here because the first screen's CSS is at its size limit.
+   This file loads with the workspace, which is there before any CSS of a person's is put on. */
+@layer tokens {
+  /* Other ways to push the way in out of sight (REQ-WRK-21). */
+  :is(:root, body, [data-part="workbench"], [data-part="palette"][open]) {
+    translate: none !important;
+    scale: none !important;
+    rotate: none !important;
+    zoom: 1 !important;
+    mask: none !important;
+    content-visibility: visible !important;
+  }
+
+  /* The backdrop is behind everything, and never in the way of a click. */
+  [data-layer="backdrop"] { pointer-events: none !important; z-index: -1 !important; }
+}

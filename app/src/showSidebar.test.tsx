@@ -44,9 +44,9 @@ describe.each([["show-tags", "Tags"], ["show-outline", "Outline"]])("%s", (id, l
   });
 
   it("opens the folded dock of a declared layout that holds the sidebar", () => {
-    root.className = "workspace-dock-folded";
+    root.dataset.folded = "";
     const open = document.createElement("button");
-    open.className = "workspace-dock-fold";
+    open.dataset.part = "dock-fold";
     const onOpen = vi.fn();
     open.addEventListener("click", onOpen);
     const viewport = document.createElement("div");

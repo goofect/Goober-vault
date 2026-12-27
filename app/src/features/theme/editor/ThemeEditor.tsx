@@ -227,6 +227,7 @@ export function ThemeEditor() {
     <section
       ref={panel}
       class="look-panel theme-editor"
+      data-layer="overlay"
       role="dialog"
       aria-labelledby="theme-editor-title"
       tabIndex={-1}

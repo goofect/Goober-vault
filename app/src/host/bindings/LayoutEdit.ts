@@ -12,4 +12,4 @@ export type LayoutEdit = { "op": "add_panel", group: Array<LayoutPathSegment>, i
  * The pieces over the window, from the one underneath to the one on top (REQ-WRK-43). One
  * in the file that this does not name is removed.
  */
-floating?: Array<LayoutArrangedFloating>, } | { "op": "set_look", node_path: Array<LayoutPathSegment>, look: string | null, } | { "op": "set_status", status: LayoutStatus | null, } | { "op": "set_theme", theme: string | null, } | { "op": "set_note_bar", hidden: boolean, };
+floating?: Array<LayoutArrangedFloating>, } | { "op": "set_look", node_path: Array<LayoutPathSegment>, look: string | null, } | { "op": "set_hooks", node_path: Array<LayoutPathSegment>, hooks: Array<string>, } | { "op": "set_status", status: LayoutStatus | null, } | { "op": "set_theme", theme: string | null, } | { "op": "set_note_bar", hidden: boolean, };

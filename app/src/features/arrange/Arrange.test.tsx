@@ -77,6 +77,13 @@ async function stroke(from: Element, points: Array<[number, number]>) {
   await settle();
 }
 const spaceAt = (index: number) => root.querySelectorAll(".arrange-space")[index];
+/** What the core does with `set_hooks`. */
+const named = (file: unknown, path: readonly (string | number)[], hooks: string[]) => {
+  const node = path.reduce((value, key) => (value as Record<string | number, unknown>)[key], file) as { hooks?: string[] };
+  if (hooks.length) node.hooks = hooks;
+  else delete node.hooks;
+  return file;
+};
 async function open(active: string | null) {
   setState("activeLayoutId", active);
   dispose = render(() => <Arrange />, root);
@@ -101,7 +108,9 @@ beforeEach(() => {
     const before = files.get(request.id)!;
     const value = request.edit.op === "set_layout_name"
       ? { ...JSON.parse(before), name: request.edit.name }
-      : applyArrange(JSON.parse(before), request.edit);
+      : request.edit.op === "set_hooks"
+        ? named(JSON.parse(before), request.edit.node_path, request.edit.hooks)
+        : applyArrange(JSON.parse(before), request.edit);
     const text = `${JSON.stringify(value, null, 2)}\n`;
     files.set(request.id, text);
     return { document: documentOf(request.id), text, previous_text: before, changed: text !== before, reapplied: false };
@@ -399,6 +408,36 @@ describe("Arrange", () => {
     button("Undo").click();
     await settle();
     expect(files.get("alpha")).not.toContain('"line"');
+  });
+
+  it("gives a space names for the person's own CSS, and takes them away", async () => {
+    await open("alpha");
+    (root.querySelectorAll<HTMLElement>("[data-name]")[1]).click();
+    const field = () => root.querySelector<HTMLInputElement>("input[aria-label='Names for your CSS']")!;
+    const type = async (text: string) => {
+      field().value = text;
+      field().dispatchEvent(new Event("change", { bubbles: true }));
+      await settle();
+    };
+    const node = () => json("alpha").root.children[1] as unknown as { hooks?: string[] };
+    await type("alpha, bravo  alpha");
+    expect(node().hooks).toEqual(["alpha", "bravo"]);
+    expect(field().value).toBe("alpha bravo");
+    await type("alpha Not.one");
+    expect(node().hooks).toEqual(["alpha", "bravo"]);
+    expect(field().value).toBe("alpha bravo");
+    expect(hint()).toContain("lowercase");
+    button("Undo").click();
+    await settle();
+    expect(node().hooks).toBeUndefined();
+    // Reading the file again draws the plan afresh, so the panel is opened again.
+    button("Redo").click();
+    await settle();
+    expect(node().hooks).toEqual(["alpha", "bravo"]);
+    (root.querySelectorAll<HTMLElement>("[data-name]")[1]).click();
+    expect(field().value).toBe("alpha bravo");
+    await type("");
+    expect(node().hooks).toBeUndefined();
   });
 
   it("goes back to the window to style a space", async () => {

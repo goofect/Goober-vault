@@ -4,11 +4,11 @@ How the `WRK` rules of [the rulebook](../implementation-roadmap.md#wrk-workbench
 
 ## Layouts
 
-`.notes-app/layouts/<id>.json` declares panes, splits, tabs, and docks over the panel kinds `editor`, `file_tree`, `record`, `list`, `table`, `board`, `tree`, `diagnostics`, `canvas`, `search`, `tags`, `outline`, `links`, `buttons`, `heading`, `text`, `picture`, `line`, and `ornament` (`REQ-WRK-03`).
+`.notes-app/layouts/<id>.json` declares panes, splits, tabs, and docks over the panel kinds `editor`, `file_tree`, `record`, `list`, `table`, `board`, `tree`, `diagnostics`, `canvas`, `search`, `tags`, `outline`, `links`, `relations`, `buttons`, `heading`, `text`, `picture`, `line`, and `ornament` (`REQ-WRK-03`).
 
 | Panel | Carries |
 | --- | --- |
-| `file_tree`, `diagnostics`, `search`, `tags`, `outline`, `links` | Neither `source` nor `scope` |
+| `file_tree`, `diagnostics`, `search`, `tags`, `outline`, `links`, `relations` | Neither `source` nor `scope` |
 | `buttons`, `heading` | `items` or `text`, and no source |
 | `editor`, `record` | Neither; they follow a session |
 | `list`, `table`, `board`, `tree` | `source`; a following `tree` defaults to `{ "focus": true }` |
@@ -67,6 +67,8 @@ A dock may carry `size`, its share of the window from 0.02 to 0.9. Without one i
 **Sides.** `side.left`, `side.right` and `side.bottom` fold the dock on that side to its strip and open it again (`REQ-WRK-53`; Ctrl or Cmd, Alt and backslash for the right, Ctrl or Cmd and J for the bottom). They change this device only, and say so when the layout has nothing there.
 
 **A space's menu.** A right click on a space's tabs, buttons or background offers what the buttons do: fill the window, fold to a strip and, in a vault that can be written, style the space (`REQ-WRK-54`). A right click on a text field, the editor, selected text, a link, a picture or anything with a menu of its own is left to it.
+
+**Names for your CSS.** A space, a dock or a floating piece may carry `hooks`, such as `"hooks": ["alpha"]`, with up to eight names, each a lowercase letter and then up to 31 lowercase letters, digits and hyphens (`REQ-WRK-64`). Each shows as `data-hook` on what carries it, for the [free-form CSS](../free-form-css.md#18-hooks-contract). A name that cannot be used is reported as `layout_hooks_invalid` and left out. The app gives no name a meaning. In Arrange, the panel of a space or floating piece has a "CSS names" box for them, separated by spaces or commas; a list with a name that cannot be used changes nothing. A dock's names are those of the space that shows it.
 
 **Keeping a size.** A space or a dock may carry `keep`, such as `"keep": { "width": 240 }`, with a width, a height, or both, from 20 to 10,000 pixels (`REQ-WRK-29`). When the window changes size, it keeps that and the others share the rest in their own proportion. A width kept by one space holds for the whole column it is in, and a height for the whole row. It gives way only when a space that stretches would get under 100 pixels, or when every space in the row keeps its size. A dock uses the direction it is sized in, takes at most half the window, and `keep` goes before `size`. A value that cannot be used is reported as `layout_keep_invalid`, and the space stretches. Dragging a space that keeps its size stores the new pixels in this device's `kept_sizes`.
 
@@ -229,7 +231,7 @@ The list is kept in the catalog as `note.folder` events, one record for each not
 
 ## Commands and keys
 
-Every action is a command in one registry, run from the palette or a key. `keymap.json` lies over the built-in bindings (`REQ-WRK-10`). A `when` clause joins atoms with `&&`: `panel:<kind>`, `selection`, `dirty`, `clean`, `schema:<id>`, each negatable with `!` (`REQ-WRK-11`). Schema matching order picks values, not `when` atoms, so a note that matches two schemas satisfies both. A key pressed while an input method is composing, such as the Enter that accepts a candidate, belongs to the input method: it runs no command and confirms no field.
+Every action is a command in one registry, run from the palette or a key. `keymap.json` lies over the built-in bindings (`REQ-WRK-10`). A `when` clause joins atoms with `&&`: `panel:<kind>`, `selection`, `dirty`, `clean`, `schema:<id>`, each negatable with `!` (`REQ-WRK-11`). Schema matching order picks values, not `when` atoms, so a note that matches two schemas satisfies both. In a field, or in a note's text being typed, a plain key with no `when` types and runs nothing; in a note's text, Alt chords and keys that type or edit nothing (function keys, Escape, the page, Home, End and arrow keys) still run theirs. A key pressed while an input method is composing, such as the Enter that accepts a candidate, belongs to the input method: it runs no command and confirms no field.
 
 While a modal dialog is open, a key runs no command behind it. Zoom still works, and in the open palette `Mod+P` and `Mod+K` switch between commands and notes.
 

@@ -7,6 +7,7 @@ import { createEffect, createSignal, For, Show } from "solid-js";
 import { errorText, type MigrationReport, type MigrationSummary } from "../../host";
 import { migrationsApi as host } from "../../host/api/migrations";
 import { setState } from "../../state/vault";
+import { saveOpenNotes } from "../editor/registry";
 import { migrationsOpen, setMigrationsOpen } from "./migrationsState";
 import "./migrations.css";
 
@@ -60,6 +61,7 @@ export function MigrationSheet() {
     setError(note);
     setBusy("Planning (nothing is written)…");
     try {
+      await saveOpenNotes(); // the plan is made from what the person sees
       const report = await host.migrationPlan(id);
       if (asked !== version) return;
       setStep({ kind: "plan", plan: report });
@@ -76,6 +78,7 @@ export function MigrationSheet() {
     setError(null);
     setBusy("Applying…");
     try {
+      await saveOpenNotes(); // a note changed since the plan makes it stale, never lost
       const result = await host.migrationApply(reviewed);
       if (asked !== version) return;
       setStep({ kind: "result", result });
@@ -109,7 +112,8 @@ export function MigrationSheet() {
 
   return (
     <dialog
-      class="command-palette migration-sheet"
+      data-layer="overlay"
+      data-dialog="migration"
       aria-labelledby="migration-sheet-title"
       onCancel={(event) => { if (busy() === "Applying…") event.preventDefault(); }}
       onClose={() => {

@@ -1411,6 +1411,68 @@ Adding a concept MUST append one line to the scheme's concepts file and leave ev
 - **Basis:** INV-SAFE-01
 - **Detail:** [Ontology and relations](spec/ontology-and-relations.md#new-concepts)
 
+#### REQ-ONT-35: A typed link states one relation
+
+`[[name:: target]]` MUST link to `target` and state the relation `name` from its note to it, in the body and in front matter, once for each written link. A rename MUST keep `name`. A `scheme:id` link, a `::` inside a heading or a name holding a dot, and an empty target MUST state nothing.
+
+- **Done when:** `a_typed_link_states_its_relation_wherever_it_is_written`, `one_written_link_states_one_relation`, `a_typed_link_is_a_property_of_its_note_and_follows_edits`, `a_rename_of_a_typed_link_keeps_its_relation`, `comrak_meets_the_shared_syntax_spec` pass.
+- **Approval:** provisional
+- **Basis:** INV-OPEN-01
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#typed-links)
+
+#### REQ-ONT-36: Relation declarations build on each other
+
+A relation MAY name others it `extends` and declare the `qualifiers` said under its statements. A missing or wrong qualifier MUST only warn, and a relation that extends itself or an undeclared name MUST be reported.
+
+- **Done when:** `a_typed_link_takes_qualifiers_and_declared_rules`, `what_is_said_under_a_relation_is_checked_and_never_refused` pass.
+- **Approval:** provisional
+- **Basis:** INV-OPEN-01
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#declarations-that-build-on-each-other)
+
+#### REQ-ONT-37: The mapping is declared and never guessed
+
+Terms, subject and graph templates, datatypes and prefixes MUST come only from declared files. An invalid `.notes-app/mapping.json` MUST be skipped whole and reported. A template with a missing value MUST NOT be half filled.
+
+- **Done when:** `a_mapping_file_is_used_whole_or_not_at_all`, `what_cannot_be_mapped_is_reported_and_never_guessed` pass.
+- **Approval:** provisional
+- **Basis:** INV-OPEN-01
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#mapping-to-rdf)
+
+#### REQ-ONT-38: A note ID carries the relations the note states
+
+A note's full ID MUST be its stored ID, then, when the note states a relation, `~` and a digest of the predicate, object and graph of each. Every earlier full ID MUST still find the note. Nothing is written into the note or the catalog.
+
+- **Done when:** `a_note_id_carries_its_relations_and_still_finds_the_note`, `a_note_name_carries_relations_and_any_copy_of_it_finds_the_note`, `trig_and_note_id_carry_the_relations_and_an_old_id_still_finds_its_note` pass.
+- **Approval:** provisional
+- **Basis:** REQ-IDN-05
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#note-ids-and-uris)
+
+#### REQ-ONT-39: A statement has a subject, predicate, object, graph and term
+
+The `trig-1.1` export MUST write each relation that resolves as a triple in its graph, name each written one with a statement ID that carries its qualifiers, and report what it leaves out. An inferred relation MUST NOT be named as a written statement.
+
+- **Done when:** `statements_carry_subject_predicate_object_graph_and_term`, `trig_and_note_id_carry_the_relations_and_an_old_id_still_finds_its_note` pass.
+- **Approval:** provisional
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#rdf-export)
+
+#### REQ-ONT-40: A relation declaration says what its statements should be
+
+A relation MAY be labelled, described, deprecated with a successor, or abstract; limit targets per note and notes per target; require a fewest number for its domain; and limit a qualifier's values, range and repetition, or close the list of qualifiers. Every breach MUST only warn.
+
+- **Done when:** `a_deprecated_or_abstract_relation_warns_where_it_is_written`, `max_and_target_max_count_each_end`, `min_reaches_a_note_in_the_domain_that_names_nothing`, `qualifier_values_bounds_and_a_closed_list_are_checked` pass.
+- **Approval:** provisional
+- **Basis:** INV-OPEN-01
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#what-a-declaration-can-limit)
+
+#### REQ-ONT-41: Relations can be declared, changed and deleted in a panel
+
+The app MUST list every declared or written relation and let the person declare, change and delete declarations. A change MUST keep what the form does not show and be refused when the file changed. Deleting MUST say what it touches first, remove the mentions in other relations, and leave notes and other files unchanged.
+
+- **Done when:** `the_relations_list_has_declared_and_written_relations_with_their_uses`, `saving_a_relation_schema_keeps_the_rest_and_refuses_a_new_problem`, `deleting_a_relation_forgets_it_elsewhere_and_leaves_notes_alone`, `RelationsPanel.test.tsx` pass.
+- **Approval:** provisional
+- **Basis:** INV-OPEN-01
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#the-relations-panel)
+
 ### VUE: Queries and views
 
 #### REQ-VUE-01: Expressions are bounded
@@ -2382,6 +2444,42 @@ A person MUST be able to list a note in folders besides the one it lives in, and
 - **Basis:** INV-PORT-01, INV-IDX-01, INV-OPEN-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#a-note-in-several-folders)
 
+#### REQ-WRK-62: The window is in four marked layers
+
+The window MUST be drawn as a backdrop, a shell, panels and overlays, each marked with `data-layer` (`backdrop`, `shell`, `panel`, `overlay`). The backdrop MUST be behind everything, MUST hold nothing and MUST never take a click. Nothing in a panel MUST be able to cover an overlay.
+
+- **Done when:** `layers.test.tsx` passes, as does "carries the names the file gives each space and dock, and its layer" in `spaceDress.test.ts`.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01
+- **Detail:** [Free-form CSS](free-form-css.md#18-hooks-contract)
+
+#### REQ-WRK-63: A way back that your CSS cannot reach
+
+While the vault's CSS is on the page, one keyboard shortcut MUST open a panel that turns it off. The panel MUST be in a closed shadow root that the page's selectors cannot reach, MUST be seen over any open dialog, and the shortcut MUST NOT be read from a keymap file. Note HTML MUST NOT carry the attributes the app's own styles find its parts by.
+
+- **Done when:** `guard.test.ts` and `sanitizer_drops_the_names_the_app_styles_itself_by` pass.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Free-form CSS](free-form-css.md#17-recovery)
+
+#### REQ-WRK-64: A layout can name its spaces for your CSS
+
+A space, a dock and a floating piece MUST be able to carry up to eight names of the person's choosing (`hooks` in the layout file), and MUST show them as `data-hook`. Arrange MUST let a person give and take away these names without opening the file. A name that cannot be used MUST be reported and left out, and Arrange MUST write none of what was typed while any of it cannot be used. The app MUST give no name a meaning of its own.
+
+- **Done when:** `a_space_a_dock_and_a_floating_piece_carry_the_names_a_person_gives_them` and `a_space_is_given_names_and_has_them_taken_away` pass, as do "carries the names the file gives each space and dock, and its layer" in `spaceDress.test.ts` and "gives a space names for the person's own CSS, and takes them away" in `Arrange.test.tsx`.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01
+- **Detail:** [Free-form CSS](free-form-css.md#18-hooks-contract)
+
+#### REQ-WRK-65: The frame is named by data attributes
+
+The window's frame (workbench, shell, docks, spaces and their panes, floating pieces and the status bar), the palette, the menus and the tooltip MUST name their parts by data attributes and MUST carry no class names of their own. A look that controls share, such as the one an icon takes, is not a name of a part. A dialog that takes the app's dialog look MUST say which it is with `data-dialog`.
+
+- **Done when:** `frameNames.test.mjs` passes.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01
+- **Detail:** [Free-form CSS](free-form-css.md#18-hooks-contract)
+
 ### EXT: Extensions and CLI
 
 #### REQ-EXT-01: Extensions run in a sandbox with limits
@@ -2473,7 +2571,7 @@ A migration MUST apply only the reviewed plan and record its spec hash and outco
 
 #### REQ-EXT-11: Graph export is lossy and offline
 
-Graph export MUST be optional, cover note-to-note edges only, and never fetch anything.
+Graph export MUST be optional and never fetch anything. The `csv-edges`, Turtle and JSON-LD formats cover note-to-note edges only; `trig-1.1` is `REQ-ONT-39`.
 
 - **Done when:** `turtle_round_trips_every_edge_including_awkward_paths`, `a_context_url_is_refused_and_never_fetched`, `csv_edges_lists_stored_edges_and_adds_inferred_ones_on_request` pass.
 - **Approval:** provisional

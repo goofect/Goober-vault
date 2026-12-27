@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
-use super::arrange::{parse_layout_keep, parse_layout_line, parse_layout_look};
+use super::arrange::{parse_layout_hooks, parse_layout_keep, parse_layout_line, parse_layout_look};
 use super::parse_panel::{
     node_placeholder, parse_layout_theme, parse_note_bar, parse_panel, parse_status,
 };
@@ -233,6 +233,7 @@ pub(super) fn parse_docks(
             panels,
             keep: None,
             look: None,
+            hooks: parse_layout_hooks(object, &path, diagnostics),
         };
         parsed.push(LayoutDock {
             id,
@@ -343,6 +344,10 @@ pub(super) fn parse_floating(
         let look = value
             .as_object()
             .and_then(|object| parse_layout_look(object, &path, diagnostics));
+        let hooks = value
+            .as_object()
+            .map(|object| parse_layout_hooks(object, &path, diagnostics))
+            .unwrap_or_default();
         parsed.push(LayoutFloating {
             place,
             root: LayoutNode::Tabs {
@@ -350,6 +355,7 @@ pub(super) fn parse_floating(
                 panels,
                 keep: None,
                 look,
+                hooks,
             },
         });
     }
@@ -448,11 +454,13 @@ pub(super) fn parse_node(
             .collect();
         let keep = parse_layout_keep(object, path, diagnostics);
         let look = parse_layout_look(object, path, diagnostics);
+        let hooks = parse_layout_hooks(object, path, diagnostics);
         return LayoutNode::Tabs {
             id,
             panels,
             keep,
             look,
+            hooks,
         };
     }
     let Some(type_name) = type_name else {

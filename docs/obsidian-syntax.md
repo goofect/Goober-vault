@@ -5,7 +5,7 @@ preview with Lezer (`app/src/features/editor/markdownSyntax.ts`). Both must find
 facts in a note, or the index and the editor disagree about what a note links to.
 
 `spec/obsidian-syntax.json` holds the cases. Each gives Markdown and the facts expected
-from it: links, tags, block IDs (with the kind of block they name), headings and callouts.
+from it: links, the relations they state, tags, block IDs (with the kind of block they name), headings and callouts.
 Two tests read it:
 
 - `crates/core/tests/syntax_spec.rs` (`notes_core::syntax_facts`)
@@ -16,6 +16,11 @@ is wrong. Never change one side only.
 
 ## Rules
 
+- **Typed links.** `[[name:: target]]` and `![[name:: target]]` state the relation `name`
+  to `target`. A name is what a `key::` line allows: letters, digits, spaces, `_` and `-`.
+  The link's target, for backlinks, renames and following, is what follows `::`. So
+  `[[scheme:id]]`, `[[Note#a::b]]`, `[[a.b:: c]]` and `[[name:: ]]` state no relation. This
+  is this app's own syntax: Obsidian reads the whole inside as a note name.
 - **Links.** `[[target]]`, `[[target|alias]]` and `![[embed]]`. A Markdown link counts only
   when its URL is in the vault: no scheme (`https:`, `mailto:`) and not just `#fragment`.
   A local image is an embed. Nothing in code, math, `%%comments%%`, HTML comments or front

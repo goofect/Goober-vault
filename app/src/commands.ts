@@ -15,7 +15,7 @@ import { toggleDensity, toggleLightDark } from "./state/appearance";
 import { toggleGuard, type Guard } from "./state/guards";
 import { toggleIconNames } from "./state/iconNames";
 import { errorText, host, type KeymapDiagnostic, type ZoomChange } from "./host";
-import { EditorView } from "@codemirror/view";
+import { viewAt } from "./features/editor/viewAt";
 import { openMenu } from "./features/file-tree/ContextMenu";
 import { focusNextPart } from "./features/commands/regions";
 import type { BlockMenuRequest } from "./features/editor/extensions";
@@ -65,8 +65,8 @@ function showSidebarView(sidebarView: "tags" | "outline") {
   setState({ sidebarView, query: "", hits: [] });
   setSidebarHidden(false);
   // A declared layout folds its docks on its own flag, not on the sidebar's.
-  document.querySelector(".sidebar")?.closest(".workspace-dock-folded")
-    ?.querySelector<HTMLElement>(".workspace-dock-fold")?.click();
+  document.querySelector(".sidebar")?.closest("[data-folded]")
+    ?.querySelector<HTMLElement>("[data-part=dock-fold]")?.click();
   focus('.sidebar-view[aria-selected="true"]');
 }
 
@@ -76,7 +76,7 @@ function switchFreeFormCss(enabled: boolean) {
     (loaded) => setState("notice", loaded.safe_start
       ? "Free-form CSS applies after a normal start. This is a safe start."
       : enabled
-        ? "Free-form CSS is on for this device. It comes from .notes-app/themes/free-form.css."
+        ? `Free-form CSS is on for this device. It comes from .notes-app/themes/free-form.css. ${isMac ? "Cmd" : "Ctrl"}, Alt, Shift and Backspace turn it off.`
         : "Free-form CSS is off for this device."),
     (error: unknown) => setState("error", `Free-form CSS could not be turned ${enabled ? "on" : "off"}: ${errorText(error)}`),
   );
@@ -154,7 +154,7 @@ function makeTypeFromNote() {
 /** The saved, indexed block under the cursor of the focused editor, or null after a notice says why. */
 async function blockAtCursor() {
   const notice = (message: string) => { setState("notice", message); return null; };
-  const view = document.activeElement instanceof HTMLElement ? EditorView.findFromDOM(document.activeElement) : null;
+  const view = viewAt(document.activeElement);
   // Embedded notes have their own views; only the pane's own text names this note's lines.
   const path = view?.dom.parentElement?.classList.contains("editor-surface")
     ? view.dom.closest<HTMLElement>("[data-note-path]")?.dataset.notePath
@@ -309,7 +309,10 @@ export const commands: Command[] = [
   { id: "inspector.fill_properties", title: "Fill in properties", run: fillProperties },
   { id: "constructor.choose", title: "Create note with constructor", run: () => openConstructorCreation() },
   { id: "relation.define", title: "Define a relation", run: () => { if (!state.readOnly) openDefineRelation(); } },
+  { id: "show-relations", title: "Show relations", run: () => { if (state.info) window.dispatchEvent(new Event("relations:open")); } },
   { id: "type.define", title: "Make a type from this note", run: makeTypeFromNote },
+  { id: "note.copy_id", title: "Copy note ID", run: () => void import("./features/commands/noteName").then((m) => m.copyNoteName("id")) },
+  { id: "note.copy_uri", title: "Copy note URI", run: () => void import("./features/commands/noteName").then((m) => m.copyNoteName("iri")) },
   // The workspace chunk opens the sheet on this event, so the entry bundle stays at budget.
   { id: "migration.run", title: "Run a migration", run: () => { if (state.info) window.dispatchEvent(new Event("migrations:open")); } },
   { id: "show-problems", title: "Show problems", run: () => window.dispatchEvent(new Event("problems:show")) },
@@ -346,7 +349,7 @@ export function commandsForCurrentWorkspace(target?: Element | null): Command[] 
   }));
   const focused = () => {
     const element = target ?? globalThis.document.activeElement;
-    return element?.closest(".command-palette") ? paletteFocus : element;
+    return element?.closest("[data-dialog]") ? paletteFocus : element;
   };
   const extensions = extensionCommands(
     () => focusContextFor(focused()),
@@ -493,7 +496,7 @@ function focusContextFor(target: Element | null): KeymapFocusContext {
   }
   if (!element) return context;
 
-  const editor = EditorView.findFromDOM(element);
+  const editor = viewAt(element);
   const panel = element.closest<HTMLElement>("[data-view-kind]")?.dataset.viewKind
     ?? element.closest<HTMLElement>("[data-panel-kind]")?.dataset.panelKind
     ?? (editor ? "editor" : undefined);
@@ -532,12 +535,25 @@ function openBlockMenu(request: BlockMenuRequest) {
   }], request.view.contentDOM);
 }
 
+/** Keys with a name, rather than a character, that still type or edit text. The last three are
+ * what an input method or a dead key reports. */
+const EDITING_KEYS = new Set(["Enter", "Tab", "Backspace", "Delete", "Dead", "Process", "Unidentified"]);
+
+/** Whether a key without Mod belongs to what has the focus. An input or textarea takes them all;
+ * a note's text takes those that type or edit, and leaves the rest and Alt chords. */
+function keyIsText(e: KeyboardEvent): boolean {
+  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return true;
+  const editable = e.target instanceof Element ? e.target.closest("[contenteditable]") : null;
+  return !!editable && editable.getAttribute("contenteditable") !== "false"
+    && !e.altKey && ([...e.key].length === 1 || EDITING_KEYS.has(e.key));
+}
+
 export function installKeys() {
   const onBlockMenu = (event: Event) => openBlockMenu((event as CustomEvent<BlockMenuRequest>).detail);
   window.addEventListener("editor:block-menu", onBlockMenu);
   const onKeyDown = (e: KeyboardEvent) => {
     if (composing(e)) return;
-    const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
+    const typing = keyIsText(e);
     const target = e.target instanceof Element ? e.target : document.activeElement;
     const context = focusContextFor(target);
     const candidates = resolvedKeyBindings(commandsForCurrentWorkspace(target), (when) => matchesKeymapWhen(when, context))

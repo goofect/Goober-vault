@@ -4,6 +4,9 @@
 
 use serde::ser::{SerializeMap, Serializer};
 
+mod relations;
+pub use relations::{RelationSchema, RelationSchemas};
+
 use super::*;
 use crate::metadata::PropertyType;
 use crate::predicates::{PredicateCardinality, PredicateRegistry, valid_predicate_name};
@@ -347,6 +350,22 @@ impl VaultSession {
             entry.remove("cardinality");
         }
 
+        self.write_relation_entries(&path, &file, entries, true)?;
+        Ok(relation_in(name, &read_definition_file(&path)?))
+    }
+}
+
+impl VaultSession {
+    /// Replaces the definition file's entries, keeping its line endings, provided it is still
+    /// what `file` read. With `refuse_new`, a write that adds a problem is refused. The caller
+    /// holds the save lock.
+    fn write_relation_entries(
+        &self,
+        path: &Path,
+        file: &DefinitionFile,
+        entries: serde_json::Map<String, Value>,
+        refuse_new: bool,
+    ) -> Result<()> {
         let mut text = serde_json::to_string_pretty(&with_sorted_keys(Value::Object(entries)))
             .map_err(|error| Error::InvalidQuery(error.to_string()))?;
         text.push('\n');
@@ -357,23 +376,25 @@ impl VaultSession {
         }
         let bytes = text.into_bytes();
 
-        let known = PredicateRegistry::from_bytes(previous).diagnostics;
-        if let Some(problem) = PredicateRegistry::from_bytes(&bytes)
-            .diagnostics
-            .into_iter()
-            .find(|diagnostic| !known.contains(diagnostic))
-        {
-            return Err(Error::InvalidQuery(problem.message));
+        if refuse_new {
+            let known = PredicateRegistry::from_bytes(previous).diagnostics;
+            if let Some(problem) = PredicateRegistry::from_bytes(&bytes)
+                .diagnostics
+                .into_iter()
+                .find(|diagnostic| !known.contains(diagnostic))
+            {
+                return Err(Error::InvalidQuery(problem.message));
+            }
         }
 
         match file.hash.as_deref() {
             None => {
                 let directory = crate::layouts::ensure_app_directory(&self.shared.root, None)?;
-                write_new_file(&path, &directory, "the relation definitions", &bytes)?;
+                write_new_file(path, &directory, "the relation definitions", &bytes)?;
             }
             Some(hash) => {
-                if crate::note::write_atomic(&path, &bytes, hash)
-                    .map_err(|source| crate::note::write_error(&path, source))?
+                if crate::note::write_atomic(path, &bytes, hash)
+                    .map_err(|source| crate::note::write_error(path, source))?
                     .is_some()
                 {
                     return Err(Error::StalePlan(
@@ -384,7 +405,7 @@ impl VaultSession {
         }
         // The watcher ignores the app's own writes, so ask for the new rules to be read.
         self.enqueue(Job::Reconcile);
-        Ok(relation_in(name, &read_definition_file(&path)?))
+        Ok(())
     }
 }
 

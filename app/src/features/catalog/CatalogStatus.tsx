@@ -111,7 +111,7 @@ function IncompleteMoveItem(props: { move: IncompleteBlockMove }) {
       </div>
       <Show when={(changed()?.length ?? 0) > 0}>
         <span>These notes changed since this move was planned:</span>
-        <ul class="diagnostic-list start" role="list" aria-label="Changed notes">
+        <ul class="start" data-part="diagnostic-list" role="list" aria-label="Changed notes">
           <For each={changed() ?? []}>
             {(note) => <li role="listitem">{note.note} changed since this move was planned.</li>}
           </For>
@@ -147,29 +147,29 @@ export function CatalogStatus() {
         <JoinedIds />
       </Suspense>
       <Show when={diagnostics().length > 0}>
-        <details class="status-diagnostics">
+        <details data-part="status-diagnostics">
           <summary>{diagnostics().length} catalog sync {diagnostics().length === 1 ? "diagnostic" : "diagnostics"}</summary>
-          <ul class="diagnostic-list start" role="list" aria-label="Catalog sync diagnostics">
+          <ul class="start" data-part="diagnostic-list" role="list" aria-label="Catalog sync diagnostics">
             <For each={diagnostics()}>{(diagnostic) => <li role="listitem">{diagnostic}</li>}</For>
           </ul>
         </details>
       </Show>
       <Show when={catalog.reviews.length > 0}>
-        <details class="status-diagnostics">
+        <details data-part="status-diagnostics">
           <summary>
             {catalog.reviews.length} {catalog.reviews.length === 1 ? "block needs" : "blocks need"} a look
           </summary>
-          <ul class="diagnostic-list start">
+          <ul class="start" data-part="diagnostic-list">
             <For each={catalog.reviews}>{(review) => <ReviewItem review={review} />}</For>
           </ul>
         </details>
       </Show>
       <Show when={catalog.noteIdentityReviews.length > 0}>
-        <details class="status-diagnostics">
+        <details data-part="status-diagnostics">
           <summary>
             {catalog.noteIdentityReviews.length} {catalog.noteIdentityReviews.length === 1 ? "note needs" : "notes need"} an identity review
           </summary>
-          <ul class="diagnostic-list start" role="list" aria-label="Note identity reviews">
+          <ul class="start" data-part="diagnostic-list" role="list" aria-label="Note identity reviews">
             <For each={catalog.noteIdentityReviews}>
               {(review) => <NoteIdentityReviewItem review={review} />}
             </For>
@@ -177,11 +177,11 @@ export function CatalogStatus() {
         </details>
       </Show>
       <Show when={catalog.incompleteMoves.length > 0}>
-        <details class="status-diagnostics">
+        <details data-part="status-diagnostics">
           <summary>
             {catalog.incompleteMoves.length} incomplete {catalog.incompleteMoves.length === 1 ? "block move needs" : "block moves need"} attention
           </summary>
-          <ul class="diagnostic-list start" role="list" aria-label="Incomplete block moves">
+          <ul class="start" data-part="diagnostic-list" role="list" aria-label="Incomplete block moves">
             <For each={catalog.incompleteMoves}>
               {(move) => <IncompleteMoveItem move={move} />}
             </For>
@@ -189,9 +189,9 @@ export function CatalogStatus() {
         </details>
       </Show>
       <Show when={catalog.devices.length > 1}>
-        <details class="status-diagnostics" onToggle={(e) => e.currentTarget.open && void loadDevices()}>
+        <details data-part="status-diagnostics" onToggle={(e) => e.currentTarget.open && void loadDevices()}>
           <summary>{catalog.devices.filter((d) => !d.retired).length} devices</summary>
-          <ul class="diagnostic-list start">
+          <ul class="start" data-part="diagnostic-list">
             <For each={catalog.devices}>
               {(device) => (
                 <li>
@@ -235,11 +235,11 @@ export function CatalogStatus() {
       </Show>
       <Show when={catalog.transfer}>
         {(t) => (
-          <details class="status-diagnostics" open>
+          <details data-part="status-diagnostics" open>
             <summary>
               {t().title} report
             </summary>
-            <ul class="diagnostic-list start">
+            <ul class="start" data-part="diagnostic-list">
               <li>
                 <strong>{t().destination}</strong>
                 <span>{t().copied.length} copied</span>

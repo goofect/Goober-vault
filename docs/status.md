@@ -146,7 +146,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 
 | ID | State | Evidence |
 | --- | --- | --- |
-| REQ-ONT-01 | verified | `undeclared_typed_links_are_relations_in_a_plain_vault` |
+| REQ-ONT-01 | verified | `undeclared_typed_links_are_relations_in_a_plain_vault`, `what_points_at_a_note_never_joins_the_value_it_writes` |
 | REQ-ONT-02 | verified | `defining_a_relation_keeps_other_entries_and_unknown_keys`, `a_hand_edit_made_meanwhile_is_kept`, `an_unreadable_definition_file_is_left_alone` (CI) |
 | REQ-ONT-03 | verified | `DefineRelationDialog.test.tsx`, the "defining a relation" tests in `PropertyInspector.test.tsx`, `vault.test.ts`, `generation.test.ts` (CI) |
 | REQ-ONT-04 | verified | `declared_predicates_build_inverse_closure_and_non_blocking_diagnostics`, `reads_predicate_options_and_caps_transitive_depth` (CI) |
@@ -180,6 +180,13 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-ONT-32 | verified | `a_concept_is_added_to_a_declared_scheme_and_completes_as_a_link`, `a_concept_is_added_with_a_new_scheme_named_by_its_title`, `a_field_that_takes_only_notes_takes_no_concept` (CI), `NewConceptDialog.test.tsx`, `completion.test.ts` |
 | REQ-ONT-33 | verified | `a_suggested_id_is_the_name_in_lower_case_with_hyphens`, `a_second_meaning_of_one_name_is_shown_and_takes_the_next_number` (CI) |
 | REQ-ONT-34 | verified | `adding_a_concept_keeps_every_existing_byte`, `a_concept_is_refused_when_the_file_cannot_take_it_and_nothing_is_written`, `a_new_scheme_does_not_take_the_id_of_a_vocabulary_pack_scheme` (CI) |
+| REQ-ONT-35 | verified | `a_typed_link_states_its_relation_wherever_it_is_written`, `one_written_link_states_one_relation`, `a_typed_link_is_a_property_of_its_note_and_follows_edits`, `a_rename_of_a_typed_link_keeps_its_relation`, `comrak_meets_the_shared_syntax_spec` |
+| REQ-ONT-36 | verified | `a_typed_link_takes_qualifiers_and_declared_rules`, `what_is_said_under_a_relation_is_checked_and_never_refused` |
+| REQ-ONT-37 | verified | `a_mapping_file_is_used_whole_or_not_at_all`, `what_cannot_be_mapped_is_reported_and_never_guessed` |
+| REQ-ONT-38 | verified | `a_note_id_carries_its_relations_and_still_finds_the_note`, `a_note_name_carries_relations_and_any_copy_of_it_finds_the_note`, `trig_and_note_id_carry_the_relations_and_an_old_id_still_finds_its_note` |
+| REQ-ONT-39 | verified | `statements_carry_subject_predicate_object_graph_and_term`, `trig_and_note_id_carry_the_relations_and_an_old_id_still_finds_its_note` |
+| REQ-ONT-40 | verified | `a_deprecated_or_abstract_relation_warns_where_it_is_written`, `max_and_target_max_count_each_end`, `min_reaches_a_note_in_the_domain_that_names_nothing`, `qualifier_values_bounds_and_a_closed_list_are_checked` |
+| REQ-ONT-41 | verified | `the_relations_list_has_declared_and_written_relations_with_their_uses`, `saving_a_relation_schema_keeps_the_rest_and_refuses_a_new_problem`, `deleting_a_relation_forgets_it_elsewhere_and_leaves_notes_alone`, `RelationsPanel.test.tsx`; tried in the real app on Linux |
 
 ## VUE: Queries and views
 
@@ -309,6 +316,10 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-WRK-59 | verified | `a_look_is_kept_with_colors_for_dark_and_leaves_when_empty`, `a_change_keeps_what_the_file_holds_that_this_version_does_not_know`, `a_look_cannot_hide_what_it_is_on_or_name_an_address`, `blocks_are_read_until_the_first_change_moves_them`, `the_first_change_moves_the_blocks_and_keeps_a_copy_of_the_stylesheet`, `a_broken_looks_file_is_left_as_it_is`, "works with the CSS file off, and offers to turn it on for a look written there" in `LookPanel.test.tsx` (CI). Not tried in the real app |
 | REQ-WRK-60 | verified | `a_page_line_counts_only_at_the_top_level_of_the_note`, `a_heading_section_ends_at_a_page_line`, `pages_are_added_at_the_end_or_before_a_line`, `pages_are_renamed_moved_joined_and_deleted`, `a_change_the_note_would_not_take_is_refused`, `positions_are_counted_in_editor_units`, `pageView.test.ts` (CI). Tried in the real app on Linux |
 | REQ-WRK-61 | verified | `a_note_is_listed_in_other_folders_without_a_change_to_any_file`, `a_renamed_page_is_followed_and_a_removed_one_is_kept_on_the_list`, `a_folder_list_follows_a_renamed_note_and_a_renamed_folder`, `a_folder_list_is_kept_when_the_vault_is_reopened_and_its_folder_is_gone`, `a_folder_or_page_that_is_not_there_is_refused_and_records_nothing`, `a_checkpoint_keeps_the_newest_record_of_each_note_and_folder`, `listed.test.tsx` (CI). Tried in the real app on Linux |
+| REQ-WRK-62 | verified | `layers.test.tsx`, "carries the names the file gives each space and dock, and its layer" in `spaceDress.test.ts` (CI) |
+| REQ-WRK-63 | verified | `guard.test.ts`, `sanitizer_drops_the_names_the_app_styles_itself_by` (CI). Tried against hostile CSS in Chromium and in the Linux app. Not tried on Windows or macOS |
+| REQ-WRK-64 | verified | `a_space_a_dock_and_a_floating_piece_carry_the_names_a_person_gives_them`, `a_space_is_given_names_and_has_them_taken_away`, "carries the names the file gives each space and dock, and its layer" in `spaceDress.test.ts`, "gives a space names for the person's own CSS, and takes them away" in `Arrange.test.tsx` (CI) |
+| REQ-WRK-65 | verified | `frameNames.test.mjs` (CI). What panels and dialogs hold still uses classes |
 
 ## EXT: Extensions and CLI
 

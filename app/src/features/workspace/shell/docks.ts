@@ -67,7 +67,7 @@ export function createDocks(deps: {
       if (folded) {
         setProblemsShown(false);
         // Its button went with it; without this, focus falls to the page.
-        shell().querySelector<HTMLElement>(".workspace-main .dv-active-tab")?.focus();
+        shell().querySelector<HTMLElement>("[data-part=main] .dv-active-tab")?.focus();
       }
       return;
     }
