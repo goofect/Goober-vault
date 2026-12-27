@@ -85,6 +85,34 @@ export function Arrange() {
     section.focus({ preventScroll: true });
     void host.savedViewsList().then((registry) => setViews(registry.views)).catch(() => undefined);
   });
+  /** The arrange keys: heard on the view, and on the page while nothing in it has focus. */
+  const keys = (event: KeyboardEvent) => {
+    if (composing(event)) return;
+    const typing = (event.target instanceof HTMLInputElement && event.target.type !== "checkbox") || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement;
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z" && !typing) {
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(null);
+      void (event.shiftKey ? session.redo() : session.undo());
+    } else if (!typing && !drag() && pieceKey(event)) {
+      event.preventDefault();
+      event.stopPropagation();
+    } else if (event.key === "Escape") {
+      if (!drag() && !open() && swapFrom() === null && !held().size) return;
+      event.preventDefault();
+      event.stopPropagation();
+      release?.();
+      setSwapFrom(null);
+      if (open()) shut();
+      else pick([]);
+    }
+  };
+  // A panel or a tool that closes takes the focus with it, and the page is left holding it.
+  onMount(() => {
+    const loose = (event: KeyboardEvent) => { if (event.target === document.body) keys(event); };
+    window.addEventListener("keydown", loose);
+    onCleanup(() => window.removeEventListener("keydown", loose));
+  });
   onCleanup(() => {
     release?.();
     // Back to where the person was. The button that opened this view is drawn again after it closes.
@@ -611,27 +639,7 @@ export function Arrange() {
       class="arrange"
       aria-label="Arrange the layout"
       tabIndex={-1}
-      onKeyDown={(event) => {
-        if (composing(event)) return;
-        const typing = (event.target instanceof HTMLInputElement && event.target.type !== "checkbox") || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement;
-        if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z" && !typing) {
-          event.preventDefault();
-          event.stopPropagation();
-          setOpen(null);
-          void (event.shiftKey ? session.redo() : session.undo());
-        } else if (!typing && !drag() && pieceKey(event)) {
-          event.preventDefault();
-          event.stopPropagation();
-        } else if (event.key === "Escape") {
-          if (!drag() && !open() && swapFrom() === null && !held().size) return;
-          event.preventDefault();
-          event.stopPropagation();
-          release?.();
-          setSwapFrom(null);
-          if (open()) shut();
-          else pick([]);
-        }
-      }}
+      onKeyDown={keys}
     >
       <header class="arrange-bar">
         <div class="arrange-names" role="group" aria-label="Layouts">
