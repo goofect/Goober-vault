@@ -55,6 +55,13 @@ export function editorSessionFor(vaultKey: string, path: string): EditorSession 
   return activeAtPath(vaultKey, path)?.session;
 }
 
+/** Keeps a note's session open while a change made to it elsewhere is prepared, so that
+ *  leaving the note meanwhile saves the change with it. Returns the release. */
+export function holdEditorSession(vaultKey: string, path: string): () => void {
+  const entry = activeAtPath(vaultKey, path);
+  return entry ? acquireSession(vaultKey, path, () => entry.session, entry.onLastRelease).release : () => {};
+}
+
 /** Reactive list for the vault-global conflicts panel. Removed-note conflicts cannot be
  *  compared against disk and stay in the editor's recovery flow. */
 export function conflictedEditorSessions(vaultKey: string): EditorSession[] {

@@ -4,7 +4,7 @@ import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const hostMock = vi.hoisted(() => ({ propertyInspector: vi.fn(), propertyPatchPreview: vi.fn(), noteOverlay: vi.fn() }));
-const registryMock = vi.hoisted(() => ({ editorSessionFor: vi.fn(), focusEditorForNote: vi.fn() }));
+const registryMock = vi.hoisted(() => ({ editorSessionFor: vi.fn(), focusEditorForNote: vi.fn(), holdEditorSession: vi.fn(() => () => {}) }));
 vi.mock("../../host", () => ({ host: hostMock, errorText: (error: unknown) => String(error) }));
 vi.mock("../editor/registry", () => registryMock);
 
