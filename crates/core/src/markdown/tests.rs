@@ -395,7 +395,10 @@ fn a_link_in_a_padded_table_cell_keeps_its_own_byte_range() {
 fn a_wikilink_after_same_line_display_math_is_still_a_link() {
     let source = "$$a_1 + [b]$$ then [[Alpha]] and [[Beta]]\n";
     let links = analyze(source).links;
-    let targets = links.iter().map(|link| link.target.as_str()).collect::<Vec<_>>();
+    let targets = links
+        .iter()
+        .map(|link| link.target.as_str())
+        .collect::<Vec<_>>();
     assert_eq!(targets, ["Alpha", "Beta"]);
     for link in &links {
         assert!(source[link.start as usize..link.end as usize].starts_with("[["));

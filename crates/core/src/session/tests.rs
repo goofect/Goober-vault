@@ -11641,5 +11641,9 @@ fn a_note_emptied_from_outside_is_flagged_until_it_has_text_again() {
     drop(session);
     fs::write(root.join("a.md"), "").unwrap();
     let session = VaultSession::open_with(&root, &storage, |_| {}).unwrap();
-    assert_eq!(flagged(&session), ["a.md"], "emptied while the app was closed");
+    assert_eq!(
+        flagged(&session),
+        ["a.md"],
+        "emptied while the app was closed"
+    );
 }

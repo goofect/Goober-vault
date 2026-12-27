@@ -111,9 +111,7 @@ pub(crate) async fn vault_open(
             // The chosen folder cannot hold this vault's stores: ask for another (D66).
             notes_core::Error::IndexInsideVault(_)
             | notes_core::Error::IndexInSyncRoot(..)
-            | notes_core::Error::IndexOnNetworkDrive(_) => {
-                index_location_needed(&error)
-            }
+            | notes_core::Error::IndexOnNetworkDrive(_) => index_location_needed(&error),
             error => HostError::from(error),
         })?;
         session.watch()?;
