@@ -80,8 +80,8 @@ pub use index::{
 #[cfg(windows)]
 pub use lock::windows_file_id;
 pub use markdown::{
-    Analysis, AnchorStatus, Block, Frontmatter, Link, LinkKind, Rendered, SyntaxFacts, Tag,
-    analyze, render_markdown, sanitize_html, syntax_facts,
+    Analysis, AnchorStatus, Block, Frontmatter, Link, LinkKind, PageOp, Rendered, SyntaxFacts, Tag,
+    analyze, edit_pages, render_markdown, sanitize_html, syntax_facts,
 };
 pub use metadata::{
     PortableEdit, SchemaOutcome, SchemaSeverity, SchemaState, SchemaStatus, SchemaStatusDiagnostic,
@@ -94,7 +94,7 @@ pub use query::{
 };
 pub use search::{Hit, HitKind};
 pub use session::{
-    ConceptCheck, ConceptQuery, EventSink, ExistingConcept, LinkTarget, NewConcept,
+    ConceptCheck, ConceptQuery, EventSink, ExistingConcept, LinkTarget, NewConcept, NoteFolders,
     NoteIdentityReview, NoteState, RelationDefinition, RelationDraft, SchemeOption, SessionStorage,
     TypeDraft, TypeField, TypeMatch, VaultEvent, VaultSession,
 };

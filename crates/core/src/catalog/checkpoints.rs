@@ -133,6 +133,7 @@ pub(super) fn compact_checkpoint_state(events: &[CatalogEvent]) -> Result<Vec<Ca
     state.retain(|event| seen.insert(event.key()));
     drop_old_records(&mut state);
     drop_old_looks(&mut state);
+    drop_old_folders(&mut state);
     state.sort_by(|a, b| {
         a.lamport
             .cmp(&b.lamport)

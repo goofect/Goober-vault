@@ -28,6 +28,8 @@ interface State {
   // whenever a file is added or removed, so they must not outlive one snapshot.
   expanded: Record<string, boolean>; // folder path -> open
   cursor: string | null; // path of the tree row with keyboard focus
+  cursorVia: string | null; // the folder listing that row, when the note lives elsewhere
+  via: string | null; // the listing folder the open note was opened from, if any
   current: string | null; // path of the open note; the editor owns its text
   treeParents: { owner: string; note: string; parents: string[] } | null;
   scrollToLine: number | null;
@@ -68,6 +70,8 @@ export const [state, setState] = createStore<State>({
   diagnostics: [],
   expanded: {},
   cursor: null,
+  cursorVia: null,
+  via: null,
   current: null,
   treeParents: null,
   scrollToLine: null,
@@ -227,7 +231,7 @@ export async function openFolder(path: string) {
     void refreshExtensions();
     void vaultLifecycle().opened(info.root).catch(showError);
     batch(() => {
-      setState({ expanded: {}, cursor: null, current: null, treeParents: null, query: "", hits: [] });
+      setState({ expanded: {}, cursor: null, cursorVia: null, via: null, current: null, treeParents: null, query: "", hits: [] });
     });
     localStorage.setItem(LAST_FOLDER, path);
   } catch (e) {
@@ -380,7 +384,8 @@ export function noteInTree(path: string): boolean {
   return id !== undefined && state.entries[id]?.kind === "note";
 }
 
-export async function openNote(path: string, line: number | null = null) {
+/** `via` is the folder that lists the note, when it is opened from there (REQ-WRK-61). */
+export async function openNote(path: string, line: number | null = null, via: string | null = null) {
   const id = idByPath.get(path);
   const entry = id === undefined ? undefined : state.entries[id];
   if (!entry) return;
@@ -389,20 +394,20 @@ export async function openNote(path: string, line: number | null = null) {
     return;
   }
   batch(() => {
-    setState({ current: path, scrollToLine: line, cursor: entry.path, error: null, notice: null });
-    revealInTree(entry);
+    setState({ current: path, via, scrollToLine: line, cursor: entry.path, cursorVia: via, error: null, notice: null });
+    if (via === null) revealInTree(entry);
   });
 }
 
 /** Reopens a note that has unsaved text kept from a conflict, even if it is gone from
  *  the tree (deleted or moved on disk): the editor shows the text and the choices. */
 export function openUnsaved(path: string) {
-  setState({ current: path, scrollToLine: null, error: null, notice: null });
+  setState({ current: path, via: null, scrollToLine: null, error: null, notice: null });
 }
 
 /** A note this app just created: opened at once, before the next tree refresh lists it. */
 export function openCreated(path: string) {
-  setState({ current: path, cursor: path, scrollToLine: null, error: null, notice: null });
+  setState({ current: path, via: null, cursor: path, cursorVia: null, scrollToLine: null, error: null, notice: null });
 }
 
 /** The editor followed the open note to a new path (renamed or moved on disk). */
@@ -459,6 +464,17 @@ function revealInTree(entry: TreeEntry) {
     setState("expanded", folder.path, true);
     parent = folder.parent;
   }
+}
+
+/** Puts the tree cursor on a note's own row, opening the folders above it. */
+export function revealNote(path: string) {
+  const id = idByPath.get(path);
+  const entry = id === undefined ? undefined : state.entries[id];
+  if (!entry) return;
+  batch(() => {
+    setState({ cursor: path, cursorVia: null });
+    revealInTree(entry);
+  });
 }
 
 export function setExpanded(path: string, open: boolean) {
