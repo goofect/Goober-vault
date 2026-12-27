@@ -23,6 +23,8 @@ import { bringPanelForward } from "./features/workspace/panelsOnScreen";
 import { toggleFill, toggleFold, toggleSide } from "./features/workspace/filledSpace";
 import { editLayoutJson, toggleArrange } from "./features/arrange/arrangeState";
 import { openLookPanel, styleSpace } from "./features/looks/looks";
+import { chooseFoldersFor } from "./features/folders/noteFolders";
+import type { PageCommand } from "./features/pages/notePages";
 import { goBack, goForward } from "./features/history/noteHistory";
 import { toggleNoteBar } from "./features/workspace/layoutSetting";
 import { drawnTheme } from "./features/theme/apply";
@@ -101,6 +103,21 @@ function styleNote() {
   if (state.readOnly) return;
   const note = focusedNotePath(document.activeElement);
   if (note) openLookPanel(note);
+  else setState("notice", "Open a note first.");
+}
+
+/** Asks the editor that has the note to add a page. */
+function askForPage(action: PageCommand["action"]) {
+  if (state.readOnly) return;
+  const path = focusedNotePath(document.activeElement);
+  if (path) window.dispatchEvent(new CustomEvent<PageCommand>("note:page", { detail: { path, action } }));
+  else setState("notice", "Open a note first.");
+}
+
+function chooseFolders() {
+  if (state.readOnly) return;
+  const note = focusedNotePath(document.activeElement);
+  if (note) chooseFoldersFor(note);
   else setState("notice", "Open a note first.");
 }
 
@@ -254,6 +271,9 @@ export const commands: Command[] = [
     },
   },
   { id: "note.properties", title: "Go to this note's properties", run: toggleProperties },
+  { id: "note.page.add", title: "Add a page to this note", run: () => askForPage("add") },
+  { id: "note.page.break", title: "Start a new page here", run: () => askForPage("split") },
+  { id: "note.folders", title: "Show this note in other folders", run: chooseFolders },
   { id: "style.maker.open", title: "Style this note", run: styleNote },
   { id: "layout.style", title: "Style this space", run: styleThisSpace },
   { id: "layout.fill", title: "Fill the window with this space, or show all", run: () => toggleFill() },

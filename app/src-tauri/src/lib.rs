@@ -116,6 +116,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
 
+use notes_core::PageOp;
 use notes_core::catalog::{
     AppPropertyRestore, AppPropertyState, AppPropertyWrite, CatalogDeviceState, CatalogSyncState,
 };
@@ -627,6 +628,11 @@ pub fn run(started: Instant) {
             commands::properties::property_app_resolve,
             commands::properties::property_patch,
             commands::properties::property_patch_preview,
+            commands::pages::page_edits,
+            commands::pages::note_pages,
+            commands::pages::note_folders,
+            commands::pages::note_folder_set,
+            commands::pages::note_page_rename,
             commands::properties::property_promote,
             commands::properties::property_demote,
             commands::properties::property_move,

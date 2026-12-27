@@ -33,6 +33,7 @@ const join = (dir: string, name: string) => (dir ? `${dir}/${name}` : name);
 /** Where new things go: into the folder at the tree cursor, beside the note at the
  *  cursor, or else beside the open note; at the top of the vault otherwise. */
 export function targetFolder(): string {
+  if (state.cursorVia !== null && state.cursor !== null) return state.cursorVia;
   const at = entryAt(state.cursor) ?? entryAt(state.current);
   if (!at) return state.current ? parentOf(state.current) : "";
   return at.kind === "folder" ? at.path : parentOf(at.path);
