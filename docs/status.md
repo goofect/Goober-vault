@@ -180,6 +180,11 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-ONT-32 | verified | `a_concept_is_added_to_a_declared_scheme_and_completes_as_a_link`, `a_concept_is_added_with_a_new_scheme_named_by_its_title`, `a_field_that_takes_only_notes_takes_no_concept` (CI), `NewConceptDialog.test.tsx`, `completion.test.ts` |
 | REQ-ONT-33 | verified | `a_suggested_id_is_the_name_in_lower_case_with_hyphens`, `a_second_meaning_of_one_name_is_shown_and_takes_the_next_number` (CI) |
 | REQ-ONT-34 | verified | `adding_a_concept_keeps_every_existing_byte`, `a_concept_is_refused_when_the_file_cannot_take_it_and_nothing_is_written`, `a_new_scheme_does_not_take_the_id_of_a_vocabulary_pack_scheme` (CI) |
+| REQ-ONT-35 | verified | `a_typed_link_states_its_relation_wherever_it_is_written`, `one_written_link_states_one_relation`, `a_typed_link_is_a_property_of_its_note_and_follows_edits`, `a_rename_of_a_typed_link_keeps_its_relation`, `comrak_meets_the_shared_syntax_spec` |
+| REQ-ONT-36 | verified | `a_typed_link_takes_qualifiers_and_declared_rules`, `what_is_said_under_a_relation_is_checked_and_never_refused` |
+| REQ-ONT-37 | verified | `a_mapping_file_is_used_whole_or_not_at_all`, `what_cannot_be_mapped_is_reported_and_never_guessed` |
+| REQ-ONT-38 | verified | `a_note_id_carries_its_relations_and_still_finds_the_note`, `a_note_name_carries_relations_and_any_copy_of_it_finds_the_note`, `trig_and_note_id_carry_the_relations_and_an_old_id_still_finds_its_note` |
+| REQ-ONT-39 | verified | `statements_carry_subject_predicate_object_graph_and_term`, `trig_and_note_id_carry_the_relations_and_an_old_id_still_finds_its_note` |
 
 ## VUE: Queries and views
 
