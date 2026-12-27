@@ -1,4 +1,4 @@
-import type { CanvasNode, GraphCanvas, SavedViewEdge } from "../../host";
+import type { CanvasEdge, CanvasNode, GraphCanvas, SavedViewEdge } from "../../host";
 
 export interface CanvasViewport {
   left: number;
@@ -24,6 +24,8 @@ export interface PositionedCanvasEdge {
   y2: number;
   labelX: number;
   labelY: number;
+  /** An arrow drawn in the canvas itself, not a relation between notes. */
+  drawn?: CanvasEdge;
 }
 
 export const CANVAS_CARD_OVERSCAN = 300;
@@ -121,23 +123,48 @@ export function visibleCanvasEdges(
     if (node) uniqueNodesByPath.set(path, node);
   }
 
+  const place = edgePlacer(viewport, bounds, overscan);
+  return edges.flatMap((edge) => {
+    const source = uniqueNodesByPath.get(normalizeCanvasPath(edge.source));
+    const target = uniqueNodesByPath.get(normalizeCanvasPath(edge.target));
+    return source && target ? place(edge, source, target) : [];
+  });
+}
+
+/** The arrows drawn in the canvas itself, as Obsidian saves them: card to card, by card ID. */
+export function visibleDrawnEdges(
+  edges: readonly CanvasEdge[],
+  nodes: readonly CanvasNode[],
+  viewport: CanvasViewport,
+  bounds: CanvasWorldBounds,
+  overscan = 0,
+): PositionedCanvasEdge[] {
+  if (viewport.width <= 0 || viewport.height <= 0) return [];
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  const place = edgePlacer(viewport, bounds, overscan);
+  return edges.flatMap((drawn) => {
+    const source = byId.get(drawn.fromNode);
+    const target = byId.get(drawn.toNode);
+    if (!source || !target) return [];
+    const edge: SavedViewEdge = { source: source.id, target: target.id, predicate: drawn.label ?? "", origins: [] };
+    return place(edge, source, target).map((positioned) => ({ ...positioned, drawn }));
+  });
+}
+
+/** Draws each edge from border to border between two cards' centres, dropping those off screen. */
+function edgePlacer(viewport: CanvasViewport, bounds: CanvasWorldBounds, overscan: number) {
   const left = viewport.left - overscan;
   const top = viewport.top - overscan;
   const right = viewport.left + viewport.width + overscan;
   const bottom = viewport.top + viewport.height + overscan;
-  const positioned: PositionedCanvasEdge[] = [];
-  for (const edge of edges) {
-    const source = uniqueNodesByPath.get(normalizeCanvasPath(edge.source));
-    const target = uniqueNodesByPath.get(normalizeCanvasPath(edge.target));
-    if (!source || !target) continue;
-
+  return (edge: SavedViewEdge, source: CanvasNode, target: CanvasNode): PositionedCanvasEdge[] => {
     const sourceX = source.x - bounds.left + source.width / 2;
     const sourceY = source.y - bounds.top + source.height / 2;
     const targetX = target.x - bounds.left + target.width / 2;
     const targetY = target.y - bounds.top + target.height / 2;
     const dx = targetX - sourceX;
     const dy = targetY - sourceY;
-    if (dx === 0 && dy === 0) continue;
+    if (dx === 0 && dy === 0) return [];
 
     const sourceScale = Math.min(
       Math.abs(dx) === 0 ? Number.POSITIVE_INFINITY : source.width / 2 / Math.abs(dx),
@@ -156,21 +183,15 @@ export function visibleCanvasEdges(
       || Math.min(x1, x2) > right
       || Math.max(y1, y2) < top
       || Math.min(y1, y2) > bottom
-    ) continue;
+    ) return [];
 
-    positioned.push({
-      edge,
-      source,
-      target,
-      x1,
-      y1,
-      x2,
-      y2,
-      labelX: (x1 + x2) / 2,
-      labelY: (y1 + y2) / 2,
-    });
-  }
-  return positioned;
+    return [{ edge, source, target, x1, y1, x2, y2, labelX: (x1 + x2) / 2, labelY: (y1 + y2) / 2 }];
+  };
+}
+
+/** Which ends of an edge have an arrowhead. JSON Canvas: none at the start and one at the end unless said. */
+export function edgeArrows(edge: PositionedCanvasEdge): { start: boolean; end: boolean } {
+  return { start: edge.drawn?.fromEnd === "arrow", end: edge.drawn?.toEnd !== "none" };
 }
 
 export function normalizeCanvasPath(path: string): string {

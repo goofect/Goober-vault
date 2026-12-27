@@ -11,6 +11,7 @@ import {
   visibleCanvasNodes,
   zoomedScroll,
 } from "./viewport";
+import { edgeArrows, visibleDrawnEdges } from "./viewport";
 
 const card = (id: string, fields: Partial<CanvasNode> = {}): CanvasNode => ({
   id,
@@ -83,5 +84,25 @@ describe("moving canvas cards", () => {
     expect(moved.nodes?.[2]).toMatchObject({ x: 30, y: 40 });
     expect(moved.positions).toEqual({});
     expect(moveCanvasNode(canvas, "missing", 1, 1)).toBe(canvas);
+  });
+});
+
+describe("an arrow drawn in the canvas", () => {
+  const card = (id: string, x: number) => ({ id, type: "text" as const, text: id, x, y: 0, width: 100, height: 100 });
+
+  it("joins two cards by their IDs, with the arrowheads it asks for", () => {
+    const [edge, ...rest] = visibleDrawnEdges(
+      [
+        { id: "line", fromNode: "alpha", toNode: "item", label: "owner", fromEnd: "arrow", toEnd: "none" },
+        { id: "lost", fromNode: "alpha", toNode: "gone" },
+      ],
+      [card("alpha", 0), card("item", 300)],
+      { left: 0, top: 0, width: 800, height: 600 },
+      { left: 0, top: 0, width: 400, height: 100 },
+    );
+    expect(rest).toEqual([]);
+    expect([edge!.x1, edge!.y1, edge!.x2, edge!.y2]).toEqual([100, 50, 300, 50]);
+    expect(edge!.edge.predicate).toBe("owner");
+    expect(edgeArrows(edge!)).toEqual({ start: true, end: false });
   });
 });

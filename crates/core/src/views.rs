@@ -350,6 +350,16 @@ pub struct CanvasEditRequest {
     pub add: Vec<CanvasCardAdd>,
     #[serde(default)]
     pub remove: Vec<String>,
+    /// New text for text cards.
+    #[serde(default)]
+    pub texts: Vec<CanvasTextEdit>,
+}
+
+/// The new text of one text card.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct CanvasTextEdit {
+    pub node_id: String,
+    pub text: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

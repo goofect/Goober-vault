@@ -1,5 +1,6 @@
 import type { CanvasNode } from "../../host";
 import type { CanvasWorldBounds, CanvasViewport, PositionedCanvasEdge } from "./viewport";
+import { edgeArrows } from "./viewport";
 
 export interface CanvasGraphicLine {
   x1: number;
@@ -62,13 +63,18 @@ export function canvasEdgeSegments(
     const y2 = edge.y2 - scrollTop;
     segments.push({ x1, y1, x2, y2, color });
 
+    const arrows = edgeArrows(edge);
+    const head = (tipX: number, tipY: number, angle: number) => {
+      const backX = tipX - Math.cos(angle) * arrowLength;
+      const backY = tipY - Math.sin(angle) * arrowLength;
+      const sideX = Math.sin(angle) * arrowWidth;
+      const sideY = -Math.cos(angle) * arrowWidth;
+      segments.push({ x1: tipX, y1: tipY, x2: backX + sideX, y2: backY + sideY, color });
+      segments.push({ x1: tipX, y1: tipY, x2: backX - sideX, y2: backY - sideY, color });
+    };
     const angle = Math.atan2(y2 - y1, x2 - x1);
-    const backX = x2 - Math.cos(angle) * arrowLength;
-    const backY = y2 - Math.sin(angle) * arrowLength;
-    const sideX = Math.sin(angle) * arrowWidth;
-    const sideY = -Math.cos(angle) * arrowWidth;
-    segments.push({ x1: x2, y1: y2, x2: backX + sideX, y2: backY + sideY, color });
-    segments.push({ x1: x2, y1: y2, x2: backX - sideX, y2: backY - sideY, color });
+    if (arrows.end) head(x2, y2, angle);
+    if (arrows.start) head(x1, y1, angle + Math.PI);
   }
   return segments;
 }

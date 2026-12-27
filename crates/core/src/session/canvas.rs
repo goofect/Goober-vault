@@ -31,6 +31,9 @@ impl VaultSession {
             cards.push(self.new_canvas_card(add)?);
         }
         self.edit_canvas_view(&request.view_id, &request.expected_hash, |document| {
+            for edit in &request.texts {
+                crate::graph::set_canvas_card_text(document, &edit.node_id, &edit.text)?;
+            }
             for node_id in &request.remove {
                 crate::graph::remove_canvas_card(document, node_id)?;
             }
