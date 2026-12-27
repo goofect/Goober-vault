@@ -9194,3 +9194,88 @@ fn the_index_the_app_builds_is_the_contract_schema() {
         "after a bulk sync"
     );
 }
+
+/// The panel shows the written value, but its formulas and rules read what a table reads:
+/// the written value together with a declared inverse (REQ-ONT-04).
+#[test]
+fn the_inspector_derives_from_the_same_values_as_a_table() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
+    fs::create_dir_all(dir.path().join(".notes-app/rules")).unwrap();
+    fs::write(
+        dir.path().join(".notes-app/predicates.json"),
+        r#"{"parent":{"inverse":"child"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join(".notes-app/schemas/fixture.schema.json"),
+        r#"{
+          "$id": "fixture",
+          "x-notes": {"match": [{"property": "kind", "equals": "item"}]},
+          "properties": {
+            "seen": {"type": "array", "x-notes": {"formula": "property(\"child\")"}}
+          }
+        }"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join(".notes-app/rules/derive.toml"),
+        "[[derive]]\nid = 'copy'\nwhen = 'property(\"kind\") == \"item\"'\nset = { marked = 'yes' }\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("Item.md"),
+        "---\nkind: item\nchild:\n  - \"[[Zed]]\"\n---\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("Early.md"),
+        "---\nparent: \"[[Item]]\"\n---\n",
+    )
+    .unwrap();
+    fs::write(dir.path().join("Zed.md"), "Body.\n").unwrap();
+    let vault = Vault::open(dir.path()).unwrap();
+    let (_index_dir, mut index) = index_for(&dir);
+    index.sync(&vault).unwrap();
+    let reader = index.reader().unwrap();
+
+    let properties = reader
+        .property_inspector_with_context(&vault, "Item.md", None, None, "2026-12-24")
+        .unwrap()
+        .properties;
+    let page = reader
+        .query(
+            &vault,
+            &QueryRequest {
+                scope: QueryScope::Notes,
+                filters: Vec::new(),
+                formula_ids: Vec::new(),
+                cursor: None,
+                page_size: 10,
+                today: "2026-12-24".into(),
+                note: Some("Item.md".into()),
+            },
+        )
+        .unwrap();
+    let cell = page.rows[0]
+        .properties
+        .iter()
+        .find(|property| property.key == "seen")
+        .and_then(|property| property.value.clone());
+    let rows = |key: &str| {
+        properties
+            .iter()
+            .filter(|property| property.key == key)
+            .map(|property| property.value.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(cell, Some(serde_json::json!(["[[Early]]", "[[Zed]]"])));
+    assert_eq!(rows("seen"), vec![cell]);
+    assert_eq!(
+        rows("child"),
+        vec![
+            Some(serde_json::json!(["[[Zed]]"])),
+            Some(serde_json::json!(["[[Early]]"]))
+        ]
+    );
+}

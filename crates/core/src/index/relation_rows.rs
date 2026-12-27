@@ -75,29 +75,54 @@ where
         }
     }
 
-    /// The inspector's rows edit the note, and a list row sends back the position it shows.
-    /// So a value the note holds stays exactly as written, and what points at the note under
-    /// the same name is returned, to be listed beside it.
+    /// Adds what points at the note to `properties`, as a table reads them, so that formulas
+    /// and rules give the panel the same result. The inspector's rows edit the note, though,
+    /// and a list row sends back the position it shows: `AsWritten::show` puts each value the
+    /// note holds back as written, with what points at the note listed beside it.
     pub(super) fn add_relation_rows(
         &self,
         path: &str,
         relations: &RelationMetrics,
         properties: &mut Vec<EffectiveProperty>,
-    ) -> Vec<EffectiveProperty> {
-        let mut pointing = Vec::new();
-        self.add_virtual_relation_properties(path, relations, &mut pointing);
+    ) -> AsWritten {
+        let mut written = properties.clone();
+        written.retain(holds_own_value);
         let mut beside = Vec::new();
-        for row in pointing {
-            match properties
+        self.add_virtual_relation_properties(path, relations, &mut beside);
+        beside.retain(|row| {
+            written
+                .iter()
+                .any(|own| own.key.eq_ignore_ascii_case(&row.key))
+        });
+        written.retain(|own| {
+            beside
+                .iter()
+                .any(|row| row.key.eq_ignore_ascii_case(&own.key))
+        });
+        self.add_virtual_relation_properties(path, relations, properties);
+        AsWritten { written, beside }
+    }
+}
+
+/// The values a note holds under keys that something also points at it by.
+#[derive(Default)]
+pub(super) struct AsWritten {
+    written: Vec<EffectiveProperty>,
+    beside: Vec<EffectiveProperty>,
+}
+
+impl AsWritten {
+    pub(super) fn show(self, properties: &mut Vec<EffectiveProperty>) {
+        for own in self.written {
+            if let Some(shown) = properties
                 .iter_mut()
-                .find(|property| property.key.eq_ignore_ascii_case(&row.key))
+                .find(|property| property.key.eq_ignore_ascii_case(&own.key))
             {
-                Some(existing) if holds_own_value(existing) => beside.push(row),
-                Some(existing) => *existing = row,
-                None => properties.push(row),
+                shown.value_type = own.value_type;
+                shown.value = own.value;
             }
         }
-        beside
+        properties.extend(self.beside);
     }
 }
 
