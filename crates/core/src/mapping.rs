@@ -10,8 +10,11 @@ use std::path::Path;
 use serde_json::Value;
 
 use crate::predicates::PredicateRegistry;
-use crate::semantic_export::{DEFAULT_BASE, percent_encode};
 use crate::{Error, Result};
+
+mod vocabulary;
+pub(crate) use vocabulary::percent_encode;
+pub use vocabulary::{DEFAULT_BASE, SKOS, load_rdf_maps};
 
 pub const MAPPING_PATH: &str = ".notes-app/mapping.json";
 const MAX_MAPPING_BYTES: u64 = 1024 * 1024;
@@ -26,7 +29,7 @@ const PREFIXES: [(&str, &str); 5] = [
     ("rdfs", "http://www.w3.org/2000/01/rdf-schema#"),
     ("xsd", XSD),
     ("owl", "http://www.w3.org/2002/07/owl#"),
-    ("skos", crate::semantic_export::SKOS),
+    ("skos", SKOS),
 ];
 
 /// How the notes of one schema are named and typed. The first rule whose schema a note
@@ -73,7 +76,7 @@ impl Mapping {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Self::default(),
             Err(source) => return Err(Error::Io { path, source }),
         };
-        match crate::semantic_export::load_rdf_maps(root) {
+        match load_rdf_maps(root) {
             Ok(terms) => mapping.scheme_terms = terms,
             Err(Error::Catalog(reason)) => mapping
                 .diagnostics
