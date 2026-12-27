@@ -146,7 +146,9 @@
 }
 
 .editor-banner {
-  @apply flex flex-wrap items-center px-6 bg-danger-bg border-b border-line;
+  @apply flex flex-wrap items-center px-6 bg-danger-bg border-b border-line overflow-auto shrink-0;
+  /* A long comparison scrolls here and leaves the note in sight below it. */
+  max-height: 60%;
   gap: calc(2 * var(--space)) calc(4 * var(--space));
   padding-block: calc(2.5 * var(--space));
 }
@@ -218,23 +220,6 @@
 .editor-compare { @apply flex flex-col flex-1 min-w-0 min-h-0 border-l border-line bg-bg-raised; }
 .editor-compare-title { @apply px-4 py-2 text-fg-muted; }
 .editor-compare-text { @apply flex-1 m-0 px-4 pb-8 overflow-auto font-code text-base whitespace-pre-wrap; }
-.editor-three-way { flex: 1 0 100%; min-width: 0; padding-top: calc(2 * var(--space)); }
-.editor-three-way-head { @apply flex items-center justify-between gap-3; }
-.editor-three-way-head h3 { @apply m-0 font-ui; font-size: var(--label-size); }
-.editor-three-way-versions,
-.editor-three-way-hunk-versions { @apply grid gap-2; grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.editor-three-way-versions figure,
-.editor-three-way-hunk-versions figure { @apply min-w-0 m-0; }
-.editor-three-way-versions figcaption,
-.editor-three-way-hunk-versions figcaption { @apply text-fg-muted font-ui; font-size: var(--label-size); }
-.editor-three-way-versions pre,
-.editor-three-way-hunk-versions pre { @apply m-0 p-2 bg-bg-raised border border-line rounded-md font-code whitespace-pre-wrap overflow-auto; font-size: var(--code-size); max-height: 14rem; }
-.editor-three-way-hunks { @apply grid gap-2 pl-6; }
-.editor-three-way-hunks fieldset { @apply grid gap-2 min-w-0 p-3 border border-line rounded-md; }
-.editor-three-way-hunks legend { @apply px-1 font-ui; font-size: var(--label-size); }
-.editor-three-way-hunks label { @apply flex items-center gap-2; }
-.editor-three-way-hunks input { accent-color: var(--accent); }
-.editor-three-way-message { @apply text-danger; }
 
 /* Markdown syntax (classes from extensions.ts) */
 .editor .tok-heading { @apply font-semibold; }
@@ -316,6 +301,7 @@
 .editor .cm-lp-embed-live { @apply border-l border-line; padding-left: calc(2 * var(--space)); }
 .editor .cm-lp-embed-live { --editor-surface: transparent; }
 .editor .cm-lp-embed-message { @apply text-fg-muted italic; }
+.editor .cm-lp-embed-problem { @apply text-danger not-italic; }
 .editor .cm-lp-embed-body :is(h1, h2, h3, h4, h5, h6) { @apply font-semibold mt-2; }
 .editor .cm-lp-embed-body :is(p, ul, ol, pre, blockquote, table) { @apply my-1; }
 .editor .cm-lp-embed-body ul { @apply list-disc pl-6; }

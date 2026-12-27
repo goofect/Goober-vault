@@ -1002,6 +1002,76 @@ fn next(rx: &Receiver<Vec<VaultEvent>>) -> Vec<VaultEvent> {
         .expect("an event batch")
 }
 
+/// The batches published until one reports `from` renamed to `to`, that one included.
+fn until_renamed(rx: &Receiver<Vec<VaultEvent>>, from: &str, to: &str) -> Vec<VaultEvent> {
+    let mut seen = Vec::new();
+    loop {
+        seen.extend(next(rx));
+        if seen.iter().any(|event| {
+            matches!(event, VaultEvent::FileRenamed { from: f, to: t, .. } if f == from && t == to)
+        }) {
+            return seen;
+        }
+    }
+}
+
+fn reports_change(dir: &tempfile::TempDir, events: &[VaultEvent], note: &str) -> bool {
+    let hash = blake3::hash(&fs::read(dir.path().join(note)).unwrap())
+        .to_hex()
+        .to_string();
+    events.iter().any(|event| {
+        matches!(event, VaultEvent::FileChanged { path, revision } if path == note && revision.hash == hash)
+    })
+}
+
+#[test]
+fn an_in_app_rename_reports_the_links_it_rewrote_in_the_renamed_note() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("group")).unwrap();
+    fs::write(dir.path().join("Alpha.md"), "a [[Alpha]]\n\nbody\n").unwrap();
+    fs::write(dir.path().join("group/Beta.md"), "see [[group/Gamma]]\n").unwrap();
+    fs::write(dir.path().join("group/Gamma.md"), "no links\n").unwrap();
+    let (_idx, session, events) = open(&dir);
+
+    // An open editor follows the rename, so it must hear that the bytes changed too.
+    session.rename("Alpha.md", "Omega.md").unwrap();
+    let seen = until_renamed(&events, "Alpha.md", "Omega.md");
+    assert!(reports_change(&dir, &seen, "Omega.md"), "{seen:?}");
+
+    session.undo_rename().unwrap();
+    let seen = until_renamed(&events, "Omega.md", "Alpha.md");
+    assert!(reports_change(&dir, &seen, "Alpha.md"), "{seen:?}");
+
+    session.rename("group", "moved").unwrap();
+    let seen = until_renamed(&events, "group/Beta.md", "moved/Beta.md");
+    assert!(reports_change(&dir, &seen, "moved/Beta.md"), "{seen:?}");
+    // A moved note whose bytes did not change is only renamed.
+    assert!(!reports_change(&dir, &seen, "moved/Gamma.md"), "{seen:?}");
+}
+
+#[test]
+fn a_migration_run_in_the_app_reports_the_notes_it_rewrote() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join(".notes-app/migrations")).unwrap();
+    fs::write(dir.path().join("Alpha.md"), "[status:: open] text\n").unwrap();
+    fs::write(
+        dir.path().join(".notes-app/migrations/rename-status.json"),
+        r#"{"id":"rename-status","steps":[{"rename_field":{"from":"status","to":"state"}}]}"#,
+    )
+    .unwrap();
+    let (_idx, session, events) = open(&dir);
+
+    let plan = session.plan_migration("rename-status").unwrap();
+    let applied = session.apply_migration(&plan).unwrap();
+    assert_eq!(applied.status, "applied", "{:?}", applied.skipped);
+
+    // The watcher ignores the app's own writes, so an open note hears of it only from this.
+    let mut seen = Vec::new();
+    while !reports_change(&dir, &seen, "Alpha.md") {
+        seen.extend(next(&events));
+    }
+}
+
 #[test]
 fn save_completes_while_a_large_vault_index_pass_is_active() {
     let temp = tempfile::tempdir().unwrap();
