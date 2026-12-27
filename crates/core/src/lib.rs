@@ -9,6 +9,7 @@ pub mod collab;
 pub mod concepts;
 pub mod constructors;
 pub mod context;
+pub mod correspondences;
 pub mod css;
 #[cfg(test)]
 mod defaults_contract;
@@ -67,11 +68,11 @@ pub use catalog::SchemaResolution;
 pub use error::{Error, Result};
 pub use formula::{FormulaDiagnostic, FormulaResult, FormulaSeverity, FormulaValue};
 pub use index::{
-    Backlink, BlockAnchor, BlockRef, EmbedSlice, ExtractInheritedValue, ExtractLostPromotedEdge,
-    HeadingAnchor, IndexedBlock, InferredEdgeRow, InferredEdges, LinkSuggestion, NoteAnchors,
-    NoteBadge, NoteBlocks, NoteOverlay, OutgoingLink, OverlayAssertion, OverlayConcept,
-    OverlayDirection, OverlayEntityRef, OverlayInferredEdge, OverlayLabel, OverlayQualifier,
-    OverlayRedirect, OverlayTraceStep, PropertyKey, TagCount,
+    Backlink, BlockAnchor, BlockRef, CitingNote, EmbedSlice, ExtractInheritedValue,
+    ExtractLostPromotedEdge, HeadingAnchor, IndexedBlock, InferredEdgeRow, InferredEdges,
+    LinkSuggestion, NoteAnchors, NoteBadge, NoteBlocks, NoteOverlay, OutgoingLink,
+    OverlayAssertion, OverlayConcept, OverlayDirection, OverlayEntityRef, OverlayInferredEdge,
+    OverlayLabel, OverlayQualifier, OverlayRedirect, OverlayTraceStep, PropertyKey, TagCount,
 };
 pub use index::{
     DEFAULT_TRAVERSE_DEPTH, ExportEdge, MAX_TRAVERSE_DEPTH, MAX_TRAVERSE_NODES, OntologyScheme,
@@ -94,10 +95,10 @@ pub use query::{
 };
 pub use search::{Hit, HitKind};
 pub use session::{
-    ConceptCheck, ConceptQuery, EventSink, ExistingConcept, LinkTarget, NewConcept, NoteFolders,
-    NoteIdentityReview, NoteState, RelationDefinition, RelationDraft, RelationRename,
-    RelationSchema, RelationSchemas, RenameLine, SchemeOption, SessionStorage, TypeDraft,
-    TypeField, TypeMatch, VaultEvent, VaultSession,
+    ConceptCard, ConceptCheck, ConceptLabel, ConceptMapping, ConceptQuery, ConceptTerm, EventSink,
+    ExistingConcept, LinkTarget, NewConcept, NoteFolders, NoteIdentityReview, NoteState,
+    RelationDefinition, RelationDraft, RelationRename, RelationSchema, RelationSchemas, RenameLine,
+    SchemeOption, SessionStorage, TypeDraft, TypeField, TypeMatch, VaultEvent, VaultSession,
 };
 pub use source_offset::{LineTerminator, OffsetMapError, SourceEdit, SourceOffsetMap};
 pub use vault::{Diagnostic, DiagnosticKind, EntryKind, TreeEntry, Vault, VaultInfo};

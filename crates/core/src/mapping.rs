@@ -9,6 +9,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
+use crate::correspondences::{Correspondence, Correspondences};
 use crate::predicates::PredicateRegistry;
 use crate::{Error, Result};
 
@@ -25,6 +26,13 @@ const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
 const XSD: &str = "http://www.w3.org/2001/XMLSchema#";
 /// The term a note's full ID is written under, beside its address.
 const IDENTIFIER: &str = "http://purl.org/dc/terms/identifier";
+/// The column of an SSSOM row that says why it was written.
+const JUSTIFICATION: &str = "https://w3id.org/sssom/mapping_justification";
+/// The namespaces SSSOM files abbreviate without declaring them, beside [`PREFIXES`].
+const SSSOM_PREFIXES: [(&str, &str); 2] = [
+    ("semapv", "https://w3id.org/semapv/vocab/"),
+    ("sssom", "https://w3id.org/sssom/"),
+];
 /// The W3C namespaces a file may abbreviate without declaring them.
 const PREFIXES: [(&str, &str); 5] = [
     ("rdf", RDF),
@@ -126,6 +134,7 @@ impl Mapping {
                 "subjects" => {
                     for rule in value.as_array().ok_or("subjects must be a list")? {
                         let rule = rule.as_object().ok_or("each subject must be an object")?;
+                        known_keys(rule, &["schema", "iri", "types"], "a subject")?;
                         let types = match rule.get("types") {
                             None => Vec::new(),
                             Some(Value::Array(items)) => items
@@ -144,6 +153,7 @@ impl Mapping {
                 "properties" => {
                     for (name, rule) in value.as_object().ok_or("properties must be an object")? {
                         let rule = rule.as_object().ok_or("each property must be an object")?;
+                        known_keys(rule, &["term", "datatype", "language", "as"], name)?;
                         let get = |key: &str| {
                             rule.get(key)
                                 .map(|v| text(v, &format!("{name}.{key}")))
@@ -190,7 +200,8 @@ impl Mapping {
         Ok(self)
     }
 
-    fn base(&self) -> &str {
+    /// The IRI base of every minted identifier.
+    pub fn base(&self) -> &str {
         self.base.as_deref().unwrap_or(DEFAULT_BASE)
     }
 
@@ -213,7 +224,7 @@ impl Mapping {
 
     fn declared_iri(&self, term: &str, what: &str, report: &mut Vec<String>) -> Option<String> {
         let iri = self.expand(term);
-        if is_iri(&iri) {
+        if is_term(&iri) {
             return Some(iri);
         }
         report.push(format!(
@@ -246,7 +257,7 @@ impl Mapping {
             .iter()
             .filter_map(|(name, definition)| {
                 let iri = self.expand(definition.term.as_deref()?);
-                is_iri(&iri).then(|| (name.clone(), iri))
+                is_term(&iri).then(|| (name.clone(), iri))
             })
             .collect()
     }
@@ -262,22 +273,48 @@ impl Mapping {
     /// Fills `{…}` in an IRI template. `None` when a value is missing or the result is not an
     /// IRI: a template is never half filled.
     fn fill(&self, template: &str, value: impl Fn(&str) -> Option<String>) -> Option<String> {
-        let template = self.expand(template);
-        let mut out = String::new();
-        let mut rest = template.as_str();
-        while let Some(open) = rest.find('{') {
-            let close = open + rest[open..].find('}')?;
-            let filled = value(&rest[open + 1..close])?;
-            if filled.is_empty() {
-                return None;
-            }
-            out.push_str(&rest[..open]);
-            out.push_str(&percent_encode(&filled).replace('/', "%2F"));
-            rest = &rest[close + 1..];
-        }
-        out.push_str(rest);
-        is_iri(&out).then_some(out)
+        fill_text(&self.expand(template), value).filter(|iri| is_term(iri))
     }
+
+    /// What a relation is called in a note ID's digest: its declared term as written, else
+    /// the schemes' `rdf_map`, else its name. Never a minted IRI, so that neither the base
+    /// nor the mapping file changes a note's ID.
+    fn predicate_key(&self, predicates: &PredicateRegistry, name: &str) -> String {
+        predicates
+            .definitions
+            .get(name)
+            .and_then(|definition| definition.term.clone())
+            .or_else(|| self.scheme_terms.get(name).cloned())
+            .unwrap_or_else(|| name.to_string())
+    }
+}
+
+fn known_keys(
+    rule: &serde_json::Map<String, Value>,
+    known: &[&str],
+    of: &str,
+) -> std::result::Result<(), String> {
+    match rule.keys().find(|key| !known.contains(&key.as_str())) {
+        Some(key) => Err(format!("'{key}' is not a known key of {of}")),
+        None => Ok(()),
+    }
+}
+
+fn fill_text(template: &str, value: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let mut out = String::new();
+    let mut rest = template;
+    while let Some(open) = rest.find('{') {
+        let close = open + rest[open..].find('}')?;
+        let filled = value(&rest[open + 1..close])?;
+        if filled.is_empty() {
+            return None;
+        }
+        out.push_str(&rest[..open]);
+        out.push_str(&percent_encode(&filled).replace('/', "%2F"));
+        rest = &rest[close + 1..];
+    }
+    out.push_str(rest);
+    Some(out)
 }
 
 /// One note as the mapping reads it: file-level properties only.
@@ -324,6 +361,10 @@ pub struct StatementFacts {
 pub struct GraphFacts {
     pub notes: Vec<NoteFacts>,
     pub statements: Vec<StatementFacts>,
+    /// Every concept by entity id, with the URI it declares.
+    pub concepts: BTreeMap<String, Option<String>>,
+    /// The mapping files, read by the caller: they are not indexed.
+    pub correspondences: Correspondences,
 }
 
 /// A note's identifiers under the mapping.
@@ -371,6 +412,8 @@ struct Resolved<'a> {
     facts: &'a StatementFacts,
     predicate: String,
     graph: Option<String>,
+    /// `graph` as the declaration writes it, filled but with its prefix unexpanded.
+    graph_key: Option<String>,
 }
 
 /// The facts with their terms worked out.
@@ -379,6 +422,8 @@ pub struct Mapped<'a> {
     predicates: &'a PredicateRegistry,
     notes: BTreeMap<&'a str, Named<'a>>,
     statements: Vec<Resolved<'a>>,
+    concepts: &'a BTreeMap<String, Option<String>>,
+    correspondences: &'a [Correspondence],
     names: BTreeMap<&'a str, NoteName>,
     /// What could not be mapped as declared. Never silent, never a guess.
     pub report: Vec<String>,
@@ -419,6 +464,13 @@ impl<'a> Mapped<'a> {
         facts: &'a GraphFacts,
     ) -> Self {
         let mut report = mapping.diagnostics.clone();
+        report.extend(
+            facts
+                .correspondences
+                .problems
+                .iter()
+                .map(|problem| problem.message.clone()),
+        );
         let mut notes = BTreeMap::new();
         let mut taken = BTreeMap::<String, Vec<&str>>::new();
         for note in &facts.notes {
@@ -469,6 +521,8 @@ impl<'a> Mapped<'a> {
             predicates,
             notes,
             statements: Vec::new(),
+            concepts: &facts.concepts,
+            correspondences: &facts.correspondences.rows,
             names: BTreeMap::new(),
             report,
         };
@@ -482,28 +536,31 @@ impl<'a> Mapped<'a> {
             let predicate =
                 self.mapping
                     .predicate_iri(self.predicates, &statement.predicate, &mut self.report);
-            let graph = self.graph_of(statement);
+            let (graph, graph_key) = self.graph_of(statement);
             self.statements.push(Resolved {
                 facts: statement,
                 predicate,
                 graph,
+                graph_key,
             });
         }
     }
 
-    fn graph_of(&mut self, statement: &StatementFacts) -> Option<String> {
-        let template = self
+    fn graph_of(&mut self, statement: &StatementFacts) -> (Option<String>, Option<String>) {
+        let Some(template) = self
             .predicates
             .definitions
-            .get(&statement.predicate)?
-            .graph
-            .as_deref()?;
+            .get(&statement.predicate)
+            .and_then(|definition| definition.graph.as_deref())
+        else {
+            return (None, None);
+        };
         let subject = self.notes.get(statement.source.as_str()).map(|n| n.note);
         let object = match &statement.target {
             Target::Note(id) => self.notes.get(id.as_str()).map(|n| n.note),
             _ => None,
         };
-        let filled = self.mapping.fill(template, |name| {
+        let value = |name: &str| {
             let (of, key) = name.split_once('.')?;
             match of {
                 "subject" => note_value(subject?, key),
@@ -515,7 +572,10 @@ impl<'a> Mapped<'a> {
                     .and_then(|q| scalar(&q.value)),
                 _ => None,
             }
-        });
+        };
+        let filled = self.mapping.fill(template, value);
+        // Kept even when the prefix is undeclared: a note's ID must not follow the mapping file.
+        let key = fill_text(template, value);
         if filled.is_none() {
             self.report.push(format!(
                 "{}: the graph of '{}' cannot be filled from '{template}'; the statement is in \
@@ -524,7 +584,7 @@ impl<'a> Mapped<'a> {
                 statement.predicate
             ));
         }
-        filled
+        (filled, key)
     }
 
     /// What an object is, for digests: its template IRI where it has one, so that two
@@ -549,9 +609,14 @@ impl<'a> Mapped<'a> {
                 .entry(statement.facts.source.as_str())
                 .or_default()
                 .insert((
-                    statement.predicate.clone(),
-                    self.object_key(&statement.facts.target),
-                    statement.graph.clone().unwrap_or_default(),
+                    self.mapping
+                        .predicate_key(self.predicates, &statement.facts.predicate),
+                    match &statement.facts.target {
+                        Target::Note(id) => format!("note:{id}"),
+                        Target::Concept { id, .. } => format!("concept:{id}"),
+                        Target::Unresolved(name) => format!("name:{name}"),
+                    },
+                    statement.graph_key.clone().unwrap_or_default(),
                 ));
         }
         for (id, named) in &self.notes {
@@ -588,6 +653,84 @@ impl<'a> Mapped<'a> {
             ),
             Target::Unresolved(_) => None,
         }
+    }
+
+    /// The IRI a term of a mapping row stands for: a concept of this folder, else the row's
+    /// `curie_map`, else a prefix of `mapping.json`, else an IRI as written.
+    fn row_term(&self, row: &Correspondence, term: &str) -> Option<String> {
+        let parts = term.split_once(':');
+        if let Some((scheme, id)) = parts {
+            let entity = crate::concepts::entity_id(scheme, id);
+            if let Some(uri) = self.concepts.get(&entity) {
+                return self.target_iri(&Target::Concept {
+                    id: format!("{scheme}:{id}"),
+                    uri: uri.clone(),
+                });
+            }
+        }
+        let declared = parts.and_then(|(prefix, rest)| {
+            let iri = row.prefixes.get(prefix).map(String::as_str).or_else(|| {
+                SSSOM_PREFIXES
+                    .iter()
+                    .find(|(name, _)| *name == prefix)
+                    .map(|(_, iri)| *iri)
+            })?;
+            Some(format!("{iri}{rest}"))
+        });
+        Some(declared.unwrap_or_else(|| self.mapping.expand(term))).filter(|iri| is_term(iri))
+    }
+
+    /// Each mapping row as a triple and a reified statement that says why it is there. A
+    /// negated row is never written as if it held.
+    fn correspondence_lines(&mut self) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut negated = 0usize;
+        for row in self.correspondences {
+            if row.negated {
+                negated += 1;
+                continue;
+            }
+            let terms = [
+                &row.subject,
+                &row.predicate,
+                &row.object,
+                &row.justification,
+            ]
+            .map(|term| self.row_term(row, term).ok_or_else(|| term.clone()));
+            let [Ok(subject), Ok(predicate), Ok(object), Ok(justification)] = &terms else {
+                let unknown = terms.into_iter().filter_map(std::result::Result::err);
+                for term in unknown {
+                    self.report.push(format!(
+                        "{}: '{term}' is no concept, IRI or declared prefix, so its mapping \
+                         is left out.",
+                        row.path
+                    ));
+                }
+                continue;
+            };
+            out.push(format!("<{subject}> <{predicate}> <{object}> ."));
+            let reifier = format!(
+                "<{}>",
+                self.mapping.minted(
+                    "mapping",
+                    &digest([subject, predicate, object, justification].map(String::as_str))
+                )
+            );
+            out.push(format!("{reifier} <{RDF}type> <{RDF}Statement> ."));
+            for (part, term) in [
+                ("subject", subject),
+                ("predicate", predicate),
+                ("object", object),
+            ] {
+                out.push(format!("{reifier} <{RDF}{part}> <{term}> ."));
+            }
+            out.push(format!("{reifier} <{JUSTIFICATION}> <{justification}> ."));
+        }
+        if negated > 0 {
+            self.report
+                .push(format!("Mappings marked Not, left out: {negated}."));
+        }
+        out
     }
 
     /// The identifier of one written statement: what it says, and what is said under it.
@@ -709,6 +852,15 @@ impl<'a> Mapped<'a> {
                     .map(|iri| format!("<{iri}>"))
                     .into_iter()
                     .collect(),
+                None if matches!(&qualifier.value, Value::String(_))
+                    && holds_link(&qualifier.value) =>
+                {
+                    self.report.push(format!(
+                        "Qualifier '{}' of '{}' links to no note or concept and is left out.",
+                        qualifier.key, statement.predicate
+                    ));
+                    Vec::new()
+                }
                 None => {
                     let property = self.mapping.properties.get(&qualifier.key);
                     self.value_terms(
@@ -749,16 +901,20 @@ impl<'a> Mapped<'a> {
             }
             for (key, value_type, value) in &note.properties {
                 // Links are relations, and are written as statements below.
-                if value_type == "link" || holds_link(value) {
+                if value_type == "link" {
                     continue;
                 }
+                let Some(value) = without_links(value) else {
+                    continue;
+                };
                 let predicate = self.mapping.property_iri(key, &mut self.report);
                 let property = self.mapping.properties.get(key);
-                for object in self.value_terms(key, value_type, value, property) {
+                for object in self.value_terms(key, value_type, &value, property) {
                     default.insert(format!("{subject} <{predicate}> {object} ."));
                 }
             }
         }
+        default.extend(self.correspondence_lines());
         let mut unresolved = 0usize;
         for index in 0..self.statements.len() {
             let statement = &self.statements[index];
@@ -816,6 +972,30 @@ fn holds_link(value: &Value) -> bool {
         Value::Array(items) => items.iter().any(holds_link),
         _ => false,
     }
+}
+
+/// The value with the links in it taken out, or `None` when nothing is left.
+fn without_links(value: &Value) -> Option<Value> {
+    match value {
+        Value::Array(items) => {
+            let kept: Vec<Value> = items.iter().filter_map(without_links).collect();
+            (!kept.is_empty()).then_some(Value::Array(kept))
+        }
+        _ => (!holds_link(value)).then(|| value.clone()),
+    }
+}
+
+/// An IRI a declaration may name. `prefix:name` reads as an IRI too, so one with no `//`
+/// after the colon is taken only under a scheme written that way; anything else is a prefix
+/// nobody declared.
+fn is_term(text: &str) -> bool {
+    const SCHEMES: [&str; 12] = [
+        "urn", "tag", "mailto", "doi", "info", "did", "ark", "tel", "geo", "file", "data", "isbn",
+    ];
+    is_iri(text)
+        && text.split_once(':').is_some_and(|(scheme, rest)| {
+            rest.starts_with("//") || SCHEMES.iter().any(|s| s.eq_ignore_ascii_case(scheme))
+        })
 }
 
 /// An absolute IRI that can stand between `<` and `>`.

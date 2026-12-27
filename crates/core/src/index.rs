@@ -138,6 +138,16 @@ pub struct Backlink {
     pub line: u32,
 }
 
+/// A note that cites a library work (REQ-LIB-09).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct CitingNote {
+    /// The vault-relative path of the citing note.
+    pub source_path: String,
+    pub article_id: String,
+    /// The 1-based source line of the citation.
+    pub line: u32,
+}
+
 /// One link written in a note, and the note it goes to.
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 pub struct OutgoingLink {
@@ -260,7 +270,7 @@ pub fn live_index_schema() -> &'static str {
 }
 
 /// Bump when the schema changes; an index with another version is rebuilt.
-const SCHEMA_VERSION: i64 = 50;
+const SCHEMA_VERSION: i64 = 51;
 /// A line this short that is in several places is not offered as moved
 /// (`docs/contracts/defaults.toml`).
 pub(crate) const SHORT_LINE_CHARS: usize = 20;
@@ -296,6 +306,8 @@ pub struct SyncReport {
     /// Detected by content hash: a note that disappeared and one that appeared with the
     /// same bytes in the same sync. The index keeps its identity (files.file_id).
     pub renamed: Vec<(String, String)>,
+    /// Notes that held text and now hold nothing (REQ-STO-15).
+    pub emptied: Vec<String>,
     /// Durable block IDs that disappeared during this pass, with exact candidates only.
     pub identity_reviews: Vec<IdentityReview>,
     pub unchanged: u32,
@@ -738,6 +750,19 @@ pub fn validate_vault(vault: &Vault) -> Result<ValidationReport> {
                 DiagnosticSeverity::Warning
             }),
             key: diagnostic.predicate,
+        });
+    }
+
+    let concepts = crate::concepts::ConceptRegistry::load(vault.root());
+    for problem in
+        crate::correspondences::Correspondences::load(vault.root()).problems_with(&concepts)
+    {
+        diagnostics.push(WorkspaceProblem {
+            path: problem.path,
+            code: problem.code.into(),
+            message: problem.message,
+            severity: Some(DiagnosticSeverity::Warning),
+            key: None,
         });
     }
 

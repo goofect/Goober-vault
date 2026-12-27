@@ -77,3 +77,4 @@ New decisions (not frozen legacy `D#`):
 - [A018](A018-identity-carried-between-revisions.md): Identity is carried between revisions
 - [A019](A019-one-schema.md): One schema, built from `docs/contracts/schema.sql`
 - [A020](A020-typed-links-and-note-ids.md): Typed links, and relations inside the note ID
+- [A021](A021-concept-mappings-are-sssom-files.md): Concept mappings are SSSOM files

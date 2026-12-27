@@ -9279,3 +9279,99 @@ fn the_inspector_derives_from_the_same_values_as_a_table() {
         ]
     );
 }
+
+#[test]
+fn board_columns_follow_the_declared_choices_whatever_the_row_order() {
+    let dir = audit_vault(&[
+        (
+            ".notes-app/schemas/fixture.schema.json",
+            r#"{"$id":"fixture","x-notes":{"match":[{"folder":"**"}]},"properties":{
+                  "state":{"type":"string","enum":["open","doing","done"]}
+                }}"#,
+        ),
+        (
+            ".notes-app/views/b.json",
+            r#"{"id":"b","name":"B","kind":"board","source":{"folder":"Group/**"},"group_by":"state"}"#,
+        ),
+        ("Group/A.md", "---\nstate: done\n---\n"),
+        ("Group/B.md", "no state\n"),
+        ("Group/C.md", "---\nstate: zed\n---\n"),
+        ("Group/D.md", "---\nstate: doing\n---\n"),
+        ("Group/E.md", "---\nstate: open\n---\n"),
+    ]);
+    let vault = Vault::open(dir.path()).unwrap();
+    let (_index_dir, mut index) = index_for(&dir);
+    index.sync(&vault).unwrap();
+    let result = index
+        .reader()
+        .unwrap()
+        .run_saved_view(
+            &vault,
+            &crate::views::SavedViewRequest {
+                id: "b".into(),
+                focused_note: None,
+                cursor: None,
+                page_size: 100,
+                today: "2026-12-07".into(),
+                view: None,
+                overrides: None,
+            },
+        )
+        .unwrap();
+    let columns = result
+        .groups
+        .iter()
+        .map(|group| group.value.as_ref().and_then(Value::as_str))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        columns,
+        [Some("open"), Some("doing"), Some("done"), Some("zed"), None]
+    );
+}
+
+#[test]
+fn notes_citing_a_work_are_listed_apart_from_note_links() {
+    let dir = sample();
+    fs::write(
+        dir.path().join("Citer.md"),
+        "[One](ref:reference-one/alpha) and [[Entry]].\n\n[Two](ref:reference-two/alpha)\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("Second.md"),
+        "[Alpha \\[one\\]](ref:reference-one/topics/alpha%20one)\n",
+    )
+    .unwrap();
+    let vault = Vault::open(dir.path()).unwrap();
+    let (_index_dir, mut index) = index_for(&dir);
+    index.sync(&vault).unwrap();
+    let reader = index.reader().unwrap();
+
+    let cited = || -> Vec<(String, String, u32)> {
+        reader
+            .citing_notes("reference-one")
+            .unwrap()
+            .into_iter()
+            .map(|c| (c.source_path, c.article_id, c.line))
+            .collect()
+    };
+    assert_eq!(
+        cited(),
+        [
+            ("Citer.md".into(), "alpha".into(), 1),
+            ("Second.md".into(), "topics/alpha one".into(), 1),
+        ]
+    );
+    // A citation is not a note link.
+    let from_citers = reader
+        .backlinks(&vault, "Group/Entry.md")
+        .unwrap()
+        .into_iter()
+        .filter(|link| link.source_path == "Citer.md")
+        .count();
+    assert_eq!(from_citers, 1);
+
+    fs::write(dir.path().join("Citer.md"), "No citation here.\n").unwrap();
+    index.sync(&vault).unwrap();
+    assert_eq!(cited().len(), 1);
+}

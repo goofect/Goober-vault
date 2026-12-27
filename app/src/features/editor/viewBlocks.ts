@@ -86,9 +86,9 @@ export function mountLiveViewBlock(container: HTMLElement, block: LiveViewBlock)
       await block.live.flush();
       return host.viewBlockRun({ path: block.path(), target: target(), sort, cursor, page_size: VIEW_BLOCK_PAGE_SIZE });
     },
-    save: async (sort) => {
+    save: async (sort, name) => {
       await block.live.flush();
-      return host.viewBlockSave({ path: block.path(), target: target(), sort });
+      return host.viewBlockSave({ path: block.path(), target: target(), sort, ...(name ? { name } : {}) });
     },
   });
 }

@@ -6,17 +6,20 @@ import { followLayoutTheme } from "./features/theme/layoutTheme";
 import { statusPlace } from "./features/metrics/statusSetting";
 import { lazy, Show, Suspense } from "solid-js";
 import { state } from "./state/vault";
-import { defineRelationRequest, defineTypeRequest, newConceptRequest } from "./features/definitions/dialogState";
+import { defineRelationRequest, defineTypeRequest, conceptCardRequest, newConceptRequest } from "./features/definitions/dialogState";
 import { libraryOpen } from "./features/library/state";
 import { lookPanelFor } from "./features/looks/looks";
 import { themeEditorOpen } from "./features/theme/editorOpen";
 import { arrangeOpen } from "./features/arrange/arrangeState";
+import { insertViewOpen } from "./features/views/insertViewState";
 
 const Arrange = lazy(() => import("./features/arrange/Arrange").then(({ Arrange: component }) => ({ default: component })));
 const Workspace = lazy(() => import("./features/workspace/Workspace").then(({ Workspace: component }) => ({ default: component })));
 const ConstructorPicker = lazy(() => import("./features/constructors/ConstructorPicker").then(({ ConstructorPicker: component }) => ({ default: component })));
+const InsertViewDialog = lazy(() => import("./features/views/InsertViewDialog").then(({ InsertViewDialog: component }) => ({ default: component })));
 const DefineRelationDialog = lazy(() => import("./features/definitions/DefineRelationDialog").then(({ DefineRelationDialog: component }) => ({ default: component })));
 const DefineTypeDialog = lazy(() => import("./features/definitions/DefineTypeDialog").then(({ DefineTypeDialog: component }) => ({ default: component })));
+const ConceptCardDialog = lazy(() => import("./features/definitions/ConceptCardDialog").then(({ ConceptCardDialog: component }) => ({ default: component })));
 const NewConceptDialog = lazy(() => import("./features/definitions/NewConceptDialog").then(({ NewConceptDialog: component }) => ({ default: component })));
 const ExtractDialog = lazy(() => import("./features/extract/ExtractDialog").then(({ ExtractDialog: component }) => ({ default: component })));
 const LayoutEditor = lazy(() => import("./features/workspace/LayoutEditor").then(({ LayoutEditor: component }) => ({ default: component })));
@@ -62,6 +65,11 @@ export function App() {
       <Suspense>
         <ConstructorPicker />
       </Suspense>
+      <Show when={insertViewOpen()}>
+        <Suspense>
+          <InsertViewDialog />
+        </Suspense>
+      </Show>
       <Show when={defineRelationRequest()}>
         <Suspense>
           <DefineRelationDialog />
@@ -70,6 +78,11 @@ export function App() {
       <Show when={defineTypeRequest()}>
         <Suspense>
           <DefineTypeDialog />
+        </Suspense>
+      </Show>
+      <Show when={conceptCardRequest()}>
+        <Suspense>
+          <ConceptCardDialog />
         </Suspense>
       </Show>
       <Show when={newConceptRequest()}>

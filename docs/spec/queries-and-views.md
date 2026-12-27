@@ -12,6 +12,8 @@ The built-ins are listed in `REQ-VUE-03`. `today()` and `days_between(a, b)` wor
 
 A file in `.notes-app/views/` declares a `table`, `list`, `board`, `tree`, or `graph` view (`REQ-VUE-05`). Column and sort changes stay with the panel until "Save as view" (`REQ-VUE-10`). An app write updates open views at once (`REQ-VUE-16`).
 
+A view block's "Save as view" asks for a name when the block has none. A member an inline spec does not have, such as a misspelled one, is named in a note on the block.
+
 Graph views also draw inferred note-to-note edges, one per predicate, source, and target, dashed, and only between rows the view matched (`REQ-VUE-19`). Tree views keep stored edges unless the person turns inferred ones on.
 
 ## Views without a file
@@ -25,6 +27,8 @@ A `board` panel needs a saved view, because a layout panel declares no grouping 
 `predicate` is required unless it comes from `source.view`. `dir` is `incoming` or `outgoing`, and defaults to `incoming`. `depth` defaults to the predicate's `max_depth`, or 12 (`REQ-VUE-08`). A node with several parents shows "also under N" (`REQ-VUE-09`).
 
 A `tree` panel that follows focus may omit `source`; it then shows the tree under the open note.
+
+A tree in a note's `view` block roots at that note. When the note takes no part in the relation, or is outside the view's source, it shows every branch instead, starting from the notes with nothing above them.
 
 ## Opening entries
 
@@ -53,6 +57,8 @@ A list with no rows says so in one line. A read in progress shows its line only 
 ## View controls
 
 A saved view carries its controls in one row: columns, sort, filter, reset columns and save as view. Each is an icon, with its name in the tooltip and as its accessible label (`REQ-VUE-29`). Columns and sort open a small menu under the icon. Save opens a form for the name and ID. These take the theme's menu, control and accent values, and a menu scrolls rather than run past the bottom of its panel (`REQ-VUE-31`).
+
+The command "Insert a view" asks for the kind, an optional name and folder, and what the kind needs (a board's column property, a tree's or graph's relation), then writes the `view` block into the open note (`REQ-VUE-34`).
 
 A list or a table also has a switch to the other one (`REQ-VUE-32`). It redraws the rows already read and writes nothing. The choice lasts while the panel shows that view; "Save as view" writes it as the new view's kind.
 

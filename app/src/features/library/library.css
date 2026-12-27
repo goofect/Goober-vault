@@ -109,6 +109,7 @@
   .library-work-meta,
   .library-license,
   .library-article-foot { color: var(--text-secondary); font-size: 0.9em; }
+  .library-citing ul { max-height: 30vh; overflow: auto; margin: var(--space) 0; padding: 0; list-style: none; }
   .library-work-meta { display: flex; flex-wrap: wrap; gap: calc(2 * var(--space)); }
   .library-snippet { margin: var(--space) 0; }
   .library-snippet mark { background: var(--selection); color: inherit; }

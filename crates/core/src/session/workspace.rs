@@ -76,6 +76,22 @@ impl VaultSession {
             }
         }));
 
+        let mappings = crate::correspondences::Correspondences::load(&self.shared.root);
+        if !mappings.rows.is_empty() || !mappings.problems.is_empty() {
+            problems.extend(
+                mappings
+                    .problems_with(&self.concept_registry())
+                    .into_iter()
+                    .map(|problem| crate::metadata::WorkspaceProblem {
+                        path: problem.path,
+                        code: problem.code.into(),
+                        message: problem.message,
+                        severity: Some(crate::metadata::DiagnosticSeverity::Warning),
+                        key: None,
+                    }),
+            );
+        }
+
         let vault = self.vault();
         let reader = self.shared.reader.lock().unwrap();
         problems.extend(reader.workspace_metadata_problems()?);
@@ -167,7 +183,13 @@ impl VaultSession {
             .notes()
             .map(|note| note.path.clone())
             .collect::<HashSet<_>>();
-        let carrying = self.shared.catalog.carrying_note_ids();
+        let mut carrying = self.shared.catalog.carrying_note_ids();
+        // A card is as good a reason to ask where a note went as a value (REQ-IDN-14).
+        carrying.extend(
+            self.shared
+                .canvas_card_ids()
+                .filter_map(|id| self.shared.catalog.resolve_identity(&id).ok()),
+        );
         let mut reviews = Vec::new();
         for identity in self.shared.catalog.note_identity_records() {
             if (!identity.orphaned && current_paths.contains(&identity.path))
