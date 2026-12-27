@@ -845,3 +845,13 @@ fn a_link_written_as_a_property_shows_on_both_notes() {
         ]
     );
 }
+
+#[test]
+fn a_name_that_differs_only_in_case_from_another_is_refused() {
+    let mut f = Fixture::new(&[("Alpha.md", ""), ("Beta.md", "")]);
+    assert!(matches!(
+        f.rename("Beta.md", "alpha.md"),
+        Err(Error::AlreadyExists(_))
+    ));
+    assert!(f.rename("Beta.md", "beta.md").is_ok());
+}

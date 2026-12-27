@@ -1,6 +1,8 @@
 //! Thin Tauri Host API over the window-independent notes-core.
 
 pub mod bindings;
+#[cfg(target_os = "macos")]
+mod mac_text;
 mod constructor_create {
     use tauri::State;
     use tauri::async_runtime::spawn_blocking;
@@ -462,6 +464,8 @@ fn index_location_needed(error: &dyn std::fmt::Display) -> HostError {
 }
 
 pub fn run(started: Instant) {
+    #[cfg(target_os = "macos")]
+    mac_text::keep_typed_text();
     let (frame_changed, frame_changes) = std::sync::mpsc::channel();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())

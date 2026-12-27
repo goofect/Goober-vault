@@ -377,3 +377,40 @@ fn attribute_values<'a>(html: &'a str, name: &str) -> Vec<&'a str> {
         .filter_map(|rest| rest.split('"').next())
         .collect()
 }
+
+// REQ-PAT-11: the three Comrak cases the dialect depends on.
+#[test]
+fn a_link_in_a_padded_table_cell_keeps_its_own_byte_range() {
+    let source = "| a | b |\n| --- | --- |\n|    x    |  see [[Alpha\\|shown]] here  |\n";
+    let links = analyze(source).links;
+    assert_eq!(links.len(), 1);
+    let link = &links[0];
+    assert_eq!(
+        &source[link.start as usize..link.end as usize],
+        "[[Alpha\\|shown]]"
+    );
+}
+
+#[test]
+fn a_wikilink_after_same_line_display_math_is_still_a_link() {
+    let source = "$$a_1 + [b]$$ then [[Alpha]] and [[Beta]]\n";
+    let links = analyze(source).links;
+    let targets = links
+        .iter()
+        .map(|link| link.target.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(targets, ["Alpha", "Beta"]);
+    for link in &links {
+        assert!(source[link.start as usize..link.end as usize].starts_with("[["));
+    }
+}
+
+#[test]
+fn every_wikilink_in_a_front_matter_list_is_a_link() {
+    let source = "---\nrelated:\n  - \"[[Alpha]]\"\n  - \"[[Beta]]\"\nmore: [\"[[Gamma]]\", \"[[Delta]]\"]\n---\nbody\n";
+    let spelled = crate::link_source::note_property_links(source)
+        .iter()
+        .map(|link| &source[link.path.clone()])
+        .collect::<Vec<_>>();
+    assert_eq!(spelled, ["Alpha", "Beta", "Gamma", "Delta"]);
+}

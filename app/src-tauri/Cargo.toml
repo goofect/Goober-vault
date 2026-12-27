@@ -27,6 +27,10 @@ sysinfo = "0.40.5"
 rusqlite.workspace = true
 ts-rs.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# NSUserDefaults, to keep typed quotes and dashes. Already in the lockfile through tauri.
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString", "NSUserDefaults"] }
+
 [dev-dependencies]
 tempfile.workspace = true
 wat.workspace = true

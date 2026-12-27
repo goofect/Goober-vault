@@ -258,7 +258,7 @@ The app's SQLite databases (`index.sqlite`, `drafts.sqlite`) MUST be kept in a l
 
 The app's SQLite databases MUST NOT be kept inside a sync-managed folder.
 
-- **Done when:** A test to write shows that an index folder inside a declared sync root is refused.
+- **Done when:** `declared_sync_root_is_reported_by_session_startup` passes.
 - **Approval:** approved
 - **Detail:** [Storage and sync](spec/storage-and-sync.md#where-the-databases-live)
 
@@ -362,7 +362,7 @@ Placeholder files MUST hydrate on demand with bounded concurrency and visible pr
 
 A suspicious 0-byte overwrite MUST be flagged, without silently wiping the note's index history.
 
-- **Done when:** A test to write empties an indexed note from outside and sees a flag.
+- **Done when:** `a_note_emptied_from_outside_is_flagged_until_it_has_text_again` passes.
 - **Approval:** approved
 - **Detail:** [Storage and sync](spec/storage-and-sync.md#cloud-placeholders)
 
@@ -426,7 +426,7 @@ A workspace backup MUST be verified with BLAKE3 and MUST leave out device-local 
 
 The app MUST warn when edits made on offline Syncthing devices may have corrupted metadata spread across several files.
 
-- **Done when:** A test to write builds such a vault and sees the warning.
+- **Done when:** `syncthing_conflict_copies_among_app_files_are_warned_about` passes.
 - **Approval:** approved
 - **Detail:** [Storage and sync](spec/storage-and-sync.md#conflict-copies)
 
@@ -837,7 +837,7 @@ Constructor templates (`{{slug}}`, `{{title}}`, `{{property}}`) MUST substitute 
 
 Tests MUST cover table `sourcepos`, same-line `$$...$$` followed by wikilinks, and frontmatter wikilink lists.
 
-- **Done when:** A test to write holds one fixture for each of the three cases.
+- **Done when:** `a_link_in_a_padded_table_cell_keeps_its_own_byte_range`, `a_wikilink_after_same_line_display_math_is_still_a_link`, `every_wikilink_in_a_front_matter_list_is_a_link` pass.
 - **Approval:** approved
 - **Detail:** [Patching and moves](spec/patching-and-moves.md#the-patcher)
 
