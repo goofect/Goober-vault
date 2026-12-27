@@ -8851,6 +8851,97 @@ fn the_first_and_last_undeclared_relation_come_and_go_incrementally() {
     assert_eq!(cached, 0);
 }
 
+/// The inspector edits a list by position, so what a note writes must reach it unchanged.
+#[test]
+fn what_points_at_a_note_never_joins_the_value_it_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join(".notes-app")).unwrap();
+    fs::write(
+        dir.path().join(".notes-app/predicates.json"),
+        r#"{"parent":{"inverse":"child"}}"#,
+    )
+    .unwrap();
+    for (name, text) in [
+        (
+            "Delta.md",
+            "---\nowner:\n  - \"[[Zed]]\"\n  - \"[[Gamma]]\"\n---\n",
+        ),
+        ("Eta.md", "---\nowner: \"[[Delta]]\"\n---\n"),
+        (
+            "Item.md",
+            "---\nchild:\n  - \"[[Zed]]\"\n  - \"[[Gamma]]\"\n---\n",
+        ),
+        ("Early.md", "---\nparent: \"[[Item]]\"\n---\n"),
+        ("Gamma.md", "Body.\n"),
+        ("Zed.md", "Body.\n"),
+    ] {
+        fs::write(dir.path().join(name), text).unwrap();
+    }
+    let vault = Vault::open(dir.path()).unwrap();
+    let (_index_dir, mut index) = index_for(&dir);
+    index.sync(&vault).unwrap();
+    let reader = index.reader().unwrap();
+    let rows = |path: &str, key: &str| {
+        reader
+            .property_inspector_with_context(&vault, path, None, None, "2026-12-24")
+            .unwrap()
+            .properties
+            .into_iter()
+            .filter(|property| property.key == key)
+            .map(|property| {
+                (
+                    property.origin == PropertyOrigin::Virtual,
+                    property.value.unwrap(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let json = |value: &[&str]| serde_json::json!(value);
+
+    let written = json(&["[[Zed]]", "[[Gamma]]"]);
+    // Undeclared: what points here is listed under the same name, beside the written value.
+    assert_eq!(
+        rows("Delta.md", "owner"),
+        vec![(false, written.clone()), (true, json(&["[[Eta]]"]))]
+    );
+    // Declared inverse: the same, although queries read both together.
+    assert_eq!(
+        rows("Item.md", "child"),
+        vec![(false, written.clone()), (true, json(&["[[Early]]"]))]
+    );
+    assert_eq!(
+        rows("Gamma.md", "owner"),
+        vec![(true, json(&["[[Delta]]"]))]
+    );
+
+    let page = reader
+        .query(
+            &vault,
+            &QueryRequest {
+                scope: QueryScope::Notes,
+                filters: Vec::new(),
+                formula_ids: Vec::new(),
+                cursor: None,
+                page_size: 10,
+                today: "2026-12-24".into(),
+                note: None,
+            },
+        )
+        .unwrap();
+    let cell = |note: &str, key: &str| {
+        let row = page.rows.iter().find(|row| row.note == note).unwrap();
+        let found = row.properties.iter().find(|property| property.key == key);
+        found.unwrap().value.clone().unwrap()
+    };
+    // An undeclared relation is plain, so a table shows only what the note writes.
+    assert_eq!(cell("Delta.md", "owner"), written);
+    assert_eq!(
+        cell("Item.md", "child"),
+        json(&["[[Early]]", "[[Gamma]]", "[[Zed]]"])
+    );
+    assert_eq!(cell("Gamma.md", "owner"), json(&["[[Delta]]"]));
+}
+
 fn indexed_id(index: &Index, path: &str) -> String {
     index
         .conn

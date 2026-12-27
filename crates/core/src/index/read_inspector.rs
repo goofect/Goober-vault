@@ -600,13 +600,12 @@ where
                 field.computed = true;
             }
         }
-        if matches!(inspector.target, crate::metadata::PropertyTarget::File) {
-            self.add_virtual_relation_properties(
-                path,
-                &metrics.relations,
-                &mut inspector.properties,
-            );
-        }
+        let beside = match inspector.target {
+            crate::metadata::PropertyTarget::File => {
+                self.add_relation_rows(path, &metrics.relations, &mut inspector.properties)
+            }
+            crate::metadata::PropertyTarget::Block(_) => Vec::new(),
+        };
         self.add_relation_diagnostics(path, &metrics.relations, &mut inspector.properties);
         let request = QueryRequest {
             scope: QueryScope::Notes,
@@ -636,6 +635,8 @@ where
                 known_properties: known_rule_properties.as_ref(),
             },
         )?;
+        // Last, so that rules and diagnostics above read the value the note holds.
+        inspector.properties.extend(beside);
         let matched_schema_ids = {
             let mut stmt = self.conn.prepare_cached(
                 "SELECT schema_id FROM schema_matches WHERE file_id=?1 ORDER BY ordinal",
