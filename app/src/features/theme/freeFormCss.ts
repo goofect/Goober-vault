@@ -18,7 +18,7 @@ const [cssOn, setCssOn] = createSignal(false);
 /** This device applies the vault's own stylesheet. */
 export const freeFormCssOn = cssOn;
 
-// Its own way back, which the stylesheet cannot reach (REQ-WRK-61).
+// Its own way back, which the stylesheet cannot reach (REQ-WRK-63).
 installGuard(() => applied !== null, () => void setFreeFormCssEnabled(false).catch((error: unknown) =>
   setState("error", `Free-form CSS could not be turned off: ${errorText(error)}`)));
 

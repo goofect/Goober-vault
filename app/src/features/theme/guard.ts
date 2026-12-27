@@ -1,4 +1,4 @@
-// The way back that a person's own CSS cannot reach (REQ-WRK-61). The panel lives in a closed
+// The way back that a person's own CSS cannot reach (REQ-WRK-63). The panel lives in a closed
 // shadow root, where the page's selectors do not match, and its shortcut is read before any
 // other key handler and from no keymap file.
 

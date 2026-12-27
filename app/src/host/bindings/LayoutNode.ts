@@ -10,6 +10,6 @@ export type LayoutNode = { "node_type": "split", id: string, direction: LayoutDi
  */
 look?: string,
 /**
- * The names the person gives it, for their own CSS (REQ-WRK-62).
+ * The names the person gives it, for their own CSS (REQ-WRK-64).
  */
 hooks?: Array<string>, } | { "node_type": "placeholder", id: string | null, type_name: string | null, message: string, raw: unknown, };

@@ -285,7 +285,7 @@ export function createArrangeSession(size: Accessor<{ w: number; h: number }>) {
   const rename = (name: string) => files(async () => {
     if (name.trim()) await editOnce({ op: "set_layout_name", name: name.trim() }, false);
   });
-  /** The names a space or piece has for the person's own CSS, as its file has them (REQ-WRK-62). */
+  /** The names a space or piece has for the person's own CSS, as its file has them (REQ-WRK-64). */
   const namesAt = (at: Path | undefined): string[] => {
     const text = base()?.text;
     if (!text || !at) return [];

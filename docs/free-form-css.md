@@ -238,21 +238,21 @@ Five independent ways back, so one failing does not strand the user:
 
 ### The protected panel
 
-The panel is the one part of the app your CSS cannot reach (`REQ-WRK-61`). It lives in a closed shadow root, where the page's selectors do not match, uses the system's own colors so that no token changes it, and is outside `body`. It is a modal dialog, so it lies over the palette. The shortcut is read before any other key handler and is not in `keymap.json`, so a shared vault cannot move it. The palette can be styled, so a rule can hide what is in it; this panel cannot be.
+The panel is the one part of the app your CSS cannot reach (`REQ-WRK-63`). It lives in a closed shadow root, where the page's selectors do not match, uses the system's own colors so that no token changes it, and is outside `body`. It is a modal dialog, so it lies over the palette. The shortcut is read before any other key handler and is not in `keymap.json`, so a shared vault cannot move it. The palette can be styled, so a rule can hide what is in it; this panel cannot be.
 
 It is only the way back. The rest of the app is not behind a shadow root, because that would keep your CSS out as well. A note's own HTML cannot carry `data-part`, `data-layer`, `data-hook` or the other attributes the app finds its parts by, so a note cannot pose as a part of the window.
 
 ## 18. Hooks contract
 
-These attributes are the supported way to select app parts. The build provides them, and a test asserts each one exists. The window's frame and what lies over it carry no class names of their own (`REQ-WRK-63`): a rule written for an earlier build, such as `.workspace-main` or `.status-bar`, now matches nothing and has to use the attribute. What a panel or a dialog holds still has class names, which are not a contract. Class names inside CodeMirror (`.cm-*`) and generated class names work today but are not a contract and may change between releases.
+These attributes are the supported way to select app parts. The build provides them, and a test asserts each one exists. The window's frame and what lies over it carry no class names of their own (`REQ-WRK-65`): a rule written for an earlier build, such as `.workspace-main` or `.status-bar`, now matches nothing and has to use the attribute. What a panel or a dialog holds still has class names, which are not a contract. Class names inside CodeMirror (`.cm-*`) and generated class names work today but are not a contract and may change between releases.
 
 | Attribute | Values |
 | ----- | ----- |
 | `data-part` | The frame: `workbench`, `shell` (where the spaces are), `main`, `dock`, `space`, `pane`, `pane-shell`, `pane-tools`, `pane-body`, `floating-layer`, `tab`, `statusbar`. What it holds: `titlebar`, `sidebar`, `editor`, `notetabs`, `notenav`, `start` (the buttons on an empty screen). Over it: `palette`, `palette-options`, `palette-option`, `menu`, `menu-item`, `tooltip` (the name of a picture button) |
 | `data-dialog` | Which dialog: `palette`, `constructor`, `definition`, `migration` |
 | `data-side`, `data-folded`, `data-floating` | A dock's side (`left`, `right`, `top`, `bottom`), a closed dock, and a space that floats |
-| `data-layer` | The window's four layers (`REQ-WRK-60`): `backdrop` (behind everything, empty, for you to paint), `shell` (the frame of spaces and the status bar), `panel` (each space, floating ones too), `overlay` (floating pieces together, menus, tooltips, dialogs, the palette, the style and theme panels, the library) |
-| `data-hook` | The names you gave a space, a dock or a floating piece, in Arrange under "CSS names" or in the layout file as `"hooks": ["alpha"]` (`REQ-WRK-62`). Select with `[data-hook~="alpha"]` |
+| `data-layer` | The window's four layers (`REQ-WRK-62`): `backdrop` (behind everything, empty, for you to paint), `shell` (the frame of spaces and the status bar), `panel` (each space, floating ones too), `overlay` (floating pieces together, menus, tooltips, dialogs, the palette, the style and theme panels, the library) |
+| `data-hook` | The names you gave a space, a dock or a floating piece, in Arrange under "CSS names" or in the layout file as `"hooks": ["alpha"]` (`REQ-WRK-64`). Select with `[data-hook~="alpha"]` |
 | `data-layout` | The id of the layout in use, on the workbench. Absent for the built-in one |
 | `data-panel-kind` | The closed panel kinds: `editor`, `file_tree`, `record`, `list`, `table`, `board`, `tree`, `diagnostics`, `canvas`, `search`, `tags`, `outline`, `links`, `buttons`, `heading`, `text`, `picture`, `line`, `ornament` (D31) |
 | `data-active-theme` | The active theme's id, on `:root`. Absent for the built-in look |
