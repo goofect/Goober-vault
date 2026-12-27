@@ -11033,3 +11033,227 @@ fn a_view_panel_without_an_id_of_its_own_loads() {
     assert_eq!(result.view_id, panel_id);
     assert_eq!(result.page.rows.len(), 1);
 }
+
+/// A board-and-graph vault whose one note, A.md, holds `front` with CRLF line endings.
+fn empty_property_fixture(front: &str, cardinality: &str) -> (tempfile::TempDir, String) {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join(".notes-app/views")).unwrap();
+    fs::write(
+        dir.path().join(".notes-app/views/board.json"),
+        r#"{"id":"board","name":"Board","kind":"board","source":"notes",
+            "group_by":"status","on_drop":{"set":"status"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join(".notes-app/views/graph.json"),
+        r#"{"id":"graph","name":"Graph","kind":"graph","source":"notes",
+            "on_connect":{"predicate":"related"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join(".notes-app/predicates.json"),
+        format!(r#"{{"related":{{"cardinality":"{cardinality}"}}}}"#),
+    )
+    .unwrap();
+    let note = format!("---\r\n{front}\r\nowner: Alpha\r\n---\r\nA note.\r\n");
+    fs::write(dir.path().join("A.md"), &note).unwrap();
+    fs::write(dir.path().join("B.md"), "B note.\n").unwrap();
+    (dir, note)
+}
+
+#[test]
+fn saved_view_drop_fills_a_property_written_with_no_value() {
+    let (dir, note) = empty_property_fixture("status:", "many");
+    let (_index_dir, session, _events) = open(&dir);
+    let base = session.read_note_source("A.md").unwrap().revision;
+
+    let outcome = session
+        .saved_view_write_back(crate::views::SavedViewWriteBack::Drop {
+            view_id: "board".into(),
+            note_path: "A.md".into(),
+            base,
+            target: PropertyTarget::File,
+            value: Value::String("done".into()),
+        })
+        .unwrap();
+
+    assert!(matches!(
+        outcome,
+        crate::views::SavedViewWriteBackOutcome::Saved { .. }
+    ));
+    assert_eq!(
+        fs::read_to_string(dir.path().join("A.md")).unwrap(),
+        note.replace("status:", "status: done")
+    );
+}
+
+#[test]
+fn saved_view_connect_fills_a_relation_written_with_no_value() {
+    for (cardinality, written) in [
+        ("many", r#"related: ["[[B]]"]"#),
+        ("one", r#"related: "[[B]]""#),
+    ] {
+        let (dir, note) = empty_property_fixture("related:", cardinality);
+        let (_index_dir, session, _events) = open(&dir);
+        let base = session.read_note_source("A.md").unwrap().revision;
+
+        let outcome = session
+            .saved_view_write_back(connect_request("A.md", "B.md", base))
+            .unwrap_or_else(|error| panic!("{cardinality}: {error}"));
+
+        assert!(matches!(
+            outcome,
+            crate::views::SavedViewWriteBackOutcome::Saved { .. }
+        ));
+        assert_eq!(
+            fs::read_to_string(dir.path().join("A.md")).unwrap(),
+            note.replace("related:", written),
+            "{cardinality}"
+        );
+    }
+}
+
+/// Gives `key` app storage on every note of an empty-property fixture.
+fn declare_app_storage(dir: &tempfile::TempDir, key: &str) {
+    fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
+    fs::write(
+        dir.path().join(".notes-app/schemas/item.schema.json"),
+        format!(
+            r#"{{"$id":"item_schema","x-notes":{{"match":[{{"folder":"**"}}]}},
+                "properties":{{"{key}":{{"x-notes":{{"storage":"app"}}}}}}}}"#
+        ),
+    )
+    .unwrap();
+}
+
+fn status_drop(base: Revision) -> crate::views::SavedViewWriteBack {
+    crate::views::SavedViewWriteBack::Drop {
+        view_id: "board".into(),
+        note_path: "A.md".into(),
+        base,
+        target: PropertyTarget::File,
+        value: Value::String("done".into()),
+    }
+}
+
+#[test]
+fn saved_view_write_back_refuses_an_empty_property_that_also_has_an_app_value() {
+    for key in ["status", "related"] {
+        let (dir, note) = empty_property_fixture(&format!("{key}:"), "many");
+        declare_app_storage(&dir, key);
+        let (_index_dir, session, _events) = open(&dir);
+        session
+            .set_app_property("A.md", key, Value::String("app".into()), &[])
+            .unwrap();
+        session.wait_for_index_barrier().unwrap();
+        let base = session.read_note_source("A.md").unwrap().revision;
+
+        let request = if key == "status" {
+            status_drop(base)
+        } else {
+            connect_request("A.md", "B.md", base)
+        };
+        let error = session.saved_view_write_back(request).unwrap_err();
+
+        assert!(
+            error.to_string().contains("duplicate values"),
+            "{key}: {error}"
+        );
+        assert_eq!(fs::read_to_string(dir.path().join("A.md")).unwrap(), note);
+    }
+}
+
+#[test]
+fn saved_view_connect_takes_the_relation_from_the_file_while_the_index_lags() {
+    for (cardinality, outside, written) in [
+        // Removed outside the app: it must not come back.
+        ("many", "owner: Alpha", "related: [\"[[B]]\"]"),
+        ("one", "owner: Alpha", "related: \"[[B]]\""),
+        // Changed outside the app: the new link must not be lost.
+        (
+            "many",
+            "related: [\"[[D]]\"]\r\nowner: Alpha",
+            "related: [\"[[D]]\",\"[[B]]\"]",
+        ),
+    ] {
+        let (dir, _) = empty_property_fixture("related: [\"[[C]]\"]", cardinality);
+        let (_index_dir, session, _events) = open(&dir);
+        session.wait_for_index_barrier().unwrap();
+        // Dropped before the session, which waits for the index writer.
+        let _paused = session.writer_lock().unwrap();
+        let changed = format!("---\r\n{outside}\r\n---\r\nA note.\r\n");
+        fs::write(dir.path().join("A.md"), changed).unwrap();
+        let base = session.read_note_source("A.md").unwrap().revision;
+
+        let outcome = session
+            .saved_view_write_back(connect_request("A.md", "B.md", base))
+            .unwrap_or_else(|error| panic!("{cardinality}: {error}"));
+
+        assert!(matches!(
+            outcome,
+            crate::views::SavedViewWriteBackOutcome::Saved { .. }
+        ));
+        let saved = fs::read_to_string(dir.path().join("A.md")).unwrap();
+        assert!(saved.contains(written), "{cardinality}: {saved}");
+        assert!(!saved.contains("[[C]]"), "{cardinality}: {saved}");
+    }
+}
+
+#[test]
+fn saved_view_connect_does_not_copy_an_app_value_into_markdown() {
+    for cardinality in ["many", "one"] {
+        let (dir, note) = empty_property_fixture("status: todo", cardinality);
+        let (_index_dir, session, _events) = open(&dir);
+        session
+            .set_app_property("A.md", "related", Value::String("[[C]]".into()), &[])
+            .unwrap();
+        session.wait_for_index_barrier().unwrap();
+        let base = session.read_note_source("A.md").unwrap().revision;
+
+        let result = session.saved_view_write_back(connect_request("A.md", "B.md", base));
+
+        assert!(result.is_err(), "{cardinality}: {result:?}");
+        assert_eq!(fs::read_to_string(dir.path().join("A.md")).unwrap(), note);
+    }
+}
+
+#[test]
+fn saved_view_connect_stores_an_app_relation_for_a_note_that_stopped_being_utf8() {
+    let (dir, _) = empty_property_fixture("status: todo", "many");
+    declare_app_storage(&dir, "related");
+    let (_index_dir, session, _events) = open(&dir);
+    session.wait_for_index_barrier().unwrap();
+    // The index still says where `related` is stored; dropped before the session.
+    let _paused = session.writer_lock().unwrap();
+    fs::write(dir.path().join("A.md"), b"A note.\n\xff\n").unwrap();
+    let base = session.read_note_source("A.md").unwrap().revision;
+
+    let outcome = session
+        .saved_view_write_back(connect_request("A.md", "B.md", base))
+        .unwrap();
+
+    assert!(matches!(
+        outcome,
+        crate::views::SavedViewWriteBackOutcome::Saved { .. }
+    ));
+    assert_eq!(
+        fs::read(dir.path().join("A.md")).unwrap(),
+        b"A note.\n\xff\n"
+    );
+}
+
+#[test]
+fn saved_view_drop_from_a_stale_revision_conflicts_when_the_file_cannot_be_read_as_text() {
+    let (dir, _) = empty_property_fixture("topic: Alpha", "many");
+    let (_index_dir, session, _events) = open(&dir);
+    let base = session.read_note_source("A.md").unwrap().revision;
+    fs::write(dir.path().join("A.md"), b"\xff\n").unwrap();
+
+    let outcome = session.saved_view_write_back(status_drop(base)).unwrap();
+
+    assert!(matches!(
+        outcome,
+        crate::views::SavedViewWriteBackOutcome::Conflict { .. }
+    ));
+    assert_eq!(fs::read(dir.path().join("A.md")).unwrap(), b"\xff\n");
+}

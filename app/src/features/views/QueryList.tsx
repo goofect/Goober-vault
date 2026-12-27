@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Show, onMount } from "solid-js";
 import { createVirtualizer, defaultRangeExtractor } from "@tanstack/solid-virtual";
 import type { QueryRow, SavedViewField, SavedViewSpec } from "../../host";
 import { onAppearanceChange } from "../../state/appearance";
@@ -16,7 +16,9 @@ export function QueryList(props: {
   rows: readonly QueryRow[];
   onOpenEntry?: (row: QueryRow) => void;
 }) {
-  let scroller!: HTMLDivElement;
+  // A signal, so the virtualizer moves to each new scroller: it comes and goes with the rows.
+  // Set once mounted: before that the element belongs to no window and cannot be observed.
+  const [scroller, setScroller] = createSignal<HTMLDivElement>();
   const listId = `query-list-${++nextListId}`;
   const [focusedEntityId, setFocusedEntityId] = createSignal<string | null>(null);
   let lastFocusedIndex = 0;
@@ -28,7 +30,7 @@ export function QueryList(props: {
   const rowHeight = () => Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--list-row-height"));
   const virtual = createVirtualizer({
     get count() { return props.rows.length; },
-    getScrollElement: () => scroller,
+    getScrollElement: () => scroller() ?? null,
     estimateSize: rowHeight,
     overscan: 12,
     getItemKey: (index) => props.rows[index]?.entity_id ?? index,
@@ -64,7 +66,6 @@ export function QueryList(props: {
     }
 
     lastFocusedIndex = index;
-    virtual.scrollToIndex(index, { align: "auto" });
   });
 
   function optionId(row: QueryRow) {
@@ -73,7 +74,10 @@ export function QueryList(props: {
 
   function moveFocus(index: number) {
     const row = props.rows[index];
-    if (row) setFocusedEntityId(row.entity_id);
+    if (!row) return;
+    setFocusedEntityId(row.entity_id);
+    // Only a move by the person scrolls: rows read again leave the view where it is.
+    virtual.scrollToIndex(index, { align: "auto" });
   }
 
   function onKeyDown(event: KeyboardEvent) {
@@ -113,7 +117,7 @@ export function QueryList(props: {
     <section class="query-list-shell" aria-label={props.view.name}>
       <Show when={props.rows.length > 0} fallback={<PanelNotice kind="empty" class="query-list-empty" text="No entries." />}>
         <div
-          ref={scroller}
+          ref={(element) => onMount(() => setScroller(element))}
           class="query-list-scroll"
           role="listbox"
           aria-label={props.view.name}
@@ -123,42 +127,44 @@ export function QueryList(props: {
         >
           <div class="query-list-canvas" style={{ height: `${virtual.getTotalSize()}px` }}>
             <For each={virtualItems()}>
-              {(item) => {
-                const row = () => props.rows[item.index];
-                return (
-                  <div
-                    id={optionId(row())}
-                    class="query-list-option"
-                    role="option"
-                    aria-posinset={item.index + 1}
-                    aria-setsize={props.rows.length}
-                    aria-selected={focusedEntityId() === row().entity_id}
-                    aria-label={accessibleName(row())}
-                    data-style={ruleStyleTags(row().rules, "row")}
-                    style={{ transform: `translateY(${item.start}px)`, ...ruleStyleVariables(row().rules, "row") }}
-                    onClick={() => {
-                      setFocusedEntityId(row().entity_id);
-                      scroller.focus();
-                      props.onOpenEntry?.(row());
-                    }}
-                  >
-                    <span class="query-list-entry-cell">
-                      <span class="query-list-entry">{fileName(row().note)}</span>
-                      <Show when={folderName(row().note)}>{(folder) => <span class="query-list-path">{folder()}</span>}</Show>
-                    </span>
-                    <span class="query-list-fields">
-                      <For each={secondaryFields(props.view.fields)}>
-                        {(field) => (
-                          <span class="query-list-field">
-                            <span class="query-list-field-name">{fieldLabel(field)}</span>
-                            <span>{fieldValue(row(), field)}</span>
-                          </span>
-                        )}
-                      </For>
-                    </span>
-                  </div>
-                );
-              }}
+              {(item) => (
+                // rows can shrink before the virtualizer drops the item: no row, no element.
+                <Show when={props.rows[item.index]}>
+                  {(row) => (
+                    <div
+                      id={optionId(row())}
+                      class="query-list-option"
+                      role="option"
+                      aria-posinset={item.index + 1}
+                      aria-setsize={props.rows.length}
+                      aria-selected={focusedEntityId() === row().entity_id}
+                      aria-label={accessibleName(row())}
+                      data-style={ruleStyleTags(row().rules, "row")}
+                      style={{ transform: `translateY(${item.start}px)`, ...ruleStyleVariables(row().rules, "row") }}
+                      onClick={() => {
+                        setFocusedEntityId(row().entity_id);
+                        scroller()?.focus();
+                        props.onOpenEntry?.(row());
+                      }}
+                    >
+                      <span class="query-list-entry-cell">
+                        <span class="query-list-entry">{fileName(row().note)}</span>
+                        <Show when={folderName(row().note)}>{(folder) => <span class="query-list-path">{folder()}</span>}</Show>
+                      </span>
+                      <span class="query-list-fields">
+                        <For each={secondaryFields(props.view.fields)}>
+                          {(field) => (
+                            <span class="query-list-field">
+                              <span class="query-list-field-name">{fieldLabel(field)}</span>
+                              <span>{fieldValue(row(), field)}</span>
+                            </span>
+                          )}
+                        </For>
+                      </span>
+                    </div>
+                  )}
+                </Show>
+              )}
             </For>
           </div>
         </div>
