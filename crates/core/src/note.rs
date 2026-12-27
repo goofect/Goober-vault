@@ -46,6 +46,8 @@ pub(crate) const HYDRATION_TIMEOUT: Duration = Duration::from_secs(30);
 use crate::platform::{MACOS_SF_DATALESS, macos_content_unavailable, windows_content_unavailable};
 
 struct HydrationJob {
+    /// Whether this read may download an evicted file.
+    download: bool,
     operation: HydrationOperation,
 }
 
@@ -90,6 +92,7 @@ fn hydration_sender() -> &'static SyncSender<HydrationJob> {
                     loop {
                         let job = receiver.lock().unwrap().recv();
                         let Ok(job) = job else { break };
+                        crate::platform::allow_downloads(job.download);
                         match job.operation {
                             HydrationOperation::Read {
                                 path,
@@ -128,21 +131,25 @@ fn read_hydrated_file_with_max_size(
     path: &Path,
     root: &Path,
     max_size: Option<u64>,
+    download: bool,
 ) -> std::result::Result<NoteFile, HydrationFailure> {
-    read_hydrated_file_in_root(path, Some(root), max_size)
+    // The caller asked for this note, and saw whether it has to be downloaded.
+    read_hydrated_file_in_root(path, Some(root), max_size, download)
 }
 
 pub(crate) fn read_hydrated_file(path: &Path) -> std::result::Result<NoteFile, HydrationFailure> {
-    read_hydrated_file_in_root(path, None, None)
+    read_hydrated_file_in_root(path, None, None, is_app_file(path))
 }
 
 fn read_hydrated_file_in_root(
     path: &Path,
     root: Option<&Path>,
     max_size: Option<u64>,
+    download: bool,
 ) -> std::result::Result<NoteFile, HydrationFailure> {
     let (reply, receiver) = mpsc::channel();
     match hydration_sender().try_send(HydrationJob {
+        download,
         operation: HydrationOperation::Read {
             path: path.to_path_buf(),
             root: root.map(Path::to_path_buf),
@@ -167,7 +174,7 @@ pub(crate) fn read_file_bounded_in_root(
     max_size: Option<u64>,
 ) -> io::Result<NoteFile> {
     let result = match root {
-        Some(root) => read_hydrated_file_in_root(path, Some(root), max_size),
+        Some(root) => read_hydrated_file_in_root(path, Some(root), max_size, is_app_file(path)),
         None if max_size.is_none() => read_hydrated_file(path),
         None => read_file(path, None, max_size),
     };
@@ -191,12 +198,20 @@ pub(crate) fn read_file_bounded_in_root(
     })
 }
 
+/// The app's own files are needed to run it, so reading one may always download it.
+fn is_app_file(path: &Path) -> bool {
+    path.components()
+        .any(|component| component.as_os_str() == ".notes-app")
+}
+
 fn read_hydrated_revision(
     path: &Path,
     root: &Path,
+    download: bool,
 ) -> std::result::Result<Revision, HydrationFailure> {
     let (reply, receiver) = mpsc::channel();
     match hydration_sender().try_send(HydrationJob {
+        download,
         operation: HydrationOperation::Revision {
             path: path.to_path_buf(),
             root: Some(root.to_path_buf()),
@@ -249,6 +264,7 @@ mod hydration_tests {
         for _ in 0..jobs {
             hydration_sender()
                 .send(HydrationJob {
+                    download: false,
                     operation: HydrationOperation::Probe {
                         active: Arc::clone(&active),
                         maximum: Arc::clone(&maximum),
@@ -788,7 +804,8 @@ impl Vault {
         let path = self.abs_path(entry);
         let provider_unavailable = self.needs_hydration(rel);
         let owns_progress = provider_unavailable && self.begin_download(rel);
-        let result = read_hydrated_file_with_max_size(&path, self.root(), max_size);
+        let result =
+            read_hydrated_file_with_max_size(&path, self.root(), max_size, provider_unavailable);
         if owns_progress {
             self.end_download(rel);
         }
@@ -808,7 +825,7 @@ impl Vault {
         let path = self.abs_path(self.note_entry(rel)?);
         let provider_unavailable = self.needs_hydration(rel);
         let owns_progress = provider_unavailable && self.begin_download(rel);
-        let result = read_hydrated_revision(&path, self.root());
+        let result = read_hydrated_revision(&path, self.root(), provider_unavailable);
         if owns_progress {
             self.end_download(rel);
         }
@@ -851,6 +868,11 @@ impl Vault {
                     format!("file exceeds the {max_size}-byte read limit"),
                 ),
             },
+            HydrationFailure::Read(source) if crate::platform::refused_download(&source) => {
+                let message = "This file is only in the cloud. Open it again to download it.";
+                self.record_diagnostic(rel, DiagnosticKind::FileUnavailable, message);
+                Error::FileUnavailable(format!("{rel}: {message}"))
+            }
             HydrationFailure::Read(source) if provider_unavailable || self.possibly_remote() => {
                 let message = format!("Could not hydrate this note: {source}");
                 self.record_diagnostic(rel, DiagnosticKind::FileUnavailable, message.clone());
