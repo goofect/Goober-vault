@@ -63,8 +63,16 @@ impl VaultSession {
             .insert("default", OrderedValue::String(id.into()))
             .map_err(|_| refused())?;
         let mut next = if marked { BOM.to_vec() } else { Vec::new() };
-        next.extend(serde_json::to_vec_pretty(&value).map_err(|_| refused())?);
-        next.push(b'\n');
+        let mut text = serde_json::to_string_pretty(&value).map_err(|_| refused())?;
+        text.push('\n');
+        // A file with CRLF line endings keeps them.
+        if current
+            .as_deref()
+            .is_some_and(|bytes| bytes.windows(2).any(|pair| pair == b"\r\n"))
+        {
+            text = text.replace('\n', "\r\n");
+        }
+        next.extend(text.into_bytes());
         let wrote = |source| crate::note::write_error(&path, source);
         match current {
             None => crate::catalog::write_new_atomic(&path, &next).map_err(wrote),

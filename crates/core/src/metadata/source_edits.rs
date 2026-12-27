@@ -309,7 +309,15 @@ pub(super) fn remove_list_item(
             &replacement,
         );
     }
-    replace_source_span(offsets, (start + line_start)..(start + after_line), "")
+    // The last line has no break of its own inside the value: take the one before it.
+    let from = if after_line == line_end {
+        let before = &raw[..line_start];
+        let before = before.strip_suffix('\n').unwrap_or(before);
+        before.strip_suffix('\r').unwrap_or(before).len()
+    } else {
+        line_start
+    };
+    replace_source_span(offsets, (start + from)..(start + after_line), "")
 }
 
 pub(super) fn block_list_item_spans(
