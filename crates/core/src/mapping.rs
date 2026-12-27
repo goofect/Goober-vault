@@ -23,6 +23,8 @@ const DIGEST_LEN: usize = 16;
 
 const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
 const XSD: &str = "http://www.w3.org/2001/XMLSchema#";
+/// The term a note's full ID is written under, beside its address.
+const IDENTIFIER: &str = "http://purl.org/dc/terms/identifier";
 /// The W3C namespaces a file may abbreviate without declaring them.
 const PREFIXES: [(&str, &str); 5] = [
     ("rdf", RDF),
@@ -329,7 +331,8 @@ pub struct GraphFacts {
 pub struct NoteName {
     /// The stored identity, followed by `~` and a digest of the relations the note states.
     pub id: String,
-    /// The IRI a subject template gives, else one minted from `id`.
+    /// The IRI a subject template gives, else one minted from the stored identity, so that
+    /// it does not change with the note's relations.
     pub iri: String,
 }
 
@@ -566,7 +569,7 @@ impl<'a> Mapped<'a> {
             let iri = named
                 .iri
                 .clone()
-                .unwrap_or_else(|| self.mapping.minted("note", &full));
+                .unwrap_or_else(|| self.mapping.minted("note", id));
             self.names.insert(id, NoteName { id: full, iri });
         }
     }
@@ -731,7 +734,12 @@ impl<'a> Mapped<'a> {
         let mut graphs = BTreeMap::<String, BTreeSet<String>>::new();
         let ids = self.notes.keys().copied().collect::<Vec<_>>();
         for id in ids {
-            let subject = format!("<{}>", self.names[id].iri);
+            let name = &self.names[id];
+            let subject = format!("<{}>", name.iri);
+            default.insert(format!(
+                "{subject} <{IDENTIFIER}> \"{}\" .",
+                escape(&name.id)
+            ));
             let (note, types) = {
                 let named = &self.notes[id];
                 (named.note, named.types.clone())
