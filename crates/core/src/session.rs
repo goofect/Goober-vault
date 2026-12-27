@@ -2309,8 +2309,8 @@ mod live;
 mod looks;
 mod lookup;
 mod migrations;
-mod note_folders;
 mod move_reports;
+mod note_folders;
 mod properties;
 mod query_subscriptions;
 mod reading;
@@ -2320,9 +2320,9 @@ mod views;
 mod workspace;
 
 use move_reports::MoveReports;
-pub use note_folders::{NoteFolders, NoteHeading};
 #[cfg(test)]
 use move_reports::{FINISHED_REPORTS_KEPT, remember_move_report};
+pub use note_folders::NoteFolders;
 use query_subscriptions::{QuerySubscriptions, RowChanges};
 
 impl VaultSession {

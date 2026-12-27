@@ -7,7 +7,7 @@ struct Fixture {
     session: VaultSession,
 }
 
-const NOTE: &str = "# Entry\n\n## Alpha\n\nfirst\n\n## Beta\n\nsecond\n";
+const NOTE: &str = "shared\n\n<!-- page: Alpha -->\n\nfirst\n\n<!-- page: Beta -->\n\nsecond\n";
 
 fn open() -> Fixture {
     let vault = tempfile::tempdir().unwrap();
@@ -25,17 +25,7 @@ fn open() -> Fixture {
     }
 }
 
-fn heading(session: &VaultSession, path: &str, heading_path: &str) -> String {
-    session
-        .note_headings(path)
-        .unwrap()
-        .into_iter()
-        .find(|heading| heading.heading_path == heading_path)
-        .unwrap()
-        .block_id
-}
-
-fn listed(session: &VaultSession, note: &str, folder: &str) -> Option<Vec<NotePage>> {
+fn listed(session: &VaultSession, note: &str, folder: &str) -> Option<Vec<String>> {
     session
         .note_folders()
         .unwrap()
@@ -45,25 +35,32 @@ fn listed(session: &VaultSession, note: &str, folder: &str) -> Option<Vec<NotePa
         .cloned()
 }
 
+fn names(pages: &[&str]) -> Vec<String> {
+    pages.iter().map(|page| page.to_string()).collect()
+}
+
 #[test]
 fn a_note_is_listed_in_other_folders_without_a_change_to_any_file() {
     let fixture = open();
     let session = &fixture.session;
-    let beta = heading(session, "group/Entry.md", "Entry#Beta");
+    assert_eq!(
+        session.note_pages("group/Entry.md").unwrap(),
+        ["Alpha", "Beta"]
+    );
 
     session
-        .set_note_folder("group/Entry.md", "topic", Some(&[beta]))
+        .set_note_folder("group/Entry.md", "topic", Some(&names(&["beta"])))
         .unwrap();
     session
         .set_note_folder("group/Entry.md", "", Some(&[]))
         .unwrap();
 
-    let pages = listed(session, "group/Entry.md", "topic").unwrap();
-    assert_eq!(pages.len(), 1);
-    assert_eq!(pages[0].heading, "Entry#Beta");
-    // The stored ID is not a handle, and is the one the heading now has.
-    assert_eq!(pages[0].block_id, heading(session, "group/Entry.md", "Entry#Beta"));
-    assert_eq!(listed(session, "group/Entry.md", "").unwrap(), []);
+    // The note's own spelling of the page is kept.
+    assert_eq!(
+        listed(session, "group/Entry.md", "topic").unwrap(),
+        ["Beta"]
+    );
+    assert!(listed(session, "group/Entry.md", "").unwrap().is_empty());
     assert_eq!(
         fs::read_to_string(fixture.vault.path().join("group/Entry.md")).unwrap(),
         NOTE
@@ -78,25 +75,29 @@ fn a_note_is_listed_in_other_folders_without_a_change_to_any_file() {
 }
 
 #[test]
-fn a_page_follows_its_heading_through_an_edit_above_it() {
+fn a_renamed_page_is_followed_and_a_removed_one_is_kept_on_the_list() {
     let fixture = open();
     let session = &fixture.session;
-    let beta = heading(session, "group/Entry.md", "Entry#Beta");
     session
-        .set_note_folder("group/Entry.md", "topic", Some(&[beta]))
+        .set_note_folder("group/Entry.md", "topic", Some(&names(&["Beta"])))
         .unwrap();
-    let stored = listed(session, "group/Entry.md", "topic").unwrap()[0]
-        .block_id
-        .clone();
 
-    let read = session.read_note_source("group/Entry.md").unwrap();
-    let text = NOTE.replace("# Entry\n", "# Entry\n\nabove\n");
     session
-        .save_note("group/Entry.md", &text, &read.revision)
+        .rename_note_page("group/Entry.md", "Beta", "Gamma")
         .unwrap();
-    session.wait_for_index_barrier().unwrap();
+    assert_eq!(
+        listed(session, "group/Entry.md", "topic").unwrap(),
+        ["Gamma"]
+    );
 
-    assert_eq!(heading(session, "group/Entry.md", "Entry#Beta"), stored);
+    // The note has no page "Gamma" here: choosing the pages again keeps it all the same.
+    session
+        .set_note_folder("group/Entry.md", "topic", Some(&names(&["Gamma", "Alpha"])))
+        .unwrap();
+    assert_eq!(
+        listed(session, "group/Entry.md", "topic").unwrap(),
+        ["Gamma", "Alpha"]
+    );
 }
 
 #[test]
@@ -142,17 +143,25 @@ fn a_folder_list_is_kept_when_the_vault_is_reopened_and_its_folder_is_gone() {
 fn a_folder_or_heading_that_is_not_there_is_refused_and_records_nothing() {
     let fixture = open();
     let session = &fixture.session;
-    assert!(session
-        .set_note_folder("group/Entry.md", "missing", Some(&[]))
-        .is_err());
-    assert!(session
-        .set_note_folder("group/Entry.md", "group/Entry.md", Some(&[]))
-        .is_err());
-    assert!(session
-        .set_note_folder("group/Entry.md", "../out", Some(&[]))
-        .is_err());
-    assert!(session
-        .set_note_folder("group/Entry.md", "topic", Some(&["nothing".into()]))
-        .is_err());
+    assert!(
+        session
+            .set_note_folder("group/Entry.md", "missing", Some(&[]))
+            .is_err()
+    );
+    assert!(
+        session
+            .set_note_folder("group/Entry.md", "group/Entry.md", Some(&[]))
+            .is_err()
+    );
+    assert!(
+        session
+            .set_note_folder("group/Entry.md", "../out", Some(&[]))
+            .is_err()
+    );
+    assert!(
+        session
+            .set_note_folder("group/Entry.md", "topic", Some(&names(&["nothing"])))
+            .is_err()
+    );
     assert!(session.note_folders().unwrap().notes.is_empty());
 }

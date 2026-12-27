@@ -197,7 +197,6 @@ pub use links::IdentityLink;
 use links::*;
 #[allow(unused_imports)]
 pub(crate) use note_folders::FolderPages;
-pub use note_folders::NotePage;
 use note_folders::*;
 use note_identities::*;
 use note_looks::*;
