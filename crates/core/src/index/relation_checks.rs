@@ -25,6 +25,7 @@ pub(super) fn check_relations(
     predicates: &PredicateRegistry,
     by_predicate: &HashMap<String, Vec<RelationEdge>>,
     schema_matches: &HashMap<String, HashSet<String>>,
+    concepts: &HashSet<String>,
 ) {
     let matches = |note: &str, wanted: &[String]| {
         wanted.iter().any(|schema| {
@@ -39,7 +40,9 @@ pub(super) fn check_relations(
         };
         for edge in edges {
             check_life_cycle(result, predicate, definition, edge);
-            let Some(target) = edge.target.as_deref() else {
+            // A concept is no note: it resolves, and has no schemas for a range to name.
+            let target = edge.target.as_deref();
+            if target.is_none() && !names_concept(&edge.target_text, concepts) {
                 push_relation_diagnostic(
                     result,
                     edge,
@@ -47,7 +50,7 @@ pub(super) fn check_relations(
                     format!("Relation '{predicate}' has an unresolved target."),
                 );
                 continue;
-            };
+            }
             if !definition.domain.is_empty() && !matches(&edge.source, &definition.domain) {
                 push_relation_diagnostic(
                     result,
@@ -56,7 +59,10 @@ pub(super) fn check_relations(
                     format!("Relation '{predicate}' has a source outside its declared domain."),
                 );
             }
-            if !definition.range.is_empty() && !matches(target, &definition.range) {
+            if let Some(target) = target
+                && !definition.range.is_empty()
+                && !matches(target, &definition.range)
+            {
                 push_relation_diagnostic(
                     result,
                     edge,
@@ -69,6 +75,17 @@ pub(super) fn check_relations(
         check_relation_shape(result, predicate, definition, edges);
     }
     check_disjoint_predicates(result, predicates, by_predicate);
+}
+
+/// Whether a target written `scheme:id` names a concept, read as `mapping_facts` reads it.
+fn names_concept(written: &str, concepts: &HashSet<String>) -> bool {
+    written
+        .split(['#', '|'])
+        .next()
+        .and_then(|name| name.trim().split_once(':'))
+        .is_some_and(|(scheme, id)| {
+            concepts.contains(&crate::concepts::entity_id(scheme.trim(), id.trim()))
+        })
 }
 
 /// `deprecated` and `abstract`: the relation should not be written any more, or never was to be.

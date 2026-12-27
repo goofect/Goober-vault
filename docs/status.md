@@ -182,8 +182,8 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-ONT-34 | verified | `adding_a_concept_keeps_every_existing_byte`, `a_concept_is_refused_when_the_file_cannot_take_it_and_nothing_is_written`, `a_new_scheme_does_not_take_the_id_of_a_vocabulary_pack_scheme` (CI) |
 | REQ-ONT-35 | verified | `a_typed_link_states_its_relation_wherever_it_is_written`, `one_written_link_states_one_relation`, `a_typed_link_is_a_property_of_its_note_and_follows_edits`, `a_rename_of_a_typed_link_keeps_its_relation`, `comrak_meets_the_shared_syntax_spec` |
 | REQ-ONT-36 | verified | `a_typed_link_takes_qualifiers_and_declared_rules`, `what_is_said_under_a_relation_is_checked_and_never_refused` |
-| REQ-ONT-37 | verified | `a_mapping_file_is_used_whole_or_not_at_all`, `what_cannot_be_mapped_is_reported_and_never_guessed` |
-| REQ-ONT-38 | verified | `a_note_id_carries_its_relations_and_still_finds_the_note`, `a_note_name_carries_relations_and_any_copy_of_it_finds_the_note`, `trig_and_note_id_carry_the_relations_and_an_old_id_still_finds_its_note`, `an_exported_address_stays_when_relations_change` |
+| REQ-ONT-37 | verified | `a_mapping_file_is_used_whole_or_not_at_all`, `what_cannot_be_mapped_is_reported_and_never_guessed`, `an_undeclared_prefix_is_reported_and_never_written`, `a_misspelled_mapping_key_skips_the_file` |
+| REQ-ONT-38 | verified | `a_note_id_carries_its_relations_and_still_finds_the_note`, `a_note_name_carries_relations_and_any_copy_of_it_finds_the_note`, `trig_and_note_id_carry_the_relations_and_an_old_id_still_finds_its_note`, `an_exported_address_stays_when_relations_change`, `a_note_id_does_not_change_with_the_base_or_the_mapping_file` |
 | REQ-ONT-39 | verified | `statements_carry_subject_predicate_object_graph_and_term`, `trig_and_note_id_carry_the_relations_and_an_old_id_still_finds_its_note` |
 | REQ-ONT-40 | verified | `a_deprecated_or_abstract_relation_warns_where_it_is_written`, `max_and_target_max_count_each_end`, `min_reaches_a_note_in_the_domain_that_names_nothing`, `qualifier_values_bounds_and_a_closed_list_are_checked` |
 | REQ-ONT-41 | verified | `the_relations_list_has_declared_and_written_relations_with_their_uses`, `saving_a_relation_schema_keeps_the_rest_and_refuses_a_new_problem`, `deleting_a_relation_forgets_it_elsewhere_and_leaves_notes_alone`, `RelationsPanel.test.tsx`; tried in the real app on Linux |
@@ -336,7 +336,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-EXT-08 | verified | `racing_patch_commands_with_one_revision_produce_one_save_and_one_conflict` (CI) |
 | REQ-EXT-09 | verified | `migrations_from_the_app_apply_only_the_reviewed_plan`, `concurrent_apply_processes_record_one_migration_result` (CI) |
 | REQ-EXT-10 | verified | `concurrent_context_compiles_return_identical_bytes`, `context_max_chars_cuts_between_blocks_and_reports_left_out_counts`, `a_context_lens_adds_inferred_edges_only_when_asked_and_respects_its_hop_limit` (CI) |
-| REQ-EXT-11 | verified | `turtle_round_trips_every_edge_including_awkward_paths`, `a_context_url_is_refused_and_never_fetched`, `csv_edges_lists_stored_edges_and_adds_inferred_ones_on_request` (CI) |
+| REQ-EXT-11 | verified | `turtle_round_trips_every_edge_including_awkward_paths`, `a_context_url_is_refused_and_never_fetched`, `csv_edges_lists_stored_edges_and_adds_inferred_ones_on_request` (CI), `turtle_and_json_ld_carry_the_same_edges` |
 | REQ-EXT-12 | verified | `the_skos_lint_is_opt_in_and_never_changes_the_exit_code` (CI) |
 | REQ-EXT-13 | waiting | Deferred |
 

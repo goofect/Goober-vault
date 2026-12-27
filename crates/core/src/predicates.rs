@@ -253,6 +253,8 @@ impl PredicateRegistry {
                 continue;
             }
 
+            unknown_keys(object, &KEYS, "field", name, &mut registry);
+
             let cardinality = object
                 .get("cardinality")
                 .and_then(Value::as_str)
@@ -854,10 +856,73 @@ fn qualifier_rules(
             );
             continue;
         }
+        unknown_keys(
+            rule,
+            &QUALIFIER_KEYS,
+            &format!("qualifier '{key}' field"),
+            predicate,
+            registry,
+        );
         out.insert(key.clone(), parsed);
     }
     out
 }
+
+/// A misspelled field would otherwise change nothing and say nothing. The declaration is
+/// still read.
+fn unknown_keys(
+    object: &serde_json::Map<String, Value>,
+    known: &[&str],
+    what: &str,
+    predicate: &str,
+    registry: &mut PredicateRegistry,
+) {
+    for key in object.keys().filter(|key| !known.contains(&key.as_str())) {
+        registry.diagnostics.push(PredicateDiagnostic {
+            code: "predicate_unknown_field".into(),
+            message: format!("Relation '{predicate}' {what} '{key}' is not known and is ignored."),
+            predicate: Some(predicate.to_string()),
+        });
+    }
+}
+
+/// The fields a relation declaration may hold. `property_chain` is reported on its own.
+const KEYS: [&str; 30] = [
+    "abstract",
+    "acyclic",
+    "asymmetric",
+    "cardinality",
+    "closed_qualifiers",
+    "cycle_policy",
+    "deprecated",
+    "description",
+    "disjoint_with",
+    "domain",
+    "extends",
+    "graph",
+    "inherits",
+    "inverse",
+    "irreflexive",
+    "label",
+    "max",
+    "max_depth",
+    "min",
+    "promote",
+    "propagate_qualifiers",
+    "property_chain",
+    "qualifiers",
+    "range",
+    "replaced_by",
+    "sub_property_of",
+    "symmetric",
+    "target_max",
+    "term",
+    "transitive",
+];
+
+const QUALIFIER_KEYS: [&str; 9] = [
+    "max", "min", "range", "relation", "required", "single", "term", "type", "values",
+];
 
 /// A qualifier's `values`: an array of text, numbers or booleans, compared as written.
 fn allowed_values(
@@ -972,6 +1037,24 @@ fn promotion_selectors(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_misspelled_field_is_reported_and_the_rest_is_read() {
+        let registry = PredicateRegistry::from_bytes(
+            br#"{"part":{"domian":["item"],"symmetric":true,"qualifiers":{"w":{"requried":true}}}}"#,
+        );
+        assert!(registry.definitions["part"].symmetric);
+        let messages: Vec<_> = registry
+            .diagnostics
+            .iter()
+            .map(|d| d.message.as_str())
+            .collect();
+        assert_eq!(messages.len(), 2, "{messages:?}");
+        assert!(
+            messages[0].contains("'domian'") && messages[1].contains("'requried'"),
+            "{messages:?}"
+        );
+    }
 
     #[test]
     fn property_chain_points_to_derive_edge() {

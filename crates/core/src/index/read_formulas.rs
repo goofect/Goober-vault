@@ -620,7 +620,18 @@ where
         }
         drop(stmt);
 
-        check_relations(&mut result, &predicates, &by_predicate, &schema_matches);
+        let concepts = self
+            .conn
+            .prepare_cached("SELECT entity_id FROM entities WHERE entity_kind='concept'")?
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<HashSet<_>>>()?;
+        check_relations(
+            &mut result,
+            &predicates,
+            &by_predicate,
+            &schema_matches,
+            &concepts,
+        );
 
         for diagnostic in &predicates.diagnostics {
             if diagnostic.code.ends_with("_info") {
