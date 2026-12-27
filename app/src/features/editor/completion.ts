@@ -241,7 +241,8 @@ export function linkSource(s: Suggestions) {
 
     if (hash < 0) {
       const field = typed ? typed[1].trim() : linkField(context, from);
-      const found = await s.notes(inner, field);
+      // A `#` in a note's name reads as a heading, so no link can reach that note.
+      const found = (await s.notes(inner, field)).filter((n) => n.concept || !n.path.includes("#"));
       if (context.aborted) return null;
       const counts = new Map<string, number>();
       for (const n of found) if (!n.concept) counts.set(n.title.toLowerCase(), (counts.get(n.title.toLowerCase()) ?? 0) + 1);

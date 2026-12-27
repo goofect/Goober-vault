@@ -12,6 +12,19 @@ export function TagList() {
     { initialValue: null as TagCount[] | string | null },
   );
   const list = () => (typeof tags.latest === "string" ? undefined : tags.latest);
+  // A nested tag gets a row for each parent, with no count when no note is tagged with it.
+  const rows = () => {
+    const found = new Map<string, number | null>();
+    for (const tag of list() ?? []) {
+      const parts = tag.name.split("/");
+      for (let depth = 1; depth < parts.length; depth++) {
+        const parent = parts.slice(0, depth).join("/");
+        if (!found.has(parent)) found.set(parent, null);
+      }
+      found.set(tag.name, tag.notes);
+    }
+    return [...found].map(([name, notes]) => ({ name, notes }));
+  };
   return (
     <div class="tag-list" role="group" aria-label="Tags">
       <Show when={list()?.length} fallback={
@@ -21,9 +34,9 @@ export function TagList() {
           </Show>
         </Show>
       }>
-        <For each={list()}>
+        <For each={rows()}>
           {(t) => (
-            <button class="tag-row" title={`#${t.name} (${t.notes})`} style={{ "--depth": String(t.name.split("/").length - 1) }} onClick={() => void runSearch(`#${t.name}`)}>
+            <button class="tag-row" title={t.notes === null ? `#${t.name}` : `#${t.name} (${t.notes})`} style={{ "--depth": String(t.name.split("/").length - 1) }} onClick={() => void runSearch(`#${t.name}`)}>
               <TagIcon aria-hidden="true" />
               <span class="tag-name">{t.name.split("/").pop()}</span>
               <span class="tag-count">{t.notes}</span>
