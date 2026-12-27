@@ -821,7 +821,9 @@ impl Index {
                     }
                 };
                 if file.revision.size == 0
-                    && row.as_ref().is_some_and(|row| row.hash != file.revision.hash)
+                    && row
+                        .as_ref()
+                        .is_some_and(|row| row.hash != file.revision.hash)
                 {
                     report.emptied.push(entry.path.clone());
                 }

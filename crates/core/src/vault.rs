@@ -1054,7 +1054,11 @@ mod respelling_tests {
         };
         assert!(warned(dir.path()).is_empty());
 
-        std::fs::write(themes.join("a.sync-conflict-20261207-101500-ABCDEF7.json"), "{}").unwrap();
+        std::fs::write(
+            themes.join("a.sync-conflict-20261207-101500-ABCDEF7.json"),
+            "{}",
+        )
+        .unwrap();
         assert_eq!(
             warned(dir.path()),
             [".notes-app/themes/a.sync-conflict-20261207-101500-ABCDEF7.json"]
