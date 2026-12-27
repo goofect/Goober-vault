@@ -7,8 +7,16 @@
     height: 100%;
   }
 
+  /* The toolbar has a row of its own, so it never covers a card. The message and the text form
+     lie over the canvas row. */
   .spatial-canvas-stage {
     position: relative;
+    display: grid;
+    grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  }
+
+  .spatial-canvas-stage > :is(.spatial-canvas-viewport, .spatial-canvas-feedback, .spatial-canvas-text-form) {
+    grid-area: 2 / 1 / 3 / 2;
   }
 
   .spatial-canvas-viewport {
@@ -369,15 +377,12 @@
     vector-effect: non-scaling-stroke;
   }
   .spatial-canvas-toolbar {
-    position: absolute;
-    z-index: 2;
-    inset-block-start: var(--space);
-    inset-inline-end: var(--space);
+    grid-area: 1 / 1;
     display: flex;
     flex-wrap: wrap;
     justify-content: flex-end;
     gap: var(--space);
-    max-width: calc(100% - 2 * var(--space));
+    padding: var(--space);
   }
   .spatial-canvas-edit,
   .spatial-canvas-zoom {
@@ -393,7 +398,7 @@
   .spatial-canvas-text-form {
     position: absolute;
     z-index: 3;
-    inset-block-start: calc(14 * var(--space));
+    inset-block-start: var(--space);
     inset-inline-end: var(--space);
     display: grid;
     gap: var(--space);
