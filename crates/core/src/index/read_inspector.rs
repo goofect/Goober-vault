@@ -71,9 +71,11 @@ where
         let IndexedPropertyData {
             mut parents,
             mut properties,
-            mut schema,
+            schema,
+            blocks,
             ..
         } = self.indexed_property_data(&file_id)?;
+        let mut schema = block_schema(&schema, &blocks, &canonical_id).into_owned();
         if local_only {
             parents.clear();
             schema.fields.retain(|_, field| field.merge != "override");
@@ -318,7 +320,22 @@ where
                 schema.field_sources.insert(key, source);
             }
         }
+        let blocks = self
+            .conn
+            .prepare_cached("SELECT block_id,fields_json FROM block_field_rules WHERE file_id=?1")?
+            .query_map([&file_id], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?
+            .map(|row| {
+                let (block_id, json) = row?;
+                let fields = serde_json::from_str(&json)
+                    .map_err(|error| Error::Catalog(error.to_string()))?;
+                Ok((block_id, fields))
+            })
+            .collect::<Result<_>>()?;
+
         Ok(IndexedPropertyData {
+            blocks,
             parents,
             properties,
             schema,
@@ -911,5 +928,22 @@ where
             _ => text.map(Value::String),
         };
         Ok(value)
+    }
+}
+
+/// The fields that apply at one block: the note's, with those of the block's own schemas
+/// over them (REQ-PRP-16).
+pub(super) fn block_schema<'a>(
+    note: &'a ResolvedSchema,
+    blocks: &BlockFields,
+    block_id: &str,
+) -> std::borrow::Cow<'a, ResolvedSchema> {
+    match blocks.get(block_id) {
+        None => std::borrow::Cow::Borrowed(note),
+        Some(fields) => {
+            let mut schema = note.clone();
+            schema.fields.extend(fields.clone());
+            std::borrow::Cow::Owned(schema)
+        }
     }
 }

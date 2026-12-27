@@ -1,3 +1,5 @@
+import { Text } from "@codemirror/state";
+import { readFrontMatter } from "../editor/properties";
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
 import { host, type EffectiveProperty, type PropertyType, type TypeDraft } from "../../host";
 import { setState } from "../../state/vault";
@@ -63,9 +65,15 @@ export function DefineTypeDialog() {
   async function load(path: string) {
     const version = ++loadVersion;
     try {
-      const inspector = await host.propertyInspector(path, undefined, { scope: "file" });
+      const [inspector, note] = await Promise.all([
+        host.propertyInspector(path, undefined, { scope: "file" }),
+        host.noteRead(path).catch(() => null),
+      ]);
       if (version !== loadVersion) return;
-      setProperties(inspector.properties.filter(authored));
+      // In the order the note writes them; the host lists them by name.
+      const written = note ? readFrontMatter(Text.of(note.text.split(/\r?\n/)))?.properties.map((property) => property.key) ?? [] : [];
+      const place = (key: string) => (written.indexOf(key) + 1) || written.length + 1;
+      setProperties(inspector.properties.filter(authored).sort((a, b) => place(a.key) - place(b.key)));
       const first = markers()[0];
       if (first) {
         setMode("property");
@@ -108,7 +116,7 @@ export function DefineTypeDialog() {
     event.preventDefault();
     const own = properties();
     if (!own || saving()) return;
-    const id = typeName().trim();
+    const id = typeName().trim().toLowerCase().replace(/\s+/g, "-");
     if (!TYPE_NAME.test(id)) {
       fail("Name the type with lowercase letters, digits and hyphens, starting with a letter or digit.", "name");
       return;

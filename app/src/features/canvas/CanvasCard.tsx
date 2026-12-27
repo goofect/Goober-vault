@@ -12,7 +12,8 @@ import { type CanvasStyle } from "../rules/canvasStyle";
 import { CANVAS_CARD_SCOPE_ID } from "../theme/scope";
 
 export function canvasNodeLabel(node: CanvasNode): string {
-  return node.label || node.file || node.id;
+  const kinds: Partial<Record<CanvasNode["type"], string>> = { text: "Text card", link: "Link card", group: "Group" };
+  return node.label || node.file || node.url || kinds[node.type] || node.id;
 }
 
 export function CanvasCard(props: {

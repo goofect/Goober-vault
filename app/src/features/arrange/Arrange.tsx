@@ -948,7 +948,7 @@ export function Arrange() {
                     moveFloats(new Map([[piece().id, next]]));
                   }}
                   byKey={byKey}
-                  style={panelPlace(box().x + box().w + 12 + PANEL_WIDTH > size().w ? box().x - PANEL_WIDTH - 12 : box().x + box().w + 12, box().y, 460)}
+                  style={panelPlace(box().x + box().w + 12 + PANEL_WIDTH > size().w ? box().x - PANEL_WIDTH - 12 : box().x + box().w + 12, box().y, 720)}
                   toggle={(choice, held) => changeFloat(piece().id, (each) => ({ ...each, items: toggled(each.items, choice, held) }))}
                   rewrite={(uid, panel) => changeFloat(piece().id, (each) => ({ ...each, items: rewritten(each.items, uid, panel) }))}
                   frame={(bare) => changeFloat(piece().id, (each) => ({ ...each, place: { ...each.place, bare } }))}

@@ -56,7 +56,7 @@ pub(super) fn default_layout(root: &Path) -> Result<Option<String>, LayoutDiagno
     }
     let bytes = fs::read(&path).map_err(|_| invalid("Could not read the default layout."))?;
     let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
-    serde_json::from_slice::<Named>(bytes)
+    serde_json::from_slice::<Named>(super::parse::without_bom(bytes))
         .map(|named| Some(named.default))
         .map_err(|_| invalid("Expected {\"default\": \"<layout id>\"}."))
 }
@@ -300,7 +300,7 @@ fn each_look(value: &mut OrderedLayoutValue, each: &mut dyn FnMut(&mut String)) 
 
 /// The names of the looks a layout file uses.
 pub fn layout_looks(bytes: &[u8]) -> Result<BTreeSet<String>, String> {
-    let mut raw = serde_json::from_slice::<OrderedLayoutValue>(bytes)
+    let mut raw = serde_json::from_slice::<OrderedLayoutValue>(super::parse::without_bom(bytes))
         .map_err(|error| format!("layout JSON is invalid: {error}"))?;
     let mut found = BTreeSet::new();
     each_look(&mut raw, &mut |name| {
@@ -326,7 +326,7 @@ pub fn copy_layout(
     if !safe_layout_id(new_id) || new_id == source_id {
         return Err("a copied layout needs a new simple ID".into());
     }
-    let mut raw = serde_json::from_slice::<OrderedLayoutValue>(bytes)
+    let mut raw = serde_json::from_slice::<OrderedLayoutValue>(super::parse::without_bom(bytes))
         .map_err(|error| format!("layout JSON is invalid: {error}"))?;
     raw.insert("id", OrderedLayoutValue::String(new_id.into()))?;
     match name {

@@ -205,8 +205,31 @@ pub struct ThemeList {
 /// More files than this in the themes folder are not listed.
 const MAX_LISTED_THEMES: usize = 200;
 
-/// Every theme whose file loads, by name. A file that does not load is left out; choosing
-/// it by hand reports why.
+/// Why each theme file that does not load is left out of the list.
+pub fn unloadable_themes(theme_directory: &Path) -> Vec<ThemeDiagnostic> {
+    if theme_directory_problem(theme_directory).is_some() {
+        return Vec::new();
+    }
+    let Ok(entries) = fs::read_dir(theme_directory) else {
+        return Vec::new();
+    };
+    let listed = list_themes(theme_directory);
+    let mut ids: Vec<String> = entries
+        .filter_map(|entry| {
+            let name = entry.ok()?.file_name().into_string().ok()?;
+            let id = name.strip_suffix(".tokens.json")?;
+            (valid_theme_id(id) && !listed.iter().any(|theme| theme.id == id))
+                .then(|| id.to_string())
+        })
+        .collect();
+    ids.sort();
+    ids.truncate(MAX_LISTED_THEMES);
+    ids.iter()
+        .flat_map(|id| load_theme(theme_directory, Some(id)).diagnostics)
+        .collect()
+}
+
+/// Every theme whose file loads, by name. A file that does not load is left out.
 pub fn list_themes(theme_directory: &Path) -> Vec<ThemeChoice> {
     if theme_directory_problem(theme_directory).is_some() {
         return Vec::new();

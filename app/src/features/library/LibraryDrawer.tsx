@@ -2,7 +2,7 @@
 // manager, docked beside the workspace. Loaded lazily from `App.tsx` the first time the
 // drawer opens, so the startup bundle carries only `state.ts`.
 
-import { For, Match, Switch } from "solid-js";
+import { createEffect, For, Match, on, onCleanup, Switch } from "solid-js";
 import { closeLibrary, libraryTab, setLibraryTab, type LibraryTab } from "./state";
 import { composing } from "../../ime";
 import { ReferencePanel } from "./ReferencePanel";
@@ -19,8 +19,19 @@ const TABS: { id: LibraryTab; title: string }[] = [
 ];
 
 export function LibraryDrawer() {
+  let drawer!: HTMLElement;
+  const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  // Once whatever opened the drawer has settled, so Escape closes it.
+  createEffect(on(libraryTab, () => setTimeout(() => {
+    if (drawer.isConnected && !drawer.contains(document.activeElement)) drawer.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
+  })));
+  onCleanup(() => {
+    if (drawer.contains(document.activeElement) && opener?.isConnected) opener.focus();
+  });
+
   return (
     <aside
+      ref={drawer}
       class="library-drawer"
       data-layer="overlay"
       aria-label="Encyclopedia library"

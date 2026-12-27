@@ -412,7 +412,7 @@ function CanvasViewport(props: { view: CanvasView; hash: string; vaultKey: strin
   const removeCard = async (node: CanvasNode) => {
     const question = node.type === "text"
       ? "Remove this text card? Its text is deleted with it."
-      : `Remove ${canvasNodeLabel(node)} from this canvas? The note stays in the vault.`;
+      : `Remove ${canvasNodeLabel(node)} from this canvas?${node.type === "file" ? " The note stays in the vault." : ""}`;
     if (!await host.askYesNo(question, "Remove card?")) return;
     await editCards({ remove: [node.id] }, `Removed ${canvasNodeLabel(node)} from the canvas.`);
   };
