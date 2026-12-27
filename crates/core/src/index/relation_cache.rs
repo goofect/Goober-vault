@@ -368,6 +368,8 @@ pub(super) fn refresh_relation_caches(
                 if relation.is_some() && origin != "frontmatter" {
                     continue;
                 }
+                // `supports: "[[supports:: B]]"` already reads as the property `supports`.
+                let typed = relation.as_ref().is_some_and(|name| *name != key);
                 let predicate = relation.unwrap_or_else(|| key.clone());
                 let target_path = vault
                     .resolve_link(&link_name(&target_text, LinkKind::Wikilink))
@@ -383,44 +385,11 @@ pub(super) fn refresh_relation_caches(
                     byte_start,
                     byte_end,
                     promoted_span: None,
+                    typed,
                 });
             }
         }
-        // `[[name:: target]]` links in the body (REQ-ONT-35).
-        let link_filter = if full_rebuild {
-            ""
-        } else {
-            "AND f.path IN (SELECT path FROM relation_dirty_paths)"
-        };
-        let links = {
-            let mut stmt = tx.prepare_cached(&format!(
-                "SELECT l.relation,f.file_id,l.target_raw,l.source_block_id,l.byte_start,l.byte_end
-                   FROM links l JOIN files f ON f.file_id=l.source_file_id
-                  WHERE l.relation IS NOT NULL {link_filter}
-                  ORDER BY f.path,l.link_id"
-            ))?;
-            stmt.query_map([], |row| {
-                Ok(PendingEdge {
-                    predicate: row.get(0)?,
-                    source_file_id: row.get(1)?,
-                    target_path: None,
-                    target_text: row.get(2)?,
-                    origin: "authored",
-                    block_id: row.get(3)?,
-                    byte_start: row.get(4)?,
-                    byte_end: row.get(5)?,
-                    promoted_span: None,
-                })
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?
-        };
-        for mut edge in links {
-            edge.target_path = vault
-                .resolve_link(&link_name(&edge.target_text, LinkKind::Wikilink))
-                .filter(|entry| entry.kind == EntryKind::Note)
-                .map(|entry| entry.path.clone());
-            pending.push(edge);
-        }
+        pending.extend(super::typed_links::body_edges(tx, vault, full_rebuild)?);
         authored_edges = pending;
     }
     let mut promoted_edges = Vec::new();
@@ -533,6 +502,7 @@ pub(super) fn refresh_relation_caches(
                     byte_start: Some(start),
                     byte_end: Some(end),
                     promoted_span: None,
+                    typed: false,
                 });
             }
         }
@@ -1108,17 +1078,19 @@ pub(super) fn refresh_shape_condition_diagnostics(
 }
 
 /// One stored relation edge waiting for its assertion key.
-struct PendingEdge {
-    predicate: String,
-    source_file_id: String,
-    target_path: Option<String>,
-    target_text: String,
-    origin: &'static str,
-    block_id: Option<String>,
-    byte_start: Option<u32>,
-    byte_end: Option<u32>,
+pub(super) struct PendingEdge {
+    pub(super) predicate: String,
+    pub(super) source_file_id: String,
+    pub(super) target_path: Option<String>,
+    pub(super) target_text: String,
+    pub(super) origin: &'static str,
+    pub(super) block_id: Option<String>,
+    pub(super) byte_start: Option<u32>,
+    pub(super) byte_end: Option<u32>,
     /// The promoted link's span, set only on an authored edge that is also promoted.
-    promoted_span: Option<(u32, u32)>,
+    pub(super) promoted_span: Option<(u32, u32)>,
+    /// Stated by a typed link under a name no property of the source holds.
+    pub(super) typed: bool,
 }
 
 /// Folds each promoted edge into the authored edge it duplicates, so an assertion present in
@@ -1182,8 +1154,8 @@ fn insert_edges(tx: &Transaction<'_>, pending: Vec<PendingEdge>) -> Result<()> {
     let mut insert = tx.prepare_cached(
         "INSERT INTO relation_edges(
            predicate,target_raw,origin,source_file_id,source_scope_id,target_file_id,
-           assertion_key,byte_start,byte_end)
-         VALUES(?1,?2,?3,?4,?5,(SELECT file_id FROM files WHERE path=?6),'',?7,?8)",
+           assertion_key,byte_start,byte_end,typed)
+         VALUES(?1,?2,?3,?4,?5,(SELECT file_id FROM files WHERE path=?6),'',?7,?8,?9)",
     )?;
     let mut unavailable = tx.prepare_cached(
         "INSERT INTO relation_edge_unavailable_targets(edge_id,target_path)
@@ -1202,6 +1174,7 @@ fn insert_edges(tx: &Transaction<'_>, pending: Vec<PendingEdge>) -> Result<()> {
             edge.target_path,
             edge.byte_start,
             edge.byte_end,
+            edge.typed,
         ])?;
         let edge_id = tx.last_insert_rowid();
         if let Some(path) = &edge.target_path {

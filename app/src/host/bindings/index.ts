@@ -158,6 +158,7 @@ export type * from "./NoteBlocks";
 export type * from "./NoteIdentityReview";
 export type * from "./NoteLook";
 export type * from "./NoteLooks";
+export type * from "./NoteName";
 export type * from "./NoteOverlay";
 export type * from "./NotePropertiesPlace";
 export type * from "./NoteSource";

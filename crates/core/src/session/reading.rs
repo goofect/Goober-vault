@@ -95,7 +95,9 @@ impl VaultSession {
 
     /// Resolves a pinned layout note ID to its current indexed path without minting or
     /// repairing an identity. Missing paths remain unavailable until the person relinks.
+    /// A full note ID finds its note whatever relations it was copied with (REQ-ONT-38).
     pub fn note_identity_path(&self, note_id: &str) -> Result<Option<String>> {
+        let note_id = crate::mapping::stored_note_id(note_id);
         let _published = self.shared.published.read().unwrap();
         self.shared.catalog.refresh()?;
         let Some(identity) = self

@@ -530,6 +530,9 @@ CREATE TABLE relation_edges(
   origin          TEXT NOT NULL CHECK (origin IN ('authored', 'promoted', 'both')),
   byte_start      INTEGER,
   byte_end        INTEGER,
+  -- Stated by a [[name:: target]] link rather than by a property of that name, so the source
+  -- note reads it as a property too.
+  typed           INTEGER NOT NULL DEFAULT 0 CHECK (typed IN (0,1)),
   FOREIGN KEY (source_file_id, source_scope_id) REFERENCES scopes(file_id, scope_id) ON DELETE CASCADE
 );
 CREATE INDEX idx_rel_edges_pred_src ON relation_edges(predicate, source_file_id);

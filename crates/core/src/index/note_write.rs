@@ -686,7 +686,14 @@ pub(super) fn write_note(
                 .blocks
                 .iter()
                 .filter(|block| block.byte_start <= l.start && l.end <= block.byte_end)
-                .min_by_key(|block| block.byte_end.saturating_sub(block.byte_start))
+                // A one-item list spans exactly its item: the item owns what is written
+                // there, as it does a property.
+                .min_by_key(|block| {
+                    (
+                        block.byte_end.saturating_sub(block.byte_start),
+                        block.kind == "list",
+                    )
+                })
                 .and_then(|block| options.block_ids.get(block.ordinal as usize))
         };
         // `target_file_id` is filled once every note of the pass is indexed.

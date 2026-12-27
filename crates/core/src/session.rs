@@ -2306,6 +2306,7 @@ mod looks;
 mod lookup;
 mod migrations;
 mod move_reports;
+mod naming;
 mod properties;
 mod query_subscriptions;
 mod reading;
