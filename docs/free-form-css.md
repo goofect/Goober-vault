@@ -244,11 +244,13 @@ It is only the way back. The rest of the app is not behind a shadow root, becaus
 
 ## 18. Hooks contract
 
-These attributes are the supported way to select app parts. The build provides them, and a test asserts each one exists. Class names inside CodeMirror (`.cm-*`) and generated class names work today but are not a contract and may change between releases.
+These attributes are the supported way to select app parts. The build provides them, and a test asserts each one exists. The window's frame and what lies over it carry no class names of their own (`REQ-WRK-63`): a rule written for an earlier build, such as `.workspace-main` or `.status-bar`, now matches nothing and has to use the attribute. What a panel or a dialog holds still has class names, which are not a contract. Class names inside CodeMirror (`.cm-*`) and generated class names work today but are not a contract and may change between releases.
 
 | Attribute | Values |
 | ----- | ----- |
-| `data-part` | `workbench`, `titlebar`, `sidebar`, `dock`, `pane`, `tab`, `statusbar`, `palette`, `editor`, `space`, `menu`, `tooltip` (the name of a picture button), `start` (the buttons on an empty screen) |
+| `data-part` | The frame: `workbench`, `shell` (where the spaces are), `main`, `dock`, `space`, `pane`, `pane-shell`, `pane-tools`, `pane-body`, `floating-layer`, `tab`, `statusbar`. What it holds: `titlebar`, `sidebar`, `editor`, `notetabs`, `notenav`, `start` (the buttons on an empty screen). Over it: `palette`, `palette-options`, `palette-option`, `menu`, `menu-item`, `tooltip` (the name of a picture button) |
+| `data-dialog` | Which dialog: `palette`, `constructor`, `definition`, `migration` |
+| `data-side`, `data-folded`, `data-floating` | A dock's side (`left`, `right`, `top`, `bottom`), a closed dock, and a space that floats |
 | `data-layer` | The window's four layers (`REQ-WRK-60`): `backdrop` (behind everything, empty, for you to paint), `shell` (the frame of spaces and the status bar), `panel` (each space, floating ones too), `overlay` (floating pieces together, menus, tooltips, dialogs, the palette, the style and theme panels, the library) |
 | `data-hook` | The names you gave a space, a dock or a floating piece in the layout file, as `"hooks": ["alpha"]` (`REQ-WRK-62`). Select with `[data-hook~="alpha"]` |
 | `data-layout` | The id of the layout in use, on the workbench. Absent for the built-in one |
