@@ -28,8 +28,6 @@ export function keyLabel(keys: string): string {
   if (!MAC) return written.replace("Mod", "Ctrl");
   return written
     .replace("Mod+", "⌘").replace("Shift+", "⇧").replace("Alt+", "⌥").replace("Backspace", "⌫")
-    // Shift+} is the ] key, which is what a Mac menu names.
-    .replace("⇧}", "⇧]").replace("⇧{", "⇧[")
     .replace(/\+/g, "");
 }
 
