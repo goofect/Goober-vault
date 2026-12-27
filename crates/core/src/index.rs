@@ -296,6 +296,8 @@ pub struct SyncReport {
     /// Detected by content hash: a note that disappeared and one that appeared with the
     /// same bytes in the same sync. The index keeps its identity (files.file_id).
     pub renamed: Vec<(String, String)>,
+    /// Notes that held text and now hold nothing (REQ-STO-15).
+    pub emptied: Vec<String>,
     /// Durable block IDs that disappeared during this pass, with exact candidates only.
     pub identity_reviews: Vec<IdentityReview>,
     pub unchanged: u32,

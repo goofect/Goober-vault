@@ -49,6 +49,21 @@ export function Arrange() {
   const [drag, setDrag] = createSignal<Drag | null>(null);
   const [open, setOpen] = createSignal<Open>(null);
   const [swapFrom, setSwapFrom] = createSignal<number | null>(null);
+  // Start over takes a second press: after Done there is no undo to bring the layout back.
+  const [startingOver, setStartingOver] = createSignal(false);
+  let disarm: ReturnType<typeof setTimeout> | undefined;
+  onCleanup(() => clearTimeout(disarm));
+  const startOver = () => {
+    setOpen(null);
+    clearTimeout(disarm);
+    if (!startingOver()) {
+      setStartingOver(true);
+      disarm = setTimeout(() => setStartingOver(false), 6000);
+      return;
+    }
+    setStartingOver(false);
+    session.changePlan({ tree: space(), floats: [] }, "The window is one empty space again.");
+  };
   const [picked, setPicked] = createSignal<ReadonlySet<number>>(new Set());
   const [views, setViews] = createSignal<readonly SavedViewSpec[]>([]);
   const session = createArrangeSession(size);
@@ -708,7 +723,7 @@ export function Arrange() {
             label="Start over"
             icon={StartOverIcon}
             disabled={!session.canEdit() || blank()}
-            press={() => { setOpen(null); session.changePlan({ tree: space(), floats: [] }, "The window is one empty space again."); }}
+            press={startOver}
           />
           <IconButton label="Done" icon={CheckIcon} class="arrange-done" press={closeArrange} />
         </div>
@@ -993,7 +1008,7 @@ export function Arrange() {
         </Show>
       </div>
       <p class="arrange-hint">
-        <span role="status">{hint()}</span>
+        <span role="status">{startingOver() ? "Press Start over again to remove every space, side and floating piece." : hint()}</span>
         <Show when={session.deleted()}>
           <button type="button" class="link-button" onClick={() => void session.bringBack()}>Bring it back</button>
         </Show>

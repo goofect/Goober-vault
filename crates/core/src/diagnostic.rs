@@ -25,6 +25,8 @@ pub enum DiagnosticKind {
     DuplicateBlockId,
     /// The rebuildable SQLite index is inside a folder detected as sync-managed.
     IndexInSyncRoot,
+    /// A note that held text was emptied from outside the app.
+    NoteEmptied,
     /// The provider reports metadata but has evicted this file's contents.
     FileUnavailable,
     /// The app is fetching an evicted file's contents.
@@ -33,6 +35,8 @@ pub enum DiagnosticKind {
     HydrationTimeout,
     /// A filename looks like a sync-provider conflict copy; it remains an ordinary file.
     ConflictCopy,
+    /// Files under `.notes-app` have Syncthing conflict copies.
+    MetadataConflict,
     /// Two vault paths differ only by case.
     CaseCollision,
     /// The vault appears to use a cloud provider and a second sync engine.

@@ -393,6 +393,8 @@ export async function openNote(path: string, line: number | null = null, via: st
     setState("notice", `${entry.name} is not a note. Attachments open in a later stage.`);
     return;
   }
+  // Asking for the same line again must scroll to it again.
+  if (line !== null && state.scrollToLine === line) setState("scrollToLine", null);
   batch(() => {
     setState({ current: path, via, scrollToLine: line, cursor: entry.path, cursorVia: via, error: null, notice: null });
     if (via === null) revealInTree(entry);

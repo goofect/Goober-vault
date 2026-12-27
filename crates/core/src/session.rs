@@ -781,6 +781,7 @@ struct Shared {
     identity_reviews: Mutex<HashMap<String, IdentityReview>>,
     /// Candidate sets the person dismissed, kept outside the synced vault.
     dismissed_reviews: Mutex<BTreeSet<DismissedReview>>,
+    emptied: Mutex<BTreeSet<String>>,
     catalog_sync_state: Mutex<CatalogSyncState>,
     schema_status: Mutex<Vec<crate::metadata::SchemaStatus>>,
     /// Serializes app-originated file writes before they are sent to the index queue.
@@ -974,111 +975,6 @@ struct StoragePaths {
     /// The vault's store folder; none when read-only.
     store_dir: Option<PathBuf>,
     key: String,
-}
-
-/// The index folder for a vault: created, never inside the vault, and never on a network
-/// drive, because SQLite WAL needs shared memory on one host (D65).
-fn checked_index_dir(index_dir: &Path, vault_root: &Path) -> Result<PathBuf> {
-    // Refused before anything is created: no folder appears inside the vault.
-    if index_dir
-        .ancestors()
-        .find_map(|dir| dir.canonicalize().ok())
-        .is_some_and(|existing| existing.starts_with(vault_root))
-    {
-        return Err(Error::IndexInsideVault(index_dir.to_path_buf()));
-    }
-    crate::storage::refuse_network_before_creating(index_dir)?;
-    std::fs::create_dir_all(index_dir).map_err(|source| Error::Io {
-        path: index_dir.to_path_buf(),
-        source,
-    })?;
-    let dir = index_dir.canonicalize().map_err(|source| Error::Io {
-        path: index_dir.to_path_buf(),
-        source,
-    })?;
-    if dir.starts_with(vault_root) {
-        return Err(Error::IndexInsideVault(dir));
-    }
-    if crate::storage::filesystem_kind(&dir) == crate::storage::FilesystemKind::Network {
-        return Err(Error::IndexOnNetworkDrive(dir));
-    }
-    Ok(dir)
-}
-
-/// Warnings about the index folder and `sync.json`, from the settings as loaded.
-fn settings_diagnostics(
-    index_dir: &Path,
-    settings_dir: &Path,
-    settings: &crate::storage::SyncSettings,
-) -> Vec<Diagnostic> {
-    let mut out = index_sync_root_diagnostic(
-        index_dir,
-        crate::storage::sync_root_for(index_dir, &settings.sync_roots),
-    )
-    .into_iter()
-    .collect::<Vec<_>>();
-    if !settings.problems.is_empty() {
-        out.push(Diagnostic {
-            path: settings_dir
-                .join(crate::storage::SYNC_SETTINGS_FILE)
-                .display()
-                .to_string(),
-            kind: crate::vault::DiagnosticKind::InvalidSyncSettings,
-            message: format!(
-                "sync.json is ignored and the defaults apply until it is fixed: {}",
-                settings.problems.join(" ")
-            ),
-        });
-    }
-    out
-}
-
-/// Cloud roots that hold the vault, for the layered-sync check.
-fn detected_cloud_sync_roots(vault_root: &Path) -> Vec<PathBuf> {
-    crate::storage::cloud_root_for(vault_root)
-        .into_iter()
-        .collect()
-}
-
-fn layered_sync_diagnostic(vault_root: &Path, cloud_roots: &[PathBuf]) -> Option<Diagnostic> {
-    let root = vault_root.canonicalize().ok()?;
-    let cloud_root = cloud_roots
-        .iter()
-        .filter_map(|cloud| cloud.canonicalize().ok())
-        .find(|cloud| root.starts_with(cloud))?;
-    let marker = root
-        .ancestors()
-        .take_while(|ancestor| ancestor.starts_with(&cloud_root))
-        .find(|ancestor| ancestor.join(".stfolder").is_dir())?;
-    Some(Diagnostic {
-        path: marker
-            .strip_prefix(&root)
-            .ok()
-            .map(|path| path.to_string_lossy().replace('\\', "/"))
-            .unwrap_or_else(|| marker.display().to_string()),
-        kind: crate::vault::DiagnosticKind::LayeredSync,
-        message: format!(
-            "This vault is under cloud sync root {} and also under Syncthing marker {}. Eviction can be propagated as a deletion by the other sync engine.",
-            cloud_root.display(),
-            marker.display()
-        ),
-    })
-}
-
-fn index_sync_root_diagnostic(
-    index_dir: &Path,
-    hit: Option<crate::storage::SyncRootHit>,
-) -> Option<Diagnostic> {
-    let hit = hit?;
-    Some(Diagnostic {
-        path: index_dir.display().to_string(),
-        kind: crate::vault::DiagnosticKind::IndexInSyncRoot,
-        message: format!(
-            "The SQLite index and draft store are inside {}, detected as sync-managed ({}). Move them outside synced folders to avoid database and WAL sync conflicts.",
-            hit.root.display(),
-            hit.reason
-        ),
-    })
 }
 
 /// A watched path as a vault-relative path with `/` separators.
@@ -1295,15 +1191,19 @@ impl Shared {
             .into_iter()
             .filter(|entry| entry.state.present || entry.state.conflicted)
             .map(|entry| entry.entity);
-        let cards = crate::views::SavedViewRegistry::load(&self.root)
+        values
+            .chain(self.canvas_card_ids())
+            .filter_map(|id| self.catalog.resolve_identity(&id).ok())
+            .collect()
+    }
+
+    /// The identities that saved canvas cards point at.
+    fn canvas_card_ids(&self) -> impl Iterator<Item = String> {
+        crate::views::SavedViewRegistry::load(&self.root)
             .views
             .into_iter()
             .flat_map(|view| view.canvas.nodes)
-            .filter_map(|node| node.canonical_id);
-        values
-            .chain(cards)
-            .filter_map(|id| self.catalog.resolve_identity(&id).ok())
-            .collect()
+            .filter_map(|node| node.canonical_id)
     }
 
     fn identity_reviews(&self) -> Vec<IdentityReview> {
@@ -1451,6 +1351,13 @@ impl Shared {
                 message: messages.join("\n"),
             });
         }
+        for path in self.emptied.lock().unwrap().iter() {
+            out.push(Diagnostic {
+                path: path.clone(),
+                kind: crate::vault::DiagnosticKind::NoteEmptied,
+                message: "This note had text and was emptied outside the app. If that was not intended, restore it from your sync service or a backup.".into(),
+            });
+        }
         let vault = self.vault.read().unwrap();
         let app_properties = self.catalog.all_app_properties();
         for identity in self.catalog.note_identity_records() {
@@ -1579,6 +1486,7 @@ impl Shared {
         drop(memory_gate);
         self.hydration_diagnostics.lock().unwrap().clear();
         *self.last_report.lock().unwrap() = Some(report.clone());
+        self.flag_emptied(&report, &new);
         let mut identity_reviews_changed = self.refresh_dismissed_reviews()?;
         if !report.identity_reviews.is_empty() {
             let mut reviews = self.identity_reviews.lock().unwrap();
@@ -2313,6 +2221,8 @@ fn publish_move_report(shared: &Shared, report: BlockMoveReport) {
     }
 }
 
+mod storage_checks;
+use storage_checks::*;
 mod canvas;
 mod catalog;
 mod collab;
@@ -2381,6 +2291,11 @@ impl VaultSession {
             .as_ref()
             .map(|dir| dir.canonicalize().unwrap_or_else(|_| dir.clone()))
             .unwrap_or_else(|| data_dir.clone());
+        let sync_settings = crate::storage::SyncSettings::load(&settings_dir);
+        // SQLite's journal must not be copied by a sync engine (REQ-STO-02).
+        if let Some(hit) = crate::storage::sync_root_for(&data_dir, &sync_settings.sync_roots) {
+            return Err(Error::IndexInSyncRoot(data_dir, hit.root));
+        }
         let identity = match known_vault_id {
             Some(key) => crate::identity::Identity { key },
             None => match crate::identity::read_or_mint(&root) {
@@ -2398,6 +2313,7 @@ impl VaultSession {
             source,
         })?;
         let dismissed_reviews = load_dismissed_reviews(&store_dir.join(DISMISSED_REVIEWS_FILE))?;
+        let emptied = load_emptied(&store_dir);
         let path = store_dir.join(INDEX_FILE);
         let storage_paths = StoragePaths {
             data_dir: data_dir.clone(),
@@ -2405,7 +2321,6 @@ impl VaultSession {
             store_dir: Some(store_dir.clone()),
             key: identity.key.clone(),
         };
-        let sync_settings = crate::storage::SyncSettings::load(&settings_dir);
         let storage_diagnostics = settings_diagnostics(&data_dir, &settings_dir, &sync_settings);
         let conflict_patterns = sync_settings.conflict_patterns;
         let journal_dir = store_dir.join(JOURNAL_DIR);
@@ -2465,6 +2380,10 @@ impl VaultSession {
             Err(error) => return Err(error),
         };
         opened.rebuilt = rebuilt.clone();
+        let mut opened_report = SyncReport {
+            emptied: opened.emptied.clone(),
+            ..SyncReport::default()
+        };
         let reader = index.reader()?;
         let recovered_block_moves =
             crate::block_ops::recover_block_moves(&vault, &catalog, &reader, &journal_dir)?;
@@ -2477,6 +2396,7 @@ impl VaultSession {
             }
             opened = index.sync_with_catalog(&vault, &catalog)?;
             opened.rebuilt = rebuilt;
+            opened_report.emptied.extend(opened.emptied.clone());
         }
         let initial_identity_reviews = opened.identity_reviews.clone();
         let initial_catalog_sync_state = catalog.sync_state();
@@ -2496,6 +2416,7 @@ impl VaultSession {
                     .collect(),
             ),
             dismissed_reviews: Mutex::new(dismissed_reviews),
+            emptied: Mutex::new(emptied),
             catalog_sync_state: Mutex::new(initial_catalog_sync_state),
             schema_status: Mutex::new(initial_schema_status),
             save_lock: Mutex::new(()),
@@ -2527,6 +2448,8 @@ impl VaultSession {
             read_only: false,
             published: RwLock::new(()),
         });
+        // Also what was emptied while the app was closed.
+        shared.flag_emptied(&opened_report, &shared.vault.read().unwrap().clone());
         *shared.diagnostic_count.lock().unwrap() = shared.diagnostics().len();
         start_day_clock(&shared);
         let worker_shared = shared.clone();
@@ -2643,6 +2566,7 @@ impl VaultSession {
                     .collect(),
             ),
             dismissed_reviews: Mutex::new(dismissed_reviews),
+            emptied: Mutex::new(BTreeSet::new()),
             schema_status: Mutex::new(schema_status),
             save_lock: Mutex::new(()),
             move_gate: Mutex::new(()),

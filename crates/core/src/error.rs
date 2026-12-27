@@ -25,6 +25,8 @@ pub enum Error {
     FileUnavailable(String),
     #[error("the index must live outside the vault: {0}")]
     IndexInsideVault(PathBuf),
+    #[error("the index and draft store cannot live in the synced folder {1}: {0}")]
+    IndexInSyncRoot(PathBuf, PathBuf),
     #[error("the index and draft store cannot live on a network drive: {0}")]
     IndexOnNetworkDrive(PathBuf),
     #[error("invalid vault identity: {0}")]
@@ -119,6 +121,7 @@ impl Error {
             Error::Io { .. } => "io",
             Error::FileUnavailable(_) => "file_unavailable",
             Error::IndexInsideVault(_) => "index_inside_vault",
+            Error::IndexInSyncRoot(..) => "index_in_sync_root",
             Error::IndexOnNetworkDrive(_) => "index_on_network_drive",
             Error::InvalidVaultIdentity(_) => "invalid_vault_identity",
             Error::DuplicateVaultId { .. } => "duplicate_vault_id",
