@@ -354,10 +354,23 @@ pub fn render_markdown(source: &str) -> Rendered {
     let arena = Arena::new();
     let root = parse(&arena, source);
     for node in root.descendants() {
-        if let NodeValue::WikiLink(link) = &mut node.data.borrow_mut().value
-            && let Some(heading) = link.url.strip_prefix('#')
+        let mut typed = None;
+        if let NodeValue::WikiLink(link) = &mut node.data.borrow_mut().value {
+            if let (Some(_), target) = split_relation(&link.url) {
+                let target = target.to_string();
+                typed = Some((std::mem::replace(&mut link.url, target.clone()), target));
+            }
+            if let Some(heading) = link.url.strip_prefix('#') {
+                link.url = format!("{SELF_WIKILINK}{heading}");
+            }
+        }
+        // A link with no `|label` shows what it names, not the relation before it.
+        if let Some((written, target)) = typed
+            && let Some(label) = node.first_child()
+            && let NodeValue::Text(text) = &mut label.data.borrow_mut().value
+            && *text == written
         {
-            link.url = format!("{SELF_WIKILINK}{heading}");
+            *text = target.into();
         }
     }
     let mut html = String::new();
@@ -436,7 +449,10 @@ pub enum LinkKind {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Link {
+    /// What the link names, without the relation written before it.
     pub target: String,
+    /// The relation a `[[name:: target]]` link states (REQ-ONT-35).
+    pub relation: Option<String>,
     pub kind: LinkKind,
     pub line: u32,
     /// True for `[[wikilinks]]` and `![[embeds]]`.
@@ -768,7 +784,8 @@ pub fn analyze(source: &str) -> Analysis {
             NodeValue::MathBlock(m) => a.text.push_str(&m.literal),
             NodeValue::SoftBreak | NodeValue::LineBreak => a.text.push(' '),
             NodeValue::WikiLink(w) => a.links.push(Link {
-                target: w.url.clone(),
+                target: split_relation(&w.url).1.to_string(),
+                relation: split_relation(&w.url).0.map(str::to_string),
                 kind: if w.embed {
                     LinkKind::Embed
                 } else {
@@ -794,6 +811,7 @@ pub fn analyze(source: &str) -> Analysis {
             NodeValue::Link(l) if !l.url.starts_with('#') && !is_external(&l.url) => {
                 a.links.push(Link {
                     target: l.url.clone(),
+                    relation: None,
                     kind: LinkKind::Markdown,
                     line,
                     wiki: false,
@@ -815,6 +833,7 @@ pub fn analyze(source: &str) -> Analysis {
             }
             NodeValue::Image(l) if !is_external(&l.url) => a.links.push(Link {
                 target: l.url.clone(),
+                relation: None,
                 kind: LinkKind::Embed,
                 line,
                 wiki: false,
@@ -944,6 +963,25 @@ pub fn percent_decode(s: &str) -> String {
     String::from_utf8(out).unwrap_or_else(|_| s.to_string())
 }
 
+/// Splits what stands between `[[` and `]]` into the relation it states and what it names:
+/// `supports:: Alpha` states `supports` (REQ-ONT-35). A relation name is what a `key::` line
+/// allows, so `[[Alpha]]`, `[[scheme:id]]` and `[[Alpha#a::b]]` state none.
+pub fn split_relation(inner: &str) -> (Option<&str>, &str) {
+    let Some((name, target)) = inner.split_once("::") else {
+        return (None, inner);
+    };
+    let (name, target) = (name.trim(), target.trim_start());
+    let named = !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | ' '));
+    if named && !target.trim().is_empty() && !target.starts_with('|') {
+        (Some(name), target)
+    } else {
+        (None, inner)
+    }
+}
+
 /// The name a link target resolves by: Markdown URLs are percent-decoded.
 pub fn link_name(target: &str, kind: LinkKind) -> String {
     match kind {
@@ -961,6 +999,7 @@ pub struct LinkSpan {
     pub kind: LinkKind,
     /// True for `[[wikilinks]]` and `![[embeds]]`, false for `[](…)` and `![](…)`.
     pub wiki: bool,
+    /// As [`Link::target`]: without the relation a `[[name:: target]]` link states.
     pub target: String,
     pub start: usize,
     pub end: usize,
@@ -988,7 +1027,7 @@ pub fn link_spans(source: &str) -> Vec<LinkSpan> {
                     LinkKind::Wikilink
                 },
                 true,
-                w.url.clone(),
+                split_relation(&w.url).1.to_string(),
             ),
             NodeValue::Link(l) if !l.url.starts_with('#') && !is_external(&l.url) => {
                 (LinkKind::Markdown, false, l.url.clone())
@@ -1015,6 +1054,8 @@ pub fn link_spans(source: &str) -> Vec<LinkSpan> {
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct SyntaxFacts {
     pub links: Vec<(LinkKind, String)>,
+    /// The relation and target of each `[[name:: target]]` link.
+    pub relations: Vec<(String, String)>,
     pub tags: Vec<String>,
     /// The ID and the kind of block it names.
     pub block_ids: Vec<(String, String)>,
@@ -1025,6 +1066,11 @@ pub struct SyntaxFacts {
 pub fn syntax_facts(source: &str) -> SyntaxFacts {
     let a = analyze(source);
     let mut f = SyntaxFacts {
+        relations: a
+            .links
+            .iter()
+            .filter_map(|l| Some((l.relation.clone()?, l.target.clone())))
+            .collect(),
         links: a.links.into_iter().map(|l| (l.kind, l.target)).collect(),
         tags: a.tags.into_iter().map(|t| t.name).collect(),
         block_ids: a

@@ -673,8 +673,8 @@ pub(super) fn write_note(
         }
     }
     let mut stmt = tx.prepare_cached(
-        "INSERT INTO links(source_file_id,target_raw,kind,line,wiki,source_block_id,byte_start,byte_end,target_anchor,is_embed)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+        "INSERT INTO links(source_file_id,target_raw,kind,line,wiki,source_block_id,byte_start,byte_end,target_anchor,is_embed,relation)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
     )?;
     for l in &analysis.links {
         let kind = serde_json::to_value(l.kind)
@@ -702,6 +702,7 @@ pub(super) fn write_note(
             l.end,
             anchor,
             l.kind == LinkKind::Embed,
+            l.relation,
         ])?;
     }
     let fm_value = fm.and_then(|f| f.value.as_ref());

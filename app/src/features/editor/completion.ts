@@ -219,12 +219,16 @@ export function linkSource(s: Suggestions) {
     const before = line.text.slice(0, context.pos - line.from);
     const m = /!?\[\[([^\[\]|\n]*)$/.exec(before);
     if (!m) return null;
-    const inner = m[1];
+    // After `name:: ` the query is what follows, and the relation named narrows it, as a
+    // property's name does.
+    const typed = /^([\p{Alphabetic}\p{N}_ -]+)::[ \t]*/u.exec(m[1]);
+    const inner = typed ? m[1].slice(typed[0].length) : m[1];
     const from = context.pos - inner.length;
     const hash = inner.indexOf("#");
 
     if (hash < 0) {
-      const found = await s.notes(inner, linkField(context, from));
+      const field = typed ? typed[1].trim() : linkField(context, from);
+      const found = await s.notes(inner, field);
       if (context.aborted) return null;
       const counts = new Map<string, number>();
       for (const n of found) if (!n.concept) counts.set(n.title.toLowerCase(), (counts.get(n.title.toLowerCase()) ?? 0) + 1);
@@ -259,7 +263,7 @@ export function linkSource(s: Suggestions) {
         };
       });
       const name = inner.trim();
-      const open = name && !m[0].startsWith("!") ? await s.newConcept?.(linkField(context, from)) : null;
+      const open = name && !m[0].startsWith("!") ? await s.newConcept?.(typed ? typed[1].trim() : linkField(context, from)) : null;
       if (context.aborted) return null;
       if (open) {
         options.push({
