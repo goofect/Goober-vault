@@ -64,12 +64,12 @@ class FakeCore implements CollabBackend {
     open: async (_k: string, _p: string, revision: number, source?: string) => {
       if (source !== undefined) this.text = editorTextOf(source);
       this.revision = revision;
-      return { revision, blocks: [], view_blocks: [] };
+      return { revision, blocks: [], pages: [], view_blocks: [] };
     },
     edit: async (_k: string, revision: number, batches: SourceEdit[][]) => {
       this.text = apply(this.text, batches);
       this.revision = revision;
-      return { revision, blocks: [], view_blocks: [] };
+      return { revision, blocks: [], pages: [], view_blocks: [] };
     },
     close: async () => {},
   };

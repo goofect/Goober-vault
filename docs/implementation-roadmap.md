@@ -2364,6 +2364,24 @@ The looks of notes and spaces MUST be kept in `.notes-app/looks.json`, apart fro
 - **Basis:** INV-SAFE-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#where-looks-are-kept)
 
+#### REQ-WRK-60: A note can hold named pages
+
+A note MUST be able to hold pages that a person adds, names, reorders, and removes, and the editor MUST show one page at a time, chosen from a row of tabs, or the whole note. A page starts at a line holding only `<!-- page: Name -->`, outside any code block, list, quote, or comment, and the app MAY write that line into the note's Markdown. Text above the first page MUST show with every page. A page MUST NOT depend on a heading, and any heading MAY be used inside one. While one page shows, typing, pasting, and deleting MUST NOT change another page or a page line. Undo MUST show the page it changed. A link, a search hit, or the outline that points into another page MUST open it. Removing a page line MUST keep its text, and deleting a page with its text MUST be a separate, named choice.
+
+- **Done when:** `a_page_line_counts_only_at_the_top_level_of_the_note`, `a_heading_section_ends_at_a_page_line`, `pages_are_added_at_the_end_or_before_a_line`, `pages_are_renamed_moved_joined_and_deleted`, `a_change_the_note_would_not_take_is_refused`, and `positions_are_counted_in_editor_units` pass, as do the tests in `pageView.test.ts`.
+- **Approval:** approved
+- **Basis:** INV-PORT-01, INV-PARSE-01, INV-CORE-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#pages-in-a-note)
+
+#### REQ-WRK-61: A note can be listed in other folders
+
+A person MUST be able to list a note in folders besides the one it lives in, and MUST be able to choose which of its pages each of those folders opens. Listing MUST NOT copy, move, or write the note's file or any other note. The list MUST be kept by the note's ID in the synced catalog and MUST follow a rename of the note, of a listed folder, and of a page. A listed row MUST open the note, and deleting it MUST only take the note out of that folder, never trash the file. A folder that is gone and a page name that is gone MUST be kept and reported where the list is edited. A person MUST be able to show every page from a note opened this way.
+
+- **Done when:** `a_note_is_listed_in_other_folders_without_a_change_to_any_file`, `a_renamed_page_is_followed_and_a_removed_one_is_kept_on_the_list`, `a_folder_list_follows_a_renamed_note_and_a_renamed_folder`, `a_folder_list_is_kept_when_the_vault_is_reopened_and_its_folder_is_gone`, `a_folder_or_page_that_is_not_there_is_refused_and_records_nothing`, and `a_checkpoint_keeps_the_newest_record_of_each_note_and_folder` pass, as do the tests in `listed.test.tsx`.
+- **Approval:** approved
+- **Basis:** INV-PORT-01, INV-IDX-01, INV-OPEN-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#a-note-in-several-folders)
+
 ### EXT: Extensions and CLI
 
 #### REQ-EXT-01: Extensions run in a sandbox with limits
