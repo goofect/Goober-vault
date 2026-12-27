@@ -345,6 +345,16 @@ pub(crate) async fn note_schema_ids(
     Ok(spawn_blocking(move || session.note_schema_ids(&path)).await??)
 }
 
+/// The note ID and URI, which carry the relations the note states (REQ-ONT-38).
+#[tauri::command]
+pub(crate) async fn note_name(
+    path: String,
+    state: State<'_, AppState>,
+) -> HostResult<Option<NoteName>> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.note_name(&path)).await??)
+}
+
 #[tauri::command]
 pub(crate) async fn note_identity_path(
     note_id: String,

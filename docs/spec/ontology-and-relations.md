@@ -31,6 +31,16 @@ linked: ["[[B]]"]
 - A target that is no note is kept as an unresolved relation.
 - On the other note, what points at it appears under the same name. Where that note holds a value of its own under the name, the two are listed apart: the value stays as written, and only it can be edited. A declared inverse or symmetric relation is read together with the written value in views and formulas; the inspector still lists them apart (`REQ-ONT-04`).
 
+## Typed links
+
+`[[supports:: Beta]]` links to `Beta` and says this note `supports` it (`REQ-ONT-35`). It works in a paragraph, a list item, a table cell, an embed (`![[supports:: Beta]]`) and a quoted front matter value (`author: "[[cites:: Beta]]"`), and takes `#heading` and `|label`. The editor shows the target or label and keeps the relation as its tooltip.
+
+- The name is what a `key::` line may name: letters, digits, `_`, `-` and spaces.
+- One written link states one relation. A front matter key or a `key:: ` line around it adds none, and a heading that promotes links leaves it alone.
+- `[[scheme:id]]`, `[[Note#a::b]]`, `[[a.b:: c]]`, `[[Beta|x:: y]]` and `[[name:: ]]` state nothing.
+- Qualifiers go on child bullets, as for any relation. Formulas and views read `supports` as a property of the note.
+- The app never writes a typed link. Obsidian reads the whole text inside the brackets as a note name, so a vault that uses them is not fully portable there.
+
 ## Predicates
 
 `.notes-app/predicates.json` (and schema mirrors) declare predicates. Names come only from files.
@@ -43,6 +53,19 @@ linked: ["[[B]]"]
 ## Defining a relation
 
 The app writes one entry of `.notes-app/predicates.json` from four answers: the name from the other note (`inverse`), the same in both directions (`symmetric`), carries on through a chain (`transitive`), and only one per note (`cardinality: "one"`). Answering no removes the key, and with `transitive` also `max_depth`. Other entries and unknown keys stay. The file is rewritten with keys in alphabetical order and keeps its line endings. A file with invalid JSON, a repeated member, or an entry that is not an object is refused, as are answers that would add a diagnostic. It opens from the **Define** button on a row whose value is a link, or from the "Define a relation" command. The dialog writes with the vault generation it opened in, so the host refuses a save made after another folder opened; opening a folder also closes it. The chain example, the reason a box is disabled and a refusal of the other name are read as the description of that control; any other refusal describes Save. See `REQ-ONT-02` and `REQ-ONT-03`.
+
+## Declarations that build on each other
+
+Each entry of `.notes-app/predicates.json` may also carry:
+
+| Key | Meaning |
+| --- | --- |
+| `extends` | Relations whose `domain`, `range`, `graph` and `qualifiers` fill what this one leaves out, nearest first |
+| `term` | The vocabulary term: an IRI or `prefix:name`. It is not inherited |
+| `graph` | An IRI template for the graph its statements belong to |
+| `qualifiers` | Per key: `required`, `type` (`text`, `number`, `boolean`, `date`, `datetime`, `link`), `range` (schema IDs), `relation` (another relation whose `range` also applies) and `term` |
+
+A missing or wrong qualifier is a warning on the note that wrote the relation (`relation_qualifier_missing`, `_type`, `_range`). Nothing is refused (`REQ-ONT-36`). `extends` does not make one relation imply another; that is `sub_property_of`. The Define dialog keeps these keys and does not edit them.
 
 ## Promoted links
 
@@ -136,3 +159,37 @@ A `when` guard is one expression over the source note's own file-level propertie
 | `cycle_policy`: `ignore`, `warn`, `error` | A cycle | `relation_cycle` |
 
 `acyclic: true` is the old spelling of `cycle_policy: "error"`. Some subjects have real cycles, so nothing is blocked (`REQ-ONT-30`).
+
+## Mapping to RDF
+
+`.notes-app/mapping.json` is optional. An unknown key or a wrong shape skips the whole file with a diagnostic (`REQ-ONT-37`).
+
+```json
+{
+  "base": "https://example.org/",
+  "prefixes": { "ex": "https://example.org/ns#" },
+  "subjects": [ { "schema": "item", "iri": "ex:item/{code}", "types": ["ex:Item"] } ],
+  "properties": { "title": { "term": "ex:title", "language": "en" } }
+}
+```
+
+- A subject rule applies to notes that match its schema. Its template reads `{name}` (the file name), `{id}` (the stored ID) and any property. Two notes that make one IRI both keep the default, and both are reported.
+- A property rule may set `term`, `datatype`, `language`, and `as` (`literal` or `iri`).
+- A relation's term is its `term`, else a scheme's `rdf_map`, else `<base>predicate/<name>`.
+- A `graph` template reads `{subject.key}`, `{object.key}` and `{qualifier.key}`. When it cannot be filled the statement stays in the default graph and is reported.
+
+## Note IDs and URIs
+
+A note's full ID is `<stored ID>~<digest>` (`REQ-ONT-38`). The stored ID is the random one of `REQ-IDN-05` and never changes. The digest is 16 hexadecimal characters over the sorted predicate, object and graph of the relations the note states; inferred ones do not count. A note that states nothing has the stored ID alone.
+
+The full ID changes when a relation is added, removed or points elsewhere, and returns when the relations return. Lookups drop the part after `~`, so an ID copied earlier still finds the note. An object is named by its template IRI or stored ID, never by its full ID, so two notes may point at each other.
+
+The note's URI is its subject template IRI, else `<base>note/<full ID>`. The default base is `urn:notes:`; the app does not register a link scheme that opens one. "Copy note ID" and "Copy note URI" are commands; `notes note-id <vault> <path or ID> --index <file>` prints both.
+
+## RDF export
+
+`notes graph-export --format trig-1.1` writes, for each note, its types, its file-level properties that are not links, and its relations (`REQ-ONT-39`). Each written relation also has a statement `<base>statement/<digest>`, typed `rdf:Statement` with `rdf:subject`, `rdf:predicate` and `rdf:object`, which carries the qualifiers. The digest covers the source, predicate, object, graph and qualifiers, so identical statements are one. Named graphs hold both the triple and its statement. `--include-inferred` adds inferred triples without a statement.
+
+Left out: relations that point at no note or concept (counted and reported), and block properties. This maps notes only. RML also reads CSV, JSON, XML and databases, and this does not. RDF 1.2 triple terms wait (`REQ-EXT-13`).
+
+The choice of ID is recorded in [A020](../adr/A020-typed-links-and-note-ids.md).

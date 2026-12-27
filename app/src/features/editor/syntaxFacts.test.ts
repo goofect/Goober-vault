@@ -7,6 +7,7 @@ interface Case {
   name: string;
   markdown: string;
   links?: [string, string][];
+  relations?: [string, string][];
   tags?: string[];
   block_ids?: [string, string][];
   headings?: [number, string][];
@@ -19,12 +20,14 @@ describe("the editor's parser meets the shared syntax spec", () => {
       const f = syntaxFacts(c.markdown);
       expect({
         links: f.links,
+        relations: f.relations,
         tags: f.tags,
         block_ids: f.blockIds,
         headings: f.headings,
         callouts: f.callouts,
       }).toEqual({
         links: c.links ?? [],
+        relations: c.relations ?? [],
         tags: c.tags ?? [],
         block_ids: c.block_ids ?? [],
         headings: c.headings ?? [],

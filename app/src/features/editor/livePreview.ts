@@ -19,6 +19,7 @@ import { VIEW_BLOCK_SCOPE_ID } from "../theme/scope";
 import { renderMath } from "./math";
 import { readFrontMatter } from "./properties";
 import { cleaned, openingAttributes, requestClean, type Sanitize } from "./sanitize";
+import { splitRelation } from "./typedLink";
 
 // ---------------------------------------------------------------------------------------
 // What the preview needs from the app
@@ -726,14 +727,23 @@ function buildDecorationSets(
     const target = node.getChild("WikilinkTarget");
     const alias = node.getChild("WikilinkAlias");
     const label = alias ?? target;
-    if (label) add(label.from, label.to, markClass("cm-lp-link"));
+    const relation = node.getChild("WikilinkRelation");
+    const stated = relation && target
+      ? splitRelation(doc.sliceString(relation.from, target.to)).relation
+      : null;
+    // A typed link says which relation it states on hover, and a theme can style by it.
+    const mark = stated
+      ? Decoration.mark({ class: "cm-lp-link", attributes: { "data-relation": stated, title: stated } })
+      : markClass("cm-lp-link");
+    if (label) add(label.from, label.to, mark);
     if (isActive(node.from, node.to)) return;
     const marks = node.getChildren("WikilinkMark");
     if (alias && target) {
-      add(marks[0].from, alias.from, hide); // `[[target|`
+      add(marks[0].from, alias.from, hide); // `[[name:: target|`
       add(alias.to, node.to, hide);
     } else {
       for (const m of marks) add(m.from, m.to, hide);
+      if (relation) add(relation.from, relation.to, hide);
     }
   }
 

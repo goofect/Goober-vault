@@ -498,6 +498,13 @@ where
                 }
             }
         }
+        // A typed link is a property of its own note too, as a promoted link is.
+        for (source, predicate, target) in super::typed_links::source_values(&self.conn)? {
+            virtual_properties
+                .entry((source, predicate))
+                .or_default()
+                .push(target);
+        }
         let edges = read_relation_edges(
             &self.conn,
             "SELECT predicate,origin_key,source_path,target_path,target_text,origin,

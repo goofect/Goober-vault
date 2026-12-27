@@ -9,11 +9,14 @@ import type { SyntaxNode, Tree } from "@lezer/common";
 import type { MarkdownParser } from "@lezer/markdown";
 import { obsidianMarkdown } from "./markdownSyntax";
 import { readFrontMatter } from "./properties";
+import { splitRelation } from "./typedLink";
 
 export type LinkKind = "wikilink" | "embed" | "markdown";
 
 export interface SyntaxFacts {
   links: [LinkKind, string][];
+  /** The relation and target of each `[[name:: target]]` link. */
+  relations: [string, string][];
   tags: string[];
   blockIds: [string, string][];
   headings: [number, string][];
@@ -111,7 +114,7 @@ export function tagStarts(source: string): Set<number> {
 }
 
 export function syntaxFacts(source: string, tree: Tree = parser.parse(source)): SyntaxFacts {
-  const facts: SyntaxFacts = { links: [], tags: [], blockIds: [], headings: [], callouts: [] };
+  const facts: SyntaxFacts = { links: [], relations: [], tags: [], blockIds: [], headings: [], callouts: [] };
   const fm = readFrontMatter(Text.of(source.split("\n")))?.end ?? 0;
   const text = (n: { from: number; to: number }) => source.slice(n.from, n.to);
 
@@ -125,6 +128,8 @@ export function syntaxFacts(source: string, tree: Tree = parser.parse(source)): 
         case "Embed": {
           const target = node.getChild("WikilinkTarget");
           if (target) facts.links.push([node.name === "Embed" ? "embed" : "wikilink", text(target).trim()]);
+          const relation = node.getChild("WikilinkRelation");
+          if (relation && target) facts.relations.push([splitRelation(text({ from: relation.from, to: target.to })).relation!, text(target).trim()]);
           return false;
         }
         case "Link":

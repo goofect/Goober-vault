@@ -65,6 +65,11 @@ fn comrak_meets_the_shared_syntax_spec() {
                 format!("{:?}", pairs(&case["links"])),
             ),
             (
+                "relations",
+                format!("{:?}", f.relations),
+                format!("{:?}", pairs(&case["relations"])),
+            ),
+            (
                 "tags",
                 format!("{:?}", f.tags),
                 format!("{:?}", strings(&case["tags"])),
