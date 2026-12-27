@@ -514,6 +514,10 @@ pub fn plan_block_extract(
             }
         })
         .collect::<Vec<_>>();
+    let earlier_headings = selected.analysis.blocks[..selected.ordinal]
+        .iter()
+        .filter_map(|block| block.heading_path.clone())
+        .collect::<Vec<_>>();
     let link_context = ExtractedLinkContext {
         source_note: source.note.clone(),
         destination: destination.clone(),
@@ -523,6 +527,7 @@ pub fn plan_block_extract(
             .cloned()
             .collect(),
         headings: extracted_headings.clone(),
+        earlier_headings: earlier_headings.clone(),
     };
     let offsets = SourceOffsetMap::new(source_text.as_bytes())
         .map_err(|error| Error::UnsafePatch(error.to_string()))?;
@@ -710,6 +715,7 @@ pub fn plan_block_extract(
         destination_written: false,
         destination_create_only: true,
         extracted_headings,
+        earlier_headings,
         extracted_content_start: Some(content_start),
         keep_source_heading: root.kind == "heading",
         source_before_hash: source_file.revision.hash.clone(),
