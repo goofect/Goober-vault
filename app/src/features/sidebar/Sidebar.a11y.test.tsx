@@ -69,6 +69,12 @@ describe("sidebar view tabs", () => {
     }
   });
 
+  it("names the folder switcher's key as this platform writes it", () => {
+    setState({ info: { name: "Vault", root: "/v", note_count: 0, scan_ms: 0 } as never, entries: [] });
+    mount(() => <Sidebar />);
+    expect(root.querySelector(".vault-switch")!.getAttribute("title")).toBe("Vault\nOpen another folder (Ctrl+O)");
+  });
+
   it("ties each tab to one panel named by the chosen tab (REQ-EDT-02)", () => {
     setState({ info: { name: "Vault", root: "/v", note_count: 0, scan_ms: 0 } as never, sidebarView: "files", entries: [], current: null });
     mount(() => <Sidebar />);
