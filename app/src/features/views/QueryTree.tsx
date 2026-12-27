@@ -411,6 +411,7 @@ export function QueryTree(props: {
                       aria-expanded={node().hasChildren ? !isCollapsed() : undefined}
                       aria-selected={activeEntityId() === row().entity_id}
                       aria-label={accessibleName(node())}
+                      data-note={row().note}
                       data-style={ruleStyleTags(row().rules, "note")}
                       style={{
                         transform: `translateY(${item.start}px)`,

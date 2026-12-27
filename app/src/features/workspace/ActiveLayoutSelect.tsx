@@ -40,10 +40,10 @@ export function ActiveLayoutSelect(props: {
   return (
     <>
       <label data-part="design-select" onPointerDown={() => { inputModality = "pointer"; }}>
-        <span>Design</span>
+        <span>Layout</span>
         <select
           ref={select}
-          aria-label="Design"
+          aria-label="Layout"
           onKeyDown={() => { inputModality = "keyboard"; }}
           onChange={(event) => {
             const layoutId = event.currentTarget.value || null;

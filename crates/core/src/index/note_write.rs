@@ -191,15 +191,18 @@ pub(super) fn write_note(
         [&id],
         |row| row.get(0),
     )?;
-    let search_tags = frontmatter_tags(fm.and_then(|f| f.value.as_ref()))
-        .into_iter()
-        .chain(analysis.tags.iter().map(|tag| tag.name.clone()))
-        .collect::<Vec<_>>()
-        .join(" ");
+    // Tags, front matter values and link targets: what a note says outside its drawn text.
+    let mut terms = frontmatter_tags(fm.and_then(|f| f.value.as_ref()));
+    terms.extend(analysis.tags.iter().map(|tag| tag.name.clone()));
+    if let Some(value) = fm.and_then(|f| f.value.as_ref()) {
+        search_values(value, &mut terms);
+    }
+    terms.extend(analysis.links.iter().map(|link| link.target.clone()));
+    let search_terms = terms.join(" ");
     let mut fts_stmt = tx.prepare_cached(
         "INSERT INTO note_fts(rowid, file_id, title, body, tags) VALUES(?1, ?2, ?3, ?4, ?5)",
     )?;
-    fts_stmt.execute(params![fts_rowid, id, title, analysis.text, search_tags])?;
+    fts_stmt.execute(params![fts_rowid, id, title, analysis.text, search_terms])?;
     drop(fts_stmt);
 
     let mut stmt = tx.prepare_cached(
@@ -759,4 +762,15 @@ pub(super) fn rebuild_note_query_cache_indexes(tx: &Transaction<'_>) -> rusqlite
          CREATE INDEX cache_effective_properties_by_key
            ON cache_effective_properties(key,scope_id);",
     )
+}
+
+/// Every text and number a front matter value holds, keys left out.
+fn search_values(value: &serde_json::Value, into: &mut Vec<String>) {
+    match value {
+        serde_json::Value::String(text) => into.push(text.clone()),
+        serde_json::Value::Number(number) => into.push(number.to_string()),
+        serde_json::Value::Array(items) => items.iter().for_each(|item| search_values(item, into)),
+        serde_json::Value::Object(map) => map.values().for_each(|item| search_values(item, into)),
+        _ => {}
+    }
 }
