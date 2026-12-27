@@ -7029,6 +7029,7 @@ fn fenced_view_blocks_run_from_live_and_static_editor_sessions() {
     assert_eq!(
         session
             .save_view_block(&crate::view_block::ViewBlockSaveRequest {
+                name: None,
                 path: "Host.md".into(),
                 target: ViewBlockTarget::Live {
                     note_id: "vault:Host.md".into(),
@@ -7170,6 +7171,7 @@ fn fenced_view_blocks_run_from_live_and_static_editor_sessions() {
     // leaves the block and the note as they are.
     let save = |ordinal| {
         session.save_view_block(&crate::view_block::ViewBlockSaveRequest {
+            name: None,
             path: "Host.md".into(),
             target: live(ordinal),
             sort: None,
@@ -7236,6 +7238,7 @@ fn a_stale_view_block_save_conflicts_in_a_read_only_vault() {
 
     let error = session
         .save_view_block(&ViewBlockSaveRequest {
+            name: None,
             path: "item.md".into(),
             target: ViewBlockTarget::Live {
                 note_id: "item-session".into(),
@@ -7477,6 +7480,7 @@ fn live_view_block_run_and_save_reject_a_revision_that_became_stale() {
     assert_eq!(
         session
             .save_view_block(&ViewBlockSaveRequest {
+                name: None,
                 path: "item.md".into(),
                 target,
                 sort: None,
@@ -7522,6 +7526,7 @@ fn stale_view_block_save_is_a_revision_conflict_in_a_read_only_session() {
 
     let error = session
         .save_view_block(&ViewBlockSaveRequest {
+            name: None,
             path: "item.md".into(),
             target: ViewBlockTarget::Live {
                 note_id: "item-session".into(),

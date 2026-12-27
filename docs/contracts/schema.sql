@@ -121,6 +121,16 @@ CREATE TABLE links(
 CREATE INDEX idx_links_source ON links(source_file_id);
 CREATE INDEX idx_links_target ON links(target_file_id);
 CREATE INDEX links_by_target_raw ON links(target_raw);
+-- `ref:` links to library articles, kept apart so they never change a note's link counts
+-- (REQ-LIB-09).
+CREATE TABLE reference_links(
+  source_file_id TEXT NOT NULL REFERENCES files(file_id) ON DELETE CASCADE,
+  work_id TEXT NOT NULL,
+  article_id TEXT NOT NULL,
+  line INTEGER NOT NULL
+);
+CREATE INDEX idx_reference_links_source ON reference_links(source_file_id);
+CREATE INDEX idx_reference_links_work ON reference_links(work_id);
 -- 3. Properties, the rules that merge them, and diagnostics
 CREATE TABLE properties(
   prop_id INTEGER PRIMARY KEY,

@@ -2,12 +2,14 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { read } from "../transport";
-import type { Backlink, Hit, LinkSuggestion, LinkTarget, NoteAnchors, OutgoingLink, NoteBlocks, TagCount } from "../types";
+import type { Backlink, CitingNote, Hit, LinkSuggestion, LinkTarget, NoteAnchors, OutgoingLink, NoteBlocks, TagCount } from "../types";
 
 export const lookupApi = {
   search: (query: string, limit = 200) => read<Hit[]>("search", { query, limit }),
   linkResolve: (target: string) => read<LinkTarget | null>("link_resolve", { target }),
   linkBacklinks: (path: string) => read<Backlink[]>("link_backlinks", { path }),
+  /** The notes that cite a library work. */
+  linkCitingNotes: (workId: string) => read<CitingNote[]>("link_citing_notes", { workId }),
   linkOutgoing: (path: string) => read<OutgoingLink[]>("link_outgoing", { path }),
   /** Notes to offer while typing `[[query`, by name or alias. */
   linkSuggest: (query: string, limit = 50) => read<LinkSuggestion[]>("link_suggest", { query, limit }),
