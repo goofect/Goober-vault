@@ -227,6 +227,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-VUE-31 | verified | "ends an open menu inside its panel" (`SavedViewPanel.test.tsx`) (CI); seen under two test themes in the running app on Linux |
 | REQ-VUE-32 | verified | "draws a list as a table without writing, and save keeps what is shown" (`SavedViewPanel.test.tsx`), `saving_an_expression_panel_resolves_its_source_from_the_layout` (CI) |
 | REQ-VUE-33 | verified | `a_filter_keeps_the_panel_rows_that_hold_its_text`, "narrows a list by typed text through the core, and closing the box restores it" (`SavedViewPanel.test.tsx`) (CI) |
+| REQ-VUE-34 | verified | `the_blocks_the_insert_dialog_writes_are_read`, "insert a view" (`InsertViewDialog.test.tsx`) |
 
 ## EDT: Editor and inspector
 

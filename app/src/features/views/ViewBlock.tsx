@@ -295,6 +295,7 @@ export function ViewBlock(props: ViewBlockProps) {
                       rows={ready().rows}
                       edges={ready().edges}
                       focusedNote={props.path}
+                      wholeWhenUnrelated
                       onOpenEntry={open}
                     />
                   )}

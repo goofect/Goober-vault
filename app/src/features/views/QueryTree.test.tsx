@@ -339,4 +339,22 @@ describe("QueryTree", () => {
     dispose = render(() => <QueryTree view={view} rows={[]} edges={[]} focusedNote="entry.md" />, root);
     expect(root.querySelector("[role='status']")?.textContent).toBe("The focused note is not in this view.");
   });
+
+  it("draws the whole relation in a note that takes no part in it", () => {
+    dispose = render(() => (
+      <QueryTree
+        view={view}
+        rows={[row("index.md"), row("alpha.md"), row("bravo.md"), row("charlie.md")]}
+        edges={[edge("alpha.md", "bravo.md"), edge("charlie.md", "bravo.md")]}
+        focusedNote="index.md"
+        wholeWhenUnrelated
+      />
+    ), root);
+    const names = [...root.querySelectorAll("[role='treeitem']")].map((item) => item.getAttribute("aria-label") ?? item.textContent);
+    expect(names.join(" ")).toContain("alpha.md");
+    expect(names.join(" ")).toContain("charlie.md");
+    expect(names.join(" ")).toContain("bravo.md");
+    expect(names.join(" ")).not.toContain("index.md");
+    expect(names).toHaveLength(3);
+  });
 });
