@@ -62,6 +62,19 @@ export function canvasWorldBounds(nodes: readonly CanvasNode[]): CanvasWorldBoun
   return { left, top, width: right - left, height: bottom - top };
 }
 
+/** The smallest rectangle holding both. An open canvas only grows its world: moving the origin
+ *  inwards, or shrinking the space, would move cards on screen that nobody moved. */
+export function unionCanvasBounds(a: CanvasWorldBounds, b: CanvasWorldBounds): CanvasWorldBounds {
+  const left = Math.min(a.left, b.left);
+  const top = Math.min(a.top, b.top);
+  return {
+    left,
+    top,
+    width: Math.max(a.left + a.width, b.left + b.width) - left,
+    height: Math.max(a.top + a.height, b.top + b.height) - top,
+  };
+}
+
 export function visibleCanvasNodes(
   nodes: readonly CanvasNode[],
   viewport: CanvasViewport,

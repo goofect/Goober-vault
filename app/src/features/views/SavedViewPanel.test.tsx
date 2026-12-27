@@ -371,6 +371,65 @@ describe("SavedViewPanel", () => {
     expect(root.querySelector(".query-table-cell[title='item.md']")).not.toBeNull();
   });
 
+  it("keeps the toolbar, an open menu and the rows in place while the view is read again", async () => {
+    hostMock.layoutPanelViewRun.mockResolvedValue(resultFor("Alpha", [row("entry.md")], "next", [], ["status"], ["owner"]));
+    dispose = render(() => <TestSavedViewPanel source={{ view: "Alpha" }} followFocus={false} />, root);
+    await settle();
+    const menu = root.querySelector<HTMLDetailsElement>(".saved-view-menu")!;
+    const grid = root.querySelector<HTMLElement>("[role='grid']")!;
+    menu.open = true;
+    const check = (name: string) => [...menu.querySelectorAll("label")]
+      .find((label) => label.textContent === name)!.querySelector("input")!;
+    const owner = check("owner");
+    const same = () => {
+      expect(root.querySelector(".saved-view-menu")).toBe(menu);
+      expect(menu.open).toBe(true);
+      expect(root.querySelector("[role='grid']")).toBe(grid);
+      expect(check("owner")).toBe(owner);
+    };
+
+    // An index pass that changes a row.
+    hostMock.layoutPanelViewRun.mockResolvedValue(resultFor("Alpha", [row("item.md")], "next", [], ["status"], ["owner"]));
+    setState("indexVersion", (version) => version + 1);
+    await settle();
+    expect(root.querySelector(".query-table-cell[title='item.md']")).not.toBeNull();
+    same();
+
+    hostMock.layoutPanelViewRun.mockResolvedValue(resultFor("Alpha", [row("group.md")], null, [], ["status"], ["owner"]));
+    root.querySelector<HTMLButtonElement>(".saved-view-load-more")!.click();
+    await settle();
+    expect(root.querySelector(".query-table-cell[title='group.md']")).not.toBeNull();
+    expect(root.querySelector(".saved-view-load-more")).toBeNull();
+    same();
+
+    // A ticked column, read with as many rows as are loaded.
+    hostMock.layoutPanelViewRun.mockResolvedValue(resultFor("Alpha", [row("item.md"), row("group.md")], null, [], ["status", "owner"], ["owner"]));
+    owner.click();
+    await settle();
+    expect(owner.checked).toBe(true);
+    expect(owner.disabled).toBe(false);
+    expect(root.querySelectorAll(".query-table-header-cell")).toHaveLength(3);
+    same();
+  });
+
+  it("keeps the loaded rows when a column or the sort changes", async () => {
+    const page = (from: number, to: number) => Array.from({ length: to - from }, (_, index) => row(`item-${from + index}.md`));
+    hostMock.layoutPanelViewRun
+      .mockResolvedValueOnce(resultFor("Alpha", page(0, 100), "next"))
+      .mockResolvedValueOnce(resultFor("Alpha", page(100, 150)))
+      .mockResolvedValue(resultFor("Alpha", page(0, 150)));
+    dispose = render(() => <TestSavedViewPanel source={{ view: "Alpha" }} followFocus={false} />, root);
+    await settle();
+    root.querySelector<HTMLButtonElement>(".saved-view-load-more")!.click();
+    await settle();
+
+    const direction = root.querySelector<HTMLSelectElement>("[aria-label='Sort direction']")!;
+    direction.value = "desc";
+    direction.dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+    expect(hostMock.layoutPanelViewRun.mock.lastCall![0].page_size).toBe(150);
+  });
+
   it("restores panel preferences and clears them when columns are reset", async () => {
     const defaultFields: SavedViewResult["default_fields"] = [{ file: "name" }, { file: "path" }, { file: "modified" }, "status"];
     const [panelPreferences, setPanelPreferences] = createSignal<Pick<PanelViewState, "fields" | "sort"> | null>({
@@ -761,6 +820,60 @@ describe("SavedViewPanel", () => {
       cursor: null,
       page_size: 100,
     });
+  });
+
+  function held() {
+    let answer!: (value: unknown) => void;
+    const promise = new Promise((resolve) => { answer = resolve; });
+    hostMock.layoutPanelViewRun.mockReturnValueOnce(promise);
+    return answer;
+  }
+  const names = () => [...root.querySelectorAll<HTMLElement>(".query-table-row .query-table-pinned")].map((cell) => cell.title);
+  const indexPass = () => setState("indexVersion", (version) => version + 1);
+  const loadMoreButton = () => root.querySelector<HTMLButtonElement>(".saved-view-load-more")!;
+  async function firstPage() {
+    hostMock.layoutPanelViewRun.mockResolvedValueOnce(resultFor("Alpha", [row("entry.md")], "next"));
+    dispose = render(() => <TestSavedViewPanel source={{ view: "Alpha" }} followFocus={false} />, root);
+    await settle();
+  }
+
+  it("reads again when more entries were asked for during a refresh or a pass landed meanwhile", async () => {
+    await firstPage();
+    for (const passFirst of [true, false]) {
+      let answerRefresh: ((value: unknown) => void) | undefined;
+      if (passFirst) { answerRefresh = held(); indexPass(); }
+      const answerPage = held();
+      hostMock.layoutPanelViewRun.mockResolvedValueOnce(resultFor("Alpha", [row(`fresh-${passFirst}.md`)], "next"));
+      loadMoreButton().click();
+      if (!passFirst) indexPass();
+      answerRefresh?.(resultFor("Alpha", [row("dropped.md")], "next"));
+      answerPage(resultFor("Alpha", [row("item.md")], "next"));
+      await settle();
+      expect(names()).toEqual([`fresh-${passFirst}.md`]);
+    }
+  });
+
+  it("keeps the newer of two refreshes that answer out of order", async () => {
+    await firstPage();
+    const older = held();
+    indexPass();
+    const newer = held();
+    indexPass();
+    older(resultFor("Alpha", [row("older.md")]));
+    await settle();
+    newer(resultFor("Alpha", [row("newer.md")]));
+    await settle();
+    expect(names()).toEqual(["newer.md"]);
+  });
+
+  it("holds Load more while a sort change is being read", async () => {
+    await firstPage();
+    held();
+    const direction = root.querySelector<HTMLSelectElement>("[aria-label='Sort direction']")!;
+    direction.value = "desc";
+    direction.dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+    expect(loadMoreButton().disabled).toBe(true);
   });
 
   it("appends pages and keeps the next-page control available until exhausted", async () => {

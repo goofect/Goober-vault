@@ -8,7 +8,16 @@ import { openCreated, setState, state } from "../../state/vault";
 
 /** The tree row being renamed in place, if any. A read-only vault starts no rename. */
 export const [renaming, setRenamingPath] = createSignal<string | null>(null);
-export const setRenaming = (path: string | null) => setRenamingPath(state.readOnly ? null : path);
+export const setRenaming = (path: string | null) => {
+  if (path !== renaming()) renameDraft = null;
+  setRenamingPath(state.readOnly ? null : path);
+};
+/** What has been typed in the open rename field, and where the cursor is. Kept here because the
+ *  field is drawn anew when the rows above it come or go. */
+export let renameDraft: { path: string; value: string; start: number; end: number } | null = null;
+export const keepRenameDraft = (path: string, field: HTMLInputElement) => {
+  renameDraft = { path, value: field.value, start: field.selectionStart ?? 0, end: field.selectionEnd ?? 0 };
+};
 /** A note just created: its title gets the cursor, so typing names it. */
 export const [titleFocus, setTitleFocus] = createSignal<string | null>(null);
 /** The last rename or move, while it can still be undone from the status bar. */
