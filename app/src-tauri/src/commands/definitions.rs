@@ -1,8 +1,9 @@
 //! Declarations written from the app. The core checks the file the person last saw.
 
+use notes_core::migrate::MigrationReport;
 use notes_core::{
-    ConceptCheck, ConceptQuery, NewConcept, RelationDefinition, RelationDraft, RelationSchemas,
-    TypeDraft,
+    ConceptCheck, ConceptQuery, NewConcept, RelationDefinition, RelationDraft, RelationRename,
+    RelationSchemas, TypeDraft,
 };
 
 use crate::*;
@@ -70,6 +71,31 @@ pub(crate) async fn relation_schema_delete(
         spawn_blocking(move || session.relation_schema_delete(&name, expected_hash.as_deref()))
             .await??,
     )
+}
+
+#[tauri::command]
+pub(crate) async fn relation_rename_plan(
+    from: String,
+    to: String,
+    generation: u64,
+    state: State<'_, AppState>,
+) -> HostResult<RelationRename> {
+    let active = state.active_vault()?;
+    require_current_generation(active.generation, generation)?;
+    let session = active.session;
+    Ok(spawn_blocking(move || session.relation_rename_plan(&from, &to)).await??)
+}
+
+#[tauri::command]
+pub(crate) async fn relation_rename(
+    reviewed: RelationRename,
+    generation: u64,
+    state: State<'_, AppState>,
+) -> HostResult<MigrationReport> {
+    let active = state.active_vault()?;
+    require_current_generation(active.generation, generation)?;
+    let session = active.session;
+    Ok(spawn_blocking(move || session.relation_rename(&reviewed)).await??)
 }
 
 #[tauri::command]

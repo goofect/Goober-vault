@@ -91,6 +91,22 @@ The `relations` panel kind, or "Show relations", which opens the layout's panel 
 
 Delete removes the entry and every mention of it in other relations (`extends`, `disjoint_with`, `sub_property_of`, `inverse`, `replaced_by`, `qualifiers.<key>.relation`). A relation whose successor is deleted stays `deprecated`. Before it deletes, the panel names those relations and the files under `.notes-app/` (`rules`, `schemas`, `views`, `contexts`, `layouts`, `mapping.json`) that quote the name. Those files and the notes are not changed, so a note keeps linking and stating the relation, now undeclared.
 
+## Renaming a relation
+
+"Rename" in the panel asks for a new name of letters, digits, spaces, `-` and `_`, and previews it (`REQ-ONT-42`). The preview lists each note line as it is and as it would be, the declaration files that change, the files it must skip and why, and the files that would still name the old name. Nothing is written until it is accepted, and a preview that no longer matches the vault is refused and shown again.
+
+The run is a `rename_predicate` migration written to `.notes-app/migrations/rename-relation-<n>.json`, so it is journaled and checks each file's revision, and `notes migrate` does the same. It rewrites:
+
+- the key of `name::` lines and `[name:: value]` spans, and front matter keys,
+- the relation in `[[name:: target]]` and `![[name:: target]]`, in the text and in quoted front matter values, but not in code,
+- the entry in `predicates.json` and its mentions in other entries,
+- a schema's field, `required` entry and `x-notes.children`, `mapping.json` `properties`, and a scheme's `rdf_map`,
+- app-stored values under that name.
+
+Rules, views, contexts, layouts and formulas that quote the name are listed, not changed. A note that already holds the new name where it holds the old one is skipped, as is one with an unsaved draft. A skipped note keeps the old name, which then shows as undeclared and can be renamed again.
+
+A name that is in use is refused when the old name is declared, since that would merge two relations. A name that only notes write may join another. `tags` and `aliases` are never renamed.
+
 ## Promoted links
 
 A predicate with `promote` scope selectors turns ordinary wiki links inside matching scopes into virtual edges. Embeds and code are skipped (`REQ-ONT-07`).

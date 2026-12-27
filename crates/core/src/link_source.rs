@@ -113,6 +113,8 @@ pub(crate) struct PropertyLink {
     pub target: String,
     /// The note or file name as written, in the text that was searched.
     pub path: Range<usize>,
+    /// The relation written before the name, if the link states one.
+    pub relation: Option<Range<usize>>,
     quote: char,
 }
 
@@ -135,6 +137,10 @@ pub(crate) fn note_property_links(source: &str) -> Vec<PropertyLink> {
     let mut links = property_links(source.get(start..end).unwrap_or_default());
     for link in &mut links {
         link.path = link.path.start + start..link.path.end + start;
+        link.relation = link
+            .relation
+            .take()
+            .map(|range| range.start + start..range.end + start);
     }
     links
 }
@@ -189,9 +195,15 @@ pub(crate) fn property_links(yaml: &str) -> Vec<PropertyLink> {
             inner.replace("\\\"", "\"").replace("\\\\", "\\")
         };
         let target = split_relation(&target).1.to_string();
+        // A relation name needs no quoting, so it stands in the text as it reads.
+        let relation = split_relation(inner).0.and_then(|name| {
+            let start = inner_at + inner.find(name)?;
+            Some(start..start + name.len())
+        });
         links.push(PropertyLink {
             target,
             path,
+            relation,
             quote,
         });
     }

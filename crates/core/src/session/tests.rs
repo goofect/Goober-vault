@@ -11457,3 +11457,147 @@ fn deleting_a_relation_forgets_it_elsewhere_and_leaves_notes_alone() {
             .is_err()
     );
 }
+
+#[test]
+fn renaming_a_relation_previews_then_rewrites_every_place_it_is_written() {
+    let (dir, file) = relation_vault(Some(
+        r#"{"linked":{"symmetric":true},
+            "a":{"extends":["linked"],"inverse":"linked","qualifiers":{"by":{"relation":"linked"}}},
+            "b":{"replaced_by":"linked"}}"#,
+    ));
+    let notes = [
+        (
+            "Typed.md",
+            "---\r\nlinked: \"[[Bravo]]\"\r\nsee: \"[[Linked:: Bravo]]\"\r\n---\r\n\
+             A [[linked:: Bravo|label]] and ![[ linked ::Bravo]] here.\r\n\r\n\
+             linked:: [[Bravo]]\r\nlinked:: [[Alpha]]\r\n\r\n\
+             | x |\r\n| - |\r\n| [[linked:: Bravo\\|b]] |\r\n\r\n\
+             `[[linked:: Bravo]]` [linked:: [[Bravo]]] stays linked.\r\n",
+        ),
+        ("Both.md", "linked:: [[Bravo]]\nnear:: [[Alpha]]\n"),
+    ];
+    for (name, text) in notes {
+        fs::write(dir.path().join(name), text).unwrap();
+    }
+    let app = dir.path().join(".notes-app");
+    fs::create_dir_all(app.join("schemas")).unwrap();
+    fs::create_dir_all(app.join("rules")).unwrap();
+    fs::write(
+        app.join("schemas/item.schema.json"),
+        r#"{"$id":"item","x-notes":{"children":"linked"},"required":["linked"],
+            "properties":{"linked":{"type":"array"}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("mapping.json"),
+        r#"{"properties":{"linked":{"term":"urn:x:l"}}}"#,
+    )
+    .unwrap();
+    fs::write(app.join("rules/r.toml"), "predicate = \"linked\"\n").unwrap();
+    let (_idx, session, _events) = open(&dir);
+    session.wait_for_index_barrier().unwrap();
+    let before = fs::read_to_string(&file).unwrap();
+
+    let rename = session.relation_rename_plan("linked", "near").unwrap_err();
+    assert!(
+        rename.to_string().contains("'near' is already in use"),
+        "{rename}"
+    );
+    let rename = session.relation_rename_plan("linked", "tied to").unwrap();
+
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        before,
+        "a preview writes nothing"
+    );
+    assert!(!app.join("migrations").exists());
+    assert_eq!(rename.by_hand, [".notes-app/rules/r.toml"]);
+    let typed = rename.lines.iter().filter(|l| l.path == "Typed.md");
+    assert_eq!(
+        typed.map(|l| l.line).collect::<Vec<_>>(),
+        [2, 3, 5, 7, 8, 12, 14]
+    );
+
+    session.relation_rename(&rename).unwrap();
+
+    assert_eq!(
+        fs::read_to_string(dir.path().join("Typed.md")).unwrap(),
+        "---\r\ntied to: \"[[Bravo]]\"\r\nsee: \"[[tied to:: Bravo]]\"\r\n---\r\n\
+         A [[tied to:: Bravo|label]] and ![[ tied to ::Bravo]] here.\r\n\r\n\
+         tied to:: [[Bravo]]\r\ntied to:: [[Alpha]]\r\n\r\n\
+         | x |\r\n| - |\r\n| [[tied to:: Bravo\\|b]] |\r\n\r\n\
+         `[[linked:: Bravo]]` [tied to:: [[Bravo]]] stays linked.\r\n"
+    );
+    let declared: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(
+        declared,
+        serde_json::json!({
+            "tied to": {"symmetric": true},
+            "a": {"extends": ["tied to"], "inverse": "tied to",
+                  "qualifiers": {"by": {"relation": "tied to"}}},
+            "b": {"replaced_by": "tied to"},
+        })
+    );
+    let schema = fs::read_to_string(app.join("schemas/item.schema.json")).unwrap();
+    let schema: Value = serde_json::from_str(&schema).unwrap();
+    assert_eq!(schema["x-notes"]["children"], "tied to");
+    assert_eq!(schema["required"], serde_json::json!(["tied to"]));
+    assert!(schema["properties"].get("tied to").is_some());
+    let mapping = fs::read_to_string(app.join("mapping.json")).unwrap();
+    assert!(mapping.contains("\"tied to\""), "{mapping}");
+    assert!(app.join("migrations/rename-relation-1.json").is_file());
+}
+
+#[test]
+fn a_rename_skips_what_it_would_merge_and_refuses_a_stale_preview() {
+    let (dir, _file) = relation_vault(None);
+    fs::write(
+        dir.path().join("Both.md"),
+        "old:: [[Bravo]]\nnew:: [[Alpha]]\n",
+    )
+    .unwrap();
+    fs::write(dir.path().join("One.md"), "[[old:: Bravo]]\n").unwrap();
+    let (_idx, session, _events) = open(&dir);
+    session.wait_for_index_barrier().unwrap();
+
+    for (from, to) in [
+        ("old", "a::b"),
+        ("old", " x"),
+        ("old", "old"),
+        ("old", "Tags"),
+        ("missing", "x"),
+    ] {
+        assert!(
+            session.relation_rename_plan(from, to).is_err(),
+            "{from} {to}"
+        );
+    }
+    // Only notes write `old`, so it may join a name already written; a note that holds both
+    // in one place is left alone and listed.
+    let rename = session.relation_rename_plan("old", "new").unwrap();
+    assert_eq!(rename.plan.skipped.len(), 1);
+    assert_eq!(rename.plan.skipped[0].path, "Both.md");
+
+    fs::write(dir.path().join("One.md"), "[[old:: Bravo]] again\n").unwrap();
+    assert!(matches!(
+        session.relation_rename(&rename),
+        Err(Error::StalePlan(_))
+    ));
+    assert!(!dir.path().join(".notes-app/migrations").exists());
+
+    let rename = session.relation_rename_plan("old", "new").unwrap();
+    session.relation_rename(&rename).unwrap();
+    assert_eq!(
+        fs::read_to_string(dir.path().join("One.md")).unwrap(),
+        "[[new:: Bravo]] again\n"
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("Both.md")).unwrap(),
+        "old:: [[Bravo]]\nnew:: [[Alpha]]\n"
+    );
+    // The skipped note can be renamed later, under a fresh record.
+    fs::write(dir.path().join("Both.md"), "old:: [[Bravo]]\n").unwrap();
+    session.wait_for_index_barrier().unwrap();
+    let again = session.relation_rename_plan("old", "new").unwrap();
+    assert_eq!(again.plan.id, "rename-relation-2");
+}

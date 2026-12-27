@@ -6,7 +6,7 @@ use crate::migrate::{MigrationReport, MigrationSummary};
 impl VaultSession {
     /// Migrations walk the folder as it is on disk now, as `notes migrate` does, rather than
     /// the indexed snapshot, which can trail an external edit by one writer pass.
-    fn fresh_vault(&self) -> Result<Vault> {
+    pub(super) fn fresh_vault(&self) -> Result<Vault> {
         Vault::open(&self.shared.root)
     }
 

@@ -47,6 +47,12 @@
 .relation-status,
 .relation-error { margin: 0; overflow-wrap: anywhere; }
 .relation-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: calc(2 * var(--space)); }
+.relation-add .relation-actions { justify-content: flex-start; }
+.relation-change h4 { margin-block: calc(2 * var(--space)) var(--space); overflow-wrap: anywhere; }
+.relation-change > div { display: grid; gap: var(--space); margin-bottom: calc(2 * var(--space)); }
+.relation-change :is(del, ins) { font-family: var(--font-code); white-space: pre-wrap; overflow-wrap: anywhere; }
+.relation-change del { color: var(--text-secondary); }
+.relation-change ins { text-decoration: none; }
 .relation-actions button { cursor: pointer; }
 .relation-actions button:disabled { cursor: not-allowed; opacity: 0.6; }
 .relation-actions .relation-danger { border-color: var(--danger); color: var(--danger); }

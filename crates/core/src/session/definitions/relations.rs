@@ -1,9 +1,11 @@
 //! What the Relations panel reads and writes: every relation of the vault with its declaration,
-//! and the save and delete of one (REQ-ONT-41). Neither ever changes a note.
+//! and the save and delete of one (REQ-ONT-41). Neither ever changes a note; renaming, which
+//! does, is `rename` (REQ-ONT-42).
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::*;
+use crate::migrate::{NAME_LISTS, NAMES};
 
 /// One relation as the panel shows it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
@@ -36,14 +38,11 @@ pub struct RelationSchemas {
     pub unreadable: Option<String>,
 }
 
-/// The members that name other relations, as a name or a list of names.
-const NAME_LISTS: [&str; 3] = ["extends", "disjoint_with", "sub_property_of"];
-/// The members that name one.
-const NAMES: [&str; 2] = ["inverse", "replaced_by"];
 /// Where else a relation's name can be written, under `.notes-app/`.
-const NAMING_PLACES: [&str; 6] = [
+const NAMING_PLACES: [&str; 7] = [
     "rules",
     "schemas",
+    "schemes",
     "views",
     "contexts",
     "layouts",
@@ -112,7 +111,7 @@ fn forget(entry: &mut serde_json::Map<String, Value>, name: &str) {
 }
 
 /// The text of every declaration file that can name a relation, with its vault path.
-fn naming_files(root: &Path) -> Vec<(String, String)> {
+pub(super) fn naming_files(root: &Path) -> Vec<(String, String)> {
     let mut out = Vec::new();
     let mut pending = NAMING_PLACES
         .iter()
@@ -130,7 +129,9 @@ fn naming_files(root: &Path) -> Vec<(String, String)> {
             };
             pending.extend(entries.filter_map(|entry| {
                 let name = entry.ok()?.file_name();
-                Some(format!("{path}/{}", name.to_str()?))
+                // The app keeps old versions in hidden folders; nothing reads them as declarations.
+                let name = name.to_str().filter(|name| !name.starts_with('.'))?;
+                Some(format!("{path}/{name}"))
             }));
         } else if metadata.is_file()
             && metadata.len() <= MAX_NAMING_FILE
@@ -144,8 +145,9 @@ fn naming_files(root: &Path) -> Vec<(String, String)> {
 }
 
 /// Whether the text writes `name` as a quoted value or key, `^name` in a chain included.
-fn quotes(text: &str, name: &str) -> bool {
-    ['"', '\''].iter().any(|quote| {
+pub(super) fn quotes(text: &str, name: &str) -> bool {
+    // `\"` is how a formula inside a JSON string quotes a name.
+    ["\"", "'", "\\\""].iter().any(|quote| {
         text.contains(&format!("{quote}{name}{quote}"))
             || text.contains(&format!("{quote}^{name}{quote}"))
     })
