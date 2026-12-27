@@ -80,8 +80,22 @@ pub fn default_view_sort() -> Vec<SavedViewSort> {
 
 /// What an inline spec may say. Anything else is most likely a misspelled member.
 const BLOCK_KEYS: [&str; 16] = [
-    "name", "kind", "source", "fields", "sort", "group_by", "column_field", "tree",
-    "edge_predicates", "rules", "on_drop", "on_connect", "lens", "nodes", "edges", "positions",
+    "name",
+    "kind",
+    "source",
+    "fields",
+    "sort",
+    "group_by",
+    "column_field",
+    "tree",
+    "edge_predicates",
+    "rules",
+    "on_drop",
+    "on_connect",
+    "lens",
+    "nodes",
+    "edges",
+    "positions",
 ];
 
 /// Reads a block body: a saved view's ID alone on one line, or a JSON object that needs
