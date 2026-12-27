@@ -1947,6 +1947,26 @@ describe("CanvasPanel", () => {
       expect(place("first")).toEqual(["0px", "0px"]);
     });
 
+    it("makes room to scroll when a card goes past the left edge, so the others stay put", async () => {
+      hostMock.savedViewRead.mockResolvedValue(documentWith([
+        node("first", 0, { canonical_id: "note-first" }),
+        node("second", 200, { file: "Bravo.md", canonical_id: "note-second" }),
+      ]));
+      hostMock.canvasCardsMove.mockReturnValue(new Promise(() => {}));
+      mount();
+      await vi.waitFor(() => expect(root.querySelector('[data-canvas-node-id="second"]')).not.toBeNull());
+      const sizer = root.querySelector<HTMLElement>(".spatial-canvas-sizer")!;
+      const viewportElement = root.querySelector<HTMLElement>(".spatial-canvas-viewport")!;
+      expect(sizer.style.minWidth).toBe("");
+
+      keyDown(root.querySelector('[data-canvas-node-id="first"] .spatial-canvas-move-control')!, "ArrowLeft");
+      // 16px of new world on the left needs 16px of scroll range beyond the view.
+      expect(sizer.style.minWidth).toBe(`${16 + viewportElement.clientWidth}px`);
+
+      root.querySelector<HTMLButtonElement>('[aria-label="Zoom to fit every card"]')!.click();
+      expect(sizer.style.minWidth).toBe("");
+    });
+
     it("drags a card by its move control and saves only its new coordinates", async () => {
       hostMock.savedViewRead.mockResolvedValue(documentWith([node("first", 0, { canonical_id: "note-first" })]));
       hostMock.canvasCardsMove.mockImplementation(async (request: { moves: Array<{ node_id: string; x: number; y: number }> }) => ({

@@ -2391,6 +2391,15 @@ A space, a dock and a floating piece MUST be able to carry up to eight names of 
 - **Basis:** INV-OPEN-01
 - **Detail:** [Free-form CSS](free-form-css.md#18-hooks-contract)
 
+#### REQ-WRK-63: The frame is named by data attributes
+
+The window's frame (workbench, shell, docks, spaces and their panes, floating pieces and the status bar), the palette, the menus and the tooltip MUST name their parts by data attributes and MUST carry no class names of their own. A look that controls share, such as the one an icon takes, is not a name of a part. A dialog that takes the app's dialog look MUST say which it is with `data-dialog`.
+
+- **Done when:** `frameNames.test.mjs` passes.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01
+- **Detail:** [Free-form CSS](free-form-css.md#18-hooks-contract)
+
 ### EXT: Extensions and CLI
 
 #### REQ-EXT-01: Extensions run in a sandbox with limits

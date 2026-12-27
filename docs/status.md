@@ -310,6 +310,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-WRK-60 | verified | `layers.test.tsx`, "carries the names the file gives each space and dock, and its layer" in `spaceDress.test.ts` (CI) |
 | REQ-WRK-61 | verified | `guard.test.ts`, `sanitizer_drops_the_names_the_app_styles_itself_by` (CI). Tried against hostile CSS in Chromium. Not tried on Windows or macOS |
 | REQ-WRK-62 | verified | `a_space_a_dock_and_a_floating_piece_carry_the_names_a_person_gives_them`, "carries the names the file gives each space and dock, and its layer" in `spaceDress.test.ts` (CI) |
+| REQ-WRK-63 | verified | `frameNames.test.mjs` (CI). What panels and dialogs hold still uses classes |
 
 ## EXT: Extensions and CLI
 
