@@ -344,3 +344,40 @@ fn what_is_said_under_a_relation_is_checked_and_never_refused() {
         2
     );
 }
+
+#[test]
+fn a_mapping_file_is_exported_with_why_each_row_is_there() {
+    let folder = Folder::new(&[("Alpha.md", "Alpha\n")]);
+    std::fs::create_dir_all(folder.dir.path().join(".notes-app/mappings")).unwrap();
+    let mut facts = folder.index.reader().unwrap().mapping_facts(false).unwrap();
+    std::fs::write(
+        folder.dir.path().join(".notes-app/mappings/own.sssom.tsv"),
+        "#curie_map:\n#  other: https://other.example/\n\
+         subject_id\tpredicate_id\tobject_id\tmapping_justification\tpredicate_modifier\n\
+         topics:alpha\tskos:exactMatch\tother:A\tsemapv:ManualMappingCuration\t\n\
+         topics:alpha\tskos:exactMatch\tother:B\tsemapv:ManualMappingCuration\tNot\n\
+         topics:alpha\tskos:exactMatch\tnope:C\tsemapv:ManualMappingCuration\t\n",
+    )
+    .unwrap();
+    facts.concepts.insert("concept:topics:alpha".into(), None);
+    facts.correspondences = crate::correspondences::Correspondences::load(folder.dir.path());
+    let mapping = Mapping::load(folder.dir.path()).unwrap();
+    let predicates = PredicateRegistry::load(folder.dir.path()).unwrap();
+    let mut mapped = Mapped::new(&mapping, &predicates, &facts);
+    let trig = mapped.trig();
+    let triple = "<https://example.org/concept/topics%3Aalpha> \
+                  <http://www.w3.org/2004/02/skos/core#exactMatch> <https://other.example/A> .";
+    assert!(trig.contains(triple), "{trig}");
+    assert!(trig.contains(
+        "<https://w3id.org/sssom/mapping_justification> \
+         <https://w3id.org/semapv/vocab/ManualMappingCuration>"
+    ));
+    assert!(!trig.contains("https://other.example/B"));
+    assert!(mapped.report.iter().any(|line| line.contains("'nope:C'")));
+    assert!(
+        mapped
+            .report
+            .iter()
+            .any(|line| line.ends_with("left out: 1."))
+    );
+}

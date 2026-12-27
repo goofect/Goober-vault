@@ -64,6 +64,65 @@ pub struct NewConcept {
     pub expected_hash: Option<String>,
 }
 
+/// One label of a concept.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct ConceptLabel {
+    pub label: String,
+    pub lang: String,
+    pub kind: String,
+    pub scope_note: Option<String>,
+}
+
+/// Another concept or term this one points to or is pointed at by.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct ConceptTerm {
+    /// `scheme:id`, or the term as its file writes it.
+    pub term: String,
+    pub label: Option<String>,
+    /// True when `term` is a concept of this folder or a pack, so it can be opened.
+    pub opens: bool,
+}
+
+/// One row of a mapping file that names the concept.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct ConceptMapping {
+    /// The row's `predicate_id`, as written.
+    pub predicate: String,
+    /// True when the concept is the row's subject.
+    pub from_this: bool,
+    /// The row says this does not hold.
+    pub negated: bool,
+    pub other: ConceptTerm,
+    pub justification: String,
+    pub comment: String,
+    pub path: String,
+}
+
+/// A declared concept as a link to it shows it (REQ-ONT-43).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct ConceptCard {
+    /// `scheme:id`.
+    pub link: String,
+    pub title: String,
+    pub scheme: String,
+    pub status: String,
+    pub labels: Vec<ConceptLabel>,
+    /// What the concept was merged into, split into or replaced by.
+    pub redirects: Vec<ConceptTerm>,
+    pub mappings: Vec<ConceptMapping>,
+    /// Mapping files that could not be read, so `mappings` may lack their rows.
+    pub problems: Vec<String>,
+}
+
+fn preferred_label(concept: &ConceptDecl) -> Option<String> {
+    concept
+        .labels
+        .iter()
+        .find(|label| label.kind == "pref")
+        .or_else(|| concept.labels.first())
+        .map(|label| label.label.clone())
+}
+
 /// Every scheme the vault declares, by either of its files, with its title.
 fn vault_schemes(registry: &ConceptRegistry) -> std::collections::BTreeMap<String, String> {
     let mut schemes = registry
@@ -181,6 +240,93 @@ impl VaultSession {
         let mut with_packs = registry.clone();
         with_packs.add_packs(&self.shared.storage.data_dir.join("vocab"));
         vault_schemes(&with_packs).contains_key(id)
+    }
+
+    /// The folder's concepts and those of the vocabulary packs.
+    pub(super) fn concept_registry(&self) -> ConceptRegistry {
+        let mut registry = ConceptRegistry::load(&self.shared.root);
+        if !self.shared.storage.data_dir.as_os_str().is_empty() {
+            registry.add_packs(&self.shared.storage.data_dir.join("vocab"));
+        }
+        registry
+    }
+
+    /// The concept a `scheme:id` link names, with its mapping rows. `None` when no scheme
+    /// of the folder or a vocabulary pack declares it. Reads only.
+    pub fn concept_card(&self, link: &str) -> Result<Option<ConceptCard>> {
+        let link = link.split(['#', '|']).next().unwrap_or_default().trim();
+        let Some((scheme, id)) = link.split_once(':') else {
+            return Ok(None);
+        };
+        let registry = self.concept_registry();
+        let concepts = crate::correspondences::by_entity(&registry);
+        let Some(concept) = concepts.get(&crate::concepts::entity_id(scheme, id)) else {
+            return Ok(None);
+        };
+        let link = format!("{scheme}:{id}");
+        let term = |written: &str, label: &str| {
+            let found = written
+                .split_once(':')
+                .and_then(|(s, i)| concepts.get(&crate::concepts::entity_id(s, i)));
+            ConceptTerm {
+                term: written.to_string(),
+                label: found
+                    .and_then(|concept| preferred_label(concept))
+                    .or_else(|| (!label.is_empty()).then(|| label.to_string())),
+                opens: found.is_some(),
+            }
+        };
+        let read = crate::correspondences::Correspondences::load(&self.shared.root);
+        let mappings = read
+            .rows
+            .iter()
+            .filter_map(|row| {
+                let from_this = row.subject == link;
+                if !from_this && row.object != link {
+                    return None;
+                }
+                let other = if from_this {
+                    term(&row.object, &row.object_label)
+                } else {
+                    term(&row.subject, &row.subject_label)
+                };
+                Some(ConceptMapping {
+                    predicate: row.predicate.clone(),
+                    from_this,
+                    negated: row.negated,
+                    other,
+                    justification: row.justification.clone(),
+                    comment: row.comment.clone(),
+                    path: row.path.clone(),
+                })
+            })
+            .collect();
+        Ok(Some(ConceptCard {
+            title: preferred_label(concept).unwrap_or_else(|| id.to_string()),
+            scheme: registry
+                .schemes
+                .get(scheme)
+                .map_or_else(|| scheme.to_string(), |s| s.title.clone()),
+            status: concept.status.clone(),
+            labels: concept
+                .labels
+                .iter()
+                .map(|l| ConceptLabel {
+                    label: l.label.clone(),
+                    lang: l.lang.clone(),
+                    kind: l.kind.clone(),
+                    scope_note: l.scope_note.clone(),
+                })
+                .collect(),
+            redirects: concept
+                .redirects
+                .iter()
+                .map(|r| term(&format!("{scheme}:{}", r.to), ""))
+                .collect(),
+            mappings,
+            problems: read.problems.into_iter().map(|p| p.message).collect(),
+            link,
+        }))
     }
 
     /// What a new concept would be, and what the chosen scheme already has like it.

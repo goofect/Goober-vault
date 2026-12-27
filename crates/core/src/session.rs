@@ -961,7 +961,10 @@ pub struct SessionStorage {
 }
 
 pub use crate::drafts::note_has_unsaved_draft;
-pub use concepts::{ConceptCheck, ConceptQuery, ExistingConcept, NewConcept, SchemeOption};
+pub use concepts::{
+    ConceptCard, ConceptCheck, ConceptLabel, ConceptMapping, ConceptQuery, ConceptTerm,
+    ExistingConcept, NewConcept, SchemeOption,
+};
 pub use definitions::*;
 
 /// In a vault's store folder.
