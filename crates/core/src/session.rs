@@ -1063,12 +1063,16 @@ fn preserve_moved_note_ids(
         };
         // Read from disk: `to` may be in `.trash`, which the vault does not list. A snapshot
         // exists only if the file was readable just before the move.
-        let Ok(source) = fs::read_to_string(root.join(to)) else {
+        let Some(source) = read_local_text(&root.join(to)) else {
             continue;
         };
         crate::metadata::preserve_moved_note_identities(catalog, snapshot, to, &source)?;
     }
     Ok(())
+}
+
+fn read_local_text(path: &Path) -> Option<String> {
+    String::from_utf8(crate::platform::read_local(path).ok()?).ok()
 }
 
 /// The identity half of a rename the app stopped before finishing. A note's text before
@@ -1083,7 +1087,7 @@ fn complete_recovered_rename(
         .moved
         .iter()
         .filter_map(|(from, to)| {
-            let source = fs::read_to_string(root.join(to)).ok()?;
+            let source = read_local_text(&root.join(to))?;
             let snapshot = crate::metadata::snapshot_block_identities(catalog, from, &source);
             Some((from.clone(), snapshot))
         })

@@ -1029,6 +1029,12 @@ mod respelling_tests {
         std::fs::write(dir.path().join("other.md"), "").unwrap();
         let vault = Vault::open(dir.path()).unwrap();
         // Where letter case is ignored, the old spelling still opens the renamed file.
+        // A disk that ignores case has that name already, and no second file can be made.
+        if dir.path().join("Target.md").exists() {
+            std::fs::rename(dir.path().join("target.md"), dir.path().join("Target.md")).unwrap();
+            assert!(vault.confirms_note_gone("target.md"));
+            return;
+        }
         std::fs::hard_link(dir.path().join("target.md"), dir.path().join("Target.md")).unwrap();
         // A file of its own that the walk has not seen yet is not the listed one.
         std::fs::write(dir.path().join("Other.md"), "x").unwrap();

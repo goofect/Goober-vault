@@ -453,7 +453,7 @@ impl VaultSession {
         base: &Revision,
     ) -> Result<SaveOutcome> {
         self.writable()?;
-        let file = self.vault().read_note(path)?;
+        let file = self.vault().open_note(path)?;
         if file.revision.hash != base.hash {
             return Ok(SaveOutcome::Conflict {
                 disk: file.revision,

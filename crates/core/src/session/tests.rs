@@ -11747,3 +11747,16 @@ fn a_rename_lists_a_linking_note_that_is_not_utf8() {
         b"[[Alpha]] \xff\n"
     );
 }
+
+#[test]
+fn indexing_never_asks_to_download_and_opening_a_note_does() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("Alpha.md"), "[[Beta]]").unwrap();
+    fs::write(dir.path().join("Beta.md"), "Body").unwrap();
+    let (_index, session, _events) = open(&dir);
+    let root = session.vault().root().to_path_buf();
+    session.rename("Beta.md", "Gamma.md").unwrap();
+    assert_eq!(crate::note::asked_reads::under(&root), 0);
+    session.read_note_source("Alpha.md").unwrap();
+    assert_eq!(crate::note::asked_reads::under(&root), 1);
+}

@@ -4,6 +4,22 @@
 
 #[cfg(any(target_os = "macos", test))]
 pub(crate) const MACOS_SF_DATALESS: u32 = 0x4000_0000;
+/// Reads a file on the calling thread without downloading it if it has been evicted.
+pub(crate) fn read_local(path: &std::path::Path) -> std::io::Result<Vec<u8>> {
+    allow_downloads(false);
+    let bytes = std::fs::read(path);
+    #[cfg(target_os = "macos")]
+    {
+        // IOPOL_MATERIALIZE_DATALESS_FILES_DEFAULT: the thread decides nothing again.
+        unsafe extern "C" {
+            fn setiopolicy_np(kind: i32, scope: i32, policy: i32) -> i32;
+        }
+        // SAFETY: as in `allow_downloads`.
+        unsafe { setiopolicy_np(3, 1, 0) };
+    }
+    bytes
+}
+
 /// Sets whether reads on this thread may download a file macOS has evicted (REQ-STO-24).
 /// When they may not, such a read fails with `EDEADLK` instead.
 pub(crate) fn allow_downloads(allow: bool) {
