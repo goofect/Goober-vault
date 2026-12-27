@@ -55,6 +55,29 @@ fn sanitizer_drops_only_the_classes_that_cover_the_window() {
 }
 
 #[test]
+fn sanitizer_drops_the_names_the_app_styles_itself_by() {
+    let out = sanitize_html(
+        r#"<div data-part="palette" data-layer="overlay" DATA-HOOK="alpha" data-panel-kind="editor" data-dock-id="left" data-space-id="a" data-note-path="Alpha.md" data-scope-id="b" data-style="alpha" data-k="v">x</div>"#,
+    );
+    for name in [
+        "data-part",
+        "data-layer",
+        "data-hook",
+        "data-panel-kind",
+        "data-dock-id",
+        "data-space-id",
+        "data-note-path",
+        "data-scope-id",
+    ] {
+        assert!(!out.to_ascii_lowercase().contains(name), "{name}: {out}");
+    }
+    assert!(
+        out.contains(r#"data-style="alpha""#) && out.contains(r#"data-k="v""#),
+        "{out}"
+    );
+}
+
+#[test]
 fn sanitizer_removes_active_content() {
     let out = sanitize_html(
         r#"<img src="x.png" onerror="alert(1)"><a href="javascript:alert(1)">a</a><script>alert(1)</script><style>body{display:none}</style><iframe src="https://e.com"></iframe><form><button>b</button></form><span style="position: fixed; inset: 0; z-index: 9; color: red">o</span><input type="checkbox" checked>"#,
