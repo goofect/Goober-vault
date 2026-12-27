@@ -11340,7 +11340,7 @@ fn a_note_name_carries_relations_and_any_copy_of_it_finds_the_note() {
     let name = session.note_name("A.md").unwrap().unwrap();
     let stored = session.note_identity_id("A.md").unwrap().unwrap();
     assert!(name.id.starts_with(&format!("{stored}~")), "{name:?}");
-    assert_eq!(name.iri, format!("urn:notes:note/{}", name.id));
+    assert_eq!(name.iri, format!("urn:notes:note/{stored}"));
     for id in [&name.id, &stored] {
         assert_eq!(
             session.note_identity_path(id).unwrap().as_deref(),

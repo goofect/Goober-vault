@@ -134,6 +134,34 @@ fn a_note_id_carries_its_relations_and_still_finds_the_note() {
 }
 
 #[test]
+fn an_exported_address_stays_when_relations_change() {
+    let mut folder = Folder::new(&[("A.md", "[[supports:: B]]\n"), ("B.md", ""), ("C.md", "")]);
+    let (before, _, old) = folder.mapped();
+    let (a, b) = (old["A.md"].iri.clone(), old["B.md"].iri.clone());
+    let triple = format!("<{a}> <http://www.w3.org/2004/02/skos/core#related> <{b}> .");
+    assert!(before.contains(&triple), "{before}");
+
+    folder.write("B.md", "[[supports:: C]]\n");
+    let (after, _, new) = folder.mapped();
+    assert_ne!(new["B.md"].id, old["B.md"].id);
+    assert_eq!(new["B.md"].iri, b);
+    assert_eq!(
+        b,
+        format!(
+            "https://example.org/note/{}",
+            stored_note_id(&new["B.md"].id)
+        )
+    );
+    assert!(after.contains(&triple), "{after}");
+    // The full ID is recorded beside the address.
+    let full = format!(
+        "<{b}> <http://purl.org/dc/terms/identifier> \"{}\" .",
+        new["B.md"].id
+    );
+    assert!(after.contains(&full), "{after}");
+}
+
+#[test]
 fn what_cannot_be_mapped_is_reported_and_never_guessed() {
     let folder = Folder::new(&[
         ("Alpha.md", "---\ncode: same\n---\n[[supports:: Missing]]\n"),
