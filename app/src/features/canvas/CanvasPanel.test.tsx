@@ -2067,6 +2067,7 @@ describe("CanvasPanel", () => {
         expected_hash: "revision",
         add: [{ kind: "note", path: "Bravo.md", x: 0, y: -50 }],
         remove: [],
+        texts: [],
       });
       await vi.waitFor(() => expect(root.textContent).toContain("Added Bravo.md to the canvas."));
       setState("current", null);
@@ -2092,6 +2093,24 @@ describe("CanvasPanel", () => {
       await vi.waitFor(() => expect(root.querySelector('[data-canvas-node-id="text"]')).not.toBeNull());
     });
 
+    it("saves a text card's new text when the box loses focus", async () => {
+      const textNode = (text: string) => node("text", 200, { type: "text", text, file: undefined });
+      hostMock.savedViewRead.mockResolvedValue(saved([textNode("Item")], "revision"));
+      hostMock.canvasCardsEdit.mockResolvedValue(saved([textNode("Changed")], "after-edit"));
+      mount();
+      await vi.waitFor(() => expect(root.querySelector('[aria-label="Edit card text"]')).not.toBeNull());
+      root.querySelector<HTMLButtonElement>('[aria-label="Edit card text"]')!.click();
+      const box = root.querySelector<HTMLTextAreaElement>('[aria-label="Card text"]')!;
+      box.value = "Changed";
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+      box.dispatchEvent(new FocusEvent("blur"));
+
+      await vi.waitFor(() => expect(hostMock.canvasCardsEdit).toHaveBeenCalledTimes(1));
+      expect(hostMock.canvasCardsEdit.mock.calls[0]![0].texts).toEqual([{ node_id: "text", text: "Changed" }]);
+      await vi.waitFor(() => expect(root.querySelector('[aria-label="Card text"]')).toBeNull());
+      expect(root.textContent).toContain("Changed");
+    });
+
     it("removes a card only after the person confirms", async () => {
       hostMock.canvasCardsEdit.mockResolvedValue(saved([], "after-remove"));
       hostMock.askYesNo.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
@@ -2107,7 +2126,7 @@ describe("CanvasPanel", () => {
         view_id: "spatial",
         expected_hash: "revision",
         add: [],
-        remove: ["first"],
+        remove: ["first"], texts: [],
       }));
       await vi.waitFor(() => expect(root.textContent).toContain("This canvas has no cards."));
     });

@@ -15,7 +15,7 @@ pub enum Error {
         "{0} is read-only: its file permissions do not allow changing it, so nothing was written"
     )]
     ReadOnlyFile(String),
-    #[error("could not read {path}: {source}")]
+    #[error("file error at {path}: {source}")]
     Io {
         path: PathBuf,
         #[source]

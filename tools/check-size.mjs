@@ -10,7 +10,6 @@ export const LIMIT = 1200;
 
 /** Files that were already over LIMIT, each with its ceiling. Lower or remove one when you split. */
 export const ALLOWED = {
-  'app/src/features/canvas/CanvasPanel.tsx': 1500,
   'app/src/features/editor/session.ts': 1300,
   'crates/cli/src/main.rs': 2000,
   'crates/core/src/formula.rs': 1800,

@@ -37,7 +37,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-STO-21 | verified | `obsidian_export_excludes_app_data_and_backup_verifies_manifest` (CI) |
 | REQ-STO-22 | verified | `default_workspace_backup_covers_every_declared_app_data_area`, `draft_snapshot_is_off_by_default_listed_with_the_vault_and_verified`, `a_backup_that_fails_verification_is_an_error` (CI) |
 | REQ-STO-23 | verified | `syncthing_conflict_copies_among_app_files_are_warned_about` passes (CI) |
-| REQ-STO-24 | not built | The policy is not set; `SF_DATALESS` is checked before reading |
+| REQ-STO-24 | built | The content readers refuse a download unless the note was asked for, and `EDEADLK` is reported as a cloud-only file; the manual check on macOS has not been done |
 | REQ-STO-25 | verified | `the_index_the_app_builds_is_the_contract_schema` (CI) |
 | REQ-STO-26 | verified | `a_rename_into_a_linked_folder_is_refused_and_changes_nothing`, `a_rename_out_of_a_folder_that_became_a_link_is_refused`, `undo_is_refused_when_the_old_folder_became_a_link`, `undo_is_refused_when_what_moved_is_now_behind_a_link`, `finishing_or_undoing_a_rename_never_rewrites_through_a_linked_folder` |
 | REQ-STO-27 | verified | `trash_refuses_a_linked_trash_folder_and_deletes_nothing` |
@@ -133,7 +133,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-PRP-13 | verified | `property_match_selectors_support_operators_composition_and_no_default_match`, `match_selectors_support_all_normalized_text_nested_tags_and_specificity` (CI) |
 | REQ-PRP-14 | verified | `unsupported_schema_keywords_are_reported_once_as_info_on_the_schema_file`, `pattern_and_format_report_values_that_do_not_match` (CI) |
 | REQ-PRP-15 | verified | `schema_validation_diagnostics_do_not_block_revision_checked_saves` (CI) |
-| REQ-PRP-16 | not built | No code reads `applies_to` |
+| REQ-PRP-16 | built | `applies_to` is read and block schemas are matched and checked (`a_note_schema_matches_notes_only_and_a_block_schema_blocks_only`, `a_block_schema_reports_on_the_block_that_matches_it`); their types and merge modes do not yet compose into inherited values |
 | REQ-PRP-17 | verified | `declared_task_statuses_drive_rollups_diagnostics_and_reload`, `open_tasks_are_not_undeclared_with_or_without_a_status_file` (CI) |
 | REQ-PRP-18 | verified | `declared_task_statuses_drive_rollups_diagnostics_and_reload` (CI) |
 | REQ-PRP-19 | verified | `effective_properties_report_the_structural_axis_and_defer_declared_axes` (CI) |
@@ -355,6 +355,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-COL-07 | verified | `empty_sessions_converge_after_the_first_local_edit`, `devices_that_seed_the_same_text_at_once_do_not_duplicate_it`, `undo_reverts_only_this_devices_edits` (CI) |
 | REQ-COL-08 | verified | `different_starting_texts_are_never_merged` (CI) |
 | REQ-COL-09 | verified | `backoff_follows_d118`, `the_collaboration_backoff_matches_the_contract` (CI) |
+| REQ-COL-10 | verified | `a_text_card_takes_new_text_and_keeps_the_rest_of_the_view`; "saves a text card's new text when the box loses focus" in `CanvasPanel.test.tsx`, "scrolls the viewport until the button is let go" in `pan.test.ts`, "joins two cards by their IDs, with the arrowheads it asks for" in `viewport.test.ts` (CI); not tried by hand |
 
 ## LIB: Encyclopedia Library
 

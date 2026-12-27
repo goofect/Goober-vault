@@ -86,6 +86,19 @@ pub(super) fn parse_schema_value(value: &Value, fallback_id: &str) -> Result<Sch
         .and_then(|notes| notes.get("match"))
         .map(parse_match_selectors)
         .unwrap_or_default();
+    let applies_to = match notes.and_then(|notes| notes.get("applies_to")) {
+        None => AppliesTo::Note,
+        Some(value) => match value.as_str() {
+            Some("note") => AppliesTo::Note,
+            Some("block") => AppliesTo::Block,
+            Some("both") => AppliesTo::Both,
+            _ => {
+                return Err(Error::Catalog(format!(
+                    "schema '{id}': x-notes.applies_to must be note, block or both"
+                )));
+            }
+        },
+    };
     let inherit_from_declared = notes.is_some_and(|notes| notes.contains_key("inherit_from"));
     let children_predicate = notes
         .and_then(|notes| notes.get("children"))
@@ -277,6 +290,7 @@ pub(super) fn parse_schema_value(value: &Value, fallback_id: &str) -> Result<Sch
         constructor_diagnostic,
         unsupported_keywords,
         selectors,
+        applies_to,
         extends,
         inherit_from_declared,
         children_predicate,

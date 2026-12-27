@@ -398,6 +398,7 @@ struct SchemaDocument {
     constructor_diagnostic: Option<SchemaDiagnostic>,
     unsupported_keywords: Vec<String>,
     selectors: Vec<MatchSelector>,
+    applies_to: AppliesTo,
     extends: Vec<String>,
     inherit_from_declared: bool,
     children_predicate: Option<String>,
@@ -406,6 +407,15 @@ struct SchemaDocument {
     required: Vec<String>,
     shapes: Vec<Value>,
     transitions: Vec<Value>,
+}
+
+/// What a schema describes (`applies_to`, REQ-PRP-16).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum AppliesTo {
+    #[default]
+    Note,
+    Block,
+    Both,
 }
 
 #[derive(Debug, Clone)]

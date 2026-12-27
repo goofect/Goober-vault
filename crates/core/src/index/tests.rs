@@ -9421,3 +9421,32 @@ fn search_finds_front_matter_values_and_link_targets() {
         assert_eq!(reader.search(word, 10).unwrap(), ["Holder.md"], "{word}");
     }
 }
+
+#[test]
+fn a_block_schema_reports_on_the_block_that_matches_it() {
+    let dir = sample();
+    fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
+    fs::write(
+        dir.path().join(".notes-app/schemas/step.schema.json"),
+        r#"{"$id":"step","required":["owner"],"x-notes":{"applies_to":"block","match":[{"tag":"step"}]}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("Holder.md"),
+        "---\ntags: [step]\n---\n- One #step\n- Two #step [owner:: Alpha]\n- Three\n",
+    )
+    .unwrap();
+    let vault = Vault::open(dir.path()).unwrap();
+    let (_index_dir, mut index) = index_for(&dir);
+    index.sync(&vault).unwrap();
+    let found: i64 = index
+        .conn
+        .query_row(
+            "SELECT COUNT(*) FROM diagnostics d JOIN files f ON f.file_id=d.file_id
+             WHERE f.path='Holder.md' AND d.code='required_property' AND d.scope_id IS NOT NULL",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(found, 1);
+}
