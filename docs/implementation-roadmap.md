@@ -1411,6 +1411,50 @@ Adding a concept MUST append one line to the scheme's concepts file and leave ev
 - **Basis:** INV-SAFE-01
 - **Detail:** [Ontology and relations](spec/ontology-and-relations.md#new-concepts)
 
+#### REQ-ONT-35: A typed link states one relation
+
+`[[name:: target]]` MUST link to `target` and state the relation `name` from its note to it, in the body and in front matter, once for each written link. A rename MUST keep `name`. A `scheme:id` link, a `::` inside a heading or a name holding a dot, and an empty target MUST state nothing.
+
+- **Done when:** `a_typed_link_states_its_relation_wherever_it_is_written`, `one_written_link_states_one_relation`, `a_typed_link_is_a_property_of_its_note_and_follows_edits`, `a_rename_of_a_typed_link_keeps_its_relation`, `comrak_meets_the_shared_syntax_spec` pass.
+- **Approval:** provisional
+- **Basis:** INV-OPEN-01
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#typed-links)
+
+#### REQ-ONT-36: Relation declarations build on each other
+
+A relation MAY name others it `extends` and declare the `qualifiers` said under its statements. A missing or wrong qualifier MUST only warn, and a relation that extends itself or an undeclared name MUST be reported.
+
+- **Done when:** `a_typed_link_takes_qualifiers_and_declared_rules`, `what_is_said_under_a_relation_is_checked_and_never_refused` pass.
+- **Approval:** provisional
+- **Basis:** INV-OPEN-01
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#declarations-that-build-on-each-other)
+
+#### REQ-ONT-37: The mapping is declared and never guessed
+
+Terms, subject and graph templates, datatypes and prefixes MUST come only from declared files. An invalid `.notes-app/mapping.json` MUST be skipped whole and reported. A template with a missing value MUST NOT be half filled.
+
+- **Done when:** `a_mapping_file_is_used_whole_or_not_at_all`, `what_cannot_be_mapped_is_reported_and_never_guessed` pass.
+- **Approval:** provisional
+- **Basis:** INV-OPEN-01
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#mapping-to-rdf)
+
+#### REQ-ONT-38: A note ID carries the relations the note states
+
+A note's full ID MUST be its stored ID, then, when the note states a relation, `~` and a digest of the predicate, object and graph of each. Every earlier full ID MUST still find the note. Nothing is written into the note or the catalog.
+
+- **Done when:** `a_note_id_carries_its_relations_and_still_finds_the_note`, `a_note_name_carries_relations_and_any_copy_of_it_finds_the_note`, `trig_and_note_id_carry_the_relations_and_an_old_id_still_finds_its_note` pass.
+- **Approval:** provisional
+- **Basis:** REQ-IDN-05
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#note-ids-and-uris)
+
+#### REQ-ONT-39: A statement has a subject, predicate, object, graph and term
+
+The `trig-1.1` export MUST write each relation that resolves as a triple in its graph, name each written one with a statement ID that carries its qualifiers, and report what it leaves out. An inferred relation MUST NOT be named as a written statement.
+
+- **Done when:** `statements_carry_subject_predicate_object_graph_and_term`, `trig_and_note_id_carry_the_relations_and_an_old_id_still_finds_its_note` pass.
+- **Approval:** provisional
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#rdf-export)
+
 ### VUE: Queries and views
 
 #### REQ-VUE-01: Expressions are bounded
@@ -2509,7 +2553,7 @@ A migration MUST apply only the reviewed plan and record its spec hash and outco
 
 #### REQ-EXT-11: Graph export is lossy and offline
 
-Graph export MUST be optional, cover note-to-note edges only, and never fetch anything.
+Graph export MUST be optional and never fetch anything. The `csv-edges`, Turtle and JSON-LD formats cover note-to-note edges only; `trig-1.1` is `REQ-ONT-39`.
 
 - **Done when:** `turtle_round_trips_every_edge_including_awkward_paths`, `a_context_url_is_refused_and_never_fetched`, `csv_edges_lists_stored_edges_and_adds_inferred_ones_on_request` pass.
 - **Approval:** provisional

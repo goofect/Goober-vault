@@ -3,6 +3,7 @@
 
 import { renderMath } from "./math";
 import { tagStarts } from "./syntaxFacts";
+import { splitRelation } from "./typedLink";
 
 const INLINE =
   /(`+)([^`]+?)\1|\*\*([^*]+?)\*\*|__([^_]+?)__|\*([^*\s][^*]*?)\*|_([^_\s][^_]*?)_|~~([^~]+?)~~|==([^=]+?)==|!?\[\[([^\]|]+)(?:\|([^\]]*))?\]\]|\[([^\]]*)\]\((?:<([^<>\n]+)>|([^)\s<][^)\s]*))[^)]*\)|\$([^$\s](?:[^$]*[^$\s])?)\$|#[\p{Alphabetic}\p{N}_/-]+/gu;
@@ -36,8 +37,10 @@ function render(parent: HTMLElement, text: string, tags: ReadonlySet<number>, st
     else if (m[8] !== undefined) inner(add("mark", "cm-lp-highlight"), m[8], m.index + 2);
     else if (m[9] !== undefined) {
       const a = add("span", "cm-lp-link");
-      a.textContent = (m[10] ?? m[9]).trim();
-      a.dataset.link = m[9].trim();
+      const { relation, target } = splitRelation(m[9]);
+      a.textContent = (m[10] ?? target).trim();
+      a.dataset.link = target.trim();
+      if (relation) a.dataset.relation = a.title = relation;
     } else if (m[11] !== undefined) {
       const a = add("span", "cm-lp-link");
       inner(a, m[11], m.index + 1);

@@ -1,3 +1,5 @@
+import { splitRelation } from "./typedLink";
+
 /** A Markdown or wiki link that covers an editor position. */
 export interface LinkSpan {
   target: string;
@@ -21,12 +23,14 @@ export function linkSpanAt(line: string, offset: number): LinkSpan | null {
         const targetSearchFrom = re === WIKILINK
           ? match[0].indexOf("[[") + 2
           : match[0].indexOf("](") + 2;
-        const target = match[1] ?? match[2]!;
+        const written = match[1] ?? match[2]!;
+        // `[[name:: target]]` states a relation; only what follows it is the target.
+        const target = re === WIKILINK ? splitRelation(written).target : written;
         return {
           target: target.trim(),
           from,
           to,
-          targetFrom: from + match[0].indexOf(target, targetSearchFrom),
+          targetFrom: from + match[0].indexOf(written, targetSearchFrom) + written.length - target.length,
         };
       }
     }

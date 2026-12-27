@@ -3,6 +3,8 @@
 /** The line without its link brackets and its leading list, quote or heading marks. */
 export function plainLine(line: string): string {
   return line
+    // A typed link reads as what it names: the relation is in the note, not the sentence.
+    .replace(/(!?\[\[)[\p{Alphabetic}\p{N}_ -]+::\s*(?=[^\]|])/gu, "$1")
     .replace(/!?\[\[([^\]|]*)\|([^\]]*)\]\]/g, "$2")
     .replace(/!?\[\[([^\]]*)\]\]/g, (_, target: string) => target.replace(/^#/, "").replace("#", " › "))
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")

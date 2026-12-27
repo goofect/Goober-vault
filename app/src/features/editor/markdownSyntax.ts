@@ -6,6 +6,7 @@
 
 import { tags as t } from "@lezer/highlight";
 import type { MarkdownConfig } from "@lezer/markdown";
+import { splitRelation } from "./typedLink";
 
 /** `[[target]]`, `[[target|alias]]`, `![[embed]]`. */
 export const Wikilink: MarkdownConfig = {
@@ -13,6 +14,7 @@ export const Wikilink: MarkdownConfig = {
     { name: "Wikilink", style: { "Wikilink/...": t.link } },
     { name: "Embed", style: { "Embed/...": t.link } },
     { name: "WikilinkMark", style: t.processingInstruction },
+    { name: "WikilinkRelation", style: t.processingInstruction },
     { name: "WikilinkTarget" },
     { name: "WikilinkAlias" },
   ],
@@ -33,11 +35,14 @@ export const Wikilink: MarkdownConfig = {
         // In a table cell the bar is written `\|`, and the backslash goes with the mark.
         const stop = bar > 0 && inner[bar - 1] === "\\" ? bar - 1 : bar;
         const children = [cx.elt("WikilinkMark", pos, open)];
+        // `name:: ` states a relation and is not part of what the link names.
+        const named = open + splitRelation(inner).prefix;
+        if (named > open) children.push(cx.elt("WikilinkRelation", open, named));
         if (bar < 0) {
-          children.push(cx.elt("WikilinkTarget", open, open + close));
+          children.push(cx.elt("WikilinkTarget", named, open + close));
         } else {
           children.push(
-            cx.elt("WikilinkTarget", open, open + stop),
+            cx.elt("WikilinkTarget", named, open + stop),
             cx.elt("WikilinkMark", open + stop, open + bar + 1),
             cx.elt("WikilinkAlias", open + bar + 1, open + close),
           );
