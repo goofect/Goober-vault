@@ -9279,3 +9279,52 @@ fn the_inspector_derives_from_the_same_values_as_a_table() {
         ]
     );
 }
+
+#[test]
+fn board_columns_follow_the_declared_choices_whatever_the_row_order() {
+    let dir = audit_vault(&[
+        (
+            ".notes-app/schemas/fixture.schema.json",
+            r#"{"$id":"fixture","x-notes":{"match":[{"folder":"**"}]},"properties":{
+                  "state":{"type":"string","enum":["open","doing","done"]}
+                }}"#,
+        ),
+        (
+            ".notes-app/views/b.json",
+            r#"{"id":"b","name":"B","kind":"board","source":{"folder":"Group/**"},"group_by":"state"}"#,
+        ),
+        ("Group/A.md", "---\nstate: done\n---\n"),
+        ("Group/B.md", "no state\n"),
+        ("Group/C.md", "---\nstate: zed\n---\n"),
+        ("Group/D.md", "---\nstate: doing\n---\n"),
+        ("Group/E.md", "---\nstate: open\n---\n"),
+    ]);
+    let vault = Vault::open(dir.path()).unwrap();
+    let (_index_dir, mut index) = index_for(&dir);
+    index.sync(&vault).unwrap();
+    let result = index
+        .reader()
+        .unwrap()
+        .run_saved_view(
+            &vault,
+            &crate::views::SavedViewRequest {
+                id: "b".into(),
+                focused_note: None,
+                cursor: None,
+                page_size: 100,
+                today: "2026-12-07".into(),
+                view: None,
+                overrides: None,
+            },
+        )
+        .unwrap();
+    let columns = result
+        .groups
+        .iter()
+        .map(|group| group.value.as_ref().and_then(Value::as_str))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        columns,
+        [Some("open"), Some("doing"), Some("done"), Some("zed"), None]
+    );
+}

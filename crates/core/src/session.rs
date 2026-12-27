@@ -1191,15 +1191,19 @@ impl Shared {
             .into_iter()
             .filter(|entry| entry.state.present || entry.state.conflicted)
             .map(|entry| entry.entity);
-        let cards = crate::views::SavedViewRegistry::load(&self.root)
+        values
+            .chain(self.canvas_card_ids())
+            .filter_map(|id| self.catalog.resolve_identity(&id).ok())
+            .collect()
+    }
+
+    /// The identities that saved canvas cards point at.
+    fn canvas_card_ids(&self) -> impl Iterator<Item = String> {
+        crate::views::SavedViewRegistry::load(&self.root)
             .views
             .into_iter()
             .flat_map(|view| view.canvas.nodes)
-            .filter_map(|node| node.canonical_id);
-        values
-            .chain(cards)
-            .filter_map(|id| self.catalog.resolve_identity(&id).ok())
-            .collect()
+            .filter_map(|node| node.canonical_id)
     }
 
     fn identity_reviews(&self) -> Vec<IdentityReview> {
