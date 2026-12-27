@@ -211,6 +211,8 @@ where
         Ok(GraphFacts {
             notes: notes.into_values().collect(),
             statements,
+            concepts: concepts.into_iter().collect(),
+            correspondences: Default::default(),
         })
     }
 }

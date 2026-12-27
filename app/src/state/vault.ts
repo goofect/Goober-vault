@@ -425,6 +425,18 @@ export function notePathChanged(path: string) {
 /** A link written from the note's own folder, with a `./` or `../` step. These are not resolved. */
 export const isRelativeLink = (target: string) => /(^|\/)\.{1,2}\//.test(target.split("#", 1)[0]!);
 
+/** Opens the card of the declared concept a `scheme:id` link names. False when none is. */
+async function showConcept(link: string): Promise<boolean> {
+  const [{ conceptsApi }, { setConceptCardRequest }] = await Promise.all([
+    import("../host/api/concepts"),
+    import("../features/definitions/dialogState"),
+  ]);
+  // A link that names no concept is followed as any other link.
+  const card = await conceptsApi.card(link).catch(() => null);
+  if (card) setConceptCardRequest(card);
+  return !!card;
+}
+
 /** Follows a [[wikilink]] or relative Markdown link from the open note. */
 export async function followLink(written: string, onMissing?: () => Promise<void> | void) {
   // A link value can still hold the relation it states: `supports:: Alpha` names Alpha.
@@ -433,6 +445,7 @@ export async function followLink(written: string, onMissing?: () => Promise<void
     openReference(target);
     return;
   }
+  if (/^[^/:]+:/.test(target) && await showConcept(target)) return;
   if (/^[a-z][a-z0-9+.-]*:/i.test(target)) {
     setState("notice", `Links outside the folder don't open yet: ${target}`);
     return;

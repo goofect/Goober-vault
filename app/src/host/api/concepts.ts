@@ -3,9 +3,11 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { read } from "../transport";
-import type { ConceptCheck, ConceptQuery, NewConcept } from "../types";
+import type { ConceptCard, ConceptCheck, ConceptQuery, NewConcept } from "../types";
 
 export const conceptsApi = {
+  /** The declared concept a `scheme:id` link names, or null. Writes nothing. */
+  card: (link: string) => read<ConceptCard | null>("concept_card", { link }),
   /** Whether a link field of the note may name a concept at all. */
   fieldTakes: (currentNote: string, field: string) => read<boolean>("concept_field_takes", { currentNote, field }),
   /** What a new concept would be. Writes nothing. */

@@ -743,6 +743,19 @@ pub fn validate_vault(vault: &Vault) -> Result<ValidationReport> {
         });
     }
 
+    let concepts = crate::concepts::ConceptRegistry::load(vault.root());
+    for problem in
+        crate::correspondences::Correspondences::load(vault.root()).problems_with(&concepts)
+    {
+        diagnostics.push(WorkspaceProblem {
+            path: problem.path,
+            code: problem.code.into(),
+            message: problem.message,
+            severity: Some(DiagnosticSeverity::Warning),
+            key: None,
+        });
+    }
+
     for (path, problems) in reader.relation_metrics(vault)?.diagnostics {
         diagnostics.extend(problems.into_iter().map(|diagnostic| WorkspaceProblem {
             path: path.clone(),
