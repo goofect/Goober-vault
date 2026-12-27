@@ -257,6 +257,7 @@ pub(super) fn matching_journal_link_patches(
                 .cloned()
                 .collect::<Vec<_>>(),
             headings: journal.extracted_headings.clone(),
+            earlier_headings: journal.earlier_headings.clone(),
         };
         matching_extracted_link_patches(vault, note, text, &context, excluded)
     } else {

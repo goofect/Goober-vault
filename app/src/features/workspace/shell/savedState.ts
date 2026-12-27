@@ -64,8 +64,9 @@ export function createSavedState() {
     });
   };
 
-  /** Starts reading and writing. The areas and floating pieces of the last folder are cleared first. */
-  function persist(setAreaApis: (value: Record<string, never>) => void, clearAreas: () => void) {
+  /** Starts reading and writing. The docks and floating pieces of the last folder are cleared first.
+   * Each dock takes its own area back; the main area is made once and stays for every folder. */
+  function persist(clearAreas: () => void) {
     createEffect(() => {
       const vaultKey = state.vaultKey;
       const sequence = ++loadSequence;
@@ -78,7 +79,6 @@ export function createSavedState() {
       setKeptSizesByLayout({});
       setDockSizesByLayout({});
       setSplitWeightsByLayout({});
-      setAreaApis({});
       clearAreas();
       setState("workspaceStateLoadedFor", null);
       restoreSidebarState(280, false);

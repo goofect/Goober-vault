@@ -251,6 +251,15 @@ impl Index {
         {
             vault.record_diagnostic(message.0, DiagnosticKind::InvalidInferenceRule, message.1);
         }
+        let mapping = crate::mapping::Mapping::load(vault.root())
+            .map_err(|error| Error::Catalog(error.to_string()))?;
+        for message in &mapping.diagnostics {
+            vault.record_diagnostic(
+                crate::mapping::MAPPING_PATH,
+                DiagnosticKind::InvalidMappingDeclaration,
+                message.clone(),
+            );
+        }
         let mut concepts = crate::concepts::ConceptRegistry::load(vault.root());
         if let Some(dir) = &self.vocab_dir {
             concepts.add_packs(dir);
@@ -1040,6 +1049,7 @@ impl Index {
         {
             // Qualifiers first: inference copies the declared keys onto the rows it derives.
             super::qualifiers::refresh_qualifiers(&tx, vault)?;
+            super::qualifier_rules::refresh_qualifier_rules(&tx, &predicates)?;
             if !super::inferred::refresh_inferred_edges(&tx, &predicates, &inference)? {
                 vault.record_diagnostic(
                     ".notes-app/predicates.json",

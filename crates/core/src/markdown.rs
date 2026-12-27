@@ -17,9 +17,11 @@ use yaml_rust2::{Yaml, YamlLoader};
 use crate::diagnostic::DiagnosticKind;
 
 mod pages;
+mod relation;
 pub use pages::{
     PAGE_NAME_MAX_CHARS, PageBreak, PageOp, edit_pages, same_page_name, valid_page_name,
 };
+pub use relation::split_relation;
 
 fn options() -> Options<'static> {
     let mut o = Options::default();
@@ -237,18 +239,31 @@ const STYLE_PROPERTIES: &[&str] = &[
 /// kept. `app/src/styles/reservedClasses.test.mjs` checks the app's CSS against this list;
 /// `cm-announced` is CodeMirror's own, set from JavaScript.
 const RESERVED_CLASSES: &[&str] = &[
-    "app-tooltip",
     "cm-announced",
     "cm-completion-anchor",
     "cm-link-preview-anchor",
     "cm-link-preview-rect-fallback",
-    "context-menu",
     "editor-block-drag-ghost",
     "look-panel",
     "look-ring",
     "query-table-active-proxy",
     "theme-status-diagnostics",
-    "workspace-drag-ghost",
+];
+
+/// Attributes the app's own styles and scripts find its parts by, so a note may not carry
+/// them: with one, note HTML could pose as the palette or cover the window. Every other
+/// `data-` attribute is kept, `data-style` included, which a person's CSS designs.
+const RESERVED_ATTRIBUTES: &[&str] = &[
+    "data-dialog",
+    "data-dock-id",
+    "data-floating",
+    "data-hook",
+    "data-layer",
+    "data-note-path",
+    "data-panel-kind",
+    "data-part",
+    "data-scope-id",
+    "data-space-id",
 ];
 
 /// Goes in front of every id in note HTML (comrak's footnote and block ids included), so a
@@ -290,7 +305,7 @@ fn prefix_fragment(href: &str) -> Cow<'_, str> {
 
 /// The one HTML sanitiser, for note HTML the editor draws and for rendered embeds. It
 /// keeps formatting, classes, `data-`/`aria-` attributes and inline `style` (filtered to
-/// `STYLE_PROPERTIES`; classes in `RESERVED_CLASSES` are dropped), puts `ID_PREFIX` on ids and
+/// `STYLE_PROPERTIES`; `RESERVED_CLASSES` and `RESERVED_ATTRIBUTES` are dropped), puts `ID_PREFIX` on ids and
 /// on what points at them, and removes scripts, event handlers, `javascript:` URLs, frames,
 /// objects, forms and `<style>` elements (which would restyle the whole app).
 fn sanitizer() -> ammonia::Builder<'static> {
@@ -319,6 +334,9 @@ fn sanitizer() -> ammonia::Builder<'static> {
         .filter_style_properties(STYLE_PROPERTIES.iter().copied().collect())
         .id_prefix(Some(ID_PREFIX))
         .attribute_filter(|_, attribute, value| {
+            if RESERVED_ATTRIBUTES.contains(&attribute) {
+                return None;
+            }
             Some(match attribute {
                 "class" => value
                     .split_ascii_whitespace()
@@ -359,10 +377,23 @@ pub fn render_markdown(source: &str) -> Rendered {
     let arena = Arena::new();
     let root = parse(&arena, source);
     for node in root.descendants() {
-        if let NodeValue::WikiLink(link) = &mut node.data.borrow_mut().value
-            && let Some(heading) = link.url.strip_prefix('#')
+        let mut typed = None;
+        if let NodeValue::WikiLink(link) = &mut node.data.borrow_mut().value {
+            if let (Some(_), target) = split_relation(&link.url) {
+                let target = target.to_string();
+                typed = Some((std::mem::replace(&mut link.url, target.clone()), target));
+            }
+            if let Some(heading) = link.url.strip_prefix('#') {
+                link.url = format!("{SELF_WIKILINK}{heading}");
+            }
+        }
+        // A link with no `|label` shows what it names, not the relation before it.
+        if let Some((written, target)) = typed
+            && let Some(label) = node.first_child()
+            && let NodeValue::Text(text) = &mut label.data.borrow_mut().value
+            && *text == written
         {
-            link.url = format!("{SELF_WIKILINK}{heading}");
+            *text = target.into();
         }
     }
     // A page line is a comment, which the sanitiser drops: draw it as a rule with the
@@ -454,7 +485,10 @@ pub enum LinkKind {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Link {
+    /// What the link names, without the relation written before it.
     pub target: String,
+    /// The relation a `[[name:: target]]` link states (REQ-ONT-35).
+    pub relation: Option<String>,
     pub kind: LinkKind,
     pub line: u32,
     /// True for `[[wikilinks]]` and `![[embeds]]`.
@@ -790,7 +824,8 @@ pub fn analyze(source: &str) -> Analysis {
             NodeValue::MathBlock(m) => a.text.push_str(&m.literal),
             NodeValue::SoftBreak | NodeValue::LineBreak => a.text.push(' '),
             NodeValue::WikiLink(w) => a.links.push(Link {
-                target: w.url.clone(),
+                target: split_relation(&w.url).1.to_string(),
+                relation: split_relation(&w.url).0.map(str::to_string),
                 kind: if w.embed {
                     LinkKind::Embed
                 } else {
@@ -816,6 +851,7 @@ pub fn analyze(source: &str) -> Analysis {
             NodeValue::Link(l) if !l.url.starts_with('#') && !is_external(&l.url) => {
                 a.links.push(Link {
                     target: l.url.clone(),
+                    relation: None,
                     kind: LinkKind::Markdown,
                     line,
                     wiki: false,
@@ -837,6 +873,7 @@ pub fn analyze(source: &str) -> Analysis {
             }
             NodeValue::Image(l) if !is_external(&l.url) => a.links.push(Link {
                 target: l.url.clone(),
+                relation: None,
                 kind: LinkKind::Embed,
                 line,
                 wiki: false,
@@ -1006,6 +1043,7 @@ pub struct LinkSpan {
     pub kind: LinkKind,
     /// True for `[[wikilinks]]` and `![[embeds]]`, false for `[](…)` and `![](…)`.
     pub wiki: bool,
+    /// As [`Link::target`]: without the relation a `[[name:: target]]` link states.
     pub target: String,
     pub start: usize,
     pub end: usize,
@@ -1033,7 +1071,7 @@ pub fn link_spans(source: &str) -> Vec<LinkSpan> {
                     LinkKind::Wikilink
                 },
                 true,
-                w.url.clone(),
+                split_relation(&w.url).1.to_string(),
             ),
             NodeValue::Link(l) if !l.url.starts_with('#') && !is_external(&l.url) => {
                 (LinkKind::Markdown, false, l.url.clone())
@@ -1060,6 +1098,8 @@ pub fn link_spans(source: &str) -> Vec<LinkSpan> {
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct SyntaxFacts {
     pub links: Vec<(LinkKind, String)>,
+    /// The relation and target of each `[[name:: target]]` link.
+    pub relations: Vec<(String, String)>,
     pub tags: Vec<String>,
     /// The ID and the kind of block it names.
     pub block_ids: Vec<(String, String)>,
@@ -1070,6 +1110,11 @@ pub struct SyntaxFacts {
 pub fn syntax_facts(source: &str) -> SyntaxFacts {
     let a = analyze(source);
     let mut f = SyntaxFacts {
+        relations: a
+            .links
+            .iter()
+            .filter_map(|l| Some((l.relation.clone()?, l.target.clone())))
+            .collect(),
         links: a.links.into_iter().map(|l| (l.kind, l.target)).collect(),
         tags: a.tags.into_iter().map(|t| t.name).collect(),
         block_ids: a

@@ -1,6 +1,7 @@
 import type { DockviewApi } from "dockview";
 import { batch, createEffect, createSignal, For, on, onMount } from "solid-js";
 import "../../styles/fonts-more.css";
+import "../../styles/layers.css";
 import "../../styles/workspace.css";
 import "../../styles/workspace-vendor.css";
 import { state } from "../../state/vault";
@@ -32,6 +33,10 @@ export { lineHeightsMove } from "../theme/heightCheck";
 // `migration.run` only dispatches this event: the migration sheet and its client load from
 // here on first use, so they add nothing to the entry bundle.
 window.addEventListener("migrations:open", () => void import("../migrations").then((m) => m.openMigrations()));
+window.addEventListener("relations:open", (event) => {
+  const name = (event as CustomEvent<{ name?: string } | null>).detail?.name;
+  void import("../relations").then((m) => m.openRelations(name));
+});
 
 /** A layout's text, and the same without what only changes how it is drawn or where a floating
  *  piece is. */
@@ -102,7 +107,7 @@ export function Workspace() {
   const writes = createLayoutWrites({
     saved, spaces, panels, applied, timing, areaApis, declaredDockAreas, shellDimensions, shapeOf,
   });
-  saved.persist(setAreaApis, clearAreas);
+  saved.persist(clearAreas);
   followActiveLayout({
     api, saved, panels, applied, writes, shellDimensions, workspaceSized, setMainAreaVisible, showAreas, clearAreas, shapeOf,
   });
@@ -121,7 +126,8 @@ export function Workspace() {
 
   return (
     <div
-      class="workspace workspace-shell"
+      data-part="shell"
+      data-layer="shell"
       aria-label="Workspace"
       data-fallback={fallbackProtected() ? "" : undefined}
       data-layout={state.activeLayoutId ?? undefined}
@@ -141,7 +147,7 @@ export function Workspace() {
       <For each={dockAreas().filter(({ dock }) => dock.side === "top")}>{renderDockArea}</For>
       <For each={dockAreas().filter(({ dock }) => dock.side === "left")}>{renderDockArea}</For>
       <div
-        class="workspace-main"
+        data-part="main"
         data-fallback={fallbackProtected() ? "" : undefined}
         role="main"
         aria-label={fallbackProtected() ? "Editor" : "Main workspace"}

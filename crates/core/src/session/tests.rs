@@ -1002,6 +1002,76 @@ fn next(rx: &Receiver<Vec<VaultEvent>>) -> Vec<VaultEvent> {
         .expect("an event batch")
 }
 
+/// The batches published until one reports `from` renamed to `to`, that one included.
+fn until_renamed(rx: &Receiver<Vec<VaultEvent>>, from: &str, to: &str) -> Vec<VaultEvent> {
+    let mut seen = Vec::new();
+    loop {
+        seen.extend(next(rx));
+        if seen.iter().any(|event| {
+            matches!(event, VaultEvent::FileRenamed { from: f, to: t, .. } if f == from && t == to)
+        }) {
+            return seen;
+        }
+    }
+}
+
+fn reports_change(dir: &tempfile::TempDir, events: &[VaultEvent], note: &str) -> bool {
+    let hash = blake3::hash(&fs::read(dir.path().join(note)).unwrap())
+        .to_hex()
+        .to_string();
+    events.iter().any(|event| {
+        matches!(event, VaultEvent::FileChanged { path, revision } if path == note && revision.hash == hash)
+    })
+}
+
+#[test]
+fn an_in_app_rename_reports_the_links_it_rewrote_in_the_renamed_note() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("group")).unwrap();
+    fs::write(dir.path().join("Alpha.md"), "a [[Alpha]]\n\nbody\n").unwrap();
+    fs::write(dir.path().join("group/Beta.md"), "see [[group/Gamma]]\n").unwrap();
+    fs::write(dir.path().join("group/Gamma.md"), "no links\n").unwrap();
+    let (_idx, session, events) = open(&dir);
+
+    // An open editor follows the rename, so it must hear that the bytes changed too.
+    session.rename("Alpha.md", "Omega.md").unwrap();
+    let seen = until_renamed(&events, "Alpha.md", "Omega.md");
+    assert!(reports_change(&dir, &seen, "Omega.md"), "{seen:?}");
+
+    session.undo_rename().unwrap();
+    let seen = until_renamed(&events, "Omega.md", "Alpha.md");
+    assert!(reports_change(&dir, &seen, "Alpha.md"), "{seen:?}");
+
+    session.rename("group", "moved").unwrap();
+    let seen = until_renamed(&events, "group/Beta.md", "moved/Beta.md");
+    assert!(reports_change(&dir, &seen, "moved/Beta.md"), "{seen:?}");
+    // A moved note whose bytes did not change is only renamed.
+    assert!(!reports_change(&dir, &seen, "moved/Gamma.md"), "{seen:?}");
+}
+
+#[test]
+fn a_migration_run_in_the_app_reports_the_notes_it_rewrote() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join(".notes-app/migrations")).unwrap();
+    fs::write(dir.path().join("Alpha.md"), "[status:: open] text\n").unwrap();
+    fs::write(
+        dir.path().join(".notes-app/migrations/rename-status.json"),
+        r#"{"id":"rename-status","steps":[{"rename_field":{"from":"status","to":"state"}}]}"#,
+    )
+    .unwrap();
+    let (_idx, session, events) = open(&dir);
+
+    let plan = session.plan_migration("rename-status").unwrap();
+    let applied = session.apply_migration(&plan).unwrap();
+    assert_eq!(applied.status, "applied", "{:?}", applied.skipped);
+
+    // The watcher ignores the app's own writes, so an open note hears of it only from this.
+    let mut seen = Vec::new();
+    while !reports_change(&dir, &seen, "Alpha.md") {
+        seen.extend(next(&events));
+    }
+}
+
 #[test]
 fn save_completes_while_a_large_vault_index_pass_is_active() {
     let temp = tempfile::tempdir().unwrap();
@@ -11256,4 +11326,134 @@ fn saved_view_drop_from_a_stale_revision_conflicts_when_the_file_cannot_be_read_
         crate::views::SavedViewWriteBackOutcome::Conflict { .. }
     ));
     assert_eq!(fs::read(dir.path().join("A.md")).unwrap(), b"\xff\n");
+}
+
+#[test]
+fn a_note_name_carries_relations_and_any_copy_of_it_finds_the_note() {
+    let dir = tempfile::tempdir().unwrap();
+    let (vault, data) = (dir.path().join("vault"), dir.path().join("data"));
+    std::fs::create_dir_all(&vault).unwrap();
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(vault.join("A.md"), "[[supports:: B]]\n").unwrap();
+    std::fs::write(vault.join("B.md"), "B\n").unwrap();
+    let session = VaultSession::open(&vault, &data, |_| {}).unwrap();
+    let name = session.note_name("A.md").unwrap().unwrap();
+    let stored = session.note_identity_id("A.md").unwrap().unwrap();
+    assert!(name.id.starts_with(&format!("{stored}~")), "{name:?}");
+    assert_eq!(name.iri, format!("urn:notes:note/{}", name.id));
+    for id in [&name.id, &stored] {
+        assert_eq!(
+            session.note_identity_path(id).unwrap().as_deref(),
+            Some("A.md")
+        );
+    }
+    assert_eq!(
+        session.note_name("B.md").unwrap().unwrap().id.len(),
+        stored.len()
+    );
+    assert_eq!(session.note_name("Missing.md").unwrap(), None);
+}
+
+#[test]
+fn the_relations_list_has_declared_and_written_relations_with_their_uses() {
+    let (dir, _file) = relation_vault(Some(
+        r#"{"wide":{"inverse":"narrow","label":"Wide"},"child":{"extends":"wide","min":1}}"#,
+    ));
+    fs::create_dir_all(dir.path().join(".notes-app/rules")).unwrap();
+    fs::write(
+        dir.path().join(".notes-app/rules/a.toml"),
+        "[[derive_edge]]\nchain = [\"^wide\"]\n",
+    )
+    .unwrap();
+    let (_idx, session, _events) = open(&dir);
+    session.wait_for_index_barrier().unwrap();
+
+    let list = session.relation_schemas().unwrap();
+    assert_eq!(list.unreadable, None);
+    let find = |name: &str| list.relations.iter().find(|r| r.name == name).unwrap();
+    let linked = find("linked");
+    assert_eq!((linked.declared, linked.uses, linked.notes), (false, 1, 1));
+    assert_eq!(linked.entry, "{}");
+    let wide = find("wide");
+    assert!(wide.declared);
+    assert_eq!(wide.referenced_by, ["child"]);
+    assert_eq!(wide.files, [".notes-app/rules/a.toml"]);
+    assert!(!find("narrow").declared);
+    assert!(
+        find("child")
+            .problems
+            .iter()
+            .any(|p| p.contains("min needs a domain")),
+        "{:?}",
+        find("child").problems
+    );
+}
+
+#[test]
+fn saving_a_relation_schema_keeps_the_rest_and_refuses_a_new_problem() {
+    let (dir, file) = relation_vault(Some(r#"{"other":{"symmetric":true}}"#));
+    let (_idx, session, _events) = open(&dir);
+    let hash = session.relation_schemas().unwrap().file_hash;
+
+    let saved = session
+        .relation_schema_save("linked", r#"{"max":2,"mine":true}"#, hash.as_deref())
+        .unwrap();
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(text.contains("\"mine\": true"), "{text}");
+    assert!(text.contains("\"symmetric\": true"), "{text}");
+
+    for (entry, expected) in [
+        (r#"{"min":1}"#, saved.file_hash.clone()),
+        ("[]", saved.file_hash.clone()),
+        ("{}", hash.clone()),
+    ] {
+        assert!(
+            session
+                .relation_schema_save("linked", entry, expected.as_deref())
+                .is_err(),
+            "{entry}"
+        );
+    }
+    assert!(
+        session
+            .relation_schema_save("a: b", "{}", saved.file_hash.as_deref())
+            .is_err()
+    );
+    assert_eq!(fs::read_to_string(&file).unwrap(), text);
+}
+
+#[test]
+fn deleting_a_relation_forgets_it_elsewhere_and_leaves_notes_alone() {
+    let (dir, file) = relation_vault(Some(
+        r#"{"linked":{"symmetric":true},
+            "a":{"extends":["linked","b"],"disjoint_with":"linked","inverse":"linked"},
+            "b":{"replaced_by":"linked","qualifiers":{"by":{"relation":"linked","required":true}}}}"#,
+    ));
+    let (_idx, session, _events) = open(&dir);
+    session.wait_for_index_barrier().unwrap();
+    let hash = session.relation_schemas().unwrap().file_hash;
+
+    let left = session
+        .relation_schema_delete("linked", hash.as_deref())
+        .unwrap();
+
+    let written: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(
+        written,
+        serde_json::json!({
+            "a": {"extends": ["b"]},
+            "b": {"deprecated": true, "qualifiers": {"by": {"required": true}}},
+        })
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("Alpha.md")).unwrap(),
+        "- linked:: [[Bravo]]\n"
+    );
+    let linked = left.relations.iter().find(|r| r.name == "linked").unwrap();
+    assert_eq!((linked.declared, linked.uses), (false, 1));
+    assert!(
+        session
+            .relation_schema_delete("linked", left.file_hash.as_deref())
+            .is_err()
+    );
 }

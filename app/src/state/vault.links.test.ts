@@ -80,6 +80,23 @@ describe("link navigation", () => {
     expect(state.notice).toBeNull();
   });
 
+  it("offers no creation for a ./ or ../ link, whose note may well exist", async () => {
+    host.linkResolve.mockResolvedValue(null);
+    const onMissing = vi.fn();
+    const { followLink, state } = await loadOpenVault();
+
+    for (const target of ["./entry.md", "../group/entry.md#part", "group/../entry"]) {
+      await followLink(target, onMissing);
+      expect(state.notice).toContain("don’t open yet");
+      expect(state.notice).toContain(target);
+    }
+    expect(onMissing).not.toHaveBeenCalled();
+
+    // A dot inside a name is not a relative step.
+    await followLink("group./entry...", onMissing);
+    expect(onMissing).toHaveBeenCalledOnce();
+  });
+
   it("does not send an external URL to vault link resolution", async () => {
     const { followLink, state } = await loadOpenVault();
 

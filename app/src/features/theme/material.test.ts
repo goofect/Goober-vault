@@ -112,7 +112,7 @@ describe("showing the applied material", () => {
   it("keeps editor and reading surfaces opaque in the chrome rules", () => {
     const css = readFileSync("src/styles/materials.css", "utf8");
     expect(css).toMatch(/\[data-panel-kind="editor"\][^{]*\{[^}]*var\(--surface-base\)/s);
-    expect(css).toMatch(/\.workspace-main\s*\{[^}]*var\(--surface-base\)/s);
+    expect(css).toMatch(/\[data-part="main"\]\s*\{[^}]*var\(--surface-base\)/s);
     expect(css).not.toContain("--window-material:");
   });
 });

@@ -256,6 +256,16 @@ pub(super) fn span_properties(
             i += 1;
             continue;
         }
+        // `[[name:: target]]` is a typed link, not a property span inside a bracket.
+        if slice[i..].starts_with("[[")
+            && let Some(length) = slice[i + 2..].find("]]")
+            && let inner = &slice[i + 2..i + 2 + length]
+            && !inner.contains(['[', ']', '\n'])
+            && crate::markdown::split_relation(inner).0.is_some()
+        {
+            i += length + 4;
+            continue;
+        }
         let close = if open == '[' { b']' } else { b')' };
         // Nested pairs belong to the value: `[key:: [[link]]]`.
         let mut depth = 0usize;

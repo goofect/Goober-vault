@@ -6,7 +6,7 @@ use std::ops::Range;
 
 use yaml_rust2::{Yaml, YamlLoader};
 
-use crate::markdown::link_spans;
+use crate::markdown::{link_spans, split_relation};
 use crate::metadata::{frontmatter_bounds, line_table};
 
 /// The parts of one link, as byte ranges of its source text.
@@ -56,9 +56,11 @@ fn wiki_parts(inner: &str, offset: usize) -> LinkParts {
         Some(bar) => bar,
         None => inner.len(),
     };
-    let hash = inner[..end].find('#');
+    // A relation written before the name stays where it is when the name is rewritten.
+    let start = inner.len() - split_relation(inner).1.len();
+    let hash = inner[start..end].find('#').map(|i| start + i);
     LinkParts {
-        path: offset..offset + hash.unwrap_or(end),
+        path: offset + start..offset + hash.unwrap_or(end),
         fragment: hash.map(|i| offset + i + 1..offset + end),
     }
 }
@@ -186,6 +188,7 @@ pub(crate) fn property_links(yaml: &str) -> Vec<PropertyLink> {
         } else {
             inner.replace("\\\"", "\"").replace("\\\\", "\\")
         };
+        let target = split_relation(&target).1.to_string();
         links.push(PropertyLink {
             target,
             path,

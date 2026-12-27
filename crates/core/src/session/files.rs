@@ -220,6 +220,13 @@ impl VaultSession {
             .lock()
             .unwrap()
             .extend(report.rewritten.iter().cloned());
+        self.shared.moved_rewrites.lock().unwrap().extend(
+            report
+                .moved
+                .iter()
+                .filter(|(_, to)| report.rewritten.contains(to))
+                .map(|(_, to)| to.clone()),
+        );
         self.shared
             .pending_renames
             .lock()

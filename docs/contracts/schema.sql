@@ -106,7 +106,8 @@ CREATE TABLE links(
   link_id INTEGER PRIMARY KEY AUTOINCREMENT,
   source_file_id TEXT NOT NULL REFERENCES files(file_id) ON DELETE CASCADE,
   source_block_id TEXT REFERENCES blocks(block_id) ON DELETE CASCADE,
-  target_raw TEXT NOT NULL,
+  target_raw TEXT NOT NULL,        -- what the link names, without a `name::` before it
+  relation TEXT,                   -- the relation a `[[name:: target]]` link states, NULL for none
   target_file_id TEXT REFERENCES files(file_id) ON DELETE SET NULL, -- the note the target names now, NULL for none
   target_anchor TEXT,              -- the part after '#', as written
   is_embed INTEGER NOT NULL DEFAULT 0 CHECK(is_embed IN (0,1)),
@@ -529,6 +530,9 @@ CREATE TABLE relation_edges(
   origin          TEXT NOT NULL CHECK (origin IN ('authored', 'promoted', 'both')),
   byte_start      INTEGER,
   byte_end        INTEGER,
+  -- Stated by a [[name:: target]] link rather than by a property of that name, so the source
+  -- note reads it as a property too.
+  typed           INTEGER NOT NULL DEFAULT 0 CHECK (typed IN (0,1)),
   FOREIGN KEY (source_file_id, source_scope_id) REFERENCES scopes(file_id, scope_id) ON DELETE CASCADE
 );
 CREATE INDEX idx_rel_edges_pred_src ON relation_edges(predicate, source_file_id);

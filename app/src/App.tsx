@@ -29,17 +29,19 @@ export function App() {
   followLayoutTheme();
   return (
     <div
-      class="app"
       data-part="workbench"
       aria-busy={state.opening}
+      data-layout={state.activeLayoutId ?? undefined}
       data-library-open={libraryOpen() ? "" : undefined}
       data-look-open={lookPanelFor() || themeEditorOpen() ? "" : undefined}
     >
+      {/* Behind everything and empty: a theme's or a person's own CSS paints it (REQ-WRK-62). */}
+      <div data-layer="backdrop" aria-hidden="true" />
       {/* Before the workspace when on top, so reading and Tab order match what is seen. */}
       <Show when={statusPlace() === "top"}>
         <StatusBar />
       </Show>
-      <Suspense fallback={<div class="workspace" aria-label="Workspace" aria-busy="true" />}>
+      <Suspense fallback={<div data-part="shell" aria-label="Workspace" aria-busy="true" />}>
         <Workspace />
       </Suspense>
       <Show when={arrangeOpen()}>

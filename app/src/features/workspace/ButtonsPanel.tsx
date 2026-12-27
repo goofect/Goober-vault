@@ -8,7 +8,7 @@ import { setState, state } from "../../state/vault";
 
 export function ButtonsPanel(props: { items: readonly LayoutButton[] }) {
   return (
-    <div class="layout-buttons" role="toolbar" aria-label="Layout buttons">
+    <div data-part="buttons" role="toolbar" aria-label="Layout buttons">
       <For each={props.items} fallback={<p class="empty">No buttons yet. Add them in Arrange.</p>}>
         {(item) => <LayoutButtonView item={item} />}
       </For>

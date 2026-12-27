@@ -121,6 +121,7 @@ use notes_core::catalog::{
     AppPropertyRestore, AppPropertyState, AppPropertyWrite, CatalogDeviceState, CatalogSyncState,
 };
 use notes_core::identity::DuplicateChoice;
+use notes_core::mapping::NoteName;
 use notes_core::metadata::{
     EffectiveProperty, PortableEdit, PropertyInspector, PropertyMoveOutcome, PropertyMoveRequest,
     PropertyPatch, PropertyTarget, SchemaOutcome, SchemaStatus,
@@ -549,6 +550,7 @@ pub fn run(started: Instant) {
             commands::vault::note_identity_reviews,
             commands::vault::note_identity_id,
             commands::vault::note_schema_ids,
+            commands::vault::note_name,
             commands::vault::note_identity_path,
             commands::editor::block_identity_path,
             commands::vault::note_identity_relink,
@@ -677,6 +679,9 @@ pub fn run(started: Instant) {
             commands::lookup::note_blocks,
             commands::definitions::relation_definition,
             commands::definitions::relation_define,
+            commands::definitions::relation_schemas,
+            commands::definitions::relation_schema_save,
+            commands::definitions::relation_schema_delete,
             commands::definitions::type_define,
             commands::definitions::concept_field_takes,
             commands::definitions::concept_check,
@@ -806,6 +811,9 @@ mod command_registry_tests {
             "layout_panel_view_save",
             "relation_definition",
             "relation_define",
+            "relation_schemas",
+            "relation_schema_save",
+            "relation_schema_delete",
             "type_define",
             "concept_field_takes",
             "concept_check",
