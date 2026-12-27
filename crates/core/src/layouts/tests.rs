@@ -2539,6 +2539,45 @@ fn a_look_is_given_to_a_space_and_taken_away() {
 }
 
 #[test]
+fn a_space_is_given_names_and_has_them_taken_away() {
+    let file = arranged_file();
+    let set = |path: Value, hooks: Value| {
+        arrange(
+            &file,
+            json!({ "op": "set_hooks", "node_path": path, "hooks": hooks }),
+        )
+        .unwrap()
+    };
+    let edited = set(
+        json!(["root", "children", 0]),
+        json!(["alpha", "bravo", "alpha"]),
+    );
+    assert_eq!(
+        edited["root"]["children"][0]["hooks"],
+        json!(["alpha", "bravo"])
+    );
+    let again = arrange(
+        &edited,
+        json!({ "op": "set_hooks", "node_path": ["root", "children", 0], "hooks": [] }),
+    )
+    .unwrap();
+    assert_eq!(again, file);
+    assert_eq!(
+        set(json!(["docks", "right"]), json!(["alpha"]))["docks"]["right"]["hooks"],
+        json!(["alpha"])
+    );
+    let nine = json!(["a", "b", "c", "d", "e", "f", "g", "h", "i"]);
+    for (path, hooks) in [
+        (json!(["root"]), json!(["alpha"])),
+        (json!(["root", "children", 2]), json!(["alpha"])),
+        (json!(["root", "children", 0]), json!(["alpha", "Not one"])),
+        (json!(["root", "children", 0]), nine),
+    ] {
+        assert_eq!(set(path, hooks), file);
+    }
+}
+
+#[test]
 fn arranging_writes_lines_and_leaves_looks_on_their_spaces() {
     let mut file = arranged_file();
     file["root"]["children"][0]["look"] = json!("quiet");

@@ -350,6 +350,46 @@ pub(super) fn set_layout_look(
     }
 }
 
+pub(super) fn set_layout_hooks(
+    root: &mut OrderedLayoutValue,
+    node_path: &[LayoutPathSegment],
+    hooks: &[String],
+) -> bool {
+    let mut names: Vec<&str> = Vec::new();
+    for name in hooks {
+        if !crate::style_maker::valid_style_tag(name) {
+            return false;
+        }
+        if !names.contains(&name.as_str()) {
+            names.push(name);
+        }
+    }
+    if names.len() > MAX_HOOKS {
+        return false;
+    }
+    let Some(space) = layout_value_at_path_mut(root, node_path) else {
+        return false;
+    };
+    if layout_is_split(space)
+        || space
+            .get("tabs")
+            .and_then(OrderedLayoutValue::array)
+            .is_none()
+    {
+        return false;
+    }
+    if names.is_empty() {
+        return space.remove("hooks");
+    }
+    let names = names
+        .into_iter()
+        .map(|name| OrderedLayoutValue::String(name.into()))
+        .collect();
+    space
+        .insert("hooks", OrderedLayoutValue::Array(names))
+        .unwrap_or(false)
+}
+
 pub(super) fn valid_layout_keep(size: f64) -> bool {
     (20.0..=10_000.0).contains(&size)
 }

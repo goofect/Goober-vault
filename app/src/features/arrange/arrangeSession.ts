@@ -2,11 +2,11 @@
 // it was last read, and saves itself. Undo puts exact earlier text back (REQ-WRK-08, REQ-WRK-26).
 
 import { batch, createEffect, createSignal, on, onCleanup, type Accessor } from "solid-js";
-import { errorText, host, type LayoutDocument } from "../../host";
+import { errorText, host, type LayoutDocument, type LayoutEdit } from "../../host";
 import { setState, state } from "../../state/vault";
 import { deviceDockSizes, deviceKeptSizes, deviceSplitWeights, forgetDeviceSizes, workbenchSize } from "../workspace/deviceSplitWeights";
 import { FALLBACK_LAYOUT_KEY, fallbackLayoutRaw } from "../workspace/fallbackLayout";
-import { arrangeEdit, keepAsDrawn, readFloats, readTree, rebase, rebaseFloats, space, type Float, type Tree } from "./arrangeTree";
+import { arrangeEdit, keepAsDrawn, readFloats, readTree, rebase, rebaseFloats, space, type Float, type Path, type Tree } from "./arrangeTree";
 
 const HISTORY_LIMIT = 80;
 /** Arrow keys repeat faster than a file should be written. */
@@ -99,10 +99,10 @@ export function createArrangeSession(size: Accessor<{ w: number; h: number }>) {
   };
 
   /** Puts a saved layout in the registry, and in use once it has something to show. */
-  const adopt = (document: LayoutDocument) => {
+  const adopt = (document: LayoutDocument, keepSizes = false) => {
     const id = document.spec.id;
     // The workbench lays itself out when the file changes, from the sizes this device keeps.
-    forgetDeviceSizes(id);
+    if (!keepSizes) forgetDeviceSizes(id);
     const registry = state.layoutRegistry ?? { layouts: [], diagnostics: [] };
     const known = registry.layouts.some((layout) => layout.spec.id === id);
     batch(() => {
@@ -270,18 +270,33 @@ export function createArrangeSession(size: Accessor<{ w: number; h: number }>) {
     adopt(await host.layoutCopy({ source_id: source, new_id: id, name }));
     await goTo(id, "Duplicated. You are now in the copy.");
   });
-  const rename = (name: string) => files(async () => {
+  /** One edit that moves nothing on the plan, with its own step to undo. */
+  const editOnce = async (edit: LayoutEdit, keepSizes: boolean) => {
     const id = editingId();
     const from = base();
-    if (id === null || !from || !name.trim()) return;
-    const result = await host.layoutMakerEdit({
-      id, edit: { op: "set_layout_name", name: name.trim() }, expected_hash: from.hash, base_json: from.text,
-    });
+    if (id === null || !from) return;
+    const result = await host.layoutMakerEdit({ id, edit, expected_hash: from.hash, base_json: from.text });
     setBase({ text: result.text, hash: result.document.hash });
     if (!result.changed) return;
     setUndoStack((stack) => [...stack, { before: result.previous_text, after: result.text }].slice(-HISTORY_LIMIT));
     setRedoStack([]);
-    adopt(result.document);
+    adopt(result.document, keepSizes);
+  };
+  const rename = (name: string) => files(async () => {
+    if (name.trim()) await editOnce({ op: "set_layout_name", name: name.trim() }, false);
+  });
+  /** The names a space or piece has for the person's own CSS, as its file has them (REQ-WRK-62). */
+  const namesAt = (at: Path | undefined): string[] => {
+    const text = base()?.text;
+    if (!text || !at) return [];
+    const node = at.reduce<unknown>((value, key) => (value as Record<string, unknown> | undefined)?.[key], JSON.parse(text));
+    const hooks = (node as { hooks?: unknown } | undefined)?.hooks;
+    return Array.isArray(hooks) ? hooks.filter((name): name is string => typeof name === "string") : [];
+  };
+  /** `at` is asked after what was still to be written has been, which can move the node. */
+  const setNames = (at: () => Path | undefined, hooks: string[]) => files(async () => {
+    const node_path = at();
+    if (node_path && canEdit()) await editOnce({ op: "set_hooks", node_path, hooks }, true);
   });
   const removeLayout = () => files(async () => {
     const id = editingId();
@@ -324,6 +339,6 @@ export function createArrangeSession(size: Accessor<{ w: number; h: number }>) {
     canUndo: () => undoStack().length > 0,
     canRedo: () => redoStack().length > 0,
     change, flush, undo: () => step("undo"), redo: () => step("redo"),
-    goTo, add, duplicate, rename, removeLayout, bringBack,
+    goTo, add, duplicate, rename, removeLayout, bringBack, namesAt, setNames,
   };
 }

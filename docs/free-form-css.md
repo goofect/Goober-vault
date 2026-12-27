@@ -252,7 +252,7 @@ These attributes are the supported way to select app parts. The build provides t
 | `data-dialog` | Which dialog: `palette`, `constructor`, `definition`, `migration` |
 | `data-side`, `data-folded`, `data-floating` | A dock's side (`left`, `right`, `top`, `bottom`), a closed dock, and a space that floats |
 | `data-layer` | The window's four layers (`REQ-WRK-60`): `backdrop` (behind everything, empty, for you to paint), `shell` (the frame of spaces and the status bar), `panel` (each space, floating ones too), `overlay` (floating pieces together, menus, tooltips, dialogs, the palette, the style and theme panels, the library) |
-| `data-hook` | The names you gave a space, a dock or a floating piece in the layout file, as `"hooks": ["alpha"]` (`REQ-WRK-62`). Select with `[data-hook~="alpha"]` |
+| `data-hook` | The names you gave a space, a dock or a floating piece, in Arrange under "CSS names" or in the layout file as `"hooks": ["alpha"]` (`REQ-WRK-62`). Select with `[data-hook~="alpha"]` |
 | `data-layout` | The id of the layout in use, on the workbench. Absent for the built-in one |
 | `data-panel-kind` | The closed panel kinds: `editor`, `file_tree`, `record`, `list`, `table`, `board`, `tree`, `diagnostics`, `canvas`, `search`, `tags`, `outline`, `links`, `buttons`, `heading`, `text`, `picture`, `line`, `ornament` (D31) |
 | `data-active-theme` | The active theme's id, on `:root`. Absent for the built-in look |
