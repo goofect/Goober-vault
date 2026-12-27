@@ -312,11 +312,15 @@ export function createFieldControls(inspector: Inspector, writes: Writes, drafts
     const spec = listItemControlSpec(field) ?? undeclaredItemSpec(field, items);
     const readOnly = !spec || !Array.isArray(current) || items.some((item) => !listItemMatches(spec, item));
     if (readOnly) {
+      const shown = (item: unknown) => item === null ? "Empty" : typeof item === "object" ? "Unsupported value" : textValue(item);
+      // A list field may hold one value, or a block of text, that is not a list at all.
+      const single = current !== null && current !== undefined && !Array.isArray(current);
       return (
         <div class="property-inspector-list-readonly" aria-label={`${field.key} read-only list`}>
-          <ul>
-            <For each={items}>{(item) => <li>{item === null ? "Empty" : typeof item === "object" ? "Unsupported value" : textValue(item)}</li>}</For>
-          </ul>
+          <Show when={single} fallback={<ul><For each={items}>{(item) => <li>{shown(item)}</li>}</For></ul>}>
+            <span class="property-inspector-multiline">{shown(current)}</span>
+            <span>Not a list.</span>
+          </Show>
           <span>This list can only be edited as YAML.</span>
           <button class="property-inspector-transfer" onClick={() => props.onEditInSource?.()}>Edit YAML</button>
         </div>

@@ -27,6 +27,8 @@ const snapshot = {
     field("rank", "number", { widget: "rating", minimum: 1, maximum: 5 }),
     field("zulu", "datetime"),
     field("plain", "datetime"),
+    field("topics", "list"),
+    field("notes", "list"),
   ],
   properties: [
     property("status", "text", "nope"),
@@ -36,6 +38,8 @@ const snapshot = {
     property("rank", "number", 9),
     property("zulu", "datetime", "2026-01-05T10:30:00+02:00"),
     property("plain", "datetime", "2026-01-05T10:30:00"),
+    property("topics", "text", "Alpha"),
+    property("notes", "text", "first line\nsecond line\n"),
   ],
   local: [],
   diagnostics: [],
@@ -87,6 +91,16 @@ describe("PropertyInspector with a stored value its control cannot hold", () => 
     for (const label of ["status", "due", "flag", "count", "rank"]) {
       expect(hint(label)).toBeTruthy();
       expect(control(label).getAttribute("aria-invalid")).toBe("true");
+    }
+    expect(applyMarkdownPatch).not.toHaveBeenCalled();
+  });
+
+  it("shows what a list field holds when that is not a list", () => {
+    for (const [key, value] of [["topics", "Alpha"], ["notes", "first line\nsecond line\n"]]) {
+      const list = root.querySelector(`[aria-label="${key} read-only list"]`)!;
+      expect(list.querySelector(".property-inspector-multiline")?.textContent).toBe(value);
+      expect(list.textContent).toContain("Not a list.");
+      expect(list.querySelector("button")!.textContent).toBe("Edit YAML");
     }
     expect(applyMarkdownPatch).not.toHaveBeenCalled();
   });
