@@ -2,6 +2,7 @@ import { createEffect, createResource, createSignal, For, on, Show } from "solid
 import { host, type LinkSuggestion } from "../../../host";
 import { propertyValue } from "../AddPropertyForm";
 import { plainLinks } from "../properties";
+import { composing } from "../../../ime";
 
 export interface NoteLinkPickerProps {
   path: string;
@@ -106,6 +107,7 @@ export function NoteLinkPicker(props: NoteLinkPickerProps) {
         }}
         onBlur={leave}
         onKeyDown={(event) => {
+          if (composing(event)) return;
           if (event.key === "ArrowDown") {
             event.preventDefault();
             document.getElementById(listId)?.querySelector<HTMLButtonElement>("button")?.focus();
