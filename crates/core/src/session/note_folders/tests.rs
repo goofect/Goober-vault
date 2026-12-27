@@ -140,7 +140,7 @@ fn a_folder_list_is_kept_when_the_vault_is_reopened_and_its_folder_is_gone() {
 }
 
 #[test]
-fn a_folder_or_heading_that_is_not_there_is_refused_and_records_nothing() {
+fn a_folder_or_page_that_is_not_there_is_refused_and_records_nothing() {
     let fixture = open();
     let session = &fixture.session;
     assert!(

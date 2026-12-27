@@ -1,3 +1,4 @@
+import { folderDialogFor } from "./features/folders/noteFolders";
 import { ContextMenu } from "./features/file-tree/ContextMenu";
 import { CommandPalette } from "./features/commands/CommandPalette";
 import { StatusBar } from "./features/metrics/StatusBar";
@@ -20,6 +21,7 @@ const NewConceptDialog = lazy(() => import("./features/definitions/NewConceptDia
 const ExtractDialog = lazy(() => import("./features/extract/ExtractDialog").then(({ ExtractDialog: component }) => ({ default: component })));
 const LayoutEditor = lazy(() => import("./features/workspace/LayoutEditor").then(({ LayoutEditor: component }) => ({ default: component })));
 const ThemeEditor = lazy(() => import("./features/theme/editor/ThemeEditor").then(({ ThemeEditor: component }) => ({ default: component })));
+const FolderDialog = lazy(() => import("./features/folders/FolderDialog").then(({ FolderDialog: component }) => ({ default: component })));
 const LookPanel = lazy(() => import("./features/looks/LookPanel").then(({ LookPanel: component }) => ({ default: component })));
 const LibraryDrawer = lazy(() => import("./features/library/LibraryDrawer").then(({ LibraryDrawer: component }) => ({ default: component })));
 
@@ -72,6 +74,13 @@ export function App() {
         <Suspense>
           <NewConceptDialog />
         </Suspense>
+      </Show>
+      <Show when={folderDialogFor()}>
+        {(path) => (
+          <Suspense>
+            <FolderDialog path={path()} />
+          </Suspense>
+        )}
       </Show>
       <Show when={lookPanelFor()}>
         {(styled) => (

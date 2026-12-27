@@ -16,6 +16,7 @@ import { mountLiveMirror } from "./mirror";
 import { mountLiveViewBlock, mountStaticViewBlock } from "./viewBlocks";
 import { coreViewBlocksChanged } from "./blocks";
 import { ThreeWayCompare } from "./ThreeWayCompare";
+import { createNotePages } from "../pages/notePages";
 import { setCursorPosition } from "./cursor";
 import { propertiesShownBeside, type ShownPlace } from "./shownProperties";
 import { readFrontMatter } from "./properties";
@@ -66,6 +67,8 @@ export interface EditorProps {
   focusTitle?: boolean;
   /** Bumps after the index publishes a saved note revision. */
   indexVersion?: number;
+  /** The pages to offer, when the note is opened from a folder that shows some of them. */
+  onlyPages?: readonly string[] | null;
 }
 
 const hostLive: LiveBackend = {
@@ -133,10 +136,21 @@ export function Editor(props: EditorProps) {
     view?.dispatch({ effects: themeChanged.of(null) });
   });
 
-  const extensions = [ruleLineStyles(), noteEditorExtensions({
+  const pages = createNotePages({
+    view: () => view,
+    session,
+    path: () => props.path,
+    only: () => props.onlyPages ?? null,
+    readOnly: () => {
+      const status = session()?.status().kind;
+      return !props.onRename || status === "read_only" || status === "conflict";
+    },
+  });
+
+  const extensions = [ruleLineStyles(), pages.extension, noteEditorExtensions({
     onEdit: (edits, selection, userEvent) => session()?.noteEdit(edits, buffer, selection, userEvent),
-    undo: () => session()?.undo() ?? false,
-    redo: () => session()?.redo() ?? false,
+    undo: () => pages.history(() => session()?.undo() ?? false),
+    redo: () => pages.history(() => session()?.redo() ?? false),
     onSave: () => void session()?.save(),
     onBlur: () => void session()?.save(),
     onFollowLink: (target, position, inNewTab) => props.onFollowLink?.(target, position, inNewTab),
@@ -651,6 +665,7 @@ export function Editor(props: EditorProps) {
             onBlur={(ev) => void renameTo(ev.currentTarget)}
           />
           {propertiesAt("above")}
+          <pages.Bar />
           <div class="editor-surface" ref={surface} />
           {propertiesAt("below")}
           {props.footer}
