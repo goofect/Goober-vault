@@ -59,4 +59,5 @@
 
 [data-dialog="relations"] { width: min(36rem, 92vw); height: 85vh; }
 [data-dialog="relations"][open] { display: flex; flex-direction: column; }
-.relations-close { align-self: flex-end; }
+.relations-head { display: flex; align-items: center; justify-content: space-between; }
+.relations-head h2 { margin: 0; }

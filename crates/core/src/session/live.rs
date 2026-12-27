@@ -369,6 +369,13 @@ impl VaultSession {
             view: Some(view.clone()),
             overrides: None,
         })?;
+        let caption = request
+            .name
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+            .or(caption);
         view.fields = drawn.fields;
         view.name = caption.clone().unwrap_or_else(|| "View".into());
         for id in crate::view_block::generated_view_ids(caption.as_deref()) {

@@ -40,6 +40,7 @@ export type ViewBlockSaveInput = {
   path: string;
   target: ViewBlockTargetInput;
   sort: SavedViewSort[] | null;
+  name?: string;
 };
 
 export const host = {
