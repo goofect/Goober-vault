@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { Decoration, EditorView, WidgetType } from "@codemirror/view";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -230,6 +231,31 @@ describe("RecordPanel", () => {
     setPath("other.md");
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(button("Add a property").getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("opens the note's own YAML, not an embed's, when the note shows an embed", async () => {
+    const text = "---\nstatus: open\n---\nentry";
+    session.text = text;
+    // The embed is a widget inside the note's content, as in the app.
+    let embed!: EditorView;
+    class Embed extends WidgetType {
+      toDOM() {
+        embed = new EditorView({ doc: text });
+        return embed.dom;
+      }
+    }
+    const widget = Decoration.widget({ widget: new Embed(), side: 1 }).range(text.length);
+    const outer = new EditorView({ doc: text, parent: document.body, extensions: EditorView.decorations.of(Decoration.set([widget])) });
+    registryMock.focusEditorForNote.mockImplementation(() => outer.contentDOM.focus());
+    const { button } = await card();
+
+    button("Edit YAML").click();
+
+    expect(outer.state.selection.main.head).toBe(text.indexOf("status"));
+    expect(embed.state.selection.main.head).toBe(0);
+    embed.destroy();
+    outer.destroy();
+    outer.dom.remove();
   });
 
   it.each(["above", "below", "strip"] as const)("has nothing to close when it is always in the note (%s)", async (place) => {
