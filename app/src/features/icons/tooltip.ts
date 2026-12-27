@@ -30,9 +30,9 @@ function tipTarget(node: EventTarget | null): HTMLElement | null {
 /** `keysFor` gives the keys of a command as this platform writes them, or "" for none. */
 export function installTooltips(keysFor: (command: string) => string = () => ""): () => void {
   const box = document.createElement("div");
-  box.className = "app-tooltip";
   box.id = "app-tooltip";
   box.setAttribute("data-part", "tooltip");
+  box.setAttribute("data-layer", "overlay");
   box.setAttribute("role", "tooltip");
   box.setAttribute("popover", "manual");
 

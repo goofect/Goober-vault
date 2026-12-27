@@ -47,7 +47,7 @@ describe("context menu", () => {
 describe("context menu items and keys", () => {
   const key = (on: Element, name: string, more: KeyboardEventInit = {}) =>
     on.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true, ...more }));
-  const label = () => document.activeElement!.querySelector(".context-menu-label")!.textContent;
+  const label = () => document.activeElement!.querySelector("[data-part=menu-label]")!.textContent;
 
   it("opens from the keyboard on any element, and marks checked and unusable items", async () => {
     const root = document.body.appendChild(document.createElement("div"));

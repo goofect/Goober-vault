@@ -126,7 +126,7 @@ beforeEach(async () => {
   await loadFreeFormCss(true);
   root = document.createElement("div");
   document.body.append(root);
-  root.insertAdjacentHTML("beforebegin", `<div class="workspace-shell"></div><dialog data-part="palette"></dialog><div data-part="editor" data-note-path="Notes/Alpha item.md"></div>`);
+  root.insertAdjacentHTML("beforebegin", `<div data-part="shell"></div><dialog data-part="palette"></dialog><div data-part="editor" data-note-path="Notes/Alpha item.md"></div>`);
   document.querySelector<HTMLElement>("[data-part='editor']")!.getClientRects = () => [{}] as unknown as DOMRectList;
   dispose = render(() => <LookPanel styled={{ kind: "note", path: "Notes/Alpha item.md" }} />, root);
   await settle();

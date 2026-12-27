@@ -17,7 +17,7 @@ function panelGroupLabel(group: PanelGroup): string {
 /** Builds the visible drag preview Dockview uses for tab and group drags. */
 export function createPanelGroupDragGhost(group: DockviewGroupPanel): IGroupDragGhostRenderer {
   const element = document.createElement("div");
-  element.className = "workspace-tab-drag-ghost";
+  element.dataset.part = "tab-drag-ghost";
   element.setAttribute("aria-hidden", "true");
   element.textContent = panelGroupLabel(group);
   return {
@@ -36,7 +36,7 @@ export function setPanelDragPayload(event: DragEvent, panelId: string, label: st
   transfer.setData(PANEL_DRAG_MIME, panelId);
   transfer.setData("text/plain", label);
   const ghost = document.createElement("div");
-  ghost.className = "workspace-drag-ghost";
+  ghost.dataset.part = "drag-ghost";
   ghost.textContent = label;
   document.body.append(ghost);
   transfer.setDragImage(ghost, 8, 8);

@@ -134,9 +134,9 @@ describe("command palette", () => {
     dispose = render(() => (
       <CommandPalette commands={[{ id: "item.run", title: LONG, keys: "Mod+Shift+K", run() {} } as never]} />
     ), root);
-    const title = root.querySelector(".command-palette-title");
+    const title = root.querySelector("[data-part=palette-title]");
     expect(title?.textContent).toBe(LONG);
-    expect(root.querySelector(".command-palette-option kbd")?.textContent).toBe("Mod+Shift+K");
+    expect(root.querySelector("[data-part=palette-option] kbd")?.textContent).toBe("Mod+Shift+K");
   });
 });
 

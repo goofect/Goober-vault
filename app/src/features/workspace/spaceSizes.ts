@@ -9,7 +9,7 @@ type Node = { type: string; size?: number; data: unknown };
 type Leaf = { id: string; views: string[] };
 type Size = { w: number; h: number };
 
-export const FOLDED_CLASS = "workspace-space-folded";
+export const FOLDED = "data-space-folded";
 /** The least Dockview gives a group. */
 const LEAST = 100;
 const FREE = { minimumWidth: LEAST, minimumHeight: LEAST, maximumWidth: Number.MAX_SAFE_INTEGER, maximumHeight: Number.MAX_SAFE_INTEGER };
@@ -176,14 +176,14 @@ export class SpaceSizes {
     for (const id of this.folded) {
       const group = folding.has(id) ? undefined : this.api.getGroup(id);
       if (!group) continue;
-      elementOf(group).classList.remove(FOLDED_CLASS);
+      elementOf(group).removeAttribute(FOLDED);
       group.api.setHeaderPosition("top");
     }
     this.folded.clear();
     for (const id of folding) {
       const group = this.api.getGroup(id)!;
       this.folded.add(id);
-      elementOf(group).classList.add(FOLDED_CLASS);
+      elementOf(group).setAttribute(FOLDED, "");
       group.api.setHeaderPosition(seatOf(live, id)!.across ? "left" : "top");
     }
 

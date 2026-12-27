@@ -123,7 +123,8 @@ export function CommandPalette(props: CommandPaletteProps = {}) {
 
   return (
     <dialog
-      class="command-palette"
+      data-layer="overlay"
+      data-dialog="palette"
       data-part="palette"
       aria-labelledby="command-palette-title"
       onClose={() => {
@@ -158,13 +159,13 @@ export function CommandPalette(props: CommandPaletteProps = {}) {
         onKeyDown={onKeyDown}
         ref={input}
       />
-      <div id="command-palette-options" class="command-palette-options" role="listbox" aria-label={mode() === "commands" ? "Commands" : "Notes"}>
-        <Show when={items().length > 0} fallback={<Show when={!stale()}><p class="command-palette-empty" role="status">{emptyText()}</p></Show>}>
+      <div id="command-palette-options" data-part="palette-options" role="listbox" aria-label={mode() === "commands" ? "Commands" : "Notes"}>
+        <Show when={items().length > 0} fallback={<Show when={!stale()}><p data-part="palette-empty" role="status">{emptyText()}</p></Show>}>
           <For each={items()}>
             {(item, index) => (
               <button
                 id={`command-palette-option-${index()}`}
-                class="command-palette-option"
+                data-part="palette-option"
                 type="button"
                 role="option"
                 tabIndex={-1}
@@ -176,12 +177,12 @@ export function CommandPalette(props: CommandPaletteProps = {}) {
                 }}
               >
                 <Show when={mode() === "commands"}>
-                  <span class="command-palette-icon" aria-hidden="true">
+                  <span data-part="palette-icon" aria-hidden="true">
                     <Show when={item.icon}>{(icon) => <Dynamic component={icon()} />}</Show>
                   </span>
                 </Show>
-                <span class="command-palette-title">{item.title}</span>
-                <Show when={item.detail}><span class="command-palette-detail">{item.detail}</span></Show>
+                <span data-part="palette-title">{item.title}</span>
+                <Show when={item.detail}><span data-part="palette-detail">{item.detail}</span></Show>
                 <Show when={item.keys}><kbd>{item.keys}</kbd></Show>
               </button>
             )}
