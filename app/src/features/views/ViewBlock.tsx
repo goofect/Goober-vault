@@ -325,24 +325,27 @@ function StaticRows(props: { ready: Ready; rows: QueryRow[]; remaining: number }
         </Match>
         <Match when={props.ready.view.kind === "table"}>
           <Show when={props.rows.length > 0} fallback={<p class="view-block-message" role="status">No entries.</p>}>
-            <table class="view-block-static-table">
-              <thead>
-                <tr>
-                  <th scope="col">Name</th>
-                  <For each={fields()}>{(field) => <th scope="col">{fieldLabel(field)}</th>}</For>
-                </tr>
-              </thead>
-              <tbody>
-                <For each={props.rows}>
-                  {(row) => (
-                    <tr data-style={ruleStyleTags(row.rules, "row")} style={ruleStyleVariables(row.rules, "row")}>
-                      <td>{fileName(row.note)}</td>
-                      <For each={fields()}>{(field) => <td>{fieldValue(row, field)}</td>}</For>
-                    </tr>
-                  )}
-                </For>
-              </tbody>
-            </table>
+            {/* A wide table scrolls here: the block around it keeps the note's width. */}
+            <div class="view-block-static-scroll">
+              <table class="view-block-static-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Name</th>
+                    <For each={fields()}>{(field) => <th scope="col">{fieldLabel(field)}</th>}</For>
+                  </tr>
+                </thead>
+                <tbody>
+                  <For each={props.rows}>
+                    {(row) => (
+                      <tr data-style={ruleStyleTags(row.rules, "row")} style={ruleStyleVariables(row.rules, "row")}>
+                        <td>{fileName(row.note)}</td>
+                        <For each={fields()}>{(field) => <td>{fieldValue(row, field)}</td>}</For>
+                      </tr>
+                    )}
+                  </For>
+                </tbody>
+              </table>
+            </div>
           </Show>
         </Match>
       </Switch>

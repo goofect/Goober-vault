@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NoteSource, NoteState, Revision, SaveOutcome, SourceEdit } from "../../host/types";
 import type { EditorBackend } from "./contract";
 import { linkAt } from "./extensions";
+import { parkedPaths, returnParked } from "./registry";
 import { EditorSession, editorSessionKey, editorTextOf, type EditorBuffer } from "./session";
 import { resolveMerge, threeWayMerge } from "./threeWay";
 import { LiveSync } from "./liveSync";
@@ -547,8 +548,8 @@ describe("EditorSession", () => {
   it("never shows a view new text with the previous text's live parse", async () => {
     const disk = new FakeDisk();
     const live = new LiveSync("key", "Note.md", {
-      open: async (_key, _path, revision) => ({ revision, blocks: [], view_blocks: [] }),
-      edit: async (_key, revision) => ({ revision, blocks: [], view_blocks: [] }),
+      open: async (_key, _path, revision) => ({ revision, blocks: [], pages: [], view_blocks: [] }),
+      edit: async (_key, revision) => ({ revision, blocks: [], pages: [], view_blocks: [] }),
       close: async () => {},
     });
     const s = new EditorSession("vault-a", "Note.md", disk, 1000, live);
@@ -707,6 +708,297 @@ describe("EditorSession", () => {
     s.restore("kept text");
     expect(buf.text).toBe("kept text");
     expect(s.status()).toMatchObject({ kind: "conflict", reason: "removed" });
+  });
+});
+
+describe("text that is not on disk yet", () => {
+  it("saves at a bounded interval while typing never pauses", async () => {
+    const { disk, buf, s } = setup();
+    await s.load();
+    // 20 s of typing with no gap as long as the autosave pause.
+    for (let i = 0; i < 40; i++) {
+      buf.type("w");
+      await vi.advanceTimersByTimeAsync(500);
+    }
+    // No more than the last 5 s (10 keystrokes) may be only in memory.
+    expect(disk.text.length).toBeGreaterThanOrEqual("hello".length + 30);
+    expect(disk.saves.length).toBeLessThanOrEqual(5); // bounded, not once a keystroke
+    await s.close();
+  });
+});
+
+describe("drafts of text that cannot be saved", () => {
+  async function setupDrafts(text = "hello") {
+    const all = setup();
+    all.disk.text = text;
+    const drafts = new Map<string, string>();
+    all.s.keepDraftsIn({
+      put: async (path, value) => void drafts.set(path, value),
+      remove: async (path) => void drafts.delete(path),
+    });
+    await all.s.load();
+    return { ...all, drafts };
+  }
+
+  /** A conflicted note: "hello mine" in the editor, "external" on disk. */
+  async function conflicted() {
+    const all = await setupDrafts();
+    all.buf.type(" mine");
+    await all.s.handleEvent({ type: "file_changed", path: "Note.md", revision: all.disk.external("external") });
+    return all;
+  }
+
+  it("stores the text of a conflicted note, and what is typed after, without writing the file", async () => {
+    const { disk, buf, drafts } = await conflicted();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(drafts.get("Note.md")).toBe("hello mine");
+    buf.type(" more");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(drafts.get("Note.md")).toBe("hello mine more");
+    expect(disk.text).toBe("external");
+    expect(disk.saves).toEqual([]);
+  });
+
+  it("stores a conflicted draft at a bounded interval while typing never pauses", async () => {
+    const { buf, drafts } = await conflicted();
+    for (let i = 0; i < 40; i++) {
+      buf.type("w");
+      await vi.advanceTimersByTimeAsync(500);
+    }
+    expect(drafts.get("Note.md")!.length).toBeGreaterThanOrEqual("hello mine".length + 30);
+  });
+
+  it("keeps the line endings and BOM of the note in its draft", async () => {
+    const { disk, buf, s, drafts } = await setupDrafts("\uFEFFa\r\nb\r\n");
+    buf.type("c\n");
+    await s.handleEvent({ type: "file_changed", path: "Note.md", revision: disk.external("x") });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(drafts.get("Note.md")).toBe("\uFEFFa\r\nb\r\nc\r\n");
+  });
+
+  it("stores the text of a note that was removed outside", async () => {
+    const { disk, buf, s, drafts } = await setupDrafts();
+    buf.type(" mine");
+    disk.missing = true;
+    await s.handleEvent({ type: "file_removed", path: "Note.md" });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(drafts.get("Note.md")).toBe("hello mine");
+  });
+
+  it("stores the text of a note whose save failed, and drops it once a save succeeds", async () => {
+    const { disk, buf, s, drafts } = await setupDrafts();
+    const save = disk.save.bind(disk);
+    disk.save = async () => { throw { code: "io", message: "not permitted" }; };
+    buf.type("!");
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(s.status().kind).toBe("error");
+    expect(drafts.get("Note.md")).toBe("hello!");
+    disk.save = save;
+    await s.save();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(disk.text).toBe("hello!");
+    expect([...drafts]).toEqual([]);
+  });
+
+  it("keeps no draft older than the file once saving works again while typing goes on", async () => {
+    const { disk, buf, s, drafts } = await setupDrafts();
+    const save = disk.save.bind(disk);
+    disk.save = async () => { throw { code: "io", message: "not permitted" }; };
+    buf.type("!");
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(drafts.get("Note.md")).toBe("hello!");
+    let open!: () => void;
+    disk.gate = new Promise((r) => (open = r));
+    disk.save = save;
+    buf.type("2");
+    const saving = s.save();
+    buf.type("3"); // still unsaved when the save lands
+    open();
+    disk.gate = null;
+    await saving;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(disk.text).toBe("hello!2");
+    const stored = drafts.get("Note.md");
+    expect(stored === undefined || stored === "hello!23").toBe(true);
+    await s.close();
+  });
+
+  it("drops the draft when the person takes the disk version or keeps theirs", async () => {
+    for (const choose of ["reloadFromDisk", "keepMine"] as const) {
+      const { s, drafts } = await conflicted();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(drafts.size).toBe(1);
+      await s[choose]();
+      await vi.advanceTimersByTimeAsync(0);
+      expect([...drafts]).toEqual([]);
+    }
+  });
+
+  it("drops a restored draft once it is resolved", async () => {
+    const { disk, s, drafts } = await setupDrafts();
+    drafts.set("Note.md", "kept");
+    s.restore("kept");
+    await s.keepMine();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(disk.text).toBe("kept");
+    expect([...drafts]).toEqual([]);
+  });
+
+  it("moves the draft with a note renamed in the app", async () => {
+    const { s, drafts } = await conflicted();
+    await vi.advanceTimersByTimeAsync(1000);
+    await s.handleEvent({ type: "file_renamed", from: "Note.md", to: "Moved.md", in_app: true });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect([...drafts]).toEqual([["Moved.md", "hello mine"]]);
+  });
+
+  it("stores nothing for a note that failed to open", async () => {
+    const all = setup();
+    const put = vi.fn(async () => {});
+    all.s.keepDraftsIn({ put, remove: async () => {} });
+    all.disk.missing = true;
+    const loading = all.s.load();
+    await vi.advanceTimersByTimeAsync(5000);
+    await loading;
+    expect(put).not.toHaveBeenCalled();
+    expect(await all.s.close()).toBeNull();
+  });
+});
+
+describe("a kept draft of a note that was gone when it was reopened", () => {
+  /** Reopened from "Not saved" while the file is missing, as after NOTES-5's steps. */
+  async function reopenedMissing() {
+    const all = setup();
+    all.disk.missing = true;
+    const loading = all.s.load();
+    await vi.advanceTimersByTimeAsync(5000);
+    await loading;
+    all.s.restore("base DIRTY");
+    expect(all.s.status()).toMatchObject({ kind: "conflict", reason: "removed" });
+    all.disk.missing = false;
+    all.disk.external("base");
+    return all;
+  }
+
+  const ways: [string, (s: EditorSession, disk: FakeDisk) => Promise<void>][] = [
+    ["the file appears again", (s) => s.handleEvent({ type: "file_created", path: "Note.md" })],
+    ["the file is reported changed", (s, disk) => s.handleEvent({ type: "file_changed", path: "Note.md", revision: rev(disk.hash) })],
+    ["\"Check again\" is pressed", (s) => s.checkDisk()],
+    ["an index pass ends", (s) => s.recheckRemoved()],
+  ];
+
+  it.each(ways)("offers the choice when %s", async (_way, notice) => {
+    const { disk, buf, s } = await reopenedMissing();
+    await notice(s, disk);
+    expect(s.status()).toMatchObject({ kind: "conflict", reason: "changed_on_disk" });
+    expect(buf.text).toBe("base DIRTY");
+    expect((await s.conflictSnapshot()).disk).toBe("base");
+    expect(disk.saves).toEqual([]);
+    await s.keepMine();
+    expect(disk.text).toBe("base DIRTY");
+  });
+
+  it("is simply saved when the file returns holding the same text", async () => {
+    const { disk, s } = await reopenedMissing();
+    disk.external("base DIRTY");
+    await s.checkDisk();
+    expect(s.status().kind).toBe("clean");
+    expect(s.dirty).toBe(false);
+  });
+
+  it("stays removed, and can be tried again, when the returned file cannot be read yet", async () => {
+    const { disk, s } = await reopenedMissing();
+    const read = disk.read.bind(disk);
+    disk.read = async () => { throw { code: "io", message: "busy" }; };
+    await s.checkDisk();
+    await s.handleEvent({ type: "file_changed", path: "Note.md", revision: rev(disk.hash) });
+    expect(s.status()).toMatchObject({ kind: "conflict", reason: "removed" });
+    disk.read = read;
+    await s.checkDisk();
+    expect(s.status()).toMatchObject({ kind: "conflict", reason: "changed_on_disk" });
+    await s.keepMine();
+    expect(disk.text).toBe("base DIRTY");
+  });
+
+  it("stays removed while the file is still missing", async () => {
+    const { disk, s } = await reopenedMissing();
+    disk.missing = true;
+    await s.checkDisk();
+    expect(s.status()).toMatchObject({ kind: "conflict", reason: "removed" });
+  });
+});
+
+describe("a kept draft the editor could not take in", () => {
+  /** A note that opens locked while the store holds an earlier session's draft of it. */
+  async function locked() {
+    const all = setup();
+    const drafts = new Map<string, string>([["Note.md", "kept draft"]]);
+    all.s.keepDraftsIn({
+      put: async (path, value) => void drafts.set(path, value),
+      remove: async (path) => void drafts.delete(path),
+    });
+    all.disk.vaultReadOnly = true;
+    await all.s.load();
+    expect(all.s.restore("kept draft")).toBe(false);
+    return { ...all, drafts };
+  }
+
+  it("leaves it alone while the note is removed and returns", async () => {
+    const { disk, s, drafts } = await locked();
+    disk.missing = true;
+    await s.handleEvent({ type: "file_removed", path: "Note.md" });
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(drafts.get("Note.md")).toBe("kept draft");
+    expect(await s.unsavedText()).toBeNull();
+    disk.missing = false;
+    await s.checkDisk();
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(drafts.get("Note.md")).toBe("kept draft");
+  });
+
+  it("hands nothing back over it when the note closes while removed or moved", async () => {
+    const { s, drafts } = await locked();
+    await s.handleEvent({ type: "file_renamed", from: "Note.md", to: "Else.md", in_app: false });
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(await s.close()).toBeNull();
+    expect([...drafts]).toEqual([["Note.md", "kept draft"]]);
+  });
+
+  it("offers it once the note can be written again", async () => {
+    const { disk, buf, s, drafts } = await locked();
+    disk.vaultReadOnly = false;
+    await s.handleEvent({ type: "file_changed", path: "Note.md", revision: disk.external("newer") });
+    expect(s.status()).toMatchObject({ kind: "conflict", reason: "changed_on_disk" });
+    expect(buf.text).toBe("kept draft");
+    expect(disk.saves).toEqual([]);
+    await s.keepMine();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(disk.text).toBe("kept draft");
+    expect([...drafts]).toEqual([]);
+  });
+
+  it("takes it off the parked list once the editor has it, so a later open cannot bring it back", async () => {
+    const { disk, s } = await locked();
+    s.holdDraft("kept draft", returnParked("held-scope", "Note.md", "kept draft"));
+    expect(parkedPaths("held-scope")).toEqual(["Note.md"]);
+    disk.vaultReadOnly = false;
+    await s.handleEvent({ type: "file_changed", path: "Note.md", revision: disk.external("newer") });
+    expect(parkedPaths("held-scope")).toEqual([]);
+  });
+
+  it("leaves a draft it could not read where it is", async () => {
+    const { disk, s } = setup();
+    const put = vi.fn(async () => {});
+    const remove = vi.fn(async () => {});
+    s.keepDraftsIn({ put, remove });
+    await s.load();
+    s.holdDraft(null);
+    disk.missing = true;
+    await s.handleEvent({ type: "file_removed", path: "Note.md" });
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(await s.close()).toBeNull();
+    expect(put).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
   });
 });
 

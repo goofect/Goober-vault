@@ -806,6 +806,9 @@ struct Shared {
     /// content-hash matching makes of them (a moved note whose links were rewritten has
     /// a new hash).
     pending_renames: Mutex<Vec<(String, String)>>,
+    /// New paths of renamed notes whose own links the app rewrote as it moved them. The
+    /// index pass sees only a rename there, so these are reported as changed as well.
+    moved_rewrites: Mutex<HashSet<String>>,
     /// Vault-relative paths the watcher or the app reported since the last pass. A pass
     /// that is not a full reconciliation hashes only these and notes whose size or
     /// modification time changed.
@@ -958,7 +961,7 @@ pub struct SessionStorage {
 
 pub use crate::drafts::note_has_unsaved_draft;
 pub use concepts::{ConceptCheck, ConceptQuery, ExistingConcept, NewConcept, SchemeOption};
-pub use definitions::{RelationDefinition, RelationDraft, TypeDraft, TypeField, TypeMatch};
+pub use definitions::*;
 
 /// In a vault's store folder.
 const INDEX_FILE: &str = "index.sqlite";
@@ -1094,7 +1097,9 @@ fn is_keymap_path(path: &str) -> bool {
 }
 
 fn is_theme_path(path: &str) -> bool {
-    path == ".notes-app/themes" || path.starts_with(".notes-app/themes/")
+    path == ".notes-app/themes"
+        || path.starts_with(".notes-app/themes/")
+        || path == crate::looks::LOOKS_PATH
 }
 
 fn note_identity_snapshots(
@@ -1137,6 +1142,10 @@ fn preserve_moved_note_ids(
     catalog.refresh()?;
     let vault = Vault::open(root)?;
     for (from, to) in moved {
+        // A pair that is a folder carries the notes listed in it (REQ-WRK-60).
+        if root.join(to).is_dir() {
+            catalog.move_note_folder(from, to)?;
+        }
         if catalog.note_identity_for_path(from).is_some() {
             catalog.transition_note_identity(from, to)?;
             if let Ok(file) = vault.read_note(to) {
@@ -1653,6 +1662,19 @@ impl Shared {
                 to: to.clone(),
                 in_app: in_app_renames.contains(&(from.clone(), to.clone())),
             });
+        }
+        // After the renames, so an open note has followed to its new path by then.
+        for (from, to) in &renamed {
+            if in_app_renames.contains(&(from.clone(), to.clone()))
+                && self.moved_rewrites.lock().unwrap().remove(to)
+                && !report.changed.iter().any(|(path, _)| path == to)
+                && let Ok(file) = new.read_note(to)
+            {
+                events.push(VaultEvent::FileChanged {
+                    path: to.clone(),
+                    revision: file.revision,
+                });
+            }
         }
         {
             let mut pending = self.pending_saves.lock().unwrap();
@@ -2298,11 +2320,13 @@ mod concepts;
 mod definitions;
 mod edits;
 mod files;
+mod folder_defaults;
 mod live;
 mod looks;
 mod lookup;
 mod migrations;
 mod move_reports;
+mod note_folders;
 mod properties;
 mod query_subscriptions;
 mod reading;
@@ -2314,6 +2338,7 @@ mod workspace;
 use move_reports::MoveReports;
 #[cfg(test)]
 use move_reports::{FINISHED_REPORTS_KEPT, remember_move_report};
+pub use note_folders::NoteFolders;
 use query_subscriptions::{QuerySubscriptions, RowChanges};
 
 impl VaultSession {
@@ -2489,6 +2514,7 @@ impl VaultSession {
             sink,
             journal_dir,
             pending_renames: Mutex::new(Vec::new()),
+            moved_rewrites: Mutex::new(HashSet::new()),
             touched: Mutex::new(HashSet::new()),
             watcher_gate: Mutex::new(()),
             last_report: Mutex::new(None),
@@ -2634,6 +2660,7 @@ impl VaultSession {
             sink,
             journal_dir: PathBuf::new(),
             pending_renames: Mutex::new(Vec::new()),
+            moved_rewrites: Mutex::new(HashSet::new()),
             touched: Mutex::new(HashSet::new()),
             watcher_gate: Mutex::new(()),
             last_report: Mutex::new(None),

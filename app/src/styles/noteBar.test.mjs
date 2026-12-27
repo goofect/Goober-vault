@@ -6,9 +6,9 @@ const read = (name) => readFileSync(new URL(name, import.meta.url), "utf8");
 const css = read("./workspace.css");
 
 describe("a layout that hides the note bar", () => {
-  const selector = /^\s*(\.workspace\[data-note-bar="hidden"\].*?) \{ display: none; \}/m.exec(css)?.[1];
+  const selector = /^\s*(\[data-part="shell"\]\[data-note-bar="hidden"\].*?) \{ display: none; \}/m.exec(css)?.[1];
   const hidden = (inside) => {
-    document.body.innerHTML = `<div class="workspace" data-note-bar="hidden"><header class="editor-bar">${inside}</header></div>`;
+    document.body.innerHTML = `<div data-part="shell" data-note-bar="hidden"><header class="editor-bar">${inside}</header></div>`;
     return document.querySelector(".editor-bar").matches(selector);
   };
 

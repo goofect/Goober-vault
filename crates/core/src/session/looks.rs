@@ -1,17 +1,27 @@
-//! Looks for single notes (REQ-WRK-30): the stylesheet holds them and the catalog says
-//! which note has which.
+//! Looks for single notes and spaces (REQ-WRK-30, REQ-WRK-59): `looks.json` holds them and
+//! the catalog says which note has which.
 
 use super::*;
 use crate::free_form::STYLESHEET_PATH;
-use crate::looks::{LookChange, LookTarget, NoteLooks, change_look, read_looks, read_stylesheet};
+use crate::looks::{
+    BACKUP_PATH, LOOKS_PATH, LookChange, LookTarget, NoteLooks, change_looks, copy_look, looks_css,
+    move_blocks, read_looks, read_looks_file, read_stylesheet,
+};
+use std::collections::{BTreeMap, BTreeSet};
 
 impl VaultSession {
-    /// Every look, and the note paths that have one.
+    /// Every look, the CSS they make, and the note paths that have one.
     pub fn note_looks(&self) -> Result<NoteLooks> {
         self.shared.catalog.refresh()?;
         let given = self.shared.catalog.note_looks();
+        let root = &self.shared.root;
+        // A file that cannot be read is reported with the others, and takes nothing down.
+        let json = read_looks_file(root).unwrap_or(Some(String::new()));
+        let css = read_stylesheet(root).ok().flatten().unwrap_or_default();
+        let looks = read_looks(json.as_deref(), &css);
         Ok(NoteLooks {
-            looks: read_looks(&read_stylesheet(&self.shared.root)?.unwrap_or_default()),
+            css: looks_css(&looks),
+            looks,
             notes: self
                 .shared
                 .catalog
@@ -47,50 +57,155 @@ impl VaultSession {
         self.note_looks()
     }
 
-    /// Changes some properties of one look in the stylesheet as it is now. Every other byte
-    /// of the file stays, and a file that changes meanwhile is read and changed again.
+    /// Changes some properties of one look in `looks.json` as it is now. The first change in
+    /// a vault whose looks are blocks of the stylesheet moves them, after copying the file.
     pub fn change_look(
         &self,
         target: LookTarget,
         name: &str,
         changes: &[LookChange],
     ) -> Result<NoteLooks> {
-        self.write_stylesheet(|source| change_look(source, target, name, changes))?;
+        self.write_look(target, name, changes)?;
         self.note_looks()
     }
 
-    fn write_stylesheet(&self, change: impl Fn(&str) -> Result<String>) -> Result<()> {
+    fn write_look(&self, target: LookTarget, name: &str, changes: &[LookChange]) -> Result<()> {
         self.writable()?;
         let _save = self.shared.save_lock.lock().unwrap();
+        self.rewrite_looks(|json, css| {
+            if let Some(reason) = read_looks(json, css)
+                .into_iter()
+                .find(|look| look.target == target && look.name == name)
+                .and_then(|look| look.by_hand)
+            {
+                return Err(Error::InvalidQuery(format!(
+                    "The look \"{name}\" can only be changed in the CSS file: {reason}."
+                )));
+            }
+            let moved = match json {
+                Some(_) => None,
+                None => move_blocks(css)?,
+            };
+            let base = json.or(moved.as_ref().map(|(json, _)| json.as_str()));
+            change_looks(base, target, name, changes)
+        })
+    }
+
+    /// Gives each space look among `names` a copy under a free name, and returns old to new.
+    /// A look only the stylesheet can change stays shared. The caller holds the save lock.
+    pub(crate) fn copy_space_looks(
+        &self,
+        names: &BTreeSet<String>,
+    ) -> Result<BTreeMap<String, String>> {
         let root = &self.shared.root;
-        for _ in 0..3 {
-            let source = read_stylesheet(root)?;
-            let next = change(source.as_deref().unwrap_or_default())?;
-            if next == source.as_deref().unwrap_or_default() {
-                return Ok(());
+        let json = read_looks_file(root)?;
+        let css = read_stylesheet(root)?.unwrap_or_default();
+        let looks = read_looks(json.as_deref(), &css);
+        let mut taken: BTreeSet<String> = looks
+            .iter()
+            .filter(|look| look.target == LookTarget::Space)
+            .map(|look| look.name.clone())
+            .chain(names.iter().cloned())
+            .collect();
+        let mut copies = BTreeMap::new();
+        for look in looks {
+            if look.target != LookTarget::Space
+                || look.by_hand.is_some()
+                || !names.contains(&look.name)
+            {
+                continue;
             }
-            let directory = crate::catalog::ensure_vault_dir(root, Path::new(".notes-app/themes"))?;
-            let path = directory.join("free-form.css");
-            debug_assert_eq!(path, root.join(STYLESHEET_PATH));
-            let written = match &source {
-                Some(source) => {
-                    let hash = blake3::hash(source.as_bytes()).to_hex().to_string();
-                    crate::note::write_atomic_in_root(&path, root, next.as_bytes(), &hash)
-                        .map(|other| other.is_none())
-                }
-                None => match crate::catalog::write_new_atomic(&path, next.as_bytes()) {
-                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
-                    made => made.map(|()| true),
-                },
-            }
-            .map_err(|source| crate::note::write_error(&path, source))?;
-            if written {
-                return Ok(());
+            let stem = &look.name[..look.name.len().min(28)];
+            if let Some(copy) = (2..1000)
+                .map(|number| format!("{stem}-{number}"))
+                .find(|copy| !taken.contains(copy))
+            {
+                taken.insert(copy.clone());
+                copies.insert(look.name, copy);
             }
         }
+        if !copies.is_empty() {
+            self.rewrite_looks(|json, css| {
+                let mut next = match json {
+                    Some(json) => json.to_owned(),
+                    None => move_blocks(css)?.map(|(json, _)| json).unwrap_or_default(),
+                };
+                for (name, copy) in &copies {
+                    next = copy_look(&next, LookTarget::Space, name, copy)?;
+                }
+                Ok(next)
+            })?;
+        }
+        Ok(copies)
+    }
+
+    /// Writes what `edit` makes of `looks.json` and the stylesheet. The first write moves the
+    /// stylesheet's look blocks out, after copying the file. The caller holds the save lock.
+    fn rewrite_looks(&self, edit: impl Fn(Option<&str>, &str) -> Result<String>) -> Result<()> {
+        let root = &self.shared.root;
+        for _ in 0..3 {
+            let json = read_looks_file(root)?;
+            let css = read_stylesheet(root)?.unwrap_or_default();
+            let next = edit(json.as_deref(), &css)?;
+            if json.as_deref() == Some(next.as_str()) {
+                return Ok(());
+            }
+            let moved = match json {
+                Some(_) => None,
+                None => move_blocks(&css)?,
+            };
+            let stripped = moved
+                .as_ref()
+                .map(|(_, rest)| rest.as_str())
+                .filter(|rest| *rest != css);
+            if stripped.is_some() {
+                self.copy_stylesheet(&css)?;
+            }
+            if !self.replace_file(LOOKS_PATH, json.as_deref(), &next)? {
+                continue;
+            }
+            // Changed meanwhile, the blocks stay. The values in looks.json still win.
+            if let Some(rest) = stripped {
+                self.replace_file(STYLESHEET_PATH, Some(&css), rest)?;
+            }
+            return Ok(());
+        }
         Err(Error::StalePlan(
-            "the CSS file keeps changing, so nothing was written".into(),
+            "looks.json keeps changing, so nothing was written".into(),
         ))
+    }
+
+    /// Keeps the stylesheet as it was. An earlier copy is left alone.
+    fn copy_stylesheet(&self, css: &str) -> Result<()> {
+        let path = self.shared.root.join(BACKUP_PATH);
+        match crate::catalog::write_new_atomic(&path, css.as_bytes()) {
+            Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => {
+                Err(crate::note::write_error(&path, error))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Writes a file that still holds `before`, or one that is still absent. False when it
+    /// changed meanwhile.
+    fn replace_file(&self, relative: &str, before: Option<&str>, next: &str) -> Result<bool> {
+        let root = &self.shared.root;
+        let relative = Path::new(relative);
+        let parent = relative.parent().unwrap_or(Path::new(""));
+        let directory = crate::catalog::ensure_vault_dir(root, parent)?;
+        let path = directory.join(relative.file_name().unwrap_or_default());
+        match before {
+            Some(before) => {
+                let hash = blake3::hash(before.as_bytes()).to_hex().to_string();
+                crate::note::write_atomic_in_root(&path, root, next.as_bytes(), &hash)
+                    .map(|other| other.is_none())
+            }
+            None => match crate::catalog::write_new_atomic(&path, next.as_bytes()) {
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+                made => made.map(|()| true),
+            },
+        }
+        .map_err(|source| crate::note::write_error(&path, source))
     }
 }
 
@@ -102,6 +217,7 @@ mod tests {
         LookChange {
             property: property.into(),
             value: Some(value.into()),
+            dark: false,
         }
     }
 
@@ -204,6 +320,7 @@ mod tests {
         let gone = LookChange {
             property: "color".into(),
             value: None,
+            dark: false,
         };
         assert_eq!(
             session
@@ -234,5 +351,94 @@ mod tests {
                 .set_note_look(&["Alpha.md"], Some("Not a tag"))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn the_first_change_moves_the_blocks_and_keeps_a_copy_of_the_stylesheet() {
+        let Fixture { vault, session, .. } = &fixture();
+        let sheet = vault.path().join(STYLESHEET_PATH);
+        fs::create_dir_all(sheet.parent().unwrap()).unwrap();
+        let before = ".mine { color: red; }\n\n/* style-maker:begin look-alpha */\n[data-part=\"editor\"][data-look~=\"alpha\"] {\n  color: red;\n}\n/* style-maker:end look-alpha */\n";
+        fs::write(&sheet, before).unwrap();
+
+        // Reading writes nothing, and the look applies although the CSS file is off.
+        assert!(session.note_looks().unwrap().css.contains("color: red"));
+        assert!(!vault.path().join(LOOKS_PATH).exists());
+
+        let looks = session
+            .change_look(LookTarget::Note, "alpha", &[set("font-size", "18px")])
+            .unwrap();
+        assert_eq!(looks.looks.len(), 1);
+        assert_eq!(looks.looks[0].values.len(), 2);
+        assert_eq!(
+            fs::read_to_string(&sheet).unwrap(),
+            ".mine { color: red; }\n"
+        );
+        assert_eq!(
+            fs::read_to_string(vault.path().join(BACKUP_PATH)).unwrap(),
+            before
+        );
+    }
+
+    #[test]
+    fn a_broken_looks_file_is_left_as_it_is() {
+        let Fixture { vault, session, .. } = &fixture();
+        let path = vault.path().join(LOOKS_PATH);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "{ broken").unwrap();
+        assert!(session.note_looks().unwrap().looks.is_empty());
+        assert!(
+            session
+                .change_look(LookTarget::Note, "alpha", &[set("color", "red")])
+                .is_err()
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{ broken");
+    }
+
+    #[test]
+    fn a_copied_design_has_its_own_theme_and_space_looks() {
+        let Fixture { vault, session, .. } = &fixture();
+        let own = |file: &str| vault.path().join(".notes-app").join(file);
+        fs::create_dir_all(own("themes")).unwrap();
+        fs::create_dir_all(own("layouts")).unwrap();
+        fs::write(
+            own("themes/alpha.tokens.json"),
+            r#"{"name":"Alpha","tokens":{}}"#,
+        )
+        .unwrap();
+        fs::write(own("themes/alpha.css"), ".item { color: red; }").unwrap();
+        fs::write(
+            own("layouts/main.json"),
+            r#"{"format":2,"id":"main","theme":"alpha","root":{"tabs":[],"look":"panel"}}"#,
+        )
+        .unwrap();
+        session
+            .change_look(LookTarget::Space, "panel", &[set("color", "#111111")])
+            .unwrap();
+
+        let copy = session
+            .copy_layout_file(crate::layouts::LayoutCopyRequest {
+                source_id: "main".into(),
+                new_id: "second".into(),
+                name: Some("Second".into()),
+            })
+            .unwrap();
+
+        assert_eq!(copy.spec.theme.as_deref(), Some("second"));
+        assert_eq!(copy.raw["root"]["look"], "panel-2");
+        assert_eq!(
+            fs::read_to_string(own("themes/second.css")).unwrap(),
+            ".item { color: red; }"
+        );
+        session
+            .change_look(LookTarget::Space, "panel-2", &[set("color", "#222222")])
+            .unwrap();
+        let looks = session.note_looks().unwrap().looks;
+        let color = |name: &str| {
+            let look = looks.iter().find(|look| look.name == name).unwrap();
+            look.values[0].value.clone()
+        };
+        assert_eq!(color("panel"), "#111111");
+        assert_eq!(color("panel-2"), "#222222");
     }
 }

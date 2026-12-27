@@ -16,11 +16,12 @@ import { mountLiveMirror } from "./mirror";
 import { mountLiveViewBlock, mountStaticViewBlock } from "./viewBlocks";
 import { coreViewBlocksChanged } from "./blocks";
 import { ThreeWayCompare } from "./ThreeWayCompare";
+import { createNotePages } from "../pages/notePages";
 import { setCursorPosition } from "./cursor";
 import { propertiesShownBeside, type ShownPlace } from "./shownProperties";
 import { readFrontMatter } from "./properties";
 import { followNoteRuleStyles, followOwnRuleStyles, liveBlockEnd, type OwnRuleStyles, ruleLineStyles, setRuleLineStyles } from "../rules";
-import { closeLookPanel, hasOwnColors, hasOwnFont, lookOf, lookPanelFor, openLookPanel } from "../looks/looks";
+import { closeLookPanel, hasOwnColors, hasOwnFont, hasOwnPaper, lookOf, lookPanelFor, openLookPanel } from "../looks/looks";
 import { RuleDiagnostics } from "./RuleDiagnostics";
 import { onAppearanceChange } from "../../state/appearance";
 import { composing } from "../../ime";
@@ -66,6 +67,8 @@ export interface EditorProps {
   focusTitle?: boolean;
   /** Bumps after the index publishes a saved note revision. */
   indexVersion?: number;
+  /** The pages to offer, when the note is opened from a folder that shows some of them. */
+  onlyPages?: readonly string[] | null;
 }
 
 const hostLive: LiveBackend = {
@@ -133,10 +136,21 @@ export function Editor(props: EditorProps) {
     view?.dispatch({ effects: themeChanged.of(null) });
   });
 
-  const extensions = [ruleLineStyles(), noteEditorExtensions({
+  const pages = createNotePages({
+    view: () => view,
+    session,
+    path: () => props.path,
+    only: () => props.onlyPages ?? null,
+    readOnly: () => {
+      const status = session()?.status().kind;
+      return !props.onRename || status === "read_only" || status === "conflict";
+    },
+  });
+
+  const extensions = [ruleLineStyles(), pages.extension, noteEditorExtensions({
     onEdit: (edits, selection, userEvent) => session()?.noteEdit(edits, buffer, selection, userEvent),
-    undo: () => session()?.undo() ?? false,
-    redo: () => session()?.redo() ?? false,
+    undo: () => pages.history(() => session()?.undo() ?? false),
+    redo: () => pages.history(() => session()?.redo() ?? false),
     onSave: () => void session()?.save(),
     onBlur: () => void session()?.save(),
     onFollowLink: (target, position, inNewTab) => props.onFollowLink?.(target, position, inNewTab),
@@ -361,12 +375,17 @@ export function Editor(props: EditorProps) {
         unregisterFocus = registerEditorFocus(s, () => view?.focus());
         const line = props.line;
         if (lease.created) {
+          const unreadable = () => (s.holdDraft(null), null); // not the same as absent
           void lease.ready
-            .then(() => Promise.all([s.load(), takeParked(scope, path).catch(() => null)]))
+            .then(() => Promise.all([s.load(), takeParked(scope, path).catch(unreadable)]))
             .then(([, left]) => {
               if (left !== null) {
                 if (open === entry && s.restore(left)) hadDraft = true;
-                else returnParked(scope, path, left); // not restored: keep it listed
+                else {
+                  // Not restored: keep it listed until the session, which an embed may
+                  // keep open, can take it in.
+                  s.holdDraft(left, returnParked(scope, path, left));
+                }
               }
               if (open === entry) goToLine(line);
             });
@@ -510,7 +529,9 @@ export function Editor(props: EditorProps) {
       class="editor"
       data-part="editor"
       data-style={styleTags()}
+      data-look={look()}
       data-own-colors={hasOwnColors(look()) ? "" : undefined}
+      data-own-paper={hasOwnPaper(look()) ? "" : undefined}
       data-own-font={hasOwnFont(look()) ? "" : undefined}
       style={ownRules().variables}
       role="group"
@@ -650,6 +671,7 @@ export function Editor(props: EditorProps) {
             onBlur={(ev) => void renameTo(ev.currentTarget)}
           />
           {propertiesAt("above")}
+          <pages.Bar />
           <div class="editor-surface" ref={surface} />
           {propertiesAt("below")}
           {props.footer}

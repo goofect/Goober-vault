@@ -78,7 +78,7 @@ describe("command palette", () => {
     expect(root.querySelector("[role='status']")?.textContent).toBe("No matching commands.");
   });
 
-  it("shows the effective keymap overlay for registered commands", () => {
+  it("shows the effective keymap overlay for registered commands, as this platform writes keys", () => {
     setState("keymapFile", {
       bindings: [{ chord: "mod+k", command: "zoom-in", when: null }],
       diagnostics: [],
@@ -90,7 +90,7 @@ describe("command palette", () => {
     input.value = "Zoom in";
     input.dispatchEvent(new Event("input", { bubbles: true }));
 
-    expect(root.querySelector(".command-palette-option kbd")?.textContent).toContain("Mod+K");
+    expect(root.querySelector("[data-part=palette-option] kbd")?.textContent).toContain("Ctrl+K");
   });
 
   it("filters and runs the keyboard-selected neutral command", () => {
@@ -165,7 +165,7 @@ describe("command palette", () => {
     const input = root.querySelector<HTMLInputElement>("input")!;
     input.value = "Toggle dock";
     input.dispatchEvent(new Event("input", { bubbles: true }));
-    const toggle = root.querySelector<HTMLButtonElement>(".command-palette-option")!;
+    const toggle = root.querySelector<HTMLButtonElement>("[data-part=palette-option]")!;
     expect(toggle.textContent).toContain("Toggle dock: dock-left");
     toggle.click();
     expect(onToggle).toHaveBeenCalledOnce();
@@ -173,6 +173,22 @@ describe("command palette", () => {
     window.removeEventListener("workspace:toggle-dock", onToggle);
     setState("activeLayoutId", null);
     setState("layoutRegistry", null);
+  });
+
+  it("closes on Escape, but not while a character is being composed", () => {
+    dispose = render(() => <CommandPalette commands={[]} />, root);
+    registeredCommands.find((command) => command.id === "palette.open")!.run();
+    const dialog = root.querySelector("dialog")!;
+    const escape = (init: KeyboardEventInit = {}) => {
+      const event = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, ...init });
+      root.querySelector("input")!.dispatchEvent(event);
+      return event;
+    };
+
+    escape({ isComposing: true });
+    expect(dialog.open).toBe(true);
+    expect(escape().defaultPrevented).toBe(true);
+    expect(dialog.open).toBe(false);
   });
 
   it("returns focus to the element that opened the palette", () => {
@@ -201,7 +217,7 @@ describe("go to note", () => {
     ...extra,
   });
   const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
-  const options = () => [...root.querySelectorAll<HTMLElement>(".command-palette-option")];
+  const options = () => [...root.querySelectorAll<HTMLElement>("[data-part=palette-option]")];
   const input = () => root.querySelector<HTMLInputElement>("input")!;
   const type = (value: string) => {
     input().value = value;

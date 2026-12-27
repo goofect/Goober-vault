@@ -4,108 +4,108 @@
 
 @layer shell {
   /* Isolated, so that nothing raised inside it covers a menu of the app or shows through Arrange. */
-  .workspace-shell { @apply relative grid h-full; isolation: isolate; }
+  [data-part="shell"] { @apply relative grid h-full; isolation: isolate; }
   /* Pieces that lie over the window take no room from the spaces (REQ-WRK-43). The layer is above
      Dockview's handles, and lets the pointer through everywhere else. */
-  .floating-layer { @apply pointer-events-none absolute inset-0 overflow-hidden; z-index: var(--layer-float); }
+  [data-part="floating-layer"] { @apply pointer-events-none absolute inset-0 overflow-hidden; z-index: var(--layer-float); }
   /* With a piece afloat, the spaces keep their own layers, Dockview's handles included, to themselves. */
-  .workspace-shell:has(> .floating-layer > *) :is(.workspace-main, .workspace-dock-root) { isolation: isolate; }
-  .floating-piece { @apply pointer-events-auto absolute box-border flex flex-col overflow-hidden border border-line bg-bg text-fg; }
-  .floating-piece[data-bare] { border-color: transparent; background: transparent; }
-  .floating-content { @apply min-h-0 min-w-0 flex-1; }
+  [data-part="shell"]:has(> [data-part="floating-layer"] > *) :is([data-part="main"], [data-part="dock-root"]) { isolation: isolate; }
+  [data-floating] { @apply pointer-events-auto absolute box-border flex flex-col overflow-hidden border border-line bg-bg text-fg; }
+  [data-floating][data-bare] { border-color: transparent; background: transparent; }
+  [data-part="floating-content"] { @apply min-h-0 min-w-0 flex-1; }
   /* Pieces with nothing to work in: words, a picture, a rule, a drawn shape (REQ-WRK-44). Each is
      measured by its own space, so it keeps its shape at any size. */
-  .layout-text { @apply m-0 h-full overflow-auto whitespace-pre-wrap px-3 py-2; overflow-wrap: anywhere; }
-  .layout-picture { @apply block h-full w-full; object-fit: contain; }
-  .layout-picture[data-cover] { object-fit: cover; }
-  .layout-empty { @apply m-0 flex h-full items-center justify-center overflow-hidden p-2 text-center text-label text-fg-muted; }
-  .layout-line { container-type: size; @apply h-full w-full; color: var(--border-subtle); }
-  [data-own-colors] .layout-line { color: inherit; }
-  .layout-line > span { display: block; width: 100%; margin-top: calc(50cqh - var(--line-width, 1px) / 2); border-top: var(--line-width, 1px) var(--line-style, solid) var(--line-color, currentColor); }
+  [data-part="text"] { @apply m-0 h-full overflow-auto whitespace-pre-wrap px-3 py-2; overflow-wrap: anywhere; }
+  [data-part="picture"] { @apply block h-full w-full; object-fit: contain; }
+  [data-part="picture"][data-cover] { object-fit: cover; }
+  [data-part="piece-problem"] { @apply m-0 flex h-full items-center justify-center overflow-hidden p-2 text-center text-label text-fg-muted; }
+  [data-part="line"] { container-type: size; @apply h-full w-full; color: var(--border-subtle); }
+  [data-own-colors] [data-part="line"] { color: inherit; }
+  [data-part="line"] > span { display: block; width: 100%; margin-top: calc(50cqh - var(--line-width, 1px) / 2); border-top: var(--line-width, 1px) var(--line-style, solid) var(--line-color, currentColor); }
   @container (orientation: portrait) {
-    .layout-line > span { width: 0; height: 100%; margin-top: 0; margin-left: calc(50cqw - var(--line-width, 1px) / 2); border-top: 0; border-left: var(--line-width, 1px) var(--line-style, solid) var(--line-color, currentColor); }
+    [data-part="line"] > span { width: 0; height: 100%; margin-top: 0; margin-left: calc(50cqw - var(--line-width, 1px) / 2); border-top: 0; border-left: var(--line-width, 1px) var(--line-style, solid) var(--line-color, currentColor); }
   }
-  .layout-ornament { container-type: size; @apply grid h-full w-full place-items-center overflow-hidden; color: var(--ornament); }
-  .layout-ornament > span { width: 100cqmin; height: 100cqmin; background: currentColor; }
-  .layout-ornament[data-ornament="burst"] > span { clip-path: var(--burst); }
-  .layout-ornament[data-ornament="sparkle"] > span { clip-path: polygon(50% 0%, 58% 42%, 100% 50%, 58% 58%, 50% 100%, 42% 58%, 0% 50%, 42% 42%); }
-  .layout-ornament[data-ornament="curl"] > span { width: 100cqw; height: 100cqh; -webkit-mask: var(--curl) center / contain no-repeat; mask: var(--curl) center / contain no-repeat; }
-  .layout-ornament[data-ornament="dots"] > span { width: 100cqw; height: 100cqh; background: radial-gradient(circle, currentColor 2px, transparent 2.5px) center / 14px 14px; }
-  .layout-ornament[data-ornament="arch"] > span { box-sizing: border-box; width: 100cqw; height: 100cqh; border: 2px solid currentColor; border-radius: 50cqw 50cqw 0 0; background: none; }
-  .floating-tabs { @apply flex shrink-0 gap-1 overflow-x-auto border-b border-line px-1 py-0.5 text-label; }
-  .floating-tabs button { @apply shrink-0 rounded-sm px-2 text-fg-muted; }
-  .floating-tabs button[aria-selected="true"] { background: var(--selection); color: var(--text-primary); }
-  .floating-tabs button:focus-visible { outline: var(--focus-ring); }
+  [data-part="ornament"] { container-type: size; @apply grid h-full w-full place-items-center overflow-hidden; color: var(--ornament); }
+  [data-part="ornament"] > span { width: 100cqmin; height: 100cqmin; background: currentColor; }
+  [data-part="ornament"][data-ornament="burst"] > span { clip-path: var(--burst); }
+  [data-part="ornament"][data-ornament="sparkle"] > span { clip-path: polygon(50% 0%, 58% 42%, 100% 50%, 58% 58%, 50% 100%, 42% 58%, 0% 50%, 42% 42%); }
+  [data-part="ornament"][data-ornament="curl"] > span { width: 100cqw; height: 100cqh; -webkit-mask: var(--curl) center / contain no-repeat; mask: var(--curl) center / contain no-repeat; }
+  [data-part="ornament"][data-ornament="dots"] > span { width: 100cqw; height: 100cqh; background: radial-gradient(circle, currentColor 2px, transparent 2.5px) center / 14px 14px; }
+  [data-part="ornament"][data-ornament="arch"] > span { box-sizing: border-box; width: 100cqw; height: 100cqh; border: 2px solid currentColor; border-radius: 50cqw 50cqw 0 0; background: none; }
+  [data-part="floating-tabs"] { @apply flex shrink-0 gap-1 overflow-x-auto border-b border-line px-1 py-0.5 text-label; }
+  [data-part="floating-tabs"] button { @apply shrink-0 rounded-sm px-2 text-fg-muted; }
+  [data-part="floating-tabs"] button[aria-selected="true"] { background: var(--selection); color: var(--text-primary); }
+  [data-part="floating-tabs"] button:focus-visible { outline: var(--focus-ring); }
   /* A floating piece is moved and sized in Arrange, so it has no handles of its own. */
-  .floating-piece :is(.workspace-panel-drag, .workspace-panel-fold, .workspace-panel-fill, .workspace-panel-move) { display: none; }
-  .workspace-main { @apply min-h-0 min-w-0 overflow-hidden; grid-area: main; }
-  .workspace-shell[data-fallback] .dv-tab .dv-default-tab-action { display: none; }
+  [data-floating] :is([data-part="pane-drag"], [data-part="pane-fold"], [data-part="pane-fill"], [data-part="pane-move"]) { display: none; }
+  [data-part="main"] { @apply min-h-0 min-w-0 overflow-hidden; grid-area: main; }
+  [data-part="shell"][data-fallback] .dv-tab .dv-default-tab-action { display: none; }
   /* A dock with one panel needs no tab strip: the panel's own heading names it. */
-  .workspace-dock .dv-tabs-and-actions-container.dv-single-tab { display: none; }
+  [data-part="dock"] .dv-tabs-and-actions-container.dv-single-tab { display: none; }
   /* A note names itself on its own page, so a space with only the note in it needs no tab either. */
-  .workspace-main .dv-groupview:not(.workspace-space-folded):has([data-panel-kind="editor"]) > .dv-tabs-and-actions-container.dv-single-tab { display: none; }
+  [data-part="main"] .dv-groupview:not([data-space-folded]):has([data-panel-kind="editor"]) > .dv-tabs-and-actions-container.dv-single-tab { display: none; }
   /* Buttons, headings and the drawn pieces say what they are, so they need no tab, and they fill a thin strip. */
-  .dv-groupview:not(.workspace-space-folded):has(> .dv-content-container :is([data-panel-kind="buttons"], [data-panel-kind="heading"], [data-panel-kind="text"], [data-panel-kind="picture"], [data-panel-kind="line"], [data-panel-kind="ornament"])) > .dv-tabs-and-actions-container.dv-single-tab { display: none; }
-  .layout-buttons { @apply flex h-full flex-wrap content-center items-center gap-1 overflow-auto px-2; }
-  .layout-buttons button { min-height: var(--button-height); max-width: 100%; padding: 0 calc(2.5 * var(--space)); border: var(--border-width) solid var(--border-control); border-radius: var(--radius); background: transparent; color: inherit; font: inherit; }
-  .layout-buttons button:hover:not(:disabled), .layout-buttons button[aria-pressed="true"] { background: var(--selection); }
-  .layout-buttons button:disabled { opacity: 0.55; }
-  .layout-heading { @apply m-0 flex h-full items-center overflow-hidden px-3; font-family: var(--font-heading); font-size: var(--display-size); font-weight: var(--heading-weight); text-transform: var(--heading-transform); line-height: 1.2; overflow-wrap: anywhere; }
+  .dv-groupview:not([data-space-folded]):has(> .dv-content-container :is([data-panel-kind="buttons"], [data-panel-kind="heading"], [data-panel-kind="text"], [data-panel-kind="picture"], [data-panel-kind="line"], [data-panel-kind="ornament"])) > .dv-tabs-and-actions-container.dv-single-tab { display: none; }
+  [data-part="buttons"] { @apply flex h-full flex-wrap content-center items-center gap-1 overflow-auto px-2; }
+  [data-part="buttons"] button { min-height: var(--button-height); max-width: 100%; padding: 0 calc(2.5 * var(--space)); border: var(--border-width) solid var(--border-control); border-radius: var(--radius); background: transparent; color: inherit; font: inherit; }
+  [data-part="buttons"] button:hover:not(:disabled), [data-part="buttons"] button[aria-pressed="true"] { background: var(--selection); }
+  [data-part="buttons"] button:disabled { opacity: 0.55; }
+  [data-part="heading"] { @apply m-0 flex h-full items-center overflow-hidden px-3; font-family: var(--font-heading); font-size: var(--display-size); font-weight: var(--heading-weight); text-transform: var(--heading-transform); line-height: 1.2; overflow-wrap: anywhere; }
   /* The dock draws the line between it and the note. */
-  :is(.workspace-dock, .workspace-theme) .sidebar { border-right: 0; }
+  :is([data-part="dock"], .workspace-theme) .sidebar { border-right: 0; }
   .search .sidebar-label { @apply sr-only; }
-  .workspace-dock { @apply relative flex min-h-0 min-w-0 overflow-hidden border-line bg-bg; }
-  .workspace-dock-left, .workspace-dock-right { flex-direction: row; }
-  .workspace-dock-top, .workspace-dock-bottom { flex-direction: column; }
-  .workspace-dock-left { @apply border-r border-line; grid-area: left; }
-  .workspace-dock-right { @apply border-l border-line; grid-area: right; }
-  .workspace-dock-top { @apply border-b border-line; grid-area: top; }
-  .workspace-dock-bottom { @apply border-t border-line; grid-area: bottom; }
-  .workspace-dock-strip { @apply flex shrink-0 gap-1 overflow-auto bg-bg-raised p-1; }
-  .workspace-dock-left .workspace-dock-strip, .workspace-dock-right .workspace-dock-strip { @apply flex-col; }
-  .workspace-dock-top .workspace-dock-strip, .workspace-dock-bottom .workspace-dock-strip { @apply flex-row; }
-  .workspace-dock:not(.workspace-dock-folded):not(.workspace-dock-strip-always) .workspace-dock-strip { display: none; }
-  .workspace-dock-strip-item { @apply relative flex items-center justify-center rounded-sm border-0 bg-transparent px-2 text-label text-fg-muted cursor-pointer; min-height: var(--row-height); min-width: var(--row-height); }
-  :is(.workspace-dock-left, .workspace-dock-right) > .workspace-dock-strip > .workspace-dock-strip-item { @apply px-0 py-2; }
-  :is(.workspace-dock-left, .workspace-dock-right) > .workspace-dock-strip > .workspace-dock-strip-item > span { writing-mode: vertical-rl; }
-  .workspace-dock-strip-item > span { @apply overflow-hidden whitespace-nowrap; max-inline-size: calc(40 * var(--space)); text-overflow: ellipsis; }
-  @media (any-hover: hover) { .workspace-dock-strip-item:hover { @apply text-fg; background: var(--selection); } }
-  .workspace-dock-strip-item:focus-visible, .workspace-dock-fold:focus-visible { outline: var(--focus-ring); }
-  .workspace-dock-badge { @apply absolute -right-1 -top-1 min-w-4 rounded-full bg-accent px-1 text-center text-label; color: var(--accent-contrast); }
-  .workspace-dock-fold { @apply absolute z-20 rounded-sm border border-line bg-bg-raised px-1 py-0.5 text-label text-fg; }
-  .workspace-dock-left .workspace-dock-fold, .workspace-dock-right .workspace-dock-fold { left: var(--space); bottom: var(--space); }
+  [data-part="dock"] { @apply relative flex min-h-0 min-w-0 overflow-hidden border-line bg-bg; }
+  :where([data-part="dock"])[data-side="left"], :where([data-part="dock"])[data-side="right"] { flex-direction: row; }
+  :where([data-part="dock"])[data-side="top"], :where([data-part="dock"])[data-side="bottom"] { flex-direction: column; }
+  :where([data-part="dock"])[data-side="left"] { @apply border-r border-line; grid-area: left; }
+  :where([data-part="dock"])[data-side="right"] { @apply border-l border-line; grid-area: right; }
+  :where([data-part="dock"])[data-side="top"] { @apply border-b border-line; grid-area: top; }
+  :where([data-part="dock"])[data-side="bottom"] { @apply border-t border-line; grid-area: bottom; }
+  [data-part="dock-strip"] { @apply flex shrink-0 gap-1 overflow-auto bg-bg-raised p-1; }
+  :where([data-part="dock"])[data-side="left"] [data-part="dock-strip"], :where([data-part="dock"])[data-side="right"] [data-part="dock-strip"] { @apply flex-col; }
+  :where([data-part="dock"])[data-side="top"] [data-part="dock-strip"], :where([data-part="dock"])[data-side="bottom"] [data-part="dock-strip"] { @apply flex-row; }
+  [data-part="dock"]:not([data-folded]):not([data-strip="always"]) [data-part="dock-strip"] { display: none; }
+  [data-part="dock-strip-item"] { @apply relative flex items-center justify-center rounded-sm border-0 bg-transparent px-2 text-label text-fg-muted cursor-pointer; min-height: var(--row-height); min-width: var(--row-height); }
+  :is(:where([data-part="dock"])[data-side="left"], :where([data-part="dock"])[data-side="right"]) > [data-part="dock-strip"] > [data-part="dock-strip-item"] { @apply px-0 py-2; }
+  :is(:where([data-part="dock"])[data-side="left"], :where([data-part="dock"])[data-side="right"]) > [data-part="dock-strip"] > [data-part="dock-strip-item"] > span { writing-mode: vertical-rl; }
+  [data-part="dock-strip-item"] > span { @apply overflow-hidden whitespace-nowrap; max-inline-size: calc(40 * var(--space)); text-overflow: ellipsis; }
+  @media (any-hover: hover) { [data-part="dock-strip-item"]:hover { @apply text-fg; background: var(--selection); } }
+  [data-part="dock-strip-item"]:focus-visible, [data-part="dock-fold"]:focus-visible { outline: var(--focus-ring); }
+  [data-part="dock-badge"] { @apply absolute -right-1 -top-1 min-w-4 rounded-full bg-accent px-1 text-center text-label; color: var(--accent-contrast); }
+  [data-part="dock-fold"] { @apply absolute z-20 rounded-sm border border-line bg-bg-raised px-1 py-0.5 text-label text-fg; }
+  :where([data-part="dock"])[data-side="left"] [data-part="dock-fold"], :where([data-part="dock"])[data-side="right"] [data-part="dock-fold"] { left: var(--space); bottom: var(--space); }
   /* The strip is barely wider than the word, so the button takes all of it. */
-  .workspace-dock-left.workspace-dock-folded .workspace-dock-fold, .workspace-dock-right.workspace-dock-folded .workspace-dock-fold { left: 1px; right: 1px; padding-inline: 0; border-color: transparent; background: transparent; text-align: center; }
-  .workspace-dock-top .workspace-dock-fold { right: var(--space); top: var(--space); }
-  .workspace-dock-bottom .workspace-dock-fold { right: var(--space); top: var(--space); }
+  :where([data-part="dock"])[data-side="left"][data-folded] [data-part="dock-fold"], :where([data-part="dock"])[data-side="right"][data-folded] [data-part="dock-fold"] { left: 1px; right: 1px; padding-inline: 0; border-color: transparent; background: transparent; text-align: center; }
+  :where([data-part="dock"])[data-side="top"] [data-part="dock-fold"] { right: var(--space); top: var(--space); }
+  :where([data-part="dock"])[data-side="bottom"] [data-part="dock-fold"] { right: var(--space); top: var(--space); }
   @media (any-hover: hover) {
-    .workspace-dock:not(.workspace-dock-folded) > .workspace-dock-fold { opacity: 0; }
-    .workspace-dock:not(.workspace-dock-folded):hover > .workspace-dock-fold, .workspace-dock:not(.workspace-dock-folded) > .workspace-dock-fold:focus-visible { opacity: 1; }
+    [data-part="dock"]:not([data-folded]) > [data-part="dock-fold"] { opacity: 0; }
+    [data-part="dock"]:not([data-folded]):hover > [data-part="dock-fold"], [data-part="dock"]:not([data-folded]) > [data-part="dock-fold"]:focus-visible { opacity: 1; }
   }
-  .workspace-dock-viewport { @apply min-h-0 min-w-0 flex-1 overflow-hidden; }
-  .workspace-dock-viewport[hidden] { display: none; }
-  .workspace-dock-root { @apply h-full min-h-0 min-w-0; }
-  .workspace-dock-sash { @apply absolute z-10 touch-none; }
-  .workspace-dock-left .workspace-dock-sash, .workspace-dock-right .workspace-dock-sash { top: 0; bottom: 0; width: var(--dock-sash-size); cursor: ew-resize; }
-  .workspace-dock-left .workspace-dock-sash { left: 100%; transform: translateX(-50%); }
-  .workspace-dock-right .workspace-dock-sash { right: 100%; transform: translateX(50%); }
-  .workspace-dock-top .workspace-dock-sash, .workspace-dock-bottom .workspace-dock-sash { left: 0; right: 0; height: var(--dock-sash-size); cursor: ns-resize; }
-  .workspace-dock-top .workspace-dock-sash { top: 100%; transform: translateY(-50%); }
-  .workspace-dock-bottom .workspace-dock-sash { bottom: 100%; transform: translateY(50%); }
-  .workspace-dock-folded .workspace-dock-sash { display: none; }
-  .workspace-dock-sash:focus-visible { outline: var(--focus-ring); }
+  [data-part="dock-viewport"] { @apply min-h-0 min-w-0 flex-1 overflow-hidden; }
+  [data-part="dock-viewport"][hidden] { display: none; }
+  [data-part="dock-root"] { @apply h-full min-h-0 min-w-0; }
+  [data-part="dock-sash"] { @apply absolute z-10 touch-none; }
+  :where([data-part="dock"])[data-side="left"] [data-part="dock-sash"], :where([data-part="dock"])[data-side="right"] [data-part="dock-sash"] { top: 0; bottom: 0; width: var(--dock-sash-size); cursor: ew-resize; }
+  :where([data-part="dock"])[data-side="left"] [data-part="dock-sash"] { left: 100%; transform: translateX(-50%); }
+  :where([data-part="dock"])[data-side="right"] [data-part="dock-sash"] { right: 100%; transform: translateX(50%); }
+  :where([data-part="dock"])[data-side="top"] [data-part="dock-sash"], :where([data-part="dock"])[data-side="bottom"] [data-part="dock-sash"] { left: 0; right: 0; height: var(--dock-sash-size); cursor: ns-resize; }
+  :where([data-part="dock"])[data-side="top"] [data-part="dock-sash"] { top: 100%; transform: translateY(-50%); }
+  :where([data-part="dock"])[data-side="bottom"] [data-part="dock-sash"] { bottom: 100%; transform: translateY(50%); }
+  :where([data-part="dock"])[data-folded] [data-part="dock-sash"] { display: none; }
+  [data-part="dock-sash"]:focus-visible { outline: var(--focus-ring); }
   /* A line the layout file styles. It belongs to the spaces along it, so it takes its own room. */
   .dv-groupview { box-sizing: border-box; }
   [data-line-left] { border-left: var(--line-left-width, 1px) var(--line-left-style, solid) var(--line-left-color, var(--app-line)); }
   [data-line-right] { border-right: var(--line-right-width, 1px) var(--line-right-style, solid) var(--line-right-color, var(--app-line)); }
   [data-line-top] { border-top: var(--line-top-width, 1px) var(--line-top-style, solid) var(--line-top-color, var(--app-line)); }
-  .workspace-theme .dv-split-view-container.dv-separator-border .dv-view.workspace-line-own::before { display: none; }
-  .workspace-theme .dv-sash.workspace-line-own { --dv-sash-color: transparent; }
+  .workspace-theme .dv-split-view-container.dv-separator-border .dv-view[data-own-line]::before { display: none; }
+  .workspace-theme .dv-sash[data-own-line] { --dv-sash-color: transparent; }
   /* A space or another part with a look of its own: what is in it follows. */
   [data-part="space"][data-own-size] { --ui-size: var(--text-size); --label-size: calc(var(--text-size) * 6 / 7); --code-size: calc(var(--text-size) * 13 / 14); --note-size: calc(var(--text-size) * 8 / 7); font-size: var(--text-size); }
   [data-part="space"][data-own-font] :is(.editor, .cm-editor) { font-family: inherit; }
   :is([data-part="statusbar"], [data-part="menu"])[data-own-size] { --label-size: 1em; }
-  [data-part="menu"][data-own-size] .context-menu-item { height: auto; min-height: var(--row-height); }
+  [data-part="menu"][data-own-size] [data-part="menu-item"] { height: auto; min-height: var(--row-height); }
   :is([data-part="space"], [data-part="statusbar"], [data-part="menu"])[data-own-colors] {
     --text-primary: currentColor;
     --text-secondary: color-mix(in srgb, currentColor 72%, transparent);
@@ -127,39 +127,40 @@
     --fg-muted: var(--text-secondary);
     --line: var(--border-subtle);
   }
-  .workspace-dock-drag-over { outline: var(--focus-ring); }
-  .workspace-panel-content { @apply h-full min-h-0 min-w-0 overflow-hidden; }
-  .workspace-panel-shell { @apply relative flex h-full min-h-0 min-w-0 flex-col overflow-hidden; }
+  :where([data-part="dock"])[data-drag-over] { outline: var(--focus-ring); }
+  [data-part="pane"] { @apply h-full min-h-0 min-w-0 overflow-hidden; }
+  [data-part="pane-shell"] { @apply relative flex h-full min-h-0 min-w-0 flex-col overflow-hidden; }
   /* Drag and move controls float in a corner, out of the content's way until wanted. */
-  .workspace-panel-tools { @apply absolute bottom-1 right-1 z-10 flex items-center gap-1 rounded-md border border-line bg-bg p-1 text-label text-fg-muted; }
+  [data-part="pane-tools"] { @apply absolute bottom-1 right-1 z-10 flex items-center gap-1 rounded-md border border-line bg-bg p-1 text-label text-fg-muted; }
   @media (any-hover: hover) {
-    .workspace-panel-tools { opacity: 0; }
-    .workspace-panel-shell:hover > .workspace-panel-tools, .workspace-panel-tools:focus-within, .workspace-panel-tools:has([open]), .workspace-panel-tools-shown { opacity: 1; }
+    [data-part="pane-tools"] { opacity: 0; }
+    [data-part="pane-shell"]:hover > [data-part="pane-tools"], [data-part="pane-tools"]:focus-within, [data-part="pane-tools"]:has([open]), :where([data-part="pane-tools"])[data-shown] { opacity: 1; }
   }
   /* While one space fills the window, the others are out of sight and out of reach. */
-  .workspace-dock[inert], .workspace-main[inert] { visibility: hidden; border-width: 0; }
+  [data-part="dock"][inert], [data-part="main"][inert] { visibility: hidden; border-width: 0; }
   /* A folded space shows only its names, on a strip. Choosing one opens it. */
-  .workspace-space-folded .dv-content-container { visibility: hidden; }
-  .workspace-dock .workspace-space-folded .dv-tabs-and-actions-container.dv-single-tab { display: flex; }
-  .workspace-shell .workspace-space-folded .dv-tab .dv-default-tab-action { display: none; }
-  .workspace-space-folded .dv-tabs-and-actions-container { width: 100%; }
-  .workspace-theme .workspace-space-folded .dv-tabs-container-vertical { align-items: center; padding: calc(2 * var(--space)) 0; }
-  .workspace-theme .workspace-space-folded .dv-tabs-container-vertical .dv-tab { height: auto; width: calc(var(--dock-strip-size) - 8px); max-width: none; padding: calc(2 * var(--space)) 0; border-bottom: var(--border-width) solid transparent; }
-  .workspace-panel-drag, .workspace-panel-fill, .workspace-panel-fold, .workspace-panel-style { @apply flex min-h-7 min-w-7 items-center justify-center rounded-sm border border-line bg-bg-raised text-fg; }
-  .workspace-panel-drag { cursor: grab; }
-  .workspace-panel-drag:active { cursor: grabbing; }
-  .workspace-panel-drag:focus-visible, .workspace-panel-fill:focus-visible, .workspace-panel-fold:focus-visible, .workspace-panel-style:focus-visible { outline: var(--focus-ring); }
-  .workspace-panel-move { @apply relative shrink-0 text-label text-fg-muted; }
-  .workspace-panel-move summary { @apply w-fit cursor-pointer rounded-sm px-1 py-0.5; }
-  .workspace-panel-move summary:focus-visible { outline: var(--focus-ring); }
-  .workspace-panel-move [role="group"] { @apply flex flex-wrap gap-1 pt-1; }
-  .workspace-panel-move button { @apply rounded-sm border border-line bg-bg-raised px-2 py-1 text-fg; }
-  .workspace-panel-move button:focus-visible { outline: var(--focus-ring); }
-  .workspace-panel-body { @apply flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden; }
-  .workspace-panel-body > * { @apply h-full min-h-0 min-w-0 flex-1; }
+  [data-space-folded] .dv-content-container { visibility: hidden; }
+  [data-part="dock"] [data-space-folded] .dv-tabs-and-actions-container.dv-single-tab { display: flex; }
+  [data-part="shell"] [data-space-folded] .dv-tab .dv-default-tab-action { display: none; }
+  [data-space-folded] .dv-tabs-and-actions-container { width: 100%; }
+  .workspace-theme [data-space-folded] .dv-tabs-container-vertical { align-items: center; padding: calc(2 * var(--space)) 0; }
+  .workspace-theme [data-space-folded] .dv-tabs-container-vertical .dv-tab { height: auto; width: calc(var(--dock-strip-size) - 8px); max-width: none; padding: calc(2 * var(--space)) 0; border-bottom: var(--border-width) solid transparent; }
+  [data-part="pane-drag"], [data-part="pane-fill"], [data-part="pane-fold"], [data-part="pane-style"] { @apply flex min-h-7 min-w-7 items-center justify-center rounded-sm border border-line bg-bg-raised text-fg; }
+  [data-part="pane-drag"] { cursor: grab; }
+  [data-part="pane-drag"]:active { cursor: grabbing; }
+  [data-part="pane-drag"]:focus-visible, [data-part="pane-fill"]:focus-visible, [data-part="pane-fold"]:focus-visible, [data-part="pane-style"]:focus-visible { outline: var(--focus-ring); }
+  [data-part="pane-move"] { @apply relative shrink-0 text-label text-fg-muted; }
+  [data-part="pane-move"] summary { @apply w-fit cursor-pointer rounded-sm px-1 py-0.5; }
+  [data-part="pane-move"] summary:focus-visible { outline: var(--focus-ring); }
+  [data-part="pane-move"] [role="group"] { @apply flex flex-wrap gap-1 pt-1; }
+  [data-part="pane-move"] button { @apply rounded-sm border border-line bg-bg-raised px-2 py-1 text-fg; }
+  [data-part="pane-move"] button:focus-visible { outline: var(--focus-ring); }
+  [data-part="pane-body"] { @apply flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden; }
+  [data-part="pane-body"] > * { @apply h-full min-h-0 min-w-0 flex-1; }
   .workspace-board-shell { @apply flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden; background: var(--surface-base); color: var(--text-primary); }
-  .workspace-board-scroll { @apply min-h-0 min-w-0 flex-1 overflow-auto; padding: var(--space); }
-  .workspace-board-columns { @apply flex min-h-full w-max items-stretch; gap: calc(2 * var(--space)); }
+  .workspace-board-scroll { @apply flex min-h-0 min-w-0 flex-1 flex-col overflow-auto; padding: var(--space); }
+  /* No taller than the panel, so each column scrolls its own cards under its heading. */
+  .workspace-board-columns { @apply flex w-max flex-auto items-stretch; min-block-size: calc(6 * var(--row-height)); gap: calc(2 * var(--space)); }
   .workspace-board-column { @apply flex min-h-0 flex-col overflow-hidden; inline-size: calc(40 * var(--space)); min-inline-size: calc(28 * var(--space)); border: var(--border-width) solid var(--border-subtle); background: var(--surface-elevated); color: var(--text-primary); }
   .workspace-board-heading { @apply m-0 flex shrink-0 items-baseline justify-between; gap: var(--space); padding: calc(2 * var(--space)); border-bottom: var(--border-width) solid var(--border-subtle); font-size: var(--label-size); }
   .workspace-board-group-label { min-inline-size: 0; overflow-wrap: anywhere; }
@@ -172,8 +173,9 @@
   .view-block-static-board .workspace-board-card { cursor: default; }
   .workspace-board-card[aria-selected="true"] { background: var(--selection); box-shadow: inset var(--border-width) 0 var(--accent); }
   .workspace-board-card::after { content: var(--rule-badge-text, none); position: absolute; inset-block-start: var(--space); inset-inline-end: var(--space); }
-  .workspace-board-entry { @apply overflow-hidden text-ellipsis whitespace-nowrap font-semibold; }
-  .workspace-board-path { @apply overflow-hidden text-ellipsis whitespace-nowrap text-fg-muted; font-size: var(--label-size); }
+  /* A card has a fixed height: the fields give way, never the name or folder. */
+  .workspace-board-entry { @apply shrink-0 overflow-hidden text-ellipsis whitespace-nowrap font-semibold; }
+  .workspace-board-path { @apply shrink-0 overflow-hidden text-ellipsis whitespace-nowrap text-fg-muted; font-size: var(--label-size); }
   .workspace-board-fields { @apply flex min-h-0 flex-wrap overflow-hidden; gap: var(--space); }
   .workspace-board-field { @apply flex min-w-0 items-baseline overflow-hidden; gap: var(--space); }
   .workspace-board-field-name { @apply shrink-0 overflow-hidden text-ellipsis whitespace-nowrap text-fg-muted; max-inline-size: calc(16 * var(--space)); font-size: var(--label-size); }
@@ -181,7 +183,8 @@
   .workspace-board-status { @apply m-0; padding: calc(2 * var(--space)); color: var(--text-secondary); font-size: var(--label-size); }
   .workspace-board-load-more { @apply shrink-0 border-t border-line bg-bg-raised text-fg; min-height: var(--row-height); padding: var(--space) calc(2 * var(--space)); }
   .workspace-board-load-more:focus-visible { outline: var(--focus-ring); outline-offset: calc(-1 * var(--border-width)); }
-  .problems-panel { @apply flex min-h-0 flex-col overflow-hidden bg-bg text-fg; }
+  /* A short panel scrolls as a whole, so the list of problems is never squeezed to nothing. */
+  .problems-panel { @apply flex min-h-0 flex-col overflow-y-auto bg-bg text-fg; }
   .problems-panel-header { @apply flex shrink-0 items-center justify-between gap-2 border-b border-line px-3 py-2; }
   .problems-panel-header h2 { @apply m-0 text-label font-semibold; }
   .problems-panel-reviews { @apply shrink-0 border-b border-line px-3 py-2; }
@@ -193,10 +196,10 @@
   .problems-panel-review-list button { @apply min-h-8 min-w-0 text-left; overflow-wrap: anywhere; }
   .problems-panel-header span, .problems-panel-status { @apply text-label text-fg-muted; }
   .problems-panel-status, .problems-panel-error { @apply m-0 px-3 py-2; }
-  .problems-panel-scroll { @apply min-h-0 flex-1 overflow-auto; }
+  .problems-panel-scroll { @apply flex-1 overflow-auto; min-height: calc(3 * var(--row-height)); }
   .problems-panel-scroll:focus-visible { outline: var(--focus-ring); outline-offset: calc(-1 * var(--border-width)); }
   .problems-panel-canvas { @apply relative w-full; }
-  .problems-panel-item { @apply absolute left-0 top-0 w-full border-b border-line px-3 py-2; min-height: calc(3 * var(--row-height)); }
+  .problems-panel-item { @apply absolute left-0 top-0 box-border w-full border-b border-line px-3 py-2; min-height: calc(3 * var(--row-height)); }
   .problems-panel-item[data-opens] { @apply cursor-pointer; }
   .problems-panel-item-heading { @apply flex flex-wrap items-baseline gap-2 text-label; }
   .problems-panel-item-heading strong { @apply text-fg; overflow-wrap: anywhere; }
@@ -208,14 +211,14 @@
   .problems-panel-error { @apply text-danger; }
   .problems-panel-filters { @apply flex shrink-0 flex-wrap gap-2 border-b border-line px-3 py-2 text-label; }
   .problems-panel-filters button[aria-pressed="true"] { @apply underline; }
-  .problems-panel-part { @apply min-h-0 overflow-auto border-t border-line; max-height: 40%; }
+  .problems-panel-part { @apply min-h-0 shrink-0 overflow-auto border-t border-line; max-height: 40%; }
   .problems-panel:is([data-filter="conflicts"], [data-filter="theme"]) .problems-panel-part { @apply flex-1; max-height: none; }
   .problems-panel-section { @apply px-3 py-2 text-label; }
   .problems-panel-section h3 { @apply mb-2 mt-0 text-label font-semibold; }
-  .workspace-drag-ghost { @apply pointer-events-none fixed z-50 rounded-sm border border-line bg-bg-raised px-2 py-1 text-label text-fg shadow; left: 0; top: 0; transform: translateX(-200%); }
-  .workspace-tab-drag-ghost { @apply pointer-events-none rounded-sm border border-line bg-bg-raised px-2 py-1 text-label text-fg shadow; }
+  [data-part="drag-ghost"] { @apply pointer-events-none fixed z-50 rounded-sm border border-line bg-bg-raised px-2 py-1 text-label text-fg shadow; left: 0; top: 0; transform: translateX(-200%); }
+  [data-part="tab-drag-ghost"] { @apply pointer-events-none rounded-sm border border-line bg-bg-raised px-2 py-1 text-label text-fg shadow; }
   @supports (view-transition-scope: all) {
-    .workspace-panel-content { view-transition-scope: all; }
+    [data-part="pane"] { view-transition-scope: all; }
   }
   .workspace-theme {
     --border-width: 1px;
@@ -247,8 +250,11 @@
     --dv-drag-over-background-color: var(--selection);
     --dv-drag-over-border-color: var(--accent);
     --dv-drag-over-border: 2px solid var(--accent);
+    /* Dockview's own themes set this. Without it the list of hidden tabs opens behind the panel. */
+    --dv-overlay-z-index: var(--layer-popover);
   }
   .workspace-theme .dv-tabs-and-actions-container { border-bottom: var(--border-width) solid var(--border-subtle); }
+  .workspace-theme .dv-tabs-overflow-container { border-color: var(--border-subtle); box-shadow: var(--shadow); }
   .workspace-theme .dv-tabs-container { align-items: flex-end; gap: var(--space); padding-inline: calc(3 * var(--space)); }
   /* The open panel's name stands on a thicker piece of the bar's own line. */
   .workspace-theme .dv-tabs-container .dv-tab { height: calc(var(--row-height) + var(--space)); padding-inline: calc(3 * var(--space)); border-bottom: 2px solid transparent; }
@@ -257,26 +263,39 @@
   .workspace-theme .dv-tabs-container .dv-tab { max-width: calc(48 * var(--space)); }
   .workspace-theme .dv-tab .dv-default-tab-content { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .workspace-theme .dv-sash[role="separator"]:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+  /* A view inside a note takes the text column's width and scrolls inside it. Without this its
+     widest row sets the note's width, and the prose stops wrapping. Kept here, out of the entry
+     CSS. */
+  .editor .cm-lp-view-block { contain: inline-size; }
+  .view-block-static-scroll { overflow-x: auto; }
+  /* Dockview draws a tab's focus ring in the divider color, which is transparent here. */
+  .workspace-theme .dv-tab:is(:focus-visible, :has(:focus-visible))::after { outline: var(--focus-ring) !important; outline-offset: -2px !important; }
   /* Declared query tables keep their first identity column pinned while virtual rows recycle. */
   .query-table-shell { @apply flex h-full min-h-0 min-w-0 flex-col overflow-hidden; }
   .query-table-scroll { @apply relative min-h-0 min-w-0 flex-1 overflow-auto bg-bg; }
+  /* The header and every row are separate grids, so their tracks must come from the panel's width
+     alone. Sized to its own words, each row would set its own columns. */
   .query-table-header {
-    @apply sticky top-0 z-[3] grid min-w-full w-max border-b border-line bg-bg-raised;
+    @apply sticky top-0 z-[3] box-border grid w-full border-b border-line bg-bg-raised;
+    min-width: min-content;
+    border-inline-start: 2px solid transparent; /* a row's rule stripe, so columns line up */
   }
   .query-table-header-cell {
-    @apply flex min-w-0 items-center font-semibold text-fg;
+    @apply flex min-w-0 items-center overflow-hidden whitespace-nowrap font-semibold text-fg;
     padding-inline: var(--table-cell-padding);
     height: calc(var(--row-height) + var(--table-header-extra-height));
     border-right: var(--border-width) solid var(--border-subtle);
-    white-space: nowrap;
   }
-  .query-table-canvas { @apply relative min-w-full w-max; }
+  /* text-overflow does nothing on a flex container, so the words sit in their own box. */
+  .query-table-text { @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap; }
+  .query-table-canvas { @apply relative w-full; }
   .query-table-row {
-    @apply absolute left-0 top-0 grid min-w-full w-max;
+    @apply absolute left-0 top-0 box-border grid w-full;
+    min-width: min-content;
     height: var(--row-height);
   }
   .query-table-cell {
-    @apply flex min-w-0 items-center overflow-hidden text-ellipsis whitespace-nowrap text-fg;
+    @apply flex min-w-0 items-center overflow-hidden text-fg;
     padding-inline: var(--table-cell-padding);
     height: var(--row-height);
     border-bottom: var(--border-width) solid var(--border-subtle);
@@ -307,7 +326,7 @@
   .query-list-scroll { @apply relative min-h-0 min-w-0 flex-1 overflow-auto bg-bg; }
   .query-list-canvas { @apply relative min-w-full; }
   .query-list-option {
-    @apply absolute left-0 top-0 grid min-w-full items-center gap-3 px-3 py-2 border-b border-line bg-bg text-left;
+    @apply absolute left-0 top-0 box-border grid min-w-full items-center gap-3 px-3 py-2 border-b border-line bg-bg text-left;
     cursor: pointer;
     grid-template-columns: minmax(8rem, 0.8fr) minmax(0, 1.2fr);
     height: var(--list-row-height);
@@ -332,7 +351,7 @@
   .query-tree-scroll { @apply relative min-h-0 min-w-0 flex-1 overflow-auto bg-bg; }
   .query-tree-canvas { @apply relative min-w-full; }
   .query-tree-item {
-    @apply absolute left-0 top-0 grid min-w-full items-center gap-2 border-b border-line bg-bg px-2 text-left;
+    @apply absolute left-0 top-0 box-border grid min-w-full items-center gap-2 border-b border-line bg-bg px-2 text-left;
     cursor: pointer;
     grid-template-columns: 1.25rem minmax(8rem, 0.8fr) minmax(0, 1.2fr);
     height: var(--tree-row-height);
@@ -340,18 +359,19 @@
   .query-tree-item[aria-selected="true"] { background: var(--selection); box-shadow: inset 3px 0 var(--accent); }
   .query-tree-disclosure { @apply text-center text-fg-muted; }
   .query-tree-entry-group { @apply flex min-w-0 items-center gap-2 overflow-hidden; }
-  .query-tree-entry { @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap font-semibold; }
-  .query-tree-also-under { @apply shrink-0 rounded-md border border-line px-1 text-label text-fg-muted; }
-  .query-tree-inferred { @apply shrink-0 rounded-md border border-dashed border-line px-1 text-label text-fg-muted; }
+  /* The name keeps its width; the marks beside it give way. */
+  .query-tree-entry { @apply max-w-full shrink-0 overflow-hidden text-ellipsis whitespace-nowrap font-semibold; }
+  .query-tree-also-under { @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap rounded-md border border-line px-1 text-label text-fg-muted; }
+  .query-tree-inferred { @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap rounded-md border border-dashed border-line px-1 text-label text-fg-muted; }
   .query-tree-inferred-toggle { @apply flex shrink-0 items-center gap-2 border-b border-line px-2 py-1 text-label text-fg-muted; }
   .query-tree-fields { @apply flex min-w-0 gap-3 overflow-hidden; }
   .query-tree-field { @apply flex min-w-0 items-baseline gap-1 overflow-hidden; }
   .query-tree-field-name { @apply shrink-0 text-label text-fg-muted; }
   .query-tree-field > span:last-child { @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap; }
   .query-tree-empty { @apply m-3 text-fg-muted; }
-  .layout-placeholder { @apply flex h-full min-h-0 flex-col justify-center p-4 text-fg-muted; }
-  .layout-placeholder h2 { @apply m-0 mb-2 font-semibold text-fg; }
-  .layout-placeholder p { @apply m-0; }
+  [data-part="placeholder"] { @apply flex h-full min-h-0 flex-col justify-center p-4 text-fg-muted; }
+  [data-part="placeholder"] h2 { @apply m-0 mb-2 font-semibold text-fg; }
+  [data-part="placeholder"] p { @apply m-0; }
   .saved-view-panel-host { @apply flex h-full min-h-0 min-w-0 flex-col overflow-hidden; }
   .saved-view-panel { @apply flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden; }
   .saved-view-toolbar { @apply flex shrink-0 flex-wrap items-center gap-2 border-b border-line bg-bg-raised px-2 py-1 text-label; }
@@ -422,7 +442,7 @@
 
 /* A choice is drawn here, since a system may paint its own box in its own colors. A value in the
    properties panel, and a dialog about a definition, draw theirs. */
-:root select:not(.property-inspector-control, .definition-dialog select) {
+:root select:not(.property-inspector-control, [data-dialog="definition"] select) {
   padding-inline-end: calc(6 * var(--space));
   border-radius: var(--radius-small);
   appearance: none;
@@ -433,16 +453,16 @@
 /* What a layout does to the frame around the panels. Here, with the workbench, so the startup
    stylesheet stays small: the layout that asks for it is read after this has loaded. */
 @layer shell {
-  .app:has(> .status-bar[data-place="top"]) { grid-template-rows: auto minmax(0, 1fr); grid-template-areas: "status" "workspace"; }
+  [data-part="workbench"]:has(> [data-part="statusbar"][data-place="top"]) { grid-template-rows: auto minmax(0, 1fr); grid-template-areas: "status" "workspace"; }
   /* A hidden bar still comes back to say what is wrong. */
-  .app > .status-bar[data-place="hidden"]:not(:has(> :not(.status-spacer))) { display: none; }
-  .status-bar[data-place="top"] { @apply border-t-0 border-b; }
-  .status-item { @apply inline-flex items-center gap-2; }
-  .status-item:empty { display: none; }
-  .status-item button:not(.link-button) { @apply border-0 bg-transparent p-0 text-label text-fg-muted; }
-  .status-item button:not(.link-button):is(:hover, :focus-visible):not(:disabled) { @apply text-fg underline; }
+  [data-part="workbench"] > [data-part="statusbar"][data-place="hidden"]:not(:has(> :not([data-part="status-spacer"]))) { display: none; }
+  [data-part="statusbar"][data-place="top"] { @apply border-t-0 border-b; }
+  [data-part="status-item"] { @apply inline-flex items-center gap-2; }
+  [data-part="status-item"]:empty { display: none; }
+  [data-part="status-item"] button:not(.link-button) { @apply border-0 bg-transparent p-0 text-label text-fg-muted; }
+  [data-part="status-item"] button:not(.link-button):is(:hover, :focus-visible):not(:disabled) { @apply text-fg underline; }
 }
 @layer editor {
   /* A layout may hide the bar over its notes. It comes back while it holds something to act on. */
-  .workspace[data-note-bar="hidden"] .editor-bar:not(:has([data-state="read_only"], [data-state="error"], [data-state="conflict"], [data-collab="waiting"], [data-collab="unsupported"], .editor-notice)) { display: none; }
+  [data-part="shell"][data-note-bar="hidden"] .editor-bar:not(:has([data-state="read_only"], [data-state="error"], [data-state="conflict"], [data-collab="waiting"], [data-collab="unsupported"], .editor-notice)) { display: none; }
 }

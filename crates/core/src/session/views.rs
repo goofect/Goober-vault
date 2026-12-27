@@ -2,6 +2,19 @@
 
 use super::*;
 
+/// The ID a panel's own query runs under. A panel without an `id` takes one from where it
+/// sits, such as `main:/root:table`, which is no view ID: those run under a digest of it.
+fn panel_view_id(panel_id: &str) -> String {
+    if crate::views::safe_view_id(panel_id) {
+        panel_id.to_string()
+    } else {
+        format!(
+            "panel-{}",
+            &blake3::hash(panel_id.as_bytes()).to_hex()[..16]
+        )
+    }
+}
+
 impl VaultSession {
     /// Runs a typed query against one published index and vault snapshot.
     pub fn query(&self, request: &QueryRequest) -> Result<crate::query::QueryPage> {
@@ -259,7 +272,8 @@ impl VaultSession {
     }
 
     /// New and duplicate layout: a copy of an existing layout under a new ID, created only if the
-    /// ID is free.
+    /// ID is free. The copy gets its own theme and space looks, so changing it leaves the first
+    /// design as it was (REQ-WRK-46).
     pub fn copy_layout_file(
         &self,
         request: crate::layouts::LayoutCopyRequest,
@@ -268,13 +282,21 @@ impl VaultSession {
         let _save = self.shared.save_lock.lock().unwrap();
         let source = crate::layouts::read_layout_bytes(&self.shared.root, &request.source_id)
             .map_err(Error::InvalidQuery)?;
-        let bytes = crate::layouts::copy_layout(
-            &source,
-            &request.source_id,
-            &request.new_id,
-            request.name.as_deref(),
-        )
-        .map_err(Error::InvalidQuery)?;
+        let original = crate::layouts::parse_layout(&source, &request.source_id)
+            .map_err(Error::InvalidQuery)?;
+        let copy = |theme: Option<&str>, looks: &std::collections::BTreeMap<String, String>| {
+            crate::layouts::copy_layout(
+                &source,
+                &request.source_id,
+                &request.new_id,
+                request.name.as_deref(),
+                theme,
+                looks,
+            )
+            .map_err(Error::InvalidQuery)
+        };
+        // Refused before anything else is written.
+        copy(None, &Default::default())?;
         let directory = crate::layouts::ensure_layout_directory(&self.shared.root)?;
         let path = directory.join(format!("{}.json", request.new_id));
         match fs::symlink_metadata(&path) {
@@ -287,6 +309,18 @@ impl VaultSession {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(source) => return Err(Error::Io { path, source }),
         }
+        let name = request
+            .name
+            .as_deref()
+            .filter(|name| (1..=128).contains(&name.trim().len()))
+            .unwrap_or(&request.new_id);
+        let theme = match original.spec.theme.as_deref() {
+            Some(theme) => self.copy_design_theme(theme, name)?,
+            None => None,
+        };
+        let names = crate::layouts::layout_looks(&source).map_err(Error::InvalidQuery)?;
+        let looks = self.copy_space_looks(&names)?;
+        let bytes = copy(theme.as_deref(), &looks)?;
         write_new_layout(&path, &directory, &request.new_id, &bytes)?;
         crate::layouts::read_layout(&self.shared.root, &request.new_id).map_err(Error::InvalidQuery)
     }
@@ -770,7 +804,7 @@ impl VaultSession {
                 _ => None,
             };
             crate::views::SavedViewSpec {
-                id: id.into(),
+                id: panel_view_id(id),
                 name: name.into(),
                 kind,
                 source,
@@ -808,12 +842,17 @@ impl VaultSession {
         };
         let _published = self.shared.published.read().unwrap();
         let vault = self.shared.vault.read().unwrap().clone();
-        self.shared.reader.lock().unwrap().run_saved_view_filtered(
+        let mut result = self.shared.reader.lock().unwrap().run_saved_view_filtered(
             &vault,
             &request_view,
             request.filter.as_deref(),
             &|| false,
-        )
+        )?;
+        // The panel asked by its own ID and checks the answer by it.
+        if result.view_id == panel_view_id(&request.panel_id) {
+            result.view_id = request.panel_id.clone();
+        }
+        Ok(result)
     }
 
     /// Saves a declared panel using its source from the layout file, without receiving its
@@ -868,13 +907,7 @@ impl VaultSession {
                     .as_ref()
                     .map(|action| action.set.as_str())
                     .ok_or_else(|| Error::InvalidQuery("view has no on_drop action".into()))?;
-                let exists = self
-                    .shared
-                    .reader
-                    .lock()
-                    .unwrap()
-                    .direct_property_value(&note_path, &target, key)?
-                    .is_some();
+                let exists = self.has_droppable_property(&note_path, &base, &target, key)?;
                 Ok(
                     match self.patch_property(
                         &note_path,
@@ -942,13 +975,20 @@ impl VaultSession {
                     .or_else(|| target_path.strip_suffix(".MD"))
                     .unwrap_or(&target_path);
                 let link = Value::String(format!("[[{target_name}]]"));
-                let (storage, direct_existing) = {
+                let (storage, indexed) = {
                     let reader = self.shared.reader.lock().unwrap();
                     (
                         reader.field_storage(&source_path, &predicate)?,
+                        // Refuses a value held both in the file and by the app.
                         reader.direct_property_value(&source_path, &target, &predicate)?,
                     )
                 };
+                let authored = if storage.as_deref() == Some("app") {
+                    None
+                } else {
+                    self.markdown_relation(&source_path, &target, &predicate)?
+                };
+                let written = authored.is_some();
                 let registry = crate::predicates::PredicateRegistry::load(&self.shared.root)
                     .map_err(|error| Error::Catalog(error.to_string()))?;
                 let definition = registry.definitions.get(&predicate).ok_or_else(|| {
@@ -1010,10 +1050,10 @@ impl VaultSession {
                 } else {
                     None
                 };
-                let existing = app_state
-                    .as_ref()
-                    .and_then(|(_, state)| state.value.clone())
-                    .or(direct_existing);
+                let existing = match app_state.as_ref() {
+                    Some((_, state)) => state.value.clone().or(indexed),
+                    None => authored,
+                };
                 let existing = existing.filter(|value| !value.is_null());
                 if many && (replace_of.is_some() || replace_app_revision.is_some()) {
                     return Err(Error::InvalidQuery(
@@ -1108,7 +1148,7 @@ impl VaultSession {
                         &base,
                         target,
                         &predicate,
-                        if existing.is_some() {
+                        if written {
                             PropertyPatch::Set(value)
                         } else {
                             PropertyPatch::Add(value)

@@ -21,7 +21,9 @@ pub use edit::{apply_layout_edit, apply_layout_maker_edit, validate_layout_text}
 pub(crate) use ordered::check_unique_members;
 pub use parse::{parse_layout, safe_layout_id};
 pub(crate) use registry::read_layout_bytes;
-pub use registry::{apply_layout_draft_edit, copy_layout, encode_layout_for_save, read_layout};
+pub use registry::{
+    apply_layout_draft_edit, copy_layout, encode_layout_for_save, layout_looks, read_layout,
+};
 
 pub const CURRENT_LAYOUT_FORMAT: u64 = 2;
 
@@ -129,6 +131,12 @@ pub enum LayoutEdit {
     SetLook {
         node_path: LayoutPath,
         look: Option<String>,
+    },
+    /// Gives a space or dock the names the person's own CSS selects it by, or takes them all
+    /// away (REQ-WRK-64). A list the reader would not keep whole changes nothing.
+    SetHooks {
+        node_path: LayoutPath,
+        hooks: Vec<String>,
     },
     /// Says where the status bar sits and what it shows, or leaves both to the app (REQ-WRK-45).
     SetStatus {
@@ -455,6 +463,10 @@ pub enum LayoutNode {
         #[serde(skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         look: Option<String>,
+        /// The names the person gives it, for their own CSS (REQ-WRK-64).
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        #[ts(optional, as = "Option<Vec<String>>")]
+        hooks: Vec<String>,
     },
     Placeholder {
         id: Option<String>,
@@ -518,6 +530,12 @@ pub enum LayoutPanelEntry {
         raw: Value,
     },
     Links {
+        id: String,
+        name: String,
+        #[ts(type = "unknown")]
+        raw: Value,
+    },
+    Relations {
         id: String,
         name: String,
         #[ts(type = "unknown")]
@@ -694,6 +712,7 @@ impl LayoutPanelEntry {
             Self::Tags { .. } => "tags",
             Self::Outline { .. } => "outline",
             Self::Links { .. } => "links",
+            Self::Relations { .. } => "relations",
             Self::Buttons { .. } => "buttons",
             Self::Heading { .. } => "heading",
             Self::Text { .. } => "text",
@@ -719,6 +738,7 @@ impl LayoutPanelEntry {
             | Self::Tags { id, .. }
             | Self::Outline { id, .. }
             | Self::Links { id, .. }
+            | Self::Relations { id, .. }
             | Self::Buttons { id, .. }
             | Self::Heading { id, .. }
             | Self::Text { id, .. }
@@ -744,6 +764,7 @@ impl LayoutPanelEntry {
             | Self::Tags { name, .. }
             | Self::Outline { name, .. }
             | Self::Links { name, .. }
+            | Self::Relations { name, .. }
             | Self::Buttons { name, .. }
             | Self::Heading { name, .. }
             | Self::Text { name, .. }
@@ -769,6 +790,7 @@ impl LayoutPanelEntry {
             | Self::Tags { raw, .. }
             | Self::Outline { raw, .. }
             | Self::Links { raw, .. }
+            | Self::Relations { raw, .. }
             | Self::Buttons { raw, .. }
             | Self::Heading { raw, .. }
             | Self::Text { raw, .. }
@@ -817,6 +839,7 @@ impl LayoutPanelEntry {
             | Self::Tags { name, .. }
             | Self::Outline { name, .. }
             | Self::Links { name, .. }
+            | Self::Relations { name, .. }
             | Self::Buttons { name, .. }
             | Self::Heading { name, .. }
             | Self::Text { name, .. }

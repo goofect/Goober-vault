@@ -4,7 +4,7 @@
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-vi.mock("./features/workspace/Workspace", () => ({ Workspace: () => <div class="workspace" /> }));
+vi.mock("./features/workspace/Workspace", () => ({ Workspace: () => <div data-part="shell" /> }));
 
 import { App } from "./App";
 import { Sidebar } from "./features/sidebar/Sidebar";
@@ -27,9 +27,9 @@ afterEach(() => {
 });
 
 it.each([
-  ["workbench", ".app", () => <App />],
-  ["statusbar", ".status-bar", () => <App />],
-  ["palette", "dialog.command-palette", () => <App />],
+  ["workbench", "[data-part=workbench]", () => <App />],
+  ["statusbar", "[data-part=statusbar]", () => <App />],
+  ["palette", "dialog[data-dialog]", () => <App />],
   ["sidebar", "nav.sidebar", () => <Sidebar />],
   ["editor", ".editor", () => <Editor path="Alpha.md" backend={{} as never} vaultKey="alpha" scope="/a" />],
   ["titlebar", ".editor-bar", () => <Editor path="Alpha.md" backend={{} as never} vaultKey="alpha" scope="/a" />],

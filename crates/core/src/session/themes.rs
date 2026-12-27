@@ -46,13 +46,27 @@ impl VaultSession {
     /// replaces a file.
     pub fn create_theme(&self, name: &str, copy_of: Option<&str>) -> Result<ThemeDocument> {
         self.writable()?;
+        let _save = self.shared.save_lock.lock().unwrap();
+        self.create_theme_locked(name, copy_of)
+    }
+
+    /// A copy of a layout's theme named `name`, and its id. None when there is no such theme
+    /// to copy. The caller holds the save lock.
+    pub(crate) fn copy_design_theme(&self, id: &str, name: &str) -> Result<Option<String>> {
+        match self.theme_file(id) {
+            Ok(_) => Ok(Some(self.create_theme_locked(name, Some(id))?.id)),
+            Err(Error::StalePlan(_)) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn create_theme_locked(&self, name: &str, copy_of: Option<&str>) -> Result<ThemeDocument> {
         let name = name.trim();
         if name.is_empty() || name.len() > 128 {
             return Err(Error::InvalidQuery(
                 "A theme needs a short, non-empty name.".into(),
             ));
         }
-        let _save = self.shared.save_lock.lock().unwrap();
         let directory =
             crate::catalog::ensure_vault_dir(&self.shared.root, Path::new(".notes-app/themes"))?;
         let stem = theme_stem(name);

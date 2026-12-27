@@ -5,9 +5,10 @@ import { createSignal } from "solid-js";
 import { errorText, host } from "../../host";
 import type { FreeFormCssLoad } from "../../host";
 import { notifyAppearanceChanged } from "../../state/appearance";
+import { installGuard } from "./guard";
 import { setState } from "../../state/vault";
 
-const nothing: FreeFormCssLoad = { enabled: false, safe_start: false, css: "", hash: "", keep_previous: false };
+const nothing: FreeFormCssLoad = { enabled: false, safe_start: false, css: "", theme_css: "", hash: "", keep_previous: false };
 
 let applied: { hash: string; sheet: CSSStyleSheet } | null = null;
 /** The version whose line heights moved, so a reload does not measure it again. */
@@ -17,7 +18,12 @@ const [cssOn, setCssOn] = createSignal(false);
 /** This device applies the vault's own stylesheet. */
 export const freeFormCssOn = cssOn;
 
-const layered = (css: string) => `@layer user-override {\n${css}\n}`;
+// Its own way back, which the stylesheet cannot reach (REQ-WRK-63).
+installGuard(() => applied !== null, () => void setFreeFormCssEnabled(false).catch((error: unknown) =>
+  setState("error", `Free-form CSS could not be turned off: ${errorText(error)}`)));
+
+/** The theme's own file goes under the vault's, whatever their selectors. */
+const layered = ({ theme_css, css }: FreeFormCssLoad) => `@layer theme-css {\n${theme_css}\n}\n@layer user-override {\n${css}\n}`;
 
 function show(next: { hash: string; sheet: CSSStyleSheet } | null): void {
   const others = document.adoptedStyleSheets.filter((sheet) => sheet !== applied?.sheet);
@@ -30,7 +36,7 @@ function show(next: { hash: string; sheet: CSSStyleSheet } | null): void {
 
 /** Resolves once the workbench and the palette are on screen and painted. */
 async function workbenchPainted(current: () => boolean): Promise<void> {
-  const up = () => document.querySelector(".workspace-shell") && document.querySelector('[data-part="palette"]');
+  const up = () => document.querySelector("[data-part=shell]") && document.querySelector('[data-part="palette"]');
   while (current() && !up()) await new Promise((resolve) => setTimeout(resolve, 50));
   await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 }
@@ -38,7 +44,7 @@ async function workbenchPainted(current: () => boolean): Promise<void> {
 /** False when the file is on but this version of it was not kept. */
 async function apply(loaded: FreeFormCssLoad, current: () => boolean): Promise<boolean> {
   setCssOn(loaded.enabled);
-  if (!loaded.enabled || (!loaded.css && !loaded.keep_previous)) {
+  if (!loaded.enabled || (!loaded.css && !loaded.theme_css && !loaded.keep_previous)) {
     show(null);
     return true;
   }
@@ -49,11 +55,11 @@ async function apply(loaded: FreeFormCssLoad, current: () => boolean): Promise<b
   const { lineHeightsMove } = await import("../workspace/Workspace");
   if (!current()) return true;
   const sheet = new CSSStyleSheet();
-  sheet.replaceSync(layered(loaded.css));
+  sheet.replaceSync(layered(loaded));
   const previous = applied;
   show({ hash: loaded.hash, sheet });
   // Measured and taken back before the browser paints, so a refused version never shows.
-  const kept = !lineHeightsMove(loaded.css, sheet);
+  const kept = !lineHeightsMove(loaded.theme_css + loaded.css, sheet);
   if (!kept) {
     show(previous);
     refused = loaded.hash;

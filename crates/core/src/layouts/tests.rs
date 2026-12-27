@@ -402,7 +402,7 @@ fn sidebar_lists_are_panel_kinds_that_need_nothing_chosen() {
         "format": 2,
         "id": "main",
         "root": { "tabs": [
-            { "kind": "search" }, { "kind": "tags" }, { "kind": "outline" }, { "kind": "links" },
+            { "kind": "search" }, { "kind": "tags" }, { "kind": "outline" }, { "kind": "links" }, { "kind": "relations" },
             { "kind": "tags", "source": { "tag": "Alpha" } }
         ] }
     }));
@@ -410,8 +410,11 @@ fn sidebar_lists_are_panel_kinds_that_need_nothing_chosen() {
         panic!("root should be tabs");
     };
     let kinds: Vec<_> = panels.iter().map(LayoutPanelEntry::kind).collect();
-    assert_eq!(kinds[..4], ["search", "tags", "outline", "links"]);
-    assert!(matches!(&panels[4], LayoutPanelEntry::Placeholder { .. }));
+    assert_eq!(
+        kinds[..5],
+        ["search", "tags", "outline", "links", "relations"]
+    );
+    assert!(matches!(&panels[5], LayoutPanelEntry::Placeholder { .. }));
     assert_eq!(document.diagnostics.len(), 1);
 }
 
@@ -931,7 +934,15 @@ fn duplicate_json_members_are_rejected_before_a_rewrite_can_drop_them() {
 #[test]
 fn copying_layouts_changes_identity_and_name_without_reordering_unknown_members() {
     let bytes = br#"{"format":2,"id":"main","future":"keep","root":{"tabs":[{"name":"item","kind":"list","source":{"folder":"/"}}]}}"#;
-    let copied = copy_layout(bytes, "main", "entry", Some("Alpha")).unwrap();
+    let copied = copy_layout(
+        bytes,
+        "main",
+        "entry",
+        Some("Alpha"),
+        None,
+        &Default::default(),
+    )
+    .unwrap();
     let document = parse_layout(&copied, "entry").unwrap();
 
     assert_eq!(document.spec.id, "entry");
@@ -2531,6 +2542,45 @@ fn a_look_is_given_to_a_space_and_taken_away() {
 }
 
 #[test]
+fn a_space_is_given_names_and_has_them_taken_away() {
+    let file = arranged_file();
+    let set = |path: Value, hooks: Value| {
+        arrange(
+            &file,
+            json!({ "op": "set_hooks", "node_path": path, "hooks": hooks }),
+        )
+        .unwrap()
+    };
+    let edited = set(
+        json!(["root", "children", 0]),
+        json!(["alpha", "bravo", "alpha"]),
+    );
+    assert_eq!(
+        edited["root"]["children"][0]["hooks"],
+        json!(["alpha", "bravo"])
+    );
+    let again = arrange(
+        &edited,
+        json!({ "op": "set_hooks", "node_path": ["root", "children", 0], "hooks": [] }),
+    )
+    .unwrap();
+    assert_eq!(again, file);
+    assert_eq!(
+        set(json!(["docks", "right"]), json!(["alpha"]))["docks"]["right"]["hooks"],
+        json!(["alpha"])
+    );
+    let nine = json!(["a", "b", "c", "d", "e", "f", "g", "h", "i"]);
+    for (path, hooks) in [
+        (json!(["root"]), json!(["alpha"])),
+        (json!(["root", "children", 2]), json!(["alpha"])),
+        (json!(["root", "children", 0]), json!(["alpha", "Not one"])),
+        (json!(["root", "children", 0]), nine),
+    ] {
+        assert_eq!(set(path, hooks), file);
+    }
+}
+
+#[test]
 fn arranging_writes_lines_and_leaves_looks_on_their_spaces() {
     let mut file = arranged_file();
     file["root"]["children"][0]["look"] = json!("quiet");
@@ -2840,4 +2890,144 @@ fn the_contrasting_designs_load_with_nothing_to_report() {
             document.diagnostics
         );
     }
+}
+
+/// A part the app cannot read is shown as a placeholder. Arranging around it has to keep saving.
+#[test]
+fn a_part_the_app_cannot_read_moves_as_it_is() {
+    let unreadable = [
+        json!({ "type": "tabs", "tabs": [{ "kind": "editor" }] }),
+        json!({ "type": "row", "children": [] }),
+        json!({ "type": "column", "children": "editor" }),
+        json!({ "type": "row" }),
+        json!({ "type": 5 }),
+        json!(null),
+        json!("editor"),
+    ];
+    for node in unreadable {
+        let file = json!({
+            "format": 2, "id": "main",
+            "root": { "type": "row", "children": [{ "tabs": [{ "kind": "editor" }] }, node] }
+        });
+        let edited = arrange(
+            &file,
+            json!({
+                "op": "arrange",
+                "root": { "node": "split", "from": ["root"], "direction": "row", "weights": [1, 1], "children": [
+                    { "node": "unknown", "from": ["root", "children", 1] },
+                    { "node": "tabs", "from": ["root", "children", 0], "panels": [
+                        { "panel": "keep", "from": ["root", "children", 0, "tabs", 0] }
+                    ] }
+                ] },
+                "docks": []
+            }),
+        )
+        .unwrap();
+        assert_eq!(edited["root"]["children"][0], node, "{node}");
+        assert_eq!(
+            edited["root"]["children"][1]["tabs"][0]["kind"], "editor",
+            "{node}"
+        );
+    }
+}
+
+/// `12.0` is a whole number, and the editor that wrote it may not be this app.
+#[test]
+fn a_floating_piece_written_with_decimal_points_is_the_same_piece() {
+    let file = json!({
+        "format": 2, "id": "main",
+        "root": { "tabs": [] },
+        "floating": [{ "tabs": [{ "kind": "editor" }], "x": 12.0, "y": 8.0, "width": 300.0, "height": 200.0, "group": 1.0 }]
+    });
+    let document = parse(file.clone());
+    assert_eq!(document.diagnostics, []);
+    assert_eq!(document.spec.floating.len(), 1);
+    assert_eq!(document.spec.floating[0].place.x, 12);
+
+    let moved = arrange(
+        &file,
+        json!({
+            "op": "arrange",
+            "root": { "node": "tabs", "from": ["root"], "panels": [] },
+            "docks": [],
+            "floating": [{
+                "from": ["floating", 0],
+                "panels": [{ "panel": "keep", "from": ["floating", 0, "tabs", 0] }],
+                "place": { "x": 40, "y": 8, "width": 300, "height": 200, "anchor": "top-left", "bare": false, "group": 1 }
+            }]
+        }),
+    )
+    .unwrap();
+    assert_eq!(moved["floating"].as_array().unwrap().len(), 1, "{moved}");
+    assert_eq!(moved["floating"][0]["x"], 40);
+}
+
+/// Numbers that are not a place stay in the file, reported and not shown.
+#[test]
+fn a_floating_piece_with_a_fraction_or_a_huge_number_is_reported_and_kept() {
+    for x in [
+        json!(12.5),
+        json!(-1.0),
+        json!(1e18),
+        json!(10_001),
+        json!("12"),
+    ] {
+        let file = json!({
+            "format": 2, "id": "main",
+            "root": { "tabs": [] },
+            "floating": [{ "tabs": [{ "kind": "editor" }], "x": x, "y": 0, "width": 300, "height": 200 }]
+        });
+        let document = parse(file.clone());
+        assert_eq!(document.spec.floating.len(), 0, "{x}");
+        assert_eq!(
+            document.diagnostics[0].code, "layout_floating_invalid",
+            "{x}"
+        );
+        let edited = arrange(
+            &file,
+            json!({ "op": "arrange", "root": { "node": "tabs", "from": null, "panels": [] }, "docks": [] }),
+        )
+        .unwrap();
+        assert_eq!(edited["floating"], file["floating"], "{x}");
+    }
+}
+
+#[test]
+fn a_space_a_dock_and_a_floating_piece_carry_the_names_a_person_gives_them() {
+    let document = parse_layout(
+        br#"{
+            "format": 2, "id": "main",
+            "root": { "type": "row", "children": [
+                { "tabs": [{ "kind": "editor" }], "hooks": ["alpha", "bravo-2", "alpha"] },
+                { "tabs": [{ "kind": "outline" }], "hooks": ["Upper", "charlie"] },
+                { "tabs": [{ "kind": "tags" }], "hooks": "delta" }
+            ] },
+            "docks": { "left": { "tabs": [{ "kind": "file_tree" }], "hooks": ["echo"] } },
+            "floating": [{ "tabs": [{ "kind": "links" }], "x": 0, "y": 0, "width": 200, "height": 200, "hooks": ["foxtrot"] }]
+        }"#,
+        "main",
+    )
+    .unwrap();
+    let hooks_of = |node: &LayoutNode| match node {
+        LayoutNode::Tabs { hooks, .. } => hooks.clone(),
+        _ => panic!("expected tabs"),
+    };
+    let LayoutNode::Split { children, .. } = &document.spec.root else {
+        panic!("expected a split");
+    };
+    assert_eq!(hooks_of(&children[0].node), ["alpha", "bravo-2"]);
+    assert_eq!(hooks_of(&children[1].node), ["charlie"]);
+    assert!(hooks_of(&children[2].node).is_empty());
+    assert_eq!(hooks_of(&document.spec.docks[0].root), ["echo"]);
+    assert_eq!(hooks_of(&document.spec.floating[0].root), ["foxtrot"]);
+    let reported = document
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == "layout_hooks_invalid")
+        .map(|diagnostic| diagnostic.path.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        reported,
+        ["/root/children/1/hooks", "/root/children/2/hooks"]
+    );
 }

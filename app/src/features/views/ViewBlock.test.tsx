@@ -345,6 +345,7 @@ describe("view blocks", () => {
     const { container } = mount(load, { mode: "static" });
     await settle();
     expect(container.querySelectorAll(".view-block-static-table tbody tr")).toHaveLength(20);
+    expect(container.querySelector(".view-block-static-scroll > .view-block-static-table")).not.toBeNull();
     expect(container.querySelector<HTMLElement>(".view-block-static-table tbody tr")?.getAttribute("data-style")).toBe("static-row");
     expect(container.querySelector(".view-block-more")?.textContent).toBe("6 more entries");
     expect(container.querySelector('[role="grid"], button')).toBeNull();

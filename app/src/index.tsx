@@ -10,6 +10,8 @@ import { loadSplitCheck } from "./features/editor/splitCheck";
 import { loadActiveTheme } from "./features/theme/apply";
 import { refreshThemes } from "./features/theme/themeChoice";
 import { handleLooksEvent, refreshLooks } from "./features/looks/looks";
+import { handleFoldersEvent, refreshFolders } from "./features/folders/noteFolders";
+import { restoreAppearance } from "./state/appearance";
 import { applyGuards } from "./state/guards";
 import { applyIconNames } from "./state/iconNames";
 import { setVaultLifecycle } from "./state/lifecycle";
@@ -31,12 +33,14 @@ setVaultLifecycle({
       loadActiveTheme(true),
       refreshThemes(),
       refreshLooks(true),
+      refreshFolders(true),
       import("./features/theme/freeFormCss").then((css) => css.loadFreeFormCss(true)),
     ]);
   },
 });
 
 installKeys();
+restoreAppearance();
 applyGuards();
 applyIconNames();
 guardFileDrops(window);
@@ -71,6 +75,7 @@ requestAnimationFrame(() =>
       dispatchToEditors(event);
       handleCatalogEvent(event);
       handleLooksEvent(event);
+      handleFoldersEvent(event);
       void handleVaultEvent(event);
     })
       .then(() => reopenLastFolder())

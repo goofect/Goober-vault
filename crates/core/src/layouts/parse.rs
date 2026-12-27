@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
-use super::arrange::{parse_layout_keep, parse_layout_line, parse_layout_look};
+use super::arrange::{parse_layout_hooks, parse_layout_keep, parse_layout_line, parse_layout_look};
 use super::parse_panel::{
     node_placeholder, parse_layout_theme, parse_note_bar, parse_panel, parse_status,
 };
@@ -233,6 +233,7 @@ pub(super) fn parse_docks(
             panels,
             keep: None,
             look: None,
+            hooks: parse_layout_hooks(object, &path, diagnostics),
         };
         parsed.push(LayoutDock {
             id,
@@ -263,7 +264,12 @@ pub(super) fn valid_floating_place(place: &LayoutFloatingPlace) -> bool {
 pub(super) fn floating_place(value: &Value) -> Option<LayoutFloatingPlace> {
     let object = value.as_object()?;
     object.get("tabs")?.as_array()?;
-    let number = |member: &str| u32::try_from(object.get(member)?.as_u64()?).ok();
+    // `12.0` is the same place as `12`, and the plan drawn in the window reads it so.
+    let number = |member: &str| {
+        let value = object.get(member)?.as_f64()?;
+        (value.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(&value))
+            .then_some(value as u32)
+    };
     let anchor = match object.get("anchor") {
         None => LayoutAnchor::default(),
         Some(anchor) => LayoutAnchor::deserialize(anchor).ok()?,
@@ -338,6 +344,10 @@ pub(super) fn parse_floating(
         let look = value
             .as_object()
             .and_then(|object| parse_layout_look(object, &path, diagnostics));
+        let hooks = value
+            .as_object()
+            .map(|object| parse_layout_hooks(object, &path, diagnostics))
+            .unwrap_or_default();
         parsed.push(LayoutFloating {
             place,
             root: LayoutNode::Tabs {
@@ -345,6 +355,7 @@ pub(super) fn parse_floating(
                 panels,
                 keep: None,
                 look,
+                hooks,
             },
         });
     }
@@ -443,11 +454,13 @@ pub(super) fn parse_node(
             .collect();
         let keep = parse_layout_keep(object, path, diagnostics);
         let look = parse_layout_look(object, path, diagnostics);
+        let hooks = parse_layout_hooks(object, path, diagnostics);
         return LayoutNode::Tabs {
             id,
             panels,
             keep,
             look,
+            hooks,
         };
     }
     let Some(type_name) = type_name else {

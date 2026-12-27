@@ -1,4 +1,4 @@
-.migration-sheet { max-width: min(48rem, 90vw); }
+[data-dialog="migration"] { max-width: min(48rem, 90vw); }
 .migration-error { color: var(--danger); }
 
 .migration-list,
@@ -23,7 +23,7 @@
 }
 
 .migration-plan:focus-visible,
-.migration-sheet button:focus-visible,
+[data-dialog="migration"] button:focus-visible,
 .migration-files summary:focus-visible {
   outline: var(--focus-ring);
   outline-offset: calc(var(--space) / 2);
@@ -32,7 +32,7 @@
 .migration-files li { padding: calc(var(--space) / 2) 0; overflow-wrap: anywhere; }
 .migration-files code { white-space: pre-wrap; }
 
-.migration-sheet button {
+[data-dialog="migration"] button {
   min-height: var(--field-height);
   padding: 0 calc(3 * var(--space));
   border: var(--border-width) solid var(--border-subtle);
@@ -42,7 +42,7 @@
   cursor: pointer;
 }
 
-.migration-sheet button:disabled {
+[data-dialog="migration"] button:disabled {
   cursor: not-allowed;
   opacity: 0.6;
 }

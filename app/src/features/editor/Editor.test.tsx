@@ -12,9 +12,9 @@ const host = vi.hoisted(() => ({
   liveOpen: vi.fn(async (_k: string, _p: string, revision: number, source = "") => ({
     revision,
     blocks: [],
-    view_blocks: [...source.matchAll(/^(?: {0,3})(?:`{3,}|~{3,})[^\S\r\n]*view(?:\s|$)/gm)].map((match) => match.index!),
+    pages: [], view_blocks: [...source.matchAll(/^(?: {0,3})(?:`{3,}|~{3,})[^\S\r\n]*view(?:\s|$)/gm)].map((match) => match.index!),
   })),
-  liveEdit: vi.fn(async (_k: string, revision: number) => ({ revision, blocks: [], view_blocks: [] as number[] })),
+  liveEdit: vi.fn(async (_k: string, revision: number) => ({ revision, blocks: [], pages: [], view_blocks: [] as number[] })),
   liveClose: vi.fn(async () => {}),
   noteIdentityId: vi.fn(async () => null),
   noteSchemaIds: vi.fn(async () => [] as string[]),
@@ -88,20 +88,33 @@ describe("Editor looks", () => {
     expect(editor.hasAttribute("data-style")).toBe(false);
     ownRules.show({ tags: "late", variables: { "--rule-accent": "red" } });
     adoptLooks({
-      looks: [{ target: "note", name: "plain", by_hand: null, values: [{ property: "background-color", value: "#102040" }] }],
+      looks: [{ target: "note", name: "plain", by_hand: null, dark: [], values: [{ property: "background-color", value: "#102040" }] }],
       notes: { "Alpha.md": "plain", "Beta.md": "other" },
+      css: "",
     });
     expect(editor.dataset.style).toBe("late plain");
+    // The look alone, which is what its block selects, so a rule's tag of the same name cannot.
+    expect(editor.dataset.look).toBe("plain");
     expect(editor.hasAttribute("data-own-colors")).toBe(true);
+    expect(editor.hasAttribute("data-own-paper")).toBe(true);
     expect(editor.style.getPropertyValue("--rule-accent")).toBe("red");
     expect(editor.hasAttribute("data-own-font")).toBe(false);
     adoptLooks({
-      looks: [{ target: "note", name: "plain", by_hand: null, values: [{ property: "font-family", value: "Georgia" }] }],
+      looks: [{ target: "note", name: "plain", by_hand: null, dark: [], values: [{ property: "font-family", value: "Georgia" }] }],
       notes: { "Alpha.md": "plain" },
+      css: "",
     });
     expect(editor.hasAttribute("data-own-font")).toBe(true);
     expect(editor.hasAttribute("data-own-colors")).toBe(false);
-    adoptLooks({ looks: [], notes: {} });
+    // A text color alone brings no paper, so what floats over the note still needs a surface.
+    adoptLooks({
+      looks: [{ target: "note", name: "plain", by_hand: null, dark: [], values: [{ property: "color", value: "#102040" }] }],
+      notes: { "Alpha.md": "plain" },
+      css: "",
+    });
+    expect(editor.hasAttribute("data-own-colors")).toBe(true);
+    expect(editor.hasAttribute("data-own-paper")).toBe(false);
+    adoptLooks({ looks: [], notes: {}, css: "" });
     ownRules.show({ variables: {} });
     expect(editor.hasAttribute("data-style")).toBe(false);
     expect(editor.hasAttribute("data-own-colors")).toBe(false);
@@ -160,6 +173,21 @@ describe("Editor constructor triggers", () => {
 
     expect(onFollowLink).toHaveBeenCalledOnce();
     expect(onFollowLink).toHaveBeenCalledWith("Missing", 6, false);
+  });
+
+  it("does not follow a link for a click past the end of its line", async () => {
+    const onFollowLink = vi.fn();
+    // CodeMirror's own mouse selection measures text, which jsdom cannot.
+    Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
+    const { view } = await open("Alpha.md", "See [[Missing|the link]]", () => 1, { onFollowLink });
+    await vi.waitFor(() => expect(document.querySelector(".cm-lp-link")).not.toBeNull());
+    // Right of the text, the pointer is on the line itself and the nearest position is its end,
+    // which is also where the link ends.
+    view.posAtCoords = () => view.state.doc.length;
+    const event = new MouseEvent("mousedown", { button: 0, bubbles: true, cancelable: true });
+    view.contentDOM.querySelector(".cm-line")!.dispatchEvent(event);
+
+    expect(onFollowLink).not.toHaveBeenCalled();
   });
 
   it("opens /instantiate for the named schema and removes the command only after creation", async () => {
@@ -229,7 +257,7 @@ describe("Editor view blocks", () => {
     await vi.waitFor(() => expect(widget()).toBeDefined());
     const before = widget();
     host.liveEdit.mockImplementationOnce(async (_key: string, revision: number) =>
-      ({ revision, blocks: [], view_blocks: [0] }));
+      ({ revision, blocks: [], pages: [], view_blocks: [0] }));
 
     view.dispatch({ changes: { from: source.length, insert: " more" } });
     expect(widget()).toBe(before); // the parse is stale here

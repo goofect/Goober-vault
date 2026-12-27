@@ -3,6 +3,18 @@ import { host } from "../../host";
 import type { ThemeDiagnostic, ThemeLoad } from "../../host";
 
 const STYLE_ID = "active-theme-tokens";
+/** What a theme may say about one part of the window (crates/core/src/theme/parts.rs). */
+const PART_SETTING = /^--(?:space|tab|bar|menu)-(?:ink|font|size|weight|radius|pad|border|border-style|border-color)$/;
+const [themeParts, setThemeParts] = createSignal<ReadonlySet<string>>(new Set());
+/** The settings of parts that the drawn theme has, such as `tab-ink`. */
+export { themeParts };
+
+/** What the theme sets on the status bar or the menus, so that what is in them can follow
+ *  (workspace.css). */
+export function dressOf(part: "bar" | "menu") {
+  const sets = (what: string) => (themeParts().has(`${part}-${what}`) ? "" : undefined);
+  return { "data-own-colors": sets("ink"), "data-own-size": sets("size") };
+}
 const SELECTOR = ":root[data-active-theme]";
 let themeLoadGeneration = 0;
 const [activeThemeWarnings, setActiveThemeWarnings] = createSignal<ThemeDiagnostic[]>([]);
@@ -33,18 +45,21 @@ const MATERIALS: Readonly<Record<string, string>> = {
   "--pressed-shadow": "pressed",
   "--press-offset": "press",
   "--heading-glow": "glow",
+  "--tab-paint": "tab",
 };
 
 /** Flags the root with what the theme paints, and loads the rules only then. */
 function showMaterials(sets: (Record<string, string> | undefined)[]): void {
-  const flags = new Set(sets.flatMap((set) => Object.keys(set ?? {})).flatMap((name) => MATERIALS[name] ?? []));
+  const names = sets.flatMap((set) => Object.keys(set ?? {}));
+  const flags = new Set(names.flatMap((name) => MATERIALS[name] ?? []));
+  const parts = new Set(names.filter((name) => PART_SETTING.test(name)).map((name) => name.slice(2)));
+  setThemeParts(parts);
   const root = document.documentElement;
-  if (flags.size === 0) {
-    delete root.dataset.materials;
-    return;
+  for (const [key, values] of [["materials", flags], ["themeParts", parts]] as const) {
+    if (values.size === 0) delete root.dataset[key];
+    else root.dataset[key] = [...values].join(" ");
   }
-  root.dataset.materials = [...flags].join(" ");
-  void import("../../styles/themeMaterials.css");
+  if (flags.size || parts.size) void import("../../styles/themeMaterials.css");
 }
 
 function tokenLayer(style: HTMLStyleElement): CSSGroupingRule {

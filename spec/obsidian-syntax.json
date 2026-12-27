@@ -24,6 +24,20 @@
       ]
     },
     {
+      "name": "aliased links in a table escape their bar",
+      "markdown": "| a | b |\n|---|---|\n| [[Note\\|alias]] | [[Folder/Other\\|300]] |",
+      "links": [
+        [
+          "wikilink",
+          "Note"
+        ],
+        [
+          "wikilink",
+          "Folder/Other"
+        ]
+      ]
+    },
+    {
       "name": "embeds",
       "markdown": "![[diagram.png]]\n\n![[Note#Section|shown]]",
       "links": [
@@ -295,6 +309,64 @@
         [
           "two",
           "list_item"
+        ]
+      ]
+    },
+    {
+      "name": "typed links name what follows the relation",
+      "markdown": "It [[supports:: Alpha]] and [[is part of::Folder/Beta#Goals|the goals]].\n\n- ![[quotes:: Gamma]]",
+      "links": [
+        [
+          "wikilink",
+          "Alpha"
+        ],
+        [
+          "wikilink",
+          "Folder/Beta#Goals"
+        ],
+        [
+          "embed",
+          "Gamma"
+        ]
+      ],
+      "relations": [
+        [
+          "supports",
+          "Alpha"
+        ],
+        [
+          "is part of",
+          "Folder/Beta#Goals"
+        ],
+        [
+          "quotes",
+          "Gamma"
+        ]
+      ]
+    },
+    {
+      "name": "colons that state no relation",
+      "markdown": "[[My scheme:alpha|Alpha]] [[Note#a::b]] [[My a.b:: c]] [[Beta|is x:: y]] [[Left empty:: ]]",
+      "links": [
+        [
+          "wikilink",
+          "My scheme:alpha"
+        ],
+        [
+          "wikilink",
+          "Note#a::b"
+        ],
+        [
+          "wikilink",
+          "My a.b:: c"
+        ],
+        [
+          "wikilink",
+          "Beta"
+        ],
+        [
+          "wikilink",
+          "Left empty::"
         ]
       ]
     }

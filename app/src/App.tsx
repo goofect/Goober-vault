@@ -1,6 +1,7 @@
 import { ContextMenu } from "./features/file-tree/ContextMenu";
 import { CommandPalette } from "./features/commands/CommandPalette";
 import { StatusBar } from "./features/metrics/StatusBar";
+import { folderDialogFor } from "./features/folders/noteFolders";
 import { followLayoutTheme } from "./features/theme/layoutTheme";
 import { statusPlace } from "./features/metrics/statusSetting";
 import { lazy, Show, Suspense } from "solid-js";
@@ -10,7 +11,6 @@ import { libraryOpen } from "./features/library/state";
 import { lookPanelFor } from "./features/looks/looks";
 import { themeEditorOpen } from "./features/theme/editorOpen";
 import { arrangeOpen } from "./features/arrange/arrangeState";
-import { layoutMakerOpen } from "./features/workspace/layoutMakerState";
 
 const Arrange = lazy(() => import("./features/arrange/Arrange").then(({ Arrange: component }) => ({ default: component })));
 const Workspace = lazy(() => import("./features/workspace/Workspace").then(({ Workspace: component }) => ({ default: component })));
@@ -20,8 +20,8 @@ const DefineTypeDialog = lazy(() => import("./features/definitions/DefineTypeDia
 const NewConceptDialog = lazy(() => import("./features/definitions/NewConceptDialog").then(({ NewConceptDialog: component }) => ({ default: component })));
 const ExtractDialog = lazy(() => import("./features/extract/ExtractDialog").then(({ ExtractDialog: component }) => ({ default: component })));
 const LayoutEditor = lazy(() => import("./features/workspace/LayoutEditor").then(({ LayoutEditor: component }) => ({ default: component })));
-const LayoutMaker = lazy(() => import("./features/workspace/LayoutMaker").then(({ LayoutMaker: component }) => ({ default: component })));
 const ThemeEditor = lazy(() => import("./features/theme/editor/ThemeEditor").then(({ ThemeEditor: component }) => ({ default: component })));
+const FolderDialog = lazy(() => import("./features/folders/FolderDialog").then(({ FolderDialog: component }) => ({ default: component })));
 const LookPanel = lazy(() => import("./features/looks/LookPanel").then(({ LookPanel: component }) => ({ default: component })));
 const LibraryDrawer = lazy(() => import("./features/library/LibraryDrawer").then(({ LibraryDrawer: component }) => ({ default: component })));
 
@@ -29,28 +29,24 @@ export function App() {
   followLayoutTheme();
   return (
     <div
-      class="app"
       data-part="workbench"
       aria-busy={state.opening}
+      data-layout={state.activeLayoutId ?? undefined}
       data-library-open={libraryOpen() ? "" : undefined}
-      data-layout-maker-open={layoutMakerOpen() ? "" : undefined}
       data-look-open={lookPanelFor() || themeEditorOpen() ? "" : undefined}
     >
+      {/* Behind everything and empty: a theme's or a person's own CSS paints it (REQ-WRK-62). */}
+      <div data-layer="backdrop" aria-hidden="true" />
       {/* Before the workspace when on top, so reading and Tab order match what is seen. */}
       <Show when={statusPlace() === "top"}>
         <StatusBar />
       </Show>
-      <Suspense fallback={<div class="workspace" aria-label="Workspace" aria-busy="true" />}>
+      <Suspense fallback={<div data-part="shell" aria-label="Workspace" aria-busy="true" />}>
         <Workspace />
       </Suspense>
       <Show when={arrangeOpen()}>
         <Suspense>
           <Arrange />
-        </Suspense>
-      </Show>
-      <Show when={layoutMakerOpen()}>
-        <Suspense>
-          <LayoutMaker />
         </Suspense>
       </Show>
       <Show when={libraryOpen()}>
@@ -80,6 +76,13 @@ export function App() {
         <Suspense>
           <NewConceptDialog />
         </Suspense>
+      </Show>
+      <Show when={folderDialogFor()}>
+        {(path) => (
+          <Suspense>
+            <FolderDialog path={path()} />
+          </Suspense>
+        )}
       </Show>
       <Show when={lookPanelFor()}>
         {(styled) => (

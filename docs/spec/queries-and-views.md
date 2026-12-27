@@ -18,7 +18,7 @@ Graph views also draw inferred note-to-note edges, one per predicate, source, an
 
 `list` and `table` panels can run directly over a folder, tag, schema, expression, or focus (`REQ-VUE-06`). Their default columns come from the intrinsic fields `{ "file": "name" }`, `{ "file": "path" }`, and `{ "file": "modified" }`, and a table also takes the one schema that matches every row (`REQ-VUE-07`, `REQ-VUE-22`).
 
-A `board` panel needs a saved view, because a layout panel declares no grouping field. The layout maker offers only a saved view for it, and a hand-written board panel over anything else says that it needs one.
+A `board` panel needs a saved view, because a layout panel declares no grouping field. The app offers only a saved view for it, and a hand-written board panel over anything else says that it needs one.
 
 ## Trees
 

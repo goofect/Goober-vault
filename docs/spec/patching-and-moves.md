@@ -36,7 +36,11 @@ The destination is parsed as planned, including what the reading view draws insi
 
 ## Renames
 
-Rules: REQ-PAT-19 and REQ-PAT-20.
+Rules: REQ-PAT-19, REQ-PAT-20 and REQ-PAT-21.
+
+Only the name is replaced. In a table cell `[[Alpha\|label]]` becomes `[[Bravo\|label]]`, and `[label](Alpha.md "title")` keeps its label and title.
+
+A property written `related: "[[Alpha]]"`, or as an item of a list, is rewritten and counts as a link from the note. A value that only contains a link among other text, an unquoted `[[Alpha]]` (which YAML reads as a nested list) and a bare name such as `related: Alpha` are left alone.
 
 A `[[link]]` cannot spell a folder whose name holds `#`, `[` or `]`. A rename into such a folder writes the bare name where it is unique, and is refused where it is not.
 

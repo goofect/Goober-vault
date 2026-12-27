@@ -3,7 +3,8 @@
 // index through hooks, so this file knows nothing about the host.
 
 import { autocompletion, closeCompletion, type Completion, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
-import { ChangeSet, type Extension } from "@codemirror/state";
+import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
+import { ChangeSet, type EditorState, type Extension } from "@codemirror/state";
 import { getTooltip, showTooltip, ViewPlugin, type Rect } from "@codemirror/view";
 
 export interface Suggestions {
@@ -97,7 +98,9 @@ const completionPopover = ViewPlugin.fromClass(class {
     this.activePosition = tooltip.pos;
   }
 
-  private closeOnGeometryChange = () => {
+  private closeOnGeometryChange = (change?: Event | ResizeObserverEntry[]) => {
+    // Scrolling the list itself, by wheel or by the arrow keys, does not move the popup.
+    if (change instanceof Event && change.target instanceof Node && this.activeDom?.contains(change.target)) return;
     if (this.activeDom) closeCompletion(this.view);
   };
 
@@ -148,6 +151,15 @@ const completionPopover = ViewPlugin.fromClass(class {
 /** Text the link should hold for a note: its name, or its path when that name is shared. */
 function linkName(path: string, title: string, sameTitle: number): string {
   return sameTitle > 1 ? path.replace(/\.md$/i, "") : title;
+}
+
+/** How a link at `at` spells its text: a bar ends a table cell, so there it is `\|`. */
+function spelling(state: EditorState, at: number): (text: string) => string {
+  const tree = ensureSyntaxTree(state, at, 100) ?? syntaxTree(state);
+  for (let node: ReturnType<typeof tree.resolveInner> | null = tree.resolveInner(at, -1); node; node = node.parent) {
+    if (node.name === "Table") return (text) => text.replace(/\|/g, "\\|");
+  }
+  return (text) => text;
 }
 
 /** The property whose value contains this unfinished link, if the line is a property value. */
@@ -219,12 +231,17 @@ export function linkSource(s: Suggestions) {
     const before = line.text.slice(0, context.pos - line.from);
     const m = /!?\[\[([^\[\]|\n]*)$/.exec(before);
     if (!m) return null;
-    const inner = m[1];
+    // After `name:: ` the query is what follows, and the relation named narrows it, as a
+    // property's name does.
+    const typed = /^([\p{Alphabetic}\p{N}_ -]+)::[ \t]*/u.exec(m[1]);
+    const inner = typed ? m[1].slice(typed[0].length) : m[1];
     const from = context.pos - inner.length;
     const hash = inner.indexOf("#");
+    const spelled = spelling(context.state, context.pos);
 
     if (hash < 0) {
-      const found = await s.notes(inner, linkField(context, from));
+      const field = typed ? typed[1].trim() : linkField(context, from);
+      const found = await s.notes(inner, field);
       if (context.aborted) return null;
       const counts = new Map<string, number>();
       for (const n of found) if (!n.concept) counts.set(n.title.toLowerCase(), (counts.get(n.title.toLowerCase()) ?? 0) + 1);
@@ -237,7 +254,7 @@ export function linkSource(s: Suggestions) {
             label: shown,
             detail: n.label ?? undefined,
             apply: (view, _c, f, t) => {
-              const insert = conceptText + closing(context, t);
+              const insert = spelled(conceptText) + closing(context, t);
               view.dispatch({ changes: { from: f, to: t, insert }, selection: { anchor: f + insert.length } });
             },
           };
@@ -253,13 +270,13 @@ export function linkSource(s: Suggestions) {
               : n.path.includes("/") ? n.path.slice(0, n.path.lastIndexOf("/")) : undefined,
           ].filter(Boolean).join(" \u00b7 ") || undefined,
           apply: (view, _c, f, t) => {
-            const insert = text + closing(context, t);
+            const insert = spelled(text) + closing(context, t);
             view.dispatch({ changes: { from: f, to: t, insert }, selection: { anchor: f + insert.length } });
           },
         };
       });
       const name = inner.trim();
-      const open = name && !m[0].startsWith("!") ? await s.newConcept?.(linkField(context, from)) : null;
+      const open = name && !m[0].startsWith("!") ? await s.newConcept?.(typed ? typed[1].trim() : linkField(context, from)) : null;
       if (context.aborted) return null;
       if (open) {
         options.push({
@@ -269,7 +286,7 @@ export function linkSource(s: Suggestions) {
             open(name, (link) => {
               // The note may have been reloaded while the dialog was open.
               if (view.state.sliceDoc(f, t) !== typed) return;
-              const insert = link + (view.state.sliceDoc(t, t + 2) === "]]" ? "" : "]]");
+              const insert = spelled(link) + (view.state.sliceDoc(t, t + 2) === "]]" ? "" : "]]");
               view.dispatch({ changes: { from: f, to: t, insert }, selection: { anchor: f + insert.length } });
               view.focus();
             });
@@ -319,7 +336,7 @@ export function linkSource(s: Suggestions) {
             },
           };
         })
-      : anchors.headings.map((h) => ({ label: h.text, apply: `${h.text}${closing(context, context.pos)}` }));
+      : anchors.headings.map((h) => ({ label: h.text, apply: spelled(h.text) + closing(context, context.pos) }));
     return { from: from + hash + 1, options, validFor: block ? /^\^[\w-]*$/ : /^[^\]#|]*$/ };
   };
 }

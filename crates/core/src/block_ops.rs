@@ -248,6 +248,8 @@ struct ExtractedLinkContext {
     destination: String,
     anchors: Vec<String>,
     headings: Vec<ExtractedHeading>,
+    /// Heading paths of the source note that stay, before the section in document order.
+    earlier_headings: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -275,6 +277,8 @@ struct MoveJournal {
     destination_create_only: bool,
     #[serde(default)]
     extracted_headings: Vec<ExtractedHeading>,
+    #[serde(default)]
+    earlier_headings: Vec<String>,
     #[serde(default)]
     extracted_content_start: Option<usize>,
     #[serde(default)]

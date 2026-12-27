@@ -5,10 +5,20 @@
 import { createSignal } from "solid-js";
 import { errorText, host, type RenameReport, type TreeEntry } from "../../host";
 import { openCreated, setState, state } from "../../state/vault";
+import { saveOpenNotes } from "../editor/registry";
 
 /** The tree row being renamed in place, if any. A read-only vault starts no rename. */
 export const [renaming, setRenamingPath] = createSignal<string | null>(null);
-export const setRenaming = (path: string | null) => setRenamingPath(state.readOnly ? null : path);
+export const setRenaming = (path: string | null) => {
+  if (path !== renaming()) renameDraft = null;
+  setRenamingPath(state.readOnly ? null : path);
+};
+/** What has been typed in the open rename field, and where the cursor is. Kept here because the
+ *  field is drawn anew when the rows above it come or go. */
+export let renameDraft: { path: string; value: string; start: number; end: number } | null = null;
+export const keepRenameDraft = (path: string, field: HTMLInputElement) => {
+  renameDraft = { path, value: field.value, start: field.selectionStart ?? 0, end: field.selectionEnd ?? 0 };
+};
 /** A note just created: its title gets the cursor, so typing names it. */
 export const [titleFocus, setTitleFocus] = createSignal<string | null>(null);
 /** The last rename or move, while it can still be undone from the status bar. */
@@ -23,6 +33,7 @@ const join = (dir: string, name: string) => (dir ? `${dir}/${name}` : name);
 /** Where new things go: into the folder at the tree cursor, beside the note at the
  *  cursor, or else beside the open note; at the top of the vault otherwise. */
 export function targetFolder(): string {
+  if (state.cursorVia !== null && state.cursor !== null) return state.cursorVia;
   const at = entryAt(state.cursor) ?? entryAt(state.current);
   if (!at) return state.current ? parentOf(state.current) : "";
   return at.kind === "folder" ? at.path : parentOf(at.path);
@@ -94,6 +105,7 @@ function reportMove(r: RenameReport, verb: string) {
 export async function moveTo(from: string, to: string) {
   if (to === from) return;
   try {
+    await saveOpenNotes();
     const r = await host.pathRename(from, to);
     if (state.cursor === from) setState("cursor", to);
     reportMove(r, parentOf(from) === parentOf(to) ? `Renamed to ${to.split("/").pop()}` : `Moved to ${parentOf(to) || "the top of the folder"}`);
@@ -112,6 +124,7 @@ export async function renameFromTitle(path: string, name: string) {
   }
   const to = (path.includes("/") ? path.slice(0, path.lastIndexOf("/") + 1) : "") + `${name}.md`;
   try {
+    await saveOpenNotes();
     const r = await host.pathRename(path, to);
     if (state.cursor === path) setState("cursor", to);
     if (titleFocus() === path) setTitleFocus(null);
@@ -130,6 +143,7 @@ export async function commitRename(entry: TreeEntry, typed: string) {
 
 export async function undoRename() {
   try {
+    await saveOpenNotes();
     const r = await host.renameUndo();
     setLastRename(null);
     const [back] = r.moved;

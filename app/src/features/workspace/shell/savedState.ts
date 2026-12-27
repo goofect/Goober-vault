@@ -64,8 +64,9 @@ export function createSavedState() {
     });
   };
 
-  /** Starts reading and writing. The areas and floating pieces of the last folder are cleared first. */
-  function persist(setAreaApis: (value: Record<string, never>) => void, clearAreas: () => void) {
+  /** Starts reading and writing. The docks and floating pieces of the last folder are cleared first.
+   * Each dock takes its own area back; the main area is made once and stays for every folder. */
+  function persist(clearAreas: () => void) {
     createEffect(() => {
       const vaultKey = state.vaultKey;
       const sequence = ++loadSequence;
@@ -78,7 +79,6 @@ export function createSavedState() {
       setKeptSizesByLayout({});
       setDockSizesByLayout({});
       setSplitWeightsByLayout({});
-      setAreaApis({});
       clearAreas();
       setState("workspaceStateLoadedFor", null);
       restoreSidebarState(280, false);
@@ -141,11 +141,11 @@ export function createSavedState() {
 
       const storedId = state.activeLayoutId;
       const storedLayoutExists = storedId !== null && registry.layouts.some((layout) => layout.spec.id === storedId);
-      const initialId = storedLayoutExists
-        ? storedId
-        : registry.layouts.length === 1
-          ? registry.layouts[0].spec.id
-          : null;
+      // The layout the folder names counts here too: the saved state may arrive after the list and
+      // have cleared the choice the list made (REQ-WRK-50).
+      const named = registry.layouts.find((layout) => layout.spec.id === registry.default);
+      const only = registry.layouts.length === 1 ? registry.layouts[0] : undefined;
+      const initialId = storedLayoutExists ? storedId : (named ?? only)?.spec.id ?? null;
 
       initialLayoutChoiceResolvedFor = vaultKey;
       if (initialId !== storedId) setState("activeLayoutId", initialId);

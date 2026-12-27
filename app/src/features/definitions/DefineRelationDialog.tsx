@@ -144,7 +144,8 @@ export function DefineRelationDialog() {
 
   return (
     <dialog
-      class="command-palette definition-dialog"
+      data-layer="overlay"
+      data-dialog="definition"
       aria-labelledby="define-relation-title"
       onCancel={(event) => { if (saving()) event.preventDefault(); }}
       onClose={() => {
@@ -195,6 +196,13 @@ export function DefineRelationDialog() {
         <div class="definition-actions">
           <Show when={changed() && loaded()}>
             <button type="button" disabled={saving()} onClick={() => fill(loaded()!.draft)}>Show the file's answers</button>
+          </Show>
+          <Show when={loaded()}>
+            <button type="button" disabled={saving()} onClick={() => {
+              const relation = name();
+              close();
+              window.dispatchEvent(new CustomEvent("relations:open", { detail: { name: relation } }));
+            }}>All fields</button>
           </Show>
           <button type="button" disabled={saving()} onClick={close}>Cancel</button>
           <Show when={name() === null}><button type="submit">Continue</button></Show>
