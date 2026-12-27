@@ -43,10 +43,12 @@ function Redirects(props: { rows: OverlayRedirect[]; outgoing: boolean }) {
 function InferredRow(props: { edge: OverlayInferredEdge }) {
   return (
     <li data-rule={props.edge.rule_kind} data-direction={props.edge.direction}>
-      <span class="overlay-arrow" aria-label={props.edge.direction === "out" ? "to" : "from"}>
-        {props.edge.direction === "out" ? "\u2192" : "\u2190"}
-      </span>
-      <EntityLink entity={props.edge.other} />
+      {/* Always reads source, then target, so the heading's word applies left to right. */}
+      <Show when={props.edge.direction === "out"} fallback={
+        <><EntityLink entity={props.edge.other} /><span class="overlay-arrow" aria-label="to">{"\u2192"}</span><span class="overlay-muted">this note</span></>
+      }>
+        <span class="overlay-muted">this note</span><span class="overlay-arrow" aria-label="to">{"\u2192"}</span><EntityLink entity={props.edge.other} />
+      </Show>
       <span class="overlay-badge">{props.edge.rule_kind}{props.edge.depth > 1 ? ` \u00b7 ${props.edge.depth} steps` : ""}</span>
       <Show when={props.edge.trace.length > 0}>
         <details class="overlay-trace">

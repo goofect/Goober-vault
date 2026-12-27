@@ -15,10 +15,10 @@ const LOOK = `
 dialog { all: initial; display: none; }
 dialog[open] { display: grid; gap: 12px; position: fixed; top: 15vh; left: 0; right: 0; margin: 0 auto; width: max-content; max-width: calc(100vw - 32px); box-sizing: border-box; padding: 16px; color-scheme: light dark; background: Canvas; color: CanvasText; border: 2px solid CanvasText; border-radius: 8px; font: 14px/1.4 system-ui, sans-serif; }
 dialog::backdrop { background: rgb(0 0 0 / 0.5); }
-h2 { all: initial; display: block; color: CanvasText; font: 600 16px/1.4 system-ui, sans-serif; }
-p { all: initial; display: block; color: CanvasText; font: 14px/1.4 system-ui, sans-serif; }
+h2 { all: initial; color-scheme: inherit; display: block; color: CanvasText; font: 600 16px/1.4 system-ui, sans-serif; }
+p { all: initial; color-scheme: inherit; display: block; color: CanvasText; font: 14px/1.4 system-ui, sans-serif; }
 div { display: flex; gap: 8px; justify-content: flex-end; }
-button { all: initial; display: inline-block; padding: 6px 12px; border: 1px solid CanvasText; border-radius: 6px; background: ButtonFace; color: ButtonText; font: 14px/1.4 system-ui, sans-serif; cursor: pointer; }
+button { all: initial; color-scheme: inherit; display: inline-block; padding: 6px 12px; border: 1px solid CanvasText; border-radius: 6px; background: ButtonFace; color: ButtonText; font: 14px/1.4 system-ui, sans-serif; cursor: pointer; }
 button:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
 `;
 

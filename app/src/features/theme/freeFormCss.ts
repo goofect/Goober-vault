@@ -19,8 +19,10 @@ const [cssOn, setCssOn] = createSignal(false);
 export const freeFormCssOn = cssOn;
 
 // Its own way back, which the stylesheet cannot reach (REQ-WRK-63).
-installGuard(() => applied !== null, () => void setFreeFormCssEnabled(false).catch((error: unknown) =>
-  setState("error", `Free-form CSS could not be turned off: ${errorText(error)}`)));
+installGuard(() => applied !== null, () => void setFreeFormCssEnabled(false).then(
+  // Replaces the notice that said it was on.
+  () => setState("notice", "Free-form CSS is off for this device."),
+  (error: unknown) => setState("error", `Free-form CSS could not be turned off: ${errorText(error)}`)));
 
 /** The theme's own file goes under the vault's, whatever their selectors. */
 const layered = ({ theme_css, css }: FreeFormCssLoad) => `@layer theme-css {\n${theme_css}\n}\n@layer user-override {\n${css}\n}`;
