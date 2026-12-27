@@ -76,6 +76,17 @@ describe("PropertyInspector link box", () => {
     expect(applyMarkdownPatch).toHaveBeenCalledWith(target, "owner", { kind: "set", value: "[[Gamma]]" }, revision);
   });
 
+  it("leaves the Enter that accepts an input method's candidate to the input method", async () => {
+    await type("Gam");
+    // WebKit's form: sent after the composition ended, marked only by the key code.
+    for (const init of [{ isComposing: true }, { keyCode: 229 }]) {
+      box().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, ...init }));
+      await settle();
+    }
+    expect(applyMarkdownPatch).not.toHaveBeenCalled();
+    expect(box().value).toBe("Gam");
+  });
+
   it("keeps the typed text while the focus is on a suggestion", async () => {
     host.linkSuggestForNote.mockResolvedValue([{ path: "Gamma.md", title: "Gamma", alias: null, concept: null, label: null }]);
     await type("Gam");
