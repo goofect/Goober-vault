@@ -127,7 +127,7 @@ impl VaultSession {
             // An entry whose file has changed again since is not waiting on this app.
             if behind
                 && crate::vault::is_note(std::path::Path::new(&path))
-                && std::fs::read(self.shared.root.join(&path))
+                && crate::platform::read_local(&self.shared.root.join(&path))
                     .is_ok_and(|bytes| blake3::hash(&bytes).to_hex().as_str() == hash)
             {
                 return Ok(true);
@@ -195,7 +195,7 @@ impl VaultSession {
             &[],
         );
         crate::write_token::issue_absent(&self.shared.root.join(path));
-        if let Ok(bytes) = std::fs::read(self.shared.root.join(&to)) {
+        if let Ok(bytes) = crate::platform::read_local(&self.shared.root.join(&to)) {
             crate::write_token::issue_bytes(&self.shared.root.join(&to), &bytes);
         }
         self.enqueue(Job::Saved);
@@ -206,12 +206,12 @@ impl VaultSession {
     pub(super) fn after_move(&self, report: &RenameReport) {
         for (from, to) in &report.moved {
             crate::write_token::issue_absent(&self.shared.root.join(from));
-            if let Ok(bytes) = std::fs::read(self.shared.root.join(to)) {
+            if let Ok(bytes) = crate::platform::read_local(&self.shared.root.join(to)) {
                 crate::write_token::issue_bytes(&self.shared.root.join(to), &bytes);
             }
         }
         for path in &report.rewritten {
-            if let Ok(bytes) = std::fs::read(self.shared.root.join(path)) {
+            if let Ok(bytes) = crate::platform::read_local(&self.shared.root.join(path)) {
                 crate::write_token::issue_bytes(&self.shared.root.join(path), &bytes);
             }
         }

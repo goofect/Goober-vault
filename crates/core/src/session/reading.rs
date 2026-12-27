@@ -10,7 +10,7 @@ impl VaultSession {
 
     /// Loads one note's editable source on demand, with the revision it was read from.
     pub fn read_note_source(&self, path: &str) -> Result<NoteSource> {
-        let mut source = self.vault().read_note_source(path)?;
+        let mut source = self.vault().open_note_source(path)?;
         source.note_entity_id = self.note_identity_id(path)?;
         source.vault_read_only = self.shared.read_only;
         Ok(source)
