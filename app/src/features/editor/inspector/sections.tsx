@@ -35,6 +35,9 @@ export function InheritedSection(componentProps: {
 }) {
   const { props, busy } = componentProps.inspector;
   const { writeField, overrideField } = componentProps.writes;
+  // What points at a note is listed beside a value of the same name; overriding would replace that value.
+  const heldHere = (key: string) => componentProps.snapshot.properties.some((property) =>
+    property.key.toLowerCase() === key.toLowerCase() && directAt(property, componentProps.snapshot.target));
   return (
       <Show when={componentProps.indirect.length > 0}>
         <details class="property-inspector-inherited" open={!props.compact && componentProps.inherited.length <= 5}>
@@ -51,7 +54,7 @@ export function InheritedSection(componentProps: {
                 {combined(componentProps.snapshot, property) ? "Combined" : sourceLabel(property, componentProps.snapshot)}
                 {property.inheritance_depth > 0 && `, ${property.inheritance_depth} ${property.inheritance_depth === 1 ? "level" : "levels"} up`}
               </span>
-              <Show when={!localValue(componentProps.snapshot, property.key) && overrideField(property)}>
+              <Show when={!localValue(componentProps.snapshot, property.key) && !heldHere(property.key) && overrideField(property)}>
                 {(field) => (
                   <button
                     class="property-inspector-transfer"

@@ -3,7 +3,8 @@
 // index through hooks, so this file knows nothing about the host.
 
 import { autocompletion, closeCompletion, type Completion, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
-import { ChangeSet, type Extension } from "@codemirror/state";
+import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
+import { ChangeSet, type EditorState, type Extension } from "@codemirror/state";
 import { getTooltip, showTooltip, ViewPlugin, type Rect } from "@codemirror/view";
 
 export interface Suggestions {
@@ -152,6 +153,15 @@ function linkName(path: string, title: string, sameTitle: number): string {
   return sameTitle > 1 ? path.replace(/\.md$/i, "") : title;
 }
 
+/** How a link at `at` spells its text: a bar ends a table cell, so there it is `\|`. */
+function spelling(state: EditorState, at: number): (text: string) => string {
+  const tree = ensureSyntaxTree(state, at, 100) ?? syntaxTree(state);
+  for (let node: ReturnType<typeof tree.resolveInner> | null = tree.resolveInner(at, -1); node; node = node.parent) {
+    if (node.name === "Table") return (text) => text.replace(/\|/g, "\\|");
+  }
+  return (text) => text;
+}
+
 /** The property whose value contains this unfinished link, if the line is a property value. */
 function linkField(context: CompletionContext, from: number): string | undefined {
   const line = context.state.doc.lineAt(from);
@@ -227,6 +237,7 @@ export function linkSource(s: Suggestions) {
     const inner = typed ? m[1].slice(typed[0].length) : m[1];
     const from = context.pos - inner.length;
     const hash = inner.indexOf("#");
+    const spelled = spelling(context.state, context.pos);
 
     if (hash < 0) {
       const field = typed ? typed[1].trim() : linkField(context, from);
@@ -243,7 +254,7 @@ export function linkSource(s: Suggestions) {
             label: shown,
             detail: n.label ?? undefined,
             apply: (view, _c, f, t) => {
-              const insert = conceptText + closing(context, t);
+              const insert = spelled(conceptText) + closing(context, t);
               view.dispatch({ changes: { from: f, to: t, insert }, selection: { anchor: f + insert.length } });
             },
           };
@@ -259,7 +270,7 @@ export function linkSource(s: Suggestions) {
               : n.path.includes("/") ? n.path.slice(0, n.path.lastIndexOf("/")) : undefined,
           ].filter(Boolean).join(" \u00b7 ") || undefined,
           apply: (view, _c, f, t) => {
-            const insert = text + closing(context, t);
+            const insert = spelled(text) + closing(context, t);
             view.dispatch({ changes: { from: f, to: t, insert }, selection: { anchor: f + insert.length } });
           },
         };
@@ -275,7 +286,7 @@ export function linkSource(s: Suggestions) {
             open(name, (link) => {
               // The note may have been reloaded while the dialog was open.
               if (view.state.sliceDoc(f, t) !== typed) return;
-              const insert = link + (view.state.sliceDoc(t, t + 2) === "]]" ? "" : "]]");
+              const insert = spelled(link) + (view.state.sliceDoc(t, t + 2) === "]]" ? "" : "]]");
               view.dispatch({ changes: { from: f, to: t, insert }, selection: { anchor: f + insert.length } });
               view.focus();
             });
@@ -325,7 +336,7 @@ export function linkSource(s: Suggestions) {
             },
           };
         })
-      : anchors.headings.map((h) => ({ label: h.text, apply: `${h.text}${closing(context, context.pos)}` }));
+      : anchors.headings.map((h) => ({ label: h.text, apply: spelled(h.text) + closing(context, context.pos) }));
     return { from: from + hash + 1, options, validFor: block ? /^\^[\w-]*$/ : /^[^\]#|]*$/ };
   };
 }

@@ -53,6 +53,17 @@ describe("links from the open note (REQ-VUE-30)", () => {
     expect(create).toHaveBeenCalledWith({ schemaHints: [], title: "Missing", plainNotePath: "Missing.md" });
   });
 
+  it("does not call a ./ link to a note uncreated, or offer to create it", async () => {
+    host.linkOutgoing.mockResolvedValue([{ target: "./Alpha.md", line: 1, path: "./Alpha.md", missing: true }]);
+    await mount();
+    expect(rows()[0].hasAttribute("data-missing")).toBe(false);
+    expect(rows()[0].getAttribute("aria-label")).toBeNull();
+    expect(rows()[0].querySelector(".outgoing-folder")).toBeNull();
+    rows()[0].click();
+    await settle();
+    expect(create).not.toHaveBeenCalled();
+  });
+
   it("offers no creation in a read-only folder", async () => {
     setState({ readOnly: true });
     await mount();

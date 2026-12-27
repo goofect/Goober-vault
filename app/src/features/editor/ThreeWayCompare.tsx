@@ -1,6 +1,7 @@
 import { createEffect, createSignal, For, Show } from "solid-js";
 import type { EditorSession, ConflictSnapshot } from "./session";
 import { resolveMerge, threeWayMerge, type MergeChoice, type MergePlan } from "./threeWay";
+import "./threeWay.css";
 
 interface Props { session: EditorSession }
 
@@ -78,11 +79,6 @@ export function ThreeWayCompare(props: Props) {
       <Show when={snapshot()} fallback={<p class="editor-three-way-message" role="status">{message() || "Reading the three versions…"}</p>}>
         {(current) => (
           <>
-            <div class="editor-three-way-versions" aria-label="Compared versions">
-              <figure><figcaption>Base revision</figcaption><pre>{current().base}</pre></figure>
-              <figure><figcaption>Your draft</figcaption><pre>{current().draft}</pre></figure>
-              <figure><figcaption>On disk</figcaption><pre>{current().disk}</pre></figure>
-            </div>
             <Show when={plan()?.conflicts.length}>
               <ol class="editor-three-way-hunks" aria-label="Conflicting changes">
                 <For each={plan()!.conflicts}>{(hunk) => (
@@ -107,10 +103,21 @@ export function ThreeWayCompare(props: Props) {
                 )}</For>
               </ol>
             </Show>
-            <Show when={message()}><p class="editor-three-way-message" role="status">{message()}</p></Show>
-            <button type="button" class="editor-action" data-kind="danger" disabled={busy() || merged() === null} onClick={() => void confirm()}>
-              {busy() ? "Applying confirmed changes…" : plan()?.conflicts.length ? "Confirm selected changes" : "Confirm combined changes"}
-            </button>
+            {/* Folded away when there are changes to choose between: those come first. */}
+            <details open={!plan()?.conflicts.length}>
+              <summary>Whole versions</summary>
+              <div class="editor-three-way-versions" aria-label="Compared versions">
+                <figure><figcaption>Base revision</figcaption><pre>{current().base}</pre></figure>
+                <figure><figcaption>Your draft</figcaption><pre>{current().draft}</pre></figure>
+                <figure><figcaption>On disk</figcaption><pre>{current().disk}</pre></figure>
+              </div>
+            </details>
+            <div class="editor-three-way-footer">
+              <Show when={message()}><p class="editor-three-way-message" role="status">{message()}</p></Show>
+              <button type="button" class="editor-action" data-kind="danger" disabled={busy() || merged() === null} onClick={() => void confirm()}>
+                {busy() ? "Applying confirmed changes…" : plan()?.conflicts.length ? "Confirm selected changes" : "Confirm combined changes"}
+              </button>
+            </div>
           </>
         )}
       </Show>
