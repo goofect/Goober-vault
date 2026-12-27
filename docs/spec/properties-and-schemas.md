@@ -41,7 +41,11 @@ Integers beyond 2^53 are kept in `properties.value_int` and cross to the UI as s
 
 ## Which schemas match
 
-`x-notes.match` holds `property`, `tag`, `folder`, and `all` selectors, which can be combined. Precedence is in `REQ-PRP-12`: property selectors are sorted by key, value, and schema ID; tag selectors by normalized tag and schema ID; folder globs by most literal segments, then fewest wildcards, then schema ID. A schema declares whether it applies to notes, blocks, or both with `applies_to` (`REQ-PRP-16`, not built yet: the app does not read it).
+`x-notes.match` holds `property`, `tag`, `folder`, and `all` selectors, which can be combined. Precedence is in `REQ-PRP-12`: property selectors are sorted by key, value, and schema ID; tag selectors by normalized tag and schema ID; folder globs by most literal segments, then fewest wildcards, then schema ID. 
+
+A schema declares what it describes with `x-notes.applies_to`: `note` (the default), `block`, or `both` (`REQ-PRP-16`). Any other value makes the schema invalid. A block matches by its own properties and the tags on its own lines, never by folder, so a `folder` selector does not match a block. The block schemas a block matches are composed, and their checks report on that block.
+
+Not built yet: at block scope, a block schema's value types, merge modes, defaults and formulas do not take part in inherited and computed values, which still follow the note's schemas.
 
 ## Schema keywords
 

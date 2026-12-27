@@ -233,6 +233,37 @@ impl SchemaRegistry {
         properties: &[ExtractedProperty],
         body_tags: &[String],
     ) -> ResolvedSchema {
+        self.resolve_scope(Some(path), properties, body_tags)
+    }
+
+    /// Whether any schema describes blocks.
+    pub(crate) fn describes_blocks(&self) -> bool {
+        self.documents
+            .iter()
+            .any(|document| document.applies_to != AppliesTo::Note)
+    }
+
+    /// The schemas one block matches by its own properties and tags, composed (REQ-PRP-16).
+    /// The properties are given without their block ID.
+    pub(crate) fn resolve_block(
+        &self,
+        properties: &[ExtractedProperty],
+        tags: &[String],
+    ) -> ResolvedSchema {
+        self.resolve_scope(None, properties, tags)
+    }
+
+    /// `path` is the note's for a note, and None for a block.
+    fn resolve_scope(
+        &self,
+        path: Option<&str>,
+        properties: &[ExtractedProperty],
+        body_tags: &[String],
+    ) -> ResolvedSchema {
+        let excluded = match path {
+            Some(_) => AppliesTo::Block,
+            None => AppliesTo::Note,
+        };
         let mut tags: Vec<String> = properties
             .iter()
             .filter(|p| p.block_id.is_none() && p.key.eq_ignore_ascii_case("tags"))
@@ -260,6 +291,7 @@ impl SchemaRegistry {
         let mut matches = self
             .documents
             .iter()
+            .filter(|document| document.applies_to != excluded)
             .filter_map(|document| {
                 let matching = document
                     .selectors
@@ -287,7 +319,9 @@ impl SchemaRegistry {
                         .unwrap_or_default(),
                     _ => matching
                         .iter()
-                        .flat_map(|selector| folder_specificities(selector, path))
+                        .flat_map(|selector| {
+                            folder_specificities(selector, path.unwrap_or_default())
+                        })
                         .min()
                         .unwrap_or_default(),
                 };

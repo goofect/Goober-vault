@@ -2769,3 +2769,36 @@ fn setting_an_empty_list_item_keeps_its_comment_apart() {
         }
     }
 }
+
+#[test]
+fn a_note_schema_matches_notes_only_and_a_block_schema_blocks_only() {
+    let schema = |id: &str, applies_to: &str| {
+        (
+            id.to_string(),
+            serde_json::json!({
+                "$id": id,
+                "required": ["owner"],
+                "x-notes": {
+                    "applies_to": applies_to,
+                    "match": [{"tag": "fixture_tag"}, {"folder": "**"}]
+                }
+            }),
+        )
+    };
+    let registry = SchemaRegistry::from_json_documents([
+        schema("for-note", "note"),
+        schema("for-block", "block"),
+        schema("for-both", "both"),
+    ]);
+    let tags = ["fixture_tag".to_string()];
+    assert_eq!(
+        registry.resolve_with_tags("Alpha.md", &[], &tags).matched,
+        ["for-both", "for-note"]
+    );
+    assert_eq!(
+        registry.resolve_block(&[], &tags).matched,
+        ["for-block", "for-both"]
+    );
+    // A folder selector never matches a block.
+    assert!(registry.resolve_block(&[], &[]).matched.is_empty());
+}
