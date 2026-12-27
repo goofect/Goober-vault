@@ -37,6 +37,7 @@ function treeBranches(
   view: TreeView,
   focusedNote: string | null,
   inferred: ReadonlyMap<string, InferredEdgeRow> = new Map(),
+  wholeWhenUnrelated = false,
 ): TreeBranch[] {
   if (!focusedNote) return [];
   const rowsByPath = new Map<string, QueryRow>();
@@ -47,8 +48,6 @@ function treeBranches(
       rowOrder.set(row.note, index);
     }
   });
-  if (!rowsByPath.has(focusedNote)) return [];
-
   const direction = view.tree.dir ?? "incoming";
   const maxDepth = view.tree.depth ?? 12;
   type Links = Map<string, Set<string>>;
@@ -74,21 +73,8 @@ function treeBranches(
   const comparePaths = (left: string, right: string) =>
     (rowOrder.get(left) ?? Number.MAX_SAFE_INTEGER) - (rowOrder.get(right) ?? Number.MAX_SAFE_INTEGER)
     || left.localeCompare(right);
-  const rootRow = rowsByPath.get(focusedNote);
-  if (!rootRow) return [];
-  const root: TreeBranch = {
-    row: rootRow,
-    depth: 0,
-    parent: null,
-    siblingIndex: 0,
-    siblingCount: 1,
-    alternateParents: [],
-    inferred: null,
-    inferredParents: [],
-    children: [],
-  };
-  const branchesByPath = new Map([[focusedNote, root]]);
-  const queue = [root];
+  const branchesByPath = new Map<string, TreeBranch>();
+  const queue: TreeBranch[] = [];
   const expand = (parent: TreeBranch, children: Links) => {
     if (parent.depth >= maxDepth) return;
     const candidates = [...(children.get(parent.row.note) ?? [])]
@@ -116,11 +102,45 @@ function treeBranches(
   const walkStored = () => {
     for (; walked < queue.length; walked += 1) expand(queue[walked], stored.children);
   };
-  walkStored();
-  for (let offset = 0; offset < queue.length; offset += 1) {
-    expand(queue[offset], guessed.children);
+  const roots: TreeBranch[] = [];
+  let offset = 0;
+  const addRoot = (path: string) => {
+    const row = rowsByPath.get(path);
+    if (!row || branchesByPath.has(path)) return;
+    const root: TreeBranch = {
+      row,
+      depth: 0,
+      parent: null,
+      siblingIndex: 0,
+      siblingCount: 1,
+      alternateParents: [],
+      inferred: null,
+      inferredParents: [],
+      children: [],
+    };
+    roots.push(root);
+    branchesByPath.set(path, root);
+    queue.push(root);
     walkStored();
+    for (; offset < queue.length; offset += 1) {
+      expand(queue[offset], guessed.children);
+      walkStored();
+    }
+  };
+  const takesPart = (path: string) =>
+    [stored, guessed].some((links) => links.children.has(path) || links.parents.has(path));
+  if (wholeWhenUnrelated && !takesPart(focusedNote)) {
+    // The note is outside the relation, so the whole of it is drawn: the notes with
+    // nothing above them first, then anything only a loop holds.
+    const related = [...rowsByPath.keys()].filter(takesPart).sort(comparePaths);
+    related.filter((path) => !stored.parents.has(path) && !guessed.parents.has(path)).forEach(addRoot);
+    related.forEach(addRoot);
   }
+  if (!roots.length) addRoot(focusedNote);
+  roots.forEach((root, siblingIndex) => {
+    root.siblingIndex = siblingIndex;
+    root.siblingCount = roots.length;
+  });
 
   for (const [path, branch] of branchesByPath) {
     branch.children.forEach((child, siblingIndex) => {
@@ -143,7 +163,7 @@ function treeBranches(
     branch.alternateParents = others(stored.parents.get(path));
     branch.inferredParents = others(guessed.parents.get(path));
   }
-  return [root];
+  return roots;
 }
 
 function flattenVisible(branches: readonly TreeBranch[], collapsed: ReadonlySet<string>): VisibleBranch[] {
@@ -172,6 +192,8 @@ export function QueryTree(props: {
   rows: readonly QueryRow[];
   edges: readonly SavedViewEdge[];
   focusedNote: string | null;
+  /** Draws every branch when the focused note takes no part, as a view in a note does. */
+  wholeWhenUnrelated?: boolean;
   onOpenEntry?: (row: QueryRow) => void;
 }) {
   // A signal, so the virtualizer moves to each new scroller: it comes and goes with the rows.
@@ -214,7 +236,7 @@ export function QueryTree(props: {
       origins: ["inferred"],
     })),
   ]);
-  const branches = createMemo(() => treeBranches(props.rows, edges(), props.view, props.focusedNote, inferredRows()));
+  const branches = createMemo(() => treeBranches(props.rows, edges(), props.view, props.focusedNote, inferredRows(), props.wholeWhenUnrelated));
   const visibleNodes = createMemo(() => flattenVisible(branches(), collapsed()));
   const focusedIndex = createMemo(() =>
     activeEntityId() === null ? -1 : visibleNodes().findIndex((node) => node.row.entity_id === activeEntityId()),

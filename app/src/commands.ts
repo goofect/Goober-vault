@@ -7,6 +7,7 @@ import { openCommandPalette } from "./features/commands/paletteState";
 import { openLibrary, toggleLibrary } from "./features/library/state";
 import { openConstructorCreation } from "./features/constructors/actions";
 import { openDefineRelation, openDefineType } from "./features/definitions/dialogState";
+import { setInsertViewOpen } from "./features/views/insertViewState";
 import { extensionCommandIds, extensionCommands, refreshExtensions } from "./features/extensions/registry";
 import { editorSessionFor } from "./features/editor/registry";
 import { liveBlockEnd } from "./features/rules/noteRuleStyles";
@@ -308,6 +309,7 @@ export const commands: Command[] = [
   { id: "restore-drafts", title: "Restore unsaved drafts from a backup", run: () => void restoreDrafts() },
   { id: "inspector.fill_properties", title: "Fill in properties", run: fillProperties },
   { id: "constructor.choose", title: "Create note with constructor", run: () => openConstructorCreation() },
+  { id: "view.insert", title: "Insert a view (table, list, board, tree or graph)", run: () => { if (state.current && !state.readOnly) setInsertViewOpen(true); } },
   { id: "relation.define", title: "Define a relation", run: () => { if (!state.readOnly) openDefineRelation(); } },
   { id: "show-relations", title: "Show relations", run: () => { if (state.info) window.dispatchEvent(new Event("relations:open")); } },
   { id: "type.define", title: "Make a type from this note", run: makeTypeFromNote },
