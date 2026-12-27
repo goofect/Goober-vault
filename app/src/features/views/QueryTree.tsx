@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack, onMount } from "solid-js";
 import { createVirtualizer, defaultRangeExtractor } from "@tanstack/solid-virtual";
 import { host, type InferredEdgeRow, type QueryRow, type SavedViewEdge, type SavedViewSpec } from "../../host";
 import { onAppearanceChange } from "../../state/appearance";
@@ -152,7 +152,9 @@ export function QueryTree(props: {
   focusedNote: string | null;
   onOpenEntry?: (row: QueryRow) => void;
 }) {
-  let scroller!: HTMLDivElement;
+  // A signal, so the virtualizer moves to each new scroller: it comes and goes with the rows.
+  // Set once mounted: before that the element belongs to no window and cannot be observed.
+  const [scroller, setScroller] = createSignal<HTMLDivElement>();
   const treeId = `query-tree-${++nextTreeId}`;
   const [activeEntityId, setActiveEntityId] = createSignal<string | null>(null);
   const [collapsed, setCollapsed] = createSignal<ReadonlySet<string>>(new Set());
@@ -201,7 +203,7 @@ export function QueryTree(props: {
   const rowHeight = () => Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--tree-row-height"));
   const virtual = createVirtualizer({
     get count() { return visibleNodes().length; },
-    getScrollElement: () => scroller,
+    getScrollElement: () => scroller() ?? null,
     estimateSize: rowHeight,
     overscan: 10,
     getItemKey: (index) => visibleNodes()[index]?.row.entity_id ?? index,
@@ -337,7 +339,7 @@ export function QueryTree(props: {
       </Show>
       <Show when={status()} fallback={
         <div
-          ref={scroller}
+          ref={(element) => onMount(() => setScroller(element))}
           class="query-tree-scroll"
           role="tree"
           aria-label={props.view.name}
@@ -372,7 +374,7 @@ export function QueryTree(props: {
                       }}
                       onClick={() => {
                         setActiveEntityId(row().entity_id);
-                        scroller.focus();
+                        scroller()?.focus();
                         props.onOpenEntry?.(row());
                       }}
                     >
@@ -383,7 +385,7 @@ export function QueryTree(props: {
                           if (!node().hasChildren) return;
                           event.stopPropagation();
                           setActiveEntityId(row().entity_id);
-                          scroller.focus();
+                          scroller()?.focus();
                           toggleCollapsed(row().entity_id);
                         }}
                       >

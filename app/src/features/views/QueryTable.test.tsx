@@ -61,6 +61,28 @@ afterEach(() => {
 });
 
 describe("QueryTable", () => {
+  it("draws rows that arrive later, also after it had gone empty, and follows scrolling", async () => {
+    const [rows, setRows] = createSignal<QueryRow[]>([]);
+    dispose = render(() => <QueryTable view={view} rows={rows()} />, root);
+    const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
+    const drawn = () => [...root.querySelectorAll<HTMLElement>(".query-table-row")].map((element) => element.textContent!);
+    await tick();
+    const many = Array.from({ length: 200 }, (_, index) => row(index));
+    setRows(many);
+    await tick();
+    expect(drawn().join()).toContain("entry-0");
+
+    setRows([]);
+    await tick();
+    setRows(many);
+    await tick();
+    const scroller = root.querySelector<HTMLElement>(".query-table-scroll")!;
+    Object.defineProperty(scroller, "scrollTop", { configurable: true, get: () => 100 * 28 });
+    scroller.dispatchEvent(new Event("scroll"));
+    await tick();
+    expect(drawn().join()).toContain("entry-100");
+  });
+
   it("keeps the DOM bounded for a large result and retains grid semantics", async () => {
     const rows = Array.from({ length: 10_000 }, (_, index) => row(index));
     dispose = render(() => <QueryTable view={view} rows={rows} />, root);

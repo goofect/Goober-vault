@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Show, onMount } from "solid-js";
 import { createVirtualizer, defaultRangeExtractor } from "@tanstack/solid-virtual";
 import type { QueryRow, SavedViewField, SavedViewSpec } from "../../host";
 import { onAppearanceChange } from "../../state/appearance";
@@ -16,7 +16,9 @@ export function QueryList(props: {
   rows: readonly QueryRow[];
   onOpenEntry?: (row: QueryRow) => void;
 }) {
-  let scroller!: HTMLDivElement;
+  // A signal, so the virtualizer moves to each new scroller: it comes and goes with the rows.
+  // Set once mounted: before that the element belongs to no window and cannot be observed.
+  const [scroller, setScroller] = createSignal<HTMLDivElement>();
   const listId = `query-list-${++nextListId}`;
   const [focusedEntityId, setFocusedEntityId] = createSignal<string | null>(null);
   let lastFocusedIndex = 0;
@@ -28,7 +30,7 @@ export function QueryList(props: {
   const rowHeight = () => Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--list-row-height"));
   const virtual = createVirtualizer({
     get count() { return props.rows.length; },
-    getScrollElement: () => scroller,
+    getScrollElement: () => scroller() ?? null,
     estimateSize: rowHeight,
     overscan: 12,
     getItemKey: (index) => props.rows[index]?.entity_id ?? index,
@@ -115,7 +117,7 @@ export function QueryList(props: {
     <section class="query-list-shell" aria-label={props.view.name}>
       <Show when={props.rows.length > 0} fallback={<PanelNotice kind="empty" class="query-list-empty" text="No entries." />}>
         <div
-          ref={scroller}
+          ref={(element) => onMount(() => setScroller(element))}
           class="query-list-scroll"
           role="listbox"
           aria-label={props.view.name}
@@ -141,7 +143,7 @@ export function QueryList(props: {
                       style={{ transform: `translateY(${item.start}px)`, ...ruleStyleVariables(row().rules, "row") }}
                       onClick={() => {
                         setFocusedEntityId(row().entity_id);
-                        scroller.focus();
+                        scroller()?.focus();
                         props.onOpenEntry?.(row());
                       }}
                     >
