@@ -296,6 +296,18 @@ describe("Arrange", () => {
     expect(off("Start over")).toBe(true);
   });
 
+  it("starts over only on a second press", async () => {
+    await open("alpha");
+    const before = files.get("alpha");
+    button("Start over").click();
+    await settle();
+    expect(files.get("alpha")).toBe(before);
+    expect(hint()).toContain("Press Start over again");
+    button("Start over").click();
+    await settle();
+    expect(files.get("alpha")).not.toBe(before);
+  });
+
   it("goes between layouts without calling the other one changed", async () => {
     files.set("bravo", `${JSON.stringify({ format: 2, id: "bravo", name: "Bravo", root: { tabs: [{ kind: "diagnostics" }] } })}\n`);
     setState("layoutRegistry", { layouts: [documentOf("alpha"), documentOf("bravo")], diagnostics: [] });
