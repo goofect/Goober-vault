@@ -158,6 +158,9 @@ const semanticEditorTheme = EditorView.theme({
     fontSize: "var(--ui-size)",
     boxShadow: "var(--shadow)",
   },
+  // Named as exactly as CodeMirror's own rule, which gives the list a percentage height: WebKit
+  // draws that as nothing here.
+  ".cm-tooltip.cm-tooltip-autocomplete > ul": { height: "auto", fontFamily: "var(--font-ui)" },
   ".cm-tooltip-autocomplete > ul > li": {
     paddingInline: "calc(2 * var(--space))",
     borderRadius: "var(--radius-small)",
