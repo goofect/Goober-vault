@@ -127,6 +127,7 @@ use notes_core::metadata::{
 use notes_core::source_offset::{SourceEdit, apply_editor_batches};
 use notes_core::storage::SyncSettings;
 use notes_core::transfer::{BackupOptions, BackupReport, ImportReport};
+use notes_core::PageOp;
 use notes_core::{
     Backlink, BlockExtractPlan, BlockExtractPlanSummary, BlockMoveDestination, BlockMoveFinish,
     BlockMovePlan, BlockMovePlanSummary, BlockMoveReport, BlockRef, Diagnostic, EmbedSlice,
@@ -627,6 +628,11 @@ pub fn run(started: Instant) {
             commands::properties::property_app_resolve,
             commands::properties::property_patch,
             commands::properties::property_patch_preview,
+            commands::pages::page_edits,
+            commands::pages::note_pages,
+            commands::pages::note_folders,
+            commands::pages::note_folder_set,
+            commands::pages::note_page_rename,
             commands::properties::property_promote,
             commands::properties::property_demote,
             commands::properties::property_move,

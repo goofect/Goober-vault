@@ -41,7 +41,7 @@ function parse(revision: number): LiveParse {
   return {
     revision,
     blocks: [heading(0, "Top", 1, target.length), heading(sectionFrom, "Section", 2, target.length)],
-    view_blocks: [target.indexOf("```view"), target.lastIndexOf("```view")],
+    pages: [], view_blocks: [target.indexOf("```view"), target.lastIndexOf("```view")],
   };
 }
 
