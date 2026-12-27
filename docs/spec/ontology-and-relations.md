@@ -149,6 +149,25 @@ The live index is created from `docs/contracts/schema.sql`, so the two do not di
 
 Completion writes `[[scheme:id|Label]]`, matching any label of an `active` concept and showing the scheme and scope note, which is what tells homonyms apart. Concepts appear only in unscoped completion (`REQ-ONT-20`).
 
+## Concept mappings
+
+A file `.notes-app/mappings/<name>.sssom.tsv` holds correspondences in [SSSOM](https://mapping-commons.github.io/sssom/) TSV, so a published mapping set is used by copying it in. `#` lines are the YAML header; only its `curie_map` is read. The columns `subject_id`, `predicate_id`, `object_id` and `mapping_justification` are required; `predicate_modifier`, `subject_label`, `object_label` and `comment` are read when present, and other columns are ignored.
+
+```
+#curie_map:
+#  other: https://other.example/
+subject_id	predicate_id	object_id	mapping_justification
+topics:alpha	skos:exactMatch	other:A	semapv:ManualMappingCuration
+```
+
+`scheme:id` names a concept of the vault or a pack. The app names no predicate: each row says its own.
+
+Following a `[[scheme:id]]` link opens a card with the concept's labels, what replaced it, and every row that names it, as subject or object. The card writes nothing.
+
+`trig-1.1` writes each row as a triple, with an `rdf:Statement` that carries `sssom:mapping_justification`. A row marked `Not` is counted and left out. A term that is no concept, IRI or declared prefix is reported and its row left out.
+
+Problems lists a skipped file (16 MiB or 200,000 rows at most), a row that names a concept that is deprecated, split or merged, and a row that names an ID the vault's own scheme does not have.
+
 ## New concepts
 
 Typing `[[Free Will` offers "New concept" below the matches (`REQ-ONT-32`). The app suggests the ID `free-will`: the name in lower case, with each run of characters that are not letters or digits turned into one hyphen and none left at either end. Letters of any script are kept. An ID holds letters, digits and hyphens, at most 64 characters. A new scheme also avoids the ID of a vocabulary pack scheme, which it would hide. A name with nothing to make an ID from leaves the field empty for the person to fill (`REQ-ONT-33`).

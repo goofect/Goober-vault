@@ -9,6 +9,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
+use crate::correspondences::{Correspondence, Correspondences};
 use crate::predicates::PredicateRegistry;
 use crate::{Error, Result};
 
@@ -25,6 +26,13 @@ const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
 const XSD: &str = "http://www.w3.org/2001/XMLSchema#";
 /// The term a note's full ID is written under, beside its address.
 const IDENTIFIER: &str = "http://purl.org/dc/terms/identifier";
+/// The column of an SSSOM row that says why it was written.
+const JUSTIFICATION: &str = "https://w3id.org/sssom/mapping_justification";
+/// The namespaces SSSOM files abbreviate without declaring them, beside [`PREFIXES`].
+const SSSOM_PREFIXES: [(&str, &str); 2] = [
+    ("semapv", "https://w3id.org/semapv/vocab/"),
+    ("sssom", "https://w3id.org/sssom/"),
+];
 /// The W3C namespaces a file may abbreviate without declaring them.
 const PREFIXES: [(&str, &str); 5] = [
     ("rdf", RDF),
@@ -353,6 +361,10 @@ pub struct StatementFacts {
 pub struct GraphFacts {
     pub notes: Vec<NoteFacts>,
     pub statements: Vec<StatementFacts>,
+    /// Every concept by entity id, with the URI it declares.
+    pub concepts: BTreeMap<String, Option<String>>,
+    /// The mapping files, read by the caller: they are not indexed.
+    pub correspondences: Correspondences,
 }
 
 /// A note's identifiers under the mapping.
@@ -410,6 +422,8 @@ pub struct Mapped<'a> {
     predicates: &'a PredicateRegistry,
     notes: BTreeMap<&'a str, Named<'a>>,
     statements: Vec<Resolved<'a>>,
+    concepts: &'a BTreeMap<String, Option<String>>,
+    correspondences: &'a [Correspondence],
     names: BTreeMap<&'a str, NoteName>,
     /// What could not be mapped as declared. Never silent, never a guess.
     pub report: Vec<String>,
@@ -450,6 +464,13 @@ impl<'a> Mapped<'a> {
         facts: &'a GraphFacts,
     ) -> Self {
         let mut report = mapping.diagnostics.clone();
+        report.extend(
+            facts
+                .correspondences
+                .problems
+                .iter()
+                .map(|problem| problem.message.clone()),
+        );
         let mut notes = BTreeMap::new();
         let mut taken = BTreeMap::<String, Vec<&str>>::new();
         for note in &facts.notes {
@@ -500,6 +521,8 @@ impl<'a> Mapped<'a> {
             predicates,
             notes,
             statements: Vec::new(),
+            concepts: &facts.concepts,
+            correspondences: &facts.correspondences.rows,
             names: BTreeMap::new(),
             report,
         };
@@ -630,6 +653,84 @@ impl<'a> Mapped<'a> {
             ),
             Target::Unresolved(_) => None,
         }
+    }
+
+    /// The IRI a term of a mapping row stands for: a concept of this folder, else the row's
+    /// `curie_map`, else a prefix of `mapping.json`, else an IRI as written.
+    fn row_term(&self, row: &Correspondence, term: &str) -> Option<String> {
+        let parts = term.split_once(':');
+        if let Some((scheme, id)) = parts {
+            let entity = crate::concepts::entity_id(scheme, id);
+            if let Some(uri) = self.concepts.get(&entity) {
+                return self.target_iri(&Target::Concept {
+                    id: format!("{scheme}:{id}"),
+                    uri: uri.clone(),
+                });
+            }
+        }
+        let declared = parts.and_then(|(prefix, rest)| {
+            let iri = row.prefixes.get(prefix).map(String::as_str).or_else(|| {
+                SSSOM_PREFIXES
+                    .iter()
+                    .find(|(name, _)| *name == prefix)
+                    .map(|(_, iri)| *iri)
+            })?;
+            Some(format!("{iri}{rest}"))
+        });
+        Some(declared.unwrap_or_else(|| self.mapping.expand(term))).filter(|iri| is_term(iri))
+    }
+
+    /// Each mapping row as a triple and a reified statement that says why it is there. A
+    /// negated row is never written as if it held.
+    fn correspondence_lines(&mut self) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut negated = 0usize;
+        for row in self.correspondences {
+            if row.negated {
+                negated += 1;
+                continue;
+            }
+            let terms = [
+                &row.subject,
+                &row.predicate,
+                &row.object,
+                &row.justification,
+            ]
+            .map(|term| self.row_term(row, term).ok_or_else(|| term.clone()));
+            let [Ok(subject), Ok(predicate), Ok(object), Ok(justification)] = &terms else {
+                let unknown = terms.into_iter().filter_map(std::result::Result::err);
+                for term in unknown {
+                    self.report.push(format!(
+                        "{}: '{term}' is no concept, IRI or declared prefix, so its mapping \
+                         is left out.",
+                        row.path
+                    ));
+                }
+                continue;
+            };
+            out.push(format!("<{subject}> <{predicate}> <{object}> ."));
+            let reifier = format!(
+                "<{}>",
+                self.mapping.minted(
+                    "mapping",
+                    &digest([subject, predicate, object, justification].map(String::as_str))
+                )
+            );
+            out.push(format!("{reifier} <{RDF}type> <{RDF}Statement> ."));
+            for (part, term) in [
+                ("subject", subject),
+                ("predicate", predicate),
+                ("object", object),
+            ] {
+                out.push(format!("{reifier} <{RDF}{part}> <{term}> ."));
+            }
+            out.push(format!("{reifier} <{JUSTIFICATION}> <{justification}> ."));
+        }
+        if negated > 0 {
+            self.report
+                .push(format!("Mappings marked Not, left out: {negated}."));
+        }
+        out
     }
 
     /// The identifier of one written statement: what it says, and what is said under it.
@@ -813,6 +914,7 @@ impl<'a> Mapped<'a> {
                 }
             }
         }
+        default.extend(self.correspondence_lines());
         let mut unresolved = 0usize;
         for index in 0..self.statements.len() {
             let statement = &self.statements[index];
