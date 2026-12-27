@@ -54,6 +54,16 @@ const MAX_DELAY: Duration = Duration::from_millis(1000);
 const IDLE_CHECKPOINT_INTERVAL: Duration = Duration::from_secs(30);
 const WRITE_RETRIES: u32 = 3;
 const DISMISSED_REVIEWS_FILE: &str = "dismissed-reviews.json";
+/// Notes flagged as emptied, so the flag is still there after a restart.
+const EMPTIED_NOTES_FILE: &str = "emptied-notes.json";
+
+/// Losing this file only loses a warning, so an unreadable one reads as empty.
+fn load_emptied(store_dir: &Path) -> BTreeSet<String> {
+    fs::read(store_dir.join(EMPTIED_NOTES_FILE))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
 
 fn constructor_path_with_suffix(path: &str, suffix: u32) -> String {
     let (parent, name) = path
@@ -781,6 +791,7 @@ struct Shared {
     identity_reviews: Mutex<HashMap<String, IdentityReview>>,
     /// Candidate sets the person dismissed, kept outside the synced vault.
     dismissed_reviews: Mutex<BTreeSet<DismissedReview>>,
+    emptied: Mutex<BTreeSet<String>>,
     catalog_sync_state: Mutex<CatalogSyncState>,
     schema_status: Mutex<Vec<crate::metadata::SchemaStatus>>,
     /// Serializes app-originated file writes before they are sent to the index queue.
@@ -1451,6 +1462,13 @@ impl Shared {
                 message: messages.join("\n"),
             });
         }
+        for path in self.emptied.lock().unwrap().iter() {
+            out.push(Diagnostic {
+                path: path.clone(),
+                kind: crate::vault::DiagnosticKind::NoteEmptied,
+                message: "This note had text and was emptied outside the app. If that was not intended, restore it from your sync service or a backup.".into(),
+            });
+        }
         let vault = self.vault.read().unwrap();
         let app_properties = self.catalog.all_app_properties();
         for identity in self.catalog.note_identity_records() {
@@ -1470,6 +1488,30 @@ impl Shared {
         let mut seen = HashSet::new();
         out.retain(|d| seen.insert((d.path.clone(), d.kind)));
         out
+    }
+
+    /// Flags notes a pass found emptied by someone else, and drops the flag once a note
+    /// has text again or is gone (REQ-STO-15).
+    fn flag_emptied(&self, report: &SyncReport, vault: &Vault) {
+        let mut emptied = self.emptied.lock().unwrap();
+        let before = emptied.clone();
+        emptied.retain(|path| vault.read_note(path).is_ok_and(|file| file.revision.size == 0));
+        let pending = self.pending_saves.lock().unwrap();
+        for path in &report.emptied {
+            let own_save = report
+                .changed
+                .iter()
+                .any(|(changed, revision)| changed == path && pending.get(path) == Some(&revision.hash));
+            if !own_save {
+                emptied.insert(path.clone());
+            }
+        }
+        if *emptied != before
+            && let Some(store_dir) = &self.storage.store_dir
+            && let Ok(bytes) = serde_json::to_vec(&*emptied)
+        {
+            let _ = fs::write(store_dir.join(EMPTIED_NOTES_FILE), bytes);
+        }
     }
 
     /// Reads `sync.json` again after it changed (D68). The next pass rescans with the new
@@ -1579,6 +1621,7 @@ impl Shared {
         drop(memory_gate);
         self.hydration_diagnostics.lock().unwrap().clear();
         *self.last_report.lock().unwrap() = Some(report.clone());
+        self.flag_emptied(&report, &new);
         let mut identity_reviews_changed = self.refresh_dismissed_reviews()?;
         if !report.identity_reviews.is_empty() {
             let mut reviews = self.identity_reviews.lock().unwrap();
@@ -2381,6 +2424,11 @@ impl VaultSession {
             .as_ref()
             .map(|dir| dir.canonicalize().unwrap_or_else(|_| dir.clone()))
             .unwrap_or_else(|| data_dir.clone());
+        let sync_settings = crate::storage::SyncSettings::load(&settings_dir);
+        // SQLite's journal must not be copied by a sync engine (REQ-STO-02).
+        if let Some(hit) = crate::storage::sync_root_for(&data_dir, &sync_settings.sync_roots) {
+            return Err(Error::IndexInSyncRoot(data_dir, hit.root));
+        }
         let identity = match known_vault_id {
             Some(key) => crate::identity::Identity { key },
             None => match crate::identity::read_or_mint(&root) {
@@ -2398,6 +2446,7 @@ impl VaultSession {
             source,
         })?;
         let dismissed_reviews = load_dismissed_reviews(&store_dir.join(DISMISSED_REVIEWS_FILE))?;
+        let emptied = load_emptied(&store_dir);
         let path = store_dir.join(INDEX_FILE);
         let storage_paths = StoragePaths {
             data_dir: data_dir.clone(),
@@ -2405,7 +2454,6 @@ impl VaultSession {
             store_dir: Some(store_dir.clone()),
             key: identity.key.clone(),
         };
-        let sync_settings = crate::storage::SyncSettings::load(&settings_dir);
         let storage_diagnostics = settings_diagnostics(&data_dir, &settings_dir, &sync_settings);
         let conflict_patterns = sync_settings.conflict_patterns;
         let journal_dir = store_dir.join(JOURNAL_DIR);
@@ -2465,6 +2513,10 @@ impl VaultSession {
             Err(error) => return Err(error),
         };
         opened.rebuilt = rebuilt.clone();
+        let mut opened_report = SyncReport {
+            emptied: opened.emptied.clone(),
+            ..SyncReport::default()
+        };
         let reader = index.reader()?;
         let recovered_block_moves =
             crate::block_ops::recover_block_moves(&vault, &catalog, &reader, &journal_dir)?;
@@ -2477,6 +2529,7 @@ impl VaultSession {
             }
             opened = index.sync_with_catalog(&vault, &catalog)?;
             opened.rebuilt = rebuilt;
+            opened_report.emptied.extend(opened.emptied.clone());
         }
         let initial_identity_reviews = opened.identity_reviews.clone();
         let initial_catalog_sync_state = catalog.sync_state();
@@ -2496,6 +2549,7 @@ impl VaultSession {
                     .collect(),
             ),
             dismissed_reviews: Mutex::new(dismissed_reviews),
+            emptied: Mutex::new(emptied),
             catalog_sync_state: Mutex::new(initial_catalog_sync_state),
             schema_status: Mutex::new(initial_schema_status),
             save_lock: Mutex::new(()),
@@ -2527,6 +2581,8 @@ impl VaultSession {
             read_only: false,
             published: RwLock::new(()),
         });
+        // Also what was emptied while the app was closed.
+        shared.flag_emptied(&opened_report, &shared.vault.read().unwrap().clone());
         *shared.diagnostic_count.lock().unwrap() = shared.diagnostics().len();
         start_day_clock(&shared);
         let worker_shared = shared.clone();
@@ -2643,6 +2699,7 @@ impl VaultSession {
                     .collect(),
             ),
             dismissed_reviews: Mutex::new(dismissed_reviews),
+            emptied: Mutex::new(BTreeSet::new()),
             schema_status: Mutex::new(schema_status),
             save_lock: Mutex::new(()),
             move_gate: Mutex::new(()),

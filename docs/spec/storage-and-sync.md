@@ -52,7 +52,7 @@ How the `STO` rules of [the rulebook](../implementation-roadmap.md#sto-storage-a
 
 Rules: REQ-STO-01, REQ-STO-02 and REQ-STO-09.
 
-SQLite's WAL mode needs shared memory on one host, so a `-wal` file must never sit on a synced or remote mount. The index folder is checked before anything is created, so a refused choice leaves no folder behind inside the vault. Today a folder inside a declared or detected sync root raises a warning and is still used, which is the gap recorded against REQ-STO-02.
+SQLite's WAL mode needs shared memory on one host, so a `-wal` file must never sit on a synced or remote mount. The index folder is checked before anything is created, so a refused choice leaves no folder behind inside the vault. A folder inside a declared or detected sync root is refused when the vault opens, and the app asks for a local one. A sync root declared while the vault is open only raises a warning until the next open.
 
 ## SQLite versions
 
@@ -104,11 +104,15 @@ Rules: REQ-STO-13, REQ-STO-14, REQ-STO-15 and REQ-STO-24.
 
 Claims about one platform hold only for that platform (INV-PLAT-01).
 
+A note that held text and is found empty, without the app having saved it so, is listed as emptied until it has text again or is gone. The identity keeps the hash of the last text, so a later move can still be matched (REQ-STO-15).
+
 ## Conflict copies
 
 Rules: REQ-STO-16, REQ-STO-17 and REQ-STO-23.
 
 Names that mark a probable conflict copy include `conflicted copy`, `.sync-conflict-*` and a second event log such as `ops-2.jsonl`. A copy counts only when the original sits beside it. A copy of the same size is reported only when the indexed content differs.
+
+A `.sync-conflict-` file anywhere under `.notes-app/` means app files were edited on devices that could not see each other. It is reported once, naming every such copy (REQ-STO-23).
 
 ## `sync.json`
 

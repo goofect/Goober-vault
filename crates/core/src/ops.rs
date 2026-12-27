@@ -452,6 +452,16 @@ fn plan(vault: &Vault, reader: &IndexReader, from: &str, to: &str) -> Result<Jou
     if occupied(vault.root(), from, to) {
         return Err(Error::AlreadyExists(to.to_string()));
     }
+    // A name that differs only in case is another file here and the same file on macOS and
+    // Windows, so it is refused everywhere.
+    let folded = to.to_lowercase();
+    if let Some(twin) = vault
+        .entries()
+        .iter()
+        .find(|other| other.path != from && other.path.to_lowercase() == folded)
+    {
+        return Err(Error::AlreadyExists(twin.path.clone()));
+    }
 
     // Everything that moves, old path -> new path.
     let prefix = format!("{from}/");

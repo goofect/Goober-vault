@@ -820,6 +820,11 @@ impl Index {
                         continue;
                     }
                 };
+                if file.revision.size == 0
+                    && row.as_ref().is_some_and(|row| row.hash != file.revision.hash)
+                {
+                    report.emptied.push(entry.path.clone());
+                }
                 if catalog.is_some() {
                     note_identity_hash_updates
                         .push((entry.path.clone(), file.revision.hash.clone()));

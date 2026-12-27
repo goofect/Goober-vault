@@ -15,7 +15,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | ID | State | Evidence |
 | --- | --- | --- |
 | REQ-STO-01 | built | The vault and classification tests pass (CI); refusing a network drive is checked only by the opt-in `storage_detection_platform_probe` |
-| REQ-STO-02 | not built | Such a folder raises a warning (`index_sync_root_diagnostic`) and is still used |
+| REQ-STO-02 | verified | `declared_sync_root_is_reported_by_session_startup` passes: an index folder in a declared sync root is refused (CI) |
 | REQ-STO-03 | verified | `sqlite_version_policy_requires_3_54_1_or_later`, `linked_bundled_sqlite_meets_the_wal_reset_floor`, `the_bundled_sqlite_meets_the_version_rule`, `the_lockfile_has_one_sqlite_binding_at_the_required_versions` (CI) |
 | REQ-STO-04 | verified | `index_and_reader_connections_use_the_safe_sqlite_profile`, `draft_store_uses_the_supported_sqlite_floor_and_safe_profile` (CI) |
 | REQ-STO-05 | verified | `one_writer_takes_saves_from_many_threads_while_readers_search`, `reader_connection_cannot_write`, `parallel_indexing_matches_parsing_one_note_at_a_time` (CI) |
@@ -28,7 +28,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-STO-12 | verified | `token_matches_only_the_issued_bytes`, `deletion_token_matches_only_an_absent_path`, `app_saves_are_reported_as_saves_not_external_changes` (CI) |
 | REQ-STO-13 | verified | `reading_an_unavailable_note_keeps_its_indexed_blocks`, `rebuilding_with_an_unavailable_note_keeps_its_effective_cache_and_block_identity`, `unavailable_source_note_does_not_become_a_relink_review`, release gate 3 (`gate_sync_resilience`) (CI) |
 | REQ-STO-14 | built | Hydration workers and the download diagnostic exist; no test checks the bound |
-| REQ-STO-15 | not built | No check for a 0-byte overwrite was found |
+| REQ-STO-15 | verified | `a_note_emptied_from_outside_is_flagged_until_it_has_text_again` passes (CI) |
 | REQ-STO-16 | verified | `layered_cloud_and_syncthing_roots_produce_a_vault_warning`, `finds_markers_known_roots_and_dropbox_configuration` (CI) |
 | REQ-STO-17 | verified | `any_subset_of_artifacts_is_survivable`, `conflict_copies_are_flagged_and_left_in_place`, `conflict_copies_need_an_original_beside_them_and_case_collisions_are_flagged`, release gate 3 (`gate_sync_resilience`) (CI) |
 | REQ-STO-18 | verified | `sync_settings_declare_roots_and_add_or_remove_conflict_patterns`, `sync_settings_reload_when_the_file_changes`, `remembering_the_index_folder_keeps_other_keys_and_never_replaces_a_broken_file` (CI) |
@@ -36,7 +36,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-STO-20 | verified | `import_and_export_leave_the_source_untouched`, `import_preserves_hidden_files_and_never_follows_symlinks_or_overwrites`, `a_copy_that_fails_verification_is_reported_and_not_left_behind` (CI) |
 | REQ-STO-21 | verified | `obsidian_export_excludes_app_data_and_backup_verifies_manifest` (CI) |
 | REQ-STO-22 | verified | `default_workspace_backup_covers_every_declared_app_data_area`, `draft_snapshot_is_off_by_default_listed_with_the_vault_and_verified`, `a_backup_that_fails_verification_is_an_error` (CI) |
-| REQ-STO-23 | not built | No such warning was found |
+| REQ-STO-23 | verified | `syncthing_conflict_copies_among_app_files_are_warned_about` passes (CI) |
 | REQ-STO-24 | not built | The policy is not set; `SF_DATALESS` is checked before reading |
 | REQ-STO-25 | verified | `the_index_the_app_builds_is_the_contract_schema` (CI) |
 | REQ-STO-26 | verified | `a_rename_into_a_linked_folder_is_refused_and_changes_nothing`, `a_rename_out_of_a_folder_that_became_a_link_is_refused`, `undo_is_refused_when_the_old_folder_became_a_link`, `undo_is_refused_when_what_moved_is_now_behind_a_link`, `finishing_or_undoing_a_rename_never_rewrites_through_a_linked_folder` |
@@ -102,7 +102,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-PAT-08 | verified | `dismiss_before_the_commit_point_drops_only_the_journal`, `extract_recovery_rolls_forward_after_the_create_only_commit_point`, `dismiss_after_the_commit_point_keeps_both_copies_and_moves_the_identity`, `recovery_never_removes_a_block_edited_after_the_commit` (CI) |
 | REQ-PAT-09 | verified | `extract_heading_to_new_note_shifts_headings_heals_links_and_keeps_block_ids`, `extracting_a_heading_makes_a_note_beside_the_source_and_leaves_an_embed` (CI) |
 | REQ-PAT-10 | verified | `parses_declared_templates_without_expanding_them`, `keeps_unicode_constructor_templates_literal`, `template_values_that_look_like_templates_are_inserted_as_written` (CI) |
-| REQ-PAT-11 | not built | The shared syntax spec has a block `$$` case only |
+| REQ-PAT-11 | verified | `a_link_in_a_padded_table_cell_keeps_its_own_byte_range`, `a_wikilink_after_same_line_display_math_is_still_a_link`, `every_wikilink_in_a_front_matter_list_is_a_link` pass (CI) |
 | REQ-PAT-12 | waiting | The spike has not been run |
 | REQ-PAT-13 | verified | `moving_a_tab_nested_item_keeps_its_sibling`, `extracting_a_nested_item_keeps_the_list_around_it`, `a_move_that_would_change_a_remaining_block_is_refused`, `recovery_leaves_a_block_whose_removal_would_now_change_others` (CI) |
 | REQ-PAT-14 | verified | `moving_a_nested_item_with_children_completes`, `a_destination_ending_in_an_unclosed_fence_or_comment_is_refused`, `a_change_inside_a_list_item_is_refused` (CI) |

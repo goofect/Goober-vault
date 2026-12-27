@@ -180,12 +180,16 @@ impl Catalog {
             .filter(|identity| !identity.orphaned)
             .map(|identity| (identity.path.as_str(), identity))
             .collect::<HashMap<_, _>>();
+        // Every empty file has the same hash, so a note that is emptied keeps its last text as
+        // the evidence for finding it after a move (REQ-STO-15).
+        let empty = blake3::hash(b"").to_hex().to_string();
         let mut changed = BTreeMap::<String, String>::new();
         for (path, content_hash) in hashes {
             let identity = identities_by_path
                 .get(path.as_str())
                 .ok_or_else(|| Error::Catalog(format!("note identity is missing for {path}")))?;
-            if identity.content_hash.as_deref() != Some(content_hash.as_str()) {
+            let known = identity.content_hash.as_deref();
+            if known != Some(content_hash.as_str()) && (known.is_none() || *content_hash != empty) {
                 changed.insert(identity.id.clone(), content_hash.clone());
             }
         }
