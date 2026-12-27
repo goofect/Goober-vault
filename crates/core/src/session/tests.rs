@@ -10603,6 +10603,25 @@ fn a_canvas_card_follows_a_confirmed_note_rename() {
 }
 
 #[test]
+fn a_note_held_only_by_a_canvas_card_gets_an_identity_review() {
+    let (device, session) = marked_notes(&[("A.md", "alpha\n", &[])]);
+    let card = session.note_identity_id("A.md").unwrap().unwrap();
+    fs::create_dir_all(device.dir.path().join(".notes-app/views")).unwrap();
+    device.write(
+        ".notes-app/views/c.json",
+        &format!(
+            r#"{{"id":"c","name":"C","kind":"graph","source":{{}},"canvas":{{"nodes":[{{"id":"n","type":"file","x":0,"y":0,"width":10,"height":10,"file":"A.md","canonical_id":"{card}"}}]}}}}"#
+        ),
+    );
+    rename(&device, "A.md", "B.md");
+    rescan(&session);
+
+    let reviews = session.note_identity_reviews().unwrap();
+    assert_eq!(reviews.len(), 1, "{reviews:?}");
+    assert_eq!(reviews[0].candidate_paths, ["B.md"]);
+}
+
+#[test]
 fn undoing_the_first_write_of_an_app_value_records_a_removal() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("Alpha.md"), "Entry.\n").unwrap();
