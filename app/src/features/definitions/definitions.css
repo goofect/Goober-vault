@@ -35,3 +35,8 @@
 .definition-actions button { cursor: pointer; }
 .definition-actions button:disabled,
 [data-dialog="definition"] input:disabled { cursor: not-allowed; opacity: 0.6; }
+
+.definition-list { margin: 0 0 calc(2 * var(--space)); padding: 0; list-style: none; }
+.definition-list li { margin-bottom: var(--space); }
+.definition-term { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
+.definition-term:focus-visible { outline: var(--focus-ring); }

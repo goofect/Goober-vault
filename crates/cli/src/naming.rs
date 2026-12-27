@@ -2,6 +2,7 @@
 //! REQ-ONT-39). Reads the vault and an existing index, and writes neither.
 
 use notes_core::Vault;
+use notes_core::correspondences::Correspondences;
 use notes_core::index::IndexReader;
 use notes_core::mapping::{GraphFacts, Mapped, Mapping, stored_note_id};
 use notes_core::predicates::PredicateRegistry;
@@ -17,9 +18,10 @@ fn inputs(
         .and_then(|mapping| mapping.with_base(base))
         .map_err(|error| error.to_string())?;
     let predicates = PredicateRegistry::load(vault.root()).map_err(|error| error.to_string())?;
-    let facts = index
+    let mut facts = index
         .mapping_facts(include_inferred)
         .map_err(|error| error.to_string())?;
+    facts.correspondences = Correspondences::load(vault.root());
     Ok((mapping, predicates, facts))
 }
 
