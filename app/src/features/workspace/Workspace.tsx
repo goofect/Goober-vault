@@ -33,6 +33,10 @@ export { lineHeightsMove } from "../theme/heightCheck";
 // `migration.run` only dispatches this event: the migration sheet and its client load from
 // here on first use, so they add nothing to the entry bundle.
 window.addEventListener("migrations:open", () => void import("../migrations").then((m) => m.openMigrations()));
+window.addEventListener("relations:open", (event) => {
+  const name = (event as CustomEvent<{ name?: string } | null>).detail?.name;
+  void import("../relations").then((m) => m.openRelations(name));
+});
 
 /** A layout's text, and the same without what only changes how it is drawn or where a floating
  *  piece is. */

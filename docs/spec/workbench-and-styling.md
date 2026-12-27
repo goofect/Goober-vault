@@ -4,11 +4,11 @@ How the `WRK` rules of [the rulebook](../implementation-roadmap.md#wrk-workbench
 
 ## Layouts
 
-`.notes-app/layouts/<id>.json` declares panes, splits, tabs, and docks over the panel kinds `editor`, `file_tree`, `record`, `list`, `table`, `board`, `tree`, `diagnostics`, `canvas`, `search`, `tags`, `outline`, `links`, `buttons`, `heading`, `text`, `picture`, `line`, and `ornament` (`REQ-WRK-03`).
+`.notes-app/layouts/<id>.json` declares panes, splits, tabs, and docks over the panel kinds `editor`, `file_tree`, `record`, `list`, `table`, `board`, `tree`, `diagnostics`, `canvas`, `search`, `tags`, `outline`, `links`, `relations`, `buttons`, `heading`, `text`, `picture`, `line`, and `ornament` (`REQ-WRK-03`).
 
 | Panel | Carries |
 | --- | --- |
-| `file_tree`, `diagnostics`, `search`, `tags`, `outline`, `links` | Neither `source` nor `scope` |
+| `file_tree`, `diagnostics`, `search`, `tags`, `outline`, `links`, `relations` | Neither `source` nor `scope` |
 | `buttons`, `heading` | `items` or `text`, and no source |
 | `editor`, `record` | Neither; they follow a session |
 | `list`, `table`, `board`, `tree` | `source`; a following `tree` defaults to `{ "focus": true }` |

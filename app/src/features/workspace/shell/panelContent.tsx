@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, Show, Suspense } from "solid-js";
+import { createEffect, createSignal, For, lazy, Show, Suspense } from "solid-js";
 import { render } from "solid-js/web";
 import { host } from "../../../host";
 import type { LayoutButton, LayoutLine, LayoutOrnament, NotePropertiesPlace, PanelViewState, SavedViewTree } from "../../../host";
@@ -20,6 +20,8 @@ import { LinePiece, OrnamentPiece, PicturePiece, TextPiece } from "../Pieces";
 import { PROBLEMS_PANEL } from "../problemsDock";
 import { setPanelDragPayload } from "../workspaceDnd";
 import { FILE_TREE_COMPONENT, NOTE_COMPONENT, RECORD_COMPONENT } from "./constants";
+
+const RelationsPanel = lazy(() => import("../../relations/RelationsPanel"));
 
 export type PanelPreferences = Pick<PanelViewState, "fields" | "sort">;
 export type PanelPreferenceReader = (params: Record<string, unknown> | undefined) => PanelViewState | null;
@@ -140,6 +142,7 @@ export function panelContent(
         if (name === "tags") return <TagsPanel />;
         if (name === "outline") return <OutlinePanel />;
         if (name === "links") return <LinksPanel />;
+        if (name === "relations") return <RelationsPanel />;
         if (name === "buttons") return <ButtonsPanel items={params?.items as LayoutButton[] | undefined ?? []} />;
         if (name === "text") return <TextPiece text={typeof params?.text === "string" ? params.text : ""} />;
         if (name === "picture") return <PicturePiece image={typeof params?.image === "string" ? params.image : ""} cover={params?.fit === "cover"} />;

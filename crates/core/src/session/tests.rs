@@ -11353,3 +11353,107 @@ fn a_note_name_carries_relations_and_any_copy_of_it_finds_the_note() {
     );
     assert_eq!(session.note_name("Missing.md").unwrap(), None);
 }
+
+#[test]
+fn the_relations_list_has_declared_and_written_relations_with_their_uses() {
+    let (dir, _file) = relation_vault(Some(
+        r#"{"wide":{"inverse":"narrow","label":"Wide"},"child":{"extends":"wide","min":1}}"#,
+    ));
+    fs::create_dir_all(dir.path().join(".notes-app/rules")).unwrap();
+    fs::write(
+        dir.path().join(".notes-app/rules/a.toml"),
+        "[[derive_edge]]\nchain = [\"^wide\"]\n",
+    )
+    .unwrap();
+    let (_idx, session, _events) = open(&dir);
+    session.wait_for_index_barrier().unwrap();
+
+    let list = session.relation_schemas().unwrap();
+    assert_eq!(list.unreadable, None);
+    let find = |name: &str| list.relations.iter().find(|r| r.name == name).unwrap();
+    let linked = find("linked");
+    assert_eq!((linked.declared, linked.uses, linked.notes), (false, 1, 1));
+    assert_eq!(linked.entry, "{}");
+    let wide = find("wide");
+    assert!(wide.declared);
+    assert_eq!(wide.referenced_by, ["child"]);
+    assert_eq!(wide.files, [".notes-app/rules/a.toml"]);
+    assert!(!find("narrow").declared);
+    assert!(
+        find("child")
+            .problems
+            .iter()
+            .any(|p| p.contains("min needs a domain")),
+        "{:?}",
+        find("child").problems
+    );
+}
+
+#[test]
+fn saving_a_relation_schema_keeps_the_rest_and_refuses_a_new_problem() {
+    let (dir, file) = relation_vault(Some(r#"{"other":{"symmetric":true}}"#));
+    let (_idx, session, _events) = open(&dir);
+    let hash = session.relation_schemas().unwrap().file_hash;
+
+    let saved = session
+        .relation_schema_save("linked", r#"{"max":2,"mine":true}"#, hash.as_deref())
+        .unwrap();
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(text.contains("\"mine\": true"), "{text}");
+    assert!(text.contains("\"symmetric\": true"), "{text}");
+
+    for (entry, expected) in [
+        (r#"{"min":1}"#, saved.file_hash.clone()),
+        ("[]", saved.file_hash.clone()),
+        ("{}", hash.clone()),
+    ] {
+        assert!(
+            session
+                .relation_schema_save("linked", entry, expected.as_deref())
+                .is_err(),
+            "{entry}"
+        );
+    }
+    assert!(
+        session
+            .relation_schema_save("a: b", "{}", saved.file_hash.as_deref())
+            .is_err()
+    );
+    assert_eq!(fs::read_to_string(&file).unwrap(), text);
+}
+
+#[test]
+fn deleting_a_relation_forgets_it_elsewhere_and_leaves_notes_alone() {
+    let (dir, file) = relation_vault(Some(
+        r#"{"linked":{"symmetric":true},
+            "a":{"extends":["linked","b"],"disjoint_with":"linked","inverse":"linked"},
+            "b":{"replaced_by":"linked","qualifiers":{"by":{"relation":"linked","required":true}}}}"#,
+    ));
+    let (_idx, session, _events) = open(&dir);
+    session.wait_for_index_barrier().unwrap();
+    let hash = session.relation_schemas().unwrap().file_hash;
+
+    let left = session
+        .relation_schema_delete("linked", hash.as_deref())
+        .unwrap();
+
+    let written: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(
+        written,
+        serde_json::json!({
+            "a": {"extends": ["b"]},
+            "b": {"deprecated": true, "qualifiers": {"by": {"required": true}}},
+        })
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("Alpha.md")).unwrap(),
+        "- linked:: [[Bravo]]\n"
+    );
+    let linked = left.relations.iter().find(|r| r.name == "linked").unwrap();
+    assert_eq!((linked.declared, linked.uses), (false, 1));
+    assert!(
+        session
+            .relation_schema_delete("linked", left.file_hash.as_deref())
+            .is_err()
+    );
+}

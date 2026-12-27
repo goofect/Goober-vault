@@ -3,7 +3,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { generation, read } from "../transport";
-import type { RelationDefinition, RelationDraft, TypeDraft } from "../types";
+import type { RelationDefinition, RelationDraft, RelationSchemas, TypeDraft } from "../types";
 
 export const definitionsApi = {
   /** One relation's answers as the definition file has them now. */
@@ -14,6 +14,14 @@ export const definitionsApi = {
    *  Refused if another folder was opened since `openedIn`. */
   relationDefine: (name: string, draft: RelationDraft, expectedHash: string | null, openedIn: number) =>
     invoke<RelationDefinition>("relation_define", { name, draft, expectedHash, generation: openedIn }),
+  /** Every relation the folder declares or writes, with its declaration as JSON text. */
+  relationSchemas: () => read<RelationSchemas>("relation_schemas"),
+  /** Replaces one relation's declaration with the JSON object in `entry`. */
+  relationSchemaSave: (name: string, entry: string, expectedHash: string | null, openedIn: number) =>
+    invoke<RelationSchemas>("relation_schema_save", { name, entry, expectedHash, generation: openedIn }),
+  /** Removes one declaration and its mentions in other relations. Notes are not changed. */
+  relationSchemaDelete: (name: string, expectedHash: string | null, openedIn: number) =>
+    invoke<RelationSchemas>("relation_schema_delete", { name, expectedHash, generation: openedIn }),
   /** Writes a new type file and returns its path. An existing type is never replaced.
    *  Refused if another folder was opened since `openedIn`. */
   typeDefine: (draft: TypeDraft, openedIn: number) =>
