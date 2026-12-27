@@ -162,6 +162,7 @@ mod device_lifecycle;
 mod event_log;
 mod identity_graph;
 mod links;
+mod note_folders;
 mod note_identities;
 mod note_looks;
 mod property_events;
@@ -195,6 +196,9 @@ use identity_graph::*;
 pub use links::IdentityLink;
 use links::*;
 #[allow(unused_imports)]
+pub(crate) use note_folders::FolderPages;
+pub use note_folders::NotePage;
+use note_folders::*;
 use note_identities::*;
 use note_looks::*;
 #[allow(unused_imports)]
