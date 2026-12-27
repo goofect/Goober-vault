@@ -13,7 +13,7 @@ const LOCK = `
  *  so none is used. The colors are the system's own. */
 const LOOK = `
 dialog { all: initial; display: none; }
-dialog[open] { display: grid; gap: 12px; position: fixed; inset: 0; margin: auto; width: max-content; max-width: calc(100vw - 32px); height: max-content; box-sizing: border-box; padding: 16px; color-scheme: light dark; background: Canvas; color: CanvasText; border: 2px solid CanvasText; border-radius: 8px; font: 14px/1.4 system-ui, sans-serif; }
+dialog[open] { display: grid; gap: 12px; position: fixed; top: 15vh; left: 0; right: 0; margin: 0 auto; width: max-content; max-width: calc(100vw - 32px); box-sizing: border-box; padding: 16px; color-scheme: light dark; background: Canvas; color: CanvasText; border: 2px solid CanvasText; border-radius: 8px; font: 14px/1.4 system-ui, sans-serif; }
 dialog::backdrop { background: rgb(0 0 0 / 0.5); }
 h2 { all: initial; display: block; color: CanvasText; font: 600 16px/1.4 system-ui, sans-serif; }
 p { all: initial; display: block; color: CanvasText; font: 14px/1.4 system-ui, sans-serif; }
