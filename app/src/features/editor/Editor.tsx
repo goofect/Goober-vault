@@ -24,6 +24,7 @@ import { followNoteRuleStyles, followOwnRuleStyles, liveBlockEnd, type OwnRuleSt
 import { closeLookPanel, hasOwnColors, hasOwnFont, hasOwnPaper, lookOf, lookPanelFor, openLookPanel } from "../looks/looks";
 import { RuleDiagnostics } from "./RuleDiagnostics";
 import { onAppearanceChange } from "../../state/appearance";
+import { setState } from "../../state/vault";
 import { composing } from "../../ime";
 
 export interface EditorProps {
@@ -486,8 +487,16 @@ export function Editor(props: EditorProps) {
 
   let title!: HTMLInputElement;
   /** Why the typed title was refused. The text stays in the field beside it. */
-  const [titleProblem, setTitleProblem] = createSignal<{ path: string; message: string } | null>(null);
+  const [titleProblem, setTitleProblem] = createSignal<{ path: string; message: string; left: boolean } | null>(null);
   let titleEntered = false;
+  const notRenamed = (path: string, message: string) => setState("notice", `${titleOf(path)} was not renamed. ${message}`);
+  // Another note takes the reason's place. One left by a click elsewhere may not have been read,
+  // so the status bar keeps it; opening a note has just cleared it.
+  createEffect(on(() => props.path, () => {
+    const problem = titleProblem();
+    if (problem?.left) notRenamed(problem.path, problem.message);
+    setTitleProblem(null);
+  }, { defer: true }));
 
   /** Leaving the title renames the note when its text changed. Links to it follow. */
   async function renameTo(input: HTMLInputElement) {
@@ -500,12 +509,15 @@ export function Editor(props: EditorProps) {
       input.value = titleOf(path);
       return;
     }
+    const shown = props.path;
     await session()?.save(); // the file moves with its latest text
     try {
       await props.onRename(path, name);
       setTitleProblem(null);
     } catch (e) {
-      setTitleProblem({ path, message: errorText(e) });
+      // Another note is on screen by now, so the status bar has to say it.
+      if (props.path !== shown) return void notRenamed(path, errorText(e));
+      setTitleProblem({ path, message: errorText(e), left: !entered });
       // Enter asked for this name, so the cursor comes back to correct it.
       if (entered) input.focus();
     }

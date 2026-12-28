@@ -5,6 +5,7 @@ import { render } from "solid-js/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SourceEdit } from "../../host/types";
 import { commands } from "../../commands";
+import { state } from "../../state/vault";
 import { blockDecorations } from "./blocks";
 import { livePreviewPlugin } from "./livePreview";
 
@@ -47,15 +48,17 @@ afterEach(() => {
 });
 
 async function open(
-  path: string,
+  path: string | (() => string),
   text: string,
   indexVersion: () => number = () => 1,
   actions: Pick<EditorProps, "onFollowLink" | "onInstantiate" | "onRename" | "properties" | "propertiesPlace"> = {},
 ) {
   const saved: SourceEdit[][][] = [];
+  const at = typeof path === "string" ? () => path : path;
+  const first = at();
   const revision = { size: text.length, mtime_ms: 1, hash: "h0" };
   const backend: EditorBackend = {
-    read: async () => ({ path, text, revision, note_entity_id: null, lossy: false, vault_read_only: false }),
+    read: async () => ({ path: at(), text, revision, note_entity_id: null, lossy: false, vault_read_only: false }),
     save: async () => ({ outcome: "saved", revision }),
     saveEdits: async (_path, batches) => (saved.push(batches), { outcome: "saved", revision }),
     applyEdits: async (source) => source,
@@ -64,7 +67,7 @@ async function open(
   const root = document.createElement("div");
   document.body.append(root);
   dispose = render(() => (
-    <Editor path={path} backend={backend} vaultKey={path} scope="/vault" indexVersion={indexVersion()} {...actions} />
+    <Editor path={at()} backend={backend} vaultKey={first} scope="/vault" indexVersion={indexVersion()} {...actions} />
   ), root);
   const view = EditorView.findFromDOM(root.querySelector<HTMLElement>(".cm-content")!)!;
   await vi.waitFor(() => expect(view.state.doc.length).toBeGreaterThan(0));
@@ -150,6 +153,39 @@ describe("Editor title", () => {
     title.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     await vi.waitFor(() => expect(document.querySelector(".editor-title-error")).toBeNull());
     expect(title.value).toBe("Alpha");
+  });
+
+  it("drops the reason when another note is shown", async () => {
+    const [path, setPath] = createSignal("Alpha.md");
+    const onRename = vi.fn().mockRejectedValue(new Error("“Beta” already exists."));
+    await open(path, "a", undefined, { onRename });
+    const title = document.querySelector<HTMLInputElement>(".editor-title")!;
+    title.focus();
+    title.value = "Beta";
+    title.blur();
+    await vi.waitFor(() => expect(document.querySelector(".editor-title-error")).not.toBeNull());
+    setPath("Gamma.md");
+    // Left by a click elsewhere, so the status bar still says it.
+    expect(state.notice).toMatch(/^Alpha was not renamed\. .*already exists/);
+    setPath("Alpha.md");
+    expect(document.querySelector(".editor-title-error")).toBeNull();
+  });
+
+  it("says in the status bar that a rename was refused after another note was opened", async () => {
+    const [path, setPath] = createSignal("Alpha.md");
+    let refuse!: (reason: Error) => void;
+    const onRename = vi.fn(() => new Promise<void>((_, reject) => { refuse = reject; }));
+    await open(path, "a", undefined, { onRename });
+    const title = document.querySelector<HTMLInputElement>(".editor-title")!;
+    title.focus();
+    title.value = "Beta";
+    title.blur();
+    await vi.waitFor(() => expect(onRename).toHaveBeenCalled());
+    setPath("Gamma.md");
+    refuse(new Error("“Beta” already exists."));
+    await vi.waitFor(() => expect(state.notice).toMatch(/^Alpha was not renamed\. .*already exists/));
+    setPath("Alpha.md");
+    expect(document.querySelector(".editor-title-error")).toBeNull();
   });
 
   it("is read-only where renaming is not offered", async () => {
