@@ -1,8 +1,8 @@
 //! Thin Tauri Host API over the window-independent notes-core.
 
 pub mod bindings;
-mod mac_text;
 #[cfg(target_os = "macos")]
+mod mac_text;
 mod picked;
 mod constructor_create {
     use tauri::State;
