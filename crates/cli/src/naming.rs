@@ -4,7 +4,10 @@
 use notes_core::Vault;
 use notes_core::correspondences::Correspondences;
 use notes_core::index::IndexReader;
-use notes_core::mapping::{GraphFacts, Mapped, Mapping, stored_note_id};
+use notes_core::mapping::{
+    Coverage, GraphFacts, Mapped, Mapping, coverage as report_coverage, stored_note_id,
+};
+use notes_core::metadata::SchemaRegistry;
 use notes_core::predicates::PredicateRegistry;
 use notes_core::semantic_export::GraphExportOptions;
 
@@ -70,6 +73,37 @@ pub fn trig(
         eprintln!("mapping\t{message}");
     }
     Ok(())
+}
+
+pub fn coverage(vault: &Vault, index: &IndexReader) -> Result<Coverage, String> {
+    let (mapping, predicates, facts) = inputs(vault, index, None, false)?;
+    let types = SchemaRegistry::load(vault.root())
+        .map_err(|error| error.to_string())?
+        .note_type_ids();
+    Ok(report_coverage(&mapping, &predicates, &facts, &types))
+}
+
+pub fn print_coverage(coverage: &Coverage) {
+    for (title, group) in [
+        ("Types without a class", &coverage.types),
+        ("Properties without a term", &coverage.properties),
+        ("Relations without a term", &coverage.relations),
+    ] {
+        println!("{title}: {} of {}", group.missing.len(), group.total);
+        for item in &group.missing {
+            let problem = item.problem.as_ref().map(|why| format!(" - {why}"));
+            println!(
+                "  {} ({}){}",
+                item.name,
+                item.count,
+                problem.unwrap_or_default()
+            );
+        }
+    }
+    println!("Left out of export");
+    for line in &coverage.left_out {
+        println!("  {line}");
+    }
 }
 
 /// Prints one note's ID and URI. `note` is its path, or an ID copied earlier.
