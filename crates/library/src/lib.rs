@@ -266,10 +266,17 @@ impl Library {
         let canonical = source_path.canonicalize().map_err(Error::io(source_path))?;
         let mut source = source::open(&canonical)?;
         let entries = source.entries(false)?;
-        let source_bytes: u64 = entries.iter().map(|entry| entry.size).sum();
+        let mut source_bytes: u64 = entries.iter().map(|entry| entry.size).sum();
         // Rough until L0 measures it: the full-text index keeps a copy of the text, about
         // half of the source bytes for HTML; the lighter mode keeps titles and leads.
-        let estimated_index_bytes = source_bytes / 2 + entries.len() as u64 * 1024;
+        let mut estimated_index_bytes = source_bytes / 2 + entries.len() as u64 * 1024;
+        if source.format() == SourceFormat::Zim {
+            // Compressed, and images are in it: the file size says little about the text.
+            source_bytes = std::fs::metadata(&canonical)
+                .map_err(Error::io(&canonical))?
+                .len();
+            estimated_index_bytes = entries.len() as u64 * 8 * 1024;
+        }
         let estimated_light_bytes = entries.len() as u64 * 900;
         let disk_budget_bytes = self.disk_budget()?;
         let path = canonical.display().to_string();

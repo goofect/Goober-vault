@@ -417,6 +417,7 @@ impl Source for EpubSource {
             &dir,
             &self.opf_dir,
             paths::stem(key),
+            paths::is_article_path,
         );
         // The table of contents names articles better than headings do; further labels
         // that point into the same document become aliases.

@@ -111,6 +111,7 @@ fn markdown_article(text: &str, key: &str) -> ImportedArticle {
         dir,
         "",
         paths::stem(key),
+        paths::is_article_path,
     );
     // Rendered Markdown has no `<title>`: without a heading the file name is the title.
     let front = analysis
@@ -209,6 +210,7 @@ impl Source for FolderSource {
                 paths::parent(key),
                 "",
                 paths::stem(key),
+                paths::is_article_path,
             )
         };
         if article.license.is_none() {

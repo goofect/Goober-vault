@@ -4,6 +4,7 @@
 
 mod epub;
 mod folder;
+mod zim;
 mod zim_file;
 
 use std::path::Path;
@@ -15,6 +16,7 @@ use crate::error::{Error, Result};
 
 pub use epub::EpubSource;
 pub use folder::FolderSource;
+pub use zim::ZimSource;
 
 /// The most bytes one article file may hold.
 pub const MAX_ENTRY_BYTES: u64 = 32 * 1024 * 1024;
@@ -32,6 +34,7 @@ pub enum SourceFormat {
     /// A folder of Markdown or HTML files.
     Folder,
     Epub,
+    Zim,
 }
 
 impl SourceFormat {
@@ -39,6 +42,7 @@ impl SourceFormat {
         match self {
             Self::Folder => "folder",
             Self::Epub => "epub",
+            Self::Zim => "zim",
         }
     }
 
@@ -46,6 +50,7 @@ impl SourceFormat {
         match value {
             "folder" => Some(Self::Folder),
             "epub" => Some(Self::Epub),
+            "zim" => Some(Self::Zim),
             _ => None,
         }
     }
@@ -140,12 +145,10 @@ pub fn open(path: &Path) -> Result<Box<dyn Source>> {
         .map(str::to_ascii_lowercase);
     match extension.as_deref() {
         Some("epub") => Ok(Box::new(EpubSource::open(path)?)),
-        Some("zim") => Err(Error::UnsupportedSource(
-            "ZIM archives are not supported yet; their reader is still being chosen".into(),
-        )),
+        Some("zim") => Ok(Box::new(ZimSource::open(path)?)),
         Some("pdf") => Err(Error::UnsupportedSource("PDF import is deferred".into())),
         _ => Err(Error::UnsupportedSource(
-            "add a folder of Markdown or HTML files, or an EPUB file".into(),
+            "add a folder of Markdown or HTML files, an EPUB file or a ZIM file".into(),
         )),
     }
 }
@@ -193,6 +196,7 @@ pub(crate) fn article_from_html(
     dir: &str,
     id_root: &str,
     fallback_title: &str,
+    keep_link: fn(&str) -> bool,
 ) -> ImportedArticle {
     let facts = crate::html::extract(html);
     let redirect_to = facts
@@ -209,7 +213,7 @@ pub(crate) fn article_from_html(
         .links
         .iter()
         .filter_map(|href| crate::paths::resolve(dir, href))
-        .filter(|path| crate::paths::is_article_path(path))
+        .filter(|path| keep_link(path))
         .map(|path| OutgoingLink::Article(crate::paths::article_id(id_root, &path)))
         .collect();
     ImportedArticle {

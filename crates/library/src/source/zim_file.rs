@@ -392,7 +392,7 @@ fn parse_dirent(bytes: &[u8]) -> Option<Dirent> {
 
 #[cfg(test)]
 #[path = "../../tests/support/zim.rs"]
-mod writer;
+pub(super) mod writer;
 
 #[cfg(test)]
 mod tests {
