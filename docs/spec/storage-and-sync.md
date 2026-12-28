@@ -99,7 +99,7 @@ OS `flock()`, `fcntl()` and `lockf()` locks are cooperative guards on local file
 Rules: REQ-STO-13, REQ-STO-14, REQ-STO-15 and REQ-STO-24.
 
 - **APFS:** check `SF_DATALESS` before reading. `stat` and `getattrlist` still materialize dataless parent directories.
-- **APFS downloads (`REQ-STO-24`):** the threads that read note content set `IOPOL_MATERIALIZE_DATALESS_FILES_OFF`, and turn it on only to open or save a note that is evicted (indexing, search, link rewriting and other background work never do), and for the app's own files under `.notes-app/`. A read refused with `EDEADLK` leaves the note listed as only in the cloud. The policy is set per thread, so listing folders and other reads behave as before.
+- **APFS downloads (`REQ-STO-24`):** the threads that read note content set `IOPOL_MATERIALIZE_DATALESS_FILES_OFF`, and turn it on only to open or save a note that is evicted (indexing, search, link rewriting and other background work never do), and for the app's own files under `.notes-app/`. A read refused with `EDEADLK` leaves the note listed as only in the cloud. An idle indexer checks every few seconds whether such a note has been downloaded, and indexes it. A rename says how many cloud-only notes it has never read, because their links are not updated. The policy is set per thread, so listing folders and other reads behave as before.
 - **Windows:** check `FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS`.
 - **OneDrive on macOS 12.3 and later:** expect APFS and Files On-Demand to be enforced under `~/Library/CloudStorage/`.
 

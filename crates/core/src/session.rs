@@ -52,6 +52,8 @@ const COALESCE: Duration = Duration::from_millis(120);
 const MAX_DELAY: Duration = Duration::from_millis(1000);
 /// Retry a WAL truncate periodically while the writer has no work queued.
 const IDLE_CHECKPOINT_INTERVAL: Duration = Duration::from_secs(30);
+/// How often an idle indexer looks for cloud-only notes that have been downloaded.
+const CLOUD_CHECK_INTERVAL: Duration = Duration::from_secs(5);
 const WRITE_RETRIES: u32 = 3;
 const DISMISSED_REVIEWS_FILE: &str = "dismissed-reviews.json";
 
@@ -1398,6 +1400,30 @@ impl Shared {
         *self.conflict_patterns.write().unwrap() = settings.conflict_patterns;
     }
 
+    /// Cloud-only notes are looked at often; a vault with none waits for work.
+    fn idle_wait(&self) -> Duration {
+        if self
+            .vault
+            .read()
+            .unwrap()
+            .cloud_only_notes()
+            .next()
+            .is_some()
+        {
+            CLOUD_CHECK_INTERVAL
+        } else {
+            IDLE_CHECKPOINT_INTERVAL
+        }
+    }
+
+    /// A download may raise no file event, so a note that became local is queued here.
+    fn touch_downloaded(&self) -> bool {
+        let arrived = self.vault.read().unwrap().downloaded_since_walk();
+        let found = !arrived.is_empty();
+        self.touched.lock().unwrap().extend(arrived);
+        found
+    }
+
     /// One writer pass: re-walk, sync (or rebuild), swap the snapshot, emit events.
     fn pass(&self, index: &mut Index, rebuild: bool) -> Result<()> {
         let full = self.needs_reconcile.swap(false, Ordering::SeqCst) || rebuild;
@@ -1747,7 +1773,13 @@ fn register_move_writes(shared: &Shared, hashes: &std::collections::BTreeMap<Str
 /// editing off there are no saves or moves to finish. An overflowed queue or a dropped
 /// watcher event marks a full rescan, as for a normal vault.
 fn run_updater(shared: Arc<Shared>, mut index: Index, jobs: mpsc::Receiver<Job>) {
-    while let Ok(first) = jobs.recv() {
+    loop {
+        let first = match jobs.recv_timeout(shared.idle_wait()) {
+            Ok(job) => job,
+            Err(RecvTimeoutError::Timeout) if shared.touch_downloaded() => Job::Changed,
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
         let mut rebuild = false;
         let mut stop = false;
         let mut barriers = Vec::new();
@@ -1853,8 +1885,9 @@ fn run_worker(shared: Arc<Shared>, mut index: Index, jobs: mpsc::Receiver<Job>) 
                 Err(RecvTimeoutError::Timeout) => Job::Reconcile,
                 Err(RecvTimeoutError::Disconnected) => return,
             },
-            None => match jobs.recv_timeout(IDLE_CHECKPOINT_INTERVAL) {
+            None => match jobs.recv_timeout(shared.idle_wait()) {
                 Ok(job) => job,
+                Err(RecvTimeoutError::Timeout) if shared.touch_downloaded() => Job::Changed,
                 Err(RecvTimeoutError::Timeout) => {
                     let _ = index.checkpoint_wal_if_idle();
                     continue;

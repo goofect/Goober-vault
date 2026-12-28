@@ -879,7 +879,7 @@ impl Vault {
                 ),
             },
             HydrationFailure::Read(source) if crate::platform::refused_download(&source) => {
-                let message = "This file is only in the cloud. Open it again to download it.";
+                let message = "This file is only in the cloud. Open it to download it.";
                 self.record_diagnostic(rel, DiagnosticKind::FileUnavailable, message);
                 Error::FileUnavailable(format!("{rel}: {message}"))
             }
