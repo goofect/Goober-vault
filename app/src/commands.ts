@@ -573,6 +573,8 @@ function behindModal(id: string): boolean {
 async function pasteInto(view: BlockMenuRequest["view"]) {
   try {
     const text = await navigator.clipboard.readText();
+    // An image alone reads as nothing, which would only delete the selection.
+    if (!text) return void setState("notice", "There is no text to paste.");
     view.dispatch(view.state.replaceSelection(text), { userEvent: "input.paste", scrollIntoView: true });
   } catch {
     setState("notice", `The clipboard could not be read. Press ${isMac ? "Cmd" : "Ctrl"}+V to paste.`);

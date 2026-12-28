@@ -677,6 +677,24 @@ describe("block context menu", () => {
     uninstall();
   });
 
+  it("says when the clipboard has no text to paste, and leaves the note as it is", async () => {
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { readText: vi.fn(async () => "") } });
+    const uninstall = installKeys();
+    const { ContextMenu } = await import("./features/file-tree/ContextMenu");
+    const { render } = await import("solid-js/web");
+    const host = document.createElement("div");
+    document.body.append(host);
+    const dispose = render(() => ContextMenu(), host);
+    setState("notice", null);
+    const view = { ...request().view, dispatch: vi.fn(), state: { doc: { length: 7 }, replaceSelection: vi.fn() } };
+    window.dispatchEvent(new CustomEvent("editor:block-menu", { detail: { x: 1, y: 2, view } }));
+    [...host.querySelectorAll<HTMLButtonElement>("[role='menuitem']")].find((item) => item.textContent === "Paste")!.click();
+    await vi.waitFor(() => expect(state.notice).toBe("There is no text to paste."));
+    expect(view.dispatch).not.toHaveBeenCalled();
+    dispose();
+    uninstall();
+  });
+
   it("offers Extract block to note and returns focus to the editor before running it", async () => {
     const uninstall = installKeys();
     const detail = request();
