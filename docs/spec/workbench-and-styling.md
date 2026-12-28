@@ -37,7 +37,7 @@ A list that cannot be read, such as the tags or the notes in "Go to note", says 
 { "kind": "heading", "text": "Alpha" }
 ```
 
-A button has either a `command`, by its ID in the command registry, or a `layout`, by its ID. Without a `label` it shows the name of what it does. One whose command or layout is not there is shown but cannot be pressed, and says why. An item with neither, or with both, is left out and reported as `layout_button_invalid`. Alone in a space, neither piece shows a tab. In Arrange, choose "Buttons" or "Heading" in a space's panel and fill them in there.
+A button has either a `command`, by its ID in the command registry, or a `layout`, by its ID. Without a `label` it shows the name of what it does. One whose command or layout is not there is shown but cannot be pressed, and says why. While Arrange is open none can be pressed, on the status bar as elsewhere. An item with neither, or with both, is left out and reported as `layout_button_invalid`. Alone in a space, neither piece shows a tab. In Arrange, choose "Buttons" or "Heading" in a space's panel and fill them in there.
 
 **Words, pictures, lines and ornaments.** Four more pieces hold nothing to work in (`REQ-WRK-44`):
 
