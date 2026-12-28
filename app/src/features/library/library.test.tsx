@@ -248,6 +248,18 @@ describe("library manager", () => {
     [...root.querySelectorAll("button")].find((button) => button.textContent === "Add light")!.click();
     await vi.waitFor(() => expect(libraryMock.libraryAddWork).toHaveBeenCalledWith("/elsewhere/reference", true));
   });
+
+  it("adds a ZIM file through the file dialog", async () => {
+    libraryMock.libraryList.mockResolvedValue([]);
+    libraryMock.onLibraryEvent.mockResolvedValue(() => {});
+    hostMock.pickFile.mockResolvedValue(null);
+    const root = document.createElement("div");
+    document.body.append(root);
+    cleanup = render(() => <LibraryManager />, root);
+
+    [...root.querySelectorAll("button")].find((button) => button.textContent === "Add ZIM…")!.click();
+    await vi.waitFor(() => expect(hostMock.pickFile).toHaveBeenCalledWith("Add a ZIM file", ["zim"]));
+  });
 });
 
 describe("library drawer keys", () => {

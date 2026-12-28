@@ -81,11 +81,13 @@ export function LibraryManager() {
     await refresh();
   }
 
-  async function pick(kind: "folder" | "epub") {
+  async function pick(kind: "folder" | "epub" | "zim") {
     try {
       const path = kind === "folder"
         ? await host.pickFolder("Add a folder of articles")
-        : await host.pickFile("Add an EPUB file", ["epub"]);
+        : kind === "epub"
+          ? await host.pickFile("Add an EPUB file", ["epub"])
+          : await host.pickFile("Add a ZIM file", ["zim"]);
       if (!path) return;
       const found = await libraryApi.libraryInspect(path);
       setEstimate(found);
@@ -133,6 +135,7 @@ export function LibraryManager() {
       <div class="library-toolbar">
         <button type="button" onClick={() => void pick("folder")}>Add folder…</button>
         <button type="button" onClick={() => void pick("epub")}>Add EPUB…</button>
+        <button type="button" onClick={() => void pick("zim")}>Add ZIM…</button>
       </div>
       <Show when={error()}>{(message) => <p class="library-error" role="alert">{message()}</p>}</Show>
       <Show when={estimate()}>
