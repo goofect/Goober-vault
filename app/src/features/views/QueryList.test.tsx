@@ -228,6 +228,27 @@ describe("QueryList", () => {
 });
 
 describe("QueryList rows", () => {
+  it("places each row below the height of the one above, so fields can wrap", async () => {
+    const offsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight")!;
+    Object.defineProperty(HTMLElement.prototype, "offsetHeight", { configurable: true, get: () => 100 });
+    const root = document.createElement("div");
+    document.body.append(root);
+    document.documentElement.style.setProperty("--list-row-height", "64px");
+    const rect = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = () => ({ width: 720, height: 240 }) as DOMRect;
+    const dispose = render(() => <QueryList view={view} rows={[row(0), row(1)]} />, root);
+    try {
+      await vi.waitFor(() => expect([...root.querySelectorAll<HTMLElement>("[role='option']")].map((option) => option.style.transform))
+        .toEqual(["translateY(0px)", "translateY(100px)"]));
+      expect(root.querySelector<HTMLElement>(".query-list-canvas")!.style.height).toBe("200px");
+    } finally {
+      dispose();
+      root.remove();
+      HTMLElement.prototype.getBoundingClientRect = rect;
+      Object.defineProperty(HTMLElement.prototype, "offsetHeight", offsetHeight);
+    }
+  });
+
   it("names the folder of an entry in one, and nothing for one at the top", async () => {
     const root = document.createElement("div");
     document.body.append(root);

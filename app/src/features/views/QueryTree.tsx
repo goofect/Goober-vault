@@ -4,7 +4,7 @@ import { host, type InferredEdgeRow, type QueryRow, type SavedViewEdge, type Sav
 import { onAppearanceChange } from "../../state/appearance";
 import { ruleStyleTags, ruleStyleVariables } from "../rules";
 import { setState, state } from "../../state/vault";
-import { fieldLabel, fieldValue } from "./viewField";
+import { besideName, fieldLabel, fieldValue, fileName, folderName } from "./viewField";
 import { PanelNotice } from "../states/PanelNotice";
 
 type TreeView = Pick<SavedViewSpec, "name" | "fields" | "tree"> & {
@@ -359,7 +359,7 @@ export function QueryTree(props: {
     const stateText = node.hasChildren
       ? collapsed().has(node.row.entity_id) ? "collapsed" : "expanded"
       : "";
-    const fields = props.view.fields.map((field) => `${fieldLabel(field)}: ${fieldValue(node.row, field)}`);
+    const fields = besideName(props.view.fields).map((field) => `${fieldLabel(field)}: ${fieldValue(node.row, field)}`);
     const otherParents = node.alternateParents.length
       ? `also under ${node.alternateParents.length}: ${node.alternateParents.join(", ")}`
       : "";
@@ -438,7 +438,10 @@ export function QueryTree(props: {
                         {node().hasChildren ? isCollapsed() ? "▸" : "▾" : "·"}
                       </span>
                       <span class="query-tree-entry-group">
-                        <span class="query-tree-entry">{row().note}</span>
+                        <span class="query-tree-title">
+                          <span class="query-tree-entry" title={row().note}>{fileName(row().note)}</span>
+                          <Show when={folderName(row().note)}>{(folder) => <span class="query-tree-path">{folder()}</span>}</Show>
+                        </span>
                         <Show when={node().inferred}>
                           {(inferred) => (
                             <span
@@ -465,11 +468,11 @@ export function QueryTree(props: {
                         </Show>
                       </span>
                       <span class="query-tree-fields">
-                        <For each={props.view.fields}>
+                        <For each={besideName(props.view.fields)}>
                           {(field) => (
                             <span class="query-tree-field">
                               <span class="query-tree-field-name">{fieldLabel(field)}</span>
-                              <span>{fieldValue(row(), field)}</span>
+                              <span title={fieldValue(row(), field)}>{fieldValue(row(), field)}</span>
                             </span>
                           )}
                         </For>

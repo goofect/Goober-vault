@@ -199,9 +199,9 @@ export function drawCanvasEdges(
     const labelY = edge.labelY - viewport.top - 4;
     context.lineWidth = Math.max(style.lineWidth * 3, 1);
     context.strokeStyle = style.surfaceColor;
-    context.strokeText(edge.edge.predicate, labelX, labelY);
+    context.strokeText(edge.label ?? edge.edge.predicate, labelX, labelY);
     context.fillStyle = style.labelColor;
-    context.fillText(edge.edge.predicate, labelX, labelY);
+    context.fillText(edge.label ?? edge.edge.predicate, labelX, labelY);
     context.lineWidth = style.lineWidth;
     context.strokeStyle = style.edgeColor;
   }
@@ -219,8 +219,8 @@ export function drawCanvasEdgeLabels(
   context.strokeStyle = style.surfaceColor;
   context.fillStyle = style.labelColor;
   for (const edge of edges) {
-    context.strokeText(edge.edge.predicate, edge.labelX - viewport.left, edge.labelY - viewport.top - 4);
-    context.fillText(edge.edge.predicate, edge.labelX - viewport.left, edge.labelY - viewport.top - 4);
+    context.strokeText(edge.label ?? edge.edge.predicate, edge.labelX - viewport.left, edge.labelY - viewport.top - 4);
+    context.fillText(edge.label ?? edge.edge.predicate, edge.labelX - viewport.left, edge.labelY - viewport.top - 4);
   }
 }
 

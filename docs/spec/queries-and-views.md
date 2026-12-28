@@ -10,7 +10,7 @@ The built-ins are listed in `REQ-VUE-03`. `today()` and `days_between(a, b)` wor
 
 ## Saved views
 
-A file in `.notes-app/views/` declares a `table`, `list`, `board`, `tree`, or `graph` view (`REQ-VUE-05`). Column and sort changes stay with the panel until "Save as view" (`REQ-VUE-10`). An app write updates open views at once (`REQ-VUE-16`).
+A file in `.notes-app/views/` declares a `table`, `list`, `board`, `tree`, or `graph` view (`REQ-VUE-05`). Column and sort changes stay with the panel until "Save as view" (`REQ-VUE-10`). Rows with equal sort values are ordered by name, then path. An app write updates open views at once (`REQ-VUE-16`).
 
 A view block's "Save as view" asks for a name when the block has none. A member an inline spec does not have, such as a misspelled one, is named in a note on the block.
 
@@ -38,7 +38,7 @@ A click opens the note of a list row, a tree row, a board card, or the name cell
 
 A right click, Shift+F10 or the Menu key on a row or card offers to open its note in a new tab, rename it (by typing over its title) or move it to the trash. A read-only folder offers only the new tab.
 
-A list row shows the note's name, its folder when it is in one, and the view's fields. A board card shows the same, with the fields below. Under 28rem of its own width a list puts the fields below the name (`REQ-VUE-26`). An embedded board and a board panel draw their columns with the same code.
+A list row shows the note's name, its folder when it is in one, and the view's fields. A board card shows the same, with the fields below. A tree row shows the same, without `.md`. A list row's fields that do not fit one line wrap, and the row grows to hold them. Under 28rem of its own width a list or a tree puts the fields below the name; a tree row keeps to one line each, so a folder or field that does not fit is left out whole (`REQ-VUE-26`). The "also under N" and "inferred" marks always show, and a long name is cut short to make room for them (`REQ-VUE-09`). An embedded board and a board panel draw their columns with the same code.
 
 ## Linking notes
 
@@ -60,7 +60,7 @@ A list with no rows says so in one line. A read in progress shows its line only 
 
 ## View controls
 
-A saved view carries its controls in one row: columns, sort, filter, reset columns and save as view. Each is an icon, with its name in the tooltip and as its accessible label (`REQ-VUE-29`). Columns and sort open a small menu under the icon. Save opens a form for the name and ID. These take the theme's menu, control and accent values, and a menu scrolls rather than run past the bottom of its panel (`REQ-VUE-31`).
+A saved view carries its controls in one row: columns, sort, filter, reset columns and save as view. Each is an icon, with its name in the tooltip and as its accessible label (`REQ-VUE-29`). Columns and sort open a small menu under the icon, which closes on Escape, on a click outside it, and when the other one opens. Save opens a form for the name and ID. These take the theme's menu, control and accent values, and a menu scrolls rather than run past the bottom of its panel (`REQ-VUE-31`).
 
 The command "Insert a view" asks for the kind, an optional name and folder, and what the kind needs (a board's column property, a tree's or graph's relation), then writes the `view` block into the open note (`REQ-VUE-34`).
 
@@ -81,6 +81,8 @@ A fenced `view` block holds a saved view ID on one line, or an inline JSON spec:
 Inside a block, `focus` and a tree's root mean the note that contains the block, not the focused pane. Blocks are interactive in Live Preview and live transclusions. They are static in hover previews, and in embeds and canvas cards that are not live, where they list the first rows and count the rest (`REQ-VUE-11`, `REQ-VUE-12`).
 
 ## Write-backs
+
+Board columns are the declared choices in their order, then other values in order, then the notes without one. A column emptied while the board is open stays where it was, so the card can be moved back; it goes when the board is opened again, or when the view comes to group or drop by another field.
 
 A board card moves by dragging it to a column, or with Alt and an arrow key (`REQ-VUE-24`). The value written is the column's, so `on_drop.set` must name the field in `group_by`, or in `column_field` when there is no `group_by`. A note with unsaved edits is saved first by the person; the move is refused until then.
 

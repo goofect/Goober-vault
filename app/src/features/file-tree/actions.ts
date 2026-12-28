@@ -6,13 +6,19 @@ import { createSignal } from "solid-js";
 import { errorText, host, type RenameReport, type TreeEntry } from "../../host";
 import { openCreated, setState, state } from "../../state/vault";
 import { saveOpenNotes } from "../editor/registry";
+import { closeTrashed } from "../tabs/tabState";
 
 /** The tree row being renamed in place, if any. A read-only vault starts no rename. */
 export const [renaming, setRenamingPath] = createSignal<string | null>(null);
 export const setRenaming = (path: string | null) => {
-  if (path !== renaming()) renameDraft = null;
+  if (path !== renaming()) {
+    renameDraft = null;
+    setRenameError(null);
+  }
   setRenamingPath(state.readOnly ? null : path);
 };
+/** Why the name in the open rename field was refused, shown beside the field. */
+export const [renameError, setRenameError] = createSignal<string | null>(null);
 /** What has been typed in the open rename field, and where the cursor is. Kept here because the
  *  field is drawn anew when the rows above it come or go. */
 export let renameDraft: { path: string; value: string; start: number; end: number } | null = null;
@@ -37,6 +43,12 @@ export function targetFolder(): string {
   const at = entryAt(state.cursor) ?? entryAt(state.current);
   if (!at) return state.current ? parentOf(state.current) : "";
   return at.kind === "folder" ? at.path : parentOf(at.path);
+}
+
+/** Why a rename was refused, in words for beside the field it was typed in. */
+function renameProblem(e: unknown, to: string): string {
+  if ((e as { code?: string }).code !== "already_exists") return errorText(e);
+  return `“${to.split("/").pop()!.replace(/\.md$/i, "")}” already exists. Choose another name.`;
 }
 
 function fail(e: unknown) {
@@ -102,27 +114,27 @@ function reportMove(r: RenameReport, verb: string) {
   setState({ notice: `${verb}.${links}${skipped}${unchecked}`, error: null });
 }
 
+async function move(from: string, to: string) {
+  await saveOpenNotes();
+  const r = await host.pathRename(from, to);
+  if (state.cursor === from) setState("cursor", to);
+  reportMove(r, parentOf(from) === parentOf(to) ? `Renamed to ${to.split("/").pop()}` : `Moved to ${parentOf(to) || "the top of the folder"}`);
+}
+
 /** Renames or moves a note, attachment or folder; links to it follow. */
 export async function moveTo(from: string, to: string) {
   if (to === from) return;
   try {
-    await saveOpenNotes();
-    const r = await host.pathRename(from, to);
-    if (state.cursor === from) setState("cursor", to);
-    reportMove(r, parentOf(from) === parentOf(to) ? `Renamed to ${to.split("/").pop()}` : `Moved to ${parentOf(to) || "the top of the folder"}`);
+    await move(from, to);
   } catch (e) {
     fail(e);
   }
 }
 
-/** The note's title was edited: rename its file in the same folder. Throws on failure
- *  (after showing why), so the title can go back to the file's name. */
+/** The note's title was edited: rename its file in the same folder. Throws the reason on
+ *  failure, for the title field to show beside the typed name. */
 export async function renameFromTitle(path: string, name: string) {
-  if (/[\\/]/.test(name)) {
-    const message = "A title cannot contain / or \\. Drag the note to move it.";
-    setState({ error: message, notice: null });
-    throw new Error(message);
-  }
+  if (/[\\/]/.test(name)) throw new Error("A title cannot contain / or \\. Drag the note to move it.");
   const to = (path.includes("/") ? path.slice(0, path.lastIndexOf("/") + 1) : "") + `${name}.md`;
   try {
     await saveOpenNotes();
@@ -131,15 +143,27 @@ export async function renameFromTitle(path: string, name: string) {
     if (titleFocus() === path) setTitleFocus(null);
     reportMove(r, `Renamed to ${name}`);
   } catch (e) {
-    fail(e);
-    throw e;
+    throw new Error(renameProblem(e, to));
   }
 }
 
-export async function commitRename(entry: TreeEntry, typed: string) {
-  setRenaming(null);
+/** Renames to what was typed in the row's field. With `keepOpen`, a refused name leaves the
+ *  field as it is with the reason beside it, and the answer is false. */
+export async function commitRename(entry: TreeEntry, typed: string, keepOpen = false): Promise<boolean> {
   const to = renameTarget(entry, typed);
-  if (to) await moveTo(entry.path, to);
+  if (!keepOpen) {
+    setRenaming(null);
+    if (to) await moveTo(entry.path, to);
+    return true;
+  }
+  try {
+    if (to && to !== entry.path) await move(entry.path, to);
+  } catch (e) {
+    setRenameError(renameProblem(e, to!));
+    return false;
+  }
+  if (renaming() === entry.path) setRenaming(null);
+  return true;
 }
 
 export async function undoRename() {
@@ -160,7 +184,7 @@ export async function undoRename() {
 export async function trash(path: string) {
   try {
     const to = await host.pathTrash(path);
-    if (state.current === path || state.current?.startsWith(`${path}/`)) setState("current", null);
+    closeTrashed(path);
     setState({ notice: `Moved ${path.split("/").pop()} to ${to.split("/").slice(0, -1).join("/") || ".trash"}.`, error: null });
   } catch (e) {
     fail(e);

@@ -2,9 +2,10 @@ import { createEffect, createMemo, createSignal, on, type Accessor, type Setter 
 import type { LayoutDock } from "../../../host";
 import { state } from "../../../state/vault";
 import { setSidebarHidden, sidebarHidden } from "../../sidebar/sidebarState";
-import { docksToFold } from "../dockRoom";
+import { docksToFold, middleNeeded } from "../dockRoom";
 import { FALLBACK_LAYOUT_KEY } from "../fallbackLayout";
 import type { Keep } from "../fitSizes";
+import { activeLayout } from "../layoutSetting";
 import type { DockAreaProjection } from "../layoutProjection";
 import { PROBLEMS_DOCK } from "../problemsDock";
 import { fallbackDockSize, FALLBACK_EDITOR_MINIMUM_SHARE } from "./constants";
@@ -101,10 +102,12 @@ export function createDocks(deps: {
       : dock.size
     : dock === PROBLEMS_DOCK.dock ? problemsDockSize() : keptDockShare(layoutId, dock) ?? dockSizesByLayout()[layoutId]?.[dock.id] ?? dock.size;
 
-  /** Side docks that fold by themselves because the middle got too narrow to read. The right one
-   *  goes first. Only the window's width decides: a dock dragged wide by hand folds nothing. */
+  /** Side docks that fold by themselves because the middle got too narrow to read, or to share
+   *  between the spaces side by side. The right one goes first. Only the window's width and the
+   *  layout decide: a dock dragged wide by hand folds nothing. */
+  const needed = createMemo(() => middleNeeded(state.activeLayoutId === null ? null : activeLayout()?.spec.root));
   const foldedForRoom = createMemo<string[]>(on(() => [
-    shellDimensions().width, state.activeLayoutId, preferencesLoaded(), mainAreaVisible(), dockAreas().map(({ dock }) => dock.id).join(),
+    shellDimensions().width, state.activeLayoutId, preferencesLoaded(), mainAreaVisible(), dockAreas().map(({ dock }) => dock.id).join(), needed(),
   ], () => {
     const layoutId = state.activeLayoutId ?? FALLBACK_LAYOUT_KEY;
     const width = shellDimensions().width;
@@ -114,7 +117,7 @@ export function createDocks(deps: {
       id: dock.id,
       width: effectiveDockSize(layoutId, dock) * width,
       folded: isDockFoldedByHand(layoutId, dock.id),
-    })), stripWidth());
+    })), stripWidth(), needed());
   }));
   createEffect(() => {
     const narrow = foldedForRoom();
