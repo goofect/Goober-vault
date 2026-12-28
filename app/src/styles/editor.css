@@ -53,19 +53,24 @@
 }
 
 
+/* One row, however narrow the space: the name gives way. Its room shrinks with the space. */
 .editor-bar {
-  @apply flex flex-wrap items-center gap-4 px-6 py-1 border-b border-line text-fg-muted;
+  @apply flex items-center py-1 border-b border-line text-fg-muted;
+  column-gap: min(calc(4 * var(--space)), 3%);
+  padding-inline: min(calc(6 * var(--space)), 5%);
   box-sizing: border-box;
   min-height: var(--bar-height);
 }
 /* Folders give way first, so the note's own name stays readable; the full path is in the title. */
-.editor-path { @apply flex flex-1 min-w-0 whitespace-nowrap; flex-basis: 6rem; }
+.editor-path { @apply flex flex-1 whitespace-nowrap overflow-hidden; flex-basis: 0; min-width: 3ch; }
 .editor-crumb { @apply mr-1 min-w-0 overflow-hidden text-ellipsis; flex: 0 100 auto; }
 .editor-crumb-current { @apply min-w-0 overflow-hidden text-ellipsis text-fg; flex: 0 1 auto; unicode-bidi: plaintext; }
 .note-nav { @apply flex flex-none; margin-inline-start: calc(-2 * var(--space)); }
-.editor-status { @apply whitespace-nowrap text-right; min-width: 110px; }
+.editor-status { @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-right; }
 /* Saving is automatic, so "Saved" says nothing: only other states show. */
-.editor-status[data-state="clean"] { visibility: hidden; }
+.editor-status[data-state="clean"] { display: none; }
+/* Something that needs doing may take a second row, so that it is not cut short. */
+.editor-bar:has([data-state="read_only"], [data-state="error"], [data-state="conflict"], [data-collab="waiting"], [data-collab="unsupported"], .editor-notice) { @apply flex-wrap gap-y-1; }
 .editor-status[data-state="dirty"],
 .editor-status[data-state="saving"] { @apply text-fg; }
 .editor-status[data-state="conflict"],
