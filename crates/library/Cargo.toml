@@ -25,6 +25,8 @@ quick-xml = "0.42.0"
 zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2"] }
 # Picks flate2's pure-Rust backend (miniz_oxide, already in the tree) for zip's inflate.
 flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
+# ZIM clusters. BSD-3-Clause, the reference decoder; no legacy formats or dictionary builder.
+zstd = { version = "0.14", default-features = false }
 
 [dev-dependencies]
 tempfile.workspace = true

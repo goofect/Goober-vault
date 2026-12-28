@@ -4,6 +4,7 @@
 
 mod epub;
 mod folder;
+mod zim_file;
 
 use std::path::Path;
 
