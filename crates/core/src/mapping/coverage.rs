@@ -5,7 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 use ts_rs::TS;
 
-use super::{GraphFacts, Mapped, Mapping, is_term, without_links};
+use serde_json::Value;
+
+use super::{GraphFacts, Mapped, Mapping, scalar, without_links};
 use crate::predicates::PredicateRegistry;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
@@ -52,6 +54,14 @@ fn group(
     }
 }
 
+/// Whether `trig` writes a literal or IRI for the value: a blank or unset one gives none.
+fn written(value: &Value) -> bool {
+    match value {
+        Value::Array(items) => items.iter().any(written),
+        _ => scalar(value).is_some(),
+    }
+}
+
 /// `types` are the IDs of the schemas that apply to notes.
 pub fn coverage(
     mapping: &Mapping,
@@ -65,7 +75,7 @@ pub fn coverage(
         };
         let mut report = Vec::new();
         let iri = mapping.declared_iri(term, &what, &mut report);
-        (iri.is_some_and(|iri| is_term(&iri)), report.pop())
+        (iri.is_some(), report.pop())
     };
 
     let type_uses = types
@@ -79,7 +89,7 @@ pub fn coverage(
     let mut property_uses = BTreeMap::new();
     for (key, value_type, value) in facts.notes.iter().flat_map(|note| &note.properties) {
         // The same values `trig` writes as properties: links are relations.
-        if value_type != "link" && without_links(value).is_some() {
+        if value_type != "link" && without_links(value).is_some_and(|value| written(&value)) {
             *property_uses.entry(key.as_str()).or_insert(0) += 1;
         }
     }
@@ -104,13 +114,34 @@ pub fn coverage(
         types: group(type_uses, |id| {
             let rule = mapping.subjects.iter().find(|rule| rule.schema == id);
             let mut problem = None;
+            let mut covered = false;
             for term in rule.map(|rule| &rule.types).into_iter().flatten() {
                 match usable(Some(term), format!("Type '{id}'")) {
-                    (true, _) => return (true, None),
+                    (true, _) => covered = true,
                     (false, why) => problem = why,
                 }
             }
-            (false, problem)
+            // Only the first rule a note matches is applied to it, as `Mapped::new` does.
+            let applied = facts
+                .notes
+                .iter()
+                .filter(|note| note.schemas.iter().any(|schema| schema == id))
+                .filter_map(|note| {
+                    mapping
+                        .subjects
+                        .iter()
+                        .find(|rule| note.schemas.contains(&rule.schema))
+                })
+                .map(|rule| rule.schema.as_str())
+                .collect::<Vec<_>>();
+            if covered && !applied.is_empty() && !applied.contains(&id) {
+                covered = false;
+                problem = Some(format!(
+                    "Its class is never written: the rule for '{}' comes first for its notes.",
+                    applied[0]
+                ));
+            }
+            (covered, problem)
         }),
         properties: group(property_uses, |name| {
             let term = mapping.properties.get(name).and_then(|r| r.term.as_deref());

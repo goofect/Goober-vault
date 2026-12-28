@@ -1,6 +1,6 @@
 # Mapping coverage report
 
-Status: draft, waiting for approval. First of five features taken from the AIOTI "Data to Ontology Mapping Tools" paper. Order: coverage report, SHACL export, table import, value matching, vocabulary import. All are built into the app (not extensions) and each gets its own design and requirement.
+Status: approved. First of five features taken from the AIOTI "Data to Ontology Mapping Tools" paper. Order: coverage report, SHACL export, table import, value matching, vocabulary import. All are built into the app (not extensions) and each gets its own design and requirement.
 
 ## Intent
 

@@ -489,3 +489,45 @@ fn coverage_of_an_empty_vault_is_all_zero() {
     }
     assert_eq!(got.left_out, vec![UNEXPORTED.to_string()]);
 }
+
+#[test]
+fn coverage_skips_blank_values_and_lists_a_class_that_is_never_written() {
+    let mut folder = Folder::new(&[]);
+    folder.declare(
+        "schemas/entry.schema.json",
+        r#"{"$id":"entry","x-notes":{"match":[{"folder":"**"}]},"properties":{}}"#,
+    );
+    folder.declare(
+        "mapping.json",
+        r#"{"subjects":[{"schema":"item","types":["rdf:Item"]},
+                        {"schema":"entry","types":["rdf:Entry"]}]}"#,
+    );
+    folder.write("Alpha.md", "---\nowner:\n---\nAlpha\n");
+    let got = folder.coverage();
+    assert_eq!((got.properties.total, names(&got.properties)), (0, vec![]));
+    assert_eq!(names(&got.types), vec![("entry", 1)]);
+    assert!(
+        got.types.missing[0]
+            .problem
+            .as_ref()
+            .unwrap()
+            .contains("item")
+    );
+}
+
+#[test]
+fn coverage_reports_a_bad_class_once() {
+    let mut folder = Folder::new(&[]);
+    folder.declare(
+        "mapping.json",
+        r#"{"subjects":[{"schema":"item","types":["nope:Item"]}]}"#,
+    );
+    folder.write("Alpha.md", "Alpha\n");
+    folder.write("Bravo.md", "Bravo\n");
+    let got = folder.coverage();
+    let lines = got
+        .left_out
+        .iter()
+        .filter(|line| line.contains("nope:Item"));
+    assert_eq!(lines.count(), 1);
+}
