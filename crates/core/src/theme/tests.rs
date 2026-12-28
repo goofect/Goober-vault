@@ -2124,3 +2124,25 @@ fn a_theme_says_how_each_part_of_the_window_looks() {
         assert_eq!(load.theme_id, None, "{wrong}");
     }
 }
+
+#[test]
+fn a_theme_names_a_background_file_and_how_much_shows() {
+    let document = |media: &str, show: &str| super::ThemeDocument {
+        id: "alpha".into(),
+        name: "Alpha".into(),
+        tokens: [("--backdrop-media", media), ("--backdrop-show", show)]
+            .into_iter()
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .collect(),
+        dark: None,
+    };
+    let load = super::preview_theme(&document("Alpha one.MP4", "30%")).unwrap();
+    assert_eq!(load.css_variables["--backdrop-media"], "Alpha one.MP4");
+    assert_eq!(load.css_variables["--backdrop-show"], "30%");
+    for (media, show) in [("../a.mp4", "30%"), ("a.html", "30%"), ("a.mp4", "90%")] {
+        assert!(
+            super::preview_theme(&document(media, show)).is_err(),
+            "{media} {show}"
+        );
+    }
+}

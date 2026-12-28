@@ -15,10 +15,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use ts_rs::TS;
 
+pub(crate) mod backdrop;
 mod edit;
 mod parts;
 mod values;
 
+pub use backdrop::{BACKDROP_EXTENSIONS, BACKDROP_LIMIT_BYTES};
 pub use edit::{ThemeDocument, preview_theme};
 pub(crate) use edit::{copy_bytes, empty_bytes, read_document, rewrite, theme_bytes};
 
@@ -854,7 +856,7 @@ fn parse_flat_theme(
                     shared.insert("--ornament-clip".into(), "none".into());
                 }
             }
-            _ => match parts::setting(name, value)? {
+            _ => match parts::setting(name, value)?.or(backdrop::setting(name, value)?) {
                 Some(css) => {
                     shared.insert(name.clone(), css);
                 }

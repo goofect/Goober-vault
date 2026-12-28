@@ -1,0 +1,36 @@
+/* The live background and what lets it show (REQ-WRK-66). Loaded only when a theme names one.
+   --backdrop-cover is how much of a space's own color stays over it. A theme that paints the
+   spaces itself keeps its paint. */
+@layer shell {
+  [data-part="backdrop-media"] { display: block; width: 100%; height: 100%; object-fit: cover; }
+
+  :root[data-backdrop] {
+    --backdrop-chrome: color-mix(in srgb, var(--surface-elevated) var(--backdrop-cover), transparent);
+    --backdrop-page: color-mix(in srgb, var(--surface-base) var(--backdrop-cover), transparent);
+  }
+  :root[data-backdrop] :is([data-part="workbench"], [data-part="shell"], .workspace-theme, .dv-dockview) {
+    background: transparent;
+  }
+  /* A dock is one sheet, its strip and fold row with it, so what is in it adds no second coat. */
+  :root[data-backdrop] :is([data-part="statusbar"], [data-part="dock"]) { background: var(--backdrop-chrome); }
+  :root[data-backdrop] [data-part="dock-strip"] { background: transparent; }
+  :root[data-backdrop]:not([data-materials~="space"]) [data-part="space"]:not([data-bare]) { background: var(--backdrop-page); }
+  /* What is in a space lets the space's color through, once. */
+  :root[data-backdrop] [data-part="space"] {
+    --surface-base: transparent;
+    --dv-group-view-background-color: transparent;
+    --dv-tabs-and-actions-container-background-color: transparent;
+    --dv-activegroup-visiblepanel-tab-background-color: transparent;
+    --dv-activegroup-hiddenpanel-tab-background-color: transparent;
+    --dv-inactivegroup-visiblepanel-tab-background-color: transparent;
+    --dv-inactivegroup-hiddenpanel-tab-background-color: transparent;
+  }
+  :root[data-backdrop] [data-part="space"] [data-part="sidebar"] { background: transparent; }
+  :root[data-backdrop] [data-part="dock"] [data-part="space"]:not([data-bare]) { background: transparent; }
+}
+/* What floats over a see-through space stays solid, so that nothing is read through it. */
+@layer theme-parts {
+  :root[data-backdrop] [data-part="space"] :is([data-part="pane-tools"], .note-properties[data-place="card"]) {
+    background-color: var(--app-surface);
+  }
+}

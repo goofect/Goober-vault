@@ -14,6 +14,12 @@ function mark(guard: Guard, on: boolean): void {
   else document.documentElement.setAttribute(attribute(guard), "off");
 }
 
+/** Whether things that move are to hold still: the system asks, and the guard is on. */
+export function holdStill(): boolean {
+  return guardOn("motion")
+    && typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
 export function applyGuards(): void {
   void import("../styles/guards.css");
   for (const guard of ["focus", "motion"] as const) mark(guard, guardOn(guard));
