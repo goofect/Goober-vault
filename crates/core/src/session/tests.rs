@@ -11841,3 +11841,16 @@ fn a_connection_from_a_block_is_written_under_that_heading() {
     let scope = written.find("## Scope").unwrap();
     assert!(written.find("[[Bravo]]").unwrap() > scope, "{written}");
 }
+
+#[test]
+fn a_save_asks_for_the_text_it_replaces_so_an_evicted_note_keeps_its_block_ids() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("Alpha.md"), "Body").unwrap();
+    let (_index, session, _events) = open(&dir);
+    let root = session.vault().root().to_path_buf();
+    let base = session.read_note_source("Alpha.md").unwrap().revision;
+    let opened = crate::note::asked_reads::under(&root);
+    session.save_note("Alpha.md", "Body two", &base).unwrap();
+    // The text being replaced, and the revision check before the write.
+    assert_eq!(crate::note::asked_reads::under(&root) - opened, 2);
+}
