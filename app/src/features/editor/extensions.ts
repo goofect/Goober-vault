@@ -151,7 +151,7 @@ const semanticEditorTheme = EditorView.theme({
   ".cm-searchMatch-selected": { outline: "1px solid var(--accent)" },
   ".cm-tooltip-autocomplete": {
     padding: "var(--space)",
-    backgroundColor: "var(--surface-elevated)",
+    backgroundColor: "var(--surface-overlay)",
     color: "var(--text-primary)",
     border: "1px solid var(--border-subtle)",
     borderRadius: "var(--radius)",
