@@ -2,6 +2,7 @@ import { ContextMenu } from "./features/file-tree/ContextMenu";
 import { CommandPalette } from "./features/commands/CommandPalette";
 import { StatusBar } from "./features/metrics/StatusBar";
 import { folderDialogFor } from "./features/folders/noteFolders";
+import { backdrop } from "./features/theme/apply";
 import { followLayoutTheme } from "./features/theme/layoutTheme";
 import { statusPlace } from "./features/metrics/statusSetting";
 import { lazy, Show, Suspense } from "solid-js";
@@ -27,6 +28,7 @@ const LayoutEditor = lazy(() => import("./features/workspace/LayoutEditor").then
 const ThemeEditor = lazy(() => import("./features/theme/editor/ThemeEditor").then(({ ThemeEditor: component }) => ({ default: component })));
 const FolderDialog = lazy(() => import("./features/folders/FolderDialog").then(({ FolderDialog: component }) => ({ default: component })));
 const LookPanel = lazy(() => import("./features/looks/LookPanel").then(({ LookPanel: component }) => ({ default: component })));
+const LiveBackdrop = lazy(() => import("./features/theme/LiveBackdrop").then(({ LiveBackdrop: component }) => ({ default: component })));
 const LibraryDrawer = lazy(() => import("./features/library/LibraryDrawer").then(({ LibraryDrawer: component }) => ({ default: component })));
 
 export function App() {
@@ -39,8 +41,16 @@ export function App() {
       data-library-open={libraryOpen() ? "" : undefined}
       data-look-open={lookPanelFor() || themeEditorOpen() ? "" : undefined}
     >
-      {/* Behind everything and empty: a theme's or a person's own CSS paints it (REQ-WRK-62). */}
-      <div data-layer="backdrop" aria-hidden="true" />
+      {/* Behind everything: CSS paints it, and it holds only the theme's background (REQ-WRK-62, 66). */}
+      <div data-layer="backdrop" aria-hidden="true">
+        <Show when={backdrop()}>
+          {(shown) => (
+            <Suspense>
+              <LiveBackdrop name={shown().name} show={shown().show} />
+            </Suspense>
+          )}
+        </Show>
+      </div>
       {/* Before the workspace when on top, so reading and Tab order match what is seen. */}
       <Show when={statusPlace() === "top"}>
         <StatusBar />

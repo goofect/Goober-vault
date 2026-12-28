@@ -64,6 +64,9 @@ export const FONTS: readonly { token: string; tip: string; fallback: string }[] 
   { token: "--font-code", tip: "Typeface of code", fallback: "ui-monospace, monospace" },
 ];
 
+/** What the core takes as a live background (crates/core/src/theme/backdrop.rs). */
+export const BACKDROP_KINDS = ["mp4", "webm", "gif", "webp", "png", "jpg", "jpeg"] as const;
+
 /** Gradients and shadow lists, written by hand. The core refuses anything that names a file. */
 export const PAINTS: readonly { token: string; tip: string; example: string }[] = [
   ...["window", "space", "tab", "sidebar", "bar", "menu", "control"].map((part) => ({
