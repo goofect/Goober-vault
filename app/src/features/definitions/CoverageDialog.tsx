@@ -7,7 +7,11 @@ import "./definitions.css";
 export function CoverageDialog() {
   let dialog!: HTMLDialogElement;
   const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-  onMount(() => dialog.showModal());
+  onMount(() => {
+    dialog.showModal();
+    // showModal focuses Close, the only button, which scrolls a long report to its end.
+    dialog.querySelector("h2")?.focus();
+  });
 
   const Group = (props: { title: string; unit: string; group: CoverageGroup }) => (
     <>
@@ -41,7 +45,7 @@ export function CoverageDialog() {
       <Show when={coverageRequest()} keyed>
         {(coverage) => (
           <>
-            <h2 id="coverage-title">RDF coverage</h2>
+            <h2 id="coverage-title" tabindex="-1">RDF coverage</h2>
             <Group title="Types without a class" unit="note" group={coverage.types} />
             <Group title="Properties without a term" unit="note" group={coverage.properties} />
             <Group title="Relations without a term" unit="statement" group={coverage.relations} />
