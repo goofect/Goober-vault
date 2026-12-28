@@ -238,6 +238,35 @@ pub(crate) async fn theme_create(
 
 /// Resolves the active theme's material again (for example after the person turned OS
 /// reduced transparency on or off) and returns what the window shows now.
+/// Copies a picture or video the person picked into the vault's backgrounds (REQ-WRK-66).
+#[tauri::command]
+pub(crate) async fn backdrop_import(
+    source: String,
+    generation: u64,
+    picked: State<'_, crate::picked::Picked>,
+    state: State<'_, crate::AppState>,
+) -> crate::HostResult<String> {
+    picked.require(&source)?;
+    let active = state.active_vault()?;
+    crate::require_current_generation(active.generation, generation)?;
+    let session = active.session;
+    Ok(tauri::async_runtime::spawn_blocking(move || {
+        session.import_backdrop(std::path::Path::new(&source))
+    })
+    .await??)
+}
+
+/// The bytes of one background, for the page to draw.
+#[tauri::command]
+pub(crate) async fn backdrop_read(
+    name: String,
+    state: State<'_, crate::AppState>,
+) -> crate::HostResult<tauri::ipc::Response> {
+    let session = state.session()?;
+    let bytes = tauri::async_runtime::spawn_blocking(move || session.backdrop(&name)).await??;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
 #[tauri::command]
 pub(crate) fn window_material_refresh(app: AppHandle) -> AppliedWindowMaterial {
     let _guard = THEME_MATERIAL_APPLICATION_LOCK

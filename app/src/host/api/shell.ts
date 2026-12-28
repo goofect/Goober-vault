@@ -43,6 +43,8 @@ export const shellApi = {
   themeRead: (id: string) => read<ThemeDocument>("theme_read", { id }),
   themePreview: (document: ThemeDocument) => read<ThemeLoad>("theme_preview", { document }),
   themeSave: (before: ThemeDocument, after: ThemeDocument) => invoke<void>("theme_save", { before, after, generation }),
+  backdropImport: (source: string) => invoke<string>("backdrop_import", { source, generation }),
+  backdropRead: (name: string) => invoke<ArrayBuffer>("backdrop_read", { name }),
   themeCreate: (name: string, copyOf: string | null) => invoke<ThemeDocument>("theme_create", { name, copyOf, generation }),
   /** The vault's own stylesheet, filtered by the core, when this device's switch is on. */
   freeFormCssLoad: () => read<FreeFormCssLoad>("free_form_css_load"),

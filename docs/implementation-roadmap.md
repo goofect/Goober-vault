@@ -2481,7 +2481,7 @@ A person MUST be able to list a note in folders besides the one it lives in, and
 
 #### REQ-WRK-62: The window is in four marked layers
 
-The window MUST be drawn as a backdrop, a shell, panels and overlays, each marked with `data-layer` (`backdrop`, `shell`, `panel`, `overlay`). The backdrop MUST be behind everything, MUST hold nothing and MUST never take a click. Nothing in a panel MUST be able to cover an overlay.
+The window MUST be drawn as a backdrop, a shell, panels and overlays, each marked with `data-layer` (`backdrop`, `shell`, `panel`, `overlay`). The backdrop MUST be behind everything, MUST hold nothing but the theme's background (`REQ-WRK-66`) and MUST never take a click. Nothing in a panel MUST be able to cover an overlay.
 
 - **Done when:** `layers.test.tsx` passes, as does "carries the names the file gives each space and dock, and its layer" in `spaceDress.test.ts`.
 - **Approval:** approved
@@ -2514,6 +2514,15 @@ The window's frame (workbench, shell, docks, spaces and their panes, floating pi
 - **Approval:** approved
 - **Basis:** INV-OPEN-01
 - **Detail:** [Free-form CSS](free-form-css.md#18-hooks-contract)
+
+#### REQ-WRK-66: A theme can put your own picture or video behind the window
+
+A theme MUST be able to name one picture or video of the person's own, kept in `.notes-app/backgrounds/`, and the app MUST draw it in the backdrop layer, a video muted and repeating. A person MUST be able to choose it, remove it and set how see-through the spaces are over it without editing a file. Choosing it MUST copy it into that folder and MUST NOT replace a file there. No background MUST come with the app or be written into a folder. It MUST hold still while the system asks for reduced motion and the motion guard is on (`REQ-WRK-37`), or while the person has paused it on this device, and a video MUST NOT play while the window is hidden. A file that is a link, a cloud placeholder or larger than 100 MiB MUST NOT be read. A background MUST NOT run code.
+
+- **Done when:** `LiveBackdrop.test.tsx` passes, as do `a_background_is_copied_in_once_and_never_replaces_another`, `only_a_picture_or_a_video_in_the_backgrounds_folder_is_read`, `a_link_is_not_followed_out_of_the_vault` and `a_theme_names_a_background_file_and_how_much_shows`.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#live-background)
 
 ### EXT: Extensions and CLI
 

@@ -14,6 +14,7 @@ import { liveBlockEnd } from "./features/rules/noteRuleStyles";
 import { pickAndOpenFolder, setState, state } from "./state/vault";
 import { toggleDensity, toggleLightDark } from "./state/appearance";
 import { toggleGuard, type Guard } from "./state/guards";
+import { togglePaused } from "./features/theme/backdropMotion";
 import { toggleIconNames } from "./state/iconNames";
 import { errorText, host, type KeymapDiagnostic, type ZoomChange } from "./host";
 import { viewAt } from "./features/editor/viewAt";
@@ -260,6 +261,11 @@ export const commands: Command[] = [
   { id: "css.free_form.disable", title: "Turn off free-form CSS", run: () => switchFreeFormCss(false) },
   { id: "guard.focus.toggle", title: "Keep the focus outline over your own CSS: on or off", run: () => switchGuard("focus") },
   { id: "guard.motion.toggle", title: "Keep reduced motion over your own CSS: on or off", run: () => switchGuard("motion") },
+  {
+    id: "view.background.toggle",
+    title: "Pause or play the live background",
+    run: () => setState("notice", togglePaused() ? "Live backgrounds are paused on this device." : "Live backgrounds play on this device."),
+  },
   {
     id: "view.icon_names.toggle",
     title: "Show icon names: on or off",

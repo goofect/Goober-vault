@@ -597,6 +597,8 @@ pub fn run(started: Instant) {
             shell_theme::theme_preview,
             shell_theme::theme_save,
             shell_theme::theme_create,
+            shell_theme::backdrop_import,
+            shell_theme::backdrop_read,
             free_form_css::free_form_css_load,
             free_form_css::free_form_css_set_enabled,
             free_form_css::free_form_css_ready,
