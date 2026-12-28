@@ -40,5 +40,6 @@
   }
   /* A folded side dock is too narrow for a name. */
   :root[data-icon-names] [data-part="dock"][data-folded]:is([data-side="left"], [data-side="right"]) > [data-part="dock-fold"][aria-label]:has(> svg)::after { content: none; }
+  :root[data-icon-names] .saved-view-toolbar { flex-wrap: wrap; }
   :root[data-icon-names] [data-part="pane-tools"] { flex-wrap: wrap; justify-content: flex-end; max-width: calc(100% - 2 * var(--space)); }
 }
