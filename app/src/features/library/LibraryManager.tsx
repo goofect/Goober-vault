@@ -40,6 +40,8 @@ export function LibraryManager() {
   const [works, setWorks] = createSignal<WorkInfo[]>([]);
   const [progress, setProgress] = createSignal<Record<string, Progress>>({});
   const [estimate, setEstimate] = createSignal<SourceEstimate | null>(null);
+  const [converting, setConverting] = createSignal(false);
+  const [converted, setConverted] = createSignal<string | null>(null);
   const [error, setError] = createSignal<string | null>(null);
   const [budget, setBudget] = createSignal("");
 
@@ -81,6 +83,30 @@ export function LibraryManager() {
     await refresh();
   }
 
+  /** Writes a ZIM file beside the picked PDF, then offers it like any other work. */
+  async function convert() {
+    try {
+      const pdf = await host.pickFile("Convert a PDF file", ["pdf"]);
+      if (!pdf) return;
+      setEstimate(null);
+      setError(null);
+      setConverting(true);
+      const zim = await libraryApi.libraryConvertPdf(pdf);
+      setConverted(zim);
+      offer(await libraryApi.libraryInspect(zim));
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setConverting(false);
+    }
+  }
+
+  function offer(found: SourceEstimate) {
+    setEstimate(found);
+    if (found.disk_budget_bytes !== null) setBudget(String(Math.round(found.disk_budget_bytes / 1024 / 1024)));
+    setError(null);
+  }
+
   async function pick(kind: "folder" | "epub" | "zim") {
     try {
       const path = kind === "folder"
@@ -89,10 +115,8 @@ export function LibraryManager() {
           ? await host.pickFile("Add an EPUB file", ["epub"])
           : await host.pickFile("Add a ZIM file", ["zim"]);
       if (!path) return;
-      const found = await libraryApi.libraryInspect(path);
-      setEstimate(found);
-      if (found.disk_budget_bytes !== null) setBudget(String(Math.round(found.disk_budget_bytes / 1024 / 1024)));
-      setError(null);
+      setConverted(null);
+      offer(await libraryApi.libraryInspect(path));
     } catch (e) {
       setError(errorText(e));
     }
@@ -136,7 +160,10 @@ export function LibraryManager() {
         <button type="button" onClick={() => void pick("folder")}>Add folder…</button>
         <button type="button" onClick={() => void pick("epub")}>Add EPUB…</button>
         <button type="button" onClick={() => void pick("zim")}>Add ZIM…</button>
+        <button type="button" disabled={converting()} onClick={() => void convert()}>Convert PDF…</button>
       </div>
+      <Show when={converting()}><p role="status">Converting the PDF…</p></Show>
+      <Show when={converted()}>{(path) => <p role="status">Saved as {path()}</p>}</Show>
       <Show when={error()}>{(message) => <p class="library-error" role="alert">{message()}</p>}</Show>
       <Show when={estimate()}>
         {(found) => (

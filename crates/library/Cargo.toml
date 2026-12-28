@@ -27,6 +27,10 @@ zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2
 flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
 # ZIM clusters. BSD-3-Clause, the reference decoder; no legacy formats or dictionary builder.
 zstd = { version = "0.14", default-features = false }
+# Text out of a PDF, to convert it to a ZIM file. MIT, maintained; built on lopdf.
+pdf-extract = "0.12.1"
+# The checksum a ZIM file ends with. MIT or Apache-2.0, RustCrypto.
+md-5 = "0.11.0"
 
 [dev-dependencies]
 tempfile.workspace = true

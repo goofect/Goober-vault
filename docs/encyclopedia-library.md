@@ -32,7 +32,7 @@ Everything works offline. The encyclopedias are never modified, and nothing leav
 - Web search, or fetching or downloading encyclopedias for you.
 - Editing, annotating inside, or republishing the source works.
 - Any hosted service. Matching is local by default.
-- Importing PDFs (deferred; see section 5).
+- Importing PDFs directly (see section 5: a PDF is converted to a ZIM file first).
 
 ## 3. Principles
 
@@ -94,7 +94,7 @@ Article {
 | A | Folders of Markdown or HTML files; EPUB | Simplest; proves the whole pipeline |
 | B | ZIM archives (the openZIM format used by Kiwix) | Large encyclopedias are commonly distributed this way; read in place, not extracted |
 | C | Wikipedia XML dumps; dictionary-style formats | Bigger parsing effort |
-| Deferred | PDF | Needs text extraction and often OCR; low reliability for article boundaries |
+| Converted | PDF | Not read directly: its text is converted to a ZIM file, one article per page. No images, layout or OCR |
 
 A spike evaluates the available Rust ZIM readers and the libzim bindings before committing to one.
 
@@ -205,7 +205,7 @@ Workstream **W8** in the roadmap. Dependencies: Stage 2 (properties, aliases), S
 - **E3** Citations are standard Markdown links with a `ref:` scheme and a readable label.
 - **E4** Pins and dismissals are app-only by default.
 - **E5** Semantic matching is opt-in, local, and off by default.
-- **E6** Formats are phased; PDF is deferred.
+- **E6** Formats are phased; a PDF is added by converting it to a ZIM file, not read directly.
 - **E7** The reader shows sanitized static content in a sandbox; no scripts.
 - **E8** Suggestions default to the side panel, following the current heading, with an idle delay.
 - **E9** Excerpts require an explicit action and carry attribution.
@@ -242,5 +242,6 @@ Where the build fills a gap the sections above leave open. Each is reported, not
 * **Pins and dismissals (E4).** Stored per vault and note in the device-local library database for now, not in the vault catalog, because a new catalog event kind changes the synced catalog format. Moving them into the catalog is an open question for the owner.
 * **Reference links (E10).** A `ref:` link is an external link to the vault index, so it never reaches `backlink_count` or `in_degree_distinct`. The separate `reference_links` table is not built yet.
 * **ZIM.** Built with the library's own reader (`docs/spikes/w8-zim-readers.md`): format 6.1 and later, zstd and uncompressed clusters, up to 2,000,000 articles and redirects, so the full English Wikipedia is refused. Images are shown when their path has an image extension. An article's ID is its full path, extension included, and its title is the file's own. Not built: xz and older layouts, the file's own search index, and the rest of L3 (link-graph ranking, categories filter, grouping and priorities).
+* **PDF conversion.** "Convert PDF…" writes `name.zim` beside the PDF: the text of each page as an article, a contents page, no images. Limits: 256 MiB and 10,000 pages. The PDF is untrusted; a deliberately malformed one can still crash the app, because the parser can recurse without end.
 * **Semantic layer.** Not built (E5, L4).
 * **Also not built.** The `library.read` plugin capability (section 9), and a "Related reference" section on a note (section 4); suggestions are in the Reference panel.

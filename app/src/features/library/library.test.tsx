@@ -7,6 +7,7 @@ import { EditorView } from "@codemirror/view";
 const libraryMock = vi.hoisted(() => ({
   libraryList: vi.fn(),
   libraryInspect: vi.fn(),
+  libraryConvertPdf: vi.fn(),
   libraryAddWork: vi.fn(),
   librarySuggest: vi.fn(),
   libraryCitation: vi.fn(),
@@ -247,6 +248,36 @@ describe("library manager", () => {
 
     [...root.querySelectorAll("button")].find((button) => button.textContent === "Add light")!.click();
     await vi.waitFor(() => expect(libraryMock.libraryAddWork).toHaveBeenCalledWith("/elsewhere/reference", true));
+  });
+
+  it("converts a picked PDF and offers to add the result", async () => {
+    libraryMock.libraryList.mockResolvedValue([]);
+    libraryMock.onLibraryEvent.mockResolvedValue(() => {});
+    hostMock.pickFile.mockResolvedValue("/elsewhere/Alpha.pdf");
+    libraryMock.libraryConvertPdf.mockResolvedValue("/elsewhere/Alpha.zim");
+    libraryMock.libraryInspect.mockResolvedValue({
+      name: "Alpha",
+      format: "zim",
+      source_path: "/elsewhere/Alpha.zim",
+      entries: 3,
+      source_bytes: 2048,
+      estimated_index_bytes: 4096,
+      estimated_light_bytes: 1024,
+      disk_budget_bytes: null,
+      over_budget: false,
+      license: null,
+      attribution: null,
+      already_added: null,
+    });
+    const root = document.createElement("div");
+    document.body.append(root);
+    cleanup = render(() => <LibraryManager />, root);
+
+    [...root.querySelectorAll("button")].find((button) => button.textContent === "Convert PDF…")!.click();
+    await vi.waitFor(() => expect(root.textContent).toContain("Saved as /elsewhere/Alpha.zim"));
+    expect(hostMock.pickFile).toHaveBeenCalledWith("Convert a PDF file", ["pdf"]);
+    expect(libraryMock.libraryConvertPdf).toHaveBeenCalledWith("/elsewhere/Alpha.pdf");
+    expect(libraryMock.libraryInspect).toHaveBeenCalledWith("/elsewhere/Alpha.zim");
   });
 
   it("adds a ZIM file through the file dialog", async () => {

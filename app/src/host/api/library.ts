@@ -23,6 +23,7 @@ export const libraryApi = {
   libraryList: () => invoke<WorkInfo[]>("library_list"),
   /** What adding a folder or EPUB would take, before anything is indexed. */
   libraryInspect: (path: string) => invoke<SourceEstimate>("library_inspect", { path }),
+  libraryConvertPdf: (path: string) => invoke<string>("library_convert_pdf", { path }),
   /** Adds a source and queues it for indexing; `light` skips body text. */
   libraryAddWork: (path: string, light: boolean) => invoke<WorkInfo>("library_add_work", { path, light }),
   /** Uses or stops using a work in the open vault. */

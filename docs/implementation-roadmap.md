@@ -2828,6 +2828,14 @@ The library MUST read a ZIM file without extracting or changing it, within its l
 - **Approval:** approved
 - **Detail:** [Encyclopedia library](encyclopedia-library.md#5-sources-and-import)
 
+#### REQ-LIB-12: A PDF converts to a ZIM work
+
+The app MUST convert the text of a picked PDF into a new ZIM file beside it, one article per page, without changing the PDF or overwriting a file, and MUST refuse a PDF with no text.
+
+- **Done when:** `each_page_becomes_an_article_the_reader_opens`, `an_existing_file_is_never_overwritten` and `what_cannot_be_converted_is_refused_and_nothing_is_written` pass, and a converted file opens in Kiwix.
+- **Approval:** approved
+- **Detail:** [Encyclopedia library](encyclopedia-library.md#5-sources-and-import)
+
 ### Shared reference
 
 Material that belongs to no single topic.

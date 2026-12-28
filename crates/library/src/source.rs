@@ -6,6 +6,7 @@ mod epub;
 mod folder;
 mod zim;
 mod zim_file;
+pub(crate) mod zim_write;
 
 use std::path::Path;
 
@@ -148,7 +149,9 @@ pub fn open(path: &Path) -> Result<Box<dyn Source>> {
     match extension.as_deref() {
         Some("epub") => Ok(Box::new(EpubSource::open(path)?)),
         Some("zim") => Ok(Box::new(ZimSource::open(path)?)),
-        Some("pdf") => Err(Error::UnsupportedSource("PDF import is deferred".into())),
+        Some("pdf") => Err(Error::UnsupportedSource(
+            "convert the PDF to a ZIM file first".into(),
+        )),
         _ => Err(Error::UnsupportedSource(
             "add a folder of Markdown or HTML files, an EPUB file or a ZIM file".into(),
         )),
