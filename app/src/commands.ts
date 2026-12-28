@@ -570,15 +570,27 @@ function behindModal(id: string): boolean {
     && !((id === "palette.open" || id === "note.open") && modal.matches("[aria-labelledby=command-palette-title]"));
 }
 
-/** The menu on a note block: one entry, the same command as the palette's (REQ-WRK-12). */
+async function pasteInto(view: BlockMenuRequest["view"]) {
+  try {
+    const text = await navigator.clipboard.readText();
+    view.dispatch(view.state.replaceSelection(text), { userEvent: "input.paste", scrollIntoView: true });
+  } catch {
+    setState("notice", `The clipboard could not be read. Press ${isMac ? "Cmd" : "Ctrl"}+V to paste.`);
+  }
+}
+
+/** The menu beside a note's lines, where the system's menu does not come up: the everyday
+ *  text actions, then the same extract command as the palette's. */
 function openBlockMenu(request: BlockMenuRequest) {
   if (state.readOnly) return;
   const extract = commands.find((command) => command.id === "block.extract_to_note");
   if (!extract) return;
-  openMenu(request.x, request.y, [{
-    label: "Extract block to note",
-    run: extract.run,
-  }], request.view.contentDOM);
+  const { view } = request;
+  openMenu(request.x, request.y, [
+    { label: "Paste", run: () => void pasteInto(view) },
+    { label: "Select all", run: () => view.dispatch({ selection: { anchor: 0, head: view.state.doc.length } }) },
+    { label: "Extract block to note", run: extract.run, separated: true },
+  ], view.contentDOM);
 }
 
 /** Keys with a name, rather than a character, that still type or edit text. The last three are
