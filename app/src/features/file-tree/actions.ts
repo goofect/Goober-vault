@@ -6,6 +6,7 @@ import { createSignal } from "solid-js";
 import { errorText, host, type RenameReport, type TreeEntry } from "../../host";
 import { openCreated, setState, state } from "../../state/vault";
 import { saveOpenNotes } from "../editor/registry";
+import { closeTrashed } from "../tabs/tabState";
 
 /** The tree row being renamed in place, if any. A read-only vault starts no rename. */
 export const [renaming, setRenamingPath] = createSignal<string | null>(null);
@@ -160,7 +161,7 @@ export async function undoRename() {
 export async function trash(path: string) {
   try {
     const to = await host.pathTrash(path);
-    if (state.current === path || state.current?.startsWith(`${path}/`)) setState("current", null);
+    closeTrashed(path);
     setState({ notice: `Moved ${path.split("/").pop()} to ${to.split("/").slice(0, -1).join("/") || ".trash"}.`, error: null });
   } catch (e) {
     fail(e);
