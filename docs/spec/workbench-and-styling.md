@@ -68,7 +68,7 @@ A dock may carry `size`, its share of the window from 0.02 to 0.9. Without one i
 
 **The command list** leaves out a command that could do nothing now, such as one for a note when none is open.
 
-**A space's menu.** A right click on a space's tabs, buttons or background offers what the buttons do: fill the window, fold to a strip and, in a vault that can be written, style the space (`REQ-WRK-54`). A right click on a text field, the editor, selected text, a link, a picture or anything with a menu of its own is left to it.
+**A space's menu.** A right click on a space's tabs, buttons or background offers what the buttons do: fill the window, fold to a strip and, in a vault that can be written, style the space (`REQ-WRK-54`). A right click on a text field, the editor, selected text, a link, a picture or anything with a menu of its own is left to it. In a note, a right click on the text opens the system's menu. Beside a line, or with the keyboard's menu key, the menu offers Paste, Select all and Extract block to note.
 
 **The text's menu.** A right click on a note's own text gets the system's menu, with cut, copy, paste and spelling. A right click beside a line, or the Menu key, offers "Extract to note".
 

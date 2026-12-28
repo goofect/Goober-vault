@@ -654,6 +654,29 @@ describe("block context menu", () => {
     return { x: 10, y: 20, view: { contentDOM: content } };
   };
 
+  it("offers Paste and Select all, and pastes the clipboard at the caret", async () => {
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { readText: vi.fn(async () => "pasted") } });
+    const uninstall = installKeys();
+    const { ContextMenu } = await import("./features/file-tree/ContextMenu");
+    const { render } = await import("solid-js/web");
+    const host = document.createElement("div");
+    document.body.append(host);
+    const dispose = render(() => ContextMenu(), host);
+    const spec = { changes: "pasted" };
+    const view = { ...request().view, dispatch: vi.fn(), state: { doc: { length: 7 }, replaceSelection: vi.fn(() => spec) } };
+    const choose = (label: string) => {
+      window.dispatchEvent(new CustomEvent("editor:block-menu", { detail: { x: 1, y: 2, view } }));
+      [...host.querySelectorAll<HTMLButtonElement>("[role='menuitem']")].find((item) => item.textContent === label)!.click();
+    };
+    choose("Select all");
+    expect(view.dispatch).toHaveBeenLastCalledWith({ selection: { anchor: 0, head: 7 } });
+    choose("Paste");
+    await vi.waitFor(() => expect(view.dispatch).toHaveBeenLastCalledWith(spec, expect.objectContaining({ userEvent: "input.paste" })));
+    expect(view.state.replaceSelection).toHaveBeenCalledWith("pasted");
+    dispose();
+    uninstall();
+  });
+
   it("offers Extract block to note and returns focus to the editor before running it", async () => {
     const uninstall = installKeys();
     const detail = request();
@@ -663,13 +686,12 @@ describe("block context menu", () => {
     const host = document.createElement("div");
     document.body.append(host);
     const dispose = render(() => ContextMenu(), host);
-    const item = host.querySelector<HTMLButtonElement>("[role='menuitem']");
-    expect(item?.textContent).toContain("Extract block to note");
-    expect(host.querySelectorAll("[role='menuitem']")).toHaveLength(1);
+    const last = () => [...host.querySelectorAll<HTMLButtonElement>("[role='menuitem']")].at(-1)!;
+    expect(last().textContent).toContain("Extract block to note");
     const extract = commands.find((command) => command.id === "block.extract_to_note")!;
     const run = vi.spyOn(extract, "run").mockImplementation(() => {});
     window.dispatchEvent(new CustomEvent("editor:block-menu", { detail: request() }));
-    host.querySelector<HTMLButtonElement>("[role='menuitem']")!.click();
+    last().click();
     expect(run).toHaveBeenCalledOnce();
     run.mockRestore();
     dispose();
