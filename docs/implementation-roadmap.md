@@ -2700,9 +2700,9 @@ A transient sync failure MUST retry after 250 ms, doubling to 30 s with 20% jitt
 
 #### REQ-COL-10: A canvas is read and written on screen
 
-Dragging the background MUST scroll the canvas, a text card's text MUST be editable in place, and the arrows a canvas file holds MUST be drawn between their cards. A text card MUST be titled by its first line. A relation prompt MUST name both cards.
+Dragging the background MUST scroll the canvas, a text card's text MUST be editable in place, and the arrows a canvas file holds MUST be drawn between their cards. A text card MUST be titled by its first line. A relation prompt MUST name both cards. The lines between one pair of cards MUST show one label with every relation's name.
 
-- **Done when:** `a_text_card_takes_new_text_and_keeps_the_rest_of_the_view` and the tests "saves a text card's new text when the box loses focus", "scrolls the viewport until the button is let go" and "joins two cards by their IDs, with the arrowheads it asks for", "asks for a predicate when the view declares multiple connect choices", "titles a text card by its first line, never its ID" pass.
+- **Done when:** `a_text_card_takes_new_text_and_keeps_the_rest_of_the_view` and the tests "saves a text card's new text when the box loses focus", "scrolls the viewport until the button is let go" and "joins two cards by their IDs, with the arrowheads it asks for", "writes one joined label for both directions of a pair", "asks for a predicate when the view declares multiple connect choices", "titles a text card by its first line, never its ID" pass.
 - **Approval:** approved
 - **Basis:** INV-SAFE-01
 - **Detail:** [Canvas and collaboration](spec/canvas-and-collaboration.md#the-canvas)
