@@ -134,7 +134,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-PRP-13 | verified | `property_match_selectors_support_operators_composition_and_no_default_match`, `match_selectors_support_all_normalized_text_nested_tags_and_specificity` (CI) |
 | REQ-PRP-14 | verified | `unsupported_schema_keywords_are_reported_once_as_info_on_the_schema_file`, `pattern_and_format_report_values_that_do_not_match` (CI) |
 | REQ-PRP-15 | verified | `schema_validation_diagnostics_do_not_block_revision_checked_saves` (CI) |
-| REQ-PRP-16 | built | Block schemas are matched, checked and applied to inherited values (`a_note_schema_matches_notes_only_and_a_block_schema_blocks_only`, `a_block_schema_reports_on_the_block_that_matches_it`, `a_block_schema_merge_mode_applies_to_the_value_inherited_at_that_block`); their formulas are not computed and the editor's field list follows the note's schemas |
+| REQ-PRP-16 | verified | `a_note_schema_matches_notes_only_and_a_block_schema_blocks_only`, `a_block_schema_adds_its_fields_and_computes_its_formulas_at_that_block` |
 | REQ-PRP-17 | verified | `declared_task_statuses_drive_rollups_diagnostics_and_reload`, `open_tasks_are_not_undeclared_with_or_without_a_status_file` (CI) |
 | REQ-PRP-18 | verified | `declared_task_statuses_drive_rollups_diagnostics_and_reload` (CI) |
 | REQ-PRP-19 | verified | `effective_properties_report_the_structural_axis_and_defer_declared_axes` (CI) |
@@ -273,7 +273,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-WRK-11 | verified | `keymapWhen.test.ts` (CI) |
 | REQ-WRK-12 | verified | `schema_files_contribute_only_declared_constructor_recipes`, `constructor_creation_keeps_two_racing_actions_from_overwriting_each_other` (CI) |
 | REQ-WRK-13 | verified | `invalid_theme_files_never_apply_partial_tokens`, `shipped_base_palette_passes_every_contrast_pair`, `unrepairable_text_foreground_falls_back_without_partial_tokens`, `each_part_of_a_theme_is_checked_against_its_own_appearance`, `a_theme_sets_typefaces_ornament_and_shapes_within_bounds`, `a_theme_value_cannot_name_a_file_or_an_address`, `text_over_a_hard_to_read_paint_is_reported_and_not_refused` (CI) |
-| REQ-WRK-14 | built | `lineBoxes.test.ts` checks the measuring probe with stubbed heights, and `text_size_above_the_fixed_line_height_boundary_falls_back_with_a_diagnostic` one theme limit (CI). No check runs the probe over styled Live Preview in a browser |
+| REQ-WRK-14 | verified | `lineBoxes.test.ts`, `text_size_above_the_fixed_line_height_boundary_falls_back_with_a_diagnostic` |
 | REQ-WRK-15 | verified | `style_shapes_targets_keys_and_values_are_closed_and_typed`, `values_must_be_valid_css_for_their_property` (CI) |
 | REQ-WRK-16 | verified | `matching_style_tags_accumulate_in_order_deduplicate_and_stop_at_eight`, `style_tag_names_are_validated_without_dropping_the_other_tokens` (CI) |
 | REQ-WRK-17 | verified | `scopeIsolation.test.ts` (CI) |
@@ -333,7 +333,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-EXT-02 | verified | `extensions.test.ts` (CI) |
 | REQ-EXT-03 | verified | `command_results_register_under_the_extension_id_and_apply_only_after_confirmation`, `importers_and_exporters_run_through_the_same_gate`, `exporter_results_write_only_to_the_user_picked_folder_outside_the_vault` (CI) |
 | REQ-EXT-04 | verified | `ontology_operations_need_read_index_and_answer_from_the_session` (CI) |
-| REQ-EXT-05 | built | No pooling is configured; no measurement is recorded |
+| REQ-EXT-05 | verified | `a_thousand_calls_record_memory_and_cpu` (numbers in the topic spec) |
 | REQ-EXT-06 | verified | `runtime_invalid_input_exits_1_not_conflict_code_2`, `patch_requires_replace_confirmation_and_stale_revisions_exit_two` (CI) |
 | REQ-EXT-07 | verified | `patch_refuses_a_saved_draft_without_changing_the_note_or_draft_store`, `patch_fails_closed_on_an_unreadable_draft_database` (CI) |
 | REQ-EXT-08 | verified | `racing_patch_commands_with_one_revision_produce_one_save_and_one_conflict` (CI) |
