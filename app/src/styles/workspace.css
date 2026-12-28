@@ -482,6 +482,7 @@
   [data-part="status-item"]:empty { display: none; }
   [data-part="status-item"] button:not(.link-button) { @apply border-0 bg-transparent p-0 text-label text-fg-muted; }
   [data-part="status-item"] button:not(.link-button):is(:hover, :focus-visible):not(:disabled) { @apply text-fg underline; }
+  [data-part="status-item"] button:disabled { cursor: default; opacity: var(--disabled-opacity); }
 }
 @layer editor {
   /* A layout may hide the bar over its notes. It comes back while it holds something to act on. */
