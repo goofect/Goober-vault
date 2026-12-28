@@ -489,6 +489,7 @@ fn a_conflicted_scope_adds_nothing_to_a_combining_merge_in_the_schema() {
 /// A scope with the wrong type next to a good one must not be reported as `valid`, whichever
 /// scope (block or file) holds the wrong value. The value, source and origin are withheld.
 #[test]
+#[allow(clippy::type_complexity)]
 fn one_wrong_typed_scope_is_an_invalid_type_in_every_combining_mode() {
     for mode in ["union", "intersect", "min", "max"] {
         let list = matches!(mode, "union" | "intersect");

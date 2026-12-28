@@ -20,7 +20,7 @@ const hostMock = vi.hoisted(() => ({
   embedLoad: vi.fn(),
 }));
 const mirrorMock = vi.hoisted(() => ({ mountLiveMirror: vi.fn() }));
-const editorRegistryMock = vi.hoisted(() => ({ editorSessionFor: vi.fn() }));
+const editorRegistryMock = vi.hoisted(() => ({ editorSessionFor: vi.fn(), registerFlush: () => () => {}, trackClosing: () => {} }));
 
 vi.mock("../../host", () => ({ host: hostMock, errorText: (error: unknown) => String(error) }));
 vi.mock("../../host/api/canvas", () => ({ canvasApi: hostMock }));

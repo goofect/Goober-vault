@@ -486,7 +486,8 @@ pub fn run(started: Instant) {
         .register_asynchronous_uri_scheme_protocol("vault-image", |context, request, responder| {
             let app = context.app_handle().clone();
             let uri_path = request.uri().path().to_owned();
-            std::thread::spawn(move || {
+            // The runtime's blocking pool is bounded; a page of images queues on it.
+            tauri::async_runtime::spawn_blocking(move || {
                 responder.respond(vault_image_response(&app, &uri_path));
             });
         })
@@ -495,7 +496,7 @@ pub fn run(started: Instant) {
             |context, request, responder| {
                 let app = context.app_handle().clone();
                 let uri_path = request.uri().path().to_owned();
-                std::thread::spawn(move || {
+                tauri::async_runtime::spawn_blocking(move || {
                     responder.respond(commands::library::library_asset_response(&app, &uri_path));
                 });
             },

@@ -7,10 +7,12 @@ import { fromDisk, readOnly, noteEditorExtensions } from "./extensions";
 import type { Suggestions } from "./completion";
 import type { Sanitize } from "./sanitize";
 import { type EmbedContent, type ImageSource, readOnlyReconfigured, redrawTasks, themeChanged } from "./livePreview";
+import { hostCollab } from "./hostCollab";
+import { setState } from "../../state/vault";
 import { acquireSession, dropDraft, park, registerEditorFocus, returnParked, takeParked } from "./registry";
 import { EditorSession, fromSession, sessionChange, type EditorBuffer, type EditorStatus } from "./session";
 import { LiveSync, type LiveBackend } from "./liveSync";
-import { collabLabel, type CollabBackend } from "./collab";
+import { collabLabel } from "./collab";
 import { host, type FormulaDiagnostic, type NotePropertiesPlace, type TaskStatusDefinition } from "../../host";
 import { mountLiveMirror } from "./mirror";
 import { mountLiveViewBlock, mountStaticViewBlock } from "./viewBlocks";
@@ -77,14 +79,6 @@ const hostLive: LiveBackend = {
   close: (key) => host.liveClose(key),
 };
 
-const hostCollab: CollabBackend = {
-  open: (key, revision) => host.collabOpen(key, revision),
-  pull: (key, revision) => host.collabPull(key, revision),
-  materialize: (key) => host.collabMaterialize(key),
-  resolve: (key, revision, text, diskHash) => host.collabResolve(key, revision, text, diskHash),
-  undo: (key, revision, redo) => host.collabUndo(key, revision, redo),
-};
-
 /** One live parse per opened note session. The key names the vault and the note; until
  *  notes have catalog entity IDs (D52), the path is the note's part of it (REQ-EDT-10). */
 let liveSessions = 0;
@@ -143,7 +137,7 @@ export function Editor(props: EditorProps) {
     only: () => props.onlyPages ?? null,
     readOnly: () => {
       const status = session()?.status().kind;
-      return !props.onRename || status === "read_only" || status === "conflict";
+      return !props.onRename || status === "loading" || status === "read_only" || status === "conflict";
     },
   });
 
@@ -521,7 +515,12 @@ export function Editor(props: EditorProps) {
   };
 
   async function copyMine() {
-    await navigator.clipboard.writeText(view!.state.doc.toString());
+    try {
+      await navigator.clipboard.writeText(view!.state.doc.toString());
+      setState({ notice: "Your text was copied.", error: null });
+    } catch (error) {
+      setState({ notice: null, error: `Could not copy your text: ${error}` });
+    }
   }
 
   return (

@@ -59,7 +59,7 @@ pub(super) fn parse_value(raw: &str) -> Value {
     if raw.starts_with("[[") && raw.ends_with("]]") {
         return Value::String(raw.to_string());
     }
-    YamlLoader::load_from_str(&format!("value: {raw}\n"))
+    crate::yaml::load(&format!("value: {raw}\n"))
         .ok()
         .and_then(|docs| docs.first().cloned())
         .and_then(|root| {
@@ -152,7 +152,7 @@ pub(super) fn frontmatter_value_last_line(
 }
 
 pub(super) fn parse_multiline_value(text: &str, key: &str) -> Option<Value> {
-    let docs = YamlLoader::load_from_str(text).ok()?;
+    let docs = crate::yaml::load(text).ok()?;
     let root = docs.first()?;
     match root {
         Yaml::Hash(map) => map
@@ -214,7 +214,7 @@ pub(super) fn split_yaml_key(line: &str) -> Option<(String, usize, usize)> {
         if !line[colon..].starts_with(':') {
             return None;
         }
-        let docs = YamlLoader::load_from_str(&line[..=close]).ok()?;
+        let docs = crate::yaml::load(&line[..=close]).ok()?;
         (docs.first()?.as_str()?.to_string(), colon)
     } else {
         if "[]{},#&*!|>%@`".contains(first)

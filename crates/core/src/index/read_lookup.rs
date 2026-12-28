@@ -470,9 +470,41 @@ where
     /// that start with it first, then shorter names.
     pub fn suggest_links(&self, query: &str, limit: usize) -> Result<Vec<LinkSuggestion>> {
         let q = query.trim().to_lowercase();
-        let pattern = format!("%{}%", like_escape(&q));
         let prefix = format!("{}%", like_escape(&q));
-        let mut stmt = self.conn.prepare_cached(
+        // Every typed word must be found, in the name or in the folders above it.
+        let mut patterns: Vec<String> = q
+            .split_whitespace()
+            .take(8)
+            .map(|word| format!("%{}%", like_escape(word)))
+            .collect();
+        if patterns.is_empty() {
+            patterns.push("%".into());
+        }
+        let each = |test: &dyn Fn(usize) -> String, join: &str| {
+            (0..patterns.len())
+                .map(|at| test(at + 3))
+                .collect::<Vec<_>>()
+                .join(join)
+        };
+        let like = |column: &str, at: usize| format!("{column} LIKE ?{at} ESCAPE '\\'");
+        let title = each(
+            &|at| {
+                format!(
+                    "({} OR {})",
+                    like("f.title_key", at),
+                    like("lower(f.path)", at)
+                )
+            },
+            " AND ",
+        );
+        let alias = each(
+            &|at| format!("({} OR {})", like("a.key", at), like("lower(f.path)", at)),
+            " AND ",
+        );
+        // An alias is offered only when it matched itself, not just the note's folder.
+        let alias_itself = each(&|at| like("a.key", at), " OR ");
+        let label = each(&|at| like("lower(l.label)", at), " AND ");
+        let sql = format!(
             "SELECT suggestions.file_id,suggestions.path,suggestions.title,suggestions.alias,
                     suggestions.alias IS NOT NULL AND (
                       SELECT COUNT(DISTINCT other.file_id) FROM aliases other
@@ -481,22 +513,25 @@ where
              FROM (
                SELECT f.file_id AS file_id,f.path,f.title,NULL AS alias,f.title_key AS key,
                       NULL AS alias_key FROM files f
-               WHERE f.title_key LIKE ?1 ESCAPE '\\'
+               WHERE {title}
                UNION ALL
                SELECT f.file_id AS file_id,f.path,f.title,a.alias,a.key,a.key AS alias_key
                FROM aliases a JOIN files f ON f.file_id = a.file_id
-               WHERE a.key LIKE ?1 ESCAPE '\\'
+               WHERE {alias} AND ({alias_itself})
                UNION ALL
                SELECT f.file_id,f.path,f.title,l.label,lower(l.label),NULL
                FROM concept_labels l
                JOIN entities e ON e.entity_id = l.entity_id AND e.entity_kind = 'note'
                JOIN files f ON f.file_id = e.file_id
-               WHERE l.origin <> 'frontmatter' AND lower(l.label) LIKE ?1 ESCAPE '\\'
+               WHERE l.origin <> 'frontmatter' AND {label}
              ) suggestions
-             ORDER BY key LIKE ?2 ESCAPE '\\' DESC, length(key), key, path
-             LIMIT ?3",
-        )?;
-        let rows = stmt.query_map(params![pattern, prefix, limit as i64], |r| {
+             ORDER BY key LIKE ?1 ESCAPE '\\' DESC, length(key), key, path
+             LIMIT ?2"
+        );
+        let mut stmt = self.conn.prepare_cached(&sql)?;
+        let mut values: Vec<rusqlite::types::Value> = vec![prefix.into(), (limit as i64).into()];
+        values.extend(patterns.into_iter().map(Into::into));
+        let rows = stmt.query_map(rusqlite::params_from_iter(values), |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,

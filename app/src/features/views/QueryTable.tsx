@@ -31,7 +31,7 @@ function sortField(sort: SavedViewSort): SavedViewField {
 export function QueryTable(props: {
   view: Pick<SavedViewSpec, "name" | "fields">;
   rows: readonly QueryRow[];
-  onOpenEntry?: (row: QueryRow) => void;
+  onOpenEntry?: (row: QueryRow, event?: MouseEvent | KeyboardEvent) => void;
   onEditCell?: (row: QueryRow, field: string) => void;
   sort?: readonly SavedViewSort[];
   onSort?: (field: SavedViewField) => void;
@@ -175,7 +175,7 @@ export function QueryTable(props: {
       case "Enter": {
         const active = focus();
         const row = active && rows.find((candidate) => candidate.entity_id === active.entityId);
-        if (row && active.column.kind === "entry") props.onOpenEntry?.(row);
+        if (row && active.column.kind === "entry") props.onOpenEntry?.(row, event);
         else if (row && active?.column.kind === "field" && typeof active.column.field === "string") {
           props.onEditCell?.(row, active.column.field);
         }
@@ -273,11 +273,11 @@ export function QueryTable(props: {
                             aria-selected={focus()?.entityId === row().entity_id && sameColumn(focus()!.column, column)}
                             aria-label={cellAccessibleName(row(), column)}
                             title={column.kind === "entry" ? row().note : cellText(row(), column)}
-                            onClick={() => {
+                            onClick={(event) => {
                               setFocus({ entityId: row().entity_id, column });
                               setOnHeader(false);
                               scroller()?.focus();
-                              if (column.kind === "entry") props.onOpenEntry?.(row());
+                              if (column.kind === "entry") props.onOpenEntry?.(row(), event);
                             }}
                           >
                             <span class="query-table-text">{cellText(row(), column)}</span>

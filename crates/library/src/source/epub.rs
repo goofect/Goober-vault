@@ -31,6 +31,7 @@ pub struct EpubSource {
     spine: Vec<String>,
     /// Table-of-contents labels per archive path, in order.
     toc: HashMap<String, Vec<String>>,
+    toc_seen: std::collections::HashSet<(String, String)>,
     /// Archive paths in the directory, normalized, to their index.
     names: HashMap<String, usize>,
 }
@@ -232,6 +233,7 @@ impl EpubSource {
             opf_dir: String::new(),
             spine: Vec::new(),
             toc: HashMap::new(),
+            toc_seen: Default::default(),
             names,
         };
         source.load_package()?;
@@ -325,11 +327,10 @@ impl EpubSource {
         if label.is_empty() {
             return;
         }
-        if let Some(path) = paths::resolve(dir, href) {
-            let labels = self.toc.entry(path).or_default();
-            if !labels.contains(&label) {
-                labels.push(label);
-            }
+        if let Some(path) = paths::resolve(dir, href)
+            && self.toc_seen.insert((path.clone(), label.clone()))
+        {
+            self.toc.entry(path).or_default().push(label);
         }
     }
 

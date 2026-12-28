@@ -95,6 +95,12 @@ export async function openBeside(open: () => unknown) {
   }
 }
 
+/** A Cmd or Ctrl click, Cmd+Enter or a middle click asks for a new tab. */
+export function openFrom(event: MouseEvent | KeyboardEvent | undefined, open: () => unknown) {
+  const beside = !!event && (event.metaKey || event.ctrlKey || ("button" in event && event.button === 1));
+  return beside ? openBeside(open) : open();
+}
+
 export function selectTab(path: string) {
   if (openable(path) && path !== state.current) show(path);
 }

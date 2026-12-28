@@ -507,6 +507,16 @@ fn lex(source: &str) -> Result<Vec<Token>> {
     Ok(out)
 }
 
+fn height(expr: &Expr) -> usize {
+    match expr {
+        Expr::Literal(_) | Expr::Property(_) | Expr::Name(_) => 0,
+        Expr::Unary { rhs, .. } => 1 + height(rhs),
+        Expr::Binary { lhs, rhs, .. } => 1 + height(lhs).max(height(rhs)),
+        Expr::Call { args, .. } => args.iter().map(|arg| 1 + height(arg)).max().unwrap_or(0),
+        Expr::Quantifier { predicate, .. } => 1 + height(predicate),
+    }
+}
+
 struct Parser {
     tokens: Vec<Token>,
     at: usize,
@@ -541,6 +551,10 @@ impl Parser {
         let expr = self.expression(0, 0)?;
         if self.peek() != &Token::End {
             return Err(Error::Formula("unexpected text after expression".into()));
+        }
+        // A flat chain such as `1+1+...` recurses little while parsing but nests the tree.
+        if height(&expr) > MAX_DEPTH {
+            return Err(Error::Formula("expression exceeds depth 16".into()));
         }
         Ok(expr)
     }

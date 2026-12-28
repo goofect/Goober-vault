@@ -215,11 +215,16 @@ impl<'a> Adjacency<'a> {
 
 /// Every `(start, end, premises)` of a chain over the stored edges. A pair reachable by several
 /// paths keeps the one found first in name order, so the choice is deterministic.
-fn walk_chain(steps: &[Step], adjacency: &Adjacency<'_>) -> Vec<(String, String, Vec<Edge>)> {
+/// Calls `found` once per walk, one start node at a time, until it returns false: the walks of
+/// a whole rule are never held at once, so the row limit also bounds memory.
+fn walk_chain(
+    steps: &[Step],
+    adjacency: &Adjacency<'_>,
+    mut found: impl FnMut(&str, &str, &[Edge]) -> bool,
+) {
     let Some(first) = steps.first().and_then(|step| adjacency.side(step)) else {
-        return Vec::new();
+        return;
     };
-    let mut out = Vec::new();
     for start in first.keys() {
         let mut frontier: BTreeMap<String, Vec<Edge>> =
             BTreeMap::from([(start.to_string(), Vec::new())]);
@@ -236,13 +241,12 @@ fn walk_chain(steps: &[Step], adjacency: &Adjacency<'_>) -> Vec<(String, String,
             }
             frontier = next;
         }
-        out.extend(
-            frontier
-                .into_iter()
-                .map(|(end, path)| (start.to_string(), end, path)),
-        );
+        for (end, path) in &frontier {
+            if !found(start, end, path) {
+                return;
+            }
+        }
     }
-    out
 }
 
 fn chain_trace(predicate: &str, id: &str, steps: &[Step], premises: &[Edge]) -> serde_json::Value {
@@ -340,26 +344,26 @@ pub(super) fn derive(
         if collector.overflow {
             break;
         }
-        for (s, o, premises) in walk_chain(&rule.steps, &adjacency) {
+        walk_chain(&rule.steps, &adjacency, |s, o, premises| {
             if rule
                 .allowed_sources
                 .as_ref()
-                .is_some_and(|allowed| !allowed.contains(&s))
+                .is_none_or(|allowed| allowed.contains(s))
             {
-                continue;
+                let trace = chain_trace(&rule.predicate, &rule.id, &rule.steps, premises);
+                collector.add(
+                    &rule.predicate,
+                    s,
+                    o,
+                    "derived_rule",
+                    &rule.id,
+                    trace,
+                    premises,
+                    &rule.propagate,
+                );
             }
-            let trace = chain_trace(&rule.predicate, &rule.id, &rule.steps, &premises);
-            collector.add(
-                &rule.predicate,
-                &s,
-                &o,
-                "derived_rule",
-                &rule.id,
-                trace,
-                &premises,
-                &rule.propagate,
-            );
-        }
+            !collector.overflow
+        });
     }
     if collector.overflow {
         Err(LimitExceeded)

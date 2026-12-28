@@ -9,6 +9,7 @@ const liveHost = vi.hoisted(() => ({
   liveEdit: vi.fn(async (_key: string, revision: number, _batches: SourceEdit[][]): Promise<LiveParse> => ({ revision, blocks: [], pages: [], view_blocks: [] })),
   liveBlockOrdinal: vi.fn(async (_key: string, _path: string, _blockId: string): Promise<[number, number | null]> => [0, null]),
   liveClose: vi.fn(async (_key: string): Promise<void> => {}),
+  collabOpen: vi.fn(async () => ({ batches: [], parse: null, state: { kind: "off" }, can_undo: false, can_redo: false })),
 }));
 const liveDocuments = vi.hoisted(() => new Map<string, { path: string; source: string }>());
 vi.mock("../../host", () => ({ host: liveHost }));
@@ -942,5 +943,24 @@ describe("mounted live mirrors", () => {
       cleanup();
       container.remove();
     }
+  });
+});
+
+describe("a shared note opened first through an embed", () => {
+  it("joins the shared document, like the note's own editor", async () => {
+    liveHost.collabOpen.mockClear();
+    const container = document.createElement("div");
+    document.body.append(container);
+    const dispose = await mountLiveMirror({
+      content: { path: "Shared.md", html: "<p>hello</p>", line: 1, blockId: null, ordinal: null, anchor: null, headingPath: null },
+      container,
+      ancestors: new Set(),
+      vaultKey: "vault-shared",
+      scope: "vault-shared",
+      backend: makeBackend({ "Shared.md": "hello\n" }).backend,
+    });
+    await vi.waitFor(() => expect(liveHost.collabOpen).toHaveBeenCalled());
+    dispose();
+    container.remove();
   });
 });

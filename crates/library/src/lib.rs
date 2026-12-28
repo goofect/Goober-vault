@@ -240,9 +240,9 @@ impl Library {
     fn enqueue(&self, id: &str) {
         let mut control = self.shared.control.lock().unwrap();
         control.paused.remove(id);
-        if !control.queue.iter().any(|queued| queued == id)
-            && control.running.as_deref() != Some(id)
-        {
+        if control.running.as_deref() == Some(id) {
+            control.rerun.insert(id.to_string());
+        } else if !control.queue.iter().any(|queued| queued == id) {
             control.queue.push_back(id.to_string());
         }
         drop(control);
@@ -356,6 +356,7 @@ impl Library {
         let work = self.work(work_id)?;
         let mut control = self.shared.control.lock().unwrap();
         control.paused.insert(work_id.to_string());
+        control.rerun.remove(work_id);
         let running = control.running.as_deref() == Some(work_id);
         drop(control);
         if !running && work.status != WorkStatus::Ready {
