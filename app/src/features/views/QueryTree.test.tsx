@@ -288,6 +288,9 @@ describe("QueryTree", () => {
     expect(itemRows[0].getAttribute("aria-level")).toBe("3");
     expect(itemRows[0].getAttribute("aria-label")).toContain("also under 1: Alpha.md");
     expect(itemRows[0].querySelector(".query-tree-also-under")?.textContent).toBe("also under 1");
+    // Outside the part whose overflow wraps out of sight.
+    expect(itemRows[0].querySelector(".query-tree-also-under")?.closest(".query-tree-title")).toBeNull();
+    expect(itemRows[0].querySelector(".query-tree-title .query-tree-entry")).not.toBeNull();
     expect(itemRows[0].querySelector(".query-tree-also-under")?.getAttribute("title")).toContain("Alpha.md");
   });
 

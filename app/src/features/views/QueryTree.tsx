@@ -438,8 +438,10 @@ export function QueryTree(props: {
                         {node().hasChildren ? isCollapsed() ? "▸" : "▾" : "·"}
                       </span>
                       <span class="query-tree-entry-group">
-                        <span class="query-tree-entry" title={row().note}>{fileName(row().note)}</span>
-                        <Show when={folderName(row().note)}>{(folder) => <span class="query-tree-path">{folder()}</span>}</Show>
+                        <span class="query-tree-title">
+                          <span class="query-tree-entry" title={row().note}>{fileName(row().note)}</span>
+                          <Show when={folderName(row().note)}>{(folder) => <span class="query-tree-path">{folder()}</span>}</Show>
+                        </span>
                         <Show when={node().inferred}>
                           {(inferred) => (
                             <span
