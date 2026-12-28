@@ -30,7 +30,7 @@ import { DraftKeeper, type DraftSink } from "./draftKeeper";
 import { SharedNote, type CollabBackend } from "./collab";
 import type { CollabState } from "../../host/types";
 
-export type ConflictReason = "save_rejected" | "changed_on_disk" | "removed";
+export type ConflictReason = "save_rejected" | "changed_on_disk" | "removed" | "kept_draft";
 /** Files the editor could not write back byte for byte. */
 export type ReadOnlyReason = "not_utf8" | "vault_read_only" | "file_read_only";
 
@@ -846,7 +846,7 @@ export class EditorSession {
     this.broadcastText();
     this.editGen++;
     if (kind !== "conflict") {
-      if (this.base) this.conflict("changed_on_disk", this.base);
+      if (this.base) this.conflict("kept_draft", this.base);
       else this.conflict("removed", null);
     }
     return true;

@@ -630,7 +630,7 @@ describe("EditorSession", () => {
     await again.s.load();
     again.s.restore("hello mine");
     expect(again.buf.text).toBe("hello mine");
-    expect(again.s.status()).toMatchObject({ kind: "conflict", reason: "changed_on_disk" });
+    expect(again.s.status()).toMatchObject({ kind: "conflict", reason: "kept_draft" });
     await vi.advanceTimersByTimeAsync(5000);
     expect(again.disk.saves).toEqual([]); // never saved without a choice
     await again.s.keepMine();
@@ -644,7 +644,7 @@ describe("EditorSession", () => {
     s.restore("stale draft");
 
     await s.checkDisk();
-    expect(s.status()).toMatchObject({ kind: "conflict", reason: "changed_on_disk" });
+    expect(s.status()).toMatchObject({ kind: "conflict", reason: "kept_draft" });
     await s.save();
     expect(disk.text).toBe("newer on disk");
 
@@ -968,7 +968,7 @@ describe("a kept draft the editor could not take in", () => {
     const { disk, buf, s, drafts } = await locked();
     disk.vaultReadOnly = false;
     await s.handleEvent({ type: "file_changed", path: "Note.md", revision: disk.external("newer") });
-    expect(s.status()).toMatchObject({ kind: "conflict", reason: "changed_on_disk" });
+    expect(s.status()).toMatchObject({ kind: "conflict", reason: "kept_draft" });
     expect(buf.text).toBe("kept draft");
     expect(disk.saves).toEqual([]);
     await s.keepMine();

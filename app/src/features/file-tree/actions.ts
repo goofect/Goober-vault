@@ -97,8 +97,9 @@ function reportMove(r: RenameReport, verb: string) {
   setLastRename(r);
   const n = r.rewritten.length;
   const links = n ? ` Links updated in ${n} ${n === 1 ? "note" : "notes"}.` : "";
-  const skipped = r.skipped.length ? ` Not updated, edited meanwhile or read-only: ${r.skipped.join(", ")}.` : "";
-  setState({ notice: `${verb}.${links}${skipped}`, error: null });
+  const skipped = r.skipped.length ? ` Not updated, edited meanwhile, read-only, only in the cloud or not UTF-8: ${r.skipped.join(", ")}.` : "";
+  const unchecked = r.unchecked ? ` Links were not checked in ${r.unchecked} cloud-only ${r.unchecked === 1 ? "note" : "notes"}.` : "";
+  setState({ notice: `${verb}.${links}${skipped}${unchecked}`, error: null });
 }
 
 /** Renames or moves a note, attachment or folder; links to it follow. */

@@ -52,6 +52,8 @@ const COALESCE: Duration = Duration::from_millis(120);
 const MAX_DELAY: Duration = Duration::from_millis(1000);
 /// Retry a WAL truncate periodically while the writer has no work queued.
 const IDLE_CHECKPOINT_INTERVAL: Duration = Duration::from_secs(30);
+/// How often an idle indexer looks for cloud-only notes that have been downloaded.
+const CLOUD_CHECK_INTERVAL: Duration = Duration::from_secs(5);
 const WRITE_RETRIES: u32 = 3;
 const DISMISSED_REVIEWS_FILE: &str = "dismissed-reviews.json";
 
@@ -1063,12 +1065,16 @@ fn preserve_moved_note_ids(
         };
         // Read from disk: `to` may be in `.trash`, which the vault does not list. A snapshot
         // exists only if the file was readable just before the move.
-        let Ok(source) = fs::read_to_string(root.join(to)) else {
+        let Some(source) = read_local_text(&root.join(to)) else {
             continue;
         };
         crate::metadata::preserve_moved_note_identities(catalog, snapshot, to, &source)?;
     }
     Ok(())
+}
+
+fn read_local_text(path: &Path) -> Option<String> {
+    String::from_utf8(crate::platform::read_local(path).ok()?).ok()
 }
 
 /// The identity half of a rename the app stopped before finishing. A note's text before
@@ -1083,7 +1089,7 @@ fn complete_recovered_rename(
         .moved
         .iter()
         .filter_map(|(from, to)| {
-            let source = fs::read_to_string(root.join(to)).ok()?;
+            let source = read_local_text(&root.join(to))?;
             let snapshot = crate::metadata::snapshot_block_identities(catalog, from, &source);
             Some((from.clone(), snapshot))
         })
@@ -1392,6 +1398,30 @@ impl Shared {
             &settings,
         );
         *self.conflict_patterns.write().unwrap() = settings.conflict_patterns;
+    }
+
+    /// Cloud-only notes are looked at often; a vault with none waits for work.
+    fn idle_wait(&self) -> Duration {
+        if self
+            .vault
+            .read()
+            .unwrap()
+            .cloud_only_notes()
+            .next()
+            .is_some()
+        {
+            CLOUD_CHECK_INTERVAL
+        } else {
+            IDLE_CHECKPOINT_INTERVAL
+        }
+    }
+
+    /// A download may raise no file event, so a note that became local is queued here.
+    fn touch_downloaded(&self) -> bool {
+        let arrived = self.vault.read().unwrap().downloaded_since_walk();
+        let found = !arrived.is_empty();
+        self.touched.lock().unwrap().extend(arrived);
+        found
     }
 
     /// One writer pass: re-walk, sync (or rebuild), swap the snapshot, emit events.
@@ -1743,7 +1773,13 @@ fn register_move_writes(shared: &Shared, hashes: &std::collections::BTreeMap<Str
 /// editing off there are no saves or moves to finish. An overflowed queue or a dropped
 /// watcher event marks a full rescan, as for a normal vault.
 fn run_updater(shared: Arc<Shared>, mut index: Index, jobs: mpsc::Receiver<Job>) {
-    while let Ok(first) = jobs.recv() {
+    loop {
+        let first = match jobs.recv_timeout(shared.idle_wait()) {
+            Ok(job) => job,
+            Err(RecvTimeoutError::Timeout) if shared.touch_downloaded() => Job::Changed,
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
         let mut rebuild = false;
         let mut stop = false;
         let mut barriers = Vec::new();
@@ -1849,8 +1885,9 @@ fn run_worker(shared: Arc<Shared>, mut index: Index, jobs: mpsc::Receiver<Job>) 
                 Err(RecvTimeoutError::Timeout) => Job::Reconcile,
                 Err(RecvTimeoutError::Disconnected) => return,
             },
-            None => match jobs.recv_timeout(IDLE_CHECKPOINT_INTERVAL) {
+            None => match jobs.recv_timeout(shared.idle_wait()) {
                 Ok(job) => job,
+                Err(RecvTimeoutError::Timeout) if shared.touch_downloaded() => Job::Changed,
                 Err(RecvTimeoutError::Timeout) => {
                     let _ = index.checkpoint_wal_if_idle();
                     continue;

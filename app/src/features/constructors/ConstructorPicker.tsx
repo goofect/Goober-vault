@@ -77,7 +77,7 @@ export function ConstructorPicker() {
         ? schemaIds[0] ?? null
         : result.selected_schema_id && schemaIds.includes(result.selected_schema_id)
           ? result.selected_schema_id
-          : null;
+          : schemaIds.length === 1 ? schemaIds[0]! : null;
       if (current.schemaId && !schemaIds.length) {
         setError(`No constructor is declared for “${current.schemaId}”.`);
       }
@@ -90,7 +90,9 @@ export function ConstructorPicker() {
         if (version !== loadVersion || !dialog.open) return;
         if (result.schema_ids.length > 0) {
           virtual.scrollToIndex(Math.max(0, selectedIndex), { align: "auto" });
-          scroller.focus();
+          const titleInput = dialog.querySelector<HTMLInputElement>("input");
+          if (selectedSchemaId && titleInput) titleInput.focus();
+          else scroller.focus();
         } else {
           dialog.querySelector<HTMLButtonElement>("button")?.focus();
         }

@@ -2,6 +2,7 @@
   .start-actions { display: grid; gap: var(--space); width: min(36ch, 100%); margin: 0; padding: 0; list-style: none; }
   .start-action {
     display: flex;
+    flex-wrap: wrap;
     gap: calc(2 * var(--space));
     align-items: center;
     box-sizing: border-box;
@@ -18,7 +19,7 @@
   }
   .start-action:hover { background: var(--selection); }
   .start-action-icon { display: grid; flex: none; width: var(--icon-size); color: var(--text-secondary); }
-  .start-action-title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .start-action-title { flex: 1 1 8ch; min-width: 0; overflow-wrap: break-word; }
   .start-action kbd { flex: none; color: var(--text-secondary); font: inherit; white-space: nowrap; }
   .start-empty { display: grid; align-content: center; justify-items: center; gap: calc(3 * var(--space)); box-sizing: border-box; height: 100%; overflow: auto; padding: calc(6 * var(--space)); }
   .start-empty > .empty { margin: 0; }

@@ -45,7 +45,7 @@ Integers beyond 2^53 are kept in `properties.value_int` and cross to the UI as s
 
 A schema declares what it describes with `x-notes.applies_to`: `note` (the default), `block`, or `both` (`REQ-PRP-16`). Any other value makes the schema invalid. A block matches by its own properties and the tags on its own lines, never by folder, so a `folder` selector does not match a block. The block schemas a block matches are composed, and their checks report on that block.
 
-Not built yet: at block scope, a block schema's value types, merge modes, defaults and formulas do not take part in inherited and computed values, which still follow the note's schemas.
+A field a block schema declares applies over the note's at that block, so its type, merge mode and default shape the value inherited there. Not built yet: a formula declared by a block schema is not computed, and the property editor's list of fields still follows the note's schemas.
 
 ## Schema keywords
 

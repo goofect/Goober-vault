@@ -218,8 +218,17 @@ fn write_patch(
                 Error::UnsafePatch("this value's formatting cannot be patched safely".into())
             })?;
             let (start, end) = (span.start as usize, span.end as usize);
-            let mut serialized = serialize_patch_value(value, property.origin);
             let bytes = source.as_bytes();
+            let old = source.get(start..end).unwrap_or_default();
+            let mut serialized = match value {
+                Value::String(text) if old.starts_with('\'') && !text.contains(['\n', '\r']) => {
+                    format!("'{}'", text.replace('\'', "''"))
+                }
+                Value::String(text) if old.starts_with('"') => {
+                    Value::from(text.as_str()).to_string()
+                }
+                _ => serialize_patch_value(value, property.origin),
+            };
             // Blank first line (`key:`, `key: # note`, or `key:` over a block list):
             // keep the colon separated from the value and the comment valid.
             if start > 0 && bytes[start - 1] == b':' {

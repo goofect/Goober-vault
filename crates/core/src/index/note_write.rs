@@ -143,6 +143,7 @@ pub(super) fn write_note(
             tx.execute("DELETE FROM properties WHERE file_id=?1", [id])?;
             tx.execute("DELETE FROM diagnostics WHERE file_id=?1", [id])?;
             tx.execute("DELETE FROM field_rules WHERE file_id=?1", [id])?;
+            tx.execute("DELETE FROM block_field_rules WHERE file_id=?1", [id])?;
             tx.execute("DELETE FROM schema_matches WHERE file_id=?1", [id])?;
             tx.execute("DELETE FROM schema_bindings WHERE file_id=?1", [id])?;
             tx.execute("DELETE FROM tags WHERE file_id=?1", [id])?;
@@ -616,12 +617,23 @@ pub(super) fn write_note(
             ])?;
         }
         if options.schemas.describes_blocks() {
-            let diagnostics = block_schema_diagnostics(
+            let (diagnostics, fields) = check_blocks(
                 options.schemas,
                 analysis,
                 options.block_ids,
                 &metadata.properties,
             );
+            for (block_id, fields) in fields {
+                tx.prepare_cached(
+                    "INSERT OR REPLACE INTO block_field_rules(block_id,file_id,fields_json) VALUES(?1,?2,?3)",
+                )?
+                .execute(params![
+                    block_id,
+                    id,
+                    serde_json::to_string(&fields)
+                        .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?
+                ])?;
+            }
             let mut stmt = tx.prepare_cached(
                 "INSERT INTO diagnostics(file_id,scope_id,code,severity,message,source_tag,schema_id,key,byte_start,byte_end)
                  VALUES(?1,?2,?3,?4,?5,'metadata',?6,?7,?8,?9)",
@@ -803,13 +815,22 @@ fn severity(code: &str) -> &'static str {
     }
 }
 
-/// What the block schemas say about each block that has properties or tags of its own.
-fn block_schema_diagnostics(
+/// What the block schemas say about one block, and the fields they declare for it.
+type BlockChecks = (
+    Vec<(String, crate::metadata::SchemaDiagnostic)>,
+    Vec<(
+        String,
+        std::collections::BTreeMap<String, crate::metadata::FieldSchema>,
+    )>,
+);
+
+/// Matches each block that has properties or tags of its own against the block schemas.
+fn check_blocks(
     schemas: &crate::metadata::SchemaRegistry,
     analysis: &crate::markdown::Analysis,
     block_ids: &[String],
     properties: &[crate::metadata::ExtractedProperty],
-) -> Vec<(String, crate::metadata::SchemaDiagnostic)> {
+) -> BlockChecks {
     // A tag belongs to the smallest block its line is in.
     let mut tags = HashMap::<usize, Vec<String>>::new();
     for tag in &analysis.tags {
@@ -825,6 +846,7 @@ fn block_schema_diagnostics(
         }
     }
     let mut found = Vec::new();
+    let mut fields = Vec::new();
     for (ordinal, block_id) in block_ids.iter().enumerate() {
         let own = properties
             .iter()
@@ -847,6 +869,9 @@ fn block_schema_diagnostics(
             diagnostics: Vec::new(),
         };
         let checked = schemas.validate(&resolved, &metadata);
+        if !resolved.fields.is_empty() {
+            fields.push((block_id.clone(), resolved.fields.clone()));
+        }
         found.extend(
             resolved
                 .diagnostics
@@ -855,5 +880,5 @@ fn block_schema_diagnostics(
                 .map(|diagnostic| (block_id.clone(), diagnostic)),
         );
     }
-    found
+    (found, fields)
 }

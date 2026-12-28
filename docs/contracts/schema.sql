@@ -158,6 +158,13 @@ CREATE TABLE properties(
 CREATE INDEX idx_properties_scope_key ON properties(file_id,scope_id,key);
 CREATE INDEX properties_by_scope ON properties(scope_id,key);
 CREATE INDEX properties_by_file_id ON properties(file_id,prop_id);
+-- The fields a block's own schemas declare; they apply over the note's at that block.
+CREATE TABLE block_field_rules(
+  block_id TEXT PRIMARY KEY,
+  file_id TEXT NOT NULL REFERENCES files(file_id) ON DELETE CASCADE,
+  fields_json TEXT NOT NULL CHECK(json_valid(fields_json))
+);
+CREATE INDEX block_field_rules_by_file ON block_field_rules(file_id);
 CREATE TABLE field_rules(
   file_id TEXT NOT NULL REFERENCES files(file_id) ON DELETE CASCADE,
   key TEXT NOT NULL,

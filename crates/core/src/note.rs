@@ -800,12 +800,26 @@ impl Vault {
     /// Reads a note from disk through the bounded content-read path, refusing files larger
     /// than `max_size` before reading their contents.
     pub fn read_note_with_max_size(&self, rel: &str, max_size: Option<u64>) -> Result<NoteFile> {
+        self.read_note_as(rel, max_size, false)
+    }
+
+    /// Reads a note a person asked for: the only read that may download a note that is
+    /// only in the cloud (REQ-STO-24). Indexing and other background work use `read_note`.
+    pub(crate) fn open_note(&self, rel: &str) -> Result<NoteFile> {
+        self.read_note_as(rel, None, true)
+    }
+
+    fn read_note_as(&self, rel: &str, max_size: Option<u64>, asked: bool) -> Result<NoteFile> {
+        #[cfg(test)]
+        if asked {
+            asked_reads::record(self.root(), rel);
+        }
         let entry = self.note_entry(rel)?;
         let path = self.abs_path(entry);
         let provider_unavailable = self.needs_hydration(rel);
-        let owns_progress = provider_unavailable && self.begin_download(rel);
-        let result =
-            read_hydrated_file_with_max_size(&path, self.root(), max_size, provider_unavailable);
+        let download = asked && provider_unavailable;
+        let owns_progress = download && self.begin_download(rel);
+        let result = read_hydrated_file_with_max_size(&path, self.root(), max_size, download);
         if owns_progress {
             self.end_download(rel);
         }
@@ -824,11 +838,7 @@ impl Vault {
     pub(crate) fn note_revision(&self, rel: &str) -> Result<Revision> {
         let path = self.abs_path(self.note_entry(rel)?);
         let provider_unavailable = self.needs_hydration(rel);
-        let owns_progress = provider_unavailable && self.begin_download(rel);
-        let result = read_hydrated_revision(&path, self.root(), provider_unavailable);
-        if owns_progress {
-            self.end_download(rel);
-        }
+        let result = read_hydrated_revision(&path, self.root(), false);
         match result {
             Ok(revision) => {
                 if provider_unavailable {
@@ -869,7 +879,7 @@ impl Vault {
                 ),
             },
             HydrationFailure::Read(source) if crate::platform::refused_download(&source) => {
-                let message = "This file is only in the cloud. Open it again to download it.";
+                let message = "This file is only in the cloud. Open it to download it.";
                 self.record_diagnostic(rel, DiagnosticKind::FileUnavailable, message);
                 Error::FileUnavailable(format!("{rel}: {message}"))
             }
@@ -901,6 +911,10 @@ impl Vault {
     /// Reads a note for display or search, recording a non-UTF-8 note as an issue.
     pub(crate) fn read_note_lossy(&self, rel: &str) -> Result<(NoteFile, bool)> {
         let file = self.read_note(rel)?;
+        Ok(self.marked_lossy(rel, file))
+    }
+
+    fn marked_lossy(&self, rel: &str, file: NoteFile) -> (NoteFile, bool) {
         let lossy = file.text().is_none();
         if lossy {
             self.record_diagnostic(
@@ -909,11 +923,11 @@ impl Vault {
                 "Not valid UTF-8: shown with replacement characters and read-only.",
             );
         }
-        Ok((file, lossy))
+        (file, lossy)
     }
 
     pub fn render_note(&self, rel: &str) -> Result<RenderedNote> {
-        let (file, lossy) = self.read_note_lossy(rel)?;
+        let (file, lossy) = self.marked_lossy(rel, self.open_note(rel)?);
         let r = render_markdown(&file.text_lossy());
         Ok(RenderedNote {
             path: rel.to_string(),
@@ -929,6 +943,16 @@ impl Vault {
     /// read-only in the result; callers should never send that text back to `save_note`.
     pub fn read_note_source(&self, rel: &str) -> Result<NoteSource> {
         let (file, lossy) = self.read_note_lossy(rel)?;
+        self.note_source(rel, file, lossy)
+    }
+
+    /// The source of a note a person is opening, downloading it if need be.
+    pub(crate) fn open_note_source(&self, rel: &str) -> Result<NoteSource> {
+        let (file, lossy) = self.marked_lossy(rel, self.open_note(rel)?);
+        self.note_source(rel, file, lossy)
+    }
+
+    fn note_source(&self, rel: &str, file: NoteFile, lossy: bool) -> Result<NoteSource> {
         Ok(NoteSource {
             path: rel.to_string(),
             text: file.text_lossy().into_owned(),
@@ -949,7 +973,8 @@ impl Vault {
             path: path.clone(),
             source,
         };
-        let disk = self.read_note(rel)?;
+        // A save is asked for, so a note evicted since it was opened comes back.
+        let disk = self.open_note(rel)?;
         if disk.revision.hash != base.hash {
             return Ok(SaveOutcome::Conflict {
                 disk: disk.revision,
@@ -1000,3 +1025,21 @@ impl Vault {
 
 #[cfg(test)]
 mod tests;
+
+/// Which reads said a person asked, so a test can show that indexing never does.
+#[cfg(test)]
+pub(crate) mod asked_reads {
+    use std::path::{Path, PathBuf};
+    use std::sync::Mutex;
+
+    static ASKED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+    pub(super) fn record(root: &Path, rel: &str) {
+        ASKED.lock().unwrap().push(root.join(rel));
+    }
+
+    pub(crate) fn under(root: &Path) -> usize {
+        let asked = ASKED.lock().unwrap();
+        asked.iter().filter(|path| path.starts_with(root)).count()
+    }
+}

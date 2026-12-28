@@ -37,6 +37,8 @@ pub struct RenameReport {
     /// Notes that link to what moved but changed after the rename was planned, so their
     /// links were left as they were.
     pub skipped: Vec<String>,
+    /// Cloud-only notes the index has never read, so their links were not looked at.
+    pub unchecked: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -57,6 +59,9 @@ struct Journal {
     to: String,
     moved: Vec<(String, String)>,
     notes: Vec<NoteEdit>,
+    /// Notes with a link to follow that could not be read as text.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    unreadable: Vec<String>,
 }
 
 const JOURNAL_VERSION: u32 = 1;
@@ -532,11 +537,19 @@ fn plan(vault: &Vault, reader: &IndexReader, from: &str, to: &str) -> Result<Jou
     };
 
     let mut notes = Vec::new();
+    let mut unreadable = Vec::new();
     for source in sources {
-        let Ok(file) = vault.read_note(&source) else {
-            continue;
-        };
-        let Some(before) = file.text().map(str::to_string) else {
+        let file = vault.read_note(&source).ok();
+        let Some((file, before)) = file.and_then(|file| {
+            let text = file.text()?.to_string();
+            Some((file, text))
+        }) else {
+            unreadable.push(
+                new_path_of
+                    .get(source.as_str())
+                    .map(|path| path.to_string())
+                    .unwrap_or(source),
+            );
             continue;
         };
         let unspellable = || {
@@ -622,6 +635,7 @@ fn plan(vault: &Vault, reader: &IndexReader, from: &str, to: &str) -> Result<Jou
         to: to.to_string(),
         moved,
         notes,
+        unreadable,
     })
 }
 
@@ -634,6 +648,7 @@ fn current_hash(path: &Path) -> Option<String> {
 /// Rewrites the planned notes: those still at `from_hash` get `text`; those already at
 /// `to_hash` count as done; any other is skipped.
 fn apply_notes(root: &Path, j: &Journal, forward: bool, report: &mut RenameReport) {
+    report.skipped.extend(j.unreadable.iter().cloned());
     for n in &j.notes {
         let (path, expect, done, text) = if forward {
             (&n.after_path, &n.before_hash, &n.after_hash, &n.after)
@@ -690,6 +705,7 @@ pub fn rename(
         return Err(e);
     }
     let mut report = RenameReport {
+        unchecked: 0,
         moved: journal.moved.clone(),
         ..Default::default()
     };
@@ -716,6 +732,7 @@ pub fn recover(root: &Path, journal_dir: &Path) -> Option<RenameReport> {
         return None;
     }
     let mut report = RenameReport {
+        unchecked: 0,
         moved: j.moved.clone(),
         ..Default::default()
     };
@@ -755,6 +772,7 @@ pub fn undo_last_rename(root: &Path, journal_dir: &Path) -> Result<RenameReport>
         return Err(Error::AlreadyExists(j.from.clone()));
     }
     let back = Journal {
+        unreadable: Vec::new(),
         version: JOURNAL_VERSION,
         from: j.to.clone(),
         to: j.from.clone(),
@@ -782,6 +800,7 @@ pub fn undo_last_rename(root: &Path, journal_dir: &Path) -> Result<RenameReport>
         return Err(e);
     }
     let mut report = RenameReport {
+        unchecked: 0,
         moved: back.moved.clone(),
         ..Default::default()
     };

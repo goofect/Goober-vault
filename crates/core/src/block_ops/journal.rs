@@ -158,7 +158,7 @@ pub(super) fn read_journals(dir: &Path) -> Result<Vec<(PathBuf, MoveJournal)>> {
 }
 
 pub(super) fn disk_hash(root: &Path, note: &str) -> Option<String> {
-    fs::read(root.join(note))
+    crate::platform::read_local(&root.join(note))
         .ok()
         .map(|bytes| blake3::hash(&bytes).to_hex().to_string())
 }

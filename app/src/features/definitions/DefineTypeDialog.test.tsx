@@ -3,7 +3,7 @@ import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { hostMock } = vi.hoisted(() => ({
-  hostMock: { propertyInspector: vi.fn(), typeDefine: vi.fn(), vaultGeneration: vi.fn() },
+  hostMock: { propertyInspector: vi.fn(), noteRead: vi.fn(), typeDefine: vi.fn(), vaultGeneration: vi.fn() },
 }));
 vi.mock("../../host", () => ({
   host: hostMock,
@@ -35,6 +35,7 @@ beforeEach(() => {
   stubDialog();
   hostMock.propertyInspector.mockReset().mockResolvedValue(inspector(own));
   hostMock.vaultGeneration.mockReset().mockReturnValue(1);
+  hostMock.noteRead.mockReset().mockResolvedValue({ text: "" });
   hostMock.typeDefine.mockReset().mockResolvedValue(".notes-app/schemas/item.schema.json");
   root = document.createElement("div");
   document.body.append(root);
@@ -158,7 +159,7 @@ describe("Make a type from a note", () => {
     await open();
     expect(description(get("Notes where a property has a value"))).toBe("");
 
-    type(get("Type name"), "My Item");
+    type(get("Type name"), "My/Item");
     await save();
     expect(faulty()).toEqual(["Type name"]);
     expect(description(get("Type name"))).toContain("lowercase letters");
@@ -194,7 +195,7 @@ describe("Make a type from a note", () => {
 
   it("asks for a usable name and keeps what was entered when refused", async () => {
     await open();
-    type(get("Type name"), "My Item");
+    type(get("Type name"), "My/Item");
     await save();
     expect(alert()).toContain("lowercase letters");
     expect(hostMock.typeDefine).not.toHaveBeenCalled();
@@ -229,5 +230,17 @@ describe("type.define command", () => {
     expect(commandsForCurrentWorkspace().some((item) => item.id === "type.define")).toBe(false);
     command().run();
     expect(defineTypeRequest()).toBeNull();
+  });
+});
+
+describe("a type name typed as words", () => {
+  it("is saved in lowercase with hyphens, over properties in the note's own order", async () => {
+    hostMock.noteRead.mockResolvedValue({ text: "---\nowner: Alpha\ngroup: north\n---\n" });
+    await open();
+    type(get("Type name"), "Item Entry");
+    await save();
+    expect(hostMock.typeDefine.mock.calls[0]![0].id).toBe("item-entry");
+    const keys = hostMock.typeDefine.mock.calls[0]![0].fields.map((field: { key: string }) => field.key);
+    expect(keys.indexOf("owner")).toBeLessThan(keys.indexOf("group"));
   });
 });
