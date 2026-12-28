@@ -8,6 +8,7 @@ import { drawSelection, EditorView, highlightSpecialChars, keymap } from "@codem
 import type { SyntaxNode } from "@lezer/common";
 import { tagHighlighter, tags as t } from "@lezer/highlight";
 import { blockPreview } from "./blocks";
+import { toggleMark, toggleTaskLines } from "./formatting";
 import { suggestions, type Suggestions } from "./completion";
 import type { Sanitize } from "./sanitize";
 import { type EmbedContent, type ImageSource, livePreview, type PreviewHooks, previewHooks, revealingSelection, touches } from "./livePreview";
@@ -332,6 +333,9 @@ export function noteEditorExtensions(hooks: EditorHooks): Extension[] {
       { key: "Mod-y", run: () => hooks.redo() },
       { key: "Mod-Enter", run: (v) => followAt(v, v.state.selection.main.head, hooks, true) },
       { key: "Mod-;", run: addProperties },
+      { key: "Mod-b", run: toggleMark("**") },
+      { key: "Mod-i", run: toggleMark("*") },
+      { key: "Mod-l", run: toggleTaskLines },
       ...completionKeymap,
       ...searchKeymap,
       ...foldKeymap,
