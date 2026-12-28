@@ -113,6 +113,24 @@ export function closeTab(path: string | null = state.current) {
   keepKeyboard(neighbor);
 }
 
+/** A trashed note's tab goes, or those of a trashed folder's notes. If the note in front was
+ *  one of them, a neighbour takes its place, as when its tab is closed. */
+export function closeTrashed(trashed: string) {
+  const gone = (path: string) => path === trashed || path.startsWith(`${trashed}/`);
+  const shown = openTabs();
+  const front = state.current !== null && gone(state.current);
+  const at = front ? shown.indexOf(state.current!) : -1;
+  const neighbor = front
+    ? shown.slice(at + 1).find((path) => !gone(path)) ?? shown.slice(0, Math.max(at, 0)).reverse().find((path) => !gone(path)) ?? null
+    : null;
+  const active = front ? neighbor : tabs().active;
+  keep({ notes: tabs().notes.filter((path) => !gone(path)), active: active !== null && gone(active) ? null : active });
+  if (!front) return;
+  if (neighbor === null) setState("current", null);
+  else show(neighbor);
+  keepKeyboard(neighbor);
+}
+
 /** After a tab closes, puts focus in the note now shown, or on the first thing to do. */
 function keepKeyboard(path: string | null, tries = 20) {
   setTimeout(() => {
