@@ -6,7 +6,6 @@ import { followLayoutTheme } from "./features/theme/layoutTheme";
 import { statusPlace } from "./features/metrics/statusSetting";
 import { lazy, Show, Suspense } from "solid-js";
 import { state } from "./state/vault";
-import { shownCanvas } from "./features/canvas/shownCanvas";
 import { defineRelationRequest, defineTypeRequest, conceptCardRequest, newConceptRequest } from "./features/definitions/dialogState";
 import { libraryOpen } from "./features/library/state";
 import { lookPanelFor } from "./features/looks/looks";
@@ -22,7 +21,6 @@ const DefineRelationDialog = lazy(() => import("./features/definitions/DefineRel
 const DefineTypeDialog = lazy(() => import("./features/definitions/DefineTypeDialog").then(({ DefineTypeDialog: component }) => ({ default: component })));
 const ConceptCardDialog = lazy(() => import("./features/definitions/ConceptCardDialog").then(({ ConceptCardDialog: component }) => ({ default: component })));
 const NewConceptDialog = lazy(() => import("./features/definitions/NewConceptDialog").then(({ NewConceptDialog: component }) => ({ default: component })));
-const CanvasDialog = lazy(() => import("./features/canvas/CanvasDialog").then(({ CanvasDialog: component }) => ({ default: component })));
 const ExtractDialog = lazy(() => import("./features/extract/ExtractDialog").then(({ ExtractDialog: component }) => ({ default: component })));
 const LayoutEditor = lazy(() => import("./features/workspace/LayoutEditor").then(({ LayoutEditor: component }) => ({ default: component })));
 const ThemeEditor = lazy(() => import("./features/theme/editor/ThemeEditor").then(({ ThemeEditor: component }) => ({ default: component })));
@@ -115,13 +113,6 @@ export function App() {
       <Suspense>
         <ExtractDialog />
       </Suspense>
-      <Show when={shownCanvas()} keyed>
-        {(canvas) => (
-          <Suspense>
-            <CanvasDialog viewId={canvas.viewId} name={canvas.name} />
-          </Suspense>
-        )}
-      </Show>
       <Suspense>
         <LayoutEditor />
       </Suspense>
