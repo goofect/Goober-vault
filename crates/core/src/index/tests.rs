@@ -6407,7 +6407,7 @@ fn a_row_over_the_scan_limit_names_the_row_and_formula() {
     };
     data.collections.structural_children = vec![FormulaCandidate::default(); 10_001];
     let results = reader
-        .evaluate_formulas(&file_id, &["size".into()], &data)
+        .evaluate_formulas(&file_id, None, &["size".into()], &data)
         .unwrap();
     assert_eq!(results["size"].value, FormulaValue::Null);
     let message = &results["size"].diagnostics[0].message;
@@ -9675,4 +9675,48 @@ fn a_row_without_a_modified_time_sorts_last_in_either_direction() {
         rows.sort_by(|a, b| view_rows::compare_saved_view_rows(a, b, &sort));
         assert_eq!(rows[0].note, "Bravo.md", "{dir}");
     }
+}
+
+#[test]
+fn a_block_schema_adds_its_fields_and_computes_its_formulas_at_that_block() {
+    let dir = sample();
+    fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
+    fs::write(
+        dir.path().join(".notes-app/schemas/step.schema.json"),
+        r#"{"$id":"step","properties":{
+              "owner":{"type":"string"},
+              "double":{"type":"number","x-notes":{"formula":"property(\"rank\") * 2"}}},
+            "x-notes":{"applies_to":"block","match":[{"tag":"step"}]}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("Holder.md"),
+        "- With #step [rank:: 2]\n- Without [rank:: 2]\n",
+    )
+    .unwrap();
+    let vault = Vault::open(dir.path()).unwrap();
+    let (_index_dir, mut index) = index_for(&dir);
+    index.sync(&vault).unwrap();
+    let reader = index.reader().unwrap();
+    let read = |line: u32| {
+        let inspector = reader
+            .property_inspector_with_context(&vault, "Holder.md", Some(line), None, "2026-01-01")
+            .unwrap();
+        let double = inspector
+            .properties
+            .iter()
+            .find(|property| property.key == "double")
+            .and_then(|property| property.value.as_ref())
+            .and_then(Value::as_f64);
+        let fields = inspector
+            .fields
+            .iter()
+            .map(|field| (field.key.clone(), field.computed))
+            .collect::<Vec<_>>();
+        (double, fields)
+    };
+    let (double, fields) = read(1);
+    assert_eq!(double, Some(4.0));
+    assert_eq!(fields, [("double".into(), true), ("owner".into(), false)]);
+    assert_eq!(read(2), (None, Vec::new()));
 }
