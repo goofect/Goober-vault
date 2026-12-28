@@ -67,7 +67,10 @@ function toggleLeftSide() {
 /** The status bar's own menu, for the keyboard and for a hidden bar. */
 function openStatusMenu() {
   if (!state.vaultKey) return;
-  void import("./features/metrics/StatusBar").then((bar) => openMenu(16, window.innerHeight - 16, bar.statusMenu(-1)));
+  // Beside the bar, wherever it is; at the bottom when it is hidden.
+  const bar = document.querySelector('[data-part="statusbar"]')?.getBoundingClientRect();
+  const y = bar?.height ? (bar.top < window.innerHeight / 2 ? bar.bottom : bar.top) : window.innerHeight - 16;
+  void import("./features/metrics/StatusBar").then((m) => openMenu(16, y, m.statusMenu(-1)));
 }
 
 /** The list's own panel when the layout has one, or else its tab in the sidebar. */

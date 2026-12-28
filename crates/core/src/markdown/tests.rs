@@ -414,3 +414,19 @@ fn every_wikilink_in_a_front_matter_list_is_a_link() {
         .collect::<Vec<_>>();
     assert_eq!(spelled, ["Alpha", "Beta", "Gamma", "Delta"]);
 }
+
+#[test]
+fn a_block_id_is_not_shown() {
+    let html = render_markdown(
+        "One item ^abc123\n\n- Two ^d-4\n\n| a |\n|---|\n\n^table\n\nx^2 and `^code`\n",
+    )
+    .html;
+    // The ID stays on the element, so links to it still land; it is not in the text.
+    for shown in ["^abc123<", "^d-4<", ">^table<"] {
+        assert!(!html.contains(shown), "{html}");
+    }
+    assert!(
+        html.contains("One item") && html.contains("x^2") && html.contains("^code"),
+        "{html}"
+    );
+}
