@@ -172,6 +172,14 @@ enum Command {
         #[arg(long)]
         lint: Option<String>,
     },
+    /// List types, properties and relations with no RDF term, and what `trig-1.1` leaves
+    /// out. Reads an existing index.
+    MappingCoverage {
+        vault: PathBuf,
+        /// Existing per-user index file.
+        #[arg(long)]
+        index: PathBuf,
+    },
     /// Print a note's ID, which carries the relations it states, and its URI. Takes a
     /// note path or an ID copied earlier, and reads an existing index.
     NoteId {
@@ -1750,6 +1758,16 @@ fn run(cli: Cli) -> Result<(), CliError> {
                         finding.code, finding.severity, finding.message
                     );
                 }
+            }
+        }
+        Command::MappingCoverage { vault, index } => {
+            let vault = open(&vault)?;
+            let index = open_index(&vault, &index)?;
+            let coverage = naming::coverage(&vault, &index)?;
+            if json {
+                emit_json(serde_json::to_value(&coverage).map_err(|e| e.to_string())?)?;
+            } else {
+                naming::print_coverage(&coverage);
             }
         }
         Command::NoteId {

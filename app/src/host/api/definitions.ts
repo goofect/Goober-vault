@@ -4,6 +4,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { generation, read } from "../transport";
 import type {
+  Coverage,
   MigrationReport,
   RelationDefinition,
   RelationDraft,
@@ -21,6 +22,8 @@ export const definitionsApi = {
    *  Refused if another folder was opened since `openedIn`. */
   relationDefine: (name: string, draft: RelationDraft, expectedHash: string | null, openedIn: number) =>
     invoke<RelationDefinition>("relation_define", { name, draft, expectedHash, generation: openedIn }),
+  /** What RDF export has no term for and leaves out. Reads only. */
+  mappingCoverage: () => read<Coverage>("mapping_coverage"),
   /** Every relation the folder declares or writes, with its declaration as JSON text. */
   relationSchemas: () => read<RelationSchemas>("relation_schemas"),
   /** Replaces one relation's declaration with the JSON object in `entry`. */

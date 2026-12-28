@@ -7,7 +7,7 @@ import { followLayoutTheme } from "./features/theme/layoutTheme";
 import { statusPlace } from "./features/metrics/statusSetting";
 import { lazy, Show, Suspense } from "solid-js";
 import { state } from "./state/vault";
-import { defineRelationRequest, defineTypeRequest, conceptCardRequest, newConceptRequest } from "./features/definitions/dialogState";
+import { defineRelationRequest, defineTypeRequest, conceptCardRequest, coverageRequest, newConceptRequest } from "./features/definitions/dialogState";
 import { libraryOpen } from "./features/library/state";
 import { lookPanelFor } from "./features/looks/looks";
 import { themeEditorOpen } from "./features/theme/editorOpen";
@@ -21,6 +21,7 @@ const InsertViewDialog = lazy(() => import("./features/views/InsertViewDialog").
 const DefineRelationDialog = lazy(() => import("./features/definitions/DefineRelationDialog").then(({ DefineRelationDialog: component }) => ({ default: component })));
 const DefineTypeDialog = lazy(() => import("./features/definitions/DefineTypeDialog").then(({ DefineTypeDialog: component }) => ({ default: component })));
 const ConceptCardDialog = lazy(() => import("./features/definitions/ConceptCardDialog").then(({ ConceptCardDialog: component }) => ({ default: component })));
+const CoverageDialog = lazy(() => import("./features/definitions/CoverageDialog").then(({ CoverageDialog: component }) => ({ default: component })));
 const NewConceptDialog = lazy(() => import("./features/definitions/NewConceptDialog").then(({ NewConceptDialog: component }) => ({ default: component })));
 const ExtractDialog = lazy(() => import("./features/extract/ExtractDialog").then(({ ExtractDialog: component }) => ({ default: component })));
 const LayoutEditor = lazy(() => import("./features/workspace/LayoutEditor").then(({ LayoutEditor: component }) => ({ default: component })));
@@ -93,6 +94,11 @@ export function App() {
       <Show when={conceptCardRequest()}>
         <Suspense>
           <ConceptCardDialog />
+        </Suspense>
+      </Show>
+      <Show when={coverageRequest()}>
+        <Suspense>
+          <CoverageDialog />
         </Suspense>
       </Show>
       <Show when={newConceptRequest()}>

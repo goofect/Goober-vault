@@ -190,6 +190,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-ONT-41 | verified | `the_relations_list_has_declared_and_written_relations_with_their_uses`, `saving_a_relation_schema_keeps_the_rest_and_refuses_a_new_problem`, `deleting_a_relation_forgets_it_elsewhere_and_leaves_notes_alone`, `RelationsPanel.test.tsx`; tried in the real app on Linux |
 | REQ-ONT-42 | verified | `renaming_a_relation_previews_then_rewrites_every_place_it_is_written`, `a_rename_skips_what_it_would_merge_and_refuses_a_stale_preview`, `RelationsPanel.test.tsx`; tried in the real app on Linux |
 | REQ-ONT-43 | verified | `a_mapping_file_is_read_as_sssom_writes_it`, `an_invalid_mapping_file_is_reported_and_gives_no_rows`, `a_row_naming_a_missing_or_retired_concept_is_reported`, `a_mapping_file_is_exported_with_why_each_row_is_there`, `a_concept_card_shows_its_labels_replacement_and_mappings_both_ways`, `ConceptCardDialog.test.tsx` |
+| REQ-ONT-44 | verified | `coverage_lists_what_has_no_term_and_what_export_leaves_out`, `coverage_reports_a_bad_term_once_and_a_skipped_mapping_file`, `coverage_of_an_empty_vault_is_all_zero`, `mapping_coverage_prints_gaps_and_writes_nothing`, `CoverageDialog.test.tsx` |
 
 ## VUE: Queries and views
 

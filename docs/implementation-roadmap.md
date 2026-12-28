@@ -1500,6 +1500,15 @@ The app MUST read correspondences from SSSOM files in `.notes-app/mappings/` wit
 - **Basis:** INV-OPEN-01
 - **Detail:** [Ontology and relations](spec/ontology-and-relations.md#concept-mappings)
 
+#### REQ-ONT-44: What export has no term for can be listed
+
+On request the app MUST list the note types, file-level properties and relations that have no usable RDF term, and the messages the `trig-1.1` export reports. It MUST write nothing and add no diagnostic.
+
+- **Done when:** `coverage_lists_what_has_no_term_and_what_export_leaves_out`, `coverage_reports_a_bad_term_once_and_a_skipped_mapping_file`, `coverage_of_an_empty_vault_is_all_zero`, `mapping_coverage_prints_gaps_and_writes_nothing`, `CoverageDialog.test.tsx` pass.
+- **Approval:** provisional
+- **Basis:** INV-OPEN-01
+- **Detail:** [Ontology and relations](spec/ontology-and-relations.md#mapping-coverage)
+
 ### VUE: Queries and views
 
 #### REQ-VUE-01: Expressions are bounded

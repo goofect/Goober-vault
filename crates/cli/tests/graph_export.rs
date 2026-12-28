@@ -310,3 +310,34 @@ fn trig_and_note_id_carry_the_relations_and_an_old_id_still_finds_its_note() {
         assert!(!out.contains("note/A.md"), "{format}: {out}");
     }
 }
+
+#[test]
+fn mapping_coverage_prints_gaps_and_writes_nothing() {
+    let fixture = fixture();
+    let before = (
+        fs::read(&fixture.index).unwrap(),
+        fs::read(fixture.vault.join("A.md")).unwrap(),
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_notes"))
+        .arg("mapping-coverage")
+        .arg(&fixture.vault)
+        .arg("--index")
+        .arg(&fixture.index)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "Types without a class: 0 of 0\n\
+         Properties without a term: 0 of 0\n\
+         Relations without a term: 1 of 1\n  part (2)\n\
+         Left out of export\n  Block properties are never exported.\n"
+    );
+    assert_eq!(fs::read(&fixture.index).unwrap(), before.0);
+    assert_eq!(fs::read(fixture.vault.join("A.md")).unwrap(), before.1);
+    assert!(!fixture.vault.join(".notes-app/mapping.json").exists());
+}

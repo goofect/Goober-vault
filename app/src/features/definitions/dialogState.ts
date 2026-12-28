@@ -1,6 +1,6 @@
 // Kept apart from the dialogs so their components and styles load on demand.
 import { createSignal } from "solid-js";
-import type { ConceptCard } from "../../host/types";
+import type { ConceptCard, Coverage } from "../../host/types";
 
 export const [defineRelationRequest, setDefineRelationRequest] = createSignal<{ name: string | null } | null>(null);
 
@@ -25,3 +25,5 @@ export function openNewConcept(name: string, done: (inner: string) => void): voi
 }
 
 export const [conceptCardRequest, setConceptCardRequest] = createSignal<ConceptCard | null>(null);
+
+export const [coverageRequest, setCoverageRequest] = createSignal<Coverage | null>(null);
