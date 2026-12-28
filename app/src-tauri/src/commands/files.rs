@@ -1,5 +1,6 @@
 //! Creating, importing, exporting, backing up, renaming and trashing files.
 
+use crate::picked::Picked;
 use crate::*;
 use tauri::ipc::{InvokeBody, Request};
 
@@ -76,7 +77,13 @@ mod tests {
 /// Copies a source vault without modifying it. The destination may already exist; name
 /// collisions are suffixed and every copied file is checked against BLAKE3.
 #[tauri::command]
-pub(crate) async fn vault_import(source: String, destination: String) -> HostResult<ImportReport> {
+pub(crate) async fn vault_import(
+    source: String,
+    destination: String,
+    picked: State<'_, Picked>,
+) -> HostResult<ImportReport> {
+    picked.require(&source)?;
+    picked.require(&destination)?;
     Ok(spawn_blocking(move || {
         notes_core::transfer::import_vault(Path::new(&source), Path::new(&destination))
     })
@@ -87,7 +94,9 @@ pub(crate) async fn vault_import(source: String, destination: String) -> HostRes
 pub(crate) async fn vault_export_obsidian(
     destination: String,
     state: State<'_, AppState>,
+    picked: State<'_, Picked>,
 ) -> HostResult<ImportReport> {
+    picked.require(&destination)?;
     let session = state.session()?;
     // A read-only vault writes nothing of any kind, exports included (D66).
     if session.read_only() {
@@ -105,7 +114,9 @@ pub(crate) async fn vault_backup_workspace(
     destination: String,
     options: BackupOptions,
     state: State<'_, AppState>,
+    picked: State<'_, Picked>,
 ) -> HostResult<BackupReport> {
+    picked.require_inside(&destination)?;
     let active = state.active_vault()?;
     // A read-only vault writes nothing of any kind, backups included (D66).
     if active.session.read_only() {
@@ -137,7 +148,9 @@ pub(crate) async fn vault_restore_drafts(
     backup: String,
     confirmed: bool,
     state: State<'_, AppState>,
+    picked: State<'_, Picked>,
 ) -> HostResult<DraftRestoreOutcome> {
+    picked.require(&backup)?;
     let active = state.active_vault()?;
     if active.drafts.is_none() {
         return Err(read_only());

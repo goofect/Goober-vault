@@ -1,15 +1,15 @@
 // Native dialogs, assets, events, metrics and window zoom.
 
 import { Channel, invoke } from "@tauri-apps/api/core";
-import { ask, message, open } from "@tauri-apps/plugin-dialog";
+import { ask, message } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { read, adopt, generation, setEventChannel } from "../transport";
 import type { AppliedWindowMaterial, FreeFormCssLoad, LookChange, LookTarget, Metrics, NoteLooks, ThemeDocument, ThemeList, ThemeLoad, VaultEnvelope, VaultEvent } from "../types";
 
 export const shellApi = {
   async pickFolder(title = "Open folder"): Promise<string | null> {
-    const picked = await open({ directory: true, multiple: false, title });
-    return typeof picked === "string" ? picked : null;
+    // Rust opens the dialog, so it knows which paths the person chose.
+    return invoke<string | null>("pick_folder", { title });
   },
   /** Opens a web or mail address with the system's default app. The capability file
    *  refuses every other scheme. */
@@ -30,10 +30,7 @@ export const shellApi = {
     if (answer === moved || answer === "No") return "move";
     return null;
   },
-  async pickFile(title: string, extensions: string[]): Promise<string | null> {
-    const picked = await open({ multiple: false, title, filters: [{ name: title, extensions }] });
-    return typeof picked === "string" ? picked : null;
-  },
+  pickFile: (title: string, extensions: string[]) => invoke<string | null>("pick_file", { title, extensions }),
   /** One zoom step; the host applies it and keeps it in workspace state (D31). */
   windowZoom: (change: import("../types").ZoomChange) => invoke<number>("window_zoom", { change }),
   themeActive: (layoutTheme: string | null = null) => read<ThemeLoad>("theme_active", { layoutTheme }),

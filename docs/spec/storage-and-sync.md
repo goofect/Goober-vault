@@ -129,4 +129,6 @@ The file also holds custom conflict-copy patterns and the chosen index folder. A
 
 Rules: REQ-STO-20, REQ-STO-21 and REQ-STO-22.
 
+The Host opens the folder and file dialogs itself. Import, export, backup, draft restore, canvas import and an extension's export take only a path picked in one of them (a backup, a new folder inside it), so a path sent by the page is not enough. Opening a vault, choosing the data folder and adding a library folder are not limited this way.
+
 Import skips symlinks, symlink loops and special files, and reports them as skipped. A name that differs only by case from an existing one counts as a collision. A backup lists each file in a manifest and checks it against what was written.
