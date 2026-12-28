@@ -353,7 +353,7 @@ The app never writes in that file, except to move [look blocks](#where-looks-are
 
 Styles for view blocks and canvas cards are scoped by `data-scope-id`, with `@scope` where the webview has it (`REQ-WRK-17`).
 
-The chosen sidebar tab is underlined, so color is not its only mark, and the tabs control one tab panel named by it.
+The chosen sidebar tab is filled and bold, so color is not its only mark, and the tabs control one tab panel named by it.
 
 ### Editing a theme
 
@@ -389,7 +389,7 @@ A space the theme paints with its own gradient keeps that paint. A page from the
 
 The look built into the app is plain (`REQ-WRK-33`): neutral surfaces, an indigo accent, the device's own typefaces, rounded corners, no mark and no glow. It is what shows where a theme sets nothing.
 
-- **Lines.** No margin goes around the window (`--frame-gap`), and a faint line (`--border-subtle`) goes between its parts. Cards and popups have round corners (`--radius`), rows, tabs and fields smaller ones (`--radius-small`), and only what floats has a shadow (`--shadow`). The side columns are on `--surface-elevated` and popups on `--surface-overlay`. The folder's name, the note's path, and the head of a properties panel share one height, `--bar-height`, so their line runs across the window.
+- **Lines.** No margin (`--frame-gap`) or line goes around the window or under the top bars, and a faint line (`--border-subtle`) sets the side columns and the status bar apart. Cards and popups have round corners (`--radius`), rows, tabs and fields smaller ones (`--radius-small`), and only what floats has a shadow (`--shadow`). The side columns are on `--surface-elevated` and popups on `--surface-overlay`. The folder's name, the note's path, and the head of a properties panel share one height, `--bar-height`. The open note, the chosen side view and the open tab sit on a filled pill and are bold.
 - **Typefaces.** IBM Plex Mono and Poppins ship with the app under the SIL Open Font License 1.1, for a theme or a look to name; the license texts are in `font-licenses.txt` beside the app's page. The built-in look uses the device's own typefaces.
 - **The mark.** A theme draws one with `--ornament-shape`. `--ornament` is for shapes and lines and never for text, since it need not reach 4.5:1. The open note is bold, with the mark, where there is one, in place of its icon. A link in a note keeps the text's color and has a thick line of `--ornament` under it.
 - **Changing it.** A theme that sets `--color-accent` moves the mark along with it, and one that sets `--font-text` moves the headings along with the text, as does a look with its own typeface. A look with its own colors draws the mark in a color near its own text.

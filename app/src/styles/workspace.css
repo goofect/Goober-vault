@@ -244,9 +244,9 @@
     --dv-tabs-and-actions-container-font-size: var(--text-size);
     --dv-group-view-background-color: var(--surface-base);
     --dv-tabs-and-actions-container-background-color: var(--surface-base);
-    --dv-activegroup-visiblepanel-tab-background-color: var(--surface-base);
+    --dv-activegroup-visiblepanel-tab-background-color: var(--selection);
     --dv-activegroup-hiddenpanel-tab-background-color: transparent;
-    --dv-inactivegroup-visiblepanel-tab-background-color: var(--surface-base);
+    --dv-inactivegroup-visiblepanel-tab-background-color: var(--selection);
     --dv-inactivegroup-hiddenpanel-tab-background-color: transparent;
     --dv-tab-divider-color: transparent;
     --dv-activegroup-visiblepanel-tab-color: var(--text-primary);
@@ -264,12 +264,17 @@
     /* Dockview's own themes set this. Without it the list of hidden tabs opens behind the panel. */
     --dv-overlay-z-index: var(--layer-popover);
   }
-  .workspace-theme .dv-tabs-and-actions-container { border-bottom: var(--border-width) solid var(--border-subtle); }
+  /* The side columns sit on their own shade, a step back from the note. */
+  :where([data-part="dock"]):is([data-side="left"], [data-side="right"]) { background: var(--surface-elevated); }
+  :where([data-part="dock"]:is([data-side="left"], [data-side="right"])) .workspace-theme {
+    --dv-group-view-background-color: var(--surface-elevated);
+    --dv-tabs-and-actions-container-background-color: var(--surface-elevated);
+  }
   .workspace-theme .dv-tabs-overflow-container { border-color: var(--border-subtle); box-shadow: var(--shadow); }
-  .workspace-theme .dv-tabs-container { align-items: flex-end; gap: var(--space); padding-inline: calc(3 * var(--space)); }
-  /* The open panel's name stands on a thicker piece of the bar's own line. */
-  .workspace-theme .dv-tabs-container .dv-tab { height: calc(var(--row-height) + var(--space)); padding-inline: calc(3 * var(--space)); border-bottom: 2px solid transparent; }
-  .workspace-theme .dv-tabs-container .dv-tab.dv-active-tab { border-bottom-color: var(--ornament); font-weight: 600; }
+  .workspace-theme .dv-tabs-container { align-items: center; gap: var(--space); padding-inline: calc(3 * var(--space)); }
+  /* The open panel's name is on a pill, and bold so color is not its only mark. */
+  .workspace-theme .dv-tabs-container .dv-tab { height: var(--row-height); padding-inline: calc(3 * var(--space)); border-radius: var(--radius-small); }
+  .workspace-theme .dv-tabs-container .dv-tab.dv-active-tab { font-weight: 600; }
   /* A long panel name shortens with an ellipsis; it does not push the other tabs away. */
   .workspace-theme .dv-tabs-container .dv-tab { max-width: calc(48 * var(--space)); }
   .workspace-theme .dv-tab .dv-default-tab-content { min-width: 0; overflow: hidden; text-overflow: ellipsis; }

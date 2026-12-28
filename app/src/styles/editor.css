@@ -55,7 +55,7 @@
 
 /* One row, however narrow the space: the name gives way. Its room shrinks with the space. */
 .editor-bar {
-  @apply flex items-center py-1 border-b border-line text-fg-muted;
+  @apply flex items-center py-1 text-fg-muted;
   column-gap: min(calc(4 * var(--space)), 3%);
   padding-inline: min(calc(6 * var(--space)), 5%);
   box-sizing: border-box;
