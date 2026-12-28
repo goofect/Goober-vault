@@ -27,7 +27,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-STO-11 | verified | `save_is_compare_and_swap`, `d151_save_conflicts_when_another_writer_holds_the_note_file_lock` (CI) |
 | REQ-STO-12 | verified | `token_matches_only_the_issued_bytes`, `deletion_token_matches_only_an_absent_path`, `app_saves_are_reported_as_saves_not_external_changes` (CI) |
 | REQ-STO-13 | verified | `reading_an_unavailable_note_keeps_its_indexed_blocks`, `rebuilding_with_an_unavailable_note_keeps_its_effective_cache_and_block_identity`, `unavailable_source_note_does_not_become_a_relink_review`, release gate 3 (`gate_sync_resilience`) (CI) |
-| REQ-STO-14 | built | Hydration workers and the download diagnostic exist; no test checks the bound |
+| REQ-STO-14 | verified | `active_download_is_visible_as_a_diagnostic`, `hydration_worker_pool_keeps_bulk_reads_within_its_concurrency_limit` |
 | REQ-STO-15 | verified | `a_note_emptied_from_outside_is_flagged_until_it_has_text_again` passes (CI) |
 | REQ-STO-16 | verified | `layered_cloud_and_syncthing_roots_produce_a_vault_warning`, `finds_markers_known_roots_and_dropbox_configuration` (CI) |
 | REQ-STO-17 | verified | `any_subset_of_artifacts_is_survivable`, `conflict_copies_are_flagged_and_left_in_place`, `conflict_copies_need_an_original_beside_them_and_case_collisions_are_flagged`, release gate 3 (`gate_sync_resilience`) (CI) |
@@ -77,7 +77,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 
 | ID | State | Evidence |
 | --- | --- | --- |
-| REQ-RET-01 | built | `retire_device` refuses an unconfirmed call; no test names this |
+| REQ-RET-01 | verified | `retired_devices_cannot_resume_with_their_old_identity` asserts an unconfirmed call records nothing |
 | REQ-RET-02 | verified | `retired_devices_cannot_resume_with_their_old_identity`, `a_checkpoint_never_covers_what_a_retired_device_wrote_after_retirement`, `another_devices_checkpoint_does_not_make_post_retirement_events_prunable` (CI) |
 | REQ-RET-03 | verified | `retiring_a_silent_device_lets_covered_events_be_pruned` (CI) |
 | REQ-RET-04 | verified | `retirement_record_covered_by_checkpoint_clock_rejects_stale_checkpoint`, `checkpoint_does_not_apply_a_retirement_written_after_its_author_was_retired` (CI) |
@@ -94,7 +94,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | --- | --- | --- |
 | REQ-PAT-01 | verified | `maps_mixed_line_endings_and_preserves_untouched_bytes`, `bom_round_trips_and_normalization_is_explicit`, `rejects_offsets_inside_utf8_characters_surrogates_and_crlf`, `an_edit_beside_a_lone_cr_never_joins_two_line_breaks_into_one`, `every_small_edit_keeps_the_editor_text_and_the_untouched_bytes` (CI) |
 | REQ-PAT-02 | verified | `invalid_utf8_note_is_read_only_to_the_patch_command`, `link_slot_patch_refuses_a_non_utf8_note_without_changing_its_bytes` (CI) |
-| REQ-PAT-03 | built | The named tests check `property.value` and `task.toggle` (CI). `an_added_property_goes_before_the_blocks_anchor` and `patch_removes_a_property_through_the_revision_checked_core_path` check `property.add` and `property.remove`, but the rule does not name them and neither uses a BOM |
+| REQ-PAT-03 | verified | `patch_preserves_bom_crlf_and_unicode_bytes`, `frontmatter_span_patching_preserves_the_d46_lossless_yaml_corpus`, `task_toggle_uses_the_declared_complete_character`; property add and remove keep BOM and CRLF in `patch_removes_a_property_through_the_revision_checked_core_path` |
 | REQ-PAT-04 | verified | `saving_unchanged_text_does_not_touch_the_file`, the write every property patch goes through; `frontmatter_span_patching_preserves_the_d46_lossless_yaml_corpus` shows that a no-op patch yields the same bytes (CI) |
 | REQ-PAT-05 | verified | `stale_revision_conflicts_exit_two_for_remove_and_task_toggle`, `racing_patch_commands_with_one_revision_produce_one_save_and_one_conflict` (CI) |
 | REQ-PAT-06 | verified | `an_added_property_goes_before_the_blocks_anchor`, `an_anchor_that_would_not_take_is_refused_not_written` (CI) |
@@ -162,7 +162,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-ONT-13 | verified | `relational_collections_and_nearest_use_declared_predicates_and_schema_binding`, `nearest_skips_conflicted_file_roots_and_ignores_block_values` (CI) |
 | REQ-ONT-14 | verified | `nearest_reports_the_unreadable_notes_it_skipped` (CI) |
 | REQ-ONT-15 | verified | `constructor_hints_use_unresolved_edge_spans_and_join_ranges_in_registry_order` (CI) |
-| REQ-ONT-16 | built | Reads resolve targets; `stored_link_targets_follow_notes_that_appear_move_and_disappear` covers the stored copy; no test names the read path |
+| REQ-ONT-16 | verified | `a_backlink_is_read_once_the_missing_note_appears_without_reading_the_source_again` |
 | REQ-ONT-17 | verified | `declared_schemes_and_concepts_become_entities_labels_and_redirects`, `an_invalid_concepts_file_is_reported_and_leaves_no_rows`, `limits_skip_the_file_with_a_diagnostic` (CI) |
 | REQ-ONT-18 | verified | `a_vocabulary_pack_fills_the_same_tables_with_origin_pack_and_follows_its_files`, `the_vaults_own_scheme_wins_over_a_pack_and_the_clash_is_reported` (CI) |
 | REQ-ONT-19 | verified | `redirect_updates_are_cycle_guarded_and_kind_is_checked`, `redirects_to_unknown_concepts_or_that_close_a_cycle_are_dropped_with_a_diagnostic` (CI) |
@@ -215,8 +215,8 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-VUE-18 | waiting | Deferred |
 | REQ-VUE-19 | verified | `a_graph_view_adds_inferred_edges_and_never_repeats_a_stored_one`, `only_a_graph_view_gets_inferred_edges` (CI) |
 | REQ-VUE-20 | verified | `ancestry_and_effective_property_caches_match_views_after_full_and_incremental_sync`, `randomized_edits_match_full_reparse_for_index_caches`, `the_cache_matches_the_oracle_across_random_edits_deletes_and_dangling_links` (CI) |
-| REQ-VUE-21 | built | Write-backs take a target scope; no test drags from a block |
-| REQ-VUE-22 | built | No test sorts a missing value |
+| REQ-VUE-21 | verified | `a_connection_from_a_block_is_written_under_that_heading` |
+| REQ-VUE-22 | verified | `a_row_without_a_modified_time_sorts_last_in_either_direction` |
 | REQ-VUE-23 | verified | "opens an entry that is clicked" (`QueryList.test.tsx`), "opens an entry whose name is clicked, and only selects other cells" (`QueryTable.test.tsx`), "opens a clicked note, and folds a branch from its arrow without opening it" (`QueryTree.test.tsx`) (CI) |
 | REQ-VUE-24 | verified | `boardDrag.test.tsx` (with "keeps a column in its place once its last card has left, so the card can go back"), "moves a card to another column when the view declares the drop" (`BoardPanel.test.tsx`), "lets a card move only on a live, saved board whose view declares the drop" (`ViewBlock.test.tsx`) (CI) |
 | REQ-VUE-25 | verified | "says so and reads again, instead of claiming no note links here" (`Backlinks.test.tsx`), "shows why the headings could not be read, and reads them again" (`Outline.test.tsx`), "reads the board again after it could not be read" (`BoardPanel.test.tsx`), "reads a view again after it could not be read" (`SavedViewPanel.test.tsx`) (CI) |
@@ -246,10 +246,10 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-EDT-10 | verified | `liveSync.test.ts` (CI) |
 | REQ-EDT-11 | verified | `splitCheck.test.ts` (CI) |
 | REQ-EDT-12 | verified | "mirrors a block of the same note and stops only when that block recurs" in `mirror.integration.test.ts` (CI) |
-| REQ-EDT-13 | built | Viewport mounting is exercised in `mirror.integration.test.ts`; no test states the rule |
+| REQ-EDT-13 | verified | `mounts a mirror as it nears the viewport, without it taking focus` in `mirror.integration.test.ts` |
 | REQ-EDT-14 | verified | `livePreview.test.ts` (CI) |
 | REQ-EDT-15 | verified | `livePreview.views.test.ts` (CI) |
-| REQ-EDT-16 | built | `threeWay.test.ts` checks the merge and `an_external_edit_pauses_writing_until_the_compare_is_resolved` the collaboration pause (CI). Neither checks that a clean note reloads; `session.test.ts` does, but the rule does not name it |
+| REQ-EDT-16 | verified | `threeWay.test.ts`, `an_external_edit_pauses_writing_until_the_compare_is_resolved`; the clean-note reload is covered in `session.test.ts` |
 | REQ-EDT-17 | verified | `session.undo.test.ts` (CI) |
 | REQ-EDT-18 | waiting | No recorded pass on physical devices |
 | REQ-EDT-19 | built | `linkGuard.test.ts` and `only_the_apps_own_page_may_load` pass; checked in the running app on Linux only, not on macOS or Windows |
@@ -265,7 +265,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-WRK-03 | verified | `parses_nested_layouts_and_retains_unknown_members`, `appendix_b_layout_tree_loads_with_required_panel_members`, `optional_panel_defaults_and_kind_specific_bindings_are_stable` (CI) |
 | REQ-WRK-04 | verified | `Workspace.test.tsx` (CI) |
 | REQ-WRK-05 | verified | `layout_panel_view_reads_expression_from_layout_file_and_rejects_unknown_ids`, `accepts_the_long_ids_the_layout_loader_generates` (CI) |
-| REQ-WRK-06 | built | No test names the behavior |
+| REQ-WRK-06 | built | No test. Following panels track the open note; focusing an editor pinned to another note does not move them |
 | REQ-WRK-07 | verified | `diagnostics_panel_is_a_supported_builtin_panel_kind`, `ProblemsPanel.test.tsx`, `ConflictList.test.tsx`, `Workspace.test.tsx`, `problemsDock.test.ts` (CI) |
 | REQ-WRK-08 | verified | `layout_saves_preserve_unknown_members_and_reject_stale_revisions`, `layout_edits_reject_new_reader_diagnostics_but_keep_existing_ones`, `layout_edit_noop_keeps_the_original_bytes` (CI) |
 | REQ-WRK-09 | verified | "stores resized split weights in device-local workspace state" in `Workspace.test.tsx` (CI) |
@@ -367,7 +367,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-LIB-03 | verified | `titles_are_searchable_before_the_later_passes_finish`, `an_interrupted_index_resumes_where_it_stopped` (CI) |
 | REQ-LIB-04 | verified | `hostile_archives_are_refused_or_neutralized`, `hostile_markup_is_neutralized` (CI) |
 | REQ-LIB-05 | verified | `citations_are_ordinary_markdown_links`, `citations_round_trip_through_their_link` (CI) |
-| REQ-LIB-06 | built | A `ref:` link is external to the index; no test names the counts |
+| REQ-LIB-06 | verified | `a_reference_link_counts_as_neither_a_backlink_nor_a_relation_degree` |
 | REQ-LIB-07 | verified | `excerpts_quote_and_credit` (CI) |
 | REQ-LIB-08 | verified | "drops an answer that a newer question overtook" in `library.test.tsx` (CI) |
 | REQ-LIB-09 | verified | `notes_citing_a_work_are_listed_apart_from_note_links`; `library.test.tsx` |

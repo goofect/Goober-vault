@@ -9618,3 +9618,61 @@ fn a_mirror_that_applies_only_after_an_edit_is_inferred_without_a_rebuild() {
         .unwrap();
     assert_eq!(inverse, 1);
 }
+
+#[test]
+fn a_backlink_is_read_once_the_missing_note_appears_without_reading_the_source_again() {
+    let (dir, _index_dir, mut index) = indexed(&[("Alpha.md", "[[Bravo]]\n")]);
+    fs::write(dir.path().join("Bravo.md"), "text\n").unwrap();
+    let vault = Vault::open(dir.path()).unwrap();
+    let report = index.sync(&vault).unwrap();
+    assert_eq!(report.unchanged, 1, "Alpha was not read again");
+    let found = index
+        .reader()
+        .unwrap()
+        .backlinks(&vault, "Bravo.md")
+        .unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].source_path, "Alpha.md");
+}
+
+#[test]
+fn a_reference_link_counts_as_neither_a_backlink_nor_a_relation_degree() {
+    let (_dir, _index_dir, index) = indexed(&[
+        ("Alpha.md", "[[ref:item|work]] [page](ref:item)\n"),
+        ("item.md", "text\n"),
+    ]);
+    let (backlinks, degree): (i64, i64) = index
+        .conn
+        .query_row(
+            "SELECT m.backlink_count,m.in_degree_distinct
+               FROM note_link_metrics m JOIN files f ON f.file_id=m.file_id
+              WHERE f.path='item.md'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!((backlinks, degree), (0, 0));
+}
+
+#[test]
+fn a_row_without_a_modified_time_sorts_last_in_either_direction() {
+    let row = |note: &str, modified| QueryRow {
+        note: note.into(),
+        entity_id: note.into(),
+        modified,
+        block_id: None,
+        kind: None,
+        properties: Vec::new(),
+        formulas: Default::default(),
+        rules: None,
+    };
+    for dir in ["asc", "desc"] {
+        let sort: Vec<crate::views::SavedViewSort> = serde_json::from_value(serde_json::json!(
+            [{"field": {"file": "modified"}, "dir": dir}]
+        ))
+        .unwrap();
+        let mut rows = [row("Alpha.md", None), row("Bravo.md", Some(2))];
+        rows.sort_by(|a, b| view_rows::compare_saved_view_rows(a, b, &sort));
+        assert_eq!(rows[0].note, "Bravo.md", "{dir}");
+    }
+}

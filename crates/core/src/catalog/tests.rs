@@ -1572,6 +1572,13 @@ fn retired_devices_cannot_resume_with_their_old_identity() {
         .unwrap();
     let old_id = b.device_id();
     assert!(a.retire_device(&old_id, false).is_err());
+    a.refresh().unwrap();
+    assert!(
+        a.devices()
+            .iter()
+            .any(|device| device.device_id == old_id && !device.retired),
+        "an unconfirmed call recorded a retirement"
+    );
     a.retire_device(&old_id, true).unwrap();
     drop(b);
 

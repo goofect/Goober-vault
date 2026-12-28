@@ -128,7 +128,7 @@ fn patch_removes_a_property_through_the_revision_checked_core_path() {
     let vault_path = temp.path().join("vault");
     let data_dir = temp.path().join("app-data");
     fs::create_dir_all(vault_path.join(".notes-app")).unwrap();
-    let source = "---\nparent: before\nother: keep\n---\nEntry.\n";
+    let source = "\u{feff}---\r\nparent: before\r\nother: keep\r\n---\r\nEntry.\r\n";
     let note_path = vault_path.join("Alpha.md");
     fs::write(&note_path, source).unwrap();
     let revision = Revision::of(source.as_bytes(), None).hash;
@@ -152,7 +152,29 @@ fn patch_removes_a_property_through_the_revision_checked_core_path() {
     );
     assert_eq!(
         fs::read_to_string(&note_path).unwrap(),
-        "---\nother: keep\n---\nEntry.\n"
+        "\u{feff}---\r\nother: keep\r\n---\r\nEntry.\r\n"
+    );
+
+    let left = fs::read(&note_path).unwrap();
+    let added = invoke_patch_mode(
+        &vault_path,
+        &data_dir,
+        &Revision::of(&left, None).hash,
+        "file",
+        Some("parent"),
+        Some("after"),
+        None,
+        None,
+    );
+    assert_eq!(
+        added.status.code(),
+        Some(0),
+        "patch failed: {}",
+        String::from_utf8_lossy(&added.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(&note_path).unwrap(),
+        "\u{feff}---\r\nother: keep\r\nparent: after\r\n---\r\nEntry.\r\n"
     );
 }
 
