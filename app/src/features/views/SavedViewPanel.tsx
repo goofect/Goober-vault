@@ -9,6 +9,7 @@ import { rowMenu } from "./rowMenu";
 import { QueryTable } from "./QueryTable";
 import { QueryTree } from "./QueryTree";
 import { fieldKey, fieldLabel } from "./viewField";
+import { viewMenu } from "./viewMenu";
 import { PanelNotice } from "../states/PanelNotice";
 import { ColumnsIcon, FilterIcon, ListViewIcon, ResetIcon, SaveViewIcon, SortIcon, TableViewIcon } from "../icons";
 import { IconButton } from "../icons/IconButton";
@@ -766,7 +767,7 @@ export function SavedViewPanel(props: {
       <section class="saved-view-panel" aria-label={view().name}>
         <Show when={flat()}>
           <header class="saved-view-toolbar" aria-label="View controls">
-            <details class="saved-view-menu" onToggle={(event) => fitMenu(event.currentTarget)}>
+            <details ref={viewMenu} class="saved-view-menu" onToggle={(event) => fitMenu(event.currentTarget)}>
               <summary class="icon-button" aria-label="Columns" data-tip="Columns"><ColumnsIcon aria-hidden="true" /></summary>
               <div class="saved-view-menu-content">
                 <fieldset>
@@ -814,7 +815,7 @@ export function SavedViewPanel(props: {
                 </fieldset>
               </div>
             </details>
-            <details class="saved-view-menu" onToggle={(event) => fitMenu(event.currentTarget)}>
+            <details ref={viewMenu} class="saved-view-menu" onToggle={(event) => fitMenu(event.currentTarget)}>
               <summary class="icon-button" aria-label="Sort" data-tip="Sort"><SortIcon aria-hidden="true" /></summary>
               <div class="saved-view-menu-content">
                 <label>

@@ -996,6 +996,31 @@ describe("SavedViewPanel", () => {
     expect(content.style.maxHeight).toBe("min(18rem, 192px)");
   });
 
+  it("closes a view menu on Escape, on a press outside and when the other one opens", async () => {
+    hostMock.savedViewRead.mockResolvedValue(documentFor("Alpha"));
+    hostMock.layoutPanelViewRun.mockResolvedValue(resultFor("Alpha", [row("entry.md")]));
+    dispose = render(() => <TestSavedViewPanel source={{ view: "Alpha" }} followFocus={false} />, root);
+    await settle();
+    const [columns, sort] = [...root.querySelectorAll<HTMLDetailsElement>(".saved-view-menu")];
+    const press = (target: Element) => target.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+
+    columns.open = true;
+    press(columns.querySelector("input")!);
+    expect(columns.open).toBe(true);
+    press(root.querySelector("[role='grid']")!);
+    expect(columns.open).toBe(false);
+
+    columns.open = true;
+    columns.querySelector("input")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    expect(columns.open).toBe(false);
+
+    columns.open = true;
+    sort.open = true;
+    sort.dispatchEvent(new Event("toggle"));
+    expect(columns.open).toBe(false);
+    expect(sort.open).toBe(true);
+  });
+
   it("shows each view control as an icon with its name", async () => {
     hostMock.savedViewRead.mockResolvedValue(documentFor("Alpha"));
     hostMock.layoutPanelViewRun.mockResolvedValue(resultFor("Alpha", [row("entry.md")]));
