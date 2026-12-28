@@ -353,7 +353,7 @@ A cloud-evicted or placeholder file MUST be detected from platform attributes be
 
 Placeholder files MUST hydrate on demand with bounded concurrency and visible progress.
 
-- **Done when:** `active_download_is_visible_as_a_diagnostic` passes, and a test to write shows the concurrency bound.
+- **Done when:** `active_download_is_visible_as_a_diagnostic` and `hydration_worker_pool_keeps_bulk_reads_within_its_concurrency_limit` pass.
 - **Approval:** approved
 - **Basis:** INV-SYNC-02
 - **Detail:** [Storage and sync](spec/storage-and-sync.md#cloud-placeholders)
@@ -676,7 +676,7 @@ A handle for a block with no stored ID MUST be tied to the revision it was read 
 
 Any device MAY retire another device, and only after the person confirms. An unconfirmed call does nothing.
 
-- **Done when:** A test to write calls retirement without confirmation and sees no record.
+- **Done when:** `retired_devices_cannot_resume_with_their_old_identity` passes.
 - **Approval:** approved
 - **Detail:** [Device retirement](spec/device-retirement.md#retiring-a-device)
 
@@ -1264,7 +1264,7 @@ Opening an unresolved typed link MUST pass the predicate's range schemas to the 
 
 The index MUST store a link as the note wrote it and resolve its target when read. The stored target columns are a derived copy for `note_link_metrics`, refreshed after every parse.
 
-- **Done when:** A test to write links to a missing note, creates the note, and reads the backlink without re-reading the source.
+- **Done when:** `a_backlink_is_read_once_the_missing_note_appears_without_reading_the_source_again` passes.
 - **Approval:** approved
 - **Detail:** [Ontology and relations](spec/ontology-and-relations.md#differences-from-the-schema-contract)
 
@@ -1673,7 +1673,7 @@ After any edit, the query caches and search index MUST match what their referenc
 
 `on_connect` MUST write the link property at the scope the drag started from.
 
-- **Done when:** A test to write drags from a heading block and reads the property under that heading.
+- **Done when:** `a_connection_from_a_block_is_written_under_that_heading` passes.
 - **Approval:** approved
 - **Detail:** [Queries and views](spec/queries-and-views.md#write-backs)
 
@@ -1681,7 +1681,7 @@ After any edit, the query caches and search index MUST match what their referenc
 
 A row without a `modified` value MUST sort last, without a diagnostic.
 
-- **Done when:** A test to write sorts a view holding a note with no modification time.
+- **Done when:** `a_row_without_a_modified_time_sorts_last_in_either_direction` passes.
 - **Approval:** approved
 - **Detail:** [Queries and views](spec/queries-and-views.md#views-without-a-file)
 
@@ -1891,7 +1891,7 @@ Transclusion MUST stop when a block recurs on its own path.
 
 Document mirrors MUST mount live within a margin of the viewport and MUST NOT wait for focus; only canvas cards mount on focus.
 
-- **Done when:** A test to write scrolls a long note and finds mirrors live without focusing them.
+- **Done when:** `mirror.integration.test.ts` passes.
 - **Approval:** approved
 - **Detail:** [Editor and inspector](spec/editor-and-inspector.md#sessions-and-mirrors)
 
@@ -2766,7 +2766,7 @@ A citation MUST be a standard Markdown `ref:` link with a readable label, and MU
 
 `ref:` links MUST NOT count toward `backlink_count` or `in_degree_distinct`.
 
-- **Done when:** A test to write indexes a note with a `ref:` link and reads both counts.
+- **Done when:** `a_reference_link_counts_as_neither_a_backlink_nor_a_relation_degree` passes.
 - **Approval:** approved
 - **Detail:** [Encyclopedia library](encyclopedia-library.md#8-integration-with-the-vault)
 

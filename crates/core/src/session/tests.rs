@@ -11815,3 +11815,29 @@ fn a_damaged_block_move_journal_does_not_block_opening() {
     std::fs::write(store.join("block-move-bad.json"), "{").unwrap();
     VaultSession::open(dir.path(), data.path(), |_| {}).unwrap();
 }
+
+#[test]
+fn a_connection_from_a_block_is_written_under_that_heading() {
+    let dir = tempfile::tempdir().unwrap();
+    write_connect_fixture(&dir, b"# Top\n\n## Scope\n\ntext\n", "Bravo.md");
+    let (_index, session, _events) = open(&dir);
+    let base = session.vault().read_note("Alpha.md").unwrap().revision;
+    let heading = session
+        .blocks("Alpha.md")
+        .unwrap()
+        .blocks
+        .into_iter()
+        .filter(|block| block.kind == "heading")
+        .nth(1)
+        .unwrap()
+        .block
+        .block_id;
+    let mut request = connect_request("Alpha.md", "Bravo.md", base);
+    if let crate::views::SavedViewWriteBack::Connect { target, .. } = &mut request {
+        *target = PropertyTarget::Block(heading);
+    }
+    session.saved_view_write_back(request).unwrap();
+    let written = fs::read_to_string(dir.path().join("Alpha.md")).unwrap();
+    let scope = written.find("## Scope").unwrap();
+    assert!(written.find("[[Bravo]]").unwrap() > scope, "{written}");
+}
