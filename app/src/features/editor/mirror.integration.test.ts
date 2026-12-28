@@ -705,6 +705,59 @@ describe("mounted live mirrors", () => {
     }
   });
 
+  it("mounts a mirror as it nears the viewport, without it taking focus", async () => {
+    const margins: (string | undefined)[] = [];
+    vi.stubGlobal("IntersectionObserver", class extends ImmediateIntersectionObserver {
+      constructor(callback: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+        super(callback);
+        margins.push(options?.rootMargin);
+      }
+    });
+    const source = "![[#^one]]\n\nsee ![[#^one]] ^one\n";
+    const block = "see ![[#^one]] ^one";
+    const { backend } = makeBackend({ "Self.md": source });
+    liveHost.liveOpen.mockImplementation(async (_key, _path, revision) => ({
+      revision,
+      blocks: [{
+        ordinal: 1, kind: "paragraph", parent: null, from: source.indexOf(block), to: source.indexOf(block) + block.length,
+        anchor: "one", heading_path: null, heading_level: null, section_to: null, task_status: null,
+      }],
+      pages: [], view_blocks: [],
+    }));
+    const embed = async (): Promise<EmbedContent> => ({ path: "Self.md", html: "<p>see</p>", line: null, anchor: "one" });
+    const root = document.createElement("div");
+    document.body.append(root);
+    const view = new EditorView({
+      parent: root,
+      state: EditorState.create({
+        doc: "![[#^one]]\n",
+        extensions: noteEditorExtensions({
+          onEdit: () => {},
+          undo: () => false,
+          redo: () => false,
+          onSave: () => {},
+          onBlur: () => {},
+          onFollowLink: () => {},
+          embed,
+          ancestorPaths: () => new Set(["Self.md"]),
+          mountMirror: (content, container, ancestors) => mountLiveMirror({
+            content, container, ancestors, vaultKey: "vault-self", scope: "/vault-self", backend, embed,
+          }),
+        }),
+      }),
+    });
+
+    try {
+      await vi.waitFor(() => expect(root.querySelector(".cm-lp-embed-live .cm-editor")).not.toBeNull());
+      // The margin lets a mirror be live before it is scrolled into sight.
+      expect(margins).toContain("300px");
+      expect(root.querySelector(".cm-lp-embed-live")!.contains(document.activeElement)).toBe(false);
+    } finally {
+      view.destroy();
+      root.remove();
+    }
+  });
+
   it("keeps ten live views of one anchored block in sync and saves one source file", async () => {
     const { backend, files, saves } = makeBackend({ "Target.md": "- [ ] shared task ^shared\n\noutside\n" });
     liveHost.liveOpen.mockImplementation(async (key, path, revision, source) => {
