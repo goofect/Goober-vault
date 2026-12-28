@@ -630,7 +630,9 @@ export function Editor(props: EditorProps) {
                 <p>
                   {c().reason === "save_rejected"
                     ? "Not saved: the file changed on disk since you opened it."
-                    : "The file changed on disk while you were editing."}{" "}
+                    : c().reason === "kept_draft"
+                      ? "Text typed here was not saved, and it differs from the file on disk."
+                      : "The file changed on disk while you were editing."}{" "}
                   Nothing has been overwritten.
                 </p>
                 <div class="editor-actions">

@@ -270,7 +270,7 @@ pub fn live_index_schema() -> &'static str {
 }
 
 /// Bump when the schema changes; an index with another version is rebuilt.
-const SCHEMA_VERSION: i64 = 52;
+const SCHEMA_VERSION: i64 = 53;
 /// A line this short that is in several places is not offered as moved
 /// (`docs/contracts/defaults.toml`).
 pub(crate) const SHORT_LINE_CHARS: usize = 20;
@@ -610,7 +610,12 @@ pub struct OwnedConnection(Connection);
 
 struct BorrowedConnection<'a>(&'a Connection);
 
+/// The fields each block's own schemas declare, by block ID.
+type BlockFields =
+    HashMap<String, std::collections::BTreeMap<String, crate::metadata::FieldSchema>>;
+
 struct IndexedPropertyData {
+    blocks: BlockFields,
     parents: HashMap<String, Option<String>>,
     properties: Vec<ExtractedProperty>,
     schema: ResolvedSchema,

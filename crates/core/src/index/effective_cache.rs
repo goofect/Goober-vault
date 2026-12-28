@@ -589,15 +589,11 @@ pub(super) fn refresh_note_query_caches(
         parents,
         properties,
         schema,
+        blocks,
         property_json,
     } = reader
         .indexed_property_data(file_id)
         .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
-    let merge_modes = schema
-        .fields
-        .iter()
-        .map(|(key, field)| (key.to_lowercase(), field.merge.as_str()))
-        .collect::<HashMap<_, _>>();
     let mut insert_effective = tx.prepare_cached(
         "INSERT INTO cache_effective_properties(
            scope_id,key,value_type,value_text,value_num,value_int,value_json,source_scope_id,
@@ -628,8 +624,14 @@ pub(super) fn refresh_note_query_caches(
             .iter()
             .map(|&index| properties[index].clone())
             .collect::<Vec<_>>();
+        let schema = block_schema(&schema, &blocks, target_id);
         let resolved =
             resolve_index_effective_properties(Some(target_id), &parents, &local, &schema);
+        let merge_modes = schema
+            .fields
+            .iter()
+            .map(|(key, field)| (key.to_lowercase(), field.merge.as_str()))
+            .collect::<HashMap<_, _>>();
         for property in resolved {
             if matches!(
                 property.origin,

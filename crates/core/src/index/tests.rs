@@ -9450,3 +9450,44 @@ fn a_block_schema_reports_on_the_block_that_matches_it() {
         .unwrap();
     assert_eq!(found, 1);
 }
+
+#[test]
+fn a_block_schema_merge_mode_applies_to_the_value_inherited_at_that_block() {
+    let dir = sample();
+    fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
+    fs::write(
+        dir.path().join(".notes-app/schemas/step.schema.json"),
+        r#"{"$id":"step","properties":{"rank":{"type":"number","x-notes":{"merge":"max"}}},
+            "x-notes":{"applies_to":"block","match":[{"tag":"step"}]}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("Holder.md"),
+        "---\nrank: 5\n---\n- With #step [rank:: 2]\n- Without [rank:: 2]\n",
+    )
+    .unwrap();
+    let vault = Vault::open(dir.path()).unwrap();
+    let (_index_dir, mut index) = index_for(&dir);
+    index.sync(&vault).unwrap();
+    let values = |line: u32| {
+        let id: String = index
+            .conn
+            .query_row(
+                "SELECT block_id FROM blocks b JOIN files f ON f.file_id=b.file_id
+                 WHERE f.path='Holder.md' AND b.kind<>'list' AND b.line_start=?1",
+                [line],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let read = index.reader().unwrap().effective_properties(&id).unwrap();
+        read.into_iter()
+            .find(|property| property.key == "rank")
+            .and_then(|property| property.value)
+            .unwrap()
+            .to_string()
+    };
+    let (with, without) = (values(4), values(5));
+    // The block's own schema takes the larger; without it the block's value stands.
+    assert!(with.starts_with('5'), "{with}");
+    assert!(without.starts_with('2'), "{without}");
+}

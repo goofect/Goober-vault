@@ -40,7 +40,7 @@ pub(super) fn parse_layout_with_predicates(
         return Err("layout ID must be a simple file name".into());
     }
 
-    let raw = serde_json::from_slice::<UniqueJsonValue>(bytes)
+    let raw = serde_json::from_slice::<UniqueJsonValue>(without_bom(bytes))
         .map_err(|error| format!("layout JSON is invalid: {error}"))?
         .0;
     let object = raw
@@ -568,4 +568,9 @@ pub(super) fn parse_weight(
         });
     }
     weight
+}
+
+/// A byte order mark is not part of the JSON; writers put it back.
+pub(crate) fn without_bom(bytes: &[u8]) -> &[u8] {
+    bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes)
 }

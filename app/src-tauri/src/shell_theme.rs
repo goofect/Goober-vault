@@ -1,5 +1,6 @@
 use notes_core::theme::{
     ThemeDocument, ThemeList, ThemeLoad, WindowMaterial, list_themes, load_theme, preview_theme,
+    unloadable_themes,
 };
 use serde::Serialize;
 use std::sync::{
@@ -114,13 +115,23 @@ pub(crate) async fn theme_active(
     let theme = tauri::async_runtime::spawn_blocking(move || {
         let workspace = workspace_state.read()?;
         let theme_directory = session.vault().root().join(".notes-app/themes");
-        Ok::<_, crate::HostError>(load_theme(
+        let mut load = load_theme(
             &theme_directory,
             // A layout that names a theme is drawn with it (REQ-WRK-46).
             layout_theme
                 .as_deref()
                 .or(workspace.active_theme.as_deref()),
-        ))
+        );
+        for warning in unloadable_themes(&theme_directory) {
+            if !load
+                .diagnostics
+                .iter()
+                .any(|known| known.path == warning.path)
+            {
+                load.diagnostics.push(warning);
+            }
+        }
+        Ok::<_, crate::HostError>(load)
     })
     .await??;
     apply_if_current_theme_material(material_generation, || {

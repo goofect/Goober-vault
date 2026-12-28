@@ -163,6 +163,18 @@ describe("ProblemsPanel", () => {
     expect(root.querySelectorAll("[role='listitem']")).toHaveLength(0);
   });
 
+  it("lists and counts keymap problems, which the index does not report", async () => {
+    hostMock.workspaceProblems.mockResolvedValueOnce([]);
+    setState("keymapFile", { bindings: [], diagnostics: [{ path: ".notes-app/keymap.json", message: "Alpha is not a key." }] } as never);
+    dispose = render(() => <ProblemsPanel />, root);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(root.querySelector(".problems-panel-header span")?.textContent).toBe("1 diagnostic");
+    expect(root.textContent).toContain("Alpha is not a key.");
+    expect(root.textContent).not.toContain("No problems found.");
+    setState("keymapFile", null);
+  });
+
   it("keeps the DOM bounded and labels severity and row position for a large result", async () => {
     hostMock.workspaceProblems.mockResolvedValueOnce(Array.from({ length: 10_000 }, (_, index) => problem(index)));
     dispose = render(() => <ProblemsPanel />, root);
