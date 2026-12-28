@@ -11,9 +11,19 @@ import { mountStaticViewBlock } from "../editor/viewBlocks";
 import { type CanvasStyle } from "../rules/canvasStyle";
 import { CANVAS_CARD_SCOPE_ID } from "../theme/scope";
 
+const TITLE_LENGTH = 60;
+
+/** A text card's first line of text, without the Markdown marks that open or wrap it. */
+function firstLine(text: string): string {
+  const line = text.split("\n")
+    .map((raw) => raw.replace(/^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+(?:\[.\]\s+)?)/, "").replace(/\*\*|`/g, "").trim())
+    .find(Boolean) ?? "";
+  return line.length > TITLE_LENGTH ? `${line.slice(0, TITLE_LENGTH).trimEnd()}…` : line;
+}
+
 export function canvasNodeLabel(node: CanvasNode): string {
   const kinds: Partial<Record<CanvasNode["type"], string>> = { text: "Text card", link: "Link card", group: "Group" };
-  return node.label || node.file || node.url || kinds[node.type] || node.id;
+  return node.label || node.file || node.url || (node.type === "text" && firstLine(node.text ?? "")) || kinds[node.type] || node.id;
 }
 
 export function CanvasCard(props: {
