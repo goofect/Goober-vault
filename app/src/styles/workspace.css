@@ -140,6 +140,11 @@
   @media (any-hover: hover) {
     [data-part="pane-tools"] { opacity: 0; }
     [data-part="pane-shell"]:hover > [data-part="pane-tools"], [data-part="pane-tools"]:focus-within, [data-part="pane-tools"]:has([open]), :where([data-part="pane-tools"])[data-shown] { opacity: 1; }
+    /* Only the grip shows, so the corner stays clear, until the pointer is on it or the focus inside.
+       The others are clipped away rather than removed, so the keyboard still reaches them. It is
+       last, at the corner, so it does not move from under the pointer. */
+    [data-part="pane-drag"] { order: 1; }
+    [data-part="pane-tools"]:not(:hover, :focus-within, :has([open]), [data-shown], [data-floating] *) > :not([data-part="pane-drag"]) { @apply sr-only; }
   }
   /* While one space fills the window, the others are out of sight and out of reach. */
   [data-part="dock"][inert], [data-part="main"][inert] { visibility: hidden; border-width: 0; }
