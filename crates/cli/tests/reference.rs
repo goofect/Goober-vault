@@ -88,3 +88,19 @@ fn adds_searches_and_suggests() {
     ]);
     assert!(!escape.status.success());
 }
+
+#[test]
+fn refuses_a_data_folder_inside_a_vault_without_creating_anything() {
+    let temp = tempfile::tempdir().unwrap();
+    let vault = temp.path().join("vault");
+    write(&vault.join("item.md"), "Alpha\n");
+    let inside = vault.to_str().unwrap();
+    let output = notes(&["ref", "suggest", inside, "item.md", "--data-dir", inside]);
+    assert!(!output.status.success());
+    assert!(!vault.join("library").exists());
+
+    fs::create_dir_all(vault.join(".notes-app")).unwrap();
+    let output = notes(&["ref", "works", "--data-dir", inside]);
+    assert!(!output.status.success());
+    assert!(!vault.join("library").exists());
+}

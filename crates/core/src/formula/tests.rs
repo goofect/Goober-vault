@@ -211,3 +211,9 @@ fn in_degree_is_not_a_formula_name() {
     assert_eq!(unknown_metric_name(&error), Some("in_degree"));
     FormulaProgram::compile("in_degree_distinct + in_edge_count").unwrap();
 }
+
+#[test]
+fn a_flat_chain_too_deep_to_evaluate_does_not_compile() {
+    assert!(FormulaProgram::compile(&["1"; 40].join("+")).is_err());
+    assert!(FormulaProgram::compile(&["1"; 17].join("+")).is_ok());
+}

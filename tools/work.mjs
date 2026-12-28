@@ -120,7 +120,7 @@ function check(flags) {
     ['names', 'node', ['tools/check-case.mjs'], root],
     ['format', 'cargo', ['fmt', '--all', '--', '--check'], root],
     ['rust tests', 'cargo', ['test', '--workspace'], root],
-    ['clippy', 'cargo', ['clippy', '--workspace', '--', '-D', 'warnings'], root],
+    ['clippy', 'cargo', ['clippy', '--workspace', '--all-targets', '--', '-D', 'warnings'], root],
     ['typecheck', 'npm', ['run', '--silent', 'typecheck'], app],
   ];
   if (!flags.includes('--quick')) steps.push(['ui tests', 'npm', ['test'], app]);

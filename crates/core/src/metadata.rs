@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
 use unicode_normalization::UnicodeNormalization;
-use yaml_rust2::{Yaml, YamlLoader};
+use yaml_rust2::Yaml;
 
 use crate::catalog::{BlockFingerprint, Catalog};
 use crate::constructors::{ConstructorDefinition, ConstructorSelection, constructor_selection};

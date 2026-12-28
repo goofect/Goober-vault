@@ -35,6 +35,10 @@ jobs:
       - name: Rust format
         run: cargo fmt --all -- --check
 
+      # Without this, a stale Cargo.lock is quietly re-resolved on the runner.
+      - name: Cargo.lock is current
+        run: cargo metadata --locked --format-version 1 > /dev/null
+
       # Caches are written on main only; pull requests restore them. The action's own key leaves out
       # the root Cargo.toml, whose build profiles change what is compiled, so `key` adds it.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -224,13 +228,25 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Exercise Windows filesystem and attribute checks
-        run: cargo test -p notes-core storage::tests
+        shell: bash
+        # A filter that matches nothing passes, so the match is checked first.
+        run: |
+          cargo test -p notes-core storage::tests -- --list | grep ': test$' >/dev/null
+          cargo test -p notes-core storage::tests
 
       - name: Exercise note and device-state locking (D151)
-        run: cargo test -p notes-core d151_
+        shell: bash
+        # A filter that matches nothing passes, so the match is checked first.
+        run: |
+          cargo test -p notes-core d151_ -- --list | grep ': test$' >/dev/null
+          cargo test -p notes-core d151_
 
       - name: Exercise the extension importer's writes and rollback
-        run: cargo test -p notes-ext importer_
+        shell: bash
+        # A filter that matches nothing passes, so the match is checked first.
+        run: |
+          cargo test -p notes-ext importer_ -- --list | grep ': test$' >/dev/null
+          cargo test -p notes-ext importer_
 
       # The release build is the only other place these crates meet Windows. The empty `dist`
       # stands in for the built interface, which `generate_context!` only needs to exist.

@@ -2425,8 +2425,17 @@ impl VaultSession {
             ..SyncReport::default()
         };
         let reader = index.reader()?;
+        // One damaged journal must not keep the vault closed; the file stays for inspection.
         let recovered_block_moves =
-            crate::block_ops::recover_block_moves(&vault, &catalog, &reader, &journal_dir)?;
+            crate::block_ops::recover_block_moves(&vault, &catalog, &reader, &journal_dir)
+                .unwrap_or_else(|error| {
+                    vault.record_diagnostic(
+                        "",
+                        crate::vault::DiagnosticKind::UnreadableFile,
+                        format!("Unfinished block moves could not be recovered: {error}"),
+                    );
+                    Vec::new()
+                });
         if !recovered_block_moves.is_empty() {
             // Recovery may have rewritten notes after the first index publication.
             vault = Vault::open_with_conflict_patterns(&root, &conflict_patterns)?;

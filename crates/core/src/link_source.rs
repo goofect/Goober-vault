@@ -4,7 +4,7 @@
 
 use std::ops::Range;
 
-use yaml_rust2::{Yaml, YamlLoader};
+use yaml_rust2::Yaml;
 
 use crate::markdown::{link_spans, split_relation};
 use crate::metadata::{frontmatter_bounds, line_table};
@@ -150,7 +150,7 @@ pub(crate) fn property_links(yaml: &str) -> Vec<PropertyLink> {
     if !yaml.contains("[[") {
         return Vec::new();
     }
-    let Ok(before) = YamlLoader::load_from_str(yaml) else {
+    let Ok(before) = crate::yaml::load(yaml) else {
         return Vec::new();
     };
     let mut links = Vec::new();
@@ -179,7 +179,7 @@ pub(crate) fn property_links(yaml: &str) -> Vec<PropertyLink> {
         // value of one or more whole links and nothing else.
         let probe = format!("{}link-probe{}", &yaml[..path.start], &yaml[path.end..]);
         let mut changed = 0;
-        let same_shape = YamlLoader::load_from_str(&probe).is_ok_and(|probe| {
+        let same_shape = crate::yaml::load(&probe).is_ok_and(|probe| {
             probe.len() == before.len()
                 && before
                     .iter()

@@ -4,6 +4,7 @@ import type {
 } from "../../host";
 import { errorText, host } from "../../host";
 import { openNote, state } from "../../state/vault";
+import { openFrom } from "../tabs/tabState";
 import { QueryList } from "./QueryList";
 import { rowMenu } from "./rowMenu";
 import { QueryTable } from "./QueryTable";
@@ -25,6 +26,7 @@ type ReadyState = {
   view: RenderableView;
   rows: QueryRow[];
   edges: SavedViewEdge[];
+  unchecked?: string[];
   availableFields: string[];
   defaultFields: SavedViewField[];
   defaultSort: SavedViewSort[];
@@ -415,6 +417,7 @@ export function SavedViewPanel(props: {
           view: effectiveView,
           rows: result.page.rows,
           edges: result.edges,
+          unchecked: result.unchecked,
           availableFields: result.available_fields,
           defaultFields: withIdentityField(result.default_fields),
           defaultSort,
@@ -467,12 +470,14 @@ export function SavedViewPanel(props: {
       const next = {
         rows: result.page.rows,
         edges: result.edges,
+        unchecked: result.unchecked,
         availableFields: result.available_fields,
         nextCursor: result.page.next_cursor,
       };
       const drawn = {
         rows: current.rows,
         edges: current.edges,
+        unchecked: current.unchecked,
         availableFields: current.availableFields,
         nextCursor: current.nextCursor,
       };
@@ -507,6 +512,7 @@ export function SavedViewPanel(props: {
         ...current,
         rows: [...current.rows, ...result.page.rows],
         edges: mergeEdges(current.edges, result.edges),
+        unchecked: result.unchecked,
         availableFields: [...new Set([...current.availableFields, ...result.available_fields])],
         nextCursor: result.page.next_cursor,
         loadingMore: false,
@@ -555,6 +561,7 @@ export function SavedViewPanel(props: {
         view: { ...view, fields: withIdentityField(result.fields) } as RenderableView,
         rows: result.page.rows,
         edges: result.edges,
+        unchecked: result.unchecked,
         availableFields: result.available_fields,
         request,
         nextCursor: result.page.next_cursor,
@@ -671,6 +678,7 @@ export function SavedViewPanel(props: {
         view: { ...view, fields: withIdentityField(result.fields) } as RenderableView,
         rows: result.page.rows,
         edges: result.edges,
+        unchecked: result.unchecked,
         availableFields: result.available_fields,
         request,
         nextCursor: result.page.next_cursor,
@@ -718,6 +726,7 @@ export function SavedViewPanel(props: {
         ...current,
         rows: result.page.rows,
         edges: result.edges,
+        unchecked: result.unchecked,
         nextCursor: result.page.next_cursor,
         filter: wanted,
       });
@@ -747,10 +756,10 @@ export function SavedViewPanel(props: {
     const optionKeys = createMemo(() => options().map(fieldKey));
     const renderer = () => {
       if (flat()?.kind === "table") {
-        return <QueryTable view={flat()!} rows={current().rows} onOpenEntry={(row) => void openNote(row.note)} />;
+        return <QueryTable view={flat()!} rows={current().rows} onOpenEntry={(row, event) => void openFrom(event, () => openNote(row.note))} />;
       }
       if (flat()) {
-        return <QueryList view={flat()!} rows={current().rows} onOpenEntry={(row) => void openNote(row.note)} />;
+        return <QueryList view={flat()!} rows={current().rows} onOpenEntry={(row, event) => void openFrom(event, () => openNote(row.note))} />;
       }
       const tree = view();
       return isTreeView(tree) ? <QueryTree
@@ -758,12 +767,17 @@ export function SavedViewPanel(props: {
         rows={current().rows}
         edges={current().edges}
         focusedNote={current().focusedNote}
-        onOpenEntry={(row) => void openNote(row.note)}
+        onOpenEntry={(row, event) => void openFrom(event, () => openNote(row.note))}
       /> : null;
     };
 
     return (
       <section class="saved-view-panel" aria-label={view().name}>
+        <Show when={current().unchecked?.length}>
+          <p class="saved-view-unchecked" role="status">
+            Not shown, because the filter could not judge them: {current().unchecked!.join(", ")}
+          </p>
+        </Show>
         <Show when={flat()}>
           <header class="saved-view-toolbar" aria-label="View controls">
             <details class="saved-view-menu" onToggle={(event) => fitMenu(event.currentTarget)}>

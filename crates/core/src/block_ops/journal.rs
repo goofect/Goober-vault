@@ -32,6 +32,7 @@ pub(super) fn atomic_journal_write(path: &Path, bytes: &[u8]) -> Result<()> {
         file.write_all(bytes)?;
         file.sync_all()?;
         fs::rename(&temporary, path)?;
+        crate::ops::sync_dir(parent);
         Ok(())
     })();
     if result.is_err() {

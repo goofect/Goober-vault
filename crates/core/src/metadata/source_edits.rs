@@ -30,7 +30,7 @@ pub(super) fn yaml_string(s: &str) -> String {
     let plain_ok = !special_start
         && s == s.trim()
         && !s.contains(['\n', '\r', '\t'])
-        && YamlLoader::load_from_str(&format!("v: {s}\n"))
+        && crate::yaml::load(&format!("v: {s}\n"))
             .ok()
             .and_then(|docs| docs.first().map(|doc| doc["v"].clone()))
             == Some(Yaml::String(s.to_string()));

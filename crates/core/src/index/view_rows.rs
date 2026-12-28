@@ -164,13 +164,16 @@ pub(super) fn relation_tree_reachable(
     reached
 }
 
-/// Whether a row passes a view's `where`. A filter stopped by the scan limit is an error:
+/// Whether a row passes a view's `where`. A filter stopped by a limit is an error:
 /// dropping the row would show a partial view as if it were complete.
 pub(super) fn view_source_verdict(
     result: &crate::formula::FormulaResult,
     note: &str,
 ) -> Result<bool> {
-    let limit = result.diagnostics.iter().find(|d| d.code == "scan_limit");
+    let limit = result
+        .diagnostics
+        .iter()
+        .find(|d| d.code == "scan_limit" || d.code == "formula_depth");
     if let (FormulaValue::Null, Some(limit)) = (&result.value, limit) {
         return Err(Error::InvalidQuery(format!(
             "this view's `where` failed on '{note}', so no rows are shown: {}",
@@ -178,6 +181,15 @@ pub(super) fn view_source_verdict(
         )));
     }
     Ok(result.value == FormulaValue::Bool(true))
+}
+
+/// Whether `where` came to no answer, so leaving the row out has to be said.
+pub(super) fn view_source_unjudged(result: &crate::formula::FormulaResult) -> bool {
+    result.value == FormulaValue::Null
+        && result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "cycle" || d.code == "candidate_unavailable")
 }
 
 pub(super) fn saved_view_field_value(row: &QueryRow, field: &str) -> Option<Value> {

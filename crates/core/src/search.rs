@@ -3,6 +3,8 @@
 
 use serde::Serialize;
 use ts_rs::TS;
+use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::char::is_combining_mark;
 
 use crate::Result;
 use crate::index::IndexReader;
@@ -32,12 +34,12 @@ pub fn search(vault: &Vault, index: &IndexReader, query: &str, limit: usize) -> 
     if query.is_empty() || limit == 0 {
         return Ok(Vec::new());
     }
-    let needle = query.to_lowercase();
+    let needle = fold(query);
     let mut hits = Vec::new();
 
     // Name results come first, as in the initial search prototype.
     for entry in vault.entries() {
-        if entry.kind != EntryKind::Folder && entry.name.to_lowercase().contains(&needle) {
+        if entry.kind != EntryKind::Folder && fold(&entry.name).contains(&needle) {
             hits.push(Hit {
                 path: entry.path.clone(),
                 kind: HitKind::Name,
@@ -77,41 +79,52 @@ pub fn search(vault: &Vault, index: &IndexReader, query: &str, limit: usize) -> 
     Ok(hits)
 }
 
+/// Lower case without accents, as the index's `remove_diacritics` compares them.
+fn fold(text: &str) -> String {
+    text.nfd()
+        .filter(|c| !is_combining_mark(*c))
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
 /// Finds a line containing every query token. FTS5 handles matching; this mirrors its
 /// prefix behavior closely enough to choose a useful line and character offset.
 fn line_match(line: &str, query: &str) -> Option<usize> {
-    let lower = line.to_lowercase();
-    let terms: Vec<String> = query
+    let query = fold(query);
+    let terms: Vec<&str> = query
         .split(|c: char| !c.is_alphanumeric())
         .filter(|s| !s.is_empty())
-        .map(str::to_lowercase)
         .collect();
-    if terms.is_empty() {
-        return None;
-    }
-    let mut tokens = Vec::new();
-    let mut token_start = None;
-    for (i, ch) in lower.char_indices() {
+    // Each token with the character of `line` it starts at: folding changes lengths.
+    let mut tokens: Vec<(usize, String)> = Vec::new();
+    let mut in_token = false;
+    for (at, ch) in line.chars().enumerate() {
         if ch.is_alphanumeric() {
-            token_start.get_or_insert(i);
-        } else if let Some(start) = token_start.take() {
-            tokens.push((start, &lower[start..i]));
+            if !in_token {
+                tokens.push((at, String::new()));
+                in_token = true;
+            }
+            if let Some((_, token)) = tokens.last_mut() {
+                token.extend(
+                    std::iter::once(ch)
+                        .nfd()
+                        .filter(|c| !is_combining_mark(*c))
+                        .flat_map(char::to_lowercase),
+                );
+            }
+        } else if !is_combining_mark(ch) {
+            in_token = false;
         }
     }
-    if let Some(start) = token_start {
-        tokens.push((start, &lower[start..]));
-    }
-
-    let position = terms
+    terms
         .iter()
         .filter_map(|term| {
             tokens
                 .iter()
                 .find(|(_, token)| token.starts_with(term))
-                .map(|(pos, _)| *pos)
+                .map(|(at, _)| *at)
         })
-        .min()?;
-    Some(lower[..position].chars().count())
+        .min()
 }
 
 /// A window of the line around the match, cut on character boundaries.
@@ -137,4 +150,16 @@ fn snippet(line: &str, match_char: usize) -> String {
         s.push('…');
     }
     s
+}
+
+#[cfg(test)]
+mod fold_tests {
+    use super::line_match;
+
+    #[test]
+    fn a_line_matches_without_its_accents() {
+        assert_eq!(line_match("The café", "cafe"), Some(4));
+        assert_eq!(line_match("The cafe\u{301} x", "café"), Some(4));
+        assert_eq!(line_match("İstanbul item", "item"), Some(9));
+    }
 }
