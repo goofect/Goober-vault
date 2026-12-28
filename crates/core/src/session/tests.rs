@@ -11760,3 +11760,45 @@ fn indexing_never_asks_to_download_and_opening_a_note_does() {
     session.read_note_source("Alpha.md").unwrap();
     assert_eq!(crate::note::asked_reads::under(&root), 1);
 }
+
+#[test]
+fn a_tree_block_in_a_note_outside_the_relation_gets_every_row() {
+    use crate::view_block::{ViewBlockRequest, ViewBlockResult, ViewBlockTarget};
+
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join(".notes-app")).unwrap();
+    fs::write(
+        dir.path().join(".notes-app/predicates.json"),
+        r#"{"related":{}}"#,
+    )
+    .unwrap();
+    fs::write(dir.path().join("Alpha.md"), "").unwrap();
+    fs::write(dir.path().join("Beta.md"), "[[related:: Alpha]]\n").unwrap();
+    fs::write(
+        dir.path().join("Host.md"),
+        "```view\n{\"kind\":\"tree\",\"source\":\"notes\",\"tree\":{\"predicate\":\"related\"}}\n```\n",
+    )
+    .unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let session = VaultSession::open(dir.path(), data.path(), |_| {}).unwrap();
+    session
+        .live_open("vault:Host.md", "Host.md", None, 1)
+        .unwrap();
+    let outcome = session.run_view_block(&ViewBlockRequest {
+        path: "Host.md".into(),
+        target: ViewBlockTarget::Live {
+            note_id: "vault:Host.md".into(),
+            rev: session.live_parse("vault:Host.md").unwrap().revision,
+            block_ordinal: 0,
+        },
+        sort: None,
+        cursor: None,
+        page_size: 10,
+        today: "2026-12-09".into(),
+    });
+    let Ok(ViewBlockResult::Ready { result, .. }) = outcome else {
+        panic!("{outcome:?}");
+    };
+    assert_eq!(result.edges.len(), 1);
+    assert_eq!(result.page.rows.len(), 3);
+}

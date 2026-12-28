@@ -18,6 +18,7 @@ use crate::diagnostic::DiagnosticKind;
 
 mod citations;
 pub use citations::{Citation, parse_ref_link};
+mod block_ids;
 mod pages;
 mod relation;
 pub use pages::{
@@ -398,6 +399,7 @@ pub fn render_markdown(source: &str) -> Rendered {
             *text = target.into();
         }
     }
+    block_ids::hide_block_ids(root);
     // A page line is a comment, which the sanitiser drops: draw it as a rule with the
     // page's name, so a shown section can stop there (REQ-WRK-60).
     for node in root.children() {

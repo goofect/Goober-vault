@@ -1,4 +1,5 @@
 import { ChangeSet, EditorSelection, EditorState, Transaction } from "@codemirror/state";
+import { hideBlockIds } from "./blockIds";
 import { EditorView } from "@codemirror/view";
 import { createEffect, createRoot, on } from "solid-js";
 import { showSection, type EmbedContent, type PreviewHooks, readOnlyReconfigured, redrawTasks, themeChanged } from "./livePreview";
@@ -494,6 +495,7 @@ export async function mountLiveMirror(options: MirrorOptions): Promise<() => voi
         ),
       } : {}),
       extensions: [
+        hideBlockIds,
         noteEditorExtensions({
           onEdit: (edits, _selection, userEvent) => {
             if (splitMessage) splitMessage.hidden = true;

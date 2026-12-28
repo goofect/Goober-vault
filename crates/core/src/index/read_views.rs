@@ -668,14 +668,21 @@ where
                 .focused_note
                 .as_deref()
                 .ok_or_else(|| Error::InvalidQuery("tree views need a focused note".into()))?;
-            let reachable = relation_tree_reachable(
-                &metrics.relations.edges,
-                &tree.predicate,
-                focus,
-                tree.dir.as_deref().unwrap_or("incoming"),
-                tree.depth.unwrap_or(12),
-            );
-            matches.retain(|row| reachable.contains(&row.note));
+            // A note outside the relation or the view's source roots no tree. Every row is
+            // kept then, so that a view block can show each branch.
+            let takes_part = metrics.relations.edges.iter().any(|edge| {
+                edge.predicate == tree.predicate && (edge.source == focus || edge.target == focus)
+            });
+            if takes_part && matches.iter().any(|row| row.note == focus) {
+                let reachable = relation_tree_reachable(
+                    &metrics.relations.edges,
+                    &tree.predicate,
+                    focus,
+                    tree.dir.as_deref().unwrap_or("incoming"),
+                    tree.depth.unwrap_or(12),
+                );
+                matches.retain(|row| reachable.contains(&row.note));
+            }
         }
 
         check_saved_view_cancelled(cancelled)?;
