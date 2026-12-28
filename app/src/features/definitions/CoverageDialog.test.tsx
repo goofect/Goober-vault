@@ -28,6 +28,8 @@ it("shows each group's gaps and what is left out", async () => {
   dispose = render(() => <CoverageDialog />, root);
   await flush();
 
+  // Focus on the title, so a long report opens at its start and not at Close.
+  expect(document.activeElement?.id).toBe("coverage-title");
   expect(root.textContent).toContain("Types without a class 1 of 2");
   expect(root.textContent).toContain("entry (3 notes)");
   expect(root.textContent).toContain("Properties without a term 0 of 2");
