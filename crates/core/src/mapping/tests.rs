@@ -381,3 +381,153 @@ fn a_mapping_file_is_exported_with_why_each_row_is_there() {
             .any(|line| line.ends_with("left out: 1."))
     );
 }
+
+impl Folder {
+    fn declare(&self, file: &str, text: &str) {
+        std::fs::write(self.dir.path().join(".notes-app").join(file), text).unwrap();
+    }
+
+    fn coverage(&self) -> Coverage {
+        let root = self.dir.path();
+        coverage(
+            &Mapping::load(root).unwrap(),
+            &PredicateRegistry::load(root).unwrap(),
+            &self.index.reader().unwrap().mapping_facts(false).unwrap(),
+            &crate::metadata::SchemaRegistry::load(root)
+                .unwrap()
+                .note_type_ids(),
+        )
+    }
+}
+
+fn names(group: &CoverageGroup) -> Vec<(&str, u32)> {
+    group
+        .missing
+        .iter()
+        .map(|item| (item.name.as_str(), item.count))
+        .collect()
+}
+
+const UNEXPORTED: &str = "Block properties are never exported.";
+
+#[test]
+fn coverage_lists_what_has_no_term_and_what_export_leaves_out() {
+    let mut folder = Folder::new(&[]);
+    folder.declare(
+        "mapping.json",
+        r#"{"prefixes":{"ex":"https://example.org/ns#"},
+            "subjects":[{"schema":"item","types":["ex:Item"]}],
+            "properties":{"owner":{"term":"ex:owner"}}}"#,
+    );
+    folder.declare("predicates.json", r#"{"related": {}}"#);
+    for (id, applies_to) in [("entry", "both"), ("part", "block")] {
+        folder.declare(
+            &format!("schemas/{id}.schema.json"),
+            &format!(
+                r#"{{"$id":"{id}","x-notes":{{"applies_to":"{applies_to}","match":[{{"folder":"none/**"}}]}},"properties":{{}}}}"#
+            ),
+        );
+    }
+    folder.write(
+        "Alpha.md",
+        "---\nowner: one\nstatus: open\nsee: \"[[Bravo]]\"\n---\n[[related:: Bravo]]\n\n[[related:: Missing]]\n",
+    );
+    folder.write("Bravo.md", "Bravo\n");
+    let got = folder.coverage();
+    assert_eq!(
+        (got.types.total, names(&got.types)),
+        (2, vec![("entry", 0)])
+    );
+    assert_eq!(
+        (got.properties.total, names(&got.properties)),
+        (2, vec![("status", 1)])
+    );
+    assert_eq!(
+        (got.relations.total, names(&got.relations)),
+        (2, vec![("related", 2), ("see", 1)])
+    );
+    assert!(
+        got.left_out
+            .contains(&"Relations that point at no note or concept, left out: 1.".to_string())
+    );
+    assert_eq!(got.left_out.last().unwrap(), UNEXPORTED);
+}
+
+#[test]
+fn coverage_reports_a_bad_term_once_and_a_skipped_mapping_file() {
+    let mut folder = Folder::new(&[]);
+    folder.declare("predicates.json", r#"{"related": {"term": "nope:x"}}"#);
+    folder.write("Bravo.md", "Bravo\n");
+    folder.write(
+        "Alpha.md",
+        "[[related:: Bravo]]\n\n[[related:: Bravo]]\n\n[[related:: Bravo]]\n",
+    );
+    let got = folder.coverage();
+    assert!(
+        got.relations.missing[0]
+            .problem
+            .as_ref()
+            .unwrap()
+            .contains("nope:x")
+    );
+    let lines = got.left_out.iter().filter(|line| line.contains("nope:x"));
+    assert_eq!(lines.count(), 1);
+
+    folder.declare("mapping.json", "{");
+    let got = folder.coverage();
+    assert_eq!(names(&got.types), vec![("item", 2)]);
+    assert!(got.left_out.iter().any(|line| line.contains("is skipped")));
+}
+
+#[test]
+fn coverage_of_an_empty_vault_is_all_zero() {
+    let folder = Folder::new(&[]);
+    std::fs::remove_dir_all(folder.dir.path().join(".notes-app")).unwrap();
+    let got = folder.coverage();
+    for group in [&got.types, &got.properties, &got.relations] {
+        assert_eq!((group.total, group.missing.len()), (0, 0));
+    }
+    assert_eq!(got.left_out, vec![UNEXPORTED.to_string()]);
+}
+
+#[test]
+fn coverage_skips_blank_values_and_lists_a_class_that_is_never_written() {
+    let mut folder = Folder::new(&[]);
+    folder.declare(
+        "schemas/entry.schema.json",
+        r#"{"$id":"entry","x-notes":{"match":[{"folder":"**"}]},"properties":{}}"#,
+    );
+    folder.declare(
+        "mapping.json",
+        r#"{"subjects":[{"schema":"item","types":["rdf:Item"]},
+                        {"schema":"entry","types":["rdf:Entry"]}]}"#,
+    );
+    folder.write("Alpha.md", "---\nowner:\n---\nAlpha\n");
+    let got = folder.coverage();
+    assert_eq!((got.properties.total, names(&got.properties)), (0, vec![]));
+    assert_eq!(names(&got.types), vec![("entry", 1)]);
+    assert!(
+        got.types.missing[0]
+            .problem
+            .as_ref()
+            .unwrap()
+            .contains("item")
+    );
+}
+
+#[test]
+fn coverage_reports_a_bad_class_once() {
+    let mut folder = Folder::new(&[]);
+    folder.declare(
+        "mapping.json",
+        r#"{"subjects":[{"schema":"item","types":["nope:Item"]}]}"#,
+    );
+    folder.write("Alpha.md", "Alpha\n");
+    folder.write("Bravo.md", "Bravo\n");
+    let got = folder.coverage();
+    let lines = got
+        .left_out
+        .iter()
+        .filter(|line| line.contains("nope:Item"));
+    assert_eq!(lines.count(), 1);
+}

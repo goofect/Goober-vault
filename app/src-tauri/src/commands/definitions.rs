@@ -1,5 +1,6 @@
 //! Declarations written from the app. The core checks the file the person last saw.
 
+use notes_core::mapping::Coverage;
 use notes_core::migrate::MigrationReport;
 use notes_core::{
     ConceptCard, ConceptCheck, ConceptQuery, NewConcept, RelationDefinition, RelationDraft,
@@ -127,6 +128,12 @@ pub(crate) async fn concept_check(
 ) -> HostResult<ConceptCheck> {
     let session = state.session()?;
     Ok(spawn_blocking(move || session.concept_check(&query)).await??)
+}
+
+#[tauri::command]
+pub(crate) async fn mapping_coverage(state: State<'_, AppState>) -> HostResult<Coverage> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.mapping_coverage()).await??)
 }
 
 #[tauri::command]

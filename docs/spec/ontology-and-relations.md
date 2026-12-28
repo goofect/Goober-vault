@@ -240,6 +240,18 @@ A declared term is a full IRI with `//` after its scheme, a `urn:`, `tag:`, `mai
 - A relation's term is its `term`, else a scheme's `rdf_map`, else `<base>predicate/<name>`.
 - A `graph` template reads `{subject.key}`, `{object.key}` and `{qualifier.key}`. When it cannot be filled the statement stays in the default graph and is reported.
 
+## Mapping coverage
+
+The "RDF coverage" command and `notes mapping-coverage` list which types, properties and relations `mapping.json` and `predicates.json` still give no term; qualifiers are not listed (`REQ-ONT-44`).
+
+- A type is a schema that applies to notes. It has a class when the first `subjects` rule for it lists a usable entry in `types`, and that rule is the first match for at least one of its notes, if it has any.
+- A property is a file-level property some note has with a value that is not a link or blank. It has a term when `mapping.json` gives a usable one.
+- A relation is one that is declared or written. It has a term when its `term` or a scheme's `rdf_map` gives one.
+- A written term that cannot be used counts as missing and is shown with the reason.
+- "Left out" repeats what the `trig-1.1` export reports, once each. Block properties are never exported.
+
+It reads the index, writes nothing and adds nothing to Problems.
+
 ## Note IDs and URIs
 
 A note's full ID is `<stored ID>~<digest>` (`REQ-ONT-38`). The stored ID is the random one of `REQ-IDN-05` and never changes. The digest is 16 hexadecimal characters over the sorted predicate, object and graph of the relations the note states; inferred ones do not count. A note that states nothing has the stored ID alone.

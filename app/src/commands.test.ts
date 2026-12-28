@@ -744,6 +744,18 @@ describe("a read-only vault", () => {
   });
 });
 
+describe("the RDF coverage command", () => {
+  afterEach(() => setState({ readOnly: false, info: null }));
+
+  it("needs a vault and stays when read-only", () => {
+    setState({ info: null });
+    expect(commandListed("mapping.coverage")).toBe(false);
+    setState({ info: { name: "Alpha" } as never, readOnly: true });
+    expect(commandListed("mapping.coverage")).toBe(true);
+    expect(commandsForCurrentWorkspace().map((command) => command.id)).toContain("mapping.coverage");
+  });
+});
+
 describe("free-form CSS commands", () => {
   it("lists turning it on and off, and each switches this device and says so", async () => {
     Object.defineProperty(document, "adoptedStyleSheets", { value: [], writable: true, configurable: true });
