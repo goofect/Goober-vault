@@ -3,6 +3,7 @@ import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Sh
 import { host, type PropertyInspector as PropertyInspectorData, type PropertyPatch, type PropertyTarget } from "../../host";
 import { cursorPosition } from "../editor/cursor";
 import { readFrontMatter } from "../editor/properties";
+import { followedNote } from "../editor/followed";
 import { editorSessionFor, focusEditorForNote, holdEditorSession } from "../editor/registry";
 import { viewAt } from "../editor/viewAt";
 import { showPropertiesOf, type ShownPlace } from "../editor/shownProperties";
@@ -20,13 +21,13 @@ function unavailableForEdit(kind: string | undefined): boolean {
     || kind === "conflict" || kind === "error";
 }
 
-/** The properties of a note. As a panel they follow the note and editor session that currently have
- *  focus. With a `place` they are part of a note, always that note's own: the card that a button
+/** The properties of a note. As a panel they follow the last focused editor's
+ *  note. With a `place` they are part of a note, always that note's own: the card that a button
  *  opens, boxes above or below its text, or a strip along its bottom. */
 export function RecordPanel(props: { path?: string; target?: PropertyTarget; place?: ShownPlace; onClose?: () => void } = {}) {
   const inNote = () => props.place !== undefined;
   const [diagnostics, setDiagnostics] = createSignal<PaneDiagnostic[]>([]);
-  const path = () => props.path ?? state.current;
+  const path = () => props.path ?? followedNote();
   const vaultKey = () => state.vaultKey;
   // The last published cursor can belong to another (pinned) editor's note.
   const cursorLine = () => {
@@ -125,7 +126,7 @@ export function RecordPanel(props: { path?: string; target?: PropertyTarget; pla
         </Show>
       </header>
       </Show>
-      <Show when={(!inNote() || path() === state.current) && state.treeParents}>
+      <Show when={path() === state.current && state.treeParents}>
         {(treeParents) => (
           <section class="record-tree-parents" aria-label={`Other parents of ${treeParents().note}`}>
             <h3>Other parents of {treeParents().note}</h3>

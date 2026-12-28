@@ -265,7 +265,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-WRK-03 | verified | `parses_nested_layouts_and_retains_unknown_members`, `appendix_b_layout_tree_loads_with_required_panel_members`, `optional_panel_defaults_and_kind_specific_bindings_are_stable` (CI) |
 | REQ-WRK-04 | verified | `Workspace.test.tsx` (CI) |
 | REQ-WRK-05 | verified | `layout_panel_view_reads_expression_from_layout_file_and_rejects_unknown_ids`, `accepts_the_long_ids_the_layout_loader_generates` (CI) |
-| REQ-WRK-06 | built | No test. Following panels track the open note; focusing an editor pinned to another note does not move them |
+| REQ-WRK-06 | verified | `track the last focused editor's note without taking keyboard focus` |
 | REQ-WRK-07 | verified | `diagnostics_panel_is_a_supported_builtin_panel_kind`, `ProblemsPanel.test.tsx`, `ConflictList.test.tsx`, `Workspace.test.tsx`, `problemsDock.test.ts` (CI) |
 | REQ-WRK-08 | verified | `layout_saves_preserve_unknown_members_and_reject_stale_revisions`, `layout_edits_reject_new_reader_diagnostics_but_keep_existing_ones`, `layout_edit_noop_keeps_the_original_bytes` (CI) |
 | REQ-WRK-09 | verified | "stores resized split weights in device-local workspace state" in `Workspace.test.tsx` (CI) |

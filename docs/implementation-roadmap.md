@@ -2007,7 +2007,7 @@ A panel MAY omit `id` and `name`, and MUST then get the same ones at every load 
 
 A `follow_focus` panel MUST track the last focused editor's note without taking keyboard focus.
 
-- **Done when:** A test to write moves between editors and checks the panel's note and the focused element.
+- **Done when:** `track the last focused editor's note without taking keyboard focus` moves between editors and checks the panel's note and the focused element.
 - **Approval:** approved
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#layouts)
 

@@ -2,6 +2,7 @@ import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack } 
 import type { QueryRow, SavedViewField, SavedViewGroup, SavedViewResult } from "../../host";
 import { errorText, host } from "../../host";
 import { openNote, state } from "../../state/vault";
+import { followedNote } from "../editor/followed";
 import { BoardColumns, boardGrouping, keptColumns, mergeBoardGroups } from "../views/QueryBoard";
 import { rowMenu } from "../views/rowMenu";
 import { createCardMoves, movableField, writeCardMove } from "../views/boardDrag";
@@ -106,7 +107,7 @@ export function BoardPanel(props: {
     const layoutId = props.layoutId;
     const panelId = props.panelId;
     const vaultKey = state.vaultKey;
-    const focusedNote = props.followFocus ? state.current : null;
+    const focusedNote = props.followFocus ? followedNote() : null;
     reload();
     const sequence = ++requestSequence;
     onCleanup(() => {

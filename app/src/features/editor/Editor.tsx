@@ -19,6 +19,7 @@ import { coreViewBlocksChanged } from "./blocks";
 import { ThreeWayCompare } from "./ThreeWayCompare";
 import { createNotePages } from "../pages/notePages";
 import { setCursorPosition } from "./cursor";
+import { editorClosed, editorFocused } from "./followed";
 import { propertiesShownBeside, type ShownPlace } from "./shownProperties";
 import { readFrontMatter } from "./properties";
 import { followNoteRuleStyles, followOwnRuleStyles, liveBlockEnd, type OwnRuleStyles, ruleLineStyles, setRuleLineStyles } from "../rules";
@@ -254,7 +255,8 @@ export function Editor(props: EditorProps) {
    *  conflict), kept as a draft and offered again when the note is reopened. */
   function closeOpen() {
     if (!open) return;
-    const { detach, release } = open;
+    const { s, detach, release } = open;
+    editorClosed(s);
     open = null;
     unregisterFocus?.();
     unregisterFocus = undefined;
@@ -556,6 +558,7 @@ export function Editor(props: EditorProps) {
       role="group"
       aria-label="Editor"
       data-note-path={session()?.path() ?? props.path}
+      onFocusIn={() => { const s = session(); if (s) editorFocused(s); }}
       data-properties-shown={props.properties || beside() ? "" : undefined}
       data-title-repeated={titleRepeated() ? "" : undefined}
       data-schema-ids={JSON.stringify(schemaIds())}

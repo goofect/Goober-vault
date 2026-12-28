@@ -3,6 +3,7 @@
 import { createResource, For, Match, Show, Switch } from "solid-js";
 import { host, type IndexedBlock } from "../../host";
 import { openNote, setState, state } from "../../state/vault";
+import { followedNote } from "../editor/followed";
 import { cursorPosition } from "../editor/cursor";
 import { focusEditorForNote } from "../editor/registry";
 import { PanelNotice } from "../states/PanelNotice";
@@ -64,7 +65,7 @@ function open(path: string, line: number) {
 
 export function Outline() {
   const [outline, { refetch }] = createResource(
-    () => (state.current ? { path: state.current, version: state.indexVersion } : false),
+    () => { const path = followedNote(); return path ? { path, version: state.indexVersion } : false; },
     async ({ path }) => {
       try {
         return { path, headings: outlineHeadings((await host.noteBlocks(path)).blocks), problem: null };
@@ -74,15 +75,15 @@ export function Outline() {
     },
   );
   /** Only what was read for the note now open; a refresh of it keeps the list in place. */
-  const shown = () => (outline.latest?.path === state.current ? outline.latest : undefined);
+  const shown = () => (outline.latest?.path === followedNote() ? outline.latest : undefined);
   const current = () => {
     const at = cursorPosition();
-    return at?.path === state.current ? headingAt(shown()?.headings ?? [], at.line) : undefined;
+    return at?.path === followedNote() ? headingAt(shown()?.headings ?? [], at.line) : undefined;
   };
   return (
     <div class="outline-list" role="group" aria-label="Outline">
       <Switch>
-        <Match when={!state.current}><PanelNotice kind="empty" class="empty" text="No note open." /></Match>
+        <Match when={!followedNote()}><PanelNotice kind="empty" class="empty" text="No note open." /></Match>
         <Match when={shown()?.problem}>{(problem) => <PanelNotice kind="error" class="empty" text={problem()} retry={() => void refetch()} />}</Match>
         <Match when={shown()?.headings.length === 0}><PanelNotice kind="empty" class="empty" text="No headings in this note." /></Match>
         <Match when={shown()}>
