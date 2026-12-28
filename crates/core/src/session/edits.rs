@@ -311,6 +311,9 @@ impl VaultSession {
         )?;
         drop(_save);
         self.after_block_move(&report);
+        // The embed left behind names the new note, so answer once it is indexed. The move
+        // is made either way.
+        let _ = self.wait_for_index_barrier();
         Ok(report)
     }
 

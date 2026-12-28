@@ -1,5 +1,6 @@
 import type { DockviewApi } from "dockview";
-import { batch, createEffect, createSignal, For, on, onMount } from "solid-js";
+import { batch, createEffect, createSignal, For, lazy, on, onMount, Show, Suspense } from "solid-js";
+import { shownCanvas } from "../canvas/shownCanvas";
 import "../../styles/fonts-more.css";
 import "../../styles/layers.css";
 import "../../styles/workspace.css";
@@ -59,6 +60,9 @@ const shapeOf = (raw: unknown) => {
 };
 
 /** The code fallback workspace has a file tree dock, editor, and record dock. */
+// Mounted here and not from App, so the editor its cards use stays in the workspace's chunk.
+const CanvasDialog = lazy(() => import("../canvas/CanvasDialog").then(({ CanvasDialog: component }) => ({ default: component })));
+
 export function Workspace() {
   let shell!: HTMLDivElement;
   let root!: HTMLDivElement;
@@ -182,6 +186,13 @@ export function Workspace() {
         create={createComponentFor("floating")}
         away={filledSpace() !== null}
       />
+      <Show when={shownCanvas()} keyed>
+        {(canvas) => (
+          <Suspense>
+            <CanvasDialog viewId={canvas.viewId} name={canvas.name} />
+          </Suspense>
+        )}
+      </Show>
     </div>
   );
 }
