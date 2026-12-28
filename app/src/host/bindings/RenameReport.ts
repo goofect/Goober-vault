@@ -16,4 +16,8 @@ rewritten: Array<string>,
  * Notes that link to what moved but changed after the rename was planned, so their
  * links were left as they were.
  */
-skipped: Array<string>, };
+skipped: Array<string>,
+/**
+ * Cloud-only notes the index has never read, so their links were not looked at.
+ */
+unchecked: number, };

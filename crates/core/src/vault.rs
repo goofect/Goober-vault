@@ -611,6 +611,26 @@ impl Vault {
             .unwrap_or(cached)
     }
 
+    /// Notes the walk found only in the cloud.
+    pub(crate) fn cloud_only_notes(&self) -> impl Iterator<Item = &str> {
+        self.notes()
+            .filter(|note| {
+                self.meta
+                    .get(note.id as usize)
+                    .is_some_and(|meta| meta.availability == ContentAvailability::Unavailable)
+            })
+            .map(|note| note.path.as_str())
+    }
+
+    /// Notes that were only in the cloud at the walk and are local now. Looks at file
+    /// metadata alone, which downloads nothing.
+    pub(crate) fn downloaded_since_walk(&self) -> Vec<String> {
+        self.cloud_only_notes()
+            .filter(|path| !self.needs_hydration(path))
+            .map(str::to_string)
+            .collect()
+    }
+
     /// An old index path is removed only when metadata confirms that the prior file is gone.
     pub(crate) fn confirms_note_gone(&self, rel: &str) -> bool {
         match std::fs::symlink_metadata(self.root.join(rel)) {
@@ -1032,6 +1052,7 @@ mod respelling_tests {
         // A disk that ignores case has that name already, and no second file can be made.
         if dir.path().join("Target.md").exists() {
             std::fs::rename(dir.path().join("target.md"), dir.path().join("Target.md")).unwrap();
+            let vault = Vault::open(dir.path()).unwrap();
             assert!(vault.confirms_note_gone("target.md"));
             return;
         }
@@ -1069,5 +1090,21 @@ mod respelling_tests {
             warned(dir.path()),
             [".notes-app/themes/a.sync-conflict-20261207-101500-ABCDEF7.json"]
         );
+    }
+}
+
+#[cfg(test)]
+mod cloud_tests {
+    use super::*;
+
+    #[test]
+    fn a_note_that_has_been_downloaded_since_the_walk_is_noticed() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("Alpha.md"), "").unwrap();
+        let mut vault = Vault::open(dir.path()).unwrap();
+        assert!(vault.downloaded_since_walk().is_empty());
+        // The file is local now; the walk saw it in the cloud.
+        vault.mark_unavailable_for_test("Alpha.md");
+        assert_eq!(vault.downloaded_since_walk(), ["Alpha.md"]);
     }
 }

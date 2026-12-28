@@ -37,6 +37,8 @@ pub struct RenameReport {
     /// Notes that link to what moved but changed after the rename was planned, so their
     /// links were left as they were.
     pub skipped: Vec<String>,
+    /// Cloud-only notes the index has never read, so their links were not looked at.
+    pub unchecked: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -703,6 +705,7 @@ pub fn rename(
         return Err(e);
     }
     let mut report = RenameReport {
+        unchecked: 0,
         moved: journal.moved.clone(),
         ..Default::default()
     };
@@ -729,6 +732,7 @@ pub fn recover(root: &Path, journal_dir: &Path) -> Option<RenameReport> {
         return None;
     }
     let mut report = RenameReport {
+        unchecked: 0,
         moved: j.moved.clone(),
         ..Default::default()
     };
@@ -796,6 +800,7 @@ pub fn undo_last_rename(root: &Path, journal_dir: &Path) -> Result<RenameReport>
         return Err(e);
     }
     let mut report = RenameReport {
+        unchecked: 0,
         moved: back.moved.clone(),
         ..Default::default()
     };

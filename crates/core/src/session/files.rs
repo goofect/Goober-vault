@@ -79,7 +79,13 @@ impl VaultSession {
         let mut snapshots = note_identity_snapshots(&self.shared.catalog, &vault, Some(from));
         let report = {
             let reader = self.shared.reader.lock().unwrap();
-            ops::rename(&vault, &reader, &self.shared.journal_dir, from, to)?
+            let mut report = ops::rename(&vault, &reader, &self.shared.journal_dir, from, to)?;
+            for path in vault.cloud_only_notes() {
+                if reader.indexed_hash(path)?.is_none() {
+                    report.unchecked += 1;
+                }
+            }
+            report
         };
         for (path, before) in ops::pending_rewrites(&self.shared.journal_dir) {
             let snapshot =
