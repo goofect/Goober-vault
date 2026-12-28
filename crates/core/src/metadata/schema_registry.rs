@@ -243,6 +243,15 @@ impl SchemaRegistry {
             .any(|document| document.applies_to != AppliesTo::Note)
     }
 
+    /// The IDs of the schemas that apply to notes, matched or not.
+    pub fn note_type_ids(&self) -> Vec<String> {
+        self.documents
+            .iter()
+            .filter(|document| document.applies_to != AppliesTo::Block)
+            .map(|document| document.id.clone())
+            .collect()
+    }
+
     /// The schemas one block matches by its own properties and tags, composed (REQ-PRP-16).
     /// The properties are given without their block ID.
     pub(crate) fn resolve_block(
