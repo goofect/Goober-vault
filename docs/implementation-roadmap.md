@@ -1070,7 +1070,7 @@ A validation diagnostic MUST NOT block a save.
 
 A schema MUST be able to declare `applies_to` as `note`, `block`, or `both`, and the matching note and block schemas MUST compose at each scope.
 
-- **Done when:** A test to write matches one schema on a note only and one on a block only.
+- **Done when:** `a_note_schema_matches_notes_only_and_a_block_schema_blocks_only` matches one schema on a note only and one on a block only.
 - **Approval:** approved
 - **Detail:** [Properties and schemas](spec/properties-and-schemas.md#which-schemas-match)
 
@@ -2557,7 +2557,7 @@ Command, importer, and exporter results MUST pass the same gate, apply only afte
 
 The host MUST NOT use a large pooling allocator until profiling shows it is worth it.
 
-- **Done when:** A measurement over 1,000 calls records memory and CPU.
+- **Done when:** `a_thousand_calls_record_memory_and_cpu` measures 1,000 calls and the topic spec records memory and CPU.
 - **Approval:** approved
 - **Detail:** [Extensions and cli](spec/extensions-and-cli.md#extensions)
 

@@ -2835,4 +2835,33 @@ mod tests {
             "extension.manifest_invalid"
         );
     }
+
+    /// REQ-EXT-05: what a call costs without pooling. The numbers are read with `--release -- --nocapture`.
+    #[test]
+    #[cfg(unix)]
+    fn a_thousand_calls_record_memory_and_cpu() {
+        // Resident memory in KiB and CPU time, as `ps` prints them.
+        let used = || {
+            let out = std::process::Command::new("ps")
+                .args(["-o", "rss=,time=", "-p", &std::process::id().to_string()])
+                .output()
+                .expect("run ps");
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        let (_temp, extension_dir) = copy_case_to_temp("example-ext");
+        let manifest = load_manifest(&extension_dir).expect("read fixture manifest");
+        let wasm = fs::read(extension_dir.join(&manifest.module)).expect("read fixture module");
+        let runtime = ExtensionRuntime::new(&manifest, &wasm).expect("load fixture module");
+        let entrypoint = &manifest.entrypoints[0].name;
+        let before = used();
+        let started = std::time::Instant::now();
+        for _ in 0..1_000 {
+            runtime.invoke(entrypoint, b"{}").expect("call");
+        }
+        eprintln!(
+            "1000 calls in {:?}; rss KiB and CPU time before: {before}; after: {}",
+            started.elapsed(),
+            used()
+        );
+    }
 }
