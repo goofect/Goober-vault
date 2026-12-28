@@ -134,6 +134,21 @@ export function QueryTable(props: {
     setFocus({ entityId: row.entity_id, column });
     // Only a move by the person scrolls: rows read again leave the view where it is.
     virtual.scrollToIndex(rowIndex, { align: "auto" });
+    revealColumn(column);
+  }
+
+  /** Scrolls sideways until the column is in sight, clear of the pinned one. The header cell
+   *  stands for it, since the row may not be drawn yet. */
+  function revealColumn(column: Column) {
+    const view = scroller();
+    const cell = document.getElementById(headerCellId(column));
+    const pinned = document.getElementById(headerCellId({ kind: "entry" }));
+    if (!view || !cell || !pinned || cell === pinned) return;
+    const start = cell.offsetLeft - pinned.offsetWidth;
+    const end = cell.offsetLeft + cell.offsetWidth - view.clientWidth;
+    // A column wider than the room left shows from its start.
+    if (view.scrollLeft > start) view.scrollLeft = start;
+    else if (view.scrollLeft < end) view.scrollLeft = Math.min(end, start);
   }
 
   function onKeyDown(event: KeyboardEvent) {

@@ -298,4 +298,25 @@ describe("QueryTable", () => {
     dispose = render(() => <QueryTable view={view} rows={[]} />, root);
     expect(root.querySelector("[role='status']")?.textContent).toBe("No entries.");
   });
+
+  it("scrolls sideways to the selected column, clear of the pinned one", async () => {
+    dispose = render(() => <QueryTable view={{ name: "Wide", fields: ["status", "owner", "due"] }} rows={[row(0)]} />, root);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const grid = root.querySelector<HTMLElement>("[role='grid']")!;
+    // Four columns of 300 in a grid 720 wide.
+    root.querySelectorAll<HTMLElement>("[role='columnheader']").forEach((header, index) => {
+      Object.defineProperty(header, "offsetLeft", { value: index * 300 });
+      Object.defineProperty(header, "offsetWidth", { value: 300 });
+    });
+    let scrolled = 0;
+    Object.defineProperty(grid, "scrollLeft", { get: () => scrolled, set: (value: number) => { scrolled = value; } });
+    const press = (key: string) => grid.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+
+    press("End");
+    expect(scrolled).toBe(480);
+    press("ArrowLeft");
+    expect(scrolled).toBe(300);
+    press("ArrowLeft");
+    expect(scrolled).toBe(0);
+  });
 });

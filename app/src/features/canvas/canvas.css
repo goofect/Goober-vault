@@ -236,6 +236,11 @@
     gap: calc(2 * var(--space));
   }
 
+  .spatial-canvas-predicate-prompt .spatial-canvas-predicate-ends {
+    flex-basis: 100%;
+    overflow-wrap: anywhere;
+  }
+
   .spatial-canvas-predicate-prompt label {
     display: grid;
     gap: var(--space);

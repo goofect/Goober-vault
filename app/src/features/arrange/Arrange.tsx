@@ -49,7 +49,7 @@ export function Arrange() {
   const [drag, setDrag] = createSignal<Drag | null>(null);
   const [open, setOpen] = createSignal<Open>(null);
   const [swapFrom, setSwapFrom] = createSignal<number | null>(null);
-  // Start over takes a second press: after Done there is no undo to bring the layout back.
+  // Start over takes a second press, since it takes everything off the window at once.
   const [startingOver, setStartingOver] = createSignal(false);
   let disarm: ReturnType<typeof setTimeout> | undefined;
   onCleanup(() => clearTimeout(disarm));

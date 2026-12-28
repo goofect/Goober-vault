@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const host = vi.hoisted(() => ({ vaultSnapshot: vi.fn() }));
+const host = vi.hoisted(() => ({ vaultSnapshot: vi.fn(), pathTrash: vi.fn() }));
 vi.mock("../../host", () => ({ host, errorText: (e: unknown) => String(e) }));
 
 const info = { root: "/vaults/Alpha", name: "Alpha" };
@@ -57,6 +57,21 @@ describe("note tabs", () => {
     expect(view.names()).toEqual([]);
     await beside(app, "Charlie.md");
     expect(view.names()).toEqual(["Bravo", "Charlie"]);
+    expect(view.front()).toBe("Charlie");
+  });
+
+  it("shows a neighbour when the note in front is trashed", async () => {
+    const app = await load();
+    const view = await strip();
+    const { trash } = await import("../file-tree/actions");
+    host.pathTrash.mockResolvedValue(".trash/Bravo.md");
+    await app.openNote("Alpha.md");
+    await beside(app, "Bravo.md");
+    await beside(app, "Charlie.md");
+    await app.openNote("Bravo.md");
+    await trash("Bravo.md");
+    await vi.waitFor(() => expect(app.state.current).toBe("Charlie.md"));
+    expect(view.names()).toEqual(["Alpha", "Charlie"]);
     expect(view.front()).toBe("Charlie");
   });
 

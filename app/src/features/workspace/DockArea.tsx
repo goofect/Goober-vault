@@ -1,12 +1,13 @@
 import { createDockview, type DockviewApi, type DockviewTheme, type SerializedDockview } from "dockview";
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, type Component } from "solid-js";
+import { Dynamic } from "solid-js/web";
 import { host, type LayoutDock, type LayoutNode, type LayoutPanelEntry } from "../../host";
 import { state } from "../../state/vault";
 import { acceptsPanelDrop, createPanelGroupDragGhost, draggedPanelId } from "./workspaceDnd";
 import { runWorkspaceTransition, skipWorkspaceTransition } from "./workspaceTransition";
 import { frameTask } from "./frameTask";
 import { installSplitKeyboardResize } from "./splitKeyboardResize";
-import { FileIcon, FilesIcon, FolderIcon, FolderOpenIcon, ImageIcon, NewFolderIcon, NewNoteIcon, NoteIcon, SearchIcon, TagIcon, TrashIcon } from "../icons";
+import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, ChevronUpIcon, FileIcon, FilesIcon, FolderIcon, FolderOpenIcon, ImageIcon, NewFolderIcon, NewNoteIcon, NoteIcon, SearchIcon, TagIcon, TrashIcon } from "../icons";
 import { nameTabs } from "./tabHooks";
 
 const theme: DockviewTheme = { name: "workspace", className: "workspace-theme", gap: 0, dndTabIndicator: "line" };
@@ -23,6 +24,17 @@ const dockIcons: Record<string, Component<{ class?: string }>> = {
   tag: TagIcon,
   trash: TrashIcon,
 };
+
+/** The arrow on the fold button: towards the window's edge to fold, away from it to open. */
+function foldIcon(side: LayoutDock["side"], folded: boolean) {
+  const [toEdge, fromEdge] = {
+    left: [ChevronLeftIcon, ChevronRightIcon],
+    right: [ChevronRightIcon, ChevronLeftIcon],
+    top: [ChevronUpIcon, ChevronDownIcon],
+    bottom: [ChevronDownIcon, ChevronUpIcon],
+  }[side];
+  return folded ? fromEdge : toEdge;
+}
 
 function runDockControlAction(event: MouseEvent, update: () => void) {
   if (event.detail === 0) {
@@ -410,20 +422,23 @@ export function DockArea(props: DockAreaProps) {
           )}</For>
         </Show>
       </div>
+      <div data-part="dock-viewport" hidden={props.folded}>
+        <div data-part="dock-root" ref={hostElement} />
+      </div>
       <button
         type="button"
         data-part="dock-fold"
         aria-expanded={!props.folded}
         aria-label={`${props.folded ? "Open" : "Fold"} dock ${props.dock.id}`}
+        title={`${props.folded ? "Open" : "Fold"} dock ${props.dock.id}`}
         onClick={(event) => {
           runDockControlAction(event, () => {
             props.onFoldChange(props.dock.id, !props.folded);
           });
         }}
-      >{props.folded ? "Open" : "Fold"}</button>
-      <div data-part="dock-viewport" hidden={props.folded}>
-        <div data-part="dock-root" ref={hostElement} />
-      </div>
+      >
+        <Dynamic component={foldIcon(props.dock.side, props.folded)} class="icon" aria-hidden="true" />
+      </button>
       <div
         data-part="dock-sash"
         role="separator"

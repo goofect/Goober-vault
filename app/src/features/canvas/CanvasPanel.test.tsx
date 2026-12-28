@@ -470,15 +470,24 @@ describe("CanvasPanel", () => {
     expect(getComputedStyle(minimap).display).toBe("none");
   });
 
-  it("fits the minimap inside a short viewport", async () => {
-    observedSize = { width: 400, height: 100 };
+  it("gives the minimap a third of a canvas at most", async () => {
+    observedSize = { width: 600, height: 300 };
     mount();
 
     await vi.waitFor(() => expect(root.querySelector(".spatial-canvas-minimap")?.hasAttribute("hidden")).toBe(false));
     const minimap = root.querySelector<HTMLElement>(".spatial-canvas-minimap")!;
-    const bottom = Number.parseFloat(minimap.style.top) + Number.parseFloat(minimap.style.height);
 
-    expect(bottom).toBeLessThanOrEqual(observedSize.height - 8);
+    expect(Number.parseFloat(minimap.style.height)).toBeLessThanOrEqual(100);
+    expect(Number.parseFloat(minimap.style.width)).toBeLessThanOrEqual(200);
+  });
+
+  it("draws no minimap over a small canvas", async () => {
+    observedSize = { width: 360, height: 400 };
+    hostMock.savedViewRead.mockResolvedValue(documentWith([node("first", 0)]));
+    mount();
+
+    await vi.waitFor(() => expect(root.querySelector('[data-canvas-node-id="first"]')).not.toBeNull());
+    expect(root.querySelector<HTMLElement>(".spatial-canvas-minimap")!.hidden).toBe(true);
   });
 
   it("uses WebGPU for edge and minimap lines when the device is available", async () => {
@@ -882,6 +891,7 @@ describe("CanvasPanel", () => {
 
     const select = root.querySelector<HTMLSelectElement>('[aria-label="Relation"]')!;
     expect(Array.from(select.options).map((option) => option.value)).toEqual(["relation", "other_relation"]);
+    expect(root.querySelector('[aria-label="Choose a relation"]')!.textContent).toContain("Alpha.md → Bravo.md");
     select.value = "other_relation";
     select.dispatchEvent(new Event("change", { bubbles: true }));
     root.querySelector<HTMLButtonElement>('button[aria-label="Connect cards"]')!.click();
