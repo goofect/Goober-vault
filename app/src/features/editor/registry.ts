@@ -37,6 +37,24 @@ const sessionDrafts = {
   remove: (path: string) => queued(() => drafts.remove(path)),
 };
 
+/** The draft store is the open vault's: a session of another vault must not touch it. */
+let activeVault: () => string | null = () => null;
+export function useActiveVault(read: () => string | null): void {
+  activeVault = read;
+}
+const gone = (vaultKey: string) => activeVault() !== null && activeVault() !== vaultKey;
+
+/** Panels holding typing outside an editor session (canvas cards) save it here. */
+const flushers = new Set<() => Promise<unknown> | void>();
+export function registerFlush(flush: () => Promise<unknown> | void): () => void {
+  flushers.add(flush);
+  return () => void flushers.delete(flush);
+}
+
+/** Parked text whose draft write failed: it is only in memory until a retry stores it. */
+const unstored = new Map<string, { path: string; text: string }>();
+const takenUnstored = new Map<string, { path: string; text: string }>();
+
 /** Parked notes by vault root and path; the text, or null while it is only in the store. */
 const [parked, setParked] = createSignal<ReadonlyMap<string, string | null>>(new Map());
 const [sessionRegistryVersion, setSessionRegistryVersion] = createSignal(0);
@@ -89,6 +107,8 @@ export function focusEditorForNote(vaultKey: string, path: string): void {
 /** Replaces the host's draft store; for tests. */
 export function useDraftStore(store: DraftStore): void {
   drafts = store;
+  unstored.clear();
+  takenUnstored.clear();
 }
 
 /** Acquires the one canonical session for this vault and note entity. */
@@ -109,7 +129,10 @@ export function acquireSession(
   const ready = previous ? previous.then(() => {}, () => {}) : Promise.resolve();
   if (!entry) {
     const session = create();
-    session.keepDraftsIn(sessionDrafts);
+    session.keepDraftsIn({
+      put: (p, text) => (gone(session.vaultKey) ? Promise.resolve() : sessionDrafts.put(p, text)),
+      remove: (p) => (gone(session.vaultKey) ? Promise.resolve() : sessionDrafts.remove(p)),
+    });
     entry = { session, refs: 0, onLastRelease };
     sessions.set(session.registryKey, entry);
     live.add(session);
@@ -148,6 +171,12 @@ export function acquireSession(
       sessions.delete(closedKey);
       live.delete(entry!.session);
       setSessionRegistryVersion((version) => version + 1);
+      // Its text was saved or drafted before the vault changed; closing now would write
+      // under the same path in the new vault.
+      if (gone(entry!.session.vaultKey)) {
+        entry!.session.retire();
+        return;
+      }
       const closed = Promise.resolve().then(() => entry!.onLastRelease(entry!.session));
       closingByKey.set(closedKey, closed);
       closingByPath.set(closedPathKey, closed);
@@ -207,7 +236,12 @@ export function saveOpenNotes(): Promise<PromiseSettledResult<unknown>[]> {
  *  Rejects if a draft could not be written: the caller must not let the text go. Call
  *  before the vault changes or the window closes. */
 export async function flushEditors(): Promise<void> {
-  const settled = await saveOpenNotes();
+  const settled = [
+    ...await Promise.allSettled([...flushers].map(async (flush) => flush())),
+    ...await saveOpenNotes(),
+    ...await Promise.allSettled([...unstored].map(([k, { path, text }]) =>
+      sessionDrafts.put(path, text).then(() => void unstored.delete(k)))),
+  ];
   const kept = await Promise.allSettled([...live].map(async (s) => {
     const text = await s.unsavedText();
     if (text === null) return;
@@ -221,8 +255,15 @@ export async function flushEditors(): Promise<void> {
 
 /** Keeps text that could not be saved: listed at once, written to the draft store. */
 export async function park(scope: string, path: string, text: string): Promise<void> {
-  setParked((m) => new Map(m).set(key(scope, path), text));
-  await sessionDrafts.put(path, text);
+  const k = key(scope, path);
+  setParked((m) => new Map(m).set(k, text));
+  try {
+    await sessionDrafts.put(path, text);
+    unstored.delete(k);
+  } catch (error) {
+    unstored.set(k, { path, text });
+    throw error;
+  }
 }
 
 /** Lists the open vault's drafts (from earlier sessions) as parked notes. */
@@ -242,6 +283,10 @@ export async function takeParked(scope: string, path: string): Promise<string | 
   const m = parked();
   if (!m.has(k)) return null;
   const text = m.get(k) ?? (await drafts.read(path));
+  // Set aside, not forgotten: a draft that is handed back still needs storing.
+  const failed = unstored.get(k);
+  if (failed) takenUnstored.set(k, failed);
+  unstored.delete(k);
   setParked((cur) => {
     const next = new Map(cur);
     next.delete(k);
@@ -255,13 +300,18 @@ export async function takeParked(scope: string, path: string): Promise<string | 
 export function returnParked(scope: string, path: string, text: string): () => void {
   const k = key(scope, path);
   setParked((m) => new Map(m).set(k, text));
-  return () =>
+  const failed = takenUnstored.get(k);
+  if (failed) unstored.set(k, failed);
+  takenUnstored.delete(k);
+  return () => {
+    unstored.delete(k);
     setParked((m) => {
       if (m.get(k) !== text) return m;
       const next = new Map(m);
       next.delete(k);
       return next;
     });
+  };
 }
 
 /** The note was closed with everything saved: its draft is no longer needed. */

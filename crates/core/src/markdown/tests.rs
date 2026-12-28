@@ -430,3 +430,13 @@ fn a_block_id_is_not_shown() {
         "{html}"
     );
 }
+
+#[test]
+fn a_note_nested_past_the_limit_is_shown_as_text() {
+    let deep = format!("{}<b>\n", ">".repeat(40_000));
+    let started = std::time::Instant::now();
+    let html = render_markdown(&deep).html;
+    assert!(html.contains("shown as text") && html.contains("&lt;b&gt;"));
+    assert!(started.elapsed().as_secs() < 2);
+    assert!(!render_markdown("> > a\n").html.contains("shown as text"));
+}

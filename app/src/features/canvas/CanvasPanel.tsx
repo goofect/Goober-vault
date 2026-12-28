@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, onMo
 import { canvasApi } from "../../host/api/canvas";
 import { errorText, host, type CanvasEditRequest, type CanvasNode, type GraphCanvas, type PropertyTarget, type QueryRow, type RuleStyleTokens, type SavedViewEdge, type SavedViewResult, type SavedViewSpec, type SavedViewWriteBack } from "../../host";
 import { state } from "../../state/vault";
-import { editorSessionFor } from "../editor/registry";
+import { editorSessionFor, registerFlush } from "../editor/registry";
 import type { MirrorOptions } from "../editor/mirror";
 import { safeRuleStyleTags } from "../rules";
 import { CanvasStyleTable, type CanvasStyle } from "../rules/canvasStyle";
@@ -332,6 +332,12 @@ function CanvasViewport(props: { view: CanvasView; hash: string; vaultKey: strin
     }
     if (pendingMoves.size > 0) void flushMoves();
   };
+  onCleanup(registerFlush(async () => {
+    while (savingMoves || pendingMoves.size > 0) {
+      await flushMoves();
+      if (savingMoves) await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  }));
   /** Shows a card at its new place now and saves it after a short pause, so a run of arrow
    *  key presses is one write. */
   const moveCard = (node: CanvasNode, x: number, y: number, immediately: boolean) => {
@@ -374,10 +380,17 @@ function CanvasViewport(props: { view: CanvasView; hash: string; vaultKey: strin
       y: Math.round(bounds().top + view.top + view.height / 2 - height / 2),
     };
   };
+  let editSettled = Promise.resolve();
   /** Adds or removes cards after any waiting move is saved, so both use the same hash. */
   const editCards = async (request: Partial<Pick<CanvasEditRequest, "add" | "remove" | "texts">>, done: string) => {
-    if (editing()) return false;
+    // Card text waits its turn: a flush saves several cards at once. Other edits do not queue.
+    while (editing()) {
+      if (!request.texts) return false;
+      await editSettled;
+    }
     setEditing(true);
+    let settle = () => {};
+    editSettled = new Promise<void>((resolve) => { settle = resolve; });
     try {
       await flushMoves();
       const saved = await canvasApi.canvasCardsEdit({ view_id: props.view.id, expected_hash: viewHash, add: request.add ?? [], remove: request.remove ?? [], texts: request.texts ?? [] });
@@ -396,6 +409,7 @@ function CanvasViewport(props: { view: CanvasView; hash: string; vaultKey: strin
       return false;
     } finally {
       setEditing(false);
+      settle();
     }
   };
   const addCurrentNote = () => {

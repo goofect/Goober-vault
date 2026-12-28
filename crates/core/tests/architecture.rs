@@ -23,6 +23,7 @@ const DOMAIN: &[&str] = &[
     "index_keys",
     "keymap",
     "markdown",
+    "yaml",
     "platform",
     "predicates",
     "rules",

@@ -5,6 +5,7 @@ import { createEffect, createRoot, on } from "solid-js";
 import { showSection, type EmbedContent, type PreviewHooks, readOnlyReconfigured, redrawTasks, themeChanged } from "./livePreview";
 import { noteEditorExtensions, readOnly as readOnlyCompartment } from "./extensions";
 import { hostBackend, type EditorBackend } from "./contract";
+import { hostCollab } from "./hostCollab";
 import { acquireSession, dropDraft, park, returnParked, takeParked } from "./registry";
 import { EditorSession, fromSession, sessionChange, type EditorBuffer, type EditorStatus } from "./session";
 import { LiveSync, type LiveBackend } from "./liveSync";
@@ -413,7 +414,7 @@ export async function mountLiveMirror(options: MirrorOptions): Promise<() => voi
     content.path,
     () => {
       const liveSession = new LiveSync(`${options.vaultKey}\u0000${content.path}\u0000mirror-${++mirrorSerial}`, content.path, mirrorLive);
-      return new EditorSession(options.vaultKey, content.path, backend, undefined, liveSession);
+      return new EditorSession(options.vaultKey, content.path, backend, undefined, liveSession, hostCollab);
     },
     async (session) => {
       const left = await session.close();

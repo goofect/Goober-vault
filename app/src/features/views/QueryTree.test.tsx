@@ -235,7 +235,7 @@ describe("QueryTree", () => {
     key("ArrowDown");
     expect(active()?.getAttribute("aria-label")).toContain("item.md");
     key("Enter");
-    expect(open).toHaveBeenCalledWith(rows[1]);
+    expect(open).toHaveBeenCalledWith(rows[1], expect.anything());
     key("ArrowLeft");
     expect(active()?.getAttribute("aria-expanded")).toBe("false");
     key("ArrowLeft");
@@ -267,7 +267,7 @@ describe("QueryTree", () => {
 
     items()[1].click();
     expect(open).toHaveBeenCalledOnce();
-    expect(open).toHaveBeenCalledWith(rows[1]);
+    expect(open).toHaveBeenCalledWith(rows[1], expect.anything());
   });
 
   it("draws a multiply-parented note once at its shallowest depth under the first sorted parent", async () => {

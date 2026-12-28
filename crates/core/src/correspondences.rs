@@ -9,7 +9,7 @@ use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 
-use yaml_rust2::{Yaml, YamlLoader};
+use yaml_rust2::Yaml;
 
 use crate::concepts::{ConceptDecl, ConceptRegistry, entity_id};
 
@@ -180,8 +180,8 @@ fn field(text: &str) -> String {
 }
 
 fn curie_map(header: &str) -> Result<BTreeMap<String, String>, String> {
-    let documents = YamlLoader::load_from_str(header)
-        .map_err(|error| format!("its header is not YAML ({error})"))?;
+    let documents =
+        crate::yaml::load(header).map_err(|error| format!("its header is not YAML ({error})"))?;
     let mut out = BTreeMap::new();
     let Some(map) = documents.first().map(|doc| &doc["curie_map"]) else {
         return Ok(out);

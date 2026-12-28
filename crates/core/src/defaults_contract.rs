@@ -113,3 +113,11 @@ fn the_scope_inheritance_depth_matches_the_contract() {
         i64::from(crate::metadata::SCOPE_MAX_DEPTH)
     );
 }
+
+#[test]
+fn the_render_nesting_limit_matches_the_contract() {
+    assert_eq!(
+        int(&defaults(), "render", "max_nesting"),
+        crate::markdown::MAX_RENDER_NESTING as i64
+    );
+}

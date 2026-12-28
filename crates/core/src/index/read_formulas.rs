@@ -517,6 +517,7 @@ where
             declared_predicates: predicates.definitions.keys().cloned().collect(),
             virtual_properties,
             incoming_properties,
+            candidates: Some(Default::default()),
             ..RelationMetrics::default()
         };
         for sources in result
@@ -868,10 +869,14 @@ where
                 .filter(|edge| edge.predicate == *predicate && edge.source == note)
                 .map(|edge| edge.target.clone())
                 .collect::<BTreeSet<_>>();
-            let incoming_candidates =
-                self.formula_candidates_for_notes(&incoming.iter().cloned().collect::<Vec<_>>())?;
-            let outgoing_candidates =
-                self.formula_candidates_for_notes(&outgoing.iter().cloned().collect::<Vec<_>>())?;
+            let incoming_candidates = self.formula_candidates_for_notes(
+                &incoming.iter().cloned().collect::<Vec<_>>(),
+                &context.metrics.relations,
+            )?;
+            let outgoing_candidates = self.formula_candidates_for_notes(
+                &outgoing.iter().cloned().collect::<Vec<_>>(),
+                &context.metrics.relations,
+            )?;
             data.collections
                 .incoming
                 .insert(predicate.clone(), incoming_candidates);
@@ -955,15 +960,15 @@ where
                 .unwrap_or_default();
             data.collections.ancestors.insert(
                 predicate.clone(),
-                self.formula_candidates_for_notes(&ancestors)?,
+                self.formula_candidates_for_notes(&ancestors, &context.metrics.relations)?,
             );
             data.collections.descendants.insert(
                 predicate.clone(),
-                self.formula_candidates_for_notes(&descendants)?,
+                self.formula_candidates_for_notes(&descendants, &context.metrics.relations)?,
             );
             data.collections.related.insert(
                 predicate.clone(),
-                self.formula_candidates_for_notes(&related)?,
+                self.formula_candidates_for_notes(&related, &context.metrics.relations)?,
             );
         }
         if let Some(children) = &data.collections.relational_children {
@@ -1780,10 +1785,24 @@ where
     pub(super) fn formula_candidates_for_notes(
         &self,
         paths: &[String],
+        relations: &RelationMetrics,
     ) -> Result<Vec<FormulaCandidate>> {
+        let Some(cache) = &relations.candidates else {
+            return paths
+                .iter()
+                .map(|path| self.formula_candidate_for_note(path))
+                .collect();
+        };
         paths
             .iter()
-            .map(|path| self.formula_candidate_for_note(path))
+            .map(|path| {
+                if let Some(known) = cache.borrow().get(path) {
+                    return Ok(known.clone());
+                }
+                let candidate = self.formula_candidate_for_note(path)?;
+                cache.borrow_mut().insert(path.clone(), candidate.clone());
+                Ok(candidate)
+            })
             .collect()
     }
 

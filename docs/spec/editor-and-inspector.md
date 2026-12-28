@@ -27,6 +27,8 @@ One canonical session exists per vault and note. Transclusions and canvas cards 
 
 A mirror checks each edit with Comrak compiled to WebAssembly (the content security policy allows `'wasm-unsafe-eval'` for this) and refuses one that would split its block (`REQ-EDT-11`). Embeds carry their path, so a block that recurs stops there (`REQ-EDT-12`).
 
+A note that nests more deeply than the limit in `docs/contracts/defaults.toml` is rendered as plain text with a notice.
+
 ## Live Preview
 
 Live Preview combines `Decoration.replace`, a `StateField`, and `EditorView.atomicRanges` (not the deprecated `PluginField.atomicRanges`), rebuilt for changed ranges and a margin around the viewport (`REQ-EDT-14`, `REQ-EDT-15`).

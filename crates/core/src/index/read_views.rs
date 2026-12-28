@@ -604,6 +604,7 @@ where
         };
         let mut cursor = None;
         let mut matches = Vec::<QueryRow>::new();
+        let mut unchecked = std::collections::BTreeSet::new();
         loop {
             check_saved_view_cancelled(cancelled)?;
             let page_request = QueryRequest {
@@ -638,6 +639,7 @@ where
                     link_paths.as_ref(),
                     schema_id,
                     folder_glob,
+                    &mut unchecked,
                 )? {
                     continue;
                 }
@@ -901,6 +903,7 @@ where
             },
             groups,
             edges,
+            unchecked: unchecked.into_iter().collect(),
         })
     }
 
@@ -1015,6 +1018,7 @@ where
         link_paths: Option<&HashSet<String>>,
         schema_id: Option<&str>,
         folder_glob: Option<&str>,
+        unchecked: &mut std::collections::BTreeSet<String>,
     ) -> Result<bool> {
         match &view.source {
             crate::views::SavedViewSource::Name(name) if name == "focus" => {
@@ -1092,6 +1096,10 @@ where
         // The note's formulas, so `where` reads a formula field the view does not show.
         let mut engine = self.schema_formula_engine(&file_id)?;
         engine.insert_program("__view_where", source.clone());
-        view_source_verdict(&engine.evaluate("__view_where", &data)?, &row.note)
+        let result = engine.evaluate("__view_where", &data)?;
+        if super::view_rows::view_source_unjudged(&result) {
+            unchecked.insert(row.note.clone());
+        }
+        view_source_verdict(&result, &row.note)
     }
 }

@@ -4316,6 +4316,23 @@ fn tags_come_from_body_and_front_matter() {
 }
 
 #[test]
+fn link_suggestions_match_each_word_in_the_name_or_its_folder() {
+    let dir = audit_vault(&[("Group/Alpha entry.md", "a"), ("Other/Bravo.md", "b")]);
+    let data = tempfile::tempdir().unwrap();
+    let (mut index, _) = Index::open(&data.path().join("i.sqlite")).unwrap();
+    index
+        .sync(&crate::vault::Vault::open(dir.path()).unwrap())
+        .unwrap();
+    let found = |query: &str| {
+        let notes = index.reader().unwrap().suggest_links(query, 10).unwrap();
+        notes.into_iter().map(|note| note.path).collect::<Vec<_>>()
+    };
+    assert_eq!(found("ent alp"), ["Group/Alpha entry.md"]);
+    assert_eq!(found("group entry"), ["Group/Alpha entry.md"]);
+    assert_eq!(found("group bravo"), Vec::<String>::new());
+}
+
+#[test]
 fn link_suggestions_use_names_and_aliases() {
     let (_v, _i, idx) = indexed(&[
         (
@@ -9183,19 +9200,18 @@ fn stored_link_targets_follow_notes_that_appear_move_and_disappear() {
                   ORDER BY l.byte_start",
             )
             .unwrap();
-        let links = stmt
-            .query_map([], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, Option<String>>(1)?,
-                    row.get::<_, Option<String>>(2)?,
-                    row.get::<_, bool>(3)?,
-                ))
-            })
-            .unwrap()
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .unwrap();
-        links
+
+        stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, Option<String>>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, bool>(3)?,
+            ))
+        })
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap()
     };
     let paths = |links: &[(String, Option<String>, Option<String>, bool)]| {
         links.iter().map(|link| link.1.clone()).collect::<Vec<_>>()
@@ -9551,4 +9567,54 @@ fn a_block_schema_merge_mode_applies_to_the_value_inherited_at_that_block() {
     // The block's own schema takes the larger; without it the block's value stands.
     assert!(with.starts_with('5'), "{with}");
     assert!(without.starts_with('2'), "{without}");
+}
+
+#[test]
+fn a_view_where_too_deep_to_evaluate_reports_it_instead_of_dropping_rows() {
+    // Depth is still reached through formula fields that read one another.
+    let mut engine = FormulaEngine::default();
+    engine.insert("f0", "1").unwrap();
+    for i in 1..40 {
+        engine
+            .insert(format!("f{i}"), &format!("property(\"f{}\") + 1", i - 1))
+            .unwrap();
+    }
+    engine.insert("where", "property(\"f39\") == 40").unwrap();
+    let result = engine.evaluate("where", &FormulaData::default()).unwrap();
+    assert!(view_source_verdict(&result, "Alpha.md").is_err());
+}
+
+#[test]
+fn a_mirror_that_applies_only_after_an_edit_is_inferred_without_a_rebuild() {
+    let dir = audit_vault(&[
+        (
+            ".notes-app/schemas/fixture.schema.json",
+            r#"{"$id":"fixture","x-notes":{"match":[{"tag":"set"}]},"properties":{
+                  "relation_b":{"type":"string","x-notes":{"kind":"link","mirror":"mirror_b"}}
+                }}"#,
+        ),
+        ("Alpha.md", "Alpha.\n"),
+        ("Bravo.md", "Bravo.\n"),
+    ]);
+    let vault = Vault::open(dir.path()).unwrap();
+    let (_index_dir, mut index) = index_for(&dir);
+    index.sync(&vault).unwrap();
+
+    fs::write(
+        dir.path().join("Bravo.md"),
+        "---\ntags: [set]\nrelation_b: \"[[Alpha]]\"\n---\n",
+    )
+    .unwrap();
+    let vault = Vault::open(dir.path()).unwrap();
+    index.sync(&vault).unwrap();
+
+    let inverse: i64 = index
+        .conn
+        .query_row(
+            "SELECT COUNT(*) FROM cache_inferred_edges WHERE predicate='mirror_b'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(inverse, 1);
 }

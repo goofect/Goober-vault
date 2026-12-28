@@ -1,6 +1,7 @@
 import { createMemo, createResource, createSignal, createEffect, For, on, Show } from "solid-js";
 import { createVirtualizer, defaultRangeExtractor } from "@tanstack/solid-virtual";
 import { errorText, host, type Backlink } from "../../host";
+import { openFrom } from "../tabs/tabState";
 import { openNote, state } from "../../state/vault";
 import { onAppearanceChange } from "../../state/appearance";
 import { PanelNotice } from "../states/PanelNotice";
@@ -91,12 +92,12 @@ export function Backlinks(props: { path: string }) {
     virtual.scrollToIndex(index < 0 ? 0 : index, { align: "auto" });
   });
 
-  function openAt(index: number) {
+  function openAt(index: number, event?: MouseEvent | KeyboardEvent) {
     const group = bySource()[index];
     if (!group) return;
     setFocusedSource(group[0]);
     scroller.focus();
-    void openNote(group[0], group[1][0].line);
+    void openFrom(event, () => openNote(group[0], group[1][0].line));
   }
 
   function onKeyDown(event: KeyboardEvent) {
@@ -110,7 +111,7 @@ export function Backlinks(props: { path: string }) {
       case "Home": next = 0; break;
       case "End": next = groups.length - 1; break;
       case "Enter":
-      case " ": openAt(index); break;
+      case " ": openAt(index, event); break;
       default: return;
     }
     if (event.key !== "Enter" && event.key !== " ") setFocusedSource(groups[next][0]);
@@ -158,7 +159,8 @@ export function Backlinks(props: { path: string }) {
                   aria-setsize={bySource().length}
                   aria-selected={focusedSource() === source()}
                   style={{ transform: `translateY(${item.start}px)` }}
-                  onClick={() => openAt(item.index)}
+                  onClick={(event) => openAt(item.index, event)}
+                  onAuxClick={(event) => { if (event.button === 1) openAt(item.index, event); }}
                 >
                   <span class="backlink-head">
                     <span class="backlink-path" title={source()}>{source().replace(/\.md$/i, "")}</span>

@@ -680,13 +680,8 @@ impl Index {
             let (fingerprint_groups, texts): (Vec<_>, Vec<_>) = chunk
                 .iter()
                 .zip(&read)
-                .map(|((entry, row), result)| {
+                .map(|((entry, _), result)| {
                     let (file, analysis, _) = result.as_ref().ok()?;
-                    if !derived_metadata_changed
-                        && row.as_ref().is_some_and(|r| r.hash == file.revision.hash)
-                    {
-                        return None;
-                    }
                     let text = file.text_lossy();
                     let fingerprints = crate::fingerprint::block_fingerprints_in(
                         vault.root(),
@@ -832,17 +827,8 @@ impl Index {
                         .push((entry.path.clone(), file.revision.hash.clone()));
                 }
                 match row {
-                    Some(r) if r.hash == file.revision.hash && !derived_metadata_changed => {
-                        tx.execute(
-                            "UPDATE files SET size=?2, modified=?3 WHERE file_id=?1",
-                            params![
-                                r.id,
-                                file.revision.size as i64,
-                                file.revision.mtime_ms.map(|m| m as i64)
-                            ],
-                        )?;
-                        report.unchanged += 1;
-                    }
+                    // Its blocks were cleared above, so it is written again even when the file
+                    // returned to the indexed text between the two reads.
                     Some(r) if r.hash == file.revision.hash => {
                         let block_ids = identities_by_note[index].as_deref().unwrap_or(&[]);
                         write_note(
@@ -1057,16 +1043,24 @@ impl Index {
             // Qualifiers first: inference copies the declared keys onto the rows it derives.
             super::qualifiers::refresh_qualifiers(&tx, vault)?;
             super::qualifier_rules::refresh_qualifier_rules(&tx, &predicates)?;
-            if !super::inferred::refresh_inferred_edges(&tx, &predicates, &inference)? {
-                vault.record_diagnostic(
-                    ".notes-app/predicates.json",
-                    DiagnosticKind::InvalidInferenceRule,
-                    format!(
-                        "The declared rules would infer more than {} edges, so none were stored.",
-                        super::inferred::MAX_INFERRED_ROWS
-                    ),
-                );
-            }
+            let fits = super::inferred::refresh_inferred_edges(&tx, &predicates, &inference)?;
+            tx.execute("INSERT INTO metadata_state(key,value) VALUES('inference_overflow',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[if fits { "" } else { "1" }])?;
+        }
+        // Recorded on every pass, so a restart that infers nothing anew still reports it.
+        let overflowed: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM metadata_state WHERE key='inference_overflow' AND value='1')",
+            [],
+            |row| row.get(0),
+        )?;
+        if overflowed {
+            vault.record_diagnostic(
+                ".notes-app/predicates.json",
+                DiagnosticKind::InvalidInferenceRule,
+                format!(
+                    "The declared rules would infer more than {} edges, so none were stored.",
+                    super::inferred::MAX_INFERRED_ROWS
+                ),
+            );
         }
         refresh_link_diagnostics(&tx, vault)?;
         refresh_shape_condition_diagnostics(&tx, vault, &schemas)?;

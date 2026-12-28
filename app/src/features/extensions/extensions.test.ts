@@ -57,6 +57,15 @@ describe("extension commands", () => {
     expect(hostMock.extensionSetEnabled).not.toHaveBeenCalled();
   });
 
+  it("puts the proposed changes before a long message from the extension", async () => {
+    hostMock.extensionRunCommand.mockResolvedValue({ message: "x".repeat(5000), patches: [patch] });
+    hostMock.askYesNo.mockResolvedValue(false);
+    await runEntrypoint(extension, extension.entrypoints[0], null);
+    const shown = hostMock.askYesNo.mock.calls[0][0] as string;
+    expect(shown.indexOf("Item.md")).toBeLessThan(shown.indexOf("xxx"));
+    expect(shown.length).toBeLessThan(1000);
+  });
+
   it("lists proposed changes and writes only what is confirmed", async () => {
     hostMock.extensionRunCommand.mockResolvedValue({ message: null, patches: [patch] });
     hostMock.askYesNo.mockResolvedValue(false);

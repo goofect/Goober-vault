@@ -1094,6 +1094,21 @@ mod tests {
     }
 
     #[test]
+    fn an_importer_call_has_no_read_capability() {
+        let mut manifest = runtime_manifest_with_capabilities(&[Capability::ReadNotes]);
+        manifest.entrypoints[0].kind = EntrypointKind::Importer;
+        let runtime = ExtensionRuntime::new(
+            &manifest,
+            &host_request_module(&json!({"op":"note.read","note":"Alpha.md"})),
+        )
+        .expect("load host request module");
+        let response: Value =
+            serde_json::from_slice(&runtime.invoke("run_item", b"{}").expect("call returns"))
+                .expect("JSON");
+        assert_eq!(response["error"]["code"], "extension.capability_denied");
+    }
+
+    #[test]
     fn note_read_uses_the_read_notes_capability_and_returns_revisioned_byte_spans() {
         let temp = tempdir().expect("create sample vault");
         let vault_dir = temp.path().join("vault");

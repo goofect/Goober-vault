@@ -62,6 +62,18 @@ pub(crate) enum RefCommand {
 }
 
 fn open(data_dir: &Path, index: bool) -> Result<Library, String> {
+    // Checked before anything is created: the library database never lives in a vault.
+    let full = std::path::absolute(data_dir).map_err(|error| error.to_string())?;
+    let real = full
+        .ancestors()
+        .find_map(|folder| folder.canonicalize().ok())
+        .unwrap_or_default();
+    if real
+        .ancestors()
+        .any(|folder| folder.join(".notes-app").is_dir() || folder.join(".obsidian").is_dir())
+    {
+        return Err("the data folder cannot live inside a vault".into());
+    }
     Library::open_with(data_dir, |_| {}, index).map_err(|error| error.to_string())
 }
 
@@ -202,6 +214,16 @@ pub(crate) fn run(command: RefCommand, json: bool) -> Result<(), String> {
             }
             let bytes = std::fs::read(&path).map_err(|error| format!("{note}: {error}"))?;
             let text = String::from_utf8_lossy(&bytes);
+            let inside = std::path::absolute(&data_dir)
+                .ok()
+                .and_then(|dir| {
+                    dir.ancestors()
+                        .find_map(|folder| folder.canonicalize().ok())
+                })
+                .is_some_and(|dir| dir.starts_with(&vault_root));
+            if inside {
+                return Err("the data folder cannot live inside a vault".into());
+            }
             let library = open(&data_dir, false)?;
             library
                 .check_outside(&vault_root)

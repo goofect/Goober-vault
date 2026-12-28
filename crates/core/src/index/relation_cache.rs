@@ -254,8 +254,7 @@ pub(super) fn refresh_relation_caches(
             "DELETE FROM cache_relation_edges;
              DELETE FROM cache_relation_closure;
              DELETE FROM cache_promoted_edges;
-             DELETE FROM relation_edges;
-             DELETE FROM predicate_rules;",
+             DELETE FROM relation_edges;",
         )?;
     } else {
         tx.execute_batch(
@@ -289,7 +288,10 @@ pub(super) fn refresh_relation_caches(
     for (field, inverse) in mirrors {
         predicates.add_schema_mirror(&field, &inverse);
     }
-    if full_rebuild {
+    // Rewritten on every pass: an edit can make a note the first or last match of a schema
+    // that declares a mirror.
+    {
+        tx.execute("DELETE FROM predicate_rules", [])?;
         let mut stmt = tx.prepare_cached(
             "INSERT INTO predicate_rules(name,inverse,symmetric,transitive,max_depth)
              VALUES(?1,?2,?3,?4,?5)",
@@ -986,10 +988,11 @@ pub(super) fn refresh_shape_condition_diagnostics(
     if notes.is_empty() {
         return Ok(());
     }
-    let metrics = QueryMetrics {
+    let mut metrics = QueryMetrics {
         backlinks: reader.backlink_metrics(vault)?,
         relations: reader.relation_metrics(vault)?,
     };
+    metrics.relations.candidates = None;
     let derivations = crate::derivations::DerivationRegistry::load(vault.root());
     let request = QueryRequest {
         scope: QueryScope::Notes,

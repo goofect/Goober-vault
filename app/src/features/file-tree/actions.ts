@@ -80,6 +80,18 @@ export async function newNote(folder = targetFolder()) {
   }
 }
 
+/** Makes a note with the name that was typed and found nothing. */
+export async function newNoteNamed(name: string) {
+  const folder = targetFolder();
+  try {
+    const path = await host.noteCreate(join(folder, /\.md$/i.test(name) ? name : `${name}.md`), "");
+    if (folder) setState("expanded", folder, true);
+    openCreated(path);
+  } catch (e) {
+    fail(e);
+  }
+}
+
 /** Makes "Untitled folder" in the target folder and starts renaming it. */
 export async function newFolder(folder = targetFolder()) {
   try {

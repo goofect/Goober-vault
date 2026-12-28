@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("../../host", () => ({ host: {} })); // the registry is tested against a fake store
 
-const { acquireSession, applyCliPatch, dispatchToEditors, editorSessionFor, flushEditors, focusEditorForNote, loadDrafts, park, parkedPaths, registerEditorFocus, takeParked, trackClosing, useDraftStore } =
+const { acquireSession, applyCliPatch, dispatchToEditors, editorSessionFor, flushEditors, focusEditorForNote, loadDrafts, park, parkedPaths, registerEditorFocus, takeParked, trackClosing, useDraftStore, registerFlush, useActiveVault } =
   await import("./registry");
 import type { DraftStore } from "./contract";
 import type { DraftSink } from "./draftKeeper";
@@ -200,5 +200,46 @@ describe("drafts", () => {
     await second.ready;
     expect(ready).toBe(true);
     second.release();
+  });
+});
+
+describe("text that must not be lost at quit or vault switch", () => {
+  it("retries a parked draft whose write failed, and refuses to close while it still fails", async () => {
+    const store = new FakeDrafts();
+    useDraftStore(store);
+    store.failPut = true;
+    await expect(park("vault-a", "Failed.md", "mine")).rejects.toBeTruthy();
+    await expect(flushEditors()).rejects.toBeTruthy();
+    store.failPut = false;
+    await flushEditors();
+    expect(store.saved.get("Failed.md")).toBe("mine");
+  });
+
+  it("waits for work that other panels have not saved yet", async () => {
+    useDraftStore(new FakeDrafts());
+    const save = vi.fn(async () => {});
+    const unregister = registerFlush(save);
+    await flushEditors();
+    unregister();
+    await flushEditors();
+    expect(save).toHaveBeenCalledOnce();
+  });
+
+  it("leaves the new vault's drafts alone when an old vault's editor is released", async () => {
+    const store = new FakeDrafts();
+    useDraftStore(store);
+    store.saved.set("Same.md", "the new vault's draft");
+    const onRelease = vi.fn(async () => {});
+    const session = fakeSession("vault-old", "Same.md", null);
+    const retire = vi.fn();
+    (session as unknown as { retire: () => void }).retire = retire;
+    const lease = acquireSession("vault-old", "Same.md", () => session, onRelease);
+    useActiveVault(() => "vault-new");
+    lease.release();
+    await flushEditors();
+    useActiveVault(() => null);
+    expect(onRelease).not.toHaveBeenCalled();
+    expect(retire).toHaveBeenCalledOnce();
+    expect(store.saved.get("Same.md")).toBe("the new vault's draft");
   });
 });

@@ -245,7 +245,17 @@ impl ExtensionRuntime {
             .invocation
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let result = self.invoke_in_fresh_store(export, payload, host)?;
+        let mut capabilities = self.capabilities.clone();
+        // An importer works from the file it is handed; it never reads the vault.
+        if self
+            .entrypoint_specs
+            .get(entrypoint)
+            .is_some_and(|spec| spec.kind == crate::EntrypointKind::Importer)
+        {
+            capabilities.remove(&Capability::ReadNotes);
+            capabilities.remove(&Capability::ReadIndex);
+        }
+        let result = self.invoke_in_fresh_store(export, payload, host, capabilities)?;
         Ok(result)
     }
 
@@ -270,6 +280,7 @@ impl ExtensionRuntime {
         export: &str,
         payload: &[u8],
         host: Option<Arc<dyn HostRequestHandler>>,
+        capabilities: HashSet<Capability>,
     ) -> Result<Vec<u8>, ExtensionDiagnostic> {
         let limits = StoreLimitsBuilder::new()
             .memory_size(self.memory_bytes)
@@ -284,7 +295,7 @@ impl ExtensionRuntime {
                 limits,
                 memory_bytes: self.memory_bytes,
                 memory_limit_exceeded: false,
-                capabilities: self.capabilities.clone(),
+                capabilities,
                 host,
                 host_request_active: Arc::clone(&self.host_request_active),
                 deadline,

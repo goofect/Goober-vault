@@ -2,6 +2,8 @@ import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show }
 import { commandListed, commandsForCurrentWorkspace, keyLabelsForCommand, type Command } from "../../commands";
 import { errorText, host, type LinkSuggestion } from "../../host";
 import { openNote } from "../../state/vault";
+import { openFrom } from "../tabs/tabState";
+import { newNoteNamed } from "../file-tree/actions";
 import { composing } from "../../ime";
 import { registerPaletteOpener, type PaletteMode } from "./paletteState";
 import { commandUsed, matching } from "./rank";
@@ -45,7 +47,7 @@ export function CommandPalette(props: CommandPaletteProps = {}) {
     matching(availableCommands().filter((command) => command.id !== "palette.open"), query()));
 
   /** The rows shown: commands, or notes to open. */
-  const items = createMemo<readonly { title: string; detail?: string; keys?: string; icon?: CommandIcon; run(): void }[]>(() => {
+  const items = createMemo<readonly { title: string; detail?: string; keys?: string; icon?: CommandIcon; run(event?: MouseEvent | KeyboardEvent): void }[]>(() => {
     if (mode() === "commands") {
       return visibleCommands().map((command) => ({
         title: command.title,
@@ -54,12 +56,17 @@ export function CommandPalette(props: CommandPaletteProps = {}) {
         run: () => { commandUsed(command.id); command.run(); },
       }));
     }
-    return (found()?.notes ?? []).map((note) => {
+    const answer = found();
+    const name = answer?.term.trim();
+    if (answer && name && !answer.failed && answer.notes.length === 0) {
+      return [{ title: `New note: ${name}`, run: () => void newNoteNamed(name) }];
+    }
+    return (answer?.notes ?? []).map((note) => {
       const folder = note.path.includes("/") ? note.path : undefined;
       return {
         title: note.alias ?? note.title,
         detail: note.alias ? note.path : folder,
-        run: () => void openNote(note.path),
+        run: (event?: MouseEvent | KeyboardEvent) => void openFrom(event, () => openNote(note.path)),
       };
     });
   });
@@ -91,11 +98,11 @@ export function CommandPalette(props: CommandPaletteProps = {}) {
     input.focus();
   };
 
-  const runActive = () => {
+  const runActive = (event?: MouseEvent | KeyboardEvent) => {
     const item = items()[activeIndex()];
     if (!item || stale()) return;
     dialog.close();
-    item.run();
+    item.run(event);
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
@@ -112,7 +119,7 @@ export function CommandPalette(props: CommandPaletteProps = {}) {
       setActiveIndex((index) => (index + step + count) % count);
     } else if (event.key === "Enter") {
       event.preventDefault();
-      runActive();
+      runActive(event);
     }
   };
 
@@ -160,7 +167,10 @@ export function CommandPalette(props: CommandPaletteProps = {}) {
         ref={input}
       />
       <div id="command-palette-options" data-part="palette-options" role="listbox" aria-label={mode() === "commands" ? "Commands" : "Notes"}>
-        <Show when={items().length > 0} fallback={<Show when={!stale()}><p data-part="palette-empty" role="status">{emptyText()}</p></Show>}>
+        <Show when={!stale() && (mode() === "commands" ? items().length === 0 : !found()?.notes.length)}>
+          <p data-part="palette-empty" role="status">{emptyText()}</p>
+        </Show>
+        <Show when={items().length > 0}>
           <For each={items()}>
             {(item, index) => (
               <button
@@ -171,9 +181,9 @@ export function CommandPalette(props: CommandPaletteProps = {}) {
                 tabIndex={-1}
                 aria-selected={activeIndex() === index()}
                 onMouseEnter={() => setActiveIndex(index())}
-                onClick={() => {
+                onClick={(event) => {
                   setActiveIndex(index());
-                  runActive();
+                  runActive(event);
                 }}
               >
                 <Show when={mode() === "commands"}>

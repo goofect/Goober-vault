@@ -158,7 +158,7 @@ describe("QueryList", () => {
 
     list.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     expect(open).toHaveBeenCalledOnce();
-    expect(open).toHaveBeenCalledWith(second);
+    expect(open).toHaveBeenCalledWith(second, expect.anything());
   });
 
   it("opens an entry that is clicked", async () => {
@@ -168,7 +168,7 @@ describe("QueryList", () => {
 
     root.querySelectorAll<HTMLElement>("[role='option']")[1].click();
     expect(open).toHaveBeenCalledOnce();
-    expect(open).toHaveBeenCalledWith(row(1));
+    expect(open).toHaveBeenCalledWith(row(1), expect.anything());
   });
 
   it("announces an empty result without creating an empty option", () => {
