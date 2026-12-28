@@ -14,7 +14,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 
 | ID | State | Evidence |
 | --- | --- | --- |
-| REQ-STO-01 | built | The vault and classification tests pass (CI); refusing a network drive is checked only by the opt-in `storage_detection_platform_probe` |
+| REQ-STO-01 | built | The vault and classification tests pass (CI); refusing a network drive is checked only by the opt-in `storage_detection_platform_probe`. On macOS, 2026-12-28, the probe saw a WebDAV mount as a network filesystem and refused the stores there; its vault-on-the-mount part needs the Network Volumes permission and has not run |
 | REQ-STO-02 | verified | `declared_sync_root_is_reported_by_session_startup` passes: an index folder in a declared sync root is refused (CI) |
 | REQ-STO-03 | verified | `sqlite_version_policy_requires_3_54_1_or_later`, `linked_bundled_sqlite_meets_the_wal_reset_floor`, `the_bundled_sqlite_meets_the_version_rule`, `the_lockfile_has_one_sqlite_binding_at_the_required_versions` (CI) |
 | REQ-STO-04 | verified | `index_and_reader_connections_use_the_safe_sqlite_profile`, `draft_store_uses_the_supported_sqlite_floor_and_safe_profile` (CI) |
@@ -32,12 +32,12 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-STO-16 | verified | `layered_cloud_and_syncthing_roots_produce_a_vault_warning`, `finds_markers_known_roots_and_dropbox_configuration` (CI) |
 | REQ-STO-17 | verified | `any_subset_of_artifacts_is_survivable`, `conflict_copies_are_flagged_and_left_in_place`, `conflict_copies_need_an_original_beside_them_and_case_collisions_are_flagged`, release gate 3 (`gate_sync_resilience`) (CI) |
 | REQ-STO-18 | verified | `sync_settings_declare_roots_and_add_or_remove_conflict_patterns`, `sync_settings_reload_when_the_file_changes`, `remembering_the_index_folder_keeps_other_keys_and_never_replaces_a_broken_file` (CI) |
-| REQ-STO-19 | built | The classification tests pass (CI); the warning is checked only by the opt-in `storage_detection_platform_probe` |
+| REQ-STO-19 | built | The classification tests pass (CI); the warning is checked only by the opt-in `storage_detection_platform_probe`. On macOS, 2026-12-28, the probe saw a WebDAV mount as a network filesystem and refused the stores there; its vault-on-the-mount part needs the Network Volumes permission and has not run |
 | REQ-STO-20 | verified | `import_and_export_leave_the_source_untouched`, `import_preserves_hidden_files_and_never_follows_symlinks_or_overwrites`, `a_copy_that_fails_verification_is_reported_and_not_left_behind` (CI) |
 | REQ-STO-21 | verified | `obsidian_export_excludes_app_data_and_backup_verifies_manifest` (CI) |
 | REQ-STO-22 | verified | `default_workspace_backup_covers_every_declared_app_data_area`, `draft_snapshot_is_off_by_default_listed_with_the_vault_and_verified`, `a_backup_that_fails_verification_is_an_error` (CI) |
 | REQ-STO-23 | verified | `syncthing_conflict_copies_among_app_files_are_warned_about` passes (CI) |
-| REQ-STO-24 | built | The content readers refuse a download unless the note was asked for, and `EDEADLK` is reported as a cloud-only file; the manual check on macOS has not been done |
+| REQ-STO-24 | verified | `indexing_never_asks_to_download_and_opening_a_note_does`. Manual check on macOS 27.0, 2026-12-28: with a note evicted from iCloud Drive, listing, index rebuild and search left it in the cloud, and rendering that note downloaded it (CLI, the same core the app uses); the content readers refuse a download unless the note was asked for |
 | REQ-STO-25 | verified | `the_index_the_app_builds_is_the_contract_schema` (CI) |
 | REQ-STO-26 | verified | `a_rename_into_a_linked_folder_is_refused_and_changes_nothing`, `a_rename_out_of_a_folder_that_became_a_link_is_refused`, `undo_is_refused_when_the_old_folder_became_a_link`, `undo_is_refused_when_what_moved_is_now_behind_a_link`, `finishing_or_undoing_a_rename_never_rewrites_through_a_linked_folder` |
 | REQ-STO-27 | verified | `trash_refuses_a_linked_trash_folder_and_deletes_nothing` |

@@ -28,7 +28,9 @@ Run Rust commands from the repo root, and JavaScript commands from `app/`.
 | Regenerate Host API types | `cargo run -p notes-app --example export_host_bindings` | root |
 | Check generated Host API types | `cargo test -p notes-app --test host_bindings` | root |
 | Rust tests | `cargo test --workspace` | root |
-| Lints | `cargo clippy --workspace -- -D warnings` | root |
+| Lints | `cargo clippy --workspace --all-targets -- -D warnings` | root |
+| Licence check | `node tools/check-licences.mjs` | root |
+| Network-mount probe (macOS) | `sh tools/storage-probe/run.sh` (the terminal needs Network Volumes access) | root |
 | Core without a window | `cargo run -p notes-cli -- <tree\|search\|render> <vault> …` | root |
 
 `npm run tauri dev` starts Vite on port 1420 and the Tauri host together (see

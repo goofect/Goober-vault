@@ -45,7 +45,7 @@ file and parallel work rarely meets in the same file.
 - **Host commands by feature.** Command bodies live in `app/src-tauri/src/commands/`, one
   file per feature (`vault`, `editor`, `properties`, `views`, `catalog`, `drafts`,
   `lookup`, `files`, `blocks`, `schemas`, `definitions`, `migrations`, `overlay`,
-  `collab`, `library`, `shell`). The `generate_handler!` list stays in
+  `collab`, `library`, `shell`); `picked.rs` beside them opens the dialogs. The `generate_handler!` list stays in
   `lib.rs`, because the command registry tests read it from there.
 - **Host client by feature.** `app/src/host/transport.ts` holds `invoke`, the vault
   generation and shared helpers; `app/src/host/api/<feature>.ts` holds the methods, one
@@ -101,7 +101,7 @@ trade-offs or microservices. One process serves one person's vault.
 | Consistency and reliability | Revision-checked atomic writes; stale revisions conflict instead of merging. Renames are journalled and finished or dropped on the next open. Evicted files are unavailable, never deleted. |
 | Fault tolerance | Read-only mode when no local folder can hold the index (D66); invalid UTF-8 opens read-only; validation never blocks a save. |
 | Backup and recovery | `vault_backup_workspace` copies `.notes-app/` (and, if chosen, a draft snapshot) with a BLAKE3 manifest and verifies the copy after writing. A restored device is detected and gets a new device ID, so sequence numbers are never reused. The index is never backed up: it is rebuilt. |
-| Security | Extensions are WASM with no WASI and one host import; note HTML is sanitized; the index and drafts never live inside the vault. |
+| Security | Extensions are WASM with no WASI and one host import; note HTML is sanitized; the index and drafts never live inside the vault; a command that reads or writes outside the vault takes only a path picked in a dialog the Host opened (`app/src-tauri/src/picked.rs`). |
 | Testing and CI | Unit tests beside each module (`<module>/tests.rs`), integration tests in `crates/*/tests`, UI tests with Vitest, all run by `checks.yml`. `tools/check-size.mjs` fails a source file that grows past 1,200 lines (older large files have their own ceilings). `tools/check-case.mjs` fails two names that differ only in letter case, which macOS and Windows confuse. |
 | Observability | `metrics` (startup time, memory), the diagnostics and Problems panels, and typed `index_failed` events. |
 | Design patterns | Facade (`VaultSession`), Command (Host API commands and extension commands), Observer (`VaultEvent` subscriptions and live queries), Registry (predicates, derivations, rules, layouts, the command palette, all filled from declared files), Strategy (view kinds and value types chosen by declaration, D25). |

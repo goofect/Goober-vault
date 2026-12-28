@@ -1,5 +1,6 @@
 //! Typed queries, workspace state, saved views, layouts and the keymap.
 
+use crate::picked::Picked;
 use crate::*;
 
 #[tauri::command]
@@ -81,7 +82,9 @@ const CANVAS_IMPORT_LIMIT: u64 = 16 * 1024 * 1024;
 pub(crate) async fn canvas_import(
     path: String,
     state: State<'_, AppState>,
+    picked: State<'_, Picked>,
 ) -> HostResult<notes_core::views::SavedViewDocument> {
+    picked.require(&path)?;
     let session = state.session()?;
     spawn_blocking(move || {
         let source = std::path::PathBuf::from(&path);

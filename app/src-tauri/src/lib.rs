@@ -3,6 +3,7 @@
 pub mod bindings;
 #[cfg(target_os = "macos")]
 mod mac_text;
+mod picked;
 mod constructor_create {
     use tauri::State;
     use tauri::async_runtime::spawn_blocking;
@@ -469,6 +470,7 @@ pub fn run(started: Instant) {
     let (frame_changed, frame_changes) = std::sync::mpsc::channel();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .manage(picked::Picked::default())
         .plugin(navigation::plugin())
         // Without the plugin's own click script: `src/linkGuard.ts` decides what opens.
         .plugin(
@@ -670,6 +672,8 @@ pub fn run(started: Instant) {
             property_links::link_suggest_for_property,
             commands::files::note_create,
             commands::files::attachment_save,
+            picked::pick_folder,
+            picked::pick_file,
             commands::files::vault_import,
             commands::files::vault_export_obsidian,
             commands::files::vault_backup_workspace,

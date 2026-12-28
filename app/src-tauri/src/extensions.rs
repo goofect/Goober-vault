@@ -1,6 +1,7 @@
 //! W4 in the desktop app (D128): discovery, the device-local enabled set, and the three
 //! entrypoint kinds. An extension's code runs only after it is enabled on this device.
 
+use crate::picked::Picked;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -611,6 +612,7 @@ pub(super) async fn extension_import_apply(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)] // a command takes its arguments and state one by one
 pub(super) async fn extension_export(
     id: String,
     entrypoint: String,
@@ -619,7 +621,9 @@ pub(super) async fn extension_export(
     today: String,
     generation: u64,
     state: State<'_, AppState>,
+    picked: State<'_, Picked>,
 ) -> HostResult<Vec<String>> {
+    picked.require(&folder)?;
     let extensions = current(&state, Some(generation))?;
     spawn_blocking(move || extensions.export(&id, &entrypoint, &note, Path::new(&folder), &today))
         .await?
