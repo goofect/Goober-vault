@@ -357,7 +357,11 @@ pub(super) fn compare_saved_view_rows(
             return ordering;
         }
     }
-    left.entity_id.cmp(&right.entity_id)
+    // Equal values read by name, then path; the ID only parts two rows of one note.
+    normalized_file_name(&left.note)
+        .cmp(&normalized_file_name(&right.note))
+        .then_with(|| left.note.cmp(&right.note))
+        .then_with(|| left.entity_id.cmp(&right.entity_id))
 }
 
 pub(super) fn normalized_file_name(path: &str) -> String {

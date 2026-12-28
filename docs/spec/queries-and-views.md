@@ -10,7 +10,7 @@ The built-ins are listed in `REQ-VUE-03`. `today()` and `days_between(a, b)` wor
 
 ## Saved views
 
-A file in `.notes-app/views/` declares a `table`, `list`, `board`, `tree`, or `graph` view (`REQ-VUE-05`). Column and sort changes stay with the panel until "Save as view" (`REQ-VUE-10`). An app write updates open views at once (`REQ-VUE-16`).
+A file in `.notes-app/views/` declares a `table`, `list`, `board`, `tree`, or `graph` view (`REQ-VUE-05`). Column and sort changes stay with the panel until "Save as view" (`REQ-VUE-10`). Rows with equal sort values are ordered by name, then path. An app write updates open views at once (`REQ-VUE-16`).
 
 A view block's "Save as view" asks for a name when the block has none. A member an inline spec does not have, such as a misspelled one, is named in a note on the block.
 
