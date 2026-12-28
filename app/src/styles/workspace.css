@@ -368,17 +368,23 @@
   }
   .query-tree-item[aria-selected="true"] { background: var(--selection); box-shadow: inset 3px 0 var(--accent); }
   .query-tree-disclosure { @apply text-center text-fg-muted; }
-  .query-tree-entry-group { @apply flex min-w-0 items-center gap-2 overflow-hidden; }
-  /* The name keeps its width; the marks beside it give way. */
+  /* One line each: what does not fit wraps out of sight whole, never as a fragment. */
+  .query-tree-entry-group, .query-tree-fields { @apply flex min-w-0 flex-wrap content-start items-baseline overflow-hidden; column-gap: calc(2 * var(--space)); line-height: 1.25; block-size: 1.25em; }
   .query-tree-entry { @apply max-w-full shrink-0 overflow-hidden text-ellipsis whitespace-nowrap font-semibold; }
+  .query-tree-path { @apply max-w-full overflow-hidden text-ellipsis whitespace-nowrap text-label text-fg-muted; }
   .query-tree-also-under { @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap rounded-md border border-line px-1 text-label text-fg-muted; }
   .query-tree-inferred { @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap rounded-md border border-dashed border-line px-1 text-label text-fg-muted; }
   .query-tree-inferred-toggle { @apply flex shrink-0 items-center gap-2 border-b border-line px-2 py-1 text-label text-fg-muted; }
-  .query-tree-fields { @apply flex min-w-0 gap-3 overflow-hidden; }
   .query-tree-field { @apply flex min-w-0 items-baseline gap-1 overflow-hidden; }
   .query-tree-field-name { @apply shrink-0 text-label text-fg-muted; }
   .query-tree-field > span:last-child { @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap; }
   .query-tree-empty { @apply m-3 text-fg-muted; }
+  /* A narrow tree puts the fields under the name. */
+  .query-tree-shell { container-type: inline-size; }
+  @container (max-width: 28rem) {
+    .query-tree-item { grid-template-columns: 1.25rem minmax(0, 1fr); grid-template-rows: auto auto; align-content: center; row-gap: 0; }
+    .query-tree-fields { grid-column: 2; }
+  }
   [data-part="placeholder"] { @apply flex h-full min-h-0 flex-col justify-center p-4 text-fg-muted; }
   [data-part="placeholder"] h2 { @apply m-0 mb-2 font-semibold text-fg; }
   [data-part="placeholder"] p { @apply m-0; }

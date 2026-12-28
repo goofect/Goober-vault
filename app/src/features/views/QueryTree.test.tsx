@@ -106,10 +106,22 @@ describe("QueryTree", () => {
     const nodes = [...root.querySelectorAll<HTMLElement>("[role='treeitem']")];
     expect(tree.getAttribute("aria-label")).toBe("Declared tree");
     expect(nodes.map((node) => node.getAttribute("aria-level"))).toEqual(["1", "2", "3"]);
-    expect(nodes.map((node) => node.textContent?.includes(".md"))).toEqual([true, true, true]);
+    expect(nodes.map((node) => node.querySelector(".query-tree-entry")?.textContent?.endsWith(".md"))).toEqual([false, false, false]);
     expect(nodes[0].getAttribute("aria-setsize")).toBe("1");
     expect(nodes[1].getAttribute("aria-setsize")).toBe("1");
     expect(nodes[0].getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("says a note's name once, without .md, with its folder apart", async () => {
+    const named = { ...view, fields: [{ file: "name" as const }, "status"] };
+    dispose = render(() => <QueryTree view={named} rows={[row("Group/entry.md")]} edges={[]} focusedNote="Group/entry.md" />, root);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    const node = root.querySelector<HTMLElement>("[role='treeitem']")!;
+    expect(node.querySelector(".query-tree-entry")?.textContent).toBe("entry");
+    expect(node.querySelector(".query-tree-path")?.textContent).toBe("Group");
+    expect([...node.querySelectorAll(".query-tree-field-name")].map((name) => name.textContent)).toEqual(["status"]);
+    expect(node.getAttribute("aria-label")).not.toContain("name:");
   });
 
   it("offers inferred relations only when some exist, and marks them", async () => {
@@ -142,7 +154,7 @@ describe("QueryTree", () => {
       .filter((node) => node.querySelector(".query-tree-inferred"));
     expect(root.querySelectorAll("[role='treeitem']")).toHaveLength(3);
     expect(marked).toHaveLength(1);
-    expect(marked[0].textContent).toContain("group.md");
+    expect(marked[0].dataset.note).toBe("group.md");
     expect(marked[0].getAttribute("aria-label")).toContain("inferred by transitive");
     expect(marked[0].querySelector(".query-tree-inferred")!.getAttribute("title")).toContain("entry.md \u2192 item.md \u2192 group.md");
 
@@ -271,7 +283,7 @@ describe("QueryTree", () => {
     await new Promise((resolve) => setTimeout(resolve, 30));
 
     const nodes = [...root.querySelectorAll<HTMLElement>("[role='treeitem']")];
-    const itemRows = nodes.filter((node) => node.textContent?.includes("item.md"));
+    const itemRows = nodes.filter((node) => node.dataset.note === "item.md");
     expect(itemRows).toHaveLength(1);
     expect(itemRows[0].getAttribute("aria-level")).toBe("3");
     expect(itemRows[0].getAttribute("aria-label")).toContain("also under 1: Alpha.md");
