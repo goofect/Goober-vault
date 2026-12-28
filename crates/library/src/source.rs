@@ -109,6 +109,8 @@ pub struct RawDocument {
     pub html: String,
     pub dir: String,
     pub id_root: String,
+    /// Names are used as they are (ZIM), see `paths::link_target`.
+    pub exact_names: bool,
 }
 
 pub trait Source: Send {
@@ -196,14 +198,11 @@ pub(crate) fn article_from_html(
     dir: &str,
     id_root: &str,
     fallback_title: &str,
-    keep_link: fn(&str) -> bool,
+    exact_names: bool,
 ) -> ImportedArticle {
     let facts = crate::html::extract(html);
-    let redirect_to = facts
-        .refresh
-        .as_deref()
-        .and_then(|target| crate::paths::resolve(dir, target))
-        .map(|path| crate::paths::article_id(id_root, &path));
+    let target = |href: &str| crate::paths::link_target(dir, id_root, href, exact_names);
+    let redirect_to = facts.refresh.as_deref().and_then(target).map(|(_, id)| id);
     let title = facts
         .heading
         .clone()
@@ -212,9 +211,16 @@ pub(crate) fn article_from_html(
     let outgoing_links = facts
         .links
         .iter()
-        .filter_map(|href| crate::paths::resolve(dir, href))
-        .filter(|path| keep_link(path))
-        .map(|path| OutgoingLink::Article(crate::paths::article_id(id_root, &path)))
+        .filter_map(|href| target(href))
+        // A ZIM page has no extension to go by, so anything but an image may be a page.
+        .filter(|(path, _)| {
+            if exact_names {
+                crate::paths::image_type(path).is_none()
+            } else {
+                crate::paths::is_article_path(path)
+            }
+        })
+        .map(|(_, id)| OutgoingLink::Article(id))
         .collect();
     ImportedArticle {
         article_id,

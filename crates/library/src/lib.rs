@@ -542,6 +542,7 @@ impl Library {
                 work_id: info.id.clone(),
                 dir: document.dir,
                 id_root: document.id_root,
+                exact_names: document.exact_names,
             },
         );
         Ok(ArticleView {
@@ -610,7 +611,12 @@ impl Library {
     /// An image inside a work, for the reader: `(bytes, content type)`.
     pub fn asset(&self, work_id: &str, path: &str) -> Result<(Vec<u8>, &'static str)> {
         let info = self.work(work_id)?;
-        let path = paths::normalize(path)
+        let normalize = if info.format == SourceFormat::Zim {
+            paths::normalize_name
+        } else {
+            paths::normalize
+        };
+        let path = normalize(path)
             .ok_or_else(|| Error::InvalidRequest(format!("{path} is not a path in the work")))?;
         let content_type = paths::image_type(&path)
             .ok_or_else(|| Error::InvalidRequest(format!("{path} is not an image")))?;

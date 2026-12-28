@@ -21,7 +21,9 @@ const ZSTD: u8 = 5;
 
 pub(super) struct Dirent {
     pub namespace: u8,
-    pub path: String,
+    /// Raw, as the file sorts them.
+    pub path: Vec<u8>,
+    /// Empty when the entry has none of its own.
     pub title: String,
     pub target: Target,
 }
@@ -187,7 +189,7 @@ impl ZimFile {
         while low < high {
             let middle = low + (high - low) / 2;
             let entry = self.dirent(middle)?;
-            match (entry.namespace, entry.path.as_bytes()).cmp(&wanted) {
+            match (entry.namespace, entry.path.as_slice()).cmp(&wanted) {
                 std::cmp::Ordering::Less => low = middle + 1,
                 std::cmp::Ordering::Greater => high = middle,
                 std::cmp::Ordering::Equal => return Ok(Some(entry)),
@@ -281,9 +283,14 @@ impl ZimFile {
 
     fn decompressed(&mut self, index: u32, info: &Cluster) -> Result<&[u8]> {
         if self.last.as_ref().is_none_or(|(last, _)| *last != index) {
-            self.last = Some((index, None));
-            let data = self.decompress(index, info)?;
-            self.last = Some((index, Some(data)));
+            match self.decompress(index, info) {
+                Ok(data) => self.last = Some((index, Some(data))),
+                Err(error @ Error::WorkUnavailable(_)) => return Err(error),
+                Err(error) => {
+                    self.last = Some((index, None));
+                    return Err(error);
+                }
+            }
         }
         self.last
             .as_ref()
@@ -307,11 +314,19 @@ impl ZimFile {
         self.file
             .seek(SeekFrom::Start(info.start + 1))
             .map_err(|_| self.unavailable())?;
-        let input = BufReader::new((&self.file).take(compressed));
-        let decoder = zstd::stream::read::Decoder::with_buffer(input)
-            .map_err(malformed)?
-            .single_frame();
-        let data = read_limited(decoder, MAX_CLUSTER_BYTES, "a ZIM cluster")?;
+        let mut input = Watched {
+            inner: (&self.file).take(compressed),
+            failed: false,
+        };
+        let data = zstd::stream::read::Decoder::with_buffer(BufReader::new(&mut input))
+            .map_err(malformed)
+            .and_then(|decoder| {
+                read_limited(decoder.single_frame(), MAX_CLUSTER_BYTES, "a ZIM cluster")
+            });
+        if input.failed {
+            return Err(self.unavailable());
+        }
+        let data = data?;
         check_ratio("a ZIM cluster", compressed, data.len() as u64)?;
         Ok(data)
     }
@@ -324,6 +339,25 @@ impl ZimFile {
         hasher.update(&checksum);
         hasher.update(&self.len.to_le_bytes());
         Ok(hasher.finalize().to_hex().to_string())
+    }
+}
+
+/// Remembers that the file failed, not the data: a decoder reports both as I/O errors.
+struct Watched<'a> {
+    inner: std::io::Take<&'a File>,
+    failed: bool,
+}
+
+impl Read for Watched<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let read = self.inner.read(buffer);
+        match &read {
+            // The file ended before the cluster did.
+            Ok(0) => self.failed |= !buffer.is_empty() && self.inner.limit() > 0,
+            Err(error) => self.failed |= error.kind() != std::io::ErrorKind::Interrupted,
+            Ok(_) => {}
+        }
+        read
     }
 }
 
@@ -376,12 +410,8 @@ fn parse_dirent(bytes: &[u8]) -> Option<Dirent> {
     let title = parts.next()?;
     // A third part exists only when the title's NUL was found.
     parts.next()?;
-    let path = String::from_utf8_lossy(path).into_owned();
-    let title = if title.is_empty() {
-        path.clone()
-    } else {
-        String::from_utf8_lossy(title).into_owned()
-    };
+    let path = path.to_vec();
+    let title = String::from_utf8_lossy(title).into_owned();
     Some(Dirent {
         namespace,
         path,
@@ -444,7 +474,7 @@ mod tests {
         assert!(file.find(b'C', "Beta").unwrap().is_none());
         let redirect = file.find(b'C', "Delta_prime").unwrap().unwrap();
         assert_eq!(redirect.title, "Delta prime");
-        assert_eq!(file.resolve(redirect).unwrap().path, "Delta");
+        assert_eq!(file.resolve(redirect).unwrap().path, b"Delta");
     }
 
     #[test]
@@ -492,7 +522,7 @@ mod tests {
                 let Ok(entry) = file.dirent(index) else {
                     continue;
                 };
-                let _ = file.find(entry.namespace, &entry.path);
+                let _ = file.find(entry.namespace, &String::from_utf8_lossy(&entry.path));
                 if let Ok(Target::Content { cluster, blob, .. }) =
                     file.resolve(entry).map(|entry| entry.target)
                 {
@@ -519,6 +549,18 @@ mod tests {
         for _ in 0..2 {
             assert!(content(&mut file, "Alpha").is_err());
         }
+    }
+
+    #[test]
+    fn a_file_that_fails_mid_cluster_is_unavailable_and_is_read_again() {
+        let good = fixture().build();
+        let (_dir, path) = write(&good);
+        let mut file = ZimFile::open(&path).unwrap();
+        std::fs::write(&path, &good[..info_byte(&good, 1) + 3]).unwrap();
+        let entry = |file: &mut ZimFile| file.blob(1, 0);
+        assert_eq!(entry(&mut file).unwrap_err().code(), "work_unavailable");
+        std::fs::write(&path, &good).unwrap();
+        assert_eq!(entry(&mut file).unwrap(), b"<h1>Alpha</h1>");
     }
 
     #[test]

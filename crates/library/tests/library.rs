@@ -834,3 +834,47 @@ fn a_missing_zim_is_unavailable_and_keeps_its_index() {
     assert_eq!(error.code(), "work_unavailable");
     assert_eq!(search(&library, "alpha")[0].1, "Alpha");
 }
+
+#[test]
+fn zim_redirect_links_open_their_target() {
+    let fixture = Fixture::new();
+    let writer = ZimWriter::new()
+        .html("11", "11", 0, "eleven")
+        .html("Events", "Events", 0, "events")
+        .html("Q:_Are_We", "Q: Are We", 0, "q")
+        .html("Start", "Start", 0, r#"<a href="./Q:_Are_We">q</a>"#)
+        .redirect("9/11", "9/11", "Events")
+        .redirect("Alpha/Beta", "Another name", "Events");
+    let source = zim_work(&fixture.root, writer);
+    let library = fixture.open();
+    let id = add(&library, &source);
+    assert!(library.wait_idle(WAIT));
+    assert_eq!(library.list(None).unwrap()[0].skipped_entries, 0);
+    for path in ["9/11", "Alpha/Beta"] {
+        assert_eq!(library.article(&id, path).unwrap().article_id, "Events");
+    }
+    let link = notes_library::sanitize::ref_href(&id, "Q:_Are_We");
+    assert!(library.article(&id, "Start").unwrap().html.contains(&link));
+    assert_eq!(
+        library.article(&id, "Q:_Are_We").unwrap().title,
+        "Q: Are We"
+    );
+}
+
+#[test]
+fn a_redirect_names_one_article_even_when_ids_fold_alike() {
+    let fixture = Fixture::new();
+    let writer = ZimWriter::new()
+        .html("Sat", "Sat", 0, "day")
+        .html("SAT", "SAT", 0, "test")
+        .redirect("Exam", "Exam", "SAT");
+    let source = zim_work(&fixture.root, writer);
+    let library = fixture.open();
+    add(&library, &source);
+    assert!(library.wait_idle(WAIT));
+    let hits: Vec<String> = search(&library, "exam")
+        .into_iter()
+        .map(|hit| hit.1)
+        .collect();
+    assert_eq!(hits, ["SAT"]);
+}

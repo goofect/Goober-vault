@@ -25,6 +25,8 @@ pub struct DocumentPlace {
     /// The folder article IDs are relative to (an EPUB's package folder; empty for a
     /// folder of files).
     pub id_root: String,
+    /// See `RawDocument::exact_names`.
+    pub exact_names: bool,
 }
 
 /// The `ref:` link for an article.
@@ -94,12 +96,12 @@ fn rewrite_attribute<'u>(
             if value.starts_with(&format!("{REF_SCHEME}:")) {
                 return Some(Cow::Owned(value.to_string()));
             }
-            let path = paths::resolve(&place.dir, value)?;
-            let id = paths::article_id(&place.id_root, &path);
+            let (_, id) = paths::link_target(&place.dir, &place.id_root, value, place.exact_names)?;
             Some(Cow::Owned(ref_href(&place.work_id, &id)))
         }
         ("img", "src") => {
-            let path = paths::resolve(&place.dir, value)?;
+            let (path, _) =
+                paths::link_target(&place.dir, &place.id_root, value, place.exact_names)?;
             paths::image_type(&path)?;
             Some(Cow::Owned(asset_url(&place.work_id, &path)))
         }
@@ -117,6 +119,7 @@ mod tests {
             work_id: "reference-one".into(),
             dir: "OEBPS/Text".into(),
             id_root: "OEBPS".into(),
+            exact_names: false,
         }
     }
 

@@ -14,6 +14,9 @@ use crate::paths;
 /// The namespace that holds the articles and images, and the one that describes the work.
 const CONTENT: u8 = b'C';
 const METADATA: u8 = b'M';
+/// The most bytes the listed paths may take together. Entries may overlap or share text, so a
+/// small file could otherwise list far more than it holds. Scanning stops at four times this.
+const MAX_PATH_BYTES: usize = 256 * 1024 * 1024;
 
 pub struct ZimSource {
     file: RefCell<ZimFile>,
@@ -45,7 +48,7 @@ fn lookup(file: &mut ZimFile, namespace: u8, path: &str) -> Result<Dirent> {
 fn bytes_of(file: &mut ZimFile, entry: &Dirent) -> Result<Vec<u8>> {
     match entry.target {
         Target::Content { cluster, blob, .. } => file.blob(cluster, blob),
-        _ => Err(not_in_work(&entry.path)),
+        _ => Err(not_in_work(&name_of(entry))),
     }
 }
 
@@ -55,12 +58,17 @@ fn page_of(file: &mut ZimFile, entry: &Dirent) -> Result<String> {
             let bytes = bytes_of(file, entry)?;
             Ok(String::from_utf8_lossy(&bytes).into_owned())
         }
-        _ => Err(not_in_work(&entry.path)),
+        _ => Err(not_in_work(&name_of(entry))),
     }
 }
 
+fn name_of(entry: &Dirent) -> String {
+    String::from_utf8_lossy(&entry.path).into_owned()
+}
+
+/// The name as links spell it: ZIM names keep their extensions and may hold a colon.
 fn article_id(path: &str) -> String {
-    paths::article_id("", &paths::normalize(path).unwrap_or_default())
+    paths::normalize_name(path).unwrap_or_default()
 }
 
 fn read_meta(file: &mut ZimFile, stem: &str) -> SourceMeta {
@@ -94,8 +102,13 @@ impl ZimSource {
     }
 
     /// Articles in cluster order, so each indexing pass decompresses a cluster once, then the
-    /// redirects. More than `limit` of them is refused.
-    fn entries_up_to(&mut self, limit: usize, hash: bool) -> Result<Vec<SourceEntry>> {
+    /// redirects. More than `limit` of them, or more than `path_bytes` of paths, is refused.
+    fn entries_up_to(
+        &mut self,
+        limit: usize,
+        path_bytes: usize,
+        hash: bool,
+    ) -> Result<Vec<SourceEntry>> {
         let file = self.file.get_mut();
         let hash = if hash {
             file.identity()?
@@ -105,14 +118,35 @@ impl ZimSource {
         let mut articles = Vec::new();
         let mut redirects = Vec::new();
         let mut readable = HashSet::new();
+        let mut previous: Option<(u8, Vec<u8>)> = None;
+        let (mut listed, mut scanned) = (0, 0usize);
         for index in 0..file.entry_count() {
             let entry = file.dirent(index)?;
-            if entry.namespace != CONTENT
-                || entry.path.contains('\u{fffd}')
-                || paths::normalize(&entry.path).is_none()
-            {
+            // Sorted and unique, or lookups miss entries and one entry could be listed
+            // millions of times.
+            let order = (entry.namespace, entry.path.clone());
+            if previous.as_ref().is_some_and(|previous| *previous >= order) {
+                return Err(Error::Malformed(
+                    "ZIM: entries are out of order or repeated".into(),
+                ));
+            }
+            previous = Some(order);
+            scanned = scanned.saturating_add(entry.path.len());
+            if entry.namespace == CONTENT {
+                listed += entry.path.len();
+            }
+            if listed > path_bytes || scanned > path_bytes.saturating_mul(4) {
+                return Err(Error::LimitExceeded(
+                    "the paths in the ZIM file are too long".into(),
+                ));
+            }
+            let Ok(path) = std::str::from_utf8(&entry.path) else {
+                continue;
+            };
+            if entry.namespace != CONTENT || paths::normalize_name(path).is_none() {
                 continue;
             }
+            let path = path.to_string();
             match entry.target {
                 Target::Content {
                     mime,
@@ -123,7 +157,7 @@ impl ZimSource {
                     if readable.insert(cluster) {
                         file.check_cluster(cluster)?;
                     }
-                    articles.push((cluster, blob, entry.path));
+                    articles.push((cluster, blob, path));
                 }
                 Target::Redirect(target) if target < file.entry_count() => {
                     let leads_to_page = match file.dirent(target)?.target {
@@ -132,7 +166,7 @@ impl ZimSource {
                         Target::Other => false,
                     };
                     if leads_to_page {
-                        redirects.push(entry.path);
+                        redirects.push(path);
                     }
                 }
                 _ => {}
@@ -168,34 +202,36 @@ impl Source for ZimSource {
     }
 
     fn entries(&mut self, hash: bool) -> Result<Vec<SourceEntry>> {
-        self.entries_up_to(MAX_ENTRIES, hash)
+        self.entries_up_to(MAX_ENTRIES, MAX_PATH_BYTES, hash)
     }
 
     fn read_article(&mut self, key: &str) -> Result<ImportedArticle> {
         let file = self.file.get_mut();
         let entry = file.find(CONTENT, key)?.ok_or_else(|| not_in_work(key))?;
         if let Target::Redirect(_) = entry.target {
-            let title = entry.title.clone();
+            let title = match entry.title.as_str() {
+                "" => key.to_string(),
+                title => title.to_string(),
+            };
             let target = file.resolve(entry)?;
             return match target.target {
                 Target::Content { mime, .. } if is_page(file, mime) => Ok(ImportedArticle {
                     article_id: article_id(key),
                     title,
-                    redirect_to: Some(article_id(&target.path)),
+                    redirect_to: Some(article_id(&name_of(&target))),
                     ..ImportedArticle::default()
                 }),
                 _ => Err(not_in_work(key)),
             };
         }
         let html = page_of(file, &entry)?;
-        Ok(super::article_from_html(
-            &html,
-            article_id(key),
-            paths::parent(key),
-            "",
-            &entry.title,
-            |path| paths::image_type(path).is_none(),
-        ))
+        let mut article =
+            super::article_from_html(&html, article_id(key), paths::parent(key), "", key, true);
+        // The file's own title names the article; a heading is often only its first section.
+        if !entry.title.is_empty() {
+            article.title = entry.title;
+        }
+        Ok(article)
     }
 
     fn read_document(&mut self, key: &str) -> Result<RawDocument> {
@@ -203,8 +239,9 @@ impl Source for ZimSource {
         let entry = lookup(file, CONTENT, key)?;
         Ok(RawDocument {
             html: page_of(file, &entry)?,
-            dir: paths::parent(&entry.path).to_string(),
+            dir: paths::parent(&name_of(&entry)).to_string(),
             id_root: String::new(),
+            exact_names: true,
         })
     }
 
@@ -241,10 +278,17 @@ mod tests {
     fn links_keep_extensionless_colon_and_encoded_paths() {
         let body = r#"<a href="./Delta">d</a><a href="./Alpha:_Beta">c</a>
             <a href="./Caf%C3%A9">e</a><a href="./_assets_/pic.png">i</a>
-            <a href="https://example.org/">far</a>"#;
+            <a href="https://example.org/">far</a><a href="./Index.html">x</a>
+            <a href="./Q:_Are_We">q</a>"#;
         let (_dir, mut source) = open(ZimWriter::new().html("Alpha", "Alpha", 0, body));
         let links = source.read_article("Alpha").unwrap().outgoing_links;
-        let expected = ["Delta", "Alpha:_Beta", "Caf\u{e9}"];
+        let expected = [
+            "Delta",
+            "Alpha:_Beta",
+            "Caf\u{e9}",
+            "Index.html",
+            "Q:_Are_We",
+        ];
         assert_eq!(
             links,
             expected.map(|id| OutgoingLink::Article(id.to_string()))
@@ -277,7 +321,7 @@ mod tests {
                 .html("Alpha", "Alpha", 0, "a")
                 .html("Delta", "Delta", 0, "d"),
         );
-        let error = source.entries_up_to(1, false).unwrap_err();
+        let error = source.entries_up_to(1, 1024, false).unwrap_err();
         assert_eq!(error.code(), "source_limit_exceeded", "{error}");
     }
 
@@ -291,5 +335,55 @@ mod tests {
             b"<h1>Alpha</h1><p>\xff</p>",
         ));
         assert_eq!(source.read_article("Alpha").unwrap().title, "Alpha");
+    }
+
+    #[test]
+    fn drive_like_and_dotted_names_are_kept_as_they_are() {
+        let (_dir, mut source) = open(
+            ZimWriter::new()
+                .html("Q:_Are_We", "Q: Are We", 0, "q")
+                .html("Alpha.html", "Alpha page", 0, "p")
+                .html("Alpha", "Alpha", 0, "a"),
+        );
+        assert_eq!(
+            keys(source.entries(false).unwrap()),
+            ["Alpha", "Alpha.html", "Q:_Are_We"]
+        );
+        let ids = ["Q:_Are_We", "Alpha.html", "Alpha"]
+            .map(|key| source.read_article(key).unwrap().article_id);
+        assert_eq!(ids, ["Q:_Are_We", "Alpha.html", "Alpha"]);
+    }
+
+    #[test]
+    fn the_entry_title_beats_a_heading() {
+        let (_dir, mut source) = open(
+            ZimWriter::new()
+                .html("Alpha", "Alpha", 0, "<title>x</title><h2>History</h2>")
+                .html("Beta", "", 0, "<h1>Heading</h1>"),
+        );
+        assert_eq!(source.read_article("Alpha").unwrap().title, "Alpha");
+        assert_eq!(source.read_article("Beta").unwrap().title, "Heading");
+    }
+
+    #[test]
+    fn repeated_or_unsorted_paths_are_refused() {
+        let (_dir, mut source) = open(
+            ZimWriter::new()
+                .html("Alpha", "Alpha", 0, "a")
+                .html("Alpha", "Alpha", 0, "a"),
+        );
+        let error = source.entries(false).unwrap_err();
+        assert_eq!(error.code(), "malformed_source", "{error}");
+    }
+
+    #[test]
+    fn too_many_path_bytes_are_refused() {
+        let (_dir, mut source) = open(
+            ZimWriter::new()
+                .html("Alpha", "Alpha", 0, "a")
+                .html("Delta", "Delta", 0, "d"),
+        );
+        let error = source.entries_up_to(10, 8, false).unwrap_err();
+        assert_eq!(error.code(), "source_limit_exceeded", "{error}");
     }
 }

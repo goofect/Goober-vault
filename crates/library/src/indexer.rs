@@ -241,8 +241,12 @@ pub(crate) fn index_work(shared: &Shared, id: &str) -> Result<Outcome> {
                 Ok(article) => match &article.redirect_to {
                     Some(target) => {
                         run.index.insert_entry(&entry.key, &entry.hash)?;
-                        run.index
-                            .insert_redirect(&entry.key, &article.title, target)?;
+                        run.index.insert_redirect(
+                            &entry.key,
+                            &article.article_id,
+                            &article.title,
+                            target,
+                        )?;
                     }
                     None => {
                         run.index.insert_entry(&entry.key, &entry.hash)?;
