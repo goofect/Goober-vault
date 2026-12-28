@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack } 
 import type { QueryRow, SavedViewField, SavedViewGroup, SavedViewResult } from "../../host";
 import { errorText, host } from "../../host";
 import { openNote, state } from "../../state/vault";
-import { BoardColumns, mergeBoardGroups } from "../views/QueryBoard";
+import { BoardColumns, keptColumns, mergeBoardGroups } from "../views/QueryBoard";
 import { rowMenu } from "../views/rowMenu";
 import { createCardMoves, movableField, writeCardMove } from "../views/boardDrag";
 import { PanelNotice } from "../states/PanelNotice";
@@ -25,10 +25,6 @@ type PanelState =
   };
 
 const PAGE_SIZE = 100;
-
-function groupKey(value: unknown): string {
-  return JSON.stringify(value) ?? String(value);
-}
 
 function groupLabel(value: unknown): string {
   if (value === null || value === undefined) return "No value";
@@ -161,18 +157,17 @@ export function BoardPanel(props: {
     }
   }
 
-  const columns = createMemo(() => {
+  const columns = keptColumns(createMemo(() => {
     const current = panel();
     if (current.status !== "ready") return [];
     const byId = new Map(current.rows.map((row) => [row.entity_id, row]));
     return current.groups.map((group) => ({
-      key: groupKey(group.value),
       value: group.value,
       label: groupLabel(group.value),
       count: group.entity_ids.length,
       rows: rowsForGroup(group, byId),
     }));
-  });
+  }));
   const ready = createMemo(() => {
     const current = panel();
     return current.status === "ready" ? current : undefined;

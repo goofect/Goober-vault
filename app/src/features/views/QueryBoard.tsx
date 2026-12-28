@@ -45,7 +45,25 @@ export function mergeBoardGroups(current: readonly SavedViewGroup[], added: read
       ? { ...group, entity_ids: [...new Set([...previous.entity_ids, ...group.entity_ids])] }
       : { ...group, entity_ids: [...group.entity_ids] });
   }
-  return [...groups.values()];
+  // A value first met on a later page still goes before the notes without one.
+  return [...groups.values()].sort((left, right) => Number(left.value == null) - Number(right.value == null));
+}
+
+/** The columns a board draws: those it has, and any emptied since it was opened, each where it
+ *  was, so a card can be moved back. */
+export function keptColumns(columns: () => readonly BoardColumnData[]) {
+  return createMemo<BoardColumnData[]>((previous) => {
+    const next = [...columns()];
+    if (next.length === 0) return next;
+    let after = 0;
+    for (const column of previous) {
+      const key = groupKey(column.value);
+      const found = next.findIndex((candidate) => groupKey(candidate.value) === key);
+      if (found >= 0) after = found + 1;
+      else next.splice(after++, 0, { ...column, count: 0, rows: [] });
+    }
+    return next;
+  }, []);
 }
 
 function boardColumns(
@@ -315,7 +333,7 @@ export function QueryBoard(props: {
   /** Present when cards can be moved to another column. */
   onMove?: (row: QueryRow, value: unknown) => void;
 }) {
-  const columns = createMemo(() => boardColumns(props.view, props.groups, props.rows));
+  const columns = keptColumns(createMemo(() => boardColumns(props.view, props.groups, props.rows)));
   const fields = () => props.view.fields;
   const readOnly = () => props.readOnly ?? false;
   const board = () => props.boardKey ?? "";
