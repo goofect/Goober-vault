@@ -179,7 +179,7 @@ The app writes no theme and no layout on its own (`REQ-WRK-50`), so a new folder
 
 One note fills a note space, as before. Asking for a new tab keeps the note in front and opens the other beside it (`REQ-WRK-51`). The row of tabs sits above the bar over the note and shows from two tabs on. Opening a note that already has a tab goes to that tab. Trashing the note in front shows the tab beside it, as closing its tab does.
 
-A name that cannot be taken, such as one already in use, is not lost: Enter in a tree row's rename field or in a note's title leaves what was typed there with the reason under it. Escape keeps the old name.
+A name that cannot be taken, such as one already in use, is not lost: Enter in a tree row's rename field or in a note's title leaves what was typed there with the reason under it. Escape keeps the old name. Opening another note drops a title's reason. If the title was left by a click elsewhere, or is refused after another note opened, the status bar says so then.
 
 | Do this | And this happens |
 | --- | --- |
