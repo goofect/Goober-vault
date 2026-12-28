@@ -11,7 +11,7 @@ import {
   visibleCanvasNodes,
   zoomedScroll,
 } from "./viewport";
-import { edgeArrows, visibleDrawnEdges } from "./viewport";
+import { edgeArrows, joinParallelLabels, visibleDrawnEdges } from "./viewport";
 
 const card = (id: string, fields: Partial<CanvasNode> = {}): CanvasNode => ({
   id,
@@ -104,5 +104,16 @@ describe("an arrow drawn in the canvas", () => {
     expect([edge!.x1, edge!.y1, edge!.x2, edge!.y2]).toEqual([100, 50, 300, 50]);
     expect(edge!.edge.predicate).toBe("owner");
     expect(edgeArrows(edge!)).toEqual({ start: true, end: false });
+  });
+});
+
+describe("lines between the same two cards", () => {
+  it("writes one joined label for both directions of a pair", () => {
+    const edge = (from: string, to: string, predicate: string) => ({
+      edge: { source: from, target: to, predicate, origins: [] },
+      source: card(from), target: card(to), x1: 0, y1: 0, x2: 1, y2: 1, labelX: 0, labelY: 0,
+    });
+    const joined = joinParallelLabels([edge("a", "b", "parent"), edge("a", "c", "blocks"), edge("b", "a", "related"), edge("a", "b", "related")]);
+    expect(joined.map((line) => line.label)).toEqual(["", "blocks", "", "parent, related"]);
   });
 });

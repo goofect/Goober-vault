@@ -24,6 +24,8 @@ export interface PositionedCanvasEdge {
   y2: number;
   labelX: number;
   labelY: number;
+  /** What is written at the middle of the line, when it is not just the predicate. */
+  label?: string;
   /** An arrow drawn in the canvas itself, not a relation between notes. */
   drawn?: CanvasEdge;
 }
@@ -149,6 +151,20 @@ export function visibleDrawnEdges(
     const edge: SavedViewEdge = { source: source.id, target: target.id, predicate: drawn.label ?? "", origins: [] };
     return place(edge, source, target).map((positioned) => ({ ...positioned, drawn }));
   });
+}
+
+/** Lines between the same two cards lie on top of each other, so the last one drawn carries
+ *  every name and the others none. */
+export function joinParallelLabels(edges: readonly PositionedCanvasEdge[]): PositionedCanvasEdge[] {
+  const pair = (edge: PositionedCanvasEdge) => JSON.stringify([edge.source.id, edge.target.id].sort());
+  const names = new Map<string, Set<string>>();
+  for (const edge of edges) {
+    const set = names.get(pair(edge)) ?? new Set<string>();
+    if (edge.edge.predicate) set.add(edge.edge.predicate);
+    names.set(pair(edge), set);
+  }
+  const last = new Map(edges.map((edge) => [pair(edge), edge]));
+  return edges.map((edge) => ({ ...edge, label: last.get(pair(edge)) === edge ? [...names.get(pair(edge))!].join(", ") : "" }));
 }
 
 /** Draws each edge from border to border between two cards' centres, dropping those off screen. */
