@@ -1571,9 +1571,9 @@ A tree panel MUST root at its reference note, and a note with several parents MU
 
 #### REQ-VUE-10: Panel adjustments stay local until saved
 
-Column and sort changes MUST persist per panel in `workspace-state.json` and change the view only through "Save as view".
+Column and sort changes MUST persist per panel in `workspace-state.json` and change the view only through "Save as view". Rows equal under the sort MUST be ordered by name, then path.
 
-- **Done when:** `column_overrides_apply_to_a_saved_view_and_keep_its_own_fields_as_defaults` passes, as do the column and sort cases in `app/src/features/views`.
+- **Done when:** `column_overrides_apply_to_a_saved_view_and_keep_its_own_fields_as_defaults` and `saved_view_rows_with_equal_values_are_ordered_by_name_then_path` pass, as do the column and sort cases in `app/src/features/views`.
 - **Approval:** approved
 - **Detail:** [Queries and views](spec/queries-and-views.md#saved-views)
 

@@ -203,7 +203,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-VUE-07 | verified | `in_memory_panel_defaults_keep_intrinsic_fields_typed_and_refresh_modified_stat` (CI) |
 | REQ-VUE-08 | verified | `saved_tree_defaults_use_predicate_depth_and_fall_back_to_twelve`, `tree_panel_depth_defaults_to_the_predicate_limit`, `a_tree_panel_that_follows_focus_needs_no_source` (CI) |
 | REQ-VUE-09 | verified | `saved_tree_view_expands_a_focused_note_through_declared_inverse_edges`, the multiple-parent cases in `QueryTree.test.tsx` (CI) |
-| REQ-VUE-10 | verified | `column_overrides_apply_to_a_saved_view_and_keep_its_own_fields_as_defaults`, the column and sort cases in `app/src/features/views` (`SavedViewPanel.test.tsx`) (CI) |
+| REQ-VUE-10 | verified | `column_overrides_apply_to_a_saved_view_and_keep_its_own_fields_as_defaults`, `saved_view_rows_with_equal_values_are_ordered_by_name_then_path`, the column and sort cases in `app/src/features/views` (`SavedViewPanel.test.tsx`) (CI) |
 | REQ-VUE-11 | verified | `fenced_view_blocks_run_from_live_and_static_editor_sessions`, `a_saved_view_id_stands_alone_on_one_line`, `live_view_block_requests_carry_the_core_note_revision_and_ordinal` (CI) |
 | REQ-VUE-12 | verified | "draws a static block read-only, capped at its row limit, and counts the rest" (`ViewBlock.test.tsx`), and `viewBlocks.static.test.ts` for the 20-row page request (CI) |
 | REQ-VUE-13 | verified | `saved_view_drop_and_connect_use_revision_checked_property_patches`, `racing_saved_view_connections_do_not_overwrite_each_other` (CI) |
