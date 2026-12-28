@@ -6,7 +6,7 @@ import { setSidebarHidden, toggleSidebar } from "./features/sidebar/sidebarState
 import { openCommandPalette } from "./features/commands/paletteState";
 import { openLibrary, toggleLibrary } from "./features/library/state";
 import { openConstructorCreation } from "./features/constructors/actions";
-import { openDefineRelation, openDefineType } from "./features/definitions/dialogState";
+import { openDefineRelation, openDefineType, setCoverageRequest } from "./features/definitions/dialogState";
 import { setInsertViewOpen } from "./features/views/insertViewState";
 import { extensionCommandIds, extensionCommands, refreshExtensions } from "./features/extensions/registry";
 import { editorSessionFor } from "./features/editor/registry";
@@ -336,6 +336,11 @@ export const commands: Command[] = [
   { id: "constructor.choose", title: "Create note with constructor", run: () => openConstructorCreation() },
   { id: "view.insert", title: "Insert a view (table, list, board, tree or graph)", run: () => { if (state.current && !state.readOnly) setInsertViewOpen(true); } },
   { id: "relation.define", title: "Define a relation", run: () => { if (!state.readOnly) openDefineRelation(); } },
+  { id: "mapping.coverage", title: "RDF coverage", run: () => {
+    if (!state.info) return;
+    void host.mappingCoverage().then(setCoverageRequest)
+      .catch((error: unknown) => setState("error", `RDF coverage could not be read: ${errorText(error)}`));
+  } },
   { id: "show-relations", title: "Show relations", run: () => { if (state.info) window.dispatchEvent(new Event("relations:open")); } },
   { id: "type.define", title: "Make a type from this note", run: makeTypeFromNote },
   { id: "note.copy_id", title: "Copy note ID", run: () => void import("./features/commands/noteName").then((m) => m.copyNoteName("id")) },
@@ -366,7 +371,7 @@ const WRITING_COMMANDS = new Set(["relation.define", "type.define", "new-note", 
 /** Commands the palette leaves out, since another listed one does the same. Keys and vaults'
  *  keymaps can still name them. */
 const UNLISTED = /^(side\.left|css\.free_form\.(enable|disable)|status\.(top|bottom|hide|reset|toggle\..*))$/;
-const NEEDS_VAULT = new Set(["note.open", "search", "new-note", "new-folder", "constructor.choose", "relation.define", "show-relations", "migration.run", "status.menu", "css.free_form.toggle"]);
+const NEEDS_VAULT = new Set(["note.open", "search", "new-note", "new-folder", "constructor.choose", "relation.define", "mapping.coverage", "show-relations", "migration.run", "status.menu", "css.free_form.toggle"]);
 const NEEDS_NOTE = new Set(["tab.close", "focus-note", "note.properties", "note.page.add", "note.page.break", "note.folders", "style.maker.open",
   "type.define", "note.copy_id", "note.copy_uri", "view.insert", "inspector.fill_properties", "block.make_portable", "block.extract_to_note"]);
 const NEEDS_TABS = new Set(["tab.next", "tab.previous", "tab.move_right", "tab.move_left"]);

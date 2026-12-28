@@ -1,7 +1,7 @@
 //! Rendering notes, reading their source, and identity lookups.
 
 use super::*;
-use crate::mapping::{Mapped, Mapping, NoteName};
+use crate::mapping::{Coverage, Mapped, Mapping, NoteName, coverage};
 
 impl VaultSession {
     pub fn render_note(&self, path: &str) -> Result<RenderedNote> {
@@ -160,6 +160,19 @@ impl VaultSession {
         Ok(Mapped::new(&mapping, &predicates, &facts)
             .note_name(&note.id)
             .cloned())
+    }
+
+    /// What RDF export has no term for and leaves out, from the index. Reads only (ONT-44).
+    pub fn mapping_coverage(&self) -> Result<Coverage> {
+        let _published = self.shared.published.read().unwrap();
+        let root = &self.shared.root;
+        let mapping = Mapping::load(root)?;
+        let predicates = crate::predicates::PredicateRegistry::load(root)
+            .map_err(|error| Error::Catalog(error.to_string()))?;
+        let types = crate::metadata::SchemaRegistry::load(root)?.note_type_ids();
+        let mut facts = self.shared.reader.lock().unwrap().mapping_facts(false)?;
+        facts.correspondences = crate::correspondences::Correspondences::load(root);
+        Ok(coverage(&mapping, &predicates, &facts, &types))
     }
 
     /// Resolves a pinned layout note ID to its current indexed path without minting or

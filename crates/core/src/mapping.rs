@@ -13,7 +13,9 @@ use crate::correspondences::{Correspondence, Correspondences};
 use crate::predicates::PredicateRegistry;
 use crate::{Error, Result};
 
+mod coverage;
 mod vocabulary;
+pub use coverage::{Coverage, CoverageGroup, CoverageItem, coverage};
 pub(crate) use vocabulary::percent_encode;
 pub use vocabulary::{DEFAULT_BASE, SKOS, load_rdf_maps};
 
@@ -493,9 +495,10 @@ impl<'a> Mapped<'a> {
             }
             let types = rule
                 .map(|rule| {
+                    let what = format!("Type '{}'", rule.schema);
                     rule.types
                         .iter()
-                        .filter_map(|term| mapping.declared_iri(term, &note.path, &mut report))
+                        .filter_map(|term| mapping.declared_iri(term, &what, &mut report))
                         .collect()
                 })
                 .unwrap_or_default();
