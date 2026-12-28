@@ -44,5 +44,5 @@ describe("interface wording", () => {
     expect(files.length).toBeGreaterThan(80);
     const found = files.flatMap((file) => offending(readFileSync(`src/${file}`, "utf8")).map((text) => `${file}: ${text}`));
     expect(found).toEqual([]);
-  });
+  }, 30_000); // it parses every source file, slow on a loaded machine
 });
