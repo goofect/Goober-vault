@@ -495,9 +495,10 @@ impl<'a> Mapped<'a> {
             }
             let types = rule
                 .map(|rule| {
+                    let what = format!("Type '{}'", rule.schema);
                     rule.types
                         .iter()
-                        .filter_map(|term| mapping.declared_iri(term, &note.path, &mut report))
+                        .filter_map(|term| mapping.declared_iri(term, &what, &mut report))
                         .collect()
                 })
                 .unwrap_or_default();
