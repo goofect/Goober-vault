@@ -839,14 +839,16 @@ describe("mounted live mirrors", () => {
     const lease = acquireSession("vault-move", "Target.md", () => { throw new Error("target session should already be open"); }, () => {});
 
     try {
-      expect(container.textContent).toContain("target ^move");
+      const shown = () => container.querySelector(".cm-content")?.textContent ?? "";
+      expect(shown()).toContain("target");
+      expect(shown()).not.toContain("^move");
       const movedRevision = externalWrite("Target.md", "New preface\n\nMiddle\n\n- [ ] moved ^move\nAfter\n");
       await lease.session.handleEvent({ type: "file_changed", path: "Target.md", revision: movedRevision });
-      for (let attempt = 0; attempt < 30 && !container.textContent?.includes("moved ^move"); attempt++) {
+      for (let attempt = 0; attempt < 30 && !shown().includes("moved"); attempt++) {
         await new Promise((resolve) => setTimeout(resolve, 0));
       }
       expect(files.get("Target.md")).toContain("- [ ] moved ^move");
-      expect(container.textContent).toContain("moved ^move");
+      expect(shown()).toContain("moved");
 
       const removedRevision = externalWrite("Target.md", "New preface\n\nMiddle\n\nAfter\n");
       await lease.session.handleEvent({ type: "file_changed", path: "Target.md", revision: removedRevision });

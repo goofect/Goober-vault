@@ -390,7 +390,8 @@ export async function openNote(path: string, line: number | null = null, via: st
   const entry = id === undefined ? undefined : state.entries[id];
   if (!entry) return;
   if (entry.kind !== "note") {
-    setState("notice", `${entry.name} is not a note. Attachments open in a later stage.`);
+    if (/\.canvas$/i.test(entry.name)) void import("../features/canvas/transfer").then((m) => m.offerCanvas(entry.path));
+    else setState("notice", `${entry.name} is not a note. Attachments open in a later stage.`);
     return;
   }
   // Asking for the same line again must scroll to it again.

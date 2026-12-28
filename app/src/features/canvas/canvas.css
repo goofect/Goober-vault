@@ -7,6 +7,22 @@
     height: 100%;
   }
 
+  /* An imported canvas, over the window. */
+  [data-dialog="canvas"][open] {
+    display: grid;
+    grid-template-rows: auto auto minmax(0, 1fr);
+    width: min(90vw, 80rem);
+    height: 85vh;
+    max-width: none;
+  }
+
+  [data-dialog="canvas"] > header {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space);
+  }
+
   /* The toolbar has a row of its own, so it never covers a card. */
   .spatial-canvas-stage {
     position: relative;

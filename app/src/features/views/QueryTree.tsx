@@ -129,7 +129,7 @@ function treeBranches(
   };
   const takesPart = (path: string) =>
     [stored, guessed].some((links) => links.children.has(path) || links.parents.has(path));
-  if (wholeWhenUnrelated && !takesPart(focusedNote)) {
+  if (wholeWhenUnrelated && !(takesPart(focusedNote) && rowsByPath.has(focusedNote))) {
     // The note is outside the relation, so the whole of it is drawn: the notes with
     // nothing above them first, then anything only a loop holds.
     const related = [...rowsByPath.keys()].filter(takesPart).sort(comparePaths);

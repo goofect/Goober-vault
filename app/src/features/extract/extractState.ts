@@ -24,5 +24,7 @@ export function suggestedTitle(line: string): string {
     .replace(/\s+\^[A-Za-z0-9-]+\s*$/, "")
     .replace(/[\\/\r\n]+/g, " ")
     .trim()
-    .slice(0, 80);
+    .slice(0, 80)
+    // A sentence's full stop would double up in the file name.
+    .replace(/[.\s]+$/, "");
 }
