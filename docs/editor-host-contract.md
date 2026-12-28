@@ -86,13 +86,13 @@ Code: `app/src/features/editor/`. The editor calls the host only through `Editor
   close (text is never dropped).
 - Drafts: a note in conflict writes `draft_put` while it is open and when it is left;
   opening a folder lists `draft_list` under *Not saved*; reopening the note reads
-  `draft_read` and restores it as a conflict; `draft_delete` runs only once that text is
+  `draft_read` before the note, so nothing is typed ahead of it, and restores it as a conflict; `draft_delete` runs only once that text is
   saved or discarded.
 - Links: a click on a formatted `[[wikilink]]` or `[text](path)` follows it; on the line
   being edited (syntax visible) Mod-click or Mod-Enter does.
 - Live preview is decorations only (`livePreview.ts`, `blocks.ts`); the text saved is
   exactly the text typed. Edits come only from deliberate clicks: a task checkbox
-  (`[ ]` ↔ `[x]`) and the properties panel, which rewrites only that property's lines.
+  (`[ ]` ↔ `[x]`, or Mod-L), Mod-B and Mod-I, and the properties panel, which rewrites only that property's lines.
 - Drawn: headings, emphasis, highlight, code, links, wikilinks, tags (click: search),
   comments, footnotes, quotes, callouts, bullet/numbered/task lists (hanging indent),
   rules, tables, inline and block math (KaTeX, loaded on first use), front matter as
@@ -147,8 +147,10 @@ UI behaviour this relies on:
   changed) is shown as an error and the list is read again.
 - A save that succeeded is never turned into an error by catalog trouble; the trouble is an
   `index_failed` event.
-- `pickFolder(title)` takes a title so the import, export and backup dialogs say what the
-  folder is for.
+- `pickFolder(title)` and `pickFile(title, extensions)` call the Host commands `pick_folder`
+  and `pick_file`, which open the dialog and remember the choice; the title says what it is
+  for. `vaultImport`, `vaultExportObsidian`, `vaultBackupWorkspace`, `vaultRestoreDrafts`,
+  `canvasImport` and `extensionExport` refuse other paths with `invalid_input`.
 - After a clean import the imported folder is opened; any `mismatched` file stops that and
   is shown as an error. Reports stay in the status bar until closed.
 - There are no named or built-in workspace modes. Block-ID lookups

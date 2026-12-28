@@ -251,7 +251,8 @@ Learn these. The rulebook's [glossary](implementation-roadmap.md#glossary) has m
 - **Panel**: one region of the window. It has a `kind` (`editor`,
   `file_tree`, `record`, `list`, `table`, `board`, `tree`, `canvas`,
   `diagnostics`, or `placeholder`), and, depending on the kind, a `source`
-  (what notes it shows) or the note it follows.
+  (what notes it shows) or the note it follows. A following panel shows the
+  note of the last focused editor, without taking the keyboard.
 - **Session**: the one editing state per note: its text revision,
   its stream of changes, its undo history. Several views of a note share it.
 - **Mirror**: an editor view of a note or of a single block of it, bound to
