@@ -369,12 +369,15 @@
   }
   .query-tree-item[aria-selected="true"] { background: var(--selection); box-shadow: inset 3px 0 var(--accent); }
   .query-tree-disclosure { @apply text-center text-fg-muted; }
-  /* One line each: what does not fit wraps out of sight whole, never as a fragment. */
-  .query-tree-entry-group, .query-tree-fields { @apply flex min-w-0 flex-wrap content-start items-baseline overflow-hidden; column-gap: calc(2 * var(--space)); line-height: 1.25; block-size: 1.25em; }
+  /* One line each: a folder or field that does not fit wraps out of sight whole, never as a fragment.
+     The marks after the name stay in view, and the name gives way to them. */
+  .query-tree-title, .query-tree-fields { @apply flex min-w-0 flex-wrap content-start items-baseline overflow-hidden; column-gap: calc(2 * var(--space)); line-height: 1.25; block-size: 1.25em; }
+  .query-tree-entry-group { @apply flex min-w-0 items-baseline; column-gap: calc(2 * var(--space)); }
+  .query-tree-title { min-inline-size: 3ch; }
   .query-tree-entry { @apply max-w-full shrink-0 overflow-hidden text-ellipsis whitespace-nowrap font-semibold; }
   .query-tree-path { @apply max-w-full overflow-hidden text-ellipsis whitespace-nowrap text-label text-fg-muted; }
-  .query-tree-also-under { @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap rounded-md border border-line px-1 text-label text-fg-muted; }
-  .query-tree-inferred { @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap rounded-md border border-dashed border-line px-1 text-label text-fg-muted; }
+  .query-tree-also-under { @apply shrink-0 whitespace-nowrap rounded-md border border-line px-1 text-label text-fg-muted; }
+  .query-tree-inferred { @apply shrink-0 whitespace-nowrap rounded-md border border-dashed border-line px-1 text-label text-fg-muted; }
   .query-tree-inferred-toggle { @apply flex shrink-0 items-center gap-2 border-b border-line px-2 py-1 text-label text-fg-muted; }
   .query-tree-field { @apply flex min-w-0 items-baseline gap-1 overflow-hidden; }
   .query-tree-field-name { @apply shrink-0 text-label text-fg-muted; }
