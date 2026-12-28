@@ -1094,7 +1094,7 @@ where
             &mut context,
         )?;
         // The note's formulas, so `where` reads a formula field the view does not show.
-        let mut engine = self.schema_formula_engine(&file_id)?;
+        let mut engine = self.schema_formula_engine(&file_id, row.block_id.as_deref())?;
         engine.insert_program("__view_where", source.clone());
         let result = engine.evaluate("__view_where", &data)?;
         if super::view_rows::view_source_unjudged(&result) {

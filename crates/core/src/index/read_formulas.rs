@@ -126,7 +126,7 @@ where
                     exclude_shape_diagnostics: false,
                     known_properties,
                 };
-                let fields = self.schema_formulas(&file_id)?;
+                let fields = self.schema_formulas(&file_id, block_id.as_deref())?;
                 let roots = request
                     .formula_ids
                     .iter()
@@ -146,12 +146,17 @@ where
                 let formulas = if request.formula_ids.is_empty() {
                     BTreeMap::new()
                 } else {
-                    self.evaluate_formulas(&file_id, &request.formula_ids, &data)?
+                    self.evaluate_formulas(
+                        &file_id,
+                        block_id.as_deref(),
+                        &request.formula_ids,
+                        &data,
+                    )?
                 };
                 let rules = if visual_rules.rules.is_empty() {
                     None
                 } else {
-                    let mut engine = self.schema_formula_engine(&file_id)?;
+                    let mut engine = self.schema_formula_engine(&file_id, block_id.as_deref())?;
                     Some(visual_rules.evaluate_with_known_properties(
                         &mut engine,
                         &data,
@@ -978,7 +983,7 @@ where
             );
         }
 
-        let fields = self.schema_formulas(file_id)?;
+        let fields = self.schema_formulas(file_id, block_id)?;
         let mut programs = roots.to_vec();
         let mut read = BTreeSet::new();
         let mut next = 0;
@@ -1078,7 +1083,7 @@ where
             }
         };
         let block_id = block_id.as_deref();
-        let fields = self.schema_formulas(&file_id)?;
+        let fields = self.schema_formulas(&file_id, block_id)?;
         let mut needed = keys.clone();
         let registry = context.registry.producing(&mut needed, &fields);
         let mut properties = match block_id {
@@ -1326,7 +1331,7 @@ where
         properties: &[EffectiveProperty],
         context: &mut DerivationContext<'_>,
     ) -> Result<CandidateFormula> {
-        let fields = self.schema_formulas(file_id)?;
+        let fields = self.schema_formulas(file_id, block_id)?;
         let Some((key, program)) = fields
             .iter()
             .find(|(field, _)| field.eq_ignore_ascii_case(key))
@@ -1424,7 +1429,7 @@ where
         formula_keys: Option<&BTreeSet<String>>,
         context: DerivationContext<'_>,
     ) -> Result<()> {
-        let all_formulas = self.schema_formulas(file_id)?;
+        let all_formulas = self.schema_formulas(file_id, block_id)?;
         let formulas = all_formulas
             .iter()
             .filter(|(key, _)| {
@@ -1861,32 +1866,69 @@ where
         Ok(candidate)
     }
 
-    /// The compiled formula fields of one note. One that does not compile is left out;
-    /// its own diagnostic reports it.
+    /// The fields one block's own schemas declare (REQ-PRP-16).
+    pub(super) fn block_fields(
+        &self,
+        block_id: &str,
+    ) -> Result<BTreeMap<String, crate::metadata::FieldSchema>> {
+        let json = self
+            .conn
+            .prepare_cached("SELECT fields_json FROM block_field_rules WHERE block_id=?1")?
+            .query_row([block_id], |row| row.get::<_, String>(0))
+            .optional()?;
+        json.map_or_else(
+            || Ok(BTreeMap::new()),
+            |json| serde_json::from_str(&json).map_err(|error| Error::Catalog(error.to_string())),
+        )
+    }
+
+    /// The source of each formula field of one note, or of one of its blocks, where the
+    /// block's own fields apply over the note's.
+    fn formula_sources(
+        &self,
+        file_id: &str,
+        block_id: Option<&str>,
+    ) -> Result<BTreeMap<String, String>> {
+        let mut sources = self
+            .conn
+            .prepare_cached(
+                "SELECT key,formula FROM field_rules WHERE file_id=?1 AND formula IS NOT NULL",
+            )?
+            .query_map([file_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<rusqlite::Result<BTreeMap<String, String>>>()?;
+        if let Some(block_id) = block_id {
+            for (key, field) in self.block_fields(block_id)? {
+                match field.formula {
+                    Some(source) => sources.insert(key, source),
+                    None => sources.remove(&key),
+                };
+            }
+        }
+        Ok(sources)
+    }
+
+    /// The compiled formula fields of one note or block. One that does not compile is left
+    /// out; its own diagnostic reports it.
     pub(super) fn schema_formulas(
         &self,
         file_id: &str,
+        block_id: Option<&str>,
     ) -> Result<BTreeMap<String, FormulaProgram>> {
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT key,formula FROM field_rules WHERE file_id=?1 AND formula IS NOT NULL",
-        )?;
-        let rows = stmt.query_map([&file_id], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })?;
-        let mut programs = BTreeMap::new();
-        for row in rows {
-            let (key, source) = row?;
-            if let Ok(program) = FormulaProgram::compile(&source) {
-                programs.insert(key, program);
-            }
-        }
-        Ok(programs)
+        Ok(self
+            .formula_sources(file_id, block_id)?
+            .into_iter()
+            .filter_map(|(key, source)| Some((key, FormulaProgram::compile(&source).ok()?)))
+            .collect())
     }
 
     /// The schema formulas of one note, so a rule's `property("x")` reads a formula field.
-    pub(super) fn schema_formula_engine(&self, file_id: &str) -> Result<FormulaEngine> {
+    pub(super) fn schema_formula_engine(
+        &self,
+        file_id: &str,
+        block_id: Option<&str>,
+    ) -> Result<FormulaEngine> {
         let mut engine = FormulaEngine::default();
-        for (key, program) in self.schema_formulas(file_id)? {
+        for (key, program) in self.schema_formulas(file_id, block_id)? {
             engine.insert_program(key, program);
         }
         Ok(engine)
@@ -1895,6 +1937,7 @@ where
     pub(super) fn evaluate_formulas(
         &self,
         file_id: &str,
+        block_id: Option<&str>,
         formula_ids: &[String],
         data: &FormulaData,
     ) -> Result<BTreeMap<String, crate::formula::FormulaResult>> {
@@ -1912,14 +1955,7 @@ where
                     .collect::<rusqlite::Result<Vec<_>>>()?,
             );
         }
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT key,formula FROM field_rules WHERE file_id=?1 AND formula IS NOT NULL",
-        )?;
-        let rows = stmt.query_map([&file_id], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })?;
-        for row in rows {
-            let (key, source) = row?;
+        for (key, source) in self.formula_sources(file_id, block_id)? {
             if let Err(error) = engine.insert(key.clone(), &source) {
                 let message = error.to_string();
                 if crate::formula::unknown_metric_name(&error).is_some() {
@@ -1929,7 +1965,6 @@ where
                 }
             }
         }
-        drop(stmt);
         let mut results = BTreeMap::new();
         for formula_id in formula_ids {
             let result = if diagnosed_formulas.contains(formula_id)

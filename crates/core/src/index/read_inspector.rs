@@ -567,6 +567,37 @@ where
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
 
+        let mut fields = fields;
+        if let crate::metadata::PropertyTarget::Block(block_id) = &target {
+            for (key, field) in self.block_fields(block_id)? {
+                let at = fields.iter().position(|known| known.key == key);
+                // A block schema that says no type leaves the note's.
+                let value_type = field
+                    .value_type
+                    .or_else(|| at.map(|at| fields[at].value_type))
+                    .unwrap_or(PropertyType::Text);
+                let shown = InspectorField {
+                    key,
+                    value_type,
+                    items: field.items,
+                    relation_cardinality: field.relation_cardinality,
+                    enum_values: field.enum_values,
+                    minimum: field.minimum,
+                    maximum: field.maximum,
+                    storage: field.storage,
+                    placement: field.placement,
+                    widget: field.widget,
+                    required: at.is_some_and(|at| fields[at].required),
+                    prompt: field.prompt,
+                    computed: field.formula.is_some(),
+                };
+                match at {
+                    Some(at) => fields[at] = shown,
+                    None => fields.push(shown),
+                }
+            }
+        }
+
         let local = match &target {
             crate::metadata::PropertyTarget::File => Vec::new(),
             crate::metadata::PropertyTarget::Block(block_id) => {
