@@ -3,6 +3,7 @@
 
 import { Show, type JSX } from "solid-js";
 import { runSearch, state } from "../../state/vault";
+import { followedNote } from "../editor/followed";
 import { Backlinks } from "../backlinks/Backlinks";
 import { Outgoing } from "../backlinks/Outgoing";
 import { SearchField, SearchResults } from "../search/Search";
@@ -51,7 +52,7 @@ export function OutlinePanel() {
 export function LinksPanel() {
   return (
     <Frame kind="links" label="Links">
-      <Show when={state.current} fallback={<PanelNotice kind="empty" class="empty" text="No note open." />}>
+      <Show when={followedNote()} fallback={<PanelNotice kind="empty" class="empty" text="No note open." />}>
         {(path) => (
           <>
             <Backlinks path={path()} />

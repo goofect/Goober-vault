@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { EditorView } from "@codemirror/view";
-import { createSignal } from "solid-js";
+import { createSignal, Show } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SourceEdit } from "../../host/types";
@@ -33,6 +33,7 @@ vi.mock("../rules", () => ({
 
 import type { EditorBackend } from "./contract";
 import { Editor, type EditorProps } from "./Editor";
+import { RecordPanel } from "../record/RecordPanel";
 import { adoptLooks } from "../looks/looks";
 import { showPropertiesOf } from "./shownProperties";
 import type { NotePropertiesPlace } from "../../host";
@@ -493,5 +494,49 @@ describe("Editor right click on text", () => {
 
     expect(event.defaultPrevented).toBe(false);
     expect(asked).not.toHaveBeenCalled();
+  });
+});
+
+describe("Following panels (REQ-WRK-06)", () => {
+  it("track the last focused editor's note without taking keyboard focus", async () => {
+    const backend: EditorBackend = {
+      read: async (path: string) => ({ path, text: path, revision: { size: 1, mtime_ms: 1, hash: "h0" }, note_entity_id: null, lossy: false, vault_read_only: false }),
+      save: async () => ({ outcome: "saved", revision: { size: 1, mtime_ms: 1, hash: "h0" } }),
+      saveEdits: async () => ({ outcome: "saved", revision: { size: 1, mtime_ms: 1, hash: "h0" } }),
+      applyEdits: async (source) => source,
+      check: async () => ({ state: "unchanged" }),
+    };
+    Range.prototype.getClientRects = () => [] as unknown as DOMRectList; // jsdom has no layout
+    host.propertyInspector.mockResolvedValue({
+      revision: { size: 1, mtime_ms: 1, hash: "h0" }, target: { scope: "file" }, breadcrumb: [],
+      fields: [], properties: [], diagnostics: [], task_statuses: [], transitions: [],
+    } as never);
+    setState({ vaultKey: "Follow", current: "Alpha.md", treeParents: null });
+    const [pinned, setPinned] = createSignal(true);
+    const root = document.createElement("div");
+    document.body.append(root);
+    dispose = render(() => (
+      <>
+        <Editor path="Alpha.md" backend={backend} vaultKey="Follow" scope="/vault" indexVersion={1} />
+        <Show when={pinned()}><Editor path="Beta.md" backend={backend} vaultKey="Follow" scope="/vault" indexVersion={1} /></Show>
+        <RecordPanel />
+      </>
+    ), root);
+    const [alpha, beta] = [...root.querySelectorAll<HTMLElement>(".cm-content")];
+    const followed = () => root.querySelector<HTMLElement>(".record-panel")!.dataset.notePath;
+    await vi.waitFor(() => expect(beta!.textContent).toBe("Beta.md"));
+
+    for (const [editor, note] of [[beta!, "Beta.md"], [alpha!, "Alpha.md"], [beta!, "Beta.md"]] as const) {
+      editor.focus();
+      expect(followed()).toBe(note);
+      expect(document.activeElement).toBe(editor);
+    }
+    setState("current", "Gamma.md"); // opening another note is followed
+    expect(followed()).toBe("Gamma.md");
+    setState("current", "Alpha.md");
+    expect(followed()).toBe("Alpha.md");
+    beta!.focus();
+    setPinned(false); // a closed editor is not followed
+    expect(followed()).toBe("Alpha.md");
   });
 });

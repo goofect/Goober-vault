@@ -4,6 +4,7 @@ import type {
 } from "../../host";
 import { errorText, host } from "../../host";
 import { openNote, state } from "../../state/vault";
+import { followedNote } from "../editor/followed";
 import { openFrom } from "../tabs/tabState";
 import { QueryList } from "./QueryList";
 import { rowMenu } from "./rowMenu";
@@ -261,7 +262,7 @@ export function SavedViewPanel(props: {
     const name = props.name ?? "View";
     const panelPreferences = props.getPanelPreferences?.() ?? null;
     const vaultKey = state.vaultKey;
-    const focusedNote = followFocus ? state.current : null;
+    const focusedNote = followFocus ? followedNote() : null;
     const target = props.target;
     const pinnedNoteId = kind === "tree" && !followFocus ? targetNoteId(target) : null;
     const identityVersion = pinnedNoteId ? state.noteIdentityVersion : null;
