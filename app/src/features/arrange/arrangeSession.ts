@@ -6,13 +6,13 @@ import { errorText, host, type LayoutDocument, type LayoutEdit } from "../../hos
 import { setState, state } from "../../state/vault";
 import { deviceDockSizes, deviceKeptSizes, deviceSplitWeights, forgetDeviceSizes, workbenchSize } from "../workspace/deviceSplitWeights";
 import { FALLBACK_LAYOUT_KEY, fallbackLayoutRaw } from "../workspace/fallbackLayout";
+import { dropHistory, keepHistory, leaveOnEmpty, leftOnEmpty, recallHistory, type Entry } from "./arrangeHistory";
 import { arrangeEdit, keepAsDrawn, readFloats, readTree, rebase, rebaseFloats, space, type Float, type Path, type Tree } from "./arrangeTree";
 
 const HISTORY_LIMIT = 80;
 /** Arrow keys repeat faster than a file should be written. */
 const NUDGE_DELAY = 250;
 
-interface Entry { before: string; after: string }
 /** What is on the plan: the spaces, and the pieces over them. */
 export interface Plan { tree: Tree; floats: readonly Float[] }
 
@@ -28,11 +28,18 @@ const showsSomething = (document: LayoutDocument): boolean => {
     || (document.spec.floating?.some((piece) => shows(piece.root)) ?? false);
 };
 
+/** The layout Arrange opens on: the one in use, or else the one it was left on with nothing in it. */
+function openOn(): string | null {
+  if (state.activeLayoutId !== null) return state.activeLayoutId;
+  const left = state.layoutRegistry?.layouts.find((layout) => layout.spec.id === leftOnEmpty(state.vaultKey));
+  return left && !showsSomething(left) ? left.spec.id : null;
+}
+
 export type ArrangeSession = ReturnType<typeof createArrangeSession>;
 
 export function createArrangeSession(size: Accessor<{ w: number; h: number }>) {
   /** Null while the arrangement the app falls back to is on screen. It has no file. */
-  const [editingId, setEditingId] = createSignal<string | null>(state.activeLayoutId);
+  const [editingId, setEditingId] = createSignal<string | null>(openOn());
   const [base, setBase] = createSignal<{ text: string; hash: string } | null>(null);
   const [plan, setPlan] = createSignal<Plan>({ tree: space(), floats: [] });
   const tree = () => plan().tree;
@@ -51,6 +58,12 @@ export function createArrangeSession(size: Accessor<{ w: number; h: number }>) {
   let asFound: Plan | null = null;
 
   const current = () => state.vaultKey === vaultKey;
+  /** Kept after Arrange closes, for as long as the file stays as this leaves it. */
+  const remember = () => {
+    const id = editingId();
+    const from = base();
+    if (id !== null && from) keepHistory(vaultKey, id, { hash: from.hash, undo: undoStack(), redo: redoStack() });
+  };
   const layouts = () => state.layoutRegistry?.layouts ?? [];
   const documentOf = (id: string | null) => layouts().find((layout) => layout.spec.id === id);
   const nameOf = (id: string | null) => {
@@ -85,6 +98,9 @@ export function createArrangeSession(size: Accessor<{ w: number; h: number }>) {
         const read = await host.layoutReadText(id);
         if (seq !== loads || !current()) return;
         setBase({ text: read.text, hash: read.hash });
+        const kept = recallHistory(vaultKey, id, read.hash);
+        setUndoStack(kept?.undo ?? []);
+        setRedoStack(kept?.redo ?? []);
         show(read.text, id, true);
       }
       setProblem(documentOf(id)?.read_only ? "A newer version of the app made this layout, so it can't be changed here." : "");
@@ -112,8 +128,13 @@ export function createArrangeSession(size: Accessor<{ w: number; h: number }>) {
           ? registry.layouts.map((layout) => layout.spec.id === id ? document : layout)
           : [...registry.layouts, document],
       });
-      if (showsSomething(document)) setState("activeLayoutId", id);
-      else if (state.activeLayoutId === id) setState("activeLayoutId", null);
+      if (showsSomething(document)) {
+        setState("activeLayoutId", id);
+        leaveOnEmpty(vaultKey, null);
+      } else if (state.activeLayoutId === id) {
+        setState("activeLayoutId", null);
+        leaveOnEmpty(vaultKey, id);
+      }
     });
   };
 
@@ -164,12 +185,13 @@ export function createArrangeSession(size: Accessor<{ w: number; h: number }>) {
     const result = await host.layoutMakerEdit({ id, edit, expected_hash: from.hash, base_json: from.text });
     if (!current() || editingId() !== id) return;
     setBase({ text: result.text, hash: result.document.hash });
-    if (!result.changed) return;
+    if (!result.changed) return remember();
     setPlan((now) => ({ tree: rebase(now.tree, places, sent.tree), floats: rebaseFloats(now.floats, places) }));
     if (undoable) {
       setUndoStack((stack) => [...stack, { before: result.previous_text, after: result.text }].slice(-HISTORY_LIMIT));
       setRedoStack([]);
     }
+    remember();
     adopt(result.document);
   };
 
@@ -225,6 +247,7 @@ export function createArrangeSession(size: Accessor<{ w: number; h: number }>) {
       show(text, id, false);
       (direction === "undo" ? setUndoStack : setRedoStack)(stack.slice(0, -1));
       (direction === "undo" ? setRedoStack : setUndoStack)((other) => [...other, entry]);
+      remember();
       adopt(document);
       setSaid(direction === "undo" ? "Undone." : "Redone.");
     } catch (error: unknown) {
@@ -244,6 +267,7 @@ export function createArrangeSession(size: Accessor<{ w: number; h: number }>) {
     setEditingId(id);
     const document = documentOf(id);
     if (id === null || (document && showsSomething(document))) setState("activeLayoutId", id);
+    leaveOnEmpty(vaultKey, state.activeLayoutId === null ? id : null);
     await load(note);
   };
 
@@ -280,6 +304,7 @@ export function createArrangeSession(size: Accessor<{ w: number; h: number }>) {
     if (!result.changed) return;
     setUndoStack((stack) => [...stack, { before: result.previous_text, after: result.text }].slice(-HISTORY_LIMIT));
     setRedoStack([]);
+    remember();
     adopt(result.document, keepSizes);
   };
   const rename = (name: string) => files(async () => {
@@ -304,6 +329,7 @@ export function createArrangeSession(size: Accessor<{ w: number; h: number }>) {
     if (id === null || !from) return;
     const name = nameOf(id);
     const { deleted_as: deletedAs } = await host.layoutDelete({ id, expected_hash: from.hash });
+    dropHistory(vaultKey, id);
     const left = layouts().filter((layout) => layout.spec.id !== id);
     const next = left[0]?.spec.id ?? null;
     if (state.activeLayoutId === id) setState("activeLayoutId", null);
