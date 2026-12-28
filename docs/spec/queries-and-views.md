@@ -60,7 +60,7 @@ A list with no rows says so in one line. A read in progress shows its line only 
 
 ## View controls
 
-A saved view carries its controls in one row: columns, sort, filter, reset columns and save as view. Each is an icon, with its name in the tooltip and as its accessible label (`REQ-VUE-29`). Columns and sort open a small menu under the icon. Save opens a form for the name and ID. These take the theme's menu, control and accent values, and a menu scrolls rather than run past the bottom of its panel (`REQ-VUE-31`).
+A saved view carries its controls in one row: columns, sort, filter, reset columns and save as view. Each is an icon, with its name in the tooltip and as its accessible label (`REQ-VUE-29`). Columns and sort open a small menu under the icon, which closes on Escape, on a click outside it, and when the other one opens. Save opens a form for the name and ID. These take the theme's menu, control and accent values, and a menu scrolls rather than run past the bottom of its panel (`REQ-VUE-31`).
 
 The command "Insert a view" asks for the kind, an optional name and folder, and what the kind needs (a board's column property, a tree's or graph's relation), then writes the `view` block into the open note (`REQ-VUE-34`).
 

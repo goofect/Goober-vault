@@ -1744,9 +1744,9 @@ The links panel MUST list, once each, the notes the open note links to, and MUST
 
 #### REQ-VUE-31: A view's controls take the theme
 
-The buttons, checkboxes and menus of a saved view MUST be drawn from the theme's values, none with the system's own look, and an open menu MUST end inside its panel.
+The buttons, checkboxes and menus of a saved view MUST be drawn from the theme's values, none with the system's own look, and an open menu MUST end inside its panel. A menu MUST close on Escape, on a press outside it, and when the other menu opens.
 
-- **Done when:** The test "ends an open menu inside its panel" passes, and the menu is seen under a theme in the running app.
+- **Done when:** The tests "ends an open menu inside its panel" and "closes a view menu on Escape, on a press outside and when the other one opens" pass, and the menu is seen under a theme in the running app.
 - **Approval:** provisional
 - **Basis:** INV-OPEN-01
 - **Detail:** [Queries and views](spec/queries-and-views.md#view-controls)
