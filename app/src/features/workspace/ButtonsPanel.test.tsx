@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { commands } from "../../commands";
 import type { LayoutDocument } from "../../host";
 import { setState, state } from "../../state/vault";
+import { closeArrange, toggleArrange } from "../arrange/arrangeState";
 import { ButtonsPanel } from "./ButtonsPanel";
 
 let root: HTMLElement;
@@ -31,6 +32,16 @@ describe("buttons in a layout", () => {
     expect(gone.disabled).toBe(true);
     expect(gone.title).toBe('There is no command "gone" here.');
     expect(away.title).toBe('There is no layout "gone".');
+  });
+
+  it("cannot be pressed while Arrange is open", () => {
+    root = document.createElement("div");
+    document.body.append(root);
+    dispose = render(() => <ButtonsPanel items={[{ command: "toggle-density" }]} />, root);
+    toggleArrange();
+    expect(root.querySelector("button")!.disabled).toBe(true);
+    closeArrange();
+    expect(root.querySelector("button")!.disabled).toBe(false);
   });
 
   it("leave the focus where it is", () => {

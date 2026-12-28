@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack } 
 import type { QueryRow, SavedViewField, SavedViewGroup, SavedViewResult } from "../../host";
 import { errorText, host } from "../../host";
 import { openNote, state } from "../../state/vault";
-import { BoardColumns, mergeBoardGroups } from "../views/QueryBoard";
+import { BoardColumns, boardGrouping, keptColumns, mergeBoardGroups } from "../views/QueryBoard";
 import { rowMenu } from "../views/rowMenu";
 import { createCardMoves, movableField, writeCardMove } from "../views/boardDrag";
 import { PanelNotice } from "../states/PanelNotice";
@@ -20,15 +20,13 @@ type PanelState =
     nextCursor: string | null;
     loadingMore: boolean;
     viewId: string;
+    /** What the columns stand for, as the view declares it. */
+    grouping: string;
     /** The view declares a drop that this board's columns can give a value to. */
     movable: boolean;
   };
 
 const PAGE_SIZE = 100;
-
-function groupKey(value: unknown): string {
-  return JSON.stringify(value) ?? String(value);
-}
 
 function groupLabel(value: unknown): string {
   if (value === null || value === undefined) return "No value";
@@ -88,8 +86,8 @@ export function BoardPanel(props: {
       cursor: null,
       page_size: pageSize,
     });
-    // The result names the view but not its drop; an unreadable view moves nothing.
-    const movable = await host.savedViewRead(result.view_id).then((document) => movableField(document.view) !== null, () => false);
+    // The result names the view but not its grouping or drop; an unreadable view moves nothing.
+    const view = await host.savedViewRead(result.view_id).then((document) => document.view, () => null);
     return {
       status: "ready" as const,
       fields: withIdentityField(result.fields),
@@ -99,7 +97,8 @@ export function BoardPanel(props: {
       nextCursor: result.page.next_cursor,
       loadingMore: false,
       viewId: result.view_id,
-      movable,
+      grouping: view ? boardGrouping(view) : result.view_id,
+      movable: view !== null && movableField(view) !== null,
     };
   }
 
@@ -161,17 +160,19 @@ export function BoardPanel(props: {
     }
   }
 
-  const columns = createMemo(() => {
+  const columns = keptColumns(createMemo(() => {
     const current = panel();
     if (current.status !== "ready") return [];
     const byId = new Map(current.rows.map((row) => [row.entity_id, row]));
     return current.groups.map((group) => ({
-      key: groupKey(group.value),
       value: group.value,
       label: groupLabel(group.value),
       count: group.entity_ids.length,
       rows: rowsForGroup(group, byId),
     }));
+  }), () => {
+    const current = panel();
+    return current.status === "ready" ? current.grouping : "";
   });
   const ready = createMemo(() => {
     const current = panel();

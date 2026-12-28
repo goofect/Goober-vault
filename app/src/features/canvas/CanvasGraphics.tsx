@@ -48,9 +48,10 @@ export function CanvasGraphics(props: {
   const [mode, setMode] = createSignal<CanvasRendererMode>("dom");
   const zoom = () => props.zoom ?? 1;
   // The minimap keeps its screen size at every zoom, so it is sized from the screen viewport.
+  // It takes at most a third of each side, and a canvas too small for that goes without one.
   const miniMapSize = createMemo(() => {
-    const availableWidth = Math.max(0, props.viewport.width * zoom() - 2 * MAP_GAP);
-    const availableHeight = Math.max(0, props.viewport.height * zoom() - 2 * MAP_GAP);
+    const availableWidth = props.viewport.width * zoom() / 3;
+    const availableHeight = props.viewport.height * zoom() / 3;
     const width = Math.min(MAP_WIDTH, availableWidth, availableHeight * MAP_WIDTH / MAP_HEIGHT);
     const fittedWidth = width < 128 ? 0 : width;
     return { width: fittedWidth, height: fittedWidth * MAP_HEIGHT / MAP_WIDTH };

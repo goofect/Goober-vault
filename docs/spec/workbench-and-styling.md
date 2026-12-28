@@ -37,7 +37,7 @@ A list that cannot be read, such as the tags or the notes in "Go to note", says 
 { "kind": "heading", "text": "Alpha" }
 ```
 
-A button has either a `command`, by its ID in the command registry, or a `layout`, by its ID. Without a `label` it shows the name of what it does. One whose command or layout is not there is shown but cannot be pressed, and says why. An item with neither, or with both, is left out and reported as `layout_button_invalid`. Alone in a space, neither piece shows a tab. In Arrange, choose "Buttons" or "Heading" in a space's panel and fill them in there.
+A button has either a `command`, by its ID in the command registry, or a `layout`, by its ID. Without a `label` it shows the name of what it does. One whose command or layout is not there is shown but cannot be pressed, and says why. While Arrange is open none can be pressed, on the status bar as elsewhere. An item with neither, or with both, is left out and reported as `layout_button_invalid`. Alone in a space, neither piece shows a tab. In Arrange, choose "Buttons" or "Heading" in a space's panel and fill them in there.
 
 **Words, pictures, lines and ornaments.** Four more pieces hold nothing to work in (`REQ-WRK-44`):
 
@@ -68,9 +68,7 @@ A dock may carry `size`, its share of the window from 0.02 to 0.9. Without one i
 
 **The command list** leaves out a command that could do nothing now, such as one for a note when none is open.
 
-**A space's menu.** A right click on a space's tabs, buttons or background offers what the buttons do: fill the window, fold to a strip and, in a vault that can be written, style the space (`REQ-WRK-54`). A right click on a text field, the editor, selected text, a link, a picture or anything with a menu of its own is left to it.
-
-**The text's menu.** A right click on a note's own text gets the system's menu, with cut, copy, paste and spelling. A right click beside a line, or the Menu key, offers "Extract to note".
+**A space's menu.** A right click on a space's tabs, buttons or background offers what the buttons do: fill the window, fold to a strip and, in a vault that can be written, style the space (`REQ-WRK-54`). A right click on a text field, the editor, selected text, a link, a picture or anything with a menu of its own is left to it. In a note, a right click on the text opens the system's menu. Beside a line, or with the keyboard's menu key, the menu offers Paste, Select all and Extract block to note. With no text on the clipboard, as with an image alone, Paste changes nothing and says so in the status bar.
 
 **Names for your CSS.** A space, a dock or a floating piece may carry `hooks`, such as `"hooks": ["alpha"]`, with up to eight names, each a lowercase letter and then up to 31 lowercase letters, digits and hyphens (`REQ-WRK-64`). Each shows as `data-hook` on what carries it, for the [free-form CSS](../free-form-css.md#18-hooks-contract). A name that cannot be used is reported as `layout_hooks_invalid` and left out. The app gives no name a meaning. In Arrange, the panel of a space or floating piece has a "CSS names" box for them, separated by spaces or commas; a list with a name that cannot be used changes nothing. A dock's names are those of the space that shows it.
 
@@ -88,11 +86,11 @@ A layout may list pieces that lie over the window and take no room from its spac
 
 `x` and `y` are the piece's distances in pixels from the corner `anchor` names: `top-left`, the default, `top-right`, `bottom-left` or `bottom-right`. They run from 0 to 10,000, `width` from 40 and `height` from 16, both to 10,000. A piece is never pushed past a side of the window, and one larger than the window is as large as the window. Later entries lie over earlier ones. `"bare": true` leaves off the frame and background. A piece holds panels as a space does, with names to choose between them when there are several, and may carry a `look`. Pieces with the same `group` number, from 1 to 10,000, are picked, moved and removed together (`REQ-WRK-48`). `"locked": true` keeps Arrange from moving, sizing or removing a piece, and `"hidden": true` keeps it from being shown (`REQ-WRK-49`). An entry that cannot be used is reported as `layout_floating_invalid`, is not shown, and stays in the file. A filled space hides the pieces until the others come back.
 
-**Making room.** The arrows button in a panel's corner, or the command `layout.fill`, lets that panel's space fill the window. The same button, now "Show all spaces", or the command again brings the others back. So do changing the layout, opening Arrange, and showing a panel in another space (`REQ-WRK-28`).
+**Making room.** The arrows button in a panel's corner, or the command `layout.fill`, lets that panel's space fill the window. The same button, now "Show all spaces", or the command again brings the others back. So do changing the layout, opening Arrange, and showing a panel in another space (`REQ-WRK-28`). A dock's own button for folding and opening it has a place of its own, a thin row under a side dock and a narrow column at the end of a top or bottom one, so it covers nothing. On a device that can hover, a panel's corner shows only the grip for dragging it until the pointer is on the grip or the keyboard focus is inside; the other buttons show then, and while a space fills the window.
 
 The line button beside it, or the command `layout.fold`, folds a space. In a row it becomes an upright strip 36 pixels wide, and in a column a strip as high as its names. Choosing a name on the strip opens the space at the share it had. The last open space of a row or column does not fold, and a note in the status bar says so. A dock folds as a whole. Which spaces are folded is kept in this device's `folded_spaces`, by layout and space ID, and is dropped when Arrange redraws the layout.
 
-When a narrower window would leave the middle under 360 pixels, the right dock folds to its strip, then the left one if that is not enough. They open again when the window is wide enough. Opening one by hand keeps it open until then. Only a change of the window's width or of the layout folds a dock: dragging a dock wide does not. A dock you folded yourself stays folded.
+When a narrower window would leave the middle under 360 pixels, or under 230 pixels for each space side by side, the right dock folds to its strip, then the left one if that is not enough. Spaces side by side are counted from the layout file. A space that keeps a width counts as that width instead of 230, and one that holds only lines, ornaments or buttons, and keeps none, counts as nothing. A row adds up what its children hold, and a column takes the most any one of them holds. They open again when the window is wide enough. Opening one by hand keeps it open until then. Only a change of the window's width or of the layout folds a dock: dragging a dock wide does not. A dock you folded yourself stays folded.
 
 ## Arrange
 
@@ -132,7 +130,7 @@ With the keyboard, Tab reaches every name and line. Enter opens what a click ope
 
 **The bar and the panels.** The buttons of Arrange are icons, named on hover and on focus. In a window where Arrange is 960 pixels wide or less, the buttons for picked pieces have a row of their own under the bar, kept while there is a piece to pick. "Done" and the layout names stay in the first row. A panel lists what can be done before what can be chosen. While pieces are picked, the line at the bottom is about them.
 
-**Saving.** Each change is one `arrange` edit that names every part of the new tree by where it is in the file now. The core moves those parts whole, so panel IDs, unknown members and key order stay. It refuses an edit that uses a part twice or names one that is not there. If the file changed since it was read, Arrange reads it again, says so, and writes nothing. Undo puts back the exact earlier text.
+**Saving.** Each change is one `arrange` edit that names every part of the new tree by where it is in the file now. The core moves those parts whole, so panel IDs, unknown members and key order stay. It refuses an edit that uses a part twice or names one that is not there. If the file changed since it was read, Arrange reads it again, says so, and writes nothing. Undo puts back the exact earlier text. The steps to undo and redo are kept for each layout of each folder until the app closes. They come back when Arrange is opened again only if the file is still as they left it, and are dropped otherwise and when the layout is deleted. A layout that was emptied is no longer the one in use, so Arrange opens on it again rather than on the fallback.
 
 **Sizes.** Arrange starts from the sizes on screen. A change writes all of them to the file, and this device's own sizes for that layout are dropped.
 
@@ -179,7 +177,9 @@ The app writes no theme and no layout on its own (`REQ-WRK-50`), so a new folder
 
 ## Note tabs
 
-One note fills a note space, as before. Asking for a new tab keeps the note in front and opens the other beside it (`REQ-WRK-51`). The row of tabs sits above the bar over the note and shows from two tabs on. Opening a note that already has a tab goes to that tab.
+One note fills a note space, as before. Asking for a new tab keeps the note in front and opens the other beside it (`REQ-WRK-51`). The row of tabs sits above the bar over the note and shows from two tabs on. Opening a note that already has a tab goes to that tab. Trashing the note in front shows the tab beside it, as closing its tab does.
+
+A name that cannot be taken, such as one already in use, is not lost: Enter in a tree row's rename field or in a note's title leaves what was typed there with the reason under it. Escape keeps the old name. Opening another note drops a title's reason. If the title was left by a click elsewhere, or is refused after another note opened, the status bar says so then.
 
 | Do this | And this happens |
 | --- | --- |

@@ -1,9 +1,9 @@
-import { createEffect, createMemo, createSignal, For, Show, onMount } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, Show, onMount } from "solid-js";
 import { createVirtualizer, defaultRangeExtractor } from "@tanstack/solid-virtual";
-import type { QueryRow, SavedViewField, SavedViewSpec } from "../../host";
+import type { QueryRow, SavedViewSpec } from "../../host";
 import { onAppearanceChange } from "../../state/appearance";
 import { ruleStyleTags, ruleStyleVariables } from "../rules";
-import { fieldLabel, fieldValue, fileName, folderName } from "./viewField";
+import { besideName, fieldLabel, fieldValue, fileName, folderName } from "./viewField";
 import { PanelNotice } from "../states/PanelNotice";
 
 type ReadyView = Pick<SavedViewSpec, "name" | "fields">;
@@ -32,6 +32,8 @@ export function QueryList(props: {
     get count() { return props.rows.length; },
     getScrollElement: () => scroller() ?? null,
     estimateSize: rowHeight,
+    // Rows grow to hold their fields; an element with no layout yet counts as one row.
+    measureElement: (element, entry) => Math.round(entry?.borderBoxSize?.[0]?.blockSize ?? (element as HTMLElement).offsetHeight) || rowHeight(),
     overscan: 12,
     getItemKey: (index) => props.rows[index]?.entity_id ?? index,
     rangeExtractor: (range) => {
@@ -41,7 +43,11 @@ export function QueryList(props: {
       return [...indexes, active].sort((left, right) => left - right);
     },
   });
-  onAppearanceChange(() => virtual.measure());
+  onAppearanceChange(() => {
+    virtual.measure();
+    // A row whose size stays the same is not reported again, so each is asked here.
+    scroller()?.querySelectorAll(".query-list-option").forEach((element) => virtual.measureElement(element));
+  });
   const virtualItems = createMemo(() => virtual.getVirtualItems());
   const activeOptionId = createMemo(() => {
     const active = focusedEntityId();
@@ -108,11 +114,6 @@ export function QueryList(props: {
     ].join(", ");
   }
 
-  function secondaryFields(fields: readonly SavedViewField[]): SavedViewField[] {
-    return fields.filter((field) =>
-      typeof field === "string" || (field.file !== "name" && field.file !== "path"));
-  }
-
   return (
     <section class="query-list-shell" aria-label={props.view.name}>
       <Show when={props.rows.length > 0} fallback={<PanelNotice kind="empty" class="query-list-empty" text="No entries." />}>
@@ -132,6 +133,9 @@ export function QueryList(props: {
                 <Show when={props.rows[item.index]}>
                   {(row) => (
                     <div
+                      // Measured again when the element comes to show other rows or fields.
+                      ref={(element) => createEffect(on(() => [row(), props.view.fields], () => virtual.measureElement(element)))}
+                      data-index={item.index}
                       id={optionId(row())}
                       class="query-list-option"
                       role="option"
@@ -153,11 +157,11 @@ export function QueryList(props: {
                         <Show when={folderName(row().note)}>{(folder) => <span class="query-list-path">{folder()}</span>}</Show>
                       </span>
                       <span class="query-list-fields">
-                        <For each={secondaryFields(props.view.fields)}>
+                        <For each={besideName(props.view.fields)}>
                           {(field) => (
                             <span class="query-list-field">
                               <span class="query-list-field-name">{fieldLabel(field)}</span>
-                              <span>{fieldValue(row(), field)}</span>
+                              <span title={fieldValue(row(), field)}>{fieldValue(row(), field)}</span>
                             </span>
                           )}
                         </For>

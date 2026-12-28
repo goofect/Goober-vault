@@ -7,7 +7,7 @@ import type { MirrorOptions } from "../editor/mirror";
 import { safeRuleStyleTags } from "../rules";
 import { CanvasStyleTable, type CanvasStyle } from "../rules/canvasStyle";
 import { CanvasGraphics, type CanvasRendererMode } from "./CanvasGraphics";
-import { CANVAS_CARD_OVERSCAN, CANVAS_MOVE_STEP, CANVAS_ZOOM_MAX, CANVAS_ZOOM_MIN, canvasWorldBounds, unionCanvasBounds, type CanvasWorldBounds, clampCanvasZoom, effectiveCanvasNodes, fitCanvasZoom, moveCanvasNode, nextCanvasZoom, normalizeCanvasPath, edgeArrows, visibleCanvasEdges, visibleDrawnEdges, visibleCanvasNodes, zoomedScroll } from "./viewport";
+import { CANVAS_CARD_OVERSCAN, CANVAS_MOVE_STEP, CANVAS_ZOOM_MAX, CANVAS_ZOOM_MIN, canvasWorldBounds, unionCanvasBounds, type CanvasWorldBounds, clampCanvasZoom, effectiveCanvasNodes, fitCanvasZoom, moveCanvasNode, nextCanvasZoom, normalizeCanvasPath, edgeArrows, visibleCanvasEdges, visibleDrawnEdges, joinParallelLabels, visibleCanvasNodes, zoomedScroll } from "./viewport";
 import { CanvasCard, canvasNodeLabel } from "./CanvasCard";
 import { startCanvasPan } from "./pan";
 import "./canvas.css";
@@ -164,10 +164,10 @@ function CanvasViewport(props: { view: CanvasView; hash: string; vaultKey: strin
   } | null>(null);
   const [connectStatus, setConnectStatus] = createSignal<string | null>(null);
   const [writingConnection, setWritingConnection] = createSignal(false);
-  const positionedEdges = createMemo(() => [
+  const positionedEdges = createMemo(() => joinParallelLabels([
     ...visibleCanvasEdges(projectedEdges(), nodes(), viewport(), bounds(), CANVAS_CARD_OVERSCAN),
     ...visibleDrawnEdges(canvasView().edges ?? [], nodes(), viewport(), bounds(), CANVAS_CARD_OVERSCAN),
-  ]);
+  ]));
   const tokensForNode = (node: CanvasNode, resolvedPath: string | null): RuleStyleTokens | undefined => {
     const styles = nodeRuleStyles();
     return (node.canonical_id ? styles.byEntityId.get(node.canonical_id) : undefined)
@@ -838,7 +838,7 @@ function CanvasViewport(props: { view: CanvasView; hash: string; vaultKey: strin
                           marker-end={edgeArrows(positioned).end ? `url(#spatial-canvas-arrow-${props.view.id})` : undefined}
                         />
                         <text class="spatial-canvas-edge-label" x={positioned.labelX} y={positioned.labelY}>
-                          {positioned.edge.predicate}
+                          {positioned.label}
                         </text>
                       </g>
                     )}
@@ -953,6 +953,7 @@ function CanvasViewport(props: { view: CanvasView; hash: string; vaultKey: strin
           <Show when={predicatePrompt()}>
             {(prompt) => (
               <div class="spatial-canvas-predicate-prompt" role="group" aria-label="Choose a relation">
+                <p class="spatial-canvas-predicate-ends">{canvasNodeLabel(prompt().source)} → {canvasNodeLabel(prompt().target)}</p>
                 <label>
                   Relation
                   <select

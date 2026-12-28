@@ -21,6 +21,7 @@ import type { LayoutDocument, LayoutEdit } from "../../host";
 import { setState, state } from "../../state/vault";
 import { publishDeviceDockSizes, publishDeviceSplitWeights } from "../workspace/deviceSplitWeights";
 import { Arrange } from "./Arrange";
+import { forgetArrangeHistory } from "./arrangeHistory";
 import { closeLookPanel, lookPanelFor } from "../looks/looks";
 import { arrangeOpen, closeArrange, toggleArrange } from "./arrangeState";
 import { applyArrange } from "./testLayout";
@@ -101,6 +102,7 @@ beforeEach(() => {
   setState("readOnly", false);
   setState("layoutRegistry", { layouts: [documentOf("alpha")], diagnostics: [] });
   Object.values(hostMock).forEach((mock) => mock.mockReset());
+  forgetArrangeHistory();
   hostMock.savedViewsList.mockResolvedValue({ views: [{ id: "topics", name: "Topics", kind: "board" }], diagnostics: [] });
   hostMock.layoutReadText.mockImplementation(async (id: string) => ({ text: files.get(id)!, hash: hashOf(files.get(id)!) }));
   hostMock.layoutMakerEdit.mockImplementation(async (request: { id: string; edit: LayoutEdit; expected_hash: string }) => {
@@ -308,6 +310,52 @@ describe("Arrange", () => {
     expect(files.get("alpha")).not.toBe(before);
   });
 
+  const done = async () => {
+    dispose?.();
+    dispose = undefined;
+    await settle();
+  };
+  const startOver = async () => {
+    button("Start over").click();
+    button("Start over").click();
+    await settle();
+  };
+
+  it("still undoes Start over after Done, on the layout it emptied", async () => {
+    const before = files.get("alpha")!;
+    await open("alpha");
+    await startOver();
+    await done();
+    expect(state.activeLayoutId).toBeNull();
+
+    await open(state.activeLayoutId);
+    // On the emptied layout, not on Fallback, which would name its spaces.
+    expect(button("Alpha")).toBeDefined();
+    expect(names()).toEqual([]);
+    expect(off("Undo")).toBe(false);
+    button("Undo").click();
+    await settle();
+    expect(files.get("alpha")).toBe(before);
+    expect(state.activeLayoutId).toBe("alpha");
+
+    await done();
+    await open(state.activeLayoutId);
+    expect(off("Redo")).toBe(false);
+  });
+
+  it("drops the history of a file that was changed outside", async () => {
+    await open("alpha");
+    await stroke(spaceAt(1), [[900, 300], [1190, 302]]);
+    await done();
+    const outside = `${JSON.stringify({ ...ALPHA, name: "Beta" }, null, 2)}\n`;
+    files.set("alpha", outside);
+    setState("layoutRegistry", { layouts: [documentOf("alpha")], diagnostics: [] });
+
+    await open("alpha");
+    expect(off("Undo")).toBe(true);
+    expect(files.get("alpha")).toBe(outside);
+  });
+
   it("goes between layouts without calling the other one changed", async () => {
     files.set("bravo", `${JSON.stringify({ format: 2, id: "bravo", name: "Bravo", root: { tabs: [{ kind: "diagnostics" }] } })}\n`);
     setState("layoutRegistry", { layouts: [documentOf("alpha"), documentOf("bravo")], diagnostics: [] });
@@ -333,6 +381,20 @@ describe("Arrange", () => {
     await settle();
     expect(state.activeLayoutId).toBe("alpha");
     expect(names()).toEqual(["Files", "Note"]);
+  });
+
+  it("forgets the history of a layout that is deleted", async () => {
+    await open("alpha");
+    await stroke(spaceAt(1), [[900, 300], [1190, 302]]);
+    const text = files.get("alpha")!;
+    hostMock.layoutDelete.mockImplementation(async () => { files.delete("alpha"); return { deleted_as: "alpha.1" }; });
+    hostMock.layoutUndelete.mockImplementation(async () => { files.set("alpha", text); return documentOf("alpha"); });
+    button("Alpha").click();
+    button("Delete this layout").click();
+    await settle();
+    button("Bring it back").click();
+    await settle();
+    expect(off("Undo")).toBe(true);
   });
 
   it("keeps saving after an Undo that had nothing left to write", async () => {

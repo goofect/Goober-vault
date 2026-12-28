@@ -6649,6 +6649,67 @@ fn column_overrides_apply_to_a_saved_view_and_keep_its_own_fields_as_defaults() 
 }
 
 #[test]
+fn saved_view_rows_with_equal_values_are_ordered_by_name_then_path() {
+    let note = "---\nrank: 1\n---\n";
+    let dir = audit_vault(&[
+        (
+            ".notes-app/views/kept.json",
+            r#"{"id":"kept","name":"K","kind":"table","source":{"where":"property(\"rank\") == 1"},"fields":["rank"],"sort":[{"field":"rank","dir":"desc"}]}"#,
+        ),
+        ("golf.md", note),
+        ("Echo.md", note),
+        ("B/Delta.md", note),
+        ("A/Delta.md", note),
+        ("Foxtrot.md", note),
+        ("Z/Alpha.md", note),
+        ("Charlie.md", note),
+        ("Bravo.md", note),
+    ]);
+    let vault = Vault::open(dir.path()).unwrap();
+    let (_index_dir, mut index) = index_for(&dir);
+    index.sync(&vault).unwrap();
+    // Read in two pages, so the order also holds across the cursor.
+    let mut notes = Vec::new();
+    let mut cursor = None;
+    loop {
+        let result = index
+            .reader()
+            .unwrap()
+            .run_saved_view(
+                &vault,
+                &crate::views::SavedViewRequest {
+                    id: "kept".into(),
+                    focused_note: None,
+                    cursor,
+                    page_size: 3,
+                    today: "2026-12-13".into(),
+                    view: None,
+                    overrides: None,
+                },
+            )
+            .unwrap();
+        notes.extend(result.page.rows.into_iter().map(|row| row.note));
+        cursor = result.page.next_cursor;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    assert_eq!(
+        notes,
+        [
+            "Z/Alpha.md",
+            "Bravo.md",
+            "Charlie.md",
+            "A/Delta.md",
+            "B/Delta.md",
+            "Echo.md",
+            "Foxtrot.md",
+            "golf.md",
+        ]
+    );
+}
+
+#[test]
 fn in_degree_counts_written_edges_and_not_their_inverse_projection() {
     let dir = audit_vault(&[
         (
