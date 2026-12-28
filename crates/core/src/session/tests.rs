@@ -10121,6 +10121,7 @@ fn an_edit_made_in_the_app_is_recorded_as_made_by_it() {
 }
 
 /// Each waiting review: the old excerpt, and the line of each candidate in its note.
+#[allow(clippy::type_complexity)]
 fn waiting(session: &VaultSession) -> Vec<(Option<String>, Vec<(String, u32)>)> {
     let mut found = session
         .identity_reviews()
@@ -10817,7 +10818,7 @@ fn adding_a_concept_keeps_every_existing_byte() {
     for (before, after) in [
         (format!("{one}\n"), format!("{one}\n{line}\n")),
         (format!("{one}\r\n\r\n"), format!("{one}\r\n\r\n{line}\r\n")),
-        (format!("{one}"), format!("{one}\n{line}\n")),
+        (one.to_string(), format!("{one}\n{line}\n")),
         (
             format!("{one}\r\n{one_b}", one_b = r#"{"id":"b"}"#),
             format!("{one}\r\n{{\"id\":\"b\"}}\r\n{line}\r\n"),
@@ -11801,4 +11802,16 @@ fn a_tree_block_in_a_note_outside_the_relation_gets_every_row() {
     };
     assert_eq!(result.edges.len(), 1);
     assert_eq!(result.page.rows.len(), 3);
+}
+
+#[test]
+fn a_damaged_block_move_journal_does_not_block_opening() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("a.md"), "a").unwrap();
+    let (data, session, _events) = open(&dir);
+    let store = session.shared.journal_dir.clone();
+    drop(session);
+    std::fs::create_dir_all(&store).unwrap();
+    std::fs::write(store.join("block-move-bad.json"), "{").unwrap();
+    VaultSession::open(dir.path(), data.path(), |_| {}).unwrap();
 }

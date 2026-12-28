@@ -12,13 +12,16 @@ use std::borrow::Cow;
 use comrak::{Arena, Node, Options, format_html, parse_document};
 use serde::Serialize;
 use serde_json::Value;
-use yaml_rust2::{Yaml, YamlLoader};
+use yaml_rust2::Yaml;
 
 use crate::diagnostic::DiagnosticKind;
 
 mod citations;
 pub use citations::{Citation, parse_ref_link};
 mod block_ids;
+mod nesting;
+#[cfg(test)]
+pub(crate) use nesting::MAX_RENDER_NESTING;
 mod pages;
 mod relation;
 pub use pages::{
@@ -370,15 +373,14 @@ pub fn sanitize_html(html: &str) -> String {
     sanitizer().clean(html).to_string()
 }
 
-fn sanitize(html: &str) -> String {
-    sanitize_html(html)
-}
-
 /// Markdown to sanitised HTML.
 pub fn render_markdown(source: &str) -> Rendered {
     let started = Instant::now();
     let arena = Arena::new();
     let root = parse(&arena, source);
+    if nesting::too_deep(root) {
+        return nesting::as_text(source, started);
+    }
     for node in root.descendants() {
         let mut typed = None;
         if let NodeValue::WikiLink(link) = &mut node.data.borrow_mut().value {
@@ -417,7 +419,7 @@ pub fn render_markdown(source: &str) -> Rendered {
     // Writing into a String cannot fail.
     let _ = format_html(root, &options(), &mut html);
     Rendered {
-        html: sanitize(&html),
+        html: sanitize_html(&html),
         bytes: source.len(),
         render_ms: started.elapsed().as_secs_f64() * 1000.0,
     }
@@ -615,7 +617,7 @@ fn parse_frontmatter(block: &str) -> Frontmatter {
         lines.pop();
     }
     let raw = lines.join("\n");
-    match YamlLoader::load_from_str(&raw) {
+    match crate::yaml::load(&raw) {
         Ok(docs) => Frontmatter {
             value: Some(docs.first().map(yaml_to_json).unwrap_or(Value::Null)),
             raw,

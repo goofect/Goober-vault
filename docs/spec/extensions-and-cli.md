@@ -4,7 +4,7 @@ How the `EXT` rules of [the rulebook](../implementation-roadmap.md#ext-extension
 
 ## Extensions
 
-Extensions are WebAssembly modules run by Wasmtime with ABI v1 and manifest v1. Kinds are `command`, `importer`, and `exporter`. Which are on is recorded in the device-local `extensions-enabled.json` (`REQ-EXT-02`). Each call gets a fresh `Store`, bounded by a `ResourceLimiter`, a supervised epoch ticker (50 ms), and a stack limit (`REQ-EXT-01`). A manifest may lower a limit, not raise it. Writes go through `REQ-EXT-03`.
+Extensions are WebAssembly modules run by Wasmtime with ABI v1 and manifest v1. Kinds are `command`, `importer`, and `exporter`. Which are on is recorded in the device-local `extensions-enabled.json` (`REQ-EXT-02`), with a hash of the manifest and module; a changed extension is off until it is turned on again. An importer call is never given `read_notes` or `read_index`: it works from the file handed to it. Each call gets a fresh `Store`, bounded by a `ResourceLimiter`, a supervised epoch ticker (50 ms), and a stack limit (`REQ-EXT-01`). A manifest may lower a limit, not raise it. Writes go through `REQ-EXT-03`.
 
 The default 1,000-slot pooling allocator trades resident memory against a large CPU cost, so pooling waits for a profile (`REQ-EXT-05`). `wasmi` is only for rare cold hooks.
 

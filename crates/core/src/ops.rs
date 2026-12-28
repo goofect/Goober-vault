@@ -62,6 +62,9 @@ struct Journal {
     /// Notes with a link to follow that could not be read as text.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     unreadable: Vec<String>,
+    /// An undo: finishing it leaves nothing further to undo.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    undo: bool,
 }
 
 const JOURNAL_VERSION: u32 = 1;
@@ -145,6 +148,14 @@ fn exists(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok()
 }
 
+/// Whether the folder lists `path` under exactly this spelling.
+fn listed(path: &Path) -> bool {
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
+        return false;
+    };
+    fs::read_dir(dir).is_ok_and(|entries| entries.flatten().any(|e| e.file_name() == name))
+}
+
 /// Whether moving `from` to `to` would replace something. A case-only rename on a
 /// case-insensitive disk finds `from` itself at `to`; anywhere else it is another entry.
 fn occupied(root: &Path, from: &str, to: &str) -> bool {
@@ -152,15 +163,54 @@ fn occupied(root: &Path, from: &str, to: &str) -> bool {
     exists(&b) && !(from.to_lowercase() == to.to_lowercase() && same_entry(&a, &b))
 }
 
+/// Renames without replacing: a file that appeared at `to` after the earlier check is kept.
+fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(any(target_os = "macos", all(target_os = "linux", target_env = "gnu")))]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let c = |path: &Path| std::ffi::CString::new(path.as_os_str().as_bytes());
+        let (a, b) = (c(from)?, c(to)?);
+        // SAFETY: both are NUL-terminated strings that outlive the call.
+        #[cfg(target_os = "macos")]
+        let code = unsafe { libc::renamex_np(a.as_ptr(), b.as_ptr(), libc::RENAME_EXCL) };
+        #[cfg(target_os = "linux")]
+        // SAFETY: as above.
+        let code = unsafe {
+            libc::renameat2(
+                libc::AT_FDCWD,
+                a.as_ptr(),
+                libc::AT_FDCWD,
+                b.as_ptr(),
+                libc::RENAME_NOREPLACE,
+            )
+        };
+        if code == 0 {
+            return Ok(());
+        }
+        let error = std::io::Error::last_os_error();
+        if !matches!(
+            error.raw_os_error(),
+            Some(libc::ENOTSUP | libc::EINVAL | libc::ENOSYS)
+        ) {
+            return Err(error);
+        }
+    }
+    // shortcut: check then rename where the filesystem or platform has no atomic form.
+    if exists(to) {
+        return Err(std::io::ErrorKind::AlreadyExists.into());
+    }
+    fs::rename(from, to)
+}
+
 #[cfg(unix)]
-fn sync_dir(dir: &Path) {
+pub(crate) fn sync_dir(dir: &Path) {
     if let Ok(f) = File::open(dir) {
         let _ = f.sync_all();
     }
 }
 
 #[cfg(not(unix))]
-fn sync_dir(_dir: &Path) {}
+pub(crate) fn sync_dir(_dir: &Path) {}
 
 fn nanos() -> u128 {
     SystemTime::now()
@@ -318,7 +368,7 @@ pub fn trash(vault: &Vault, path: &str, claimed: impl Fn(&str) -> bool) -> Resul
     let name = free_name(&bin, &entry.name, |name| claimed(&format!(".trash/{name}")));
     let from = root.join(&entry.path);
     let to = bin.join(&name);
-    fs::rename(&from, &to).map_err(io_err(&from))?;
+    rename_no_replace(&from, &to).map_err(io_err(&from))?;
     sync_dir(&bin);
     Ok(format!(".trash/{name}"))
 }
@@ -478,6 +528,16 @@ fn journal_read(dir: &Path, file: &str) -> Option<Journal> {
     serde_json::from_slice::<Journal>(&bytes)
         .ok()
         .filter(|j| j.version == JOURNAL_VERSION)
+}
+
+/// A journal still pending has identities that have not followed; the next open retries.
+fn refuse_unfinished(journal_dir: &Path) -> Result<()> {
+    if journal_read(journal_dir, PENDING).is_some() {
+        return Err(Error::StalePlan(
+            "an earlier rename is unfinished; reopen the vault to complete it, and check the vault's diagnostics if this repeats".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// Plans a rename: what moves, and which notes' links change and how.
@@ -690,6 +750,7 @@ fn plan(vault: &Vault, reader: &IndexReader, from: &str, to: &str) -> Result<Jou
         moved,
         notes,
         unreadable,
+        undo: false,
     })
 }
 
@@ -730,7 +791,13 @@ fn do_move(root: &Path, from: &str, to: &str) -> Result<()> {
     if let Some(dir) = b.parent() {
         fs::create_dir_all(dir).map_err(io_err(dir))?;
     }
-    fs::rename(&a, &b).map_err(io_err(&a))?;
+    // A case-only rename is one entry under two names, which a no-replace rename would refuse.
+    if from.to_lowercase() == to.to_lowercase() && same_entry(&a, &b) {
+        fs::rename(&a, &b)
+    } else {
+        rename_no_replace(&a, &b)
+    }
+    .map_err(io_err(&a))?;
     if let Some(dir) = b.parent() {
         sync_dir(dir);
     }
@@ -752,6 +819,7 @@ pub fn rename(
     if journal_dir.starts_with(vault.root()) {
         return Err(Error::IndexInsideVault(journal_dir.to_path_buf()));
     }
+    refuse_unfinished(journal_dir)?;
     let journal = plan(vault, reader, from, to)?;
     journal_write(journal_dir, PENDING, &journal)?;
     if let Err(e) = do_move(vault.root(), from, to) {
@@ -770,7 +838,11 @@ pub fn rename(
 /// The pending journal becomes the one an undo would use. Call it once identities have
 /// followed the move: until then the next open runs the rename's completion again (D141).
 pub fn finish(journal_dir: &Path) {
-    let _ = fs::rename(journal_dir.join(PENDING), journal_dir.join(LAST));
+    if journal_read(journal_dir, PENDING).is_some_and(|j| j.undo) {
+        let _ = fs::remove_file(journal_dir.join(PENDING));
+    } else {
+        let _ = fs::rename(journal_dir.join(PENDING), journal_dir.join(LAST));
+    }
     sync_dir(journal_dir);
 }
 
@@ -778,10 +850,14 @@ pub fn finish(journal_dir: &Path) {
 pub fn recover(root: &Path, journal_dir: &Path) -> Option<RenameReport> {
     let j = journal_read(journal_dir, PENDING)?;
     let (from, to) = (root.join(&j.from), root.join(&j.to));
-    let case_only = j.from.to_lowercase() == j.to.to_lowercase();
-    if exists(&from) && (!exists(&to) || case_only) {
-        // The move never happened (or it is a case-only rename that cannot be told
-        // apart): nothing changed, so the plan is dropped.
+    // Both names of a case-only rename open the same file, so its listed name decides.
+    let unmoved = if j.from.to_lowercase() == j.to.to_lowercase() {
+        !listed(&to)
+    } else {
+        !exists(&to)
+    };
+    if exists(&from) && unmoved {
+        // The move never happened: nothing changed, so the plan is dropped.
         let _ = fs::remove_file(journal_dir.join(PENDING));
         return None;
     }
@@ -813,6 +889,8 @@ pub(crate) fn pending_rewrites(journal_dir: &Path) -> Vec<(String, String)> {
 /// Undoes the last rename: moves it back and restores the links it rewrote, except in
 /// notes changed since. Fails if something now stands where the original was.
 pub fn undo_last_rename(root: &Path, journal_dir: &Path) -> Result<RenameReport> {
+    // Undoing now would revert an older rename and destroy the unfinished one's journal.
+    refuse_unfinished(journal_dir)?;
     let Some(j) = journal_read(journal_dir, LAST) else {
         return Err(Error::NothingToUndo);
     };
@@ -827,6 +905,7 @@ pub fn undo_last_rename(root: &Path, journal_dir: &Path) -> Result<RenameReport>
     }
     let back = Journal {
         unreadable: Vec::new(),
+        undo: true,
         version: JOURNAL_VERSION,
         from: j.to.clone(),
         to: j.from.clone(),
@@ -859,8 +938,7 @@ pub fn undo_last_rename(root: &Path, journal_dir: &Path) -> Result<RenameReport>
         ..Default::default()
     };
     apply_notes(root, &back, true, &mut report);
-    // An undo is not itself undone; the slate is clean.
-    let _ = fs::remove_file(journal_dir.join(PENDING));
+    // An undo is not itself undone. Its own journal stays until `finish`.
     let _ = fs::remove_file(journal_dir.join(LAST));
     Ok(report)
 }

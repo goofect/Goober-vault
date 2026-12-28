@@ -59,3 +59,11 @@ live_doc_sync_debounce_ms = 150
 [style_tags]
 pattern = "^[a-z][a-z0-9-]{0,31}$"
 max_per_item = 8
+
+[render]
+# a note nested more deeply than this is shown as text
+max_nesting = 128
+
+[assets]
+# a larger vault image is not shown
+max_image_mib = 64

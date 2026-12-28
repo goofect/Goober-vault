@@ -8,4 +8,8 @@ export type SavedViewResult = { view_id: string, fields: Array<SavedViewField>, 
 /**
  * Every matching row, across all pages, so a capped drawing can say how many more.
  */
-total?: number, page: QueryPage, groups: Array<SavedViewGroup>, edges: Array<SavedViewEdge>, };
+total?: number, page: QueryPage, groups: Array<SavedViewGroup>, edges: Array<SavedViewEdge>,
+/**
+ * Notes `where` could not judge (a cycle or an unreadable link), so they are not rows.
+ */
+unchecked?: Array<string>, };

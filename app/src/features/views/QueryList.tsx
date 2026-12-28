@@ -14,7 +14,7 @@ let nextListId = 0;
 export function QueryList(props: {
   view: ReadyView;
   rows: readonly QueryRow[];
-  onOpenEntry?: (row: QueryRow) => void;
+  onOpenEntry?: (row: QueryRow, event?: MouseEvent | KeyboardEvent) => void;
 }) {
   // A signal, so the virtualizer moves to each new scroller: it comes and goes with the rows.
   // Set once mounted: before that the element belongs to no window and cannot be observed.
@@ -97,7 +97,7 @@ export function QueryList(props: {
       case "End": moveFocus(rows.length - 1); break;
       case "Enter": {
         const row = rows[index];
-        if (row) props.onOpenEntry?.(row);
+        if (row) props.onOpenEntry?.(row, event);
         event.preventDefault();
         return;
       }
@@ -146,10 +146,10 @@ export function QueryList(props: {
                       data-note={row().note}
                       data-style={ruleStyleTags(row().rules, "row")}
                       style={{ transform: `translateY(${item.start}px)`, ...ruleStyleVariables(row().rules, "row") }}
-                      onClick={() => {
+                      onClick={(event) => {
                         setFocusedEntityId(row().entity_id);
                         scroller()?.focus();
-                        props.onOpenEntry?.(row());
+                        props.onOpenEntry?.(row(), event);
                       }}
                     >
                       <span class="query-list-entry-cell">

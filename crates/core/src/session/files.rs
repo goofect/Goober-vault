@@ -99,7 +99,10 @@ impl VaultSession {
             &report.moved,
             &report.rewritten,
         );
-        ops::finish(&self.shared.journal_dir);
+        // A journal kept here is completed at the next open.
+        if identity_result.is_ok() {
+            ops::finish(&self.shared.journal_dir);
+        }
         self.after_move(&report);
         identity_result?;
         Ok(report)
@@ -156,6 +159,9 @@ impl VaultSession {
             &report.moved,
             &report.rewritten,
         );
+        if identity_result.is_ok() {
+            ops::finish(&self.shared.journal_dir);
+        }
         self.after_move(&report);
         identity_result?;
         Ok(report)

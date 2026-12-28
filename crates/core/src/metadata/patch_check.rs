@@ -26,7 +26,7 @@ fn refused<T>(key: &str, what: &str) -> Result<T> {
 fn front_matter_without(source: &str, key: &str) -> Option<Vec<Yaml>> {
     let lines = line_table(source);
     let text = frontmatter_bounds(source, &lines).map_or("", |(start, end)| &source[start..end]);
-    let mut documents = YamlLoader::load_from_str(text).ok()?;
+    let mut documents = crate::yaml::load(text).ok()?;
     if documents.is_empty() {
         documents.push(Yaml::Null);
     }

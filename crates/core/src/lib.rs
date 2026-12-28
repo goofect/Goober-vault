@@ -58,6 +58,7 @@ pub mod vault;
 pub mod view_block;
 pub mod views;
 mod write_token;
+mod yaml;
 
 pub use block_ops::{
     BlockExtractPlan, BlockExtractPlanSummary, BlockMoveChangedNote, BlockMoveDestination,

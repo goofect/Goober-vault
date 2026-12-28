@@ -71,6 +71,10 @@ jobs:
         working-directory: app
         run: npm ci
 
+      # Installers ship only the dependency versions that were committed.
+      - name: Cargo.lock is current
+        run: cargo metadata --locked --format-version 1 > /dev/null
+
       - name: Build installers
         working-directory: app
         run: npm run tauri -- build ${{ matrix.args }}

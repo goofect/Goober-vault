@@ -283,7 +283,7 @@ describe("QueryTable", () => {
 
     cells[0].click();
     expect(open).toHaveBeenCalledOnce();
-    expect(open).toHaveBeenCalledWith(row(0));
+    expect(open).toHaveBeenCalledWith(row(0), expect.anything());
   });
 
   it("opens the focused entry only on Enter and keeps an empty view explicit", async () => {
@@ -292,7 +292,7 @@ describe("QueryTable", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     const grid = root.querySelector<HTMLElement>("[role='grid']")!;
     grid.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-    expect(open).toHaveBeenCalledWith(row(0));
+    expect(open).toHaveBeenCalledWith(row(0), expect.anything());
 
     dispose();
     dispose = render(() => <QueryTable view={view} rows={[]} />, root);

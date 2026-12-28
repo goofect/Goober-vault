@@ -109,7 +109,7 @@ function BoardColumn(props: {
   fields: readonly SavedViewField[];
   partial: boolean;
   readOnly: boolean;
-  onOpenEntry?: (row: QueryRow) => void;
+  onOpenEntry?: (row: QueryRow, event?: MouseEvent | KeyboardEvent) => void;
   board: string;
   moves: CardMoves;
 }) {
@@ -191,7 +191,7 @@ function BoardColumn(props: {
       case "End": focusCard(rows.length - 1); break;
       case "Enter": {
         const row = rows[index];
-        if (row) props.onOpenEntry?.(row);
+        if (row) props.onOpenEntry?.(row, event);
         event.preventDefault();
         return;
       }
@@ -238,10 +238,10 @@ function BoardColumn(props: {
                       data-note={row().note}
                       data-style={ruleStyleTags(row().rules, "card")}
                       style={{ transform: `translateY(${item.start}px)`, ...ruleStyleVariables(row().rules, "card") }}
-                      onClick={props.readOnly ? undefined : () => {
+                      onClick={props.readOnly ? undefined : (event) => {
                         setFocusedEntityId(row().entity_id);
                         scroller.focus();
-                        props.onOpenEntry?.(row());
+                        props.onOpenEntry?.(row(), event);
                       }}
                     >
                       <span class="workspace-board-entry">{fileName(row().note)}</span>
@@ -276,7 +276,7 @@ export function BoardColumns(props: {
   /** More pages remain, so every count is a lower bound. */
   partial: boolean;
   readOnly?: boolean;
-  onOpenEntry?: (row: QueryRow) => void;
+  onOpenEntry?: (row: QueryRow, event?: MouseEvent | KeyboardEvent) => void;
   board: string;
   moves: CardMoves;
 }) {
@@ -335,7 +335,7 @@ export function QueryBoard(props: {
   rows: readonly QueryRow[];
   partial: boolean;
   readOnly?: boolean;
-  onOpenEntry?: (row: QueryRow) => void;
+  onOpenEntry?: (row: QueryRow, event?: MouseEvent | KeyboardEvent) => void;
   /** Tells one board from another when focus follows a moved card. */
   boardKey?: string;
   /** Present when cards can be moved to another column. */

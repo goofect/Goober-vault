@@ -1917,8 +1917,6 @@ fn text_over_a_hard_to_read_paint_is_reported_and_not_refused() {
     assert!(loaded.diagnostics[0].message.contains("--paint-space"));
 }
 
-/// Reads a stylesheet color as red, green, blue and alpha out of 255.
-
 /// The custom properties of the first block that follows `selector`.
 #[test]
 fn the_themes_that_load_are_listed_by_name() {

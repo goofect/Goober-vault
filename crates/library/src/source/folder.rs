@@ -31,18 +31,20 @@ impl FolderSource {
             .and_then(|name| name.to_str())
             .unwrap_or("Folder")
             .to_string();
-        let license = LICENSE_FILES.iter().find_map(|file| {
-            let bytes = read_limited(File::open(root.join(file)).ok()?, 64 * 1024, file).ok()?;
-            super::first_line(&String::from_utf8_lossy(&bytes))
-        });
-        Ok(Self {
+        let mut source = Self {
             root,
             meta: SourceMeta {
                 name,
-                license,
                 ..SourceMeta::default()
             },
-        })
+        };
+        // Through `file`, which refuses a link that leads out of the work.
+        source.meta.license = LICENSE_FILES.iter().find_map(|file| {
+            let path = source.file(file).ok()?;
+            let bytes = read_limited(File::open(path).ok()?, 64 * 1024, file).ok()?;
+            super::first_line(&String::from_utf8_lossy(&bytes))
+        });
+        Ok(source)
     }
 
     fn file(&self, key: &str) -> Result<PathBuf> {
@@ -158,7 +160,11 @@ impl Source for FolderSource {
                 entry.depth() == 0 || !entry.file_name().to_string_lossy().starts_with('.')
             });
         for entry in walker {
-            let Ok(entry) = entry else { continue };
+            // A skipped entry would read as deleted, so an unreadable one fails the listing.
+            let entry = entry.map_err(|error| {
+                let path = error.path().unwrap_or(&self.root).to_path_buf();
+                Error::io(path)(error.into())
+            })?;
             if !entry.file_type().is_file() {
                 continue;
             }
@@ -242,5 +248,25 @@ impl Source for FolderSource {
             hasher.update(entry.hash.as_bytes());
         }
         Ok(hasher.finalize().to_hex().to_string())
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn an_unreadable_folder_fails_the_listing_instead_of_dropping_its_articles() {
+        let dir = tempfile::tempdir().unwrap();
+        let sub = dir.path().join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        std::fs::write(sub.join("a.html"), "<p>a</p>").unwrap();
+        let mut source = FolderSource::open(dir.path()).unwrap();
+        assert_eq!(source.entries(false).unwrap().len(), 1);
+        std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let listed = source.entries(false);
+        std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(listed.is_err());
     }
 }

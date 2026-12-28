@@ -292,6 +292,14 @@ describe("go to note", () => {
     expect(root.querySelector("dialog")!.open).toBe(true);
   });
 
+  it("offers to create the note that was typed and not found", async () => {
+    linkSuggest.mockResolvedValue([]);
+    await openNotes();
+    type("Alpha");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(root.querySelector("[role='option']")!.textContent).toBe("New note: Alpha");
+  });
+
   it("says when no note matches", async () => {
     linkSuggest.mockResolvedValue([]);
     await openNotes();

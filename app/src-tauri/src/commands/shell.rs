@@ -277,6 +277,9 @@ pub(crate) fn publish_close_request(app: &AppHandle, target: CloseTarget) {
     }
 }
 
+/// An image is read whole into memory, so a larger one is not served.
+const MAX_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
+
 pub(crate) fn vault_image_response(
     app: &AppHandle,
     uri_path: &str,
@@ -300,7 +303,8 @@ pub(crate) fn vault_image_response(
         return image_not_found();
     };
     if !path.starts_with(&image.root)
-        || !fs::metadata(&path).is_ok_and(|metadata| metadata.is_file())
+        || !fs::metadata(&path)
+            .is_ok_and(|metadata| metadata.is_file() && metadata.len() <= MAX_IMAGE_BYTES)
     {
         return image_not_found();
     }

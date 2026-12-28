@@ -264,3 +264,19 @@ describe("a shared note", () => {
     expect(await s.close()).toBeNull();
   });
 });
+
+describe("closing a shared note", () => {
+  it("sends typing that is still waiting to be sent, also while paused", async () => {
+    const { core, s, buf } = await sharedSession({ kind: "paused", disk_hash: "h0" });
+    buf.type(5, " tail");
+    await s.close();
+    expect(core.text).toBe("hello tail");
+  });
+
+  it("hands the text back when the core can no longer take it", async () => {
+    const { core, s, buf } = await sharedSession();
+    core.live.edit = async () => { throw new Error("gone"); };
+    buf.type(5, " tail");
+    await expect(s.close()).resolves.toBe("hello tail");
+  });
+});

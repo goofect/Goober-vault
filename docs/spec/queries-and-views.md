@@ -97,3 +97,5 @@ A `lens` sits in a view's filter bar and can be set on views, view blocks, and `
 ## Caches
 
 Query caches carry the `cache_` prefix and can always be rebuilt. Differential tests compare them with reference views or Rust oracles after random edits (`REQ-VUE-20`).
+
+A row that `where` cannot judge, because of a cycle or an unreadable linked note, is left out and its note is named with the view.

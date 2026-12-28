@@ -22,3 +22,10 @@ describe("a line as it reads", () => {
     expect(markWords("plain", [])).toEqual([{ text: "plain", hit: false }]);
   });
 });
+
+it("marks a word whatever accents either side has", () => {
+  const marked = (text: string, word: string) => markWords(text, [word]).filter((part) => part.hit).map((part) => part.text);
+  expect(marked("The café here", "cafe")).toEqual(["café"]);
+  expect(marked("The cafe here", "café")).toEqual(["cafe"]);
+  expect(marked("The cafe\u0301 here", "cafe")).toEqual(["cafe\u0301"]);
+});

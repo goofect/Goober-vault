@@ -293,6 +293,10 @@ pub struct SavedViewResult {
     pub page: QueryPage,
     pub groups: Vec<SavedViewGroup>,
     pub edges: Vec<SavedViewEdge>,
+    /// Notes `where` could not judge (a cycle or an unreadable link), so they are not rows.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<String>>")]
+    pub unchecked: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

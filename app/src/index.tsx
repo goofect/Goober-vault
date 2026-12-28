@@ -4,7 +4,7 @@ import { installKeys, keyLabelsForCommand, runCommand } from "./commands";
 import { keyLabel } from "./features/file-tree/ContextMenu";
 import { errorText, host } from "./host";
 import { handleCatalogEvent, loadCatalog, resetCatalog } from "./features/catalog";
-import { dispatchToEditors, flushEditors, loadDrafts } from "./features/editor/registry";
+import { dispatchToEditors, flushEditors, loadDrafts, useActiveVault } from "./features/editor/registry";
 import { guardFileDrops } from "./features/editor/imageInsert";
 import { loadSplitCheck } from "./features/editor/splitCheck";
 import { loadActiveTheme } from "./features/theme/apply";
@@ -21,6 +21,7 @@ import "./styles/index.css";
 // Switching folders: editors finish saving first; afterwards, text kept from conflicts in
 // earlier sessions is loaded and listed under "Not saved"; what the catalog already knows
 // (blocks to review, devices) is read too.
+useActiveVault(() => state.vaultKey);
 setVaultLifecycle({
   beforeSwitch: async () => {
     await flushEditors();
@@ -74,7 +75,11 @@ requestAnimationFrame(() =>
   requestAnimationFrame(() => {
     void host.uiReady();
     // Closing the window or quitting waits for saves; unsaved conflict text becomes a draft.
-    void host.onCloseRequested(flushEditors).catch((error) => console.error("Could not register the close handler:", error));
+    void host.onCloseRequested(() => flushEditors().catch((error: unknown) => {
+      // The window stays open, so say why.
+      setState({ notice: null, error: `Not closed: editor saves did not finish. ${error}` });
+      throw error;
+    })).catch((error) => console.error("Could not register the close handler:", error));
     // Editors see each event first: they follow renames of the open note themselves.
     void host.subscribe((event) => {
       dispatchToEditors(event);

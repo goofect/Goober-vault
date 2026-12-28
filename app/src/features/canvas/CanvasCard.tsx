@@ -5,6 +5,7 @@ import { errorText, host, type CanvasNode, type EmbedLoad } from "../../host";
 import { followLink, state } from "../../state/vault";
 import type { EmbedContent } from "../editor";
 import { mountLiveMirror } from "../editor/mirror";
+import { registerFlush, trackClosing } from "../editor/registry";
 import type { MirrorOptions } from "../editor/mirror";
 import { drawStaticViewBlocks, showSection } from "../editor/livePreview";
 import { mountStaticViewBlock } from "../editor/viewBlocks";
@@ -52,7 +53,11 @@ export function CanvasCard(props: {
   // A text card's new text while it is being written; null when it is only shown.
   const [draft, setDraft] = createSignal<string | null>(null);
   const startEditing = () => setDraft(props.node.text ?? "");
-  const finishEditing = async () => {
+  let saving: Promise<void> | null = null;
+  // A blur and a flush can both finish the same edit; the second waits for the first.
+  const finishEditing = (): Promise<void> =>
+    saving ??= saveDraft().finally(() => { saving = null; });
+  const saveDraft = async () => {
     const text = draft()?.trim();
     if (text === undefined) return;
     // An emptied card keeps its old text; removing the card is how to delete it.
@@ -60,6 +65,13 @@ export function CanvasCard(props: {
     // A save that fails leaves the text in the box.
     else if (await props.onSaveText(text)) setDraft(null);
   };
+  // Quitting or switching vaults saves what is being typed; so does a card that scrolls
+  // out of view, which may never see a blur.
+  onCleanup(registerFlush(async () => {
+    await finishEditing();
+    if (draft() !== null) throw new Error("A canvas card's text could not be saved.");
+  }));
+  onCleanup(() => { if (draft() !== null) trackClosing(finishEditing()); });
   const [resolvedPath, setResolvedPath] = createSignal<string | null>(props.node.canonical_id ? null : props.node.file ?? null);
   const nodeStyle = createMemo(() => props.styleForNode(props.node, resolvedPath()));
   const label = () => canvasNodeLabel(props.node);
