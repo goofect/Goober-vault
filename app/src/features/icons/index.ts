@@ -41,6 +41,7 @@ export { default as TextWidthIcon } from "lucide-solid/icons/move-horizontal";
 export { default as PaddingIcon } from "lucide-solid/icons/square-dashed";
 export { default as CornersIcon } from "lucide-solid/icons/square-round-corner";
 export { default as BorderIcon } from "lucide-solid/icons/square";
+export { default as VideoIcon } from "lucide-solid/icons/film";
 export { default as GraphicIcon } from "lucide-solid/icons/sparkle";
 export { default as NoneIcon } from "lucide-solid/icons/ban";
 export { default as RedoIcon } from "lucide-solid/icons/redo-2";

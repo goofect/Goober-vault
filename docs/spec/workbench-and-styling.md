@@ -368,6 +368,23 @@ The chosen sidebar tab is underlined, so color is not its only mark, and the tab
 
 A theme is deleted by deleting its file.
 
+### Live background
+
+A theme may put a picture or a video behind the window (`REQ-WRK-66`). Two tokens in its `tokens` part say so, the same in light and dark:
+
+```json
+"--backdrop-media": "alpha.mp4",
+"--backdrop-show": "30%"
+```
+
+`--backdrop-media` is the name of a file in `.notes-app/backgrounds/`, ending in `mp4`, `webm`, `gif`, `webp`, `png`, `jpg` or `jpeg`. A name with a folder in it, or one that starts with a dot, makes the theme invalid. `--backdrop-show` is how see-through the spaces are, from `0%` to `70%`, and `20%` when left out. The more shows through, the harder text may be to read over a busy picture; the app does not check that.
+
+In **Edit theme**, "Live background" chooses a file, removes it and sets the see-through amount. Choosing copies the file into the folder. The same file chosen again is used again, and a different file of the same name gets a number. Removing it leaves the file in the folder. A file over 100 MiB, a link, or a file a cloud provider has not downloaded is refused.
+
+The picture or video fills the window and is cropped to fit. A video plays muted and repeats. The command "Pause or play the live background" holds it still on this device. It also holds still while the system asks for reduced motion and the motion guard is on; a GIF or moving WebP then shows its first frame. A video stops while the window is hidden. Whether a video plays depends on the formats the system's web view can decode.
+
+A space the theme paints with its own gradient keeps that paint. A page from the web is not a background: nothing in a background runs.
+
 ### The built-in look
 
 The look built into the app is plain (`REQ-WRK-33`): neutral gray surfaces, a blue accent, the device's own typefaces, square corners, no mark and no glow. It is what shows where a theme sets nothing.

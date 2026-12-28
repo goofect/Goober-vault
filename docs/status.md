@@ -325,6 +325,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-WRK-63 | verified | `guard.test.ts`, `sanitizer_drops_the_names_the_app_styles_itself_by` (CI). Tried against hostile CSS in Chromium and in the Linux app. Not tried on Windows or macOS |
 | REQ-WRK-64 | verified | `a_space_a_dock_and_a_floating_piece_carry_the_names_a_person_gives_them`, `a_space_is_given_names_and_has_them_taken_away`, "carries the names the file gives each space and dock, and its layer" in `spaceDress.test.ts`, "gives a space names for the person's own CSS, and takes them away" in `Arrange.test.tsx` (CI) |
 | REQ-WRK-65 | verified | `frameNames.test.mjs` (CI). What panels and dialogs hold still uses classes |
+| REQ-WRK-66 | built | `LiveBackdrop.test.tsx`, the backdrop tests in `theme/backdrop.rs`, `a_theme_names_a_background_file_and_how_much_shows`. MP4 and WebM played in the Linux app (2026-12-28). Not tried on Windows or macOS, and the file dialog was not driven by hand |
 
 ## EXT: Extensions and CLI
 

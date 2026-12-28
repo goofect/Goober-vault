@@ -76,6 +76,22 @@ function addRule(layer: CSSGroupingRule, text: string, variables: { [name: strin
   for (const [name, value] of Object.entries(variables)) rule.style.setProperty(name, value);
 }
 
+/** The background the drawn theme names, and how much of it shows through the spaces. */
+export interface Backdrop { name: string; show: number }
+const [backdrop, setBackdrop] = createSignal<Backdrop | null>(null, {
+  equals: (a, b) => a?.name === b?.name && a?.show === b?.show,
+});
+export { backdrop };
+/** What shows through while a theme names a background and does not say how much. */
+export const BACKDROP_SHOW = 20;
+
+function showBackdrop(variables: Record<string, string> | undefined): void {
+  const name = variables?.["--backdrop-media"];
+  if (!name) return void setBackdrop(null);
+  const show = Number.parseFloat(variables["--backdrop-show"] ?? "");
+  setBackdrop({ name, show: Number.isFinite(show) ? show : BACKDROP_SHOW });
+}
+
 /** Installs Rust-validated tokens in the tokens layer, then selects them with one root attribute. */
 export function applyTheme(theme: ThemeLoad | null): void {
   setActiveThemeWarnings(
@@ -87,6 +103,7 @@ export function applyTheme(theme: ThemeLoad | null): void {
     root.removeAttribute("data-active-theme");
     document.getElementById(STYLE_ID)?.remove();
     showMaterials([]);
+    showBackdrop(undefined);
     return;
   }
 
@@ -108,6 +125,7 @@ export function applyTheme(theme: ThemeLoad | null): void {
   }
   root.setAttribute("data-active-theme", theme.theme_id);
   showMaterials(sets);
+  showBackdrop(theme.css_variables);
 }
 
 /** The theme last read from the vault; a new object each time, so the editor reads it again. */
