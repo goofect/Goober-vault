@@ -25,6 +25,11 @@ export function folderName(path: string): string {
   return path.split("/").slice(0, -1).join("/");
 }
 
+/** The fields a row draws beside its title: the title and the folder already say name and path. */
+export function besideName(fields: readonly SavedViewField[]): SavedViewField[] {
+  return fields.filter((field) => typeof field === "string" || (field.file !== "name" && field.file !== "path"));
+}
+
 export function fieldKey(field: SavedViewField): string {
   return typeof field === "string" ? field : `file:${field.file}`;
 }

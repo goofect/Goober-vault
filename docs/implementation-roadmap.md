@@ -1704,7 +1704,7 @@ A saved view panel, a board panel, the links list, the outline, or the tag list 
 
 #### REQ-VUE-26: Rows and cards say each thing once, at any width
 
-A list row or board card MUST NOT repeat the note's name, and shows its folder only when it is in one. A list narrower than its two columns need MUST put the fields under the name.
+A list row, tree row or board card MUST NOT repeat the note's name, and shows its folder only when it is in one. A list or tree narrower than its columns need MUST put the fields under the name. A tree row, which has a fixed height, MUST show a field, a folder or a mark whole or not at all, unless it alone is wider than the row.
 
 - **Done when:** The test "names the folder of an entry in one, and nothing for one at the top" passes, and a narrow list is seen with its values whole in the running app.
 - **Approval:** provisional
