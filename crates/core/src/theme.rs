@@ -1780,31 +1780,31 @@ fn relative_luminance(rgb: [f64; 3]) -> f64 {
 fn base_palette(dark: bool) -> HashMap<String, ThemeColor> {
     let colors = if dark {
         [
-            ("--surface-base", "#1e1e20"),
-            ("--surface-elevated", "#27272a"),
-            ("--surface-overlay", "#2d2d31"),
-            ("--text-primary", "#ececee"),
-            ("--text-secondary", "#b4b4bc"),
+            ("--surface-base", "#18181b"),
+            ("--surface-elevated", "#131316"),
+            ("--surface-overlay", "#222226"),
+            ("--text-primary", "#ececef"),
+            ("--text-secondary", "#9d9da8"),
             ("--danger", "#ffa3b8"),
             ("--danger-bg", "#4a2036"),
             ("--danger-contrast", "#ffffff"),
-            ("--accent", "#93b4fd"),
+            ("--accent", "#a5a0ff"),
             ("--accent-contrast", "#14161f"),
-            ("--code-bg", "#2f2f33"),
+            ("--code-bg", "#232327"),
         ]
     } else {
         [
             ("--surface-base", "#ffffff"),
-            ("--surface-elevated", "#f4f4f5"),
+            ("--surface-elevated", "#f7f7f8"),
             ("--surface-overlay", "#ffffff"),
-            ("--text-primary", "#1f1f23"),
-            ("--text-secondary", "#55555e"),
+            ("--text-primary", "#1b1b1f"),
+            ("--text-secondary", "#65656f"),
             ("--danger", "#9b1440"),
             ("--danger-bg", "#fbe3e6"),
             ("--danger-contrast", "#1f1f23"),
-            ("--accent", "#1d4ed8"),
+            ("--accent", "#4f46e5"),
             ("--accent-contrast", "#ffffff"),
-            ("--code-bg", "#efeff1"),
+            ("--code-bg", "#f2f2f4"),
         ]
     };
     let mut palette: HashMap<String, ThemeColor> = colors
@@ -1823,9 +1823,9 @@ fn base_palette(dark: bool) -> HashMap<String, ThemeColor> {
         })
         .collect();
     let (selection_hex, selection_alpha, selection_css) = if dark {
-        ("#93b4fd", 0.14, "rgb(147 180 253 / 0.14)")
+        ("#ffffff", 0.07, "rgb(255 255 255 / 0.07)")
     } else {
-        ("#1d4ed8", 0.09, "rgb(29 78 216 / 0.09)")
+        ("#141423", 0.065, "rgb(20 20 35 / 0.065)")
     };
     palette.insert(
         "--selection".into(),

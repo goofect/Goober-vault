@@ -70,7 +70,7 @@
     padding: calc(4 * var(--space));
     border: var(--border-width) solid var(--border-subtle);
     border-radius: var(--radius);
-    background: var(--surface-elevated);
+    background: var(--surface-overlay);
     color: var(--text-primary);
     box-shadow: var(--shadow);
   }
@@ -244,7 +244,8 @@
 
   /* Context menu */
   [data-part="menu"] {
-    @apply fixed z-20 flex flex-col p-1 bg-bg-raised border border-line rounded-md;
+    @apply fixed z-20 flex flex-col p-1 border border-line rounded-md;
+    background: var(--surface-overlay);
     box-shadow: var(--shadow);
     min-width: 220px;
   }
@@ -319,7 +320,8 @@
   [data-part="status-diagnostics"] summary { @apply list-none underline cursor-pointer; }
   [data-part="status-diagnostics"] summary::-webkit-details-marker { display: none; }
   [data-part="diagnostic-list"] {
-    @apply absolute bottom-full right-0 z-10 m-0 mb-2 p-2 w-96 max-h-64 overflow-auto bg-bg-raised border border-line rounded-md list-none whitespace-normal text-base;
+    @apply absolute bottom-full right-0 z-10 m-0 mb-2 p-2 w-96 max-h-64 overflow-auto border border-line rounded-md list-none whitespace-normal text-base;
+    background: var(--surface-overlay);
     box-shadow: var(--shadow);
   }
   [data-part="diagnostic-list"] { max-width: calc(100vw - 1rem); }
