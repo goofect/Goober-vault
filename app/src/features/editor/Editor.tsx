@@ -11,7 +11,7 @@ import { acquireSession, dropDraft, park, registerEditorFocus, returnParked, tak
 import { EditorSession, fromSession, sessionChange, type EditorBuffer, type EditorStatus } from "./session";
 import { LiveSync, type LiveBackend } from "./liveSync";
 import { collabLabel, type CollabBackend } from "./collab";
-import { host, type FormulaDiagnostic, type NotePropertiesPlace, type TaskStatusDefinition } from "../../host";
+import { errorText, host, type FormulaDiagnostic, type NotePropertiesPlace, type TaskStatusDefinition } from "../../host";
 import { mountLiveMirror } from "./mirror";
 import { mountLiveViewBlock, mountStaticViewBlock } from "./viewBlocks";
 import { coreViewBlocksChanged } from "./blocks";
@@ -485,20 +485,29 @@ export function Editor(props: EditorProps) {
   };
 
   let title!: HTMLInputElement;
+  /** Why the typed title was refused. The text stays in the field beside it. */
+  const [titleProblem, setTitleProblem] = createSignal<{ path: string; message: string } | null>(null);
+  let titleEntered = false;
 
   /** Leaving the title renames the note when its text changed. Links to it follow. */
   async function renameTo(input: HTMLInputElement) {
+    const entered = titleEntered;
+    titleEntered = false;
     const path = session()?.path() ?? props.path;
     const name = input.value.trim();
     if (!name || name === titleOf(path) || !props.onRename) {
+      setTitleProblem(null);
       input.value = titleOf(path);
       return;
     }
     await session()?.save(); // the file moves with its latest text
     try {
       await props.onRename(path, name);
-    } catch {
-      input.value = titleOf(path); // the reason is shown by the caller
+      setTitleProblem(null);
+    } catch (e) {
+      setTitleProblem({ path, message: errorText(e) });
+      // Enter asked for this name, so the cursor comes back to correct it.
+      if (entered) input.focus();
     }
   }
 
@@ -666,14 +675,20 @@ export function Editor(props: EditorProps) {
               if (composing(ev)) return;
               if (ev.key === "Enter" || ev.key === "ArrowDown") {
                 ev.preventDefault();
+                titleEntered = ev.key === "Enter";
                 view?.focus();
               } else if (ev.key === "Escape") {
                 ev.currentTarget.value = titleOf(session()?.path() ?? props.path);
                 view?.focus();
               }
             }}
+            aria-invalid={titleProblem()?.path === (session()?.path() ?? props.path) ? true : undefined}
+            onInput={() => setTitleProblem(null)}
             onBlur={(ev) => void renameTo(ev.currentTarget)}
           />
+          <Show when={titleProblem()?.path === (session()?.path() ?? props.path) && titleProblem()}>
+            {(problem) => <p class="editor-title-error" role="alert">{problem().message}</p>}
+          </Show>
           {propertiesAt("above")}
           <pages.Bar />
           <div class="editor-surface" ref={surface} />

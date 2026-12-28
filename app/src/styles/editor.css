@@ -220,6 +220,7 @@
   line-height: 1.2;
 }
 .editor[data-title-repeated] .editor-title { display: none; }
+.editor-title-error { @apply mb-4 text-danger; margin-top: calc(-2 * var(--space)); }
 .editor-title::placeholder { @apply text-fg-muted; }
 .editor-title:focus-visible { outline: var(--focus-ring); outline-offset: calc(var(--space) / 2); }
 .editor-compare { @apply flex flex-col flex-1 min-w-0 min-h-0 border-l border-line bg-bg-raised; }

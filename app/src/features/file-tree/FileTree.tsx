@@ -3,7 +3,7 @@ import { createEffect, createMemo, createSignal, For, Match, onMount, Show, Swit
 import type { TreeEntry } from "../../host";
 import { openNote, revealNote, setExpanded, setState, state } from "../../state/vault";
 import { onAppearanceChange } from "../../state/appearance";
-import { commitRename, keepRenameDraft, moveTo, newFolder, newNote, renameDraft, renaming, setRenaming, trash } from "./actions";
+import { commitRename, keepRenameDraft, moveTo, newFolder, newNote, renameDraft, renameError, renaming, setRenameError, setRenaming, trash } from "./actions";
 import { openMenu, type MenuItem } from "./ContextMenu";
 import { openBeside } from "../tabs/tabState";
 import { composing } from "../../ime";
@@ -127,8 +127,22 @@ function RenameField(props: { entry: TreeEntry }) {
   const finish = (keep: boolean) => {
     if (done) return;
     done = true;
-    if (keep || input.value === editableName(props.entry)) setRenaming(null);
+    // Leaving a name that was refused gives it up.
+    if (keep || renameError() || input.value === editableName(props.entry)) setRenaming(null);
     else void commitRename(props.entry, input.value);
+  };
+  /** Enter keeps the field until the name is taken, so a refused one can be corrected. */
+  const enter = async () => {
+    if (done) return;
+    done = true;
+    if (input.value === editableName(props.entry)) setRenaming(null);
+    else if (!(await commitRename(props.entry, input.value, true))) {
+      done = false;
+      if (document.activeElement === document.body) input.focus();
+      return;
+    }
+    const at = document.activeElement;
+    if (at === input || at === document.body) toTree();
   };
   const toTree = () => document.querySelector<HTMLElement>(".tree")?.focus();
   /** Some web views also say "blur" when the field is taken off the page to be drawn again
@@ -140,25 +154,32 @@ function RenameField(props: { entry: TreeEntry }) {
     if (document.activeElement === document.body) toTree();
   });
   return (
+    <>
     <input
       ref={input}
       class="tree-rename"
       aria-label={`Rename ${props.entry.name}`}
       value={draft?.value ?? editableName(props.entry)}
       spellcheck={false}
-      onInput={remember}
+      aria-invalid={renameError() ? true : undefined}
+      onInput={() => { setRenameError(null); remember(); }}
       onKeyUp={remember}
       onMouseUp={remember}
       onClick={(ev) => ev.stopPropagation()}
       onKeyDown={(ev) => {
         ev.stopPropagation();
         if (composing(ev)) return;
-        if (ev.key !== "Enter" && ev.key !== "Escape") return;
-        finish(ev.key === "Escape");
-        toTree();
+        if (ev.key === "Enter") void enter();
+        else if (ev.key === "Escape") {
+          done = false;
+          finish(true);
+          toTree();
+        }
       }}
       onBlur={left}
     />
+    <Show when={renameError()}>{(problem) => <span class="tree-rename-error" role="alert">{problem()}</span>}</Show>
+    </>
   );
 }
 

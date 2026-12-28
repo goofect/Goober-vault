@@ -50,7 +50,7 @@ async function open(
   path: string,
   text: string,
   indexVersion: () => number = () => 1,
-  actions: Pick<EditorProps, "onFollowLink" | "onInstantiate" | "properties" | "propertiesPlace"> = {},
+  actions: Pick<EditorProps, "onFollowLink" | "onInstantiate" | "onRename" | "properties" | "propertiesPlace"> = {},
 ) {
   const saved: SourceEdit[][][] = [];
   const revision = { size: text.length, mtime_ms: 1, hash: "h0" };
@@ -137,6 +137,21 @@ describe("Editor line endings", () => {
 });
 
 describe("Editor title", () => {
+  it("keeps a refused name in the field with the reason", async () => {
+    const onRename = vi.fn().mockRejectedValue(new Error("“Beta” already exists. Choose another name."));
+    await open("Alpha.md", "a", undefined, { onRename });
+    const title = document.querySelector<HTMLInputElement>(".editor-title")!;
+    title.focus();
+    title.value = "Beta";
+    title.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(document.querySelector(".editor-title-error")?.textContent).toContain("already exists"));
+    expect(title.value).toBe("Beta");
+    expect(document.activeElement).toBe(title);
+    title.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(document.querySelector(".editor-title-error")).toBeNull());
+    expect(title.value).toBe("Alpha");
+  });
+
   it("is read-only where renaming is not offered", async () => {
     await open("Alpha.md", "a");
     expect(document.querySelector<HTMLInputElement>(".editor-title")!.readOnly).toBe(true);
