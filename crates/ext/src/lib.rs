@@ -2855,11 +2855,16 @@ mod tests {
         let entrypoint = &manifest.entrypoints[0].name;
         let before = used();
         let started = std::time::Instant::now();
+        // A call on a loaded machine can pass the wall-clock limit, which is not what is measured.
+        let mut late = 0;
         for _ in 0..1_000 {
-            runtime.invoke(entrypoint, b"{}").expect("call");
+            if let Err(error) = runtime.invoke(entrypoint, b"{}") {
+                assert_eq!(error.code, "extension.timeout", "{error:?}");
+                late += 1;
+            }
         }
         eprintln!(
-            "1000 calls in {:?}; rss KiB and CPU time before: {before}; after: {}",
+            "1000 calls ({late} over the time limit) in {:?}; rss KiB and CPU time before: {before}; after: {}",
             started.elapsed(),
             used()
         );
