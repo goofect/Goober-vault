@@ -42,6 +42,19 @@ impl VaultSession {
         Ok(())
     }
 
+    /// Copies a picture or video the person chose into the vault's backgrounds and returns
+    /// its name there (REQ-WRK-66).
+    pub fn import_backdrop(&self, source: &Path) -> Result<String> {
+        self.writable()?;
+        let _save = self.shared.save_lock.lock().unwrap();
+        crate::theme::backdrop::import(&self.shared.root, source)
+    }
+
+    /// The bytes of one of the vault's backgrounds.
+    pub fn backdrop(&self, name: &str) -> Result<Vec<u8>> {
+        crate::theme::backdrop::read(&self.shared.root, name)
+    }
+
     /// A new theme named `name`: empty, or a copy of another with its stylesheet. It never
     /// replaces a file.
     pub fn create_theme(&self, name: &str, copy_of: Option<&str>) -> Result<ThemeDocument> {

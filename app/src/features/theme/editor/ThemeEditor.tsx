@@ -9,7 +9,7 @@ import {
   BackgroundIcon, BlurIcon, BorderIcon, CloseIcon, CodeIcon, ControlCornersIcon, CopyIcon, CornersIcon, DarkLightIcon,
   FrameGapIcon, GlowIcon, GraphicIcon, HeadingCaseIcon, HeadingIcon, LabelCaseIcon, LineSpacingIcon, NoteIcon, OwnDarkIcon,
   MenusIcon, PaddingIcon, PaneGapIcon, PaneStyleIcon, PlusIcon, PressIcon, RedoIcon, ShadowIcon, ShadowKindIcon, SpaceIcon,
-  StatusBarIcon, TabsIcon, TextColorIcon, TextSizeIcon, TextWidthIcon, TitleSizeIcon, TypefaceIcon, UndoIcon, WeightIcon,
+  StatusBarIcon, TabsIcon, TextColorIcon, TextSizeIcon, TextWidthIcon, TitleSizeIcon, TypefaceIcon, UndoIcon, VideoIcon, WeightIcon,
   WindowIcon,
 } from "../../icons";
 import { ColorField } from "../../looks/ColorField";
@@ -17,17 +17,17 @@ import { parseColor, toHex } from "../../looks/color";
 import { FontField } from "../../looks/FontField";
 import { IconButton } from "../../looks/IconButton";
 import { NumberField } from "../../looks/NumberField";
-import { applyTheme, currentThemeWarnings, drawnTheme, loadActiveTheme } from "../apply";
+import { applyTheme, BACKDROP_SHOW, currentThemeWarnings, drawnTheme, loadActiveTheme } from "../apply";
 import { closeThemeEditor } from "../editorOpen";
 import { chooseTheme, refreshThemes, themeList } from "../themeChoice";
 import {
-  CHOICES, COLORS, firstFamily, FONTS, freeThemeName, joinAlpha, PAINTS, PART_NAMES, partSettings, SIZES, splitAlpha, valueOf,
+  BACKDROP_KINDS, CHOICES, COLORS, firstFamily, FONTS, freeThemeName, joinAlpha, PAINTS, PART_NAMES, partSettings, SIZES, splitAlpha, valueOf,
   withOwnDark, withValue,
 } from "./themeEdits";
 import "../../looks/looks.css";
 import "./themeEditor.css";
 
-type Section = "colors" | "shapes" | "fonts" | "parts" | "paints";
+type Section = "colors" | "shapes" | "fonts" | "parts" | "paints" | "background";
 type Part = (typeof PART_NAMES)[number]["part"];
 type Icon = Component<{ "aria-hidden"?: "true" }>;
 const SECTIONS: readonly { id: Section; tip: string; icon: Icon }[] = [
@@ -36,6 +36,7 @@ const SECTIONS: readonly { id: Section; tip: string; icon: Icon }[] = [
   { id: "fonts", tip: "Typefaces", icon: TypefaceIcon },
   { id: "parts", tip: "Parts of the window", icon: TabsIcon },
   { id: "paints", tip: "Gradients and shadows", icon: GraphicIcon },
+  { id: "background", tip: "Live background", icon: VideoIcon },
 ];
 const PART_ICONS: Record<Part, Icon> = { space: SpaceIcon, tab: TabsIcon, bar: StatusBarIcon, menu: MenusIcon };
 const SETTING_ICONS: Record<string, Icon> = {
@@ -142,6 +143,18 @@ export function ThemeEditor() {
       const made = await host.themeCreate(name, from?.id ?? null);
       setProblem(null);
       await chooseTheme(made.id);
+    } catch (error) {
+      setProblem(errorText(error));
+    }
+  };
+
+  /** The file is copied into the vault first, then the theme is told its name. */
+  const chooseBackdrop = async () => {
+    try {
+      const source = await host.pickFile("Background picture or video", [...BACKDROP_KINDS]);
+      if (!source) return;
+      const name = await host.backdropImport(source);
+      setValue("--backdrop-media", name);
     } catch (error) {
       setProblem(errorText(error));
     }
@@ -312,6 +325,25 @@ export function ThemeEditor() {
                     {(each) => <IconButton tip={each.tip} icon={SETTING_ICONS[each.tip]} on={picked() === each.token} mark={value(each.token) !== undefined} press={() => pick(each.token)} />}
                   </For>
                 </div>
+              </Match>
+              <Match when={section() === "background"}>
+                <p class="look-note">{value("--backdrop-media") ?? "No picture or video is behind the window."}</p>
+                <div class="theme-choices" role="group" aria-label="Live background">
+                  <button type="button" disabled={locked()} onClick={() => void chooseBackdrop()}>Choose a file</button>
+                  <Show when={value("--backdrop-media")}>
+                    <button type="button" disabled={locked()} onClick={() => setValue("--backdrop-media", null)}>Remove</button>
+                  </Show>
+                </div>
+                <Show when={value("--backdrop-media")}>
+                  <NumberField
+                    label="See-through spaces" unit="%" min={0} max={70} step={5}
+                    value={Number.parseFloat(value("--backdrop-show") ?? String(BACKDROP_SHOW))}
+                    own={value("--backdrop-show") !== undefined} disabled={locked()}
+                    preview={(next) => previewValue("--backdrop-show", `${next}%`)}
+                    commit={(next) => setValue("--backdrop-show", `${next}%`)}
+                    clear={() => setValue("--backdrop-show", null)}
+                  />
+                </Show>
               </Match>
               <Match when={section() === "paints"}>
                 <For each={PAINTS}>
