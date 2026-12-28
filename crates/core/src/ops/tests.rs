@@ -147,6 +147,7 @@ fn undo_is_refused_when_the_old_folder_became_a_link() {
         // With a real folder back, the same rename can still be undone.
         fs::remove_file(f.vault_dir.path().join("Group")).unwrap();
         undo_last_rename(f.vault_dir.path(), &f.journal()).unwrap();
+        finish(&f.journal());
         assert_eq!(f.read(&file), "alpha");
     }
 }
@@ -191,6 +192,7 @@ fn finishing_or_undoing_a_rename_never_rewrites_through_a_linked_folder() {
     fs::write(&uses, "[[Entry]]").unwrap();
     finish(&f.journal());
     let r = undo_last_rename(v.root(), &f.journal()).unwrap();
+    finish(&f.journal());
     assert_eq!(r.skipped, ["Group/Uses.md"]);
     assert_eq!(fs::read_to_string(&uses).unwrap(), "[[Entry]]");
 }
@@ -360,6 +362,7 @@ fn undo_moves_back_and_restores_links() {
     f.rename("Entry.md", "Archive/Alpha.md").unwrap();
     fs::write(f.vault_dir.path().join("Other.md"), "[[Entry|p]] edited").unwrap();
     let r = undo_last_rename(f.vault_dir.path(), &f.journal()).unwrap();
+    finish(&f.journal());
     assert_eq!(r.rewritten, ["Uses.md"]);
     assert_eq!(r.skipped, ["Other.md"]);
     assert_eq!(f.read("Entry.md"), "x");
@@ -560,6 +563,7 @@ fn existing_names_that_links_cannot_spell_can_still_be_moved_and_renamed() {
     assert_eq!(f.read("Group/Sharp/Alpha.md"), "four");
     // Undo restores the old name, which the vault had before.
     undo_last_rename(f.vault_dir.path(), &f.journal()).unwrap();
+    finish(&f.journal());
     assert_eq!(f.read("Group/C#/Alpha.md"), "four");
 }
 
@@ -752,6 +756,7 @@ fn a_rename_rewrites_links_written_in_front_matter() {
         )
     );
     undo_last_rename(f.vault_dir.path(), &f.journal()).unwrap();
+    finish(&f.journal());
     assert_eq!(f.read("Uses.md"), text);
 }
 
@@ -854,4 +859,83 @@ fn a_name_that_differs_only_in_case_from_another_is_refused() {
         Err(Error::AlreadyExists(_))
     ));
     assert!(f.rename("Beta.md", "beta.md").is_ok());
+}
+
+#[test]
+fn a_move_never_replaces_a_file_that_appeared_at_the_destination() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.md"), "mine").unwrap();
+    std::fs::write(dir.path().join("b.md"), "theirs").unwrap();
+    assert!(super::do_move(dir.path(), "a.md", "b.md").is_err());
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("a.md")).unwrap(),
+        "mine"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("b.md")).unwrap(),
+        "theirs"
+    );
+}
+
+#[test]
+fn a_rename_never_overwrites_an_unfinished_one() {
+    let mut f = Fixture::new(&[("a.md", "a"), ("c.md", "c")]);
+    let v = f.vault();
+    f.index.sync(&v).unwrap();
+    let reader = f.index.reader().unwrap();
+    rename(&v, &reader, &f.journal(), "a.md", "b.md").unwrap();
+    let second = rename(&f.vault(), &reader, &f.journal(), "c.md", "d.md");
+    assert!(second.is_err());
+    assert_eq!(
+        recover(f.vault_dir.path(), &f.journal()).unwrap().moved[0].1,
+        "b.md"
+    );
+}
+
+#[test]
+fn a_finished_case_only_rename_is_recovered_not_dropped() {
+    let mut f = Fixture::new(&[("item.md", "a")]);
+    let v = f.vault();
+    f.index.sync(&v).unwrap();
+    rename(
+        &v,
+        &f.index.reader().unwrap(),
+        &f.journal(),
+        "item.md",
+        "Item.md",
+    )
+    .unwrap();
+    let r = recover(f.vault_dir.path(), &f.journal()).expect("the move happened");
+    assert_eq!(
+        r.moved,
+        vec![("item.md".to_string(), "Item.md".to_string())]
+    );
+}
+
+#[test]
+fn an_undo_stays_recoverable_until_it_is_finished() {
+    let mut f = Fixture::new(&[("a.md", "a")]);
+    f.rename("a.md", "b.md").unwrap();
+    undo_last_rename(f.vault_dir.path(), &f.journal()).unwrap();
+    assert!(recover(f.vault_dir.path(), &f.journal()).is_some());
+    finish(&f.journal());
+    assert!(recover(f.vault_dir.path(), &f.journal()).is_none());
+    assert!(matches!(
+        undo_last_rename(f.vault_dir.path(), &f.journal()),
+        Err(Error::NothingToUndo)
+    ));
+}
+
+#[test]
+fn an_undo_is_refused_while_a_rename_is_unfinished() {
+    let mut f = Fixture::new(&[("a.md", "a"), ("c.md", "c")]);
+    f.rename("a.md", "b.md").unwrap();
+    let v = f.vault();
+    f.index.sync(&v).unwrap();
+    rename(&v, &f.index.reader().unwrap(), &f.journal(), "c.md", "d.md").unwrap();
+    assert!(undo_last_rename(f.vault_dir.path(), &f.journal()).is_err());
+    assert_eq!(
+        recover(f.vault_dir.path(), &f.journal()).unwrap().moved[0].1,
+        "d.md"
+    );
 }

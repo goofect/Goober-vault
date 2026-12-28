@@ -1,7 +1,7 @@
 //! W4 in the desktop app (D128): discovery, the device-local enabled set, and the three
 //! entrypoint kinds. An extension's code runs only after it is enabled on this device.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -25,6 +25,8 @@ use crate::{AppState, HostError, HostResult, require_current_generation};
 
 /// The enabled set, beside the vault's other device-local stores and never in the vault.
 const ENABLED_FILE: &str = "extensions-enabled.json";
+/// A module is read and compiled whole; a larger one is refused before either.
+const MAX_MODULE_BYTES: u64 = 32 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, TS)]
 pub struct ExtensionInfo {
@@ -165,8 +167,9 @@ impl Extensions {
         self.session.store_dir().map(|dir| dir.join(ENABLED_FILE))
     }
 
-    /// A missing or unreadable list enables nothing.
-    fn enabled(&self) -> BTreeSet<String> {
+    /// Extension ID to the fingerprint of what was agreed to. A missing or unreadable list
+    /// enables nothing.
+    fn enabled(&self) -> BTreeMap<String, String> {
         self.enabled_file()
             .and_then(|path| fs::read(path).ok())
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
@@ -178,8 +181,8 @@ impl Extensions {
         let mut set = self.enabled();
         if enabled {
             // A module that cannot load is refused here, where the person is looking.
-            self.load(id)?;
-            set.insert(id.to_string());
+            let (.., fingerprint) = self.load(id)?;
+            set.insert(id.to_string(), fingerprint);
         } else {
             set.remove(id);
         }
@@ -196,7 +199,10 @@ impl Extensions {
             .into_iter()
             .filter_map(|(_, manifest)| manifest.ok())
             .map(|manifest| ExtensionInfo {
-                enabled: enabled.contains(&manifest.id),
+                enabled: enabled.get(&manifest.id).is_some_and(|agreed| {
+                    self.read_files(&manifest)
+                        .is_ok_and(|(_, fingerprint)| *agreed == fingerprint)
+                }),
                 capabilities: manifest
                     .capabilities
                     .iter()
@@ -244,7 +250,25 @@ impl Extensions {
         self.log.lock().unwrap().insert(id.to_string(), diagnostics);
     }
 
-    fn load(&self, id: &str) -> HostResult<(ExtensionManifest, ExtensionRuntime)> {
+    /// The module's bytes, and a hash of them with the manifest: a sync or vault update
+    /// that changes the code or what it may do needs a new yes.
+    fn read_files(&self, manifest: &ExtensionManifest) -> HostResult<(Vec<u8>, String)> {
+        let folder = self.folder().join(&manifest.id);
+        let read = |path: PathBuf| {
+            let unread = |error| invalid(format!("The module could not be read: {error}"));
+            if fs::metadata(&path).map_err(unread)?.len() > MAX_MODULE_BYTES {
+                return Err(invalid("The module is too large.".to_string()));
+            }
+            fs::read(&path).map_err(unread)
+        };
+        let mut both = read(folder.join("manifest.json"))?;
+        let wasm = read(folder.join(&manifest.module))?;
+        both.push(0);
+        both.extend_from_slice(&wasm);
+        Ok((wasm, Revision::of(&both, None).hash))
+    }
+
+    fn load(&self, id: &str) -> HostResult<(ExtensionManifest, ExtensionRuntime, String)> {
         let manifest = self
             .discover()
             .into_iter()
@@ -252,13 +276,12 @@ impl Extensions {
             .ok_or_else(|| invalid(format!("Extension '{id}' is not installed.")))?
             .1
             .map_err(refused)?;
-        let wasm = fs::read(self.folder().join(id).join(&manifest.module))
-            .map_err(|error| invalid(format!("The module could not be read: {error}")))?;
+        let (wasm, fingerprint) = self.read_files(&manifest)?;
         let runtime = ExtensionRuntime::new(&manifest, &wasm).map_err(|diagnostic| {
             self.report(id, vec![diagnostic.clone()]);
             refused(diagnostic)
         })?;
-        Ok((manifest, runtime))
+        Ok((manifest, runtime, fingerprint))
     }
 
     /// The one gate to running code: the extension must be enabled on this device.
@@ -268,12 +291,16 @@ impl Extensions {
         name: &str,
         kind: EntrypointKind,
     ) -> HostResult<(Entrypoint, ExtensionRuntime)> {
-        if !self.enabled().contains(id) {
-            return Err(invalid(format!(
-                "Extension '{id}' is not enabled on this device."
-            )));
+        let disabled = || {
+            invalid(format!(
+                "Extension '{id}' is not enabled on this device. If it changed, enable it again."
+            ))
+        };
+        let agreed = self.enabled().remove(id).ok_or_else(disabled)?;
+        let (manifest, runtime, fingerprint) = self.load(id)?;
+        if agreed != fingerprint {
+            return Err(disabled());
         }
-        let (manifest, runtime) = self.load(id)?;
         let entrypoint = manifest
             .entrypoints
             .into_iter()
@@ -667,6 +694,23 @@ mod tests {
         let other = tempfile::tempdir().unwrap();
         drop(extensions);
         assert!(!open(vault.path(), other.path()).list()[0].enabled);
+    }
+
+    #[test]
+    fn an_extension_that_changed_since_it_was_enabled_does_not_run() {
+        let vault = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        install(vault.path(), r#"{"message":"Ready"}"#);
+        let extensions = open(vault.path(), data.path());
+        extensions.set_enabled("alpha", true).unwrap();
+
+        install(vault.path(), r#"{"message":"Changed"}"#);
+        assert!(!extensions.list()[0].enabled);
+        assert!(
+            extensions
+                .run_command("alpha", "run", None, "2026-01-01")
+                .is_err()
+        );
     }
 
     #[test]

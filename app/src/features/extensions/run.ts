@@ -66,8 +66,9 @@ async function command(extension: ExtensionInfo, entry: ExtensionEntrypoint, not
   const dirty = run.patches.find((patch) => unsaved(patch.path));
   if (dirty) throw new Error(`Save ${dirty.path} first. Nothing was changed.`);
   const lines = run.patches.map(describe).join("\n");
-  const message = run.message ? `${run.message}\n\n` : "";
-  if (!(await host.askYesNo(`${message}Apply these changes?\n\n${lines}`, entry.title))) return;
+  // The changes come first and the extension's own text is cut, so it cannot push them out of sight.
+  const message = run.message ? `\n\nMessage from the extension:\n${run.message.slice(0, 500)}` : "";
+  if (!(await host.askYesNo(`Apply these changes?\n\n${lines}${message}`, entry.title))) return;
   const outcomes = await host.extensionApplyPatches(run.patches);
   const refused = outcomes.filter((outcome) => !outcome.saved);
   if (refused.length === 0) notice(`${entry.title}: ${outcomes.length} changed.`);
@@ -83,7 +84,13 @@ async function importer(extension: ExtensionInfo, entry: ExtensionEntrypoint) {
     return;
   }
   const paths = notes.map((note) => note.path).join("\n");
-  if (!(await host.askYesNo(`Create these notes?\n\n${paths}`, entry.title))) return;
+  // The person sees only names here, and opening a note fetches what it links to, so a note
+  // carrying note text out in a URL is called out.
+  const web = notes.filter((note) => /https?:|src\s*=\s*["']?\/\/|\]\(\s*<?\/\//i.test(note.markdown));
+  const warning = web.length === 0
+    ? ""
+    : `Warning: these notes contain web addresses. Opening them may send their text to a server:\n${web.map((note) => note.path).join("\n")}\n\n`;
+  if (!(await host.askYesNo(`${warning}Create these notes?\n\n${paths}`, entry.title))) return;
   const created = await host.extensionImportApply(notes);
   notice(`${entry.title}: ${created.length} notes created.`);
 }

@@ -194,7 +194,7 @@ export function QueryTree(props: {
   focusedNote: string | null;
   /** Draws every branch when the focused note takes no part, as a view in a note does. */
   wholeWhenUnrelated?: boolean;
-  onOpenEntry?: (row: QueryRow) => void;
+  onOpenEntry?: (row: QueryRow, event?: MouseEvent | KeyboardEvent) => void;
 }) {
   // A signal, so the virtualizer moves to each new scroller: it comes and goes with the rows.
   // Set once mounted: before that the element belongs to no window and cannot be observed.
@@ -347,7 +347,7 @@ export function QueryTree(props: {
         }
         break;
       case "Enter":
-        props.onOpenEntry?.(current.row);
+        props.onOpenEntry?.(current.row, event);
         event.preventDefault();
         return;
       default: return;
@@ -418,10 +418,10 @@ export function QueryTree(props: {
                         "padding-left": `${node().depth * 1.25 + 0.5}rem`,
                         ...ruleStyleVariables(row().rules, "note"),
                       }}
-                      onClick={() => {
+                      onClick={(event) => {
                         setActiveEntityId(row().entity_id);
                         scroller()?.focus();
-                        props.onOpenEntry?.(row());
+                        props.onOpenEntry?.(row(), event);
                       }}
                     >
                       <span

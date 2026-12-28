@@ -631,3 +631,31 @@ fn a_note_this_user_cannot_write_is_refused_although_others_can() {
     assert_eq!(error.code(), "read_only_file", "{error}");
     assert_eq!(fs::read_to_string(&path).unwrap(), "entry\n");
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_rewrite_keeps_extended_attributes_and_the_creation_date() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("entry.md");
+    fs::write(&path, "old").unwrap();
+    let set = std::process::Command::new("/usr/bin/xattr")
+        .args(["-w", "user.tag", "kept"])
+        .arg(&path)
+        .status()
+        .unwrap();
+    assert!(set.success());
+    let created = fs::metadata(&path).unwrap().created().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    let hash = read_file_bounded_in_root(&path, None, None)
+        .unwrap()
+        .revision
+        .hash;
+    assert_eq!(write_atomic(&path, b"new", &hash).unwrap(), None);
+    let tag = std::process::Command::new("/usr/bin/xattr")
+        .args(["-p", "user.tag"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&tag.stdout).trim(), "kept");
+    assert_eq!(fs::metadata(&path).unwrap().created().unwrap(), created);
+}

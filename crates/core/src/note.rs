@@ -693,6 +693,33 @@ pub(crate) fn write_atomic_in_root_bounded(
     write_atomic_with_root(path, Some(root), bytes, expected_hash, Some(max_size))
 }
 
+/// The replacement is a new file, so what the old one carried is copied over: extended
+/// attributes (Finder tags) and the creation date. Best effort: a filesystem without them
+/// must not stop a save.
+/// shortcut: macOS only; copy xattrs on Linux and streams on Windows when a user needs them.
+#[cfg(target_os = "macos")]
+fn keep_file_metadata(path: &Path, new: &File, old: &fs::Metadata) {
+    use std::os::fd::AsRawFd;
+    use std::os::macos::fs::FileTimesExt;
+    if let Ok(source) = File::open(path) {
+        // SAFETY: both descriptors are open for the whole call; no state object is used.
+        unsafe {
+            libc::fcopyfile(
+                source.as_raw_fd(),
+                new.as_raw_fd(),
+                std::ptr::null_mut(),
+                libc::COPYFILE_XATTR,
+            );
+        }
+    }
+    if let Ok(created) = old.created() {
+        let _ = new.set_times(std::fs::FileTimes::new().set_created(created));
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn keep_file_metadata(_path: &Path, _new: &File, _old: &fs::Metadata) {}
+
 fn write_atomic_with_root(
     path: &Path,
     root: Option<&Path>,
@@ -758,6 +785,7 @@ fn write_atomic_with_root(
         f.write_all(bytes)?;
         if let Ok(old) = fs::metadata(path) {
             fs::set_permissions(&tmp, old.permissions())?;
+            keep_file_metadata(path, &f, &old);
         }
         f.sync_all()?;
         #[cfg(test)]

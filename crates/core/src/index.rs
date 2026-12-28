@@ -439,6 +439,9 @@ struct RelationMetrics {
     incoming_properties: HashMap<(String, String), Vec<String>>,
     diagnostics: HashMap<String, Vec<RelationDiagnostic>>,
     edges: Vec<crate::views::SavedViewEdge>,
+    /// Linked notes already read, so rows sharing a neighbour read it once. `None` where
+    /// the same pass writes what a later read would see.
+    candidates: Option<std::cell::RefCell<HashMap<String, crate::formula::FormulaCandidate>>>,
 }
 
 #[derive(Debug, Clone)]

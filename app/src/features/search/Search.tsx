@@ -1,5 +1,6 @@
 import { createMemo, createUniqueId, For, Show } from "solid-js";
 import { openNote, runSearch, state } from "../../state/vault";
+import { openFrom } from "../tabs/tabState";
 import { SearchIcon } from "../icons";
 import { composing } from "../../ime";
 import { fileName, folderName } from "../views/viewField";
@@ -22,7 +23,8 @@ export function SearchField() {
       ev.currentTarget.value = "";
       void runSearch("");
     } else if (ev.key === "Enter" && state.hits[0]) {
-      void openNote(state.hits[0].path, state.hits[0].line);
+      const hit = state.hits[0];
+      void openFrom(ev, () => openNote(hit.path, hit.line));
     } else if (ev.key === "ArrowDown") {
       ev.preventDefault();
       ev.currentTarget.closest(".sidebar, .side-panel")?.querySelector<HTMLElement>(".result")?.focus();
@@ -91,7 +93,7 @@ export function SearchResults() {
         {(note) => (
           <div class="result-group" role="group" aria-label={note.path.replace(/\.md$/i, "")}>
             <Show when={note.named} fallback={<div class="result-note" title={note.path}>{name(note.path)}</div>}>
-              <button class="result result-note" data-kind="name" title={note.path} onClick={() => void openNote(note.path, null)} onKeyDown={onKeyDown}>
+              <button class="result result-note" data-kind="name" title={note.path} onClick={(ev) => void openFrom(ev, () => openNote(note.path, null))} onAuxClick={(ev) => { if (ev.button === 1) void openFrom(ev, () => openNote(note.path, null)); }} onKeyDown={onKeyDown}>
                 {name(note.path)}
               </button>
             </Show>
@@ -101,7 +103,8 @@ export function SearchResults() {
                   class="result result-line"
                   data-kind="text"
                   title={`${hit.path}${hit.line !== null ? `:${hit.line}` : ""}\n${hit.snippet}`}
-                  onClick={() => void openNote(hit.path, hit.line)}
+                  onClick={(ev) => void openFrom(ev, () => openNote(hit.path, hit.line))}
+                  onAuxClick={(ev) => { if (ev.button === 1) void openFrom(ev, () => openNote(hit.path, hit.line)); }}
                   onKeyDown={onKeyDown}
                 >
                   <span class="result-snippet"><Marked text={startNear(plainLine(hit.snippet), words()[0] ?? "", 20)} words={words()} /></span>

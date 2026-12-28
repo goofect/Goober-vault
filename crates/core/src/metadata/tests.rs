@@ -229,7 +229,7 @@ fn property_batch_preserves_untouched_list_item_text() {
 fn front_matter(note: &str) -> Yaml {
     let body = note.strip_prefix("---\n").expect("front matter");
     let end = body.find("\n---").expect("closing fence");
-    YamlLoader::load_from_str(&body[..end])
+    yaml_rust2::YamlLoader::load_from_str(&body[..end])
         .unwrap_or_else(|e| panic!("invalid YAML {e:?}: {note:?}"))
         .remove(0)
 }

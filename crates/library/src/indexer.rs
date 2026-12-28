@@ -19,6 +19,8 @@ pub(crate) struct Control {
     pub queue: VecDeque<String>,
     pub paused: HashSet<String>,
     pub cancelled: HashSet<String>,
+    /// Asked for again while it was running: run once more with what has changed since.
+    pub rerun: HashSet<String>,
     pub running: Option<String>,
     pub shutdown: bool,
 }
@@ -55,7 +57,11 @@ pub(crate) fn run(shared: Arc<Shared>) {
             }
         };
         let outcome = index_work(&shared, &id);
+        let again = shared.control.lock().unwrap().rerun.remove(&id);
         let (status, error) = match &outcome {
+            _ if again && !matches!(outcome, Ok(Outcome::Stopped(Stop::Cancelled))) => {
+                (Some(WorkStatus::Queued), None)
+            }
             Ok(Outcome::Finished) => (Some(WorkStatus::Ready), None),
             Ok(Outcome::Stopped(Stop::Paused)) => (Some(WorkStatus::Paused), None),
             // Picked up again at the next open.
@@ -75,7 +81,13 @@ pub(crate) fn run(shared: Arc<Shared>) {
                 status,
             });
         }
-        shared.control.lock().unwrap().running = None;
+        {
+            let mut control = shared.control.lock().unwrap();
+            control.running = None;
+            if again && !control.cancelled.contains(&id) {
+                control.queue.push_back(id.clone());
+            }
+        }
         shared.changed.notify_all();
     }
 }

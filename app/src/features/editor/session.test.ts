@@ -637,6 +637,14 @@ describe("EditorSession", () => {
     expect(again.disk.text).toBe("hello mine");
   });
 
+  it("does not replace text typed since the load with a restored draft", async () => {
+    const { buf, s } = setup();
+    await s.load();
+    buf.type(" typed");
+    expect(s.restore("older draft")).toBe(false);
+    expect(await s.close()).not.toBe("older draft");
+  });
+
   it("keeps a restored draft in conflict through a disk check or a failed action", async () => {
     const { disk, buf, s } = setup();
     disk.text = "newer on disk";
@@ -1010,5 +1018,25 @@ describe("linkAt", () => {
     expect(linkAt(line, 42)).toBe("Notes%20app.md#Index");
     expect(linkAt(line, 36)).toBeNull();
     expect(linkAt("[[Architecture#^save-rule]]", 3)).toBe("Architecture#^save-rule");
+  });
+});
+
+describe("typing before the note has loaded", () => {
+  it("keeps a view read-only until the text is on screen, and never stores a fragment", async () => {
+    const disk = new FakeDisk();
+    const s = new EditorSession("vault-a", "Note.md", disk, 1000);
+    const buf = new FakeBuffer(() => s);
+    s.attachBuffer(buf);
+    const loading = s.load();
+    expect(buf.readOnly).toBe(true);
+    const late = new FakeBuffer(() => s);
+    s.attachBuffer(late);
+    expect(late.readOnly).toBe(true);
+    s.noteEdit([{ from: 0, to: 0, insert: "typed" }]);
+    await loading;
+    expect(buf.readOnly).toBe(false);
+    expect(late.readOnly).toBe(false);
+    expect(s.dirty).toBe(false);
+    await s.close();
   });
 });

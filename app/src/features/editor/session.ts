@@ -279,7 +279,7 @@ export class EditorSession {
   attachBuffer(buffer: EditorBuffer): () => void {
     this.buffers.add(buffer);
     buffer.replaceText(this.text);
-    buffer.setReadOnly(this.status().kind === "read_only");
+    buffer.setReadOnly(this.status().kind === "read_only" || this.baseSource === null);
     return () => this.buffers.delete(buffer);
   }
 
@@ -322,6 +322,8 @@ export class EditorSession {
 
   async load(): Promise<void> {
     this.setStatus({ kind: "loading" });
+    // Until the text is here a view holds nothing: typing would be overwritten or kept as the whole note.
+    if (this.baseSource === null) for (const buffer of this.buffers) buffer.setReadOnly(true);
     try {
       const doc = await this.readListed();
       if (this.closed) return;
@@ -434,7 +436,7 @@ export class EditorSession {
     selection?: EditorSelection,
     userEvent?: string,
   ): void {
-    if (this.cliPatchPending || this.movePending) return;
+    if (this.cliPatchPending || this.movePending || this.baseSource === null) return;
     this.setHistoryNotice(null);
     this.editGen++;
     if (edits) this.pendingEdits.push(edits);
@@ -807,6 +809,16 @@ export class EditorSession {
     if (this.shared?.active) {
       // Shared text is durable in this device's log; write it back if this device may,
       // then let the core release the lease when the live document closes.
+      // Typing still waiting for the debounce goes first; a broken live document cannot
+      // take it, so it is handed back to be kept as a draft.
+      await this.live?.flush();
+      if (this.live?.needsReset && this.dirty) {
+        const mine = await this.materializeCurrent(this.text);
+        this.closed = true;
+        this.shared.close();
+        this.live.close();
+        return mine;
+      }
       if (this.dirty && this.status().kind !== "conflict") await this.save();
       while (this.inFlight) await this.inFlight;
       this.closed = true;
@@ -824,11 +836,25 @@ export class EditorSession {
     return null;
   }
 
+  /** Stops all writing without saving: the vault this note belongs to is no longer open. */
+  retire(): void {
+    this.closed = true;
+    this.autosave.cancel();
+    this.drafts.cancel();
+    this.shared?.close();
+    this.live?.close();
+  }
+
   /** Puts back text that close() returned for this note. It is never saved on its own:
    *  when it differs from the disk, the person chooses, as in any conflict. */
   restore(mine: string): boolean {
     const kind = this.status().kind;
     if (kind === "loading" || kind === "read_only") {
+      this.holdDraft(mine);
+      return false;
+    }
+    // Typed since the load: that text stays, and the draft waits.
+    if (kind === "dirty" || kind === "saving") {
       this.holdDraft(mine);
       return false;
     }
@@ -839,6 +865,7 @@ export class EditorSession {
     this.restored = true;
     this.drafts.markStored();
     this.baseSource = mine;
+    for (const buffer of this.buffers) buffer.setReadOnly(false);
     this.pendingEdits = [];
     this.untrackedEditGen = 0;
     this.resetState(mine);
