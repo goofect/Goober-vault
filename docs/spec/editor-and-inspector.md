@@ -39,6 +39,14 @@ A note's text starts without its properties. The button beside the palette, or "
 
 The card holds the note's own properties. A block's are in a `record` panel, which Arrange can put in any space and which follows the cursor. While such a panel on screen shows the same note, the note has no button and no card, so no value is on screen twice. A note that opens with its own name as a level-one heading is drawn without its title above it. That is decided when the note is opened or renamed, never while a person types.
 
+## Keys for formatting and tasks
+
+In the text, Cmd or Ctrl with B makes the selection bold or plain again, and with I italic; with nothing selected the marks appear around the cursor. Cmd or Ctrl with L completes or reopens the task on each selected line, by the same rule as clicking its box. A read-only note is not changed.
+
+## A kept draft
+
+A note with a stored draft cannot be typed in until the draft has been read, so typing never gets ahead of it. A draft that differs from the file comes back as a conflict.
+
 ## Pasted and dropped images
 
 The file goes in the note's folder. A pasted one is named `Pasted image YYYYMMDDHHMMSS`, and a dropped one keeps its name. If any file in the vault has that name, the new one gets " 2", " 3" and so on, so `![[name]]` can only mean the new file. A failed save inserts nothing and shows the error. A dropped file of another kind is refused, and a file dropped outside the editor does nothing (`REQ-EDT-01`).

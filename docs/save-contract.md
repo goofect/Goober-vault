@@ -22,7 +22,9 @@ active again or when it needs to recover from a missed watcher notification.
 
 1. Resolves `path` through the current vault snapshot and confirms it is a Markdown note.
 2. Reads the current bytes and compares their hash with `base.hash`. If they
-   differ, returns `{ outcome: "conflict", disk }` without writing.
+   differ, returns `{ outcome: "conflict", disk }` without writing. A save is asked for,
+   so a note evicted to the cloud is downloaded, both to compare it and to carry its block
+   identities over to the new text.
 3. Writes new UTF-8 text to a hidden temporary file in the same directory, copies the
    existing permissions, flushes it, and checks the on-disk revision again immediately
    before replacing the note by rename. If that check finds a different revision, it
