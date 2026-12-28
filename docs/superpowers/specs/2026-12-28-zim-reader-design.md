@@ -1,6 +1,6 @@
 # ZIM reader for the reference library
 
-Date: 2026-12-28. Status: design, waiting for approval. Nothing is built.
+Date: 2026-12-28. Status: approved.
 
 ## Intent
 

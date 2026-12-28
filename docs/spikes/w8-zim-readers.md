@@ -1,8 +1,9 @@
 # W8 — ZIM reader evaluation
 
-Status: **research only, not built.** The spec (section 16) keeps ZIM import closed until
-this note recommends a reader and the owner accepts it. `Source::open` refuses `.zim`
-with `unsupported_source` today.
+Status: **accepted and built** (2026-12-28): the library's own reader, without a GPL
+dependency. See `docs/superpowers/specs/2026-12-28-zim-reader-design.md`. The comparison
+with downloaded ZIM files and `zimdump` has not run. What follows is the research that led
+there; it predates the build.
 
 ## What a reader must do
 

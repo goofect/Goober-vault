@@ -374,3 +374,4 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-LIB-08 | verified | "drops an answer that a newer question overtook" in `library.test.tsx` (CI) |
 | REQ-LIB-09 | verified | `notes_citing_a_work_are_listed_apart_from_note_links`; `library.test.tsx` |
 | REQ-LIB-10 | waiting | Deferred |
+| REQ-LIB-11 | built | `a_zim_work_is_read_in_place`, `corrupt_bytes_are_errors_never_panics`, `a_missing_zim_is_unavailable_and_keeps_its_index`; the comparison with downloaded ZIM files has not run |

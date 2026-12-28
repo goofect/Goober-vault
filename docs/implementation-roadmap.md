@@ -2820,6 +2820,14 @@ Semantic matching MAY be added, off by default and run only on the device.
 - **Approval:** deferred
 - **Detail:** [Encyclopedia library](encyclopedia-library.md#7-finding-relevant-articles)
 
+#### REQ-LIB-11: ZIM works are read in place
+
+The library MUST read a ZIM file without extracting or changing it, within its limits, and MUST refuse what it does not support with the reason.
+
+- **Done when:** `a_zim_work_is_read_in_place`, `corrupt_bytes_are_errors_never_panics` and `a_missing_zim_is_unavailable_and_keeps_its_index` pass, and two downloaded ZIM files match `zimdump` in article count and a sample of articles.
+- **Approval:** approved
+- **Detail:** [Encyclopedia library](encyclopedia-library.md#5-sources-and-import)
+
 ### Shared reference
 
 Material that belongs to no single topic.

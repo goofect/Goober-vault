@@ -126,7 +126,7 @@ index_meta(source_hash, index_version, passes_done)
 **Behavior**
 
 - Runs on a background worker with a single writer per work. It is pausable, resumable after a crash or quit, and reports progress through typed events.
-- Detects source changes by BLAKE3 hash and re-indexes only what changed. A bumped `index_version` triggers a rebuild.
+- Detects source changes by BLAKE3 hash and re-indexes only what changed. A bumped `index_version` triggers a rebuild. A ZIM file is not hashed whole: its hash covers the header, the checksum stored at its end and its size, so every entry is read again when it changes, and an edit in place that keeps the old checksum is not noticed.
 - Normalization for matching: Unicode NFC, case folding, and diacritic folding. Originals are kept for display.
 - A work can be searched while its later passes are still running.
 
@@ -225,7 +225,7 @@ These are defaults chosen so building could start. Each is a guess and can chang
 
 | Question | Working answer |
 |---|---|
-| Formats first | Phase A: folders of Markdown or HTML files, and EPUB. ZIM waits for its reader spike. |
+| Formats first | Phase A: folders of Markdown or HTML files, and EPUB. ZIM came after its reader spike. |
 | Size and disk | No disk budget by default. A work whose estimated index exceeds the budget, once one is set, gets the warning and the lighter mode. |
 | Global or per vault | Global, in per-user app data, with a per-vault enable (E1). |
 | Semantic matching | Keyword and title matching first. The semantic layer stays off and unbuilt until L4. |
@@ -241,6 +241,6 @@ Where the build fills a gap the sections above leave open. Each is reported, not
 * **Context.** `type` is left out of the context (invariant 10). Tags, aliases, the note title, the heading path, the selection or current block, and the link targets of the note are in it, capped at 4,000 characters.
 * **Pins and dismissals (E4).** Stored per vault and note in the device-local library database for now, not in the vault catalog, because a new catalog event kind changes the synced catalog format. Moving them into the catalog is an open question for the owner.
 * **Reference links (E10).** A `ref:` link is an external link to the vault index, so it never reaches `backlink_count` or `in_degree_distinct`. The separate `reference_links` table is not built yet.
-* **ZIM.** Not built until the reader spike in `docs/spikes/w8-zim-readers.md` recommends a reader and the owner accepts it.
+* **ZIM.** Built with the library's own reader (`docs/spikes/w8-zim-readers.md`): format 6.1 and later, zstd and uncompressed clusters, up to 2,000,000 articles and redirects, so the full English Wikipedia is refused. Images are shown when their path has an image extension. Not built: xz and older layouts, the file's own search index, and the rest of L3 (link-graph ranking, categories filter, grouping and priorities).
 * **Semantic layer.** Not built (E5, L4).
 * **Also not built.** The `library.read` plugin capability (section 9), and a "Related reference" section on a note (section 4); suggestions are in the Reference panel.
