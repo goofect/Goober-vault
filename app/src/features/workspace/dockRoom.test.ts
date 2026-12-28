@@ -29,6 +29,21 @@ describe("docksToFold", () => {
     expect(docksToFold(1050, [right, left], 36, middleNeeded(three))).toEqual(["right"]);
   });
 
+  it("counts a kept width as itself, and nothing for lines, ornaments and buttons", () => {
+    const space = (kinds: string[], width?: number): LayoutNode => ({
+      node_type: "tabs", id: kinds.join(), ...(width === undefined ? {} : { keep: { width } }),
+      panels: kinds.map((kind) => ({ kind, id: kind, name: kind, raw: null }) as never),
+    });
+    const row = (...nodes: LayoutNode[]): LayoutNode =>
+      ({ node_type: "split", id: "row", direction: "row", children: nodes.map((node) => ({ weight: 1, node })) });
+    const notes = [space(["editor"]), space(["list"])];
+    expect(middleNeeded(row(space(["line"]), ...notes, space(["ornament"]), space(["buttons", "line"])))).toBe(460);
+    expect(middleNeeded(row(space(["buttons"], 56), ...notes))).toBe(516);
+    expect(middleNeeded(row(space(["file_tree"], 300), ...notes))).toBe(760);
+    // Buttons beside something to read are a space like any other.
+    expect(middleNeeded(row(space(["buttons", "list"]), space(["editor"])))).toBe(460);
+  });
+
   it("leaves a dock alone that is folded already", () => {
     expect(docksToFold(560, [{ ...right, folded: true }, left], 36)).toEqual(["left"]);
   });
