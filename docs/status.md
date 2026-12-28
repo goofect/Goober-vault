@@ -113,6 +113,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-PAT-19 | verified | `a_new_name_that_links_cannot_spell_is_refused_and_writes_nothing`, `existing_names_that_links_cannot_spell_can_still_be_moved_and_renamed`, `markdown_links_encode_hash_and_percent`, `a_markdown_link_naming_a_file_with_a_hash_follows_that_file`, `a_wikilink_is_never_rewritten_into_a_folder_it_cannot_spell` (CI) |
 | REQ-PAT-20 | verified | `a_rename_right_after_a_save_rewrites_the_saved_link`, `a_rename_rewrites_a_link_saved_while_it_waited_for_the_index` (CI) |
 | REQ-PAT-21 | verified | `a_rename_keeps_the_escaped_pipe_of_a_table_link`, `a_rename_rewrites_a_link_wrapped_around_another_link`, `a_rename_replaces_the_whole_destination_of_a_markdown_link`, `a_rename_rewrites_links_written_in_front_matter`, `a_front_matter_link_stays_valid_yaml_when_the_new_name_needs_escaping`, `a_link_written_as_a_property_shows_on_both_notes`, `move_rewrites_block_links_in_tables_and_around_parentheses` (CI) |
+| REQ-PAT-22 | verified | `a_rename_to_a_used_name_keeps_other_links_on_their_note`, `a_move_nearer_the_top_keeps_links_on_the_note_they_meant`, `a_move_that_takes_no_link_over_rewrites_nothing_else` (CI) |
 
 ## PRP: Properties and schemas
 

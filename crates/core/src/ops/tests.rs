@@ -855,3 +855,44 @@ fn a_name_that_differs_only_in_case_from_another_is_refused() {
     ));
     assert!(f.rename("Beta.md", "beta.md").is_ok());
 }
+
+#[test]
+fn a_rename_to_a_used_name_keeps_other_links_on_their_note() {
+    let mut f = Fixture::new(&[
+        ("Sub/Item.md", "the first"),
+        ("Draft.md", "the second"),
+        (
+            "Links.md",
+            "---\nsee: \"[[Item]]\"\n---\n[[Item]] [[Item|label]] ![[Item#Part]] [x](Item.md) [[Draft]]\n",
+        ),
+    ]);
+    let report = f.rename("Draft.md", "Item.md").unwrap();
+    assert_eq!(report.rewritten, ["Links.md"]);
+    assert_eq!(
+        f.read("Links.md"),
+        "---\nsee: \"[[Sub/Item]]\"\n---\n[[Sub/Item]] [[Sub/Item|label]] ![[Sub/Item#Part]] [x](Sub/Item.md) [[Item]]\n"
+    );
+}
+
+#[test]
+fn a_move_nearer_the_top_keeps_links_on_the_note_they_meant() {
+    let mut f = Fixture::new(&[
+        ("Long name/Item.md", "the first"),
+        ("Very long folder name/Item.md", "the second"),
+        ("Links.md", "[[Item]]\n"),
+    ]);
+    f.rename("Very long folder name", "A").unwrap();
+    assert_eq!(f.read("Links.md"), "[[Long name/Item]]\n");
+}
+
+#[test]
+fn a_move_that_takes_no_link_over_rewrites_nothing_else() {
+    let mut f = Fixture::new(&[
+        ("Item.md", "the first"),
+        ("Sub/Draft.md", "the second"),
+        ("Links.md", "[[Item]]\n"),
+    ]);
+    let report = f.rename("Sub/Draft.md", "Sub/Item.md").unwrap();
+    assert!(report.rewritten.is_empty());
+    assert_eq!(f.read("Links.md"), "[[Item]]\n");
+}
