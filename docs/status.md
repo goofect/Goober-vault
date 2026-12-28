@@ -355,7 +355,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-COL-07 | verified | `empty_sessions_converge_after_the_first_local_edit`, `devices_that_seed_the_same_text_at_once_do_not_duplicate_it`, `undo_reverts_only_this_devices_edits` (CI) |
 | REQ-COL-08 | verified | `different_starting_texts_are_never_merged` (CI) |
 | REQ-COL-09 | verified | `backoff_follows_d118`, `the_collaboration_backoff_matches_the_contract` (CI) |
-| REQ-COL-10 | verified | `a_text_card_takes_new_text_and_keeps_the_rest_of_the_view`; "saves a text card's new text when the box loses focus" in `CanvasPanel.test.tsx`, "scrolls the viewport until the button is let go" in `pan.test.ts`, "joins two cards by their IDs, with the arrowheads it asks for" in `viewport.test.ts`, "titles a text card by its first line, never its ID" in `CanvasCard.test.ts` (CI); not tried by hand |
+| REQ-COL-10 | verified | `a_text_card_takes_new_text_and_keeps_the_rest_of_the_view`; "saves a text card's new text when the box loses focus" in `CanvasPanel.test.tsx`, "scrolls the viewport until the button is let go" in `pan.test.ts`, "joins two cards by their IDs, with the arrowheads it asks for" in `viewport.test.ts`, "asks for a predicate when the view declares multiple connect choices" in `CanvasPanel.test.tsx`, "titles a text card by its first line, never its ID" in `CanvasCard.test.ts` (CI); not tried by hand |
 
 ## LIB: Encyclopedia Library
 

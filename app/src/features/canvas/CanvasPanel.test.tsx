@@ -882,6 +882,7 @@ describe("CanvasPanel", () => {
 
     const select = root.querySelector<HTMLSelectElement>('[aria-label="Relation"]')!;
     expect(Array.from(select.options).map((option) => option.value)).toEqual(["relation", "other_relation"]);
+    expect(root.querySelector('[aria-label="Choose a relation"]')!.textContent).toContain("Alpha.md → Bravo.md");
     select.value = "other_relation";
     select.dispatchEvent(new Event("change", { bubbles: true }));
     root.querySelector<HTMLButtonElement>('button[aria-label="Connect cards"]')!.click();

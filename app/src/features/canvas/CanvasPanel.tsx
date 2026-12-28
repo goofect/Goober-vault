@@ -953,6 +953,7 @@ function CanvasViewport(props: { view: CanvasView; hash: string; vaultKey: strin
           <Show when={predicatePrompt()}>
             {(prompt) => (
               <div class="spatial-canvas-predicate-prompt" role="group" aria-label="Choose a relation">
+                <p class="spatial-canvas-predicate-ends">{canvasNodeLabel(prompt().source)} → {canvasNodeLabel(prompt().target)}</p>
                 <label>
                   Relation
                   <select
