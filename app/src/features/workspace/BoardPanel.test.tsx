@@ -235,6 +235,21 @@ describe("BoardPanel", () => {
     expect([...root.querySelectorAll(".workspace-board-count")].map((count) => count.textContent)).toEqual(["1", "2"]);
   });
 
+  it("drops the columns it kept empty when the view's grouping field changes", async () => {
+    hostMock.savedViewRead
+      .mockResolvedValueOnce({ view: { id: "view-a", group_by: "status", column_field: null, on_drop: null } })
+      .mockResolvedValue({ view: { id: "view-a", group_by: "stage", column_field: null, on_drop: null } });
+    hostMock.layoutPanelViewRun
+      .mockResolvedValueOnce(result(named(0, 2), null, ["item-0", "item-1"], "open"))
+      .mockResolvedValue(result(named(0, 2), null, ["item-0", "item-1"], "first"));
+    mount();
+    await vi.waitFor(() => expect(root.querySelector('[role="option"]')).not.toBeNull());
+
+    indexPass();
+    await vi.waitFor(() => expect(root.textContent).toContain("first"));
+    expect(root.querySelectorAll(".workspace-board-column")).toHaveLength(1);
+  });
+
   it("reads again after an index pass that lands while a page is loading", async () => {
     let finishPage!: (value: SavedViewResult) => void;
     hostMock.layoutPanelViewRun
