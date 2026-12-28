@@ -361,6 +361,17 @@ describe("D86 dock area", () => {
     expect(onActivePanel).toHaveBeenCalledWith("dock-left", "dock-tabs", "dock-panel");
   });
 
+  it("folds with an icon button, named on hover, that follows the dock's content", () => {
+    mount(false);
+    const button = root.querySelector<HTMLButtonElement>("[data-part=dock-fold]")!;
+    expect(button.textContent).toBe("");
+    expect(button.querySelector("svg")).not.toBeNull();
+    expect(button.title).toBe(button.getAttribute("aria-label"));
+    expect(button.title).toContain("Fold dock");
+    // Its place is after the content, not over it.
+    expect(button.previousElementSibling?.getAttribute("data-part")).toBe("dock-viewport");
+  });
+
   it("folds a dock through a workspace transition from a pointer action", () => {
     const { onFoldChange } = mount(false);
     let transitionUpdate: (() => void) | undefined;

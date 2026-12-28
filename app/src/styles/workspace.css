@@ -54,9 +54,9 @@
   /* The dock draws the line between it and the note. */
   :is([data-part="dock"], .workspace-theme) .sidebar { border-right: 0; }
   .search .sidebar-label { @apply sr-only; }
-  [data-part="dock"] { @apply relative flex min-h-0 min-w-0 overflow-hidden border-line bg-bg; }
-  :where([data-part="dock"])[data-side="left"], :where([data-part="dock"])[data-side="right"] { flex-direction: row; }
-  :where([data-part="dock"])[data-side="top"], :where([data-part="dock"])[data-side="bottom"] { flex-direction: column; }
+  [data-part="dock"] { @apply relative grid min-h-0 min-w-0 overflow-hidden border-line bg-bg; }
+  :where([data-part="dock"])[data-side="left"], :where([data-part="dock"])[data-side="right"] { grid-template: minmax(0, 1fr) auto / auto minmax(0, 1fr); }
+  :where([data-part="dock"])[data-side="top"], :where([data-part="dock"])[data-side="bottom"] { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) auto; }
   :where([data-part="dock"])[data-side="left"] { @apply border-r border-line; grid-area: left; }
   :where([data-part="dock"])[data-side="right"] { @apply border-l border-line; grid-area: right; }
   :where([data-part="dock"])[data-side="top"] { @apply border-b border-line; grid-area: top; }
@@ -72,16 +72,21 @@
   @media (any-hover: hover) { [data-part="dock-strip-item"]:hover { @apply text-fg; background: var(--selection); } }
   [data-part="dock-strip-item"]:focus-visible, [data-part="dock-fold"]:focus-visible { outline: var(--focus-ring); }
   [data-part="dock-badge"] { @apply absolute -right-1 -top-1 min-w-4 rounded-full bg-accent px-1 text-center text-label; color: var(--accent-contrast); }
-  [data-part="dock-fold"] { @apply absolute z-20 rounded-sm border border-line bg-bg-raised px-1 py-0.5 text-label text-fg; }
-  :where([data-part="dock"])[data-side="left"] [data-part="dock-fold"], :where([data-part="dock"])[data-side="right"] [data-part="dock-fold"] { left: var(--space); bottom: var(--space); }
-  /* The strip is barely wider than the word, so the button takes all of it. */
-  :where([data-part="dock"])[data-side="left"][data-folded] [data-part="dock-fold"], :where([data-part="dock"])[data-side="right"][data-folded] [data-part="dock-fold"] { left: 1px; right: 1px; padding-inline: 0; border-color: transparent; background: transparent; text-align: center; }
-  :where([data-part="dock"])[data-side="top"] [data-part="dock-fold"] { right: var(--space); top: var(--space); }
-  :where([data-part="dock"])[data-side="bottom"] [data-part="dock-fold"] { right: var(--space); top: var(--space); }
-  @media (any-hover: hover) {
-    [data-part="dock"]:not([data-folded]) > [data-part="dock-fold"] { opacity: 0; }
-    [data-part="dock"]:not([data-folded]):hover > [data-part="dock-fold"], [data-part="dock"]:not([data-folded]) > [data-part="dock-fold"]:focus-visible { opacity: 1; }
-  }
+  /* The fold button has a place of its own, so it covers nothing: a thin row under a side dock's
+     content, a narrow column at the end of a top or bottom one. */
+  [data-part="dock-fold"] { @apply flex cursor-pointer items-center rounded-sm border-0 bg-transparent p-1 text-fg-muted; outline-offset: -2px; }
+  @media (any-hover: hover) { [data-part="dock-fold"]:hover { @apply text-fg; background: var(--selection); } }
+  :where([data-part="dock"])[data-side="left"] [data-part="dock-fold"], :where([data-part="dock"])[data-side="right"] [data-part="dock-fold"] { grid-area: 2 / 2; justify-self: start; }
+  :where([data-part="dock"])[data-side="right"] [data-part="dock-fold"] { justify-self: end; }
+  :where([data-part="dock"])[data-side="top"] [data-part="dock-fold"], :where([data-part="dock"])[data-side="bottom"] [data-part="dock-fold"] { grid-area: 1 / 2 / -1 / 3; align-self: start; }
+  :where([data-part="dock"])[data-side="left"] > [data-part="dock-strip"], :where([data-part="dock"])[data-side="right"] > [data-part="dock-strip"] { grid-area: 1 / 1 / -1 / 2; }
+  :where([data-part="dock"])[data-side="left"] > [data-part="dock-viewport"], :where([data-part="dock"])[data-side="right"] > [data-part="dock-viewport"] { grid-area: 1 / 2; }
+  :where([data-part="dock"])[data-side="top"] > [data-part="dock-strip"], :where([data-part="dock"])[data-side="bottom"] > [data-part="dock-strip"] { grid-area: 1 / 1; }
+  :where([data-part="dock"])[data-side="top"] > [data-part="dock-viewport"], :where([data-part="dock"])[data-side="bottom"] > [data-part="dock-viewport"] { grid-area: 2 / 1; }
+  /* A folded side dock is only its strip, with the button under it. */
+  [data-part="dock"][data-folded]:is([data-side="left"], [data-side="right"]) { grid-template-columns: minmax(0, 1fr); }
+  [data-part="dock"][data-folded]:is([data-side="left"], [data-side="right"]) > [data-part="dock-strip"] { grid-area: 1 / 1; }
+  [data-part="dock"][data-folded]:is([data-side="left"], [data-side="right"]) > [data-part="dock-fold"] { grid-area: 2 / 1; justify-self: center; }
   [data-part="dock-viewport"] { @apply min-h-0 min-w-0 flex-1 overflow-hidden; }
   [data-part="dock-viewport"][hidden] { display: none; }
   [data-part="dock-root"] { @apply h-full min-h-0 min-w-0; }

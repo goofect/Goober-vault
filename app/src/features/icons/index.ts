@@ -113,3 +113,7 @@ export { default as SideBySideIcon } from "lucide-solid/icons/columns-2";
 export { default as StackedIcon } from "lucide-solid/icons/rows-2";
 export { default as FrameIcon } from "lucide-solid/icons/frame";
 export { default as StartOverIcon } from "lucide-solid/icons/eraser";
+export { default as ChevronLeftIcon } from "lucide-solid/icons/chevron-left";
+export { default as ChevronRightIcon } from "lucide-solid/icons/chevron-right";
+export { default as ChevronUpIcon } from "lucide-solid/icons/chevron-up";
+export { default as ChevronDownIcon } from "lucide-solid/icons/chevron-down";
