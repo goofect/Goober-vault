@@ -38,7 +38,7 @@ A click opens the note of a list row, a tree row, a board card, or the name cell
 
 A right click, Shift+F10 or the Menu key on a row or card offers to open its note in a new tab, rename it (by typing over its title) or move it to the trash. A read-only folder offers only the new tab.
 
-A list row shows the note's name, its folder when it is in one, and the view's fields. A board card shows the same, with the fields below. A tree row shows the same, without `.md`. Under 28rem of its own width a list or a tree puts the fields below the name; a tree row keeps to one line each, so what does not fit is left out whole (`REQ-VUE-26`). An embedded board and a board panel draw their columns with the same code.
+A list row shows the note's name, its folder when it is in one, and the view's fields. A board card shows the same, with the fields below. A tree row shows the same, without `.md`. A list row's fields that do not fit one line wrap, and the row grows to hold them. Under 28rem of its own width a list or a tree puts the fields below the name; a tree row keeps to one line each, so what does not fit is left out whole (`REQ-VUE-26`). An embedded board and a board panel draw their columns with the same code.
 
 ## Linking notes
 
