@@ -7,7 +7,8 @@ import { claimLanding, createCardMoves, type CardMoves } from "./boardDrag";
 import { fieldKey, fieldLabel, fieldValue, fileName, folderName } from "./viewField";
 import { PanelNotice } from "../states/PanelNotice";
 
-type BoardView = Pick<SavedViewSpec, "name" | "fields" | "group_by" | "column_field">;
+type BoardView = Pick<SavedViewSpec, "name" | "fields" | "group_by" | "column_field">
+  & Partial<Pick<SavedViewSpec, "id" | "on_drop">>;
 
 export type BoardColumnData = {
   value: unknown;
@@ -49,21 +50,28 @@ export function mergeBoardGroups(current: readonly SavedViewGroup[], added: read
   return [...groups.values()].sort((left, right) => Number(left.value == null) - Number(right.value == null));
 }
 
+/** What a board's columns stand for. A change of it makes columns emptied before meaningless. */
+export function boardGrouping(view: Partial<Pick<SavedViewSpec, "id" | "group_by" | "column_field" | "on_drop">>): string {
+  return JSON.stringify([view.id, view.group_by, view.column_field, view.on_drop?.set]);
+}
+
 /** The columns a board draws: those it has, and any emptied since it was opened, each where it
  *  was, so a card can be moved back. */
-export function keptColumns(columns: () => readonly BoardColumnData[]) {
-  return createMemo<BoardColumnData[]>((previous) => {
+export function keptColumns(columns: () => readonly BoardColumnData[], grouping: () => string) {
+  const kept = createMemo<{ grouping?: string; columns: BoardColumnData[] }>((previous) => {
+    const of = grouping();
     const next = [...columns()];
-    if (next.length === 0) return next;
+    if (next.length === 0 || previous.grouping !== of) return { grouping: of, columns: next };
     let after = 0;
-    for (const column of previous) {
+    for (const column of previous.columns) {
       const key = groupKey(column.value);
       const found = next.findIndex((candidate) => groupKey(candidate.value) === key);
       if (found >= 0) after = found + 1;
       else next.splice(after++, 0, { ...column, count: 0, rows: [] });
     }
-    return next;
-  }, []);
+    return { grouping: of, columns: next };
+  }, { columns: [] });
+  return () => kept().columns;
 }
 
 function boardColumns(
@@ -333,7 +341,7 @@ export function QueryBoard(props: {
   /** Present when cards can be moved to another column. */
   onMove?: (row: QueryRow, value: unknown) => void;
 }) {
-  const columns = keptColumns(createMemo(() => boardColumns(props.view, props.groups, props.rows)));
+  const columns = keptColumns(createMemo(() => boardColumns(props.view, props.groups, props.rows)), () => boardGrouping(props.view));
   const fields = () => props.view.fields;
   const readOnly = () => props.readOnly ?? false;
   const board = () => props.boardKey ?? "";
