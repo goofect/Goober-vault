@@ -33,6 +33,7 @@ vi.mock("../rules", () => ({
 
 import type { EditorBackend } from "./contract";
 import { Editor, type EditorProps } from "./Editor";
+import { loadDrafts, useDraftStore } from "./registry";
 import { RecordPanel } from "../record/RecordPanel";
 import { adoptLooks } from "../looks/looks";
 import { showPropertiesOf } from "./shownProperties";
@@ -538,5 +539,35 @@ describe("Following panels (REQ-WRK-06)", () => {
     beta!.focus();
     setPinned(false); // a closed editor is not followed
     expect(followed()).toBe("Alpha.md");
+  });
+});
+
+describe("A stored draft", () => {
+  it("is in the editor before the note can be typed in", async () => {
+    let answer!: (text: string) => void;
+    useDraftStore({
+      list: async () => ["Alpha.md"],
+      read: () => new Promise<string>((resolve) => { answer = resolve; }),
+      put: async () => {},
+      remove: async () => {},
+    });
+    await loadDrafts("/vault");
+    const revision = { size: 1, mtime_ms: 1, hash: "h0" };
+    const backend: EditorBackend = {
+      read: async () => ({ path: "Alpha.md", text: "disk", revision, note_entity_id: null, lossy: false, vault_read_only: false }),
+      save: async () => ({ outcome: "saved", revision }),
+      saveEdits: async () => ({ outcome: "saved", revision }),
+      applyEdits: async (source) => source,
+      check: async () => ({ state: "unchanged" }),
+    };
+    const root = document.createElement("div");
+    document.body.append(root);
+    dispose = render(() => <Editor path="Alpha.md" backend={backend} vaultKey="Draft" scope="/vault" indexVersion={1} />, root);
+    const view = EditorView.findFromDOM(root.querySelector<HTMLElement>(".cm-content")!)!;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(view.state.readOnly).toBe(true);
+    answer("typed before the crash");
+    await vi.waitFor(() => expect(view.state.doc.toString()).toBe("typed before the crash"));
+    expect(view.state.readOnly).toBe(false);
   });
 });

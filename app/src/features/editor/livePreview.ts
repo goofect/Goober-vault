@@ -181,7 +181,7 @@ export function touches(selection: readonly Span[], from: number, to: number): b
 
 const FALLBACK_STATUSES: readonly TaskStatusDefinition[] = ["x", "X"].map((character) => ({ character, label: "Done", counts: "complete" }));
 
-const statusesOf = (state: EditorState) => state.facet(previewHooks).taskStatuses?.() ?? FALLBACK_STATUSES;
+export const statusesOf = (state: EditorState) => state.facet(previewHooks).taskStatuses?.() ?? FALLBACK_STATUSES;
 
 /** The core's toggle rule (`toggle_task`): a complete task reopens; any other takes `x`,
  *  else the first complete status declared. Null when none is declared. */

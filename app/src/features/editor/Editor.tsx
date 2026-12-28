@@ -372,19 +372,19 @@ export function Editor(props: EditorProps) {
         const line = props.line;
         if (lease.created) {
           const unreadable = () => (s.holdDraft(null), null); // not the same as absent
+          // The draft is read before the note, so it is back before anything can be typed.
           void lease.ready
-            .then(() => Promise.all([s.load(), takeParked(scope, path).catch(unreadable)]))
-            .then(([, left]) => {
+            .then(() => takeParked(scope, path).catch(unreadable))
+            .then((left) => {
               if (left !== null) {
-                if (open === entry && s.restore(left)) hadDraft = true;
-                else {
-                  // Not restored: keep it listed until the session, which an embed may
-                  // keep open, can take it in.
-                  s.holdDraft(left, returnParked(scope, path, left));
-                }
+                // Listed until the editor takes it in, which a failed or read-only load
+                // puts off and an embed may keep the session open for.
+                const unlist = returnParked(scope, path, left);
+                s.holdDraft(left, () => { hadDraft = true; unlist(); });
               }
-              if (open === entry) goToLine(line);
-            });
+              return s.load();
+            })
+            .then(() => { if (open === entry) goToLine(line); });
         } else {
           goToLine(line);
         }

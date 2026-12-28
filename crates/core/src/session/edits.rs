@@ -34,8 +34,9 @@ impl VaultSession {
         self.writable()?;
         let _save = self.shared.save_lock.lock().unwrap();
         let vault = self.vault();
+        // Asked for, as the save is: an evicted note must not lose its block identities.
         let old_source = vault
-            .read_note(path)
+            .open_note(path)
             .ok()
             .and_then(|file| file.text().map(str::to_string));
         let hash = blake3::hash(text.as_bytes()).to_hex().to_string();
