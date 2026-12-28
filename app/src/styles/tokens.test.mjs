@@ -88,12 +88,12 @@ describe("theme token contract", () => {
     expect(dark).toContain(":root:not([data-theme=\"light\"])");
     expect(dark).toContain(':root[data-theme="dark"]');
     expect(root).toContain("--space: calc(4px * var(--density-scale));");
-    expect(root).toContain("--row-height: 28px;");
+    expect(root).toContain("--row-height: 30px;");
     expect(root).toContain("--field-height: calc(32px * var(--density-scale));");
     expect(root).toContain("--button-height: calc(30px * var(--density-scale));");
     const compact = tokens.match(/:root\[data-density="compact"\]\s*\{([^}]*)\}/s)?.[1] ?? "";
     expect(compact).toContain("--density-scale: 0.875;");
-    expect(compact).toContain("--row-height: 24.5px;");
+    expect(compact).toContain("--row-height: 26.25px;");
   });
 
   it("uses a semantic border width for workspace editor surfaces", () => {

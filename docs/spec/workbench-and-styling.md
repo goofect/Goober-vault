@@ -387,9 +387,9 @@ A space the theme paints with its own gradient keeps that paint. A page from the
 
 ### The built-in look
 
-The look built into the app is plain (`REQ-WRK-33`): neutral gray surfaces, a blue accent, the device's own typefaces, square corners, no mark and no glow. It is what shows where a theme sets nothing.
+The look built into the app is plain (`REQ-WRK-33`): neutral surfaces, an indigo accent, the device's own typefaces, rounded corners, no mark and no glow. It is what shows where a theme sets nothing.
 
-- **Lines.** A margin goes around the window, and a thin line (`--border-subtle`) around and between everything. Corners are square (`--radius`) and nothing has a shadow (`--shadow`). The folder's name, the note's path, and the head of a properties panel share one height, `--bar-height`, so their line runs across the window. On a narrow window the margin goes.
+- **Lines.** No margin goes around the window (`--frame-gap`), and a faint line (`--border-subtle`) goes between its parts. Cards and popups have round corners (`--radius`), rows, tabs and fields smaller ones (`--radius-small`), and only what floats has a shadow (`--shadow`). The side columns are on `--surface-elevated` and popups on `--surface-overlay`. The folder's name, the note's path, and the head of a properties panel share one height, `--bar-height`, so their line runs across the window.
 - **Typefaces.** IBM Plex Mono and Poppins ship with the app under the SIL Open Font License 1.1, for a theme or a look to name; the license texts are in `font-licenses.txt` beside the app's page. The built-in look uses the device's own typefaces.
 - **The mark.** A theme draws one with `--ornament-shape`. `--ornament` is for shapes and lines and never for text, since it need not reach 4.5:1. The open note is bold, with the mark, where there is one, in place of its icon. A link in a note keeps the text's color and has a thick line of `--ornament` under it.
 - **Changing it.** A theme that sets `--color-accent` moves the mark along with it, and one that sets `--font-text` moves the headings along with the text, as does a look with its own typeface. A look with its own colors draws the mark in a color near its own text.

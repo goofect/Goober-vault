@@ -4,16 +4,16 @@
   color-scheme: light;
 
   --surface-base: #ffffff;
-  --surface-elevated: #f4f4f5;
+  --surface-elevated: #f7f7f8;
   --surface-overlay: #ffffff;
-  --border-subtle: #d4d4d8;  /* the thin ruled line around and between everything */
-  --border-control: #7a7a82;  /* edge of a text field or menu: 3:1 against every surface (WCAG 1.4.11) */
+  --border-subtle: #ebebee;  /* the thin ruled line around and between everything */
+  --border-control: #85858f;  /* edge of a text field or menu: 3:1 against every surface (WCAG 1.4.11) */
   --border-width: 1px;
-  --text-primary: #1f1f23;
-  --text-secondary: #55555e;
-  --accent: #1d4ed8;
+  --text-primary: #1b1b1f;
+  --text-secondary: #65656f;
+  --accent: #4f46e5;
   --accent-contrast: #ffffff;
-  --ornament: #1d4ed8;        /* marks and lines, never text: it reaches 3:1, not 4.5:1 */
+  --ornament: #4f46e5;        /* marks and lines, never text: it reaches 3:1, not 4.5:1 */
   --burst: polygon(50% 0%, 54% 31%, 69% 4%, 61% 34%, 85% 15%, 66% 39%, 96% 31%, 69% 46%, 100% 50%, 69% 54%, 96% 69%, 66% 61%, 85% 85%, 61% 66%, 69% 96%, 54% 69%, 50% 100%, 46% 69%, 31% 96%, 39% 66%, 15% 85%, 34% 61%, 4% 69%, 31% 54%, 0% 50%, 31% 46%, 4% 31%, 34% 39%, 15% 15%, 39% 34%, 31% 4%, 46% 31%);
   --curl: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 102 60' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='M3 45c9 14 27 12 33-3 5-13-7-19-11-9-4 12 12 21 25 11 12-9 12-27 3-27-10 0-7 20 8 19 14-1 17-20 29-23 5-1 8 1 9 5'/%3E%3C/svg%3E");
   --focus-ring: 2px solid var(--accent);
@@ -29,15 +29,15 @@
   --app-surface: var(--surface-base);
   --app-line: var(--line);     /* the line between spaces, where a space has its own colors */
   --app-accent: var(--accent); /* the accent as set for the app, where a note mixes its own */
-  --accent-strong: #1e3a8a;  /* a link under the pointer */
+  --accent-strong: #3730a3;  /* a link under the pointer */
   --danger: #9b1440;
   --danger-bg: #fbe3e6;
   --danger-contrast: #1f1f23;
-  --selection: rgb(29 78 216 / 0.09);
+  --selection: rgb(20 20 35 / 0.065);
   --mark: rgb(250 204 21 / 0.4);   /* ==highlight== */
-  --code-bg: #efeff1;
+  --code-bg: #f2f2f4;
   --tag-surface: var(--code-bg);  /* one value of several: a tag in a list of values */
-  --shadow: none;             /* a ruled edge sets a menu apart, not a shadow */
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.06), 0 12px 32px rgb(0 0 0 / 0.14); /* only what floats */
 
   --font-ui: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-text: var(--font-ui);
@@ -61,7 +61,7 @@
   --editor-h6-line-height: 19.8px;
 
   --space: calc(4px * var(--density-scale)); /* every gap is a multiple of this */
-  --frame-gap: calc(3 * var(--space)); /* room around the window */
+  --frame-gap: 0px;           /* room around the window */
   --ornament-mark: transparent;    /* fill of the small marks; a look may draw none */
   --surface-window: var(--surface-base); /* behind the frame and between spaces */
   --pane-gap: 0px;            /* between spaces */
@@ -75,9 +75,9 @@
   --ornament-lead: none;     /* the mark before the folder's name */
   --ornament-clip: none;     /* the shape cut out of the open note's icon; a theme with a mark sets it */
   --note-glow: none;
-  --radius: 0;
-  --radius-small: 0;
-  --row-height: 28px;         /* shared workspace row baseline; virtualizers parse this token */
+  --radius: 10px;             /* cards and popups */
+  --radius-small: 7px;        /* rows, tabs, fields */
+  --row-height: 30px;         /* shared workspace row baseline; virtualizers parse this token */
   --field-height: calc(32px * var(--density-scale));
   --button-height: calc(30px * var(--density-scale));
   --icon-size: 16px;
@@ -94,7 +94,7 @@
   --layer-float: 30;          /* floating layout pieces */
   --layer-popover: 100;       /* menus and tooltips, above Dockview's handles at 99 */
   --layer-dialog: 1000;
-  --bar-height: calc(13 * var(--space));  /* the ruled row at the top: the folder's name, the note's path */
+  --bar-height: calc(11 * var(--space));  /* the ruled row at the top: the folder's name, the note's path */
   --dock-strip-size: 36px;
   --dock-sash-size: 4px;
   --dock-resize-step: 16px;
@@ -112,7 +112,7 @@
 /* Density changes are one root attribute update. No control needs inline styles. */
 :root[data-density="compact"] {
   --density-scale: 0.875;
-  --row-height: 24.5px;
+  --row-height: 26.25px;
 }
 @media (pointer: coarse) {
   :root { --control-size: 44px; }
