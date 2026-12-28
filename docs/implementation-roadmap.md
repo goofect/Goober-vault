@@ -928,6 +928,15 @@ A rename or block move that updates a link MUST change only the note name or blo
 - **Basis:** INV-SAFE-01
 - **Detail:** [Patching and moves](spec/patching-and-moves.md#renames)
 
+#### REQ-PAT-22: A rename leaves other links on their notes
+
+A rename or move that gives an entry a name another one already has MUST rewrite each link that would then mean the arriving entry, so that it keeps meaning the one it meant before.
+
+- **Done when:** `a_rename_to_a_used_name_keeps_other_links_on_their_note`, `a_move_nearer_the_top_keeps_links_on_the_note_they_meant`, `a_move_that_takes_no_link_over_rewrites_nothing_else` pass.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Patching and moves](spec/patching-and-moves.md#renames)
+
 ### PRP: Properties and schemas
 
 #### REQ-PRP-01: Add any property from the inspector

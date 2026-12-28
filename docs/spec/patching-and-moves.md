@@ -44,6 +44,8 @@ A property written `related: "[[Alpha]]"`, or as an item of a list, is rewritten
 
 A `[[link]]` cannot spell a folder whose name holds `#`, `[` or `]`. A rename into such a folder writes the bare name where it is unique, and is refused where it is not.
 
+A name may be given although another entry has it. Links that would then mean the arriving entry, because it sits nearer the top, are rewritten to the full path of the one they meant (`REQ-PAT-22`).
+
 The rename waits for the index, then takes the save lock, and waits again if a save landed between the two.
 
 ## Constructors
