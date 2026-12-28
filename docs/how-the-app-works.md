@@ -382,6 +382,8 @@ proves it. Most are built.
 look at what is really there (search the code, run the tests) and write
 down what is done, half done, and missing.
 
+**RDF coverage** is a read-only palette command that lists what RDF export has no term for (`REQ-ONT-44`).
+
 ---
 
 ## 12. What to update with a change
