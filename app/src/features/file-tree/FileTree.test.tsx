@@ -162,6 +162,23 @@ describe("FileTree", () => {
     view.done();
   });
 
+  it("keeps the rename field open with the reason when the name is taken", async () => {
+    const view = await scrolledToBottom();
+    const rename = vi.spyOn(appHost, "pathRename").mockRejectedValueOnce({ code: "already_exists", message: "already exists: taken.md" });
+    setRenaming("item-95.md");
+    const field = () => view.root.querySelector<HTMLInputElement>(".tree-rename");
+    field()!.value = "taken";
+    field()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await vi.waitFor(() => expect(view.root.querySelector('[role="alert"]')?.textContent).toBe("“taken” already exists. Choose another name."));
+    expect(field()!.value).toBe("taken");
+    // Leaving it then gives the name up, without asking again.
+    field()!.blur();
+    await vi.waitFor(() => expect(field()).toBeNull());
+    expect(rename).toHaveBeenCalledOnce();
+    rename.mockRestore();
+    view.done();
+  });
+
   it("keeps what was typed in a rename field when a file appears or goes above it", async () => {
     const view = await scrolledToBottom();
     const rename = vi.spyOn(appHost, "pathRename").mockResolvedValue({ moved: [], rewritten: [], skipped: [] } as never);

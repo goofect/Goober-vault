@@ -4,6 +4,7 @@
 import { For } from "solid-js";
 import { commandsForCurrentWorkspace } from "../../commands";
 import type { LayoutButton } from "../../host";
+import { arrangeOpen } from "../arrange/arrangeState";
 import { setState, state } from "../../state/vault";
 
 export function ButtonsPanel(props: { items: readonly LayoutButton[] }) {
@@ -24,7 +25,8 @@ export function LayoutButtonView(props: { item: LayoutButton }) {
   return (
     <button
       type="button"
-      disabled={found() === undefined}
+      // While Arrange is open the workspace is out of sight, so a command would act unseen.
+      disabled={found() === undefined || arrangeOpen()}
       title={found() ?? (props.item.layout === undefined ? `There is no command "${props.item.command}" here.` : `There is no layout "${props.item.layout}".`)}
       aria-pressed={props.item.layout === undefined ? undefined : state.activeLayoutId === props.item.layout}
       // The command acts on what is in use, so the button must not take the focus from it.

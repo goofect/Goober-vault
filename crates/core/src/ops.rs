@@ -24,7 +24,7 @@ use crate::index::IndexReader;
 use crate::link_source::{link_parts, note_property_links, property_links};
 use crate::markdown::{LinkKind, link_name, link_spans};
 use crate::note::write_atomic;
-use crate::vault::{EntryKind, Vault, is_note, name_fold, same_entry};
+use crate::vault::{EntryKind, TreeEntry, Vault, is_note, name_fold, same_entry};
 use crate::{Error, Result};
 
 /// What a rename did. Paths are vault-relative, after the move.
@@ -412,6 +412,46 @@ fn wikilink_can_spell(name: &str) -> bool {
     !name.contains(['#', '|', '[', ']'])
 }
 
+/// Whether a link naming `name`, which means `entry` now, would mean one of the `arriving`
+/// paths (and whether each is a note) once it is there. Mirrors `Vault::resolve_link`.
+fn captured(name: &str, entry: &TreeEntry, arriving: &[(&str, bool)]) -> bool {
+    let name = name.split(['#', '|']).next().unwrap_or("").trim();
+    let current = link_rank(name, &entry.path, entry.kind == EntryKind::Note);
+    current.is_some_and(|current| {
+        arriving
+            .iter()
+            .any(|(path, note)| link_rank(name, path, *note).is_some_and(|rank| rank < current))
+    })
+}
+
+/// How strongly `name` means the entry at `path`; the lowest rank wins. `None` if it does
+/// not name it at all.
+fn link_rank<'a>(name: &str, path: &'a str, note: bool) -> Option<(u8, usize, &'a str)> {
+    let with_ext = if is_note(Path::new(name)) {
+        name.to_string()
+    } else {
+        format!("{name}.md")
+    };
+    let ends = |wanted: &str, has_folder: bool| {
+        let path = name_fold(path);
+        let wanted = name_fold(wanted);
+        let file = |p: &str| p.rsplit('/').next().unwrap_or(p).to_string();
+        file(&path) == file(&wanted)
+            && (!has_folder || path == wanted || path.ends_with(&format!("/{wanted}")))
+    };
+    if !note && path == name {
+        Some((0, 0, path))
+    } else if path == with_ext {
+        Some((1, 0, path))
+    } else if note && ends(&with_ext, with_ext.contains('/')) {
+        Some((2, path.len(), path))
+    } else if !note && ends(name, name.contains('/')) {
+        Some((3, path.len(), path))
+    } else {
+        None
+    }
+}
+
 /// How links find an entry by name: a note by its name without `.md`, an attachment by
 /// its file name; both case-insensitive.
 fn name_key(path: &str, kind: EntryKind) -> String {
@@ -559,7 +599,17 @@ fn plan(vault: &Vault, reader: &IndexReader, from: &str, to: &str) -> Result<Jou
         *names_after.entry(name_key(path, e.kind)).or_default() += 1;
     }
 
-    // Notes with at least one link that resolves to something that moves.
+    // Entries that arrive under a name may be preferred over the one a link means now.
+    let arriving: Vec<(&str, bool)> = moved
+        .iter()
+        .filter_map(|(old, new)| match kinds.get(old.as_str())? {
+            EntryKind::Folder => None,
+            kind => Some((new.as_str(), *kind == EntryKind::Note)),
+        })
+        .collect();
+
+    // Notes with at least one link that resolves to something that moves, or that would
+    // stop meaning the entry it means now.
     // A Markdown link spells a `#` in a file name as `%23`: cut the fragment off before
     // decoding, so a link to such a file is not taken for one to the name before the `#`.
     let moves_target = |target: &str, kind: LinkKind| {
@@ -569,7 +619,10 @@ fn plan(vault: &Vault, reader: &IndexReader, from: &str, to: &str) -> Result<Jou
             .flatten()
             .filter(|e| e.kind != EntryKind::Folder)
             .or_else(|| vault.resolve_link(&link_name(target, kind)))
-            .filter(|e| new_path_of.contains_key(e.path.as_str()))
+            .filter(|e| {
+                new_path_of.contains_key(e.path.as_str())
+                    || captured(&link_name(target, kind), e, &arriving)
+            })
             .map(|e| e.path.clone())
     };
     let mut sources: Vec<String> = reader
@@ -620,7 +673,8 @@ fn plan(vault: &Vault, reader: &IndexReader, from: &str, to: &str) -> Result<Jou
         };
         let new_name = |wiki: bool, old_name: &str, target_path: &str| {
             let kind = kinds.get(target_path).copied().unwrap_or(EntryKind::Note);
-            new_link_name(wiki, old_name, new_path_of[target_path], kind, &names_after)
+            let new_path = new_path_of.get(target_path).copied().unwrap_or(target_path);
+            new_link_name(wiki, old_name, new_path, kind, &names_after)
         };
         // Each edit replaces only a name, so a link inside another's label stays separate.
         let mut edits: Vec<(Range<usize>, String)> = Vec::new();

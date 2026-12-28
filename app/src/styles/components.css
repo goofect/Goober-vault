@@ -201,6 +201,13 @@
     height: calc(var(--row-height) - 2 * var(--space));
     outline: var(--focus-ring);
   }
+  /* The reason a name was refused hangs under its row, over the rows below. */
+  .tree-row:has(.tree-rename-error) { z-index: 1; }
+  .tree-rename-error {
+    @apply absolute left-2 right-2 px-2 py-1 bg-bg text-danger text-label whitespace-normal border border-line rounded-sm;
+    top: 100%;
+    overflow-wrap: anywhere;
+  }
   .tree-row[data-drop] { @apply bg-selection; outline: var(--focus-ring); outline-offset: -2px; }
 
   /* Tags */

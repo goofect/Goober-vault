@@ -191,3 +191,37 @@ it("keeps each column's scroll position when the columns change places", async (
   expect([...root.querySelectorAll(".workspace-board-list")]).toEqual([lists[1], lists[0]]);
   expect(lists.map((list) => list.scrollTop)).toEqual([300, 300]);
 });
+
+it("keeps a column in its place once its last card has left, so the card can go back", async () => {
+  const [shown, setShown] = createSignal(groups);
+  const move = vi.fn();
+  root = document.createElement("div");
+  document.body.append(root);
+  dispose = render(() => <QueryBoard view={view} groups={shown()} rows={rows} partial={false} boardKey="kept" onMove={move} />, root);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  setShown([{ value: "done", entity_ids: ["Alpha.md", "Beta.md"] }, groups[2]]);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect([...root.querySelectorAll(".workspace-board-group-label")].map((label) => label.textContent))
+    .toEqual(["status: open", "status: done", "status: No value"]);
+  expect(column("status: open").textContent).toContain("No entries.");
+  column("status: done").querySelector<HTMLElement>("[role='listbox']")!
+    .dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", altKey: true, bubbles: true, cancelable: true }));
+  expect(move).toHaveBeenCalledWith(rows[1], "open");
+});
+
+it.each([
+  ["grouping field", { group_by: "stage" }],
+  ["drop field", { on_drop: { set: "stage" } }],
+  ["view", { id: "other" }],
+])("drops the columns it kept empty when the %s changes", async (_, change) => {
+  const [shown, setShown] = createSignal({ view: { ...view, id: "board" }, groups });
+  root = document.createElement("div");
+  document.body.append(root);
+  dispose = render(() => <QueryBoard view={shown().view} groups={shown().groups} rows={rows} partial={false} />, root);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  setShown({ view: { ...view, id: "board", ...change }, groups: [groups[1]] });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(root.querySelectorAll(".workspace-board-column")).toHaveLength(1);
+});

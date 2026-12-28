@@ -928,6 +928,15 @@ A rename or block move that updates a link MUST change only the note name or blo
 - **Basis:** INV-SAFE-01
 - **Detail:** [Patching and moves](spec/patching-and-moves.md#renames)
 
+#### REQ-PAT-22: A rename leaves other links on their notes
+
+A rename or move that gives an entry a name another one already has MUST rewrite each link that would then mean the arriving entry, so that it keeps meaning the one it meant before.
+
+- **Done when:** `a_rename_to_a_used_name_keeps_other_links_on_their_note`, `a_move_nearer_the_top_keeps_links_on_the_note_they_meant`, `a_move_that_takes_no_link_over_rewrites_nothing_else` pass.
+- **Approval:** approved
+- **Basis:** INV-SAFE-01
+- **Detail:** [Patching and moves](spec/patching-and-moves.md#renames)
+
 ### PRP: Properties and schemas
 
 #### REQ-PRP-01: Add any property from the inspector
@@ -1571,9 +1580,9 @@ A tree panel MUST root at its reference note, and a note with several parents MU
 
 #### REQ-VUE-10: Panel adjustments stay local until saved
 
-Column and sort changes MUST persist per panel in `workspace-state.json` and change the view only through "Save as view".
+Column and sort changes MUST persist per panel in `workspace-state.json` and change the view only through "Save as view". Rows equal under the sort MUST be ordered by name, then path.
 
-- **Done when:** `column_overrides_apply_to_a_saved_view_and_keep_its_own_fields_as_defaults` passes, as do the column and sort cases in `app/src/features/views`.
+- **Done when:** `column_overrides_apply_to_a_saved_view_and_keep_its_own_fields_as_defaults` and `saved_view_rows_with_equal_values_are_ordered_by_name_then_path` pass, as do the column and sort cases in `app/src/features/views`.
 - **Approval:** approved
 - **Detail:** [Queries and views](spec/queries-and-views.md#saved-views)
 
@@ -1686,7 +1695,7 @@ A click on a list or tree row, on the name in a table row, or on a board card MU
 
 #### REQ-VUE-24: Board cards move between columns
 
-When a saved board view's `on_drop` sets the field its columns are grouped by, dragging a card to another column, or pressing Alt with Left or Right on it, MUST write that column's value to the note. A column with no value takes no card. An inline view, a static view block, and a read-only vault move nothing. A card that could not be written MUST say why.
+When a saved board view's `on_drop` sets the field its columns are grouped by, dragging a card to another column, or pressing Alt with Left or Right on it, MUST write that column's value to the note. A column with no value takes no card. A column emptied while the board is open MUST stay in its place. An inline view, a static view block, and a read-only vault move nothing. A card that could not be written MUST say why.
 
 - **Done when:** `boardDrag.test.tsx`, the test "moves a card to another column when the view declares the drop", and the test "lets a card move only on a live, saved board whose view declares the drop" pass.
 - **Approval:** approved
@@ -1704,7 +1713,7 @@ A saved view panel, a board panel, the links list, the outline, or the tag list 
 
 #### REQ-VUE-26: Rows and cards say each thing once, at any width
 
-A list row or board card MUST NOT repeat the note's name, and shows its folder only when it is in one. A list narrower than its two columns need MUST put the fields under the name.
+A list row, tree row or board card MUST NOT repeat the note's name, and shows its folder only when it is in one. A list or tree narrower than its columns need MUST put the fields under the name. A list row's fields that do not fit one line MUST wrap, and the row grows to hold them. A tree row, which has a fixed height, MUST show a field, a folder or a mark whole or not at all, unless it alone is wider than the row.
 
 - **Done when:** The test "names the folder of an entry in one, and nothing for one at the top" passes, and a narrow list is seen with its values whole in the running app.
 - **Approval:** provisional
@@ -1744,9 +1753,9 @@ The links panel MUST list, once each, the notes the open note links to, and MUST
 
 #### REQ-VUE-31: A view's controls take the theme
 
-The buttons, checkboxes and menus of a saved view MUST be drawn from the theme's values, none with the system's own look, and an open menu MUST end inside its panel.
+The buttons, checkboxes and menus of a saved view MUST be drawn from the theme's values, none with the system's own look, and an open menu MUST end inside its panel. A menu MUST close on Escape, on a press outside it, and when the other menu opens.
 
-- **Done when:** The test "ends an open menu inside its panel" passes, and the menu is seen under a theme in the running app.
+- **Done when:** The tests "ends an open menu inside its panel" and "closes a view menu on Escape, on a press outside and when the other one opens" pass, and the menu is seen under a theme in the running app.
 - **Approval:** provisional
 - **Basis:** INV-OPEN-01
 - **Detail:** [Queries and views](spec/queries-and-views.md#view-controls)
@@ -2155,7 +2164,7 @@ Interface text MUST say "relation", "type", and "property", and MUST NOT say "pr
 
 #### REQ-WRK-26: A layout can be drawn
 
-The app MUST let you build a whole layout by drawing on the window: divide it anywhere with no grid, fill each space with panels or saved views, and move, swap, or rub out what is there. Each change MUST save itself as one layout edit under `REQ-WRK-08` and MUST be undoable. A change made outside Arrange MUST NOT be overwritten. Arrange MUST be able to name a panel's tab and set whether it follows the open note. Everything drawing does MUST also have a way that needs no dragging. The way out of Arrange, and what a panel can do, MUST be on screen at every window size the app allows.
+The app MUST let you build a whole layout by drawing on the window: divide it anywhere with no grid, fill each space with panels or saved views, and move, swap, or rub out what is there. Each change MUST save itself as one layout edit under `REQ-WRK-08` and MUST be undoable, also after Arrange is closed and opened again while the app runs, unless the file has changed since. A change made outside Arrange MUST NOT be overwritten. Arrange MUST be able to name a panel's tab and set whether it follows the open note. Everything drawing does MUST also have a way that needs no dragging. The way out of Arrange, and what a panel can do, MUST be on screen at every window size the app allows.
 
 - **Done when:** `Arrange.test.tsx` (with "keeps what a space can do above what it can hold" and "says on the help line what is picked" and "names a tab and says whether it follows the open note"), `arrangeTree.test.ts`, and `drawing.test.ts` pass, as do `arranging_moves_panels_with_their_ids_and_keeps_unknown_members`, `an_arrangement_that_copies_or_invents_a_part_changes_nothing`, and `an_arrangement_of_a_file_that_changed_is_a_conflict`.
 - **Approval:** approved
@@ -2172,7 +2181,7 @@ A layout MUST be able to hold search, tags, the outline, and the links to a note
 
 #### REQ-WRK-28: Spaces fold, fill the window, and make room
 
-Any panel's space MUST be able to fill the window and go back. A space MUST be able to fold to a strip that shows its names, as long as another space in its row or column stays open, and choosing a name MUST open it at its earlier share. When the window is so narrow that the middle would be under 360 pixels wide, the side docks MUST fold by themselves, the right one first, until it is not, and MUST open again when there is room. A side dock opened by hand in a narrow window MUST stay open. Folded spaces MUST be remembered on this device only. None of this MUST change the layout file or this device's saved sizes.
+Any panel's space MUST be able to fill the window and go back. A space MUST be able to fold to a strip that shows its names, as long as another space in its row or column stays open, and choosing a name MUST open it at its earlier share. When the window is so narrow that the middle would be under 360 pixels wide, or under what the spaces the layout puts side by side need (230 pixels each, the kept width for a space that keeps one, and nothing for a space that holds only lines, ornaments or buttons), the side docks MUST fold by themselves, the right one first, until it is not, and MUST open again when there is room. A side dock opened by hand in a narrow window MUST stay open. Folded spaces MUST be remembered on this device only. None of this MUST change the layout file or this device's saved sizes.
 
 - **Done when:** `dockRoom.test.ts`, "lets one space fill the window, and shows them all again", "folds a side that leaves the middle too narrow, and keeps it open once asked", `spaceSizes.test.ts`, "remembers the strip on this device, and opens it when its name is chosen", and `folded_spaces_are_device_local_and_old_state_has_none` pass.
 - **Approval:** approved
@@ -2208,9 +2217,9 @@ A person MUST be able to choose a look for one space of a layout without writing
 
 #### REQ-WRK-32: A layout can hold buttons and headings
 
-A layout MUST be able to hold a row of buttons (`buttons`) and a line of text (`heading`). A button MUST run one command from the registry or go to one layout, and MUST say so when that command or layout does not exist. Which buttons there are and what they say MUST come only from the layout file. Pressing one MUST NOT take the focus from what the command acts on. Arrange MUST offer both without editing JSON, and a space drawn too thin to stretch MUST keep its size, so that a thin strip can hold them.
+A layout MUST be able to hold a row of buttons (`buttons`) and a line of text (`heading`). A button MUST run one command from the registry or go to one layout, and MUST say so when that command or layout does not exist. Which buttons there are and what they say MUST come only from the layout file. Pressing one MUST NOT take the focus from what the command acts on. While Arrange is open a button MUST NOT be pressable. Arrange MUST offer both without editing JSON, and a space drawn too thin to stretch MUST keep its size, so that a thin strip can hold them.
 
-- **Done when:** `ButtonsPanel.test.tsx`, "puts a heading and buttons in a space, and says what they do", "keeps the size of a space drawn too thin to stretch", and `buttons_and_a_heading_are_panels_and_a_bad_button_is_reported` pass.
+- **Done when:** `ButtonsPanel.test.tsx` (with "cannot be pressed while Arrange is open"), "puts a heading and buttons in a space, and says what they do", "keeps the size of a space drawn too thin to stretch", and `buttons_and_a_heading_are_panels_and_a_bad_button_is_reported` pass.
 - **Approval:** approved
 - **Basis:** INV-OPEN-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#layouts)
@@ -2374,7 +2383,7 @@ Opening a folder MUST NOT write a theme or a layout into it: a folder with neith
 
 #### REQ-WRK-51: Open notes can be kept in tabs
 
-Opening a note MUST take the place of the note in front, unless the person asks for a new tab: from a link or a file with Ctrl or Cmd or the middle button, or from the file's menu. The tabs MUST show once two or more notes are open, and one note alone MUST look as it did without tabs. A tab MUST be able to be closed, reopened, moved and chosen without a mouse. A renamed or moved note MUST keep its tab. Which tabs are open MUST be remembered on this device for each folder and MUST NOT be written to the vault.
+Opening a note MUST take the place of the note in front, unless the person asks for a new tab: from a link or a file with Ctrl or Cmd or the middle button, or from the file's menu. The tabs MUST show once two or more notes are open, and one note alone MUST look as it did without tabs. A tab MUST be able to be closed, reopened, moved and chosen without a mouse. A renamed or moved note MUST keep its tab. When the note in front is moved to the trash, a neighbouring tab MUST take its place, as when the tab is closed. Which tabs are open MUST be remembered on this device for each folder and MUST NOT be written to the vault.
 
 - **Done when:** `noteTabs.test.tsx` passes.
 - **Approval:** approved
@@ -2401,9 +2410,9 @@ A command for the left, the right and the bottom MUST fold the dock on that side
 
 #### REQ-WRK-54: A right click on a space offers its actions
 
-A right click on the tabs, the buttons or the background of a space MUST offer to fill the window with it, to fold it, and, in a vault that can be written, to style it. A right click on a text field, the editor, selected text, a link, a picture or anything with a menu of its own MUST be left to it.
+A right click on the tabs, the buttons or the background of a space MUST offer to fill the window with it, to fold it, and, in a vault that can be written, to style it. A right click on a text field, the editor, selected text, a link, a picture or anything with a menu of its own MUST be left to it. The editor's own menu beside a line MUST offer Paste and Select all with extracting the block.
 
-- **Done when:** "remembers the strip on this device, and opens it when its name is chosen" in `Workspace.test.tsx` passes.
+- **Done when:** "remembers the strip on this device, and opens it when its name is chosen" in `Workspace.test.tsx` and "offers Paste and Select all, and pastes the clipboard at the caret" in `commands.test.ts` pass.
 - **Approval:** approved
 - **Basis:** INV-SYNC-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#layouts)
@@ -2700,9 +2709,9 @@ A transient sync failure MUST retry after 250 ms, doubling to 30 s with 20% jitt
 
 #### REQ-COL-10: A canvas is read and written on screen
 
-Dragging the background MUST scroll the canvas, a text card's text MUST be editable in place, and the arrows a canvas file holds MUST be drawn between their cards.
+Dragging the background MUST scroll the canvas, a text card's text MUST be editable in place, and the arrows a canvas file holds MUST be drawn between their cards. A text card MUST be titled by its first line. A relation prompt MUST name both cards. The lines between one pair of cards MUST show one label with every relation's name. The minimap MUST NOT cover more than a third of the canvas's width or height, and a canvas too small for that has none.
 
-- **Done when:** `a_text_card_takes_new_text_and_keeps_the_rest_of_the_view` and the tests "saves a text card's new text when the box loses focus", "scrolls the viewport until the button is let go" and "joins two cards by their IDs, with the arrowheads it asks for" pass.
+- **Done when:** `a_text_card_takes_new_text_and_keeps_the_rest_of_the_view` and the tests "saves a text card's new text when the box loses focus", "scrolls the viewport until the button is let go" and "joins two cards by their IDs, with the arrowheads it asks for", "draws no minimap over a small canvas", "writes one joined label for both directions of a pair", "asks for a predicate when the view declares multiple connect choices", "titles a text card by its first line, never its ID" pass.
 - **Approval:** approved
 - **Basis:** INV-SAFE-01
 - **Detail:** [Canvas and collaboration](spec/canvas-and-collaboration.md#the-canvas)

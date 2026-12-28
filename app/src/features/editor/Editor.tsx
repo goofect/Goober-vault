@@ -8,12 +8,11 @@ import type { Suggestions } from "./completion";
 import type { Sanitize } from "./sanitize";
 import { type EmbedContent, type ImageSource, readOnlyReconfigured, redrawTasks, themeChanged } from "./livePreview";
 import { hostCollab } from "./hostCollab";
-import { setState } from "../../state/vault";
 import { acquireSession, dropDraft, park, registerEditorFocus, returnParked, takeParked } from "./registry";
 import { EditorSession, fromSession, sessionChange, type EditorBuffer, type EditorStatus } from "./session";
 import { LiveSync, type LiveBackend } from "./liveSync";
 import { collabLabel } from "./collab";
-import { host, type FormulaDiagnostic, type NotePropertiesPlace, type TaskStatusDefinition } from "../../host";
+import { errorText, host, type FormulaDiagnostic, type NotePropertiesPlace, type TaskStatusDefinition } from "../../host";
 import { mountLiveMirror } from "./mirror";
 import { mountLiveViewBlock, mountStaticViewBlock } from "./viewBlocks";
 import { coreViewBlocksChanged } from "./blocks";
@@ -26,6 +25,7 @@ import { followNoteRuleStyles, followOwnRuleStyles, liveBlockEnd, type OwnRuleSt
 import { closeLookPanel, hasOwnColors, hasOwnFont, hasOwnPaper, lookOf, lookPanelFor, openLookPanel } from "../looks/looks";
 import { RuleDiagnostics } from "./RuleDiagnostics";
 import { onAppearanceChange } from "../../state/appearance";
+import { setState } from "../../state/vault";
 import { composing } from "../../ime";
 
 export interface EditorProps {
@@ -479,20 +479,40 @@ export function Editor(props: EditorProps) {
   };
 
   let title!: HTMLInputElement;
+  /** Why the typed title was refused. The text stays in the field beside it. */
+  const [titleProblem, setTitleProblem] = createSignal<{ path: string; message: string; left: boolean } | null>(null);
+  let titleEntered = false;
+  const notRenamed = (path: string, message: string) => setState("notice", `${titleOf(path)} was not renamed. ${message}`);
+  // Another note takes the reason's place. One left by a click elsewhere may not have been read,
+  // so the status bar keeps it; opening a note has just cleared it.
+  createEffect(on(() => props.path, () => {
+    const problem = titleProblem();
+    if (problem?.left) notRenamed(problem.path, problem.message);
+    setTitleProblem(null);
+  }, { defer: true }));
 
   /** Leaving the title renames the note when its text changed. Links to it follow. */
   async function renameTo(input: HTMLInputElement) {
+    const entered = titleEntered;
+    titleEntered = false;
     const path = session()?.path() ?? props.path;
     const name = input.value.trim();
     if (!name || name === titleOf(path) || !props.onRename) {
+      setTitleProblem(null);
       input.value = titleOf(path);
       return;
     }
+    const shown = props.path;
     await session()?.save(); // the file moves with its latest text
     try {
       await props.onRename(path, name);
-    } catch {
-      input.value = titleOf(path); // the reason is shown by the caller
+      setTitleProblem(null);
+    } catch (e) {
+      // Another note is on screen by now, so the status bar has to say it.
+      if (props.path !== shown) return void notRenamed(path, errorText(e));
+      setTitleProblem({ path, message: errorText(e), left: !entered });
+      // Enter asked for this name, so the cursor comes back to correct it.
+      if (entered) input.focus();
     }
   }
 
@@ -665,14 +685,20 @@ export function Editor(props: EditorProps) {
               if (composing(ev)) return;
               if (ev.key === "Enter" || ev.key === "ArrowDown") {
                 ev.preventDefault();
+                titleEntered = ev.key === "Enter";
                 view?.focus();
               } else if (ev.key === "Escape") {
                 ev.currentTarget.value = titleOf(session()?.path() ?? props.path);
                 view?.focus();
               }
             }}
+            aria-invalid={titleProblem()?.path === (session()?.path() ?? props.path) ? true : undefined}
+            onInput={() => setTitleProblem(null)}
             onBlur={(ev) => void renameTo(ev.currentTarget)}
           />
+          <Show when={titleProblem()?.path === (session()?.path() ?? props.path) && titleProblem()}>
+            {(problem) => <p class="editor-title-error" role="alert">{problem().message}</p>}
+          </Show>
           {propertiesAt("above")}
           <pages.Bar />
           <div class="editor-surface" ref={surface} />

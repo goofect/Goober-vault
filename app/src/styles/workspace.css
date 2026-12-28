@@ -54,9 +54,9 @@
   /* The dock draws the line between it and the note. */
   :is([data-part="dock"], .workspace-theme) .sidebar { border-right: 0; }
   .search .sidebar-label { @apply sr-only; }
-  [data-part="dock"] { @apply relative flex min-h-0 min-w-0 overflow-hidden border-line bg-bg; }
-  :where([data-part="dock"])[data-side="left"], :where([data-part="dock"])[data-side="right"] { flex-direction: row; }
-  :where([data-part="dock"])[data-side="top"], :where([data-part="dock"])[data-side="bottom"] { flex-direction: column; }
+  [data-part="dock"] { @apply relative grid min-h-0 min-w-0 overflow-hidden border-line bg-bg; }
+  :where([data-part="dock"])[data-side="left"], :where([data-part="dock"])[data-side="right"] { grid-template: minmax(0, 1fr) auto / auto minmax(0, 1fr); }
+  :where([data-part="dock"])[data-side="top"], :where([data-part="dock"])[data-side="bottom"] { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) auto; }
   :where([data-part="dock"])[data-side="left"] { @apply border-r border-line; grid-area: left; }
   :where([data-part="dock"])[data-side="right"] { @apply border-l border-line; grid-area: right; }
   :where([data-part="dock"])[data-side="top"] { @apply border-b border-line; grid-area: top; }
@@ -72,16 +72,21 @@
   @media (any-hover: hover) { [data-part="dock-strip-item"]:hover { @apply text-fg; background: var(--selection); } }
   [data-part="dock-strip-item"]:focus-visible, [data-part="dock-fold"]:focus-visible { outline: var(--focus-ring); }
   [data-part="dock-badge"] { @apply absolute -right-1 -top-1 min-w-4 rounded-full bg-accent px-1 text-center text-label; color: var(--accent-contrast); }
-  [data-part="dock-fold"] { @apply absolute z-20 rounded-sm border border-line bg-bg-raised px-1 py-0.5 text-label text-fg; }
-  :where([data-part="dock"])[data-side="left"] [data-part="dock-fold"], :where([data-part="dock"])[data-side="right"] [data-part="dock-fold"] { left: var(--space); bottom: var(--space); }
-  /* The strip is barely wider than the word, so the button takes all of it. */
-  :where([data-part="dock"])[data-side="left"][data-folded] [data-part="dock-fold"], :where([data-part="dock"])[data-side="right"][data-folded] [data-part="dock-fold"] { left: 1px; right: 1px; padding-inline: 0; border-color: transparent; background: transparent; text-align: center; }
-  :where([data-part="dock"])[data-side="top"] [data-part="dock-fold"] { right: var(--space); top: var(--space); }
-  :where([data-part="dock"])[data-side="bottom"] [data-part="dock-fold"] { right: var(--space); top: var(--space); }
-  @media (any-hover: hover) {
-    [data-part="dock"]:not([data-folded]) > [data-part="dock-fold"] { opacity: 0; }
-    [data-part="dock"]:not([data-folded]):hover > [data-part="dock-fold"], [data-part="dock"]:not([data-folded]) > [data-part="dock-fold"]:focus-visible { opacity: 1; }
-  }
+  /* The fold button has a place of its own, so it covers nothing: a thin row under a side dock's
+     content, a narrow column at the end of a top or bottom one. */
+  [data-part="dock-fold"] { @apply flex cursor-pointer items-center rounded-sm border-0 bg-transparent p-1 text-fg-muted; outline-offset: -2px; }
+  @media (any-hover: hover) { [data-part="dock-fold"]:hover { @apply text-fg; background: var(--selection); } }
+  :where([data-part="dock"])[data-side="left"] [data-part="dock-fold"], :where([data-part="dock"])[data-side="right"] [data-part="dock-fold"] { grid-area: 2 / 2; justify-self: start; }
+  :where([data-part="dock"])[data-side="right"] [data-part="dock-fold"] { justify-self: end; }
+  :where([data-part="dock"])[data-side="top"] [data-part="dock-fold"], :where([data-part="dock"])[data-side="bottom"] [data-part="dock-fold"] { grid-area: 1 / 2 / -1 / 3; align-self: start; }
+  :where([data-part="dock"])[data-side="left"] > [data-part="dock-strip"], :where([data-part="dock"])[data-side="right"] > [data-part="dock-strip"] { grid-area: 1 / 1 / -1 / 2; }
+  :where([data-part="dock"])[data-side="left"] > [data-part="dock-viewport"], :where([data-part="dock"])[data-side="right"] > [data-part="dock-viewport"] { grid-area: 1 / 2; }
+  :where([data-part="dock"])[data-side="top"] > [data-part="dock-strip"], :where([data-part="dock"])[data-side="bottom"] > [data-part="dock-strip"] { grid-area: 1 / 1; }
+  :where([data-part="dock"])[data-side="top"] > [data-part="dock-viewport"], :where([data-part="dock"])[data-side="bottom"] > [data-part="dock-viewport"] { grid-area: 2 / 1; }
+  /* A folded side dock is only its strip, with the button under it. */
+  [data-part="dock"][data-folded]:is([data-side="left"], [data-side="right"]) { grid-template-columns: minmax(0, 1fr); }
+  [data-part="dock"][data-folded]:is([data-side="left"], [data-side="right"]) > [data-part="dock-strip"] { grid-area: 1 / 1; }
+  [data-part="dock"][data-folded]:is([data-side="left"], [data-side="right"]) > [data-part="dock-fold"] { grid-area: 2 / 1; justify-self: center; }
   [data-part="dock-viewport"] { @apply min-h-0 min-w-0 flex-1 overflow-hidden; }
   [data-part="dock-viewport"][hidden] { display: none; }
   [data-part="dock-root"] { @apply h-full min-h-0 min-w-0; }
@@ -135,6 +140,11 @@
   @media (any-hover: hover) {
     [data-part="pane-tools"] { opacity: 0; }
     [data-part="pane-shell"]:hover > [data-part="pane-tools"], [data-part="pane-tools"]:focus-within, [data-part="pane-tools"]:has([open]), :where([data-part="pane-tools"])[data-shown] { opacity: 1; }
+    /* Only the grip shows, so the corner stays clear, until the pointer is on it or the focus inside.
+       The others are clipped away rather than removed, so the keyboard still reaches them. It is
+       last, at the corner, so it does not move from under the pointer. */
+    [data-part="pane-drag"] { order: 1; }
+    [data-part="pane-tools"]:not(:hover, :focus-within, :has([open]), [data-shown], [data-floating] *) > :not([data-part="pane-drag"]) { @apply sr-only; }
   }
   /* While one space fills the window, the others are out of sight and out of reach. */
   [data-part="dock"][inert], [data-part="main"][inert] { visibility: hidden; border-width: 0; }
@@ -171,7 +181,8 @@
   .workspace-board-canvas { @apply relative min-w-full; }
   .workspace-board-card { @apply absolute flex flex-col overflow-hidden text-left; inset-block-start: 0; inset-inline: var(--space); gap: var(--space); box-sizing: border-box; height: calc(var(--workspace-board-card-height) - var(--space)); padding: var(--space); border: var(--border-width) solid var(--border-subtle); background: var(--surface-base); color: var(--text-primary); cursor: pointer; }
   .view-block-static-board .workspace-board-card { cursor: default; }
-  .workspace-board-card[aria-selected="true"] { background: var(--selection); box-shadow: inset var(--border-width) 0 var(--accent); }
+  /* Each column remembers a card; only the column with the focus shows it. */
+  .workspace-board-list:focus-within .workspace-board-card[aria-selected="true"] { background: var(--selection); box-shadow: inset var(--border-width) 0 var(--accent); }
   .workspace-board-card::after { content: var(--rule-badge-text, none); position: absolute; inset-block-start: var(--space); inset-inline-end: var(--space); }
   /* A card has a fixed height: the fields give way, never the name or folder. */
   .workspace-board-entry { @apply shrink-0 overflow-hidden text-ellipsis whitespace-nowrap font-semibold; }
@@ -329,13 +340,13 @@
     @apply absolute left-0 top-0 box-border grid min-w-full items-center gap-3 px-3 py-2 border-b border-line bg-bg text-left;
     cursor: pointer;
     grid-template-columns: minmax(8rem, 0.8fr) minmax(0, 1.2fr);
-    height: var(--list-row-height);
+    min-height: var(--list-row-height);
   }
   .query-list-option[aria-selected="true"] { background: var(--selection); box-shadow: inset 3px 0 var(--accent); }
   .query-list-entry-cell { @apply flex min-w-0 flex-col overflow-hidden; }
   .query-list-entry { @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap font-semibold; }
   .query-list-path { @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-label text-fg-muted; }
-  .query-list-fields { @apply flex min-w-0 gap-3 overflow-hidden; }
+  .query-list-fields { @apply flex min-w-0 flex-wrap overflow-hidden; column-gap: calc(3 * var(--space)); }
   .query-list-field { @apply flex min-w-0 items-baseline gap-1 overflow-hidden; }
   .query-list-field-name { @apply shrink-0 text-label text-fg-muted; }
   .query-list-field > span:last-child { @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap; }
@@ -358,23 +369,36 @@
   }
   .query-tree-item[aria-selected="true"] { background: var(--selection); box-shadow: inset 3px 0 var(--accent); }
   .query-tree-disclosure { @apply text-center text-fg-muted; }
-  .query-tree-entry-group { @apply flex min-w-0 items-center gap-2 overflow-hidden; }
-  /* The name keeps its width; the marks beside it give way. */
+  /* One line each: a folder or field that does not fit wraps out of sight whole, never as a fragment.
+     The marks after the name stay in view, and the name gives way to them. */
+  .query-tree-title, .query-tree-fields { @apply flex min-w-0 flex-wrap content-start items-baseline overflow-hidden; column-gap: calc(2 * var(--space)); line-height: 1.25; block-size: 1.25em; }
+  .query-tree-entry-group { @apply flex min-w-0 items-baseline; column-gap: calc(2 * var(--space)); }
+  .query-tree-title { min-inline-size: 3ch; }
   .query-tree-entry { @apply max-w-full shrink-0 overflow-hidden text-ellipsis whitespace-nowrap font-semibold; }
-  .query-tree-also-under { @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap rounded-md border border-line px-1 text-label text-fg-muted; }
-  .query-tree-inferred { @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap rounded-md border border-dashed border-line px-1 text-label text-fg-muted; }
+  .query-tree-path { @apply max-w-full overflow-hidden text-ellipsis whitespace-nowrap text-label text-fg-muted; }
+  .query-tree-also-under { @apply shrink-0 whitespace-nowrap rounded-md border border-line px-1 text-label text-fg-muted; }
+  .query-tree-inferred { @apply shrink-0 whitespace-nowrap rounded-md border border-dashed border-line px-1 text-label text-fg-muted; }
   .query-tree-inferred-toggle { @apply flex shrink-0 items-center gap-2 border-b border-line px-2 py-1 text-label text-fg-muted; }
-  .query-tree-fields { @apply flex min-w-0 gap-3 overflow-hidden; }
   .query-tree-field { @apply flex min-w-0 items-baseline gap-1 overflow-hidden; }
   .query-tree-field-name { @apply shrink-0 text-label text-fg-muted; }
   .query-tree-field > span:last-child { @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap; }
   .query-tree-empty { @apply m-3 text-fg-muted; }
+  /* A narrow tree puts the fields under the name. */
+  .query-tree-shell { container-type: inline-size; }
+  @container (max-width: 28rem) {
+    .query-tree-item { grid-template-columns: 1.25rem minmax(0, 1fr); grid-template-rows: auto auto; align-content: center; row-gap: 0; }
+    .query-tree-fields { grid-column: 2; }
+  }
   [data-part="placeholder"] { @apply flex h-full min-h-0 flex-col justify-center p-4 text-fg-muted; }
   [data-part="placeholder"] h2 { @apply m-0 mb-2 font-semibold text-fg; }
   [data-part="placeholder"] p { @apply m-0; }
   .saved-view-panel-host { @apply flex h-full min-h-0 min-w-0 flex-col overflow-hidden; }
   .saved-view-panel { @apply flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden; }
-  .saved-view-toolbar { @apply flex shrink-0 flex-wrap items-center gap-2 border-b border-line bg-bg-raised px-2 py-1 text-label; }
+  /* One row, closer together in a narrow panel, and scrolling if it must. Not while a menu is open,
+     which would be cut off. */
+  .saved-view-toolbar { @apply flex shrink-0 items-center border-b border-line bg-bg-raised px-2 py-1 text-label; column-gap: min(calc(2 * var(--space)), 2%); scrollbar-width: thin; }
+  .saved-view-toolbar:not(:has(> [open])) { overflow-x: auto; }
+  .saved-view-toolbar > * { flex: none; }
   .saved-view-menu { @apply relative; }
   .saved-view-menu summary::-webkit-details-marker { display: none; }
   .saved-view-menu[open] > summary { background: var(--surface-pressed, var(--selection)); }
@@ -461,6 +485,7 @@
   [data-part="status-item"]:empty { display: none; }
   [data-part="status-item"] button:not(.link-button) { @apply border-0 bg-transparent p-0 text-label text-fg-muted; }
   [data-part="status-item"] button:not(.link-button):is(:hover, :focus-visible):not(:disabled) { @apply text-fg underline; }
+  [data-part="status-item"] button:disabled { cursor: default; opacity: var(--disabled-opacity); }
 }
 @layer editor {
   /* A layout may hide the bar over its notes. It comes back while it holds something to act on. */
