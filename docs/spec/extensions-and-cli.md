@@ -10,7 +10,7 @@ The default 1,000-slot pooling allocator trades resident memory against a large 
 
 ## Host operations
 
-`ontology.get_schemes`, `ontology.get_predicates`, and `graph.traverse` need the `read_index` capability and share `query.run`'s worker and 1 MiB response cap. `graph.traverse` takes `start`, `predicate`, `direction`, `max_depth` (1 to 32), `limit` (1 to 1,000), and `include_inferred`, and reports `truncated`. Shapes are in [A012](../adr/A012-ontology-host-operations.md) (`REQ-EXT-04`).
+`ontology.get_schemes`, `ontology.get_predicates`, and `graph.traverse` need the `read_index` capability and share `query.run`'s worker and 1 MiB response cap. `graph.traverse` takes `start`, `predicate`, `direction`, `max_depth` (1 to 32), `limit` (1 to 1,000), and `include_inferred`, and reports `truncated`. Shapes are [below](#ontology-operations) (`REQ-EXT-04`).
 
 ## The notes CLI
 
@@ -30,6 +30,24 @@ A run that skips notes, for example one with an unsaved draft or a changed revis
 
 ## Graph export
 
-`notes graph-export --format csv-edges|turtle-1.1|json-ld-1.1` exports note-to-note edges. `--format trig-1.1` is the fuller [ontology export](ontology-and-relations.md#rdf-export). Properties, blocks, concepts, and qualifiers stay behind, which is why it is called lossy. An optional `rdf_map` in a scheme file maps predicates to terms, and a relation's declared `term` overrides it. A `@context` is embedded by value and a remote one is refused: fetching contexts is slow, can pull very large files, and opens server-side request forgery (`REQ-EXT-11`). `--lint skos` prints `S13`, `S14`, `S27`, and non-transitive `skos:broader` findings (`REQ-EXT-12`). See [A013](../adr/A013-graph-export.md). Newer drafts are `REQ-EXT-13`.
+`notes graph-export --format csv-edges|turtle-1.1|json-ld-1.1` exports note-to-note edges. `--format trig-1.1` is the fuller [ontology export](ontology-and-relations.md#rdf-export). Properties, blocks, concepts, and qualifiers stay behind, which is why it is called lossy. An optional `rdf_map` in a scheme file maps predicates to terms, and a relation's declared `term` overrides it. A `@context` is embedded by value and a remote one is refused: fetching contexts is slow, can pull very large files, and opens server-side request forgery (`REQ-EXT-11`). `--lint skos` prints `S13`, `S14`, `S27`, and non-transitive `skos:broader` findings (`REQ-EXT-12`). Details are [below](#graph-export). Newer drafts are `REQ-EXT-13`.
 
 `notes mapping-coverage <vault> --index <file>` lists what has no RDF term and what `trig-1.1` leaves out ([Mapping coverage](ontology-and-relations.md#mapping-coverage)).
+
+## Ontology operations
+
+All three need the `read_index` capability, the one `query.run` already uses, and run on the same cancellable worker with the same 1 MiB response cap. Requests reject unknown fields.
+
+- `ontology.get_schemes` takes no fields and returns `{"schemes":[{scheme_id,title,base_uri,pack_id,origin,concepts}]}` in id order.
+- `ontology.get_predicates` takes no fields and returns `{"predicates":{<name>:<declared definition>}}` as `predicates.json` was parsed, including defaults (`cycle_policy` `warn`).
+- `graph.traverse` takes `start` (a note path or note id) and `predicate`, and optionally `direction` (`outgoing` default, or `incoming`), `max_depth` (1 to 32; default the predicate's declared `max_depth`, else 12), `limit` (1 to 1,000 notes, default 1,000) and `include_inferred` (default `true`). It returns `{predicate,nodes:[{path,depth}],edges:[{source,target,origins}],truncated}`. A walk is breadth first, so each note carries its shortest distance. `origins` lists `stored` (including the declared `inverse` and `symmetric` mirrors) and `inferred`. `truncated` is true when `limit` stopped it. Both ends are notes; concept and block ends are left out.
+- An undeclared predicate returns the start note alone, not an error, because a declared predicate with no edges does the same.
+- Nothing accepts SQL, formula text or a view body. The extension cannot read more than the host's own readers return.
+
+## Graph export
+
+- `notes graph-export <vault> --index <file> --format <csv-edges|turtle-1.1|json-ld-1.1>` reads an existing index and prints to stdout. `rdf-1.1` is accepted as a spelling of `turtle-1.1`. It never creates or updates an index and never makes a network request.
+- Only note-to-note edges leave the app. Stored edges are exported as written (authored or promoted, deduplicated); `--include-inferred` adds edges from `cache_inferred_edges`. The virtual `inverse` and `symmetric` mirrors that `predicates.json` implies are not exported, because the export does not carry the declarations. Properties, blocks, concepts and qualifiers are not exported. This is the "lossy" part.
+- Note IRIs, the base and relation terms are those of `trig-1.1` under `.notes-app/mapping.json` (`REQ-ONT-38`), so the formats can be joined; a target with no indexed note is `<base>note/<percent-encoded path>`. Other relations are `<base>predicate/<name>`, with `--base` defaulting to `urn:notes:`. A predicate maps to a vocabulary term through an optional `rdf_map` in `.notes-app/schemes/<id>.json`: an object from predicate name to an absolute IRI, where `skos:` stands for the SKOS namespace. Files are read in name order; one predicate mapped to two different IRIs, or a relative IRI, is refused. Predicates with no entry keep the default IRI.
+- Turtle is one triple per line, valid Turtle 1.1 and N-Triples, sorted and deduplicated. JSON-LD groups edges by source under `@graph`; its `@context` is generated from the predicates present, or taken by value from `--context-file`. A `--context-file` holding `://` is refused: contexts are never fetched, and the cached context is embedded, so the output has no remote reference.
+- `--lint skos` prints findings to stderr as `lint<TAB>code<TAB>severity<TAB>message` and never changes the exit code, so it cannot constrain a vault. Built: `S13` (preferred, alternative and hidden labels of one concept are pairwise disjoint) and `S14` (at most one preferred label per language). With an `rdf_map`, it also reports `S27` (`skos:related` disjoint with `skos:broaderTransitive`: a related pair that also lies on a broader chain, using `broader`, `broaderTransitive`, and `narrower` read backwards) and `skos_broader_transitive` (a predicate mapped to `skos:broader` or `skos:narrower` but declared transitive, `info`).

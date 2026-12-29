@@ -117,13 +117,11 @@ Every fact has exactly one home.
 | This rulebook | Purpose, invariants, requirements, build order, release gates, glossary | Status, SQL, long explanations |
 | `docs/spec/<topic>.md` (topic specs) | How it behaves: formats, edge cases, examples | New rules, or rules restated in other words |
 | [`docs/contracts/`](contracts/) | Exact values: schema, defaults, expression grammar | Reasons |
-| [`docs/adr/`](adr/) | Why a choice was made | Current behavior |
 | [`docs/status.md`](status.md) | What is built, for each ID | Requirements |
-| [`docs/archive/legacy-id-map.md`](archive/legacy-id-map.md) | Where each legacy `D#` went | Anything else |
 
 If two files disagree, contracts win on exact values, and this rulebook wins on everything else. The disagreement itself is a bug to report.
 
-Other documents: fixture catalogs in `fixtures/` (executable Given/When/Then proof), spikes in `docs/spikes/` (results for one OS and provider), and the companion guides `docs/how-the-app-works.md`, `docs/build-playbook.md`, `docs/free-form-css.md` and `docs/encyclopedia-library.md`.
+Other documents: `docs/architecture.md` (the code as it is), and the companion specifications `docs/free-form-css.md` and `docs/encyclopedia-library.md`.
 
 ---
 
@@ -533,7 +531,7 @@ On `alias.add`, block aliases MUST resolve to the canonical ID in one hop. An al
 
 #### REQ-IDN-08: One event file per event in synced folders
 
-Inside a detected or declared sync folder the catalog MUST write one immutable file per event. Segments MUST stay off synced folders until a provider passes every scenario in `docs/spikes/catalog-sync.md`.
+Inside a detected or declared sync folder the catalog MUST write one immutable file per event. Segments MUST stay off synced folders until a provider passes every scenario in `docs/spec/storage-and-sync.md`.
 
 - **Done when:** `a_vault_inside_a_declared_sync_root_keeps_one_file_per_event`, `segment_writer_appends_hashed_lines_and_rolls_over_every_500_events`, `segment_writer_rolls_over_before_a_line_would_pass_one_mebibyte` pass.
 - **Approval:** approved
@@ -845,7 +843,7 @@ Tests MUST cover table `sourcepos`, same-line `$$...$$` followed by wikilinks, a
 
 Before the app adopts a third-party YAML writer, that writer MUST keep every byte outside the edited key across the messy YAML corpus.
 
-- **Done when:** The spike in `docs/spikes/yaml-corpus.md` is run and records a result for each candidate.
+- **Done when:** The spike in `docs/spec/patching-and-moves.md` is run and records a result for each candidate.
 - **Approval:** gated by the YAML writer spike
 - **Detail:** [Patching and moves](spec/patching-and-moves.md#the-patcher)
 
@@ -2903,7 +2901,7 @@ These values live in `docs/contracts/defaults.toml`.
 | --- | --- | --- |
 | SQLite version rule | `>= 3.54.1` (target `3.55.0`; `3.52.x` and `3.54.0` refused) | Hard startup and CI assertion |
 | Index and drafts location | OS local, non-roaming app-data directory (`drafts`: `synchronous=FULL`) | `sync.json` chosen folder |
-| Catalog layout in sync folders | `1 file per event` (segments of `500` / `1 MiB` only outside sync folders, post-spike) | Internal and `catalog-sync.md` |
+| Catalog layout in sync folders | `1 file per event` (segments of `500` / `1 MiB` only outside sync folders, post-spike) | Internal and `storage-and-sync.md` |
 | Catalog checkpoint threshold | `1,000` events or `16 MiB` | Internal |
 | `block_ancestry` recursion guard | `128` ancestors at most; parent cycles are refused when written | `docs/contracts/schema.sql` |
 | Transitive `max_depth` | `12` | `.notes-app/predicates.json` |
@@ -2943,7 +2941,7 @@ Parallel and deferred work:
 | --- | --- | --- | --- |
 | **W1** | Stage 2, W2a *(editor panels need Stage 4)* | Workbench: layouts, commands, keymap, Constructors | [WRK](#wrk-workbench-and-styling) |
 | **W1b** | W1 | Layout maker, since replaced by Arrange (`REQ-WRK-26`) | `docs/free-form-css.md` §4, §8–§9 |
-| **W2a** | Stage 0 | Base tokens, cascade layers, Live Preview height probe, theme loader, `@scope` / `[data-scope-id]` isolation | `docs/spikes/w2a-theme-loader.md` |
+| **W2a** | Stage 0 | Base tokens, cascade layers, Live Preview height probe, theme loader, `@scope` / `[data-scope-id]` isolation | |
 | **W2b** | W2a | Native window materials behind `--window-material` (`none`, `auto`, `vibrancy`, `mica`, `acrylic`) | Reduced transparency falls back to `none` |
 | **W2c** | W2a, W1, W5 *(`data-style` needs W3)* | Free-form CSS file (`themes/free-form.css`, off per device) and style maker | `docs/free-form-css.md` §5–§9, §22–§23 |
 | **W3** | Stage 3 expressions, W2a | Visual rules (`[[style]]`), `--rule-*` tokens, `style_tag` → `data-style` (max 8 tags/item) | — |

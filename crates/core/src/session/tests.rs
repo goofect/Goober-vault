@@ -7789,7 +7789,7 @@ fn an_unreadable_vault_identity_falls_back_to_read_only_without_path_keying() {
 }
 
 /// D50/D65 detection against real mounts and provider folders, run by hand and
-/// recorded in `docs/spikes/catalog-sync.md`. Each check runs only when its variable
+/// recorded in `docs/spec/storage-and-sync.md`. Each check runs only when its variable
 /// is set: `NOTES_STORAGE_PROBE_NETWORK_DIR` is a disposable folder on a network
 /// mount (written to); `NOTES_STORAGE_PROBE_SYNC_PATH` is an existing path inside a
 /// provider folder and `NOTES_STORAGE_PROBE_PLACEHOLDER_FILE` an evicted file, both

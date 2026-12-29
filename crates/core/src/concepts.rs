@@ -2,7 +2,7 @@
 //!
 //! `.notes-app/schemes/<scheme-id>.json` declares a scheme. `.notes-app/concepts/<scheme-id>.ndjson`
 //! declares reference concepts that are not files: one JSON object per line. Both are optional.
-//! The formats are recorded in `docs/adr/A001-ontology-sources.md`. Nothing here names a scheme, a
+//! Nothing here names a scheme, a
 //! concept or a label; with no files the registry is empty.
 //!
 //! A breach of a limit, an unreadable file or a malformed line yields a diagnostic, never a
@@ -369,7 +369,7 @@ impl ConceptRegistry {
 }
 
 /// The packs under `<app-data>/vocab/`, read-only and device-local (REQ-ONT-18). Each
-/// `vocab/<pack_id>/` holds the same `schemes/` and `concepts/` files a vault does (A001), and
+/// `vocab/<pack_id>/` holds the same `schemes/` and `concepts/` files a vault does, and
 /// its rows get `origin = 'pack'`. Packs are read in folder-name order.
 pub fn pack_id_is_valid(id: &str) -> bool {
     !id.trim().is_empty() && !id.starts_with('.') && !id.contains([':', '/', '\\'])

@@ -1,7 +1,7 @@
 //! Ranking regression (spec section 12): suggestions for labeled notes over a synthetic
 //! corpus must keep finding the articles each note names, aliases, or describes.
-//! Thresholds sit just under the synthetic baseline measured by `examples/l0_harness.rs`
-//! (docs/spikes/w8-l0-ranking.md); a real labeled set replaces them after L0.
+//! Thresholds sit just under the synthetic baseline measured by `examples/l0_harness.rs`;
+//! a real labeled set replaces them after L0.
 
 mod support {
     pub mod measure;

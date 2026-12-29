@@ -92,7 +92,7 @@ Replacing a `cardinality: one` value is confirmed in two steps: the second reque
 
 ## Lenses
 
-A `lens` sits in a view's filter bar and can be set on views, view blocks, and `context.compile`. `include_inferred` is on by default for graph views and off for contexts. `max_inference_hops` is 1 to 32 and `qualifier_filter` holds up to 8 entries (`REQ-VUE-17`, [A015](../adr/A015-lens-and-relation-caches.md)). `schemes` and `as_of` are deferred (`REQ-VUE-18`).
+A `lens` sits in a view's filter bar and can be set on views, view blocks, and `context.compile`. `include_inferred` is on by default for graph views and off for contexts. `max_inference_hops` is 1 to 32 and `qualifier_filter` holds up to 8 entries (`REQ-VUE-17`). `schemes` and `as_of` are deferred (`REQ-VUE-18`).
 
 ## Caches
 

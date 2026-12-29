@@ -179,7 +179,7 @@ pub struct LinkSuggestion {
     /// its scheme's title, and its scope note when it has one.
     pub label: Option<String>,
     /// Set when this is a declared concept, not a note: the target to write inside `[[ ]]`,
-    /// `scheme:id` (docs/adr/A001, A007). `path` is empty then, and `title` is the concept's
+    /// `scheme:id`. `path` is empty then, and `title` is the concept's
     /// preferred label.
     pub concept: Option<String>,
 }
@@ -280,7 +280,7 @@ const CHUNK: usize = 16;
 const MAX_VIEW_FILTER_CHARS: usize = 256;
 const STATEMENT_CACHE_CAPACITY: usize = 128;
 /// Stage 2's release benchmark selected 64 MiB (16,384 4 KiB pages) for the index writer;
-/// see `docs/spikes/index-cache-benchmark.md` (D45).
+/// measured by the index cache benchmark (D45).
 const INDEX_CACHE_PAGES: i64 = 16_384;
 /// How long either side waits on a lock before giving up with a retryable error.
 const BUSY_TIMEOUT: Duration = Duration::from_millis(2000);

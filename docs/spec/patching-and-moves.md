@@ -14,7 +14,7 @@ Rules: REQ-PAT-03, REQ-PAT-06, REQ-PAT-11, REQ-PAT-12, REQ-PAT-15, REQ-PAT-17 an
 
 The patcher edits spans of the source instead of rewriting the file, so comments, quoting and order survive. It refuses cases it cannot edit safely, such as removing a list item that shares an anchor. Making a block linkable is refused when the marker would not be read as that block's anchor, as on a list item that ends in a code fence.
 
-The corpus for YAML edits covers colons, leading zeros and tabs; YAML 1.1 booleans (`yes`, `no`, `on`, `off`); multiple documents (`---`, `...`); custom tags (`!expr`); anchors and aliases, with a budget on alias expansion; non-string keys (`true: true`); flow and block lists; and wikilink lists in frontmatter. The library comparison is in [yaml-corpus.md](../spikes/yaml-corpus.md): the benchmark pair is `yamlpath` with `yamlpatch` (`1.32.0`) against `oneyaml` (`1.2.0`), with `yaml-edit`, `noyalib` and `yaml-rt-core` (`0.3.2`) as baselines. Archived `serde_yaml`, unmaintained `yaml-rust` (`RUSTSEC-2024-0320`) and the deprecated `serde_yml` shim are excluded.
+The corpus for YAML edits covers colons, leading zeros and tabs; YAML 1.1 booleans (`yes`, `no`, `on`, `off`); multiple documents (`---`, `...`); custom tags (`!expr`); anchors and aliases, with a budget on alias expansion; non-string keys (`true: true`); flow and block lists; and wikilink lists in frontmatter. For the [library comparison](#yaml-writer-spike), the benchmark pair is `yamlpath` with `yamlpatch` (`1.32.0`) against `oneyaml` (`1.2.0`), with `yaml-edit`, `noyalib` and `yaml-rt-core` (`0.3.2`) as baselines. Archived `serde_yaml`, unmaintained `yaml-rust` (`RUSTSEC-2024-0320`) and the deprecated `serde_yml` shim are excluded.
 
 The Comrak cases that need fixtures are autocompleted table cell `sourcepos`, a same-line `$$...$$` breaking the wikilinks after it, and several frontmatter wikilinks, which need a YAML list.
 
@@ -59,3 +59,11 @@ A template is expanded by replacing `{{slug}}`, `{{title}}` and `{{property}}` w
 Comrak builds a whole tree at once (`typed_arena` and `RefCell`), so it is not incremental. `try_parse_document` checks for cancellation every 256 steps. Versions are in the rulebook's dependency baseline.
 
 Comrak does not close front matter on the line right after the opening one, so the two fences of an empty block reach it as blank lines of the same length. Offsets are unchanged.
+
+## YAML writer spike
+
+Status: not run. No results exist yet. The question: which YAML writer preserves the bytes
+outside the edited key across a messy frontmatter corpus. Candidates: `yaml-edit`, `noyalib`,
+`oneyaml`, and `yamlpath` with `yamlpatch`. For each, apply one key edit to every file of a
+corpus of neutral-name frontmatter (comments, anchors, flow style, odd quoting, CRLF, BOM),
+compare every untouched byte, and record pass or fail per file here.

@@ -1,4 +1,4 @@
-//! Guards the module layering described in docs/architecture.md ("Code layout").
+//! Guards the module layering described in docs/architecture.md ("Core modules").
 //!
 //! The core is one crate, so the compiler does not stop a module from reaching up into a
 //! layer above it. These tests read the source and fail when a change adds a dependency

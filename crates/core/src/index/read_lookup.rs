@@ -560,7 +560,7 @@ where
         Ok(merge_suggestions(notes, concepts, &q, limit))
     }
 
-    /// Declared concepts (docs/adr/A001, A007) whose label contains `query`, one row per
+    /// Declared concepts whose label contains `query`, one row per
     /// concept, best label first. A concept's hidden labels match but never show.
     fn suggest_concepts(&self, query: &str, limit: usize) -> Result<Vec<LinkSuggestion>> {
         let pattern = format!("%{}%", like_escape(query));

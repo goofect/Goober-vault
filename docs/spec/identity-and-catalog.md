@@ -12,7 +12,7 @@ Rules: REQ-IDN-01 and REQ-IDN-02.
 
 `vaults.json`, in app data, holds only hints of each vault's last known path. A second folder carrying a known ID asks whether it is a copy (which gets its own identity, index and drafts) or a moved vault (which keeps them). "Back up and recreate" keeps the invalid file beside the new one.
 
-The sections below describe what the rules require. [status.md](../status.md) says which of them are built, and [A018](../adr/A018-identity-carried-between-revisions.md) says why. For a text with no revision record, the code finds a block again by a fingerprint of its path, heading path, type, text and rank among identical blocks (`fingerprint.rs`).
+The sections below describe what the rules require. [status.md](../status.md) says which of them are built. For a text with no revision record, the code finds a block again by a fingerprint of its path, heading path, type, text and rank among identical blocks (`fingerprint.rs`).
 
 ## Identifiers
 
@@ -117,4 +117,4 @@ Rules: REQ-IDN-23.
 
 Rules: REQ-IDN-08 to REQ-IDN-11 and REQ-IDN-23.
 
-Events live under `catalog/<device-id>/`. A file holding one event is named `<sequence>-<event-id>.json`, so a sync tool or a second writer cannot overwrite it, and a checkpoint lists the IDs of the events it covers. Outside sync folders a writer may append to a segment, which rolls over at 500 events or 1 MiB, and each line carries a hash. An unterminated last line left by a crash is dropped from the local segment when the vault opens. A running app keeps what it read in memory and reads the catalog again only when a file in it is added, removed or changes size or time. Folder syncing is judged from declared sync roots and detected providers. The provider scenarios are in [catalog-sync.md](../spikes/catalog-sync.md).
+Events live under `catalog/<device-id>/`. A file holding one event is named `<sequence>-<event-id>.json`, so a sync tool or a second writer cannot overwrite it, and a checkpoint lists the IDs of the events it covers. Outside sync folders a writer may append to a segment, which rolls over at 500 events or 1 MiB, and each line carries a hash. An unterminated last line left by a crash is dropped from the local segment when the vault opens. A running app keeps what it read in memory and reads the catalog again only when a file in it is added, removed or changes size or time. Folder syncing is judged from declared sync roots and detected providers. The provider scenarios are in [storage and sync](storage-and-sync.md#provider-sync-scenarios).

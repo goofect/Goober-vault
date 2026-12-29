@@ -24,20 +24,17 @@ A property whose value is a \`[[link]]\` MUST be stored as a relation under its 
 const rulebookOf = (...blocks) => `# Rulebook\n\n## Topics\n\n### STO\n\n${blocks.join('\n')}`;
 const statusOf = (...rows) => `# Status\n\n| ID | State | Evidence |\n| --- | --- | --- |\n${rows.join('\n')}\n`;
 const mapOf = (rows) => `# Map\n\n| Legacy | New home |\n| --- | --- |\n${rows.join('\n')}\n`;
-const fullMap = (target = 'REQ-STO-01', skip = []) => mapOf(ALL_D.filter((n) => !skip.includes(n)).map((n) => `| D${n} | ${target} |`));
 const RUST_TESTS = 'crates/core/tests/sample.rs';
 const rustTest = (name) => `#[test]\nfn ${name}() {}\n`;
 const registry = (highest = { STO: 1, ONT: 1 }, retired = []) => JSON.stringify({ highest, retired });
 
-/** A valid repository: two requirements, their status rows, a complete map, and one topic spec. */
+/** A valid repository: two requirements, their status rows, and one topic spec. */
 function valid(over = {}) {
   return {
     rulebook: rulebookOf(REQ_A, REQ_B),
     status: statusOf('| REQ-STO-01 | verified | `a_test_name` |', '| REQ-ONT-01 | not built | test still to write |'),
-    legacyMap: fullMap(),
     files: {
       'docs/spec/ontology-and-relations.md': '# Ontology\n\n## Undeclared relations\n\nSee REQ-ONT-01 and REQ-STO-01.\n',
-      'docs/adr/A001-example.md': '# A001\n',
       [RUST_TESTS]: rustTest('a_test_name') + rustTest('undeclared_typed_links_are_relations_in_a_plain_vault'),
       'tools/req-ids.json': registry(),
     },
@@ -128,43 +125,22 @@ test('a status row without evidence is an error', () => {
 });
 
 test('a "Detail" link to a missing file or a missing heading is an error', () => {
-  const noFile = run({ files: { 'docs/adr/A001-example.md': '# A001\n' } });
+  const noFile = run({ files: {} });
   has(noFile.errors, /REQ-ONT-01.*Detail.*spec\/ontology-and-relations\.md/);
-  const noAnchor = run({ files: { 'docs/spec/ontology-and-relations.md': '# Ontology\n\n## Something else\n', 'docs/adr/A001-example.md': '' } });
+  const noAnchor = run({ files: { 'docs/spec/ontology-and-relations.md': '# Ontology\n\n## Something else\n' } });
   has(noAnchor.errors, /REQ-ONT-01.*Detail.*undeclared-relations/);
 });
 
 test('a topic spec that cites an unknown REQ ID is an error', () => {
-  const r = run({ files: { 'docs/spec/ontology-and-relations.md': '## Undeclared relations\n\nSee REQ-ONT-77.\n', 'docs/adr/A001-example.md': '' } });
+  const r = run({ files: { 'docs/spec/ontology-and-relations.md': '## Undeclared relations\n\nSee REQ-ONT-77.\n' } });
   has(r.errors, /ontology-and-relations\.md.*REQ-ONT-77/);
 });
 
-test('a missing legacy ID is an error', () => {
-  const r = run({ legacyMap: fullMap('REQ-STO-01', [5, 6, 157]) });
-  has(r.errors, /legacy.*D5, D6, D157|legacy.*missing.*D5/i);
-});
-
-test('a legacy ID outside D1-D157, or listed twice, is an error', () => {
-  const extra = fullMap().replace(/\n$/, '\n| D158 | REQ-STO-01 |\n| D3 | REQ-STO-01 |\n');
-  const r = run({ legacyMap: extra });
-  has(r.errors, /D158/);
-  has(r.errors, /D3.*twice|duplicate.*D3/i);
-});
-
-test('a legacy target must exist: a REQ, an ADR, or a file', () => {
-  has(run({ legacyMap: fullMap().replace('| D10 | REQ-STO-01 |', '| D10 | REQ-STO-99 |') }).errors, /D10.*REQ-STO-99/);
-  has(run({ legacyMap: fullMap().replace('| D10 | REQ-STO-01 |', '| D10 | A099 |') }).errors, /D10.*A099/);
-  has(run({ legacyMap: fullMap().replace('| D10 | REQ-STO-01 |', '| D10 | `docs/spec/nope.md` |') }).errors, /D10.*docs\/spec\/nope\.md/);
-  const ok = fullMap().replace('| D10 | REQ-STO-01 |', '| D10 | A001 |').replace('| D11 | REQ-STO-01 |', '| D11 | `docs/spec/ontology-and-relations.md` |');
-  assert.deepEqual(run({ legacyMap: ok }).errors, []);
-});
-
 test('a roadmap section number is a warning, or an error when strict', () => {
-  const files = { ...valid().files, 'crates/core/src/x.rs': '//! See the roadmap section 9 for the schema.\n', 'docs/archive/old.md': 'roadmap section 9\n' };
+  const files = { ...valid().files, 'crates/core/src/x.rs': '//! See the roadmap section 9 for the schema.\n' };
   const loose = run({ files });
   assert.deepEqual(loose.errors, []);
   has(loose.warnings, /crates\/core\/src\/x\.rs:1/);
-  assert.ok(!loose.warnings.some((m) => /docs\/archive/.test(m)), 'the archive may cite sections');
   const strict = run({ files, strictSections: true });
   has(strict.errors, /crates\/core\/src\/x\.rs:1/);
   assert.deepEqual(strict.warnings, []);
@@ -296,7 +272,7 @@ test('a deferred or gated rule cannot be verified', () => {
 const withRegistry = (json, over = {}) => run({ files: { ...valid().files, 'tools/req-ids.json': json }, ...over });
 
 test('deleting a requirement fails, even with its status row', () => {
-  const r = run({ rulebook: rulebookOf(REQ_B), status: statusOf('| REQ-ONT-01 | not built | x |'), legacyMap: fullMap('REQ-ONT-01') });
+  const r = run({ rulebook: rulebookOf(REQ_B), status: statusOf('| REQ-ONT-01 | not built | x |') });
   has(r.errors, /REQ-STO-01.*(deleted|retired)/);
 });
 
@@ -324,16 +300,15 @@ test('a rule that says nothing is an error', () => {
 });
 
 test('a citation of an unknown REQ ID fails in any doc or source file', () => {
-  for (const file of ['docs/how-the-app-works.md', 'docs/adr/A002-x.md', 'crates/core/src/x.rs', 'app/src/x.test.mjs', 'tools/work.mjs', 'README.md']) {
+  for (const file of ['docs/how-the-app-works.md', 'docs/spec/x.md', 'crates/core/src/x.rs', 'app/src/x.test.mjs', 'tools/work.mjs', 'README.md']) {
     has(run({ files: { ...valid().files, [file]: 'one\nSee REQ-STO-77.\n' } }).errors, new RegExp(`${file.replace(/[./]/g, '\\$&')}:2: cites REQ-STO-77`));
   }
-  const fine = { 'docs/archive/old.md': 'REQ-STO-77\n', 'docs/x.md': '```\nREQ-STO-77\n```\n' };
+  const fine = { 'docs/x.md': '```\nREQ-STO-77\n```\n' };
   assert.deepEqual(run({ files: { ...valid().files, ...fine } }).errors, []);
 });
 
-test('only an ADR may cite a retired ID', () => {
+test('nothing may cite a retired ID', () => {
   const json = registry({ STO: 2, ONT: 1 }, ['REQ-STO-02']);
-  assert.deepEqual(withRegistry(json, { files: { ...valid().files, 'tools/req-ids.json': json, 'docs/adr/A002-x.md': 'REQ-STO-02 was retired.\n' } }).errors, []);
   has(run({ files: { ...valid().files, 'tools/req-ids.json': json, 'a.rs': '// REQ-STO-02\n' } }).errors, /a\.rs:1: cites REQ-STO-02/);
 });
 
@@ -344,8 +319,8 @@ test('a broken link in a topic spec is an error', () => {
   has(spec('[a](gone.md)').errors, /docs\/spec\/x\.md:5:.*gone\.md/);
   has(spec('[a](ontology-and-relations.md#nowhere)').errors, /x\.md:5:.*#nowhere/);
   has(spec('[a](#nowhere)').errors, /x\.md:5:.*#nowhere/);
-  has(spec('[a](../adr/gone.md "title")').errors, /x\.md:5:.*gone\.md/);
-  assert.deepEqual(spec('[a](#here) [b](ontology-and-relations.md#undeclared-relations) [c](../adr) [d](https://example.com/x) `[e](gone.md)`').errors, []);
+  has(spec('[a](../contracts/gone.md "title")').errors, /x\.md:5:.*gone\.md/);
+  assert.deepEqual(spec('[a](#here) [b](ontology-and-relations.md#undeclared-relations) [c](../spec) [d](https://example.com/x) `[e](gone.md)`').errors, []);
 });
 
 test('a section citation of the plan or the rulebook is found', () => {

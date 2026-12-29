@@ -1,7 +1,7 @@
 //! `cache_inferred_edges`: edges implied by the declared inference rules (REQ-ONT-26). Nothing here names a predicate; the rules come from `predicate_rules` (filled
 //! from `.notes-app/predicates.json` and schema mirrors), from the algebra fields on the same
 //! predicate declarations (`sub_property_of`, `propagate_qualifiers`), and
-//! from `[[derive_edge]]` entries in `.notes-app/rules/*.toml`. See `docs/adr/A002` and `A003`.
+//! from `[[derive_edge]]` entries in `.notes-app/rules/*.toml`.
 //!
 //! Inferred rows are keyed by entity id, never counted in link metrics, and never include a
 //! stored edge or a self edge. Stored edges are the authored and promoted rows of
@@ -37,7 +37,7 @@ pub(super) struct EdgeRule {
     pub predicate: String,
     pub steps: Vec<Step>,
     pub propagate: Vec<String>,
-    /// The guard formula, if the rule has one (docs/adr/A006).
+    /// The guard formula, if the rule has one.
     pub when: Option<String>,
     /// The source notes the guard lets through; `None` when the rule is unguarded.
     pub allowed_sources: Option<BTreeSet<String>>,

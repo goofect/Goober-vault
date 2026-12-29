@@ -275,7 +275,7 @@ async function run() {
   results.push({
     criterion: "3. Switching without app writes",
     status: switchingClean ? "pass" : "fail",
-    note: `Root attrs restyled both views; state stable=${stateStable}, .cm-content keys allowed=${contentKeysAllowed}, .cm-line descendant style mutations=${cmLineStyleMutations.length}, other editor style mutations=${otherEditorStyleMutations.length}. CDP recalculation counts are in docs/spikes/editor-styling.md.`,
+    note: `Root attrs restyled both views; state stable=${stateStable}, .cm-content keys allowed=${contentKeysAllowed}, .cm-line descendant style mutations=${cmLineStyleMutations.length}, other editor style mutations=${otherEditorStyleMutations.length}. CDP recalculation counts are separate.`,
     evidence: { timingMs: timing, stateStable, allowedContentStyleKeys: [...allowedContentStyleKeys], contentMutations, cmLineStyleMutations, otherEditorStyleMutations, styleRecalculationCount: "see spike report" },
   });
 
@@ -313,7 +313,7 @@ async function run() {
     userAgent: navigator.userAgent,
     webview: "__TAURI_INTERNALS__" in window ? "Tauri embedded WebView" : "standalone browser",
     results,
-    note: "CodeMirror-owned .cm-content viewport-measurement writes are reported separately from app-originated inline writes; CDP traces are in docs/spikes/editor-styling.md.",
+    note: "CodeMirror-owned .cm-content viewport-measurement writes are reported separately from app-originated inline writes; CDP traces are separate.",
   }, null, 2);
 }
 

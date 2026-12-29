@@ -1,132 +1,197 @@
-# Notes app architecture
+# Architecture
 
-## Package boundary
+How the code is put together today, and where a new feature goes. Read this with
+[AGENTS.md](../AGENTS.md) (how to work) and use [the doc index](README.md) to find the rules
+of one topic. [The rulebook](implementation-roadmap.md) says what the app must do; if this
+page disagrees with the code, the code is right and this page is the bug.
 
-- `crates/core/` owns vault scanning, Markdown parsing, the rebuildable index, search,
-  note reads and revision-aware saves. It has no Tauri dependency.
-- `crates/ext/` owns extension manifests and the Wasmtime runtime (W4). It depends on
-  `notes-core` and has no Tauri dependency.
-- `crates/library/` is the Encyclopedia Library (W8, D157): folder and EPUB readers,
-  per-work SQLite + FTS5 indexes outside the vault, search, Reference suggestions,
-  citations, and the sanitized reader HTML. It depends on `notes-core` for Markdown and
-  has no Tauri dependency. It never writes into a vault.
-- `crates/cli/` is the `notes` command line over `notes-core` and `notes-library`.
-- `app/src-tauri/` is the Host API. Commands validate inputs and call `notes-core`; it
-  owns the active `VaultSession` and sends typed events over Tauri channels.
-- `app/src/` is the SolidJS renderer. Screens call the host client in `app/src/host/`;
-  they do not invoke Tauri commands directly.
-- `app/` is the only frontend package. Setup and commands are in `docs/development.md`.
+## What the app is
 
-## Code layout
+A desktop notes app for Obsidian-compatible Markdown vaults: a Rust core, a Tauri 2 host and
+a SolidJS + CodeMirror 6 renderer. The app ships no note types, property names, relations,
+views, layouts or key bindings: people declare them in files under `.notes-app/`.
 
-Large modules are split by feature into child files, so one change touches one small
-file and parallel work rarely meets in the same file.
+Five rules explain most decisions:
 
-- **Tests beside their module.** A core module's unit tests live in `<module>/tests.rs`,
-  declared as `#[cfg(test)] mod tests;`, so they keep access to private items.
-- **`VaultSession` by feature.** `session.rs` keeps opening, the index writer thread,
-  the watcher and shared state. Its public methods live in `impl VaultSession` blocks in
-  `session/`: `workspace`, `reading`, `live`, `lookup`, `views`, `schemas`, `properties`,
-  `edits`, `catalog`, `files`, `definitions`, `migrations`, `canvas`, `collab`,
-  `move_reports` and `query_subscriptions`. Methods stay on `VaultSession`, so callers do not
-  change. A method that only sibling modules call is `pub(super)`.
-- **Stores and features by topic.** `index.rs`, `catalog.rs` and `metadata.rs` keep their
-  types and constants; their functions and impl blocks live in `index/`, `catalog/` and
-  `metadata/`, one file per topic (for example `index/sync_pass.rs`, `index/read_*.rs`,
-  `catalog/block_identities.rs`, `metadata/patching.rs`). Each parent re-exports the
-  public items, so `crate::index::...` paths do not change.
-- **Block moves by job.** `block_ops.rs` keeps the types and `create_note_if_absent`; the
-  work is in `block_ops/`: `plan`, `extract`, `recovery`, `drive`, `journal`, `links`,
-  `spans`, `structure` and `note_fs` (which holds the Windows folder handles). These
-  import what they use by name instead of `use super::*`.
-- **Layout files by concern.** `layouts.rs` keeps the types; the work is in `layouts/`:
-  `ordered`, `registry`, `edit`, `tree_edits`, `arrange`, `directory`, `parse` and
-  `parse_panel`. These import what they use by name instead of `use super::*`.
-- **Host commands by feature.** Command bodies live in `app/src-tauri/src/commands/`, one
-  file per feature (`vault`, `editor`, `properties`, `views`, `catalog`, `drafts`,
-  `lookup`, `files`, `blocks`, `schemas`, `definitions`, `migrations`, `overlay`,
-  `collab`, `library`, `shell`); `picked.rs` beside them opens the dialogs. The `generate_handler!` list stays in
-  `lib.rs`, because the command registry tests read it from there.
-- **Host client by feature.** `app/src/host/transport.ts` holds `invoke`, the vault
-  generation and shared helpers; `app/src/host/api/<feature>.ts` holds the methods, one
-  file per Rust command module, plus a few for single surfaces (`canvas`, `context`,
-  `extensions`, `identityLinks`). `app/src/host/index.ts` spreads them into the single
-  `host` object that screens use.
-- **The property panel by part.** `features/editor/PropertyInspector.tsx` loads a note's
-  properties and lays the panel out; `features/editor/inspector/` holds the value helpers,
-  the note link picker, the writes, the field controls, the transitions, the rows and the
-  lower sections.
-- **The workspace shell by part.** `features/workspace/Workspace.tsx` owns the Dockview
-  instance and wires its effects; `features/workspace/shell/` holds the panel contents, the
-  dock areas, applying a declared layout, pruning, docks and spaces, moves, the commands,
-  and saving and restoring the arrangement. State two parts write is in `shell/applied.ts`.
-- **Layers in the core.** The top-level modules form a DAG with one enforced layer at each
-  end:
-  - *Domain*: pure logic with no files, SQLite or threads (`constructors`, `css`,
-    `diagnostic`, `error`, `fingerprint`, `formula`, `graph`, `inference_rules`,
-    `index_keys`, `keymap`, `markdown`, `platform`, `predicates`, `rules`,
-    `source_offset`, `value_type`). They use only each other.
-  - *Everything else*: stores (vault files, the SQLite index, the catalog, storage
-    locations, locks, drafts) and features (`metadata`, `query`, `views`, `block_ops`,
-    `ops`, `search`, `migrate`, `context`, ...). These are not strict layers: the index
-    uses `metadata`, `query` and `views`, for example. What holds is that no two modules
-    depend on each other in a circle.
-  - *Session*: `VaultSession`, the one front door that owns the writer thread and the
-    watcher. Only `lib.rs` names it.
+1. **Markdown is the truth.** Never put anything in a note that another editor would show as
+   garbage, and never rewrite text nobody asked to change.
+2. **Rust decides, the UI asks.** Parsing, validation, formulas, byte positions and writes
+   happen in the core. The UI never sends SQL or a formula and never computes a byte offset.
+3. **Declare, do not hardcode.** The only names code may know are the interop keys `tags` and
+   `aliases` and the file fields `name`, `path`, `modified`.
+4. **Never silently overwrite.** Every edit names the revision it was based on; a stale one is
+   a conflict.
+5. **The index is disposable.** Rebuilding it must give the same answers. The draft store and
+   the rename and move journals are not rebuildable: never delete them.
 
-  `crates/core/tests/architecture.rs` fails on a dependency cycle, on any module but
-  `lib.rs` naming `session`, and on a domain module using anything outside the domain
-  list it keeps. When a lower module needs something from a higher one, move the shared
-  piece down (as `fingerprint`, `value_type` and `diagnostic` were) rather than import up.
+## The layers
 
-## System design principles
+```text
+ app/src        SolidJS renderer: screens, editor, commands
+     |          typed calls and events only, through app/src/host/
+ app/src-tauri  Host: validates, calls the core, forwards events
+     |          Rust calls
+ crates/core    notes-core: parsing, index, validation, formulas, patching, catalog, writes
+     |
+ vault files (*.md)  .notes-app/  per-user app data (SQLite index, drafts, journals)
+```
 
-How the general system design advice (for example the GeeksforGeeks system design
-tutorial) applies to a single-user desktop app. Much of that advice is for networked
-services and does not apply here: no load balancers, CDNs, sharding, replication, CAP
-trade-offs or microservices. One process serves one person's vault.
+| Path | What it is | May depend on |
+| --- | --- | --- |
+| `crates/core/` (`notes-core`) | Everything about vaults. No Tauri. | - |
+| `crates/ext/` | Extension manifests and the Wasmtime runtime. No Tauri. | core |
+| `crates/library/` | Encyclopedia Library: readers, per-work indexes, search, PDF to ZIM. Never writes into a vault. | core |
+| `crates/cli/` | The `notes` command line. | core, library |
+| `app/src-tauri/` | The Host API (Tauri commands and events). | core, ext, library |
+| `app/src/` | The renderer. The only frontend package is `app/`. | the Host API |
+| `app/wasm/comrak/` | Comrak compiled to WASM, to check block slices in the editor. | - |
+| `spec/` | `obsidian-syntax.json` (what counts as a link, tag, block ID), JSON Schemas of every declared file, their fixtures. | - |
+| `fixtures/` | Test data, including `fixtures/extensions/`. | - |
+| `tools/` | Checks and build scripts (Node). | - |
+| `app/spikes/` | Throwaway experiments. Not part of the app. | - |
 
-| Principle | Where it lives in this app |
+## Where data lives
+
+| Place | Holds | Synced | Rebuildable |
+| --- | --- | --- | --- |
+| The vault: `*.md` and attachments | Note text, Markdown properties, authored `^block-id` anchors | by the person's own tool | no |
+| `.notes-app/` in the vault | Schemas, predicates, views, layouts, keymap, themes, rules, the catalog, `vault.json` | with the vault | no |
+| Per-user app data | SQLite index, drafts, device ID and counters, rename and move journals, workspace state, extension enable list, the library | never | index and library indexes only |
+
+The index never goes inside the vault or a synced folder.
+
+## Words used in the code
+
+- **Scope**: where a property belongs, the file root or one block. **Effective value**: the
+  nearest scope's value, so blocks inherit from parents; `!unset` cancels one.
+- **Placement**: whether a value is written in Markdown or only in the catalog (`app`).
+- **Catalog**: append-only event log in `.notes-app/catalog/`, one folder per device.
+- **Block identity**: an authored `^id` in Markdown, or a generated UUID that lives only in
+  the catalog and is re-found by a content **fingerprint**.
+- **Revision**: the exact bytes of a file (Markdown), or the current events of one
+  `(entity, key)` (app values). Two different types.
+- **Predicate**: a declared kind of link. **View**: a saved table, list, board, tree or graph.
+  **Layout**: the declared split tree of **panels** in the window.
+- **Diagnostic**: a reported problem. It never blocks a save.
+
+The [rulebook glossary](implementation-roadmap.md#glossary) has the rest.
+
+## How a note is read and written
+
+Reading: a scan or the watcher sees a file, Comrak parses it, the single writer thread puts
+blocks, links, tags and properties (with byte spans) into SQLite, and the UI asks the core,
+which answers from the index with value, type, source and diagnostics.
+
+Writing, for example setting a property in the inspector:
+
+1. The UI sends "set `status` on note N, based on revision R".
+2. The core finds the value's byte span and checks the file is still at R. If not, it
+   returns a conflict and writes nothing.
+3. It replaces only those bytes, writes a temporary file, renames it over the note and
+   records a write token so the watcher knows the change is its own.
+4. The index updates and a typed `VaultEvent` updates the UI.
+
+Positions: the core counts UTF-8 bytes, CodeMirror counts UTF-16 units over LF text. All
+conversion goes through `SourceOffsetMap` (`crates/core/src/source_offset.rs`). Line endings
+and a BOM are preserved; invalid UTF-8 opens read-only.
+
+## Core modules (`crates/core/src/`)
+
+A module `x.rs` keeps the types; larger ones keep their code in `x/`, one file per topic,
+with unit tests in `x/tests.rs`. Modules form a dependency DAG that
+`crates/core/tests/architecture.rs` enforces: **domain** modules (pure: no files, SQLite or
+threads) use only each other, no cycles, and only `lib.rs` names `session`. To share
+something with a lower module, move it down rather than import up.
+
+| Job | Modules |
 | --- | --- |
-| Architectural style | A modular monolith: one Rust core, one host, one renderer, layered as above. Splitting into services would add IPC and failure modes with no scaling gain. |
-| Modularity and interfaces (LLD) | Modules split by feature on each side of the Host API (`session/`, `commands/`, `host/api/`), mostly with matching names. The Host API is the only interface between renderer and core. |
-| SOLID: dependency direction | No dependency cycles, and the domain modules depend only on each other; `tests/architecture.rs` enforces both. `VaultSession` is a facade: callers see one type, features live in their own files. |
-| API gateway | The Tauri host: it validates inputs, checks the vault generation, and is the only path from the renderer to the core. The renderer never sends SQL or formulas. |
-| Message queue | The bounded queue into the single index-writer thread. A full queue or missed watcher event schedules a full reconciliation instead of dropping work. |
-| Event-driven architecture | Typed `VaultEvent`s over Tauri channels, tagged with a generation so stale events are dropped. Catalog state is an append-only event log per device. |
-| Event error handling | A busy index write retries up to three times with a growing wait (100, 200, 300 ms); a pass that still fails is reported as `index_failed` and marks the next pass a full reconciliation. A block-move sweep retries with capped exponential backoff (250 ms doubling, at most 30 s). Each catalog event carries a random ID, so replaying one twice is harmless. Events from a retired or restored device go to `.notes-app/catalog/conflicts/` instead of being applied: the app's dead-letter folder. There is one writer, so these retries need no jitter. Collaboration sync is the exception: several devices retry against the same synced files, so its backoff has ±20% jitter (D118). |
-| Event sourcing | App-only data is an append-only catalog of events per device; checkpoints are the snapshots, and pruning after every active device acknowledges a checkpoint is the compaction. Events and checkpoints carry `format_version`; one the app does not understand stops that device's replay and is reported, never skipped or rewritten. |
-| Rate limiting and back-pressure | Watcher bursts are coalesced; extension calls run with fuel, memory and wall-clock limits; queries are paged and cancellable. |
-| Caching | SQLite is a derived, rebuildable index. Typed `cache_<name>` tables are checked against their oracle in CI (D42, D126). |
-| Consistency and reliability | Revision-checked atomic writes; stale revisions conflict instead of merging. Renames are journalled and finished or dropped on the next open. Evicted files are unavailable, never deleted. |
-| Fault tolerance | Read-only mode when no local folder can hold the index (D66); invalid UTF-8 opens read-only; validation never blocks a save. |
-| Backup and recovery | `vault_backup_workspace` copies `.notes-app/` (and, if chosen, a draft snapshot) with a BLAKE3 manifest and verifies the copy after writing. A restored device is detected and gets a new device ID, so sequence numbers are never reused. The index is never backed up: it is rebuilt. |
-| Security | Extensions are WASM with no WASI and one host import; note HTML is sanitized; the index and drafts never live inside the vault; a command that reads or writes outside the vault takes only a path picked in a dialog the Host opened (`app/src-tauri/src/picked.rs`). |
-| Testing and CI | Unit tests beside each module (`<module>/tests.rs`), integration tests in `crates/*/tests`, UI tests with Vitest, all run by `checks.yml`. `tools/check-size.mjs` fails a source file that grows past 1,200 lines (older large files have their own ceilings). `tools/check-case.mjs` fails two names that differ only in letter case, which macOS and Windows confuse. |
-| Observability | `metrics` (startup time, memory), the diagnostics and Problems panels, and typed `index_failed` events. |
-| Design patterns | Facade (`VaultSession`), Command (Host API commands and extension commands), Observer (`VaultEvent` subscriptions and live queries), Registry (predicates, derivations, rules, layouts, the command palette, all filled from declared files), Strategy (view kinds and value types chosen by declaration, D25). |
-| DRY in the build | Shared dependency versions (`serde`, `rusqlite`, `tempfile`, `wat`, ...) are declared once in the root `[workspace.dependencies]`. |
-| KISS and YAGNI | Features the roadmap marks proposed, deferred or spike-gated are not built. |
+| Front door | `session` (`VaultSession`: writer thread, watcher, events; public methods by feature in `session/`) |
+| Files and saving | `vault`, `note`, `ops` (create, rename, move, trash), `block_ops` (journalled block moves), `write_token`, `link_source`, `lock`, `storage`, `platform`, `identity`, `drafts`, `transfer` |
+| Markdown | `markdown` (the only parser), `yaml`, `live` (parse for open editors), `source_offset`, `view_block` |
+| Index and search | `index` (SQLite, derived), `index_keys`, `search`, `query` |
+| Properties and schemas | `metadata` (extract, match, patch), `value_type`, `constructors`, `formula`, `derivations`, `rules`, `migrate` |
+| Ontology | `predicates`, `inference_rules`, `concepts`, `mapping`, `correspondences`, `semantic_export` |
+| Identity and sync | `catalog`, `fingerprint`, `matching`, `collab` |
+| Declared UI | `views`, `graph`, `layouts`, `keymap`, `theme`, `looks`, `css`, `free_form`, `style_maker`, `context` |
+| Contracts and helpers | `defaults_contract`, `spec_schemas`, `ordered_json`, `diagnostic`, `error` |
 
-## Object-oriented design in Rust
+## Host (`app/src-tauri/src/`)
 
-Rust has structs, traits and modules instead of classes and inheritance, so the four
-OOP pillars (as in the GeeksforGeeks OOP concepts page) map like this. UML views of the
-same structure are in `docs/uml.md`.
+- Commands are in `commands/<feature>.rs`; `lib.rs` registers them in one
+  `generate_handler!` list, which tests read.
+- `bindings.rs` lists every type that crosses to the renderer. TypeScript in
+  `app/src/host/bindings/` is generated from it; never edit it by hand.
+- `picked.rs` opens native dialogs. A command may touch a path outside the vault only if the
+  person picked it in such a dialog.
 
-| Concept | How the code does it |
+## Renderer (`app/src/`)
+
+| Path | What |
 | --- | --- |
-| Class and object | A struct with an `impl` block. `VaultSession` is the object a vault is opened as; its methods are grouped by feature in `session/*.rs`. |
-| Encapsulation | Fields are private; state that several features share sits behind a small type that owns its lock and its rules. `MoveReports` keeps its bound on finished reports and its "did anything visible change" check; `QuerySubscriptions` owns the diff between a subscription's last rows and a new result. Callers ask questions and hand over values; none reach into the map. Module privacy (`pub(super)`, `pub(crate)`) hides helpers from the rest of the crate. |
-| Abstraction | The session depends on `EventSink` (a trait with one method, `publish`), not on any receiver: the host's channel forwarder, the CLI and tests are implementations, and any `Fn(Vec<VaultEvent>)` closure is one already. The renderer depends on the `host` object, not on Tauri. |
-| Inheritance | Not used. Rust shares behaviour through traits and composition instead, which avoids deep hierarchies. |
-| Polymorphism | Open sets use traits (`EventSink`, blanket-implemented for closures). Closed sets the roadmap fixes use enums matched exhaustively, so the compiler finds every place a new case must be handled: writer `Job`s, `VaultEvent`s, view kinds, value types. |
-| Composition | `VaultSession` owns `Shared`, which owns its components (`MoveReports`, `QuerySubscriptions`, the read-only `IndexReader`): they are created with the session and dropped with it. |
-| Aggregation | The catalog and the current vault snapshot are held by `Arc` and can be shared or replaced (a new snapshot after each pass) without the session ending. |
-| Association | Commands in the host use a `VaultSession` without owning it; it belongs to `AppState` and is replaced when another folder opens. |
+| `App.tsx`, `index.tsx` | Start-up |
+| `commands.ts` | Every action as a named command; the palette and key bindings read this registry |
+| `host/` | `transport.ts` (invoke, vault generation), `api/<feature>.ts` (one per Rust command module), `index.ts` joins them into `host`. Screens never call `invoke` themselves |
+| `state/` | App-wide stores: the open vault, lifecycle, appearance, guards |
+| `styles/` | Semantic tokens and component CSS. Use a token, never a literal colour |
+| `features/editor/` | CodeMirror editor, live preview, property inspector (`inspector/`), collab |
+| `features/workspace/` | Dockview workbench; `shell/` holds panels, docks, moves, saved arrangement |
+| `features/arrange`, `looks`, `theme` | Rearranging the layout, per-note looks, themes |
+| `features/file-tree`, `sidebar`, `tabs`, `history`, `folders`, `search`, `commands` | Finding and opening notes |
+| `features/views`, `canvas`, `pages`, `record`, `backlinks`, `note-view` | Ways of showing notes |
+| `features/definitions`, `relations`, `constructors`, `migrations`, `extract` | Dialogs that declare or change types, relations and notes |
+| `features/catalog`, `conflicts`, `problems`, `rules`, `metrics` | Identity reviews, conflicts, diagnostics, rule styles, status bar |
+| `features/library` | Library manager, Reference panel, reader |
+| `features/extensions`, `icons`, `states`, `start` | Extension commands, icons, empty states, first screen |
 
-When adding shared state to the session, prefer a new component with private fields and
-named methods over another `Mutex` field on `Shared`.
+Tests sit beside their file (`*.test.ts(x)`, Vitest).
+
+## Adding a feature
+
+First find the rule (`REQ-*`) that covers it; if none does, the rulebook needs one before the
+code (see [AGENTS.md](../AGENTS.md)). Then, only as far as the feature needs:
+
+1. **Core logic** in the module that owns the job above, with tests. Rust owns anything about
+   notes, properties, links or files.
+2. **Session method** in `session/<feature>.rs` if it needs the open vault.
+3. **Host command** in `app/src-tauri/src/commands/<feature>.rs`, registered in `lib.rs`.
+4. **Types**: derive `TS`, add them to `bindings.rs`, then
+   `cargo run -p notes-app --example export_host_bindings`.
+5. **Client method** in `app/src/host/api/<feature>.ts`.
+6. **Screen** in `app/src/features/<feature>/`, plus a command in `app/src/commands.ts` if it
+   is an action.
+7. **Docs**: the requirement, its topic spec and its row in [status.md](status.md), then
+   `node tools/check-spec.mjs`.
+
+Special cases:
+
+| Adding | Also touch |
+| --- | --- |
+| A panel kind | `core/src/layouts/`, `features/workspace/layoutProjection.ts`, `LayoutEditor.tsx`, `shell/panelContent.tsx` |
+| A declared file format | A schema in `spec/schemas/`, fixtures in `spec/fixtures/` |
+| Markdown syntax | `spec/obsidian-syntax.json`: core and editor are both tested against it |
+| An index column or table | `docs/contracts/schema.sql`; `cache_*` tables need an oracle |
+| A setting with a shipped default | `docs/contracts/defaults.toml` |
+| A library source format | A reader in `crates/library/src/source/`; see [the library spec](encyclopedia-library.md) |
+| A CLI command | `crates/cli/src/main.rs` |
+
+Common mistakes: hardcoding a property or type name; offset arithmetic outside
+`SourceOffsetMap`; writing a note from anywhere but the revision-checked save; rewriting all
+front matter to change one value; treating an evicted file as deleted; blocking a save on a
+diagnostic; building a `deferred` or `gated` rule; adding compatibility code for old data (the
+app has never shipped).
+
+## Library and PDF conversion (`crates/library/`)
+
+`registry` lists works, `indexer` builds one SQLite + FTS5 index per work on one background
+thread, `search`, `suggest` and `rank` query them, `source/` reads folders, EPUB and ZIM in
+place, `sanitize` and `html` make article HTML safe, `citation` writes `ref:` links.
+
+PDF conversion is separate: `pdf.rs` loads the file (untrusted, with size limits) and writes
+a ZIM; `pdf_text.rs` lays glyphs out as lines, raised and lowered runs and fractions;
+`pdf_brackets.rs` rebuilds matrices from bracket pieces; `pdf_fonts.rs` corrects fonts that
+label their glyphs wrongly, with the per-font tables in `pdf_glyphs.rs`. To add a font, draw
+its glyphs, compare them with what the converter writes, and add a table row with a test.
+Behaviour and limits: [the library spec](encyclopedia-library.md).
 
 ## Vault open and index
 
@@ -256,28 +321,9 @@ the move never happened. The last finished journal is kept for `undo_rename`. Th
 reports the moves as `FileRenamed`, even when rewriting a moved note's own links changed
 its hash.
 
-## Stage 0 baseline (2026-12-07)
-
-The starting point for `docs/implementation-roadmap.md`, recorded so later stages change
-it knowingly:
-
-- **Editor that ships:** CodeMirror 6 with `@lezer/markdown`, live preview only (no source
-  or reading mode). Milestone 1 stays on it (roadmap D22).
-- **Characterization tests:**
-  - `crates/core/tests/baseline.rs`: parallel indexing matches sequential parsing for
-    blocks, links, and tag membership across 200 notes. Eight simultaneous save callers
-    run while four threads search; saves do not conflict with themselves, each final save
-    reaches both the file and the index, and every observed runtime `IndexUpdated` event
-    comes from the same thread named `index-writer`.
-  - `index.rs` `reader_connection_cannot_write`: query connections are opened read-only
-    and SQLite refuses their writes.
-  - `app/src/features/file-tree/FileTree.test.tsx`: with 10,000 notes, the tree puts only
-    the rows in view plus overscan in the page (more than 15, fewer than 100), while its
-    spacer still has the full height.
-
 ## Extensions, caches and context slices
 
-These are specified in `docs/implementation-roadmap.md`, and are built.
+Specified in [the rulebook](implementation-roadmap.md), and built.
 
 - **Extensions (W4, D123, D128).** Built in `crates/ext` (see the package boundary
   above); the host forwards `extension.invoke` and the enable list. An extension is a
