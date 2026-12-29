@@ -4,39 +4,21 @@ Status: binding companion spec. The roadmap names it (D156): the CSS file and th
 
 **What is built today** (the `WRK` rows in [status.md](status.md)): Arrange, the theme editor with its settings for spaces, tabs, the status bar and menus, looks for notes and spaces, the core functions that read and write marked blocks, and all of Part B except pictures and fonts from `.notes-app/themes/free-form/`. Those pass the filter, but nothing serves them to the page yet, so use a `data:` URL or an installed font. Not built: a style maker sheet of its own, Show CSS, Edit as CSS, and Hand to the style maker. The text about those is the design, not what the app does now.
 
-## 1. In plain words
+## 1. Scope
 
-Most people should never have to write CSS to make the app theirs. This guide gives a short ladder of tools, each one a friendlier way to produce the same plain files, and ends at a free-form CSS file for anyone who wants total control.
-
-* **Arrange** divides the window and fills its spaces, and saves a layout file.
-* **Edit theme** changes the whole app's colors, typefaces, shapes and spacing, and how its parts look, and saves them as theme tokens.
-* **Style this note** and **Style this space** change one note or one space, and save a look in `.notes-app/looks.json`.
-* The **free-form CSS file** is one stylesheet written by hand. It can restyle anything, and it is guarded so a bad rule cannot lock the user out.
-
-None of this is a mode. There is no switch between "simple" and "advanced". Every tool reads and writes ordinary files, the files coexist, and a user can use the makers on Monday, edit the CSS by hand on Tuesday, and go back to the makers on Wednesday. The files are the only source of truth. The makers keep no hidden state.
-
-Not in scope:
-
-* Bundled layouts, themes, or style presets. A new layout starts as a copy of the current arrangement, and the makers never ship starter content.
-* A set of CSS files, plugins, or a library of shareable pieces. There is one CSS file.
-* JavaScript, or any CSS feature that runs code.
-* CSS stored in notes. Per-note styling is visual rules (`W3`), which can tag an item so the CSS file designs it (section 2).
-* Changing app behavior. Layouts and styles change how things are arranged and look, never what a control does.
-* Installing fonts from the network.
+Every styling tool reads and writes ordinary files, so there are no modes. Not in scope: bundled layouts, themes or presets; more than one CSS file (or one per theme); JavaScript or CSS that runs code; CSS in notes; changing what a control does; fonts from the network.
 
 ## 2. The ladder
 
-| Tool | What the user does | File it writes | Can it break the app? |
-| ----- | ----- | ----- | ----- |
-| Theme picker | Chooses a theme | Nothing in the vault: the choice is this device's. "Use this theme for this folder" writes `.notes-app/themes/bindings.json` | No |
-| Edit theme | Sets colors, typefaces, shapes and spacing | The theme's `.tokens.json` | No |
-| Arrange | Draws or drags spaces, tabs, and docks | `.notes-app/layouts/<id>.json` (`W1`) | No. The layout reader validates every write. |
-| Style this note or space | Restyles one thing | `.notes-app/looks.json` | No. Only values that cannot hide anything are taken (`REQ-WRK-59`). |
-| Free-form CSS | Writes CSS by hand | `.notes-app/themes/free-form.css` | Guarded (sections 8 and 13) |
+| Tool | File it writes | Can it break the app? |
+| ----- | ----- | ----- |
+| Theme picker | Nothing: the choice is this device's. "Use this theme for this folder" writes `.notes-app/themes/bindings.json` | No |
+| Edit theme | The theme's `.tokens.json` | No |
+| Arrange | `.notes-app/layouts/<id>.json` | No: the layout reader validates every write |
+| Style this note or space | `.notes-app/looks.json` | No: only values that cannot hide anything (`REQ-WRK-59`) |
+| Free-form CSS, by hand | `.notes-app/themes/free-form.css` | Guarded (sections 8 and 13) |
 
-When to move up a rung: the makers cover the common cases and deliberately stop short of media queries, animations, pseudo-elements, sibling or `:has()` selectors, and custom properties other than the theme tokens. Those are the reasons to write CSS.
-
-**Designing individual notes.** Which notes look different is decided by visual rules (`W3`) or by the look a person gives a note ([REQ-WRK-30](spec/workbench-and-styling.md#a-look-for-one-note)), never by the CSS file. A rule sets `--rule-<token>` values and, with `style_tag` (D155), a `data-style` tag on the item. The CSS file decides how each tag is drawn, for example `[data-style~="late"] { border-inline-start: 3px solid var(--rule-accent); }`. Tags are free names the user's own rules create, so nothing is hardcoded, and a tag never carries CSS.
+Which notes look different is decided by visual rules (`W3`) or by a note's look ([REQ-WRK-30](spec/workbench-and-styling.md#a-look-for-one-note)), never by the CSS file. A rule sets `--rule-<token>` values and, with `style_tag` (D155), a `data-style` tag; the file decides how each tag is drawn. A tag never carries CSS.
 
 ## 3. Rules that hold on every rung
 
@@ -93,13 +75,7 @@ Rules:
 
 ## 7. Seeing the CSS and leaving the maker
 
-Not built yet.
-
-* **Show CSS.** Every control and every block has a Show CSS button that opens the file at that block in an editor pane. For token changes it opens the theme's `.tokens.json`.
-* **Edit as CSS.** This removes the two marker comments of a block, or of every block, and leaves the CSS exactly where it is. From then on it is plain hand-written CSS and the maker never reads it.
-* **Hand to the style maker.** The reverse. On a rule in `free-form.css` that meets the block rules in section 6, this wraps it in markers. On any other rule it says in one plain sentence which part does not fit (an unknown property, a selector the maker cannot build, more than one rule).
-
-Layouts and tokens need no step like this, because they are JSON the user can edit at any time.
+Not built yet: **Show CSS** opens the file at a block; **Edit as CSS** removes a block's two marker comments; **Hand to the style maker** wraps a rule that meets section 6 in markers, or says which part does not fit.
 
 ## 8. Safety and undo
 
@@ -108,30 +84,9 @@ Layouts and tokens need no step like this, because they are JSON the user can ed
 * **Undo and redo.** Each maker keeps up to 50 changes per session. Each undo restores the exact previous text of the file that change touched.
 * **Concurrent edits.** Before it writes, a maker compares the file's hash with the hash it last read. If the file changed, the maker re-reads it and re-applies only its single change. If the part it was editing has since become custom, or the layout no longer parses, it writes nothing and says why. Writes are to a temporary file followed by a rename.
 
-## 9. Build order and tests for Part A
+## 9. Tests for Part A
 
-Build order:
-
-1. Pure functions in the core, with no UI: read and write marked blocks (section 6), and apply one layout edit. These share the Rust CSS parser from Part B and the layout reader from `W1`.
-2. Arrange, which replaced the layout maker (needs `W1` steps 1 to 4).
-3. The style maker for theme tokens (needs `W2a`).
-4. The look panel. Show CSS, Edit as CSS, and Hand to the style maker (needs Part B steps 1 to 3, section 22).
-5. Undo, redo, and the concurrent-edit check.
-
-Tests:
-
-* A recognized block read into the model and written back is byte-identical. A hand edit of a value inside it survives the next maker write.
-* Text outside the markers, and every custom block, is byte-identical after any maker write.
-* A `begin` without an `end` blocks writing with `css.maker_unbalanced`. A repeated ID gives `css.maker_duplicate`.
-* Every layout edit gives a layout the reader accepts. A no-op leaves the file byte-identical. Unknown keys and key order survive.
-* Moving a panel writes its explicit ID first, and its saved column and sort overrides survive the move.
-* Arrange never writes a layout the reader rejects.
-* A style change refused by the height check is reverted and explained, and the file is byte-identical to before.
-* Hide is disabled on the workbench root and the palette.
-* Edit as CSS removes only the marker comments. Hand to the style maker wraps a valid rule and refuses an invalid one with a reason.
-* A change made by hand to the file between the maker's read and write is merged, not overwritten.
-* Every maker action is a registered command.
-* Undo and redo restore the exact previous text.
+A recognized block round-trips byte for byte, and text outside markers and custom blocks never changes. Unbalanced or repeated markers give their codes. Every layout edit gives a layout the reader accepts; a no-op and unknown keys are preserved; a moved panel keeps its ID. A change by hand between a maker's read and write is merged. Undo restores the exact previous text. Every maker action is a command.
 
 ---
 
@@ -321,59 +276,23 @@ All appear in the `diagnostics` panel and the CLI output.
 
 ## 21. Example
 
-`.notes-app/themes/free-form.css`:
-
 ```css
-/* Tighter tabs, a quieter sidebar, no border on diagnostics panes. */
-:root {
-  --color-accent: #2b5b84;
-}
-
-[data-part="tab"] {
-  padding-block: 2px;
-  font-size: 12px;
-}
-
-[data-part="sidebar"] {
-  --surface-sidebar: #17161a;
-}
-
-[data-panel-kind="diagnostics"] [data-part="pane"] {
-  border: 0;
-}
-
-/* A visual rule tags late items with style_tag = "late" (D155). */
-[data-style~="late"] {
-  border-inline-start: 3px solid var(--rule-accent);
-}
+[data-part="tab"] { padding-block: 2px; }
+[data-style~="late"] { border-inline-start: 3px solid var(--rule-accent); }
 ```
-
-Turn it on with `notes css enable`, or from the palette.
 
 ## 22. Build order
 
-Needs `W2a` (layers, tokens, and the probe), `W1` (palette), and `W5` (CLI) first.
-
-1. Provide the hooks in section 18, and the protected rules in section 13 with a test that an `!important` rule in the file loses.
-2. Parse, allow rules, limit, and the serialized wrapper (sections 12, 14, 15).
-3. `free-form-css.json`, the content-security policy, and live reload.
-4. The height check (section 16).
-5. Recovery: palette command, `--safe`, boot guard, CLI (sections 17 and 19).
+Needs `W2a`, `W1` and `W5`. Then: hooks and protected rules (18, 13), the filter (12, 14, 15), the switch and reload (11), the height check (16), recovery (17, 19).
 
 ## 23. Tests
 
-* An `!important` rule in the file loses to a protected rule, and a normal rule beats a normal app rule.
-* The file cannot hide `:root`, `body`, the workbench root, or the open palette.
-* A `z-index` overlay in the file does not cover the open palette.
-* Each blocked at-rule and URL form is dropped with its code, and the rest of the file still loads.
-* Every form of remote address (`url()`, `image-set()` strings, a custom property, an escaped spelling, and `var()` inside an address function) is dropped before the renderer receives the text.
-* A version that changes a line height between cursor states is refused with `css.height_check`.
-* The size limit gives `css.too_large`. An invalid `free-form-css.json` leaves the CSS off.
-* A missing or off switch applies nothing, whatever the file holds.
-* `--safe` applies nothing and writes nothing. The boot guard turns the CSS off after a start that never reached `ready`, and does nothing when the hash equals `last_good`.
-* CLI `status`, `enable`, `disable`, and `check`, with their exit codes.
-* Every hook in section 18 exists on the right element, and `data-style` is absent on an item that has no tag.
+- A protected rule beats `!important` in the file, and the file cannot hide `:root`, `body`, the workbench or the open palette.
+- Each blocked at-rule and address form, including escaped spellings and `var()` in an address, is dropped with its code before the renderer sees it.
+- A line height that changes with the cursor is refused; the size limit and a bad switch file give their codes.
+- A missing or off switch and `--safe` apply and write nothing. The boot guard acts only on a new hash that never reached `ready`.
+- The CLI commands give their exit codes, and every hook in section 18 is on the right element.
 
 ## 24. Open items
 
-* `<dialog>` with `showModal()` must be confirmed on the oldest WebKitGTK the app supports. If it is missing there, record that in the spike table (D107) and use the safe-start and CLI paths for that platform.
+`<dialog>` `showModal()` is unconfirmed on the oldest supported WebKitGTK (D107).

@@ -49,11 +49,24 @@ A note with a stored draft cannot be typed in until the draft has been read, so 
 
 ## Pasted and dropped images
 
-The file goes in the note's folder. A pasted one is named `Pasted image YYYYMMDDHHMMSS`, and a dropped one keeps its name. If any file in the vault has that name, the new one gets " 2", " 3" and so on, so `![[name]]` can only mean the new file. A failed save inserts nothing and shows the error. A dropped file of another kind is refused, and a file dropped outside the editor does nothing (`REQ-EDT-01`).
+The file goes in the note's folder. A pasted one is named `Pasted image YYYYMMDDHHMMSS`, and a dropped one keeps its name. If any file in the vault has that name, the new one gets " 2", " 3" and so on, so `![[name]]` can only mean the new file. A failed save inserts nothing and shows the error. A file over 25 MiB is refused. A dropped file of another kind is refused, and a file dropped outside the editor does nothing (`REQ-EDT-01`).
 
 ## Outline
 
 A third sidebar tab beside Notes and Tags lists the open note's headings. It reloads when the note or the index changes, and a note without headings says so. The headings are nested lists. The one the cursor is under is marked as current, and choosing one moves focus to the text. Left, Right, Home and End move between the tabs, and `show-outline` opens it (`REQ-EDT-02`).
+
+## Saving and conflicts
+
+The editor reaches the host only through `EditorBackend` (`app/src/features/editor/contract.ts`). The Host API itself is the generated TypeScript bindings.
+
+- Every save sends the revision the buffer was loaded or saved as. The host refuses it when the disk differs, and the editor never retries by itself. One save runs at a time; requests made meanwhile become one follow-up.
+- Autosave runs 1.5 s after the last edit and no later than 5 s after the first unsaved one, and also on blur, on Mod-S and on leaving the note. It never runs on a conflicted, read-only or loading note. Nothing asks "save changes?".
+- The buffer is LF-only, but revision-checked edits keep untouched bytes, each line ending and a BOM. A `lossy` note opens read-only.
+- Text that cannot be saved (conflict, note removed, failed save) is kept with `draft_put`, on the same timing, in per-vault app data. It is deleted only once saved, discarded or restored.
+- An outside change reloads a clean buffer silently. A dirty one conflicts: use the disk version, keep mine and overwrite, or compare. An embed shows the same conflict, with a button that opens the note.
+- Events for the note that arrive during a save wait for it, and one whose hash is the new base is ignored. `note_check` runs when the window regains focus.
+- Closing the window or quitting waits up to 15 s for every editor to flush. A failure cancels the close.
+- Edits to the text come only from deliberate actions. HTML is drawn only after the Rust sanitiser (`notes_core::sanitize_html`) has cleaned it. `![[note]]` embeds use `note_render`.
 
 ## Reload and undo
 

@@ -2,6 +2,18 @@
 
 How the `PAT` rules of [the rulebook](../implementation-roadmap.md#pat-patching-and-moves) behave. This file adds formats and edge cases, not rules. The code is mainly `crates/core/src/source_offset.rs`, `metadata/patching.rs`, `block_ops.rs` with `block_ops/`, and `constructors.rs`.
 
+## Saving and external changes
+
+Code: `crates/core/src/note.rs`, run by `VaultSession` in `session.rs`; Host API `note_read`, `note_check`, `note_save`, `note_save_edits`.
+
+- A revision is the byte length, modification time and BLAKE3 hash of the file. Only the hash compares. Invalid UTF-8 comes back with replacement characters and `lossy: true`.
+- A save compares the disk with `base.hash` (downloading an evicted note), writes a temporary file beside the note with the same permissions, checks the revision again and renames over it. Either mismatch returns `conflict` and writes nothing. An outside writer can still slip in between the last check and the rename.
+- A save is committed by the file write. If recording block identities then fails, it still reports `saved` and an `index_failed` event follows. Indexing is queued directly, not left to the watcher.
+- Outside edits are input: the worker reconciles by hash, indexes the new revision and emits `file_changed`. The app never rewrites the file.
+- A rename is journaled in the per-user vault folder (`journal/rename.json`). Each rewrite is a revision-checked save, a changed note is skipped and reported, an interrupted rename rolls forward at the next open, and `rename_undo` reverses the last one (`ops.rs`).
+- A block move waits for the index before looking up `[[Source#^id]]` referrers, and sweeps for remaining links afterwards. A referrer written by another process at that moment can keep pointing at the old note.
+- Creating never overwrites. `path_trash` moves to the vault's `.trash/`.
+
 ## Offsets
 
 Rules: REQ-PAT-01 and REQ-PAT-02.
