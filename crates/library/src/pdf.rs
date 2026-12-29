@@ -5,15 +5,17 @@ use std::io::Write;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 
-use pdf_extract::{Document, PlainTextOutput, output_doc_page};
+use pdf_extract::{Document, LoadOptions, Object, ObjectId, output_doc, output_doc_page};
 
 use crate::error::{Error, Result};
+use crate::pdf_fonts;
+use crate::pdf_text::{MARKS, PageText, join_broken_words};
 use crate::source::read_limited;
 use crate::source::zim_write::{self, Page};
 
 /// The largest PDF converted, and the most pages one may have.
-const MAX_PDF_BYTES: u64 = 256 * 1024 * 1024;
-const MAX_PAGES: usize = 10_000;
+const MAX_PDF_BYTES: u64 = 1024 * 1024 * 1024;
+const MAX_PAGES: usize = 50_000;
 /// The most text all pages together may give.
 const MAX_TEXT_BYTES: usize = 256 * 1024 * 1024;
 
@@ -21,20 +23,64 @@ fn unreadable() -> Error {
     Error::Malformed("this PDF could not be read".into())
 }
 
-/// The text of each page; an unreadable page is empty. The PDF is untrusted, and the parser
-/// panics on some damaged files.
-fn page_texts(bytes: &[u8]) -> Result<Vec<String>> {
-    let document = catch_unwind(|| {
-        let mut document = Document::load_mem(bytes).ok()?;
+/// Drops what text extraction never reads, while loading. A tagged PDF's structure tree can
+/// outweigh the rest of the document many times over, and pictures are otherwise read as if
+/// they were page content.
+fn keep(id: ObjectId, object: &mut Object) -> Option<(ObjectId, Object)> {
+    trim(object).then(|| (id, object.clone()))
+}
+
+/// Empties a picture, and says whether the object is wanted at all.
+fn trim(object: &mut Object) -> bool {
+    match object {
+        Object::Dictionary(dict)
+            if dict.has(b"Nums")
+                || (dict.has(b"S") && dict.has(b"P") && (dict.has(b"K") || dict.has(b"Pg")))
+                || dict.has_type(b"Annot") =>
+        {
+            return false;
+        }
+        Object::Stream(stream)
+            if stream.dict.get(b"Subtype").and_then(Object::as_name).ok() == Some(b"Image") =>
+        {
+            stream.set_content(Vec::new());
+            stream.dict.remove(b"Filter");
+        }
+        _ => {}
+    }
+    true
+}
+
+/// The parsed PDF, or `None` when it cannot be read.
+fn load(bytes: &[u8]) -> Option<Document> {
+    catch_unwind(|| {
+        let options = LoadOptions::with_filter(keep);
+        let mut document = Document::load_mem_with_options(bytes, options).ok()?;
         if document.is_encrypted() {
             // Many PDFs are encrypted with no password, only to restrict editing.
             document.decrypt("").ok()?;
         }
+        // `lopdf` does not filter encrypted files while loading them.
+        document.objects.retain(|_, object| trim(object));
+        // Object streams have been unpacked, so their bytes are not needed again.
+        for object in document.objects.values_mut() {
+            if let Object::Stream(stream) = object
+                && stream.dict.has_type(b"ObjStm")
+            {
+                stream.set_content(Vec::new());
+            }
+        }
+        pdf_fonts::repair(&mut document);
         Some(document)
     })
     .ok()
     .flatten()
-    .ok_or_else(unreadable)?;
+}
+
+/// The text of each page; an unreadable page is empty. The PDF is untrusted, and the parser
+/// panics on some damaged files.
+fn page_texts(bytes: &[u8]) -> Result<Vec<String>> {
+    let document = load(bytes).ok_or_else(unreadable)?;
     let pages =
         catch_unwind(AssertUnwindSafe(|| document.get_pages().len())).map_err(|_| unreadable())?;
     if pages > MAX_PAGES {
@@ -42,26 +88,29 @@ fn page_texts(bytes: &[u8]) -> Result<Vec<String>> {
             "the PDF has more than {MAX_PAGES} pages"
         )));
     }
-    let mut texts = Vec::with_capacity(pages);
-    let mut total = 0;
-    for number in 1..=pages as u32 {
-        let text = catch_unwind(AssertUnwindSafe(|| {
-            let mut text = String::new();
-            let mut output = PlainTextOutput::new(&mut text);
-            output_doc_page(&document, &mut output, number)
-                .ok()
-                .map(|()| text)
-        }))
-        .ok()
-        .flatten()
-        .unwrap_or_default();
-        total += text.len();
-        if total > MAX_TEXT_BYTES {
-            return Err(Error::LimitExceeded("the PDF holds too much text".into()));
+    // The whole document in one walk. `output_doc_page` walks the page tree on every call,
+    // so it is used only past a page that stops the walk.
+    let mut output = PageText::new(MAX_TEXT_BYTES);
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        output_doc(&document, &mut output).map_err(|error| error.to_string())
+    }));
+    for number in output.pages.len() as u32 + 1..=pages as u32 {
+        if output.over_limit {
+            break;
         }
-        texts.push(text);
+        let done = output.pages.len();
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            output_doc_page(&document, &mut output, number).map_err(|error| error.to_string())
+        }));
+        if output.pages.len() == done {
+            output.pages.push(String::new());
+        }
     }
-    Ok(texts)
+    if output.over_limit {
+        return Err(Error::LimitExceeded("the PDF holds too much text".into()));
+    }
+    join_broken_words(&mut output.pages);
+    Ok(output.pages)
 }
 
 fn escape(text: &str) -> String {
@@ -99,7 +148,11 @@ fn pages_of(name: &str, texts: &[String]) -> Vec<Page> {
         let title = format!("{name}, page {number}");
         let mut body = String::new();
         for paragraph in text.split("\n\n").map(str::trim).filter(|p| !p.is_empty()) {
-            body.push_str(&format!("<p>{}</p>", escape(paragraph)));
+            let mut paragraph = escape(paragraph);
+            for (mark, tag) in MARKS {
+                paragraph = paragraph.replace(mark, tag);
+            }
+            body.push_str(&format!("<p>{paragraph}</p>"));
         }
         for (label, other) in [("Previous page", number - 1), ("Next page", number + 1)] {
             if (1..=texts.len()).contains(&other) {
@@ -180,13 +233,36 @@ mod tests {
 
     /// A minimal PDF with one line of Helvetica text per page.
     fn pdf(pages: &[&str]) -> Vec<u8> {
+        let streams: Vec<String> = pages
+            .iter()
+            .map(|text| format!("BT /F1 12 Tf 72 720 Td ({text}) Tj ET"))
+            .collect();
+        pdf_of(&streams)
+    }
+
+    /// The same, from each page's content stream.
+    fn pdf_of(pages: &[String]) -> Vec<u8> {
+        pdf_with(pages, &[])
+    }
+
+    /// The same, with more objects after the pages.
+    fn pdf_with(pages: &[String], extra: &[&str]) -> Vec<u8> {
+        pdf_in(
+            "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
+            pages,
+            extra,
+        )
+    }
+
+    /// The same, with the pages' font.
+    fn pdf_in(font: &str, pages: &[String], extra: &[&str]) -> Vec<u8> {
         let mut objects = vec![
             "<</Type/Catalog/Pages 2 0 R>>".to_string(),
             String::new(),
-            "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>".to_string(),
+            font.to_string(),
         ];
         let mut kids = String::new();
-        for text in pages {
+        for stream in pages {
             let page = objects.len() + 1;
             kids.push_str(&format!("{page} 0 R "));
             objects.push(format!(
@@ -194,13 +270,13 @@ mod tests {
                  /Resources<</Font<</F1 3 0 R>>>>/Contents {} 0 R>>",
                 page + 1
             ));
-            let stream = format!("BT /F1 12 Tf 72 720 Td ({text}) Tj ET");
             objects.push(format!(
                 "<</Length {}>>\nstream\n{stream}\nendstream",
                 stream.len()
             ));
         }
         objects[1] = format!("<</Type/Pages/Kids[{kids}]/Count {}>>", pages.len());
+        objects.extend(extra.iter().map(|object| object.to_string()));
         let mut out = b"%PDF-1.4\n".to_vec();
         let mut offsets = Vec::new();
         for (index, object) in objects.iter().enumerate() {
@@ -230,6 +306,340 @@ mod tests {
     }
 
     #[test]
+    fn signs_a_math_font_mislabels_are_read_as_what_they_show() {
+        let text = |name: &str| {
+            let font = format!(
+                "<</Type/Font/Subtype/Type1/BaseFont/ABCDEF+{name}\
+                 /Encoding<</Type/Encoding/Differences[1/C0 188/onequarter 222/Thorn 240/eth 254/thorn]>>>>"
+            );
+            let stream =
+                "BT /F1 12 Tf 72 720 Td (a \\274 \\360b \\376 c\\336 \\001 d) Tj ET".to_string();
+            let (_dir, path) = write(&pdf_in(&font, &[stream], &[]));
+            let mut work = source::open(&convert_pdf(&path).unwrap()).unwrap();
+            work.read_article("page-000001").unwrap().body_text
+        };
+        // This is TeX's symbol font, so its letters are symbols too.
+        let signs = text("AdvP4C4E74");
+        assert!(
+            signs.contains("= (\u{230a} + \u{230b}) \u{2212}"),
+            "{signs}"
+        );
+        // Some copies of the font name no glyphs, only the standard positions.
+        let font =
+            "<</Type/Font/Subtype/Type1/BaseFont/ABCDEF+AdvP4C4E74/Encoding/WinAnsiEncoding>>";
+        let stream = "BT /F1 12 Tf 72 720 Td (a \\274 \\360b \\376 c\\336) Tj ET".to_string();
+        let (_dir, path) = write(&pdf_in(font, &[stream], &[]));
+        let mut work = source::open(&convert_pdf(&path).unwrap()).unwrap();
+        let body = work.read_article("page-000001").unwrap().body_text;
+        assert!(body.contains("= (\u{230a} + \u{230b})"), "{body}");
+        let font = "<</Type/Font/Subtype/Type1/BaseFont/ABCDEF+AdvP4C4E74\
+                    /Encoding<</Type/Encoding/Differences[1/C138 189/onehalf]>>>>";
+        let stream = "BT /F1 12 Tf 72 720 Td (E\\275v\\001) Tj ET".to_string();
+        let (_dir, path) = write(&pdf_in(font, &[stream], &[]));
+        let mut work = source::open(&convert_pdf(&path).unwrap()).unwrap();
+        let body = work.read_article("page-000001").unwrap().body_text;
+        assert!(
+            body.contains("\u{2130}[\u{22a2}]") || body.contains("\u{2130}["),
+            "{body}"
+        );
+        // An ordinary font means what it says.
+        assert!(text("Times").contains("a \u{bc} \u{f0}b \u{fe} c\u{de}"));
+    }
+
+    #[test]
+    fn large_brackets_and_operators_are_read_by_their_place_in_the_font() {
+        // TeX's extension font: a glyph is named for the character at its position.
+        let font = "<</Type/Font/Subtype/Type1/BaseFont/ABCDEF+AdvP4C4E46\
+                    /Encoding<</Type/Encoding/BaseEncoding/WinAnsiEncoding\
+                    /Differences[1/C0/C1/C12 80/P 82/R 89/Y/Z 112/p 50/two]>>>>";
+        let stream = "BT /F1 12 Tf 72 720 Td \
+                      (\\001x\\002 \\003 PRYZp2B) Tj ET";
+        let (_dir, path) = write(&pdf_in(font, &[stream.to_string()], &[]));
+        let mut work = source::open(&convert_pdf(&path).unwrap()).unwrap();
+        let body = work.read_article("page-000001").unwrap().body_text;
+        // Position 66 (`B`) is named nowhere, so it is taken to be where its code says.
+        assert!(
+            body.contains("(x) | \u{2211}\u{222b}\u{220f}\u{222b}\u{221a}\u{23a1}\u{239c}"),
+            "{body}"
+        );
+    }
+
+    /// A page set in TeX's extension font, whose bytes from 1 on are the glyphs `names`.
+    fn extension_page(names: &str, stream: &str) -> String {
+        let font = format!(
+            "<</Type/Font/Subtype/Type1/BaseFont/ABCDEF+AdvP4C4E46\
+             /Encoding<</Type/Encoding/BaseEncoding/WinAnsiEncoding/Differences[1{names}]>>>>"
+        );
+        let (_dir, path) = write(&pdf_in(&font, &[stream.to_string()], &[]));
+        let mut work = source::open(&convert_pdf(&path).unwrap()).unwrap();
+        work.read_document("page-000001").unwrap().html
+    }
+
+    /// One piece of a tall bracket. Each hangs from its origin, so rows lie below the top one.
+    fn piece(x: i32, y: i32, byte: u8) -> String {
+        format!("BT /F1 10 Tf {x} {y} Td (\\{byte:03o}) Tj ET ")
+    }
+
+    /// `23` and `45` name square bracket pieces.
+    fn bracketed(entries: &str) -> String {
+        extension_page(
+            "/two/four/three/five",
+            &[
+                piece(90, 720, 1),
+                piece(90, 705, 2),
+                entries.to_string(),
+                piece(160, 720, 3),
+                piece(160, 705, 4),
+            ]
+            .concat(),
+        )
+    }
+
+    #[test]
+    fn a_brace_with_no_partner_keeps_its_cases_on_their_lines() {
+        // Text a little smaller than the brace, as books set it.
+        let stream = [
+            piece(90, 720, 1),
+            piece(90, 705, 2),
+            "BT /F1 8 Tf 100 712 Td (x) Tj ET BT /F1 8 Tf 100 700 Td (y) Tj ET ".to_string(),
+        ]
+        .concat();
+        let html = extension_page("/eight/colon", &stream);
+        assert!(html.contains("\u{23a7} x<br"), "{html}");
+        assert!(html.contains("\u{23a9} y"), "{html}");
+    }
+
+    #[test]
+    fn brackets_inside_brackets_pair_from_the_inside() {
+        let stream = [
+            piece(90, 720, 1),
+            piece(90, 705, 2),
+            piece(100, 720, 1),
+            piece(100, 705, 2),
+            "BT /F1 10 Tf 110 706 Td (x) Tj ET ".to_string(),
+            piece(116, 720, 3),
+            piece(116, 705, 4),
+            piece(126, 720, 3),
+            piece(126, 705, 4),
+        ]
+        .concat();
+        let html = extension_page("/two/four/three/five", &stream);
+        assert!(html.contains("[[x]]"), "{html}");
+    }
+
+    #[test]
+    fn a_tall_glyph_stays_in_the_row_it_hangs_into() {
+        let stream = [
+            piece(90, 720, 1),
+            piece(90, 705, 2),
+            "BT /F1 10 Tf 100 712 Td (x) Tj ET BT /F1 10 Tf 100 700 Td (z) Tj ET ".to_string(),
+            // A tall parenthesis of the lower row, drawn from its top.
+            piece(106, 708, 5),
+            piece(160, 720, 3),
+            piece(160, 705, 4),
+        ]
+        .concat();
+        let html = extension_page("/two/four/three/five/C16", &stream);
+        assert!(html.contains("\u{23a1} x \u{23a4}<br"), "{html}");
+        assert!(html.contains("\u{23a3} z"), "{html}");
+        assert!(html.contains("( \u{23a6}"), "{html}");
+    }
+
+    #[test]
+    fn a_matrix_keeps_its_rows_and_columns() {
+        let entries = [
+            (100, 712, "x"),
+            (130, 712, "y"),
+            (100, 700, "z"),
+            (130, 700, "w"),
+        ]
+        .map(|(x, y, c)| format!("BT /F1 10 Tf {x} {y} Td ({c}) Tj ET "))
+        .concat();
+        let html = bracketed(&entries);
+        assert!(html.contains("\u{23a1} x\u{2003}y \u{23a4}<br"), "{html}");
+        assert!(html.contains("\u{23a3} z\u{2003}w \u{23a6}"), "{html}");
+    }
+
+    #[test]
+    fn tall_brackets_around_one_line_are_ordinary_brackets() {
+        let html = bracketed("BT /F1 10 Tf 100 706 Td (x) Tj ET ");
+        assert!(html.contains("[x]"), "{html}");
+    }
+
+    /// The text of one page set in the named font, with no tables of its own, as the
+    /// Elsevier symbol fonts are.
+    fn read_as(name: &str, text: &str) -> String {
+        let font = format!("<</Type/Font/Subtype/Type1/BaseFont/ABCDEF+{name}>>");
+        let stream = format!("BT /F1 10 Tf 72 720 Td ({text}) Tj ET");
+        let (_dir, path) = write(&pdf_in(&font, &[stream], &[]));
+        let mut work = source::open(&convert_pdf(&path).unwrap()).unwrap();
+        let body = work.read_article("page-000001").unwrap().body_text;
+        body.split_once('\n')
+            .map_or(body.clone(), |(_, text)| text.to_string())
+    }
+
+    #[test]
+    fn symbol_and_greek_fonts_read_as_what_they_draw() {
+        for (font, text, shown) in [
+            ("AdvPS4721B4", "qljabgG", "θλψαβγΓ"),
+            ("AdvPS4721B4", "uvwx", "ω∂ϑξ"),
+            ("AdvPS3F4C13", "DSmf4", "ΔΣμϕφ"),
+            ("AdvPS4731B1", "N f", "∞ ∝"),
+            ("AdvPS40C6FB", "/ 0 r", "→ ⇒ |"),
+            ("AdvP4C4E51", "0:5; a=q", "0.5, a/q"),
+            ("AdvP4C4E74", "f x g h x i", "{ § } ⟨ § ⟩"),
+            ("AdvPA1B9", "Aif", "Азе"),
+            ("AdvPSA49F", "RS", "ℝ𝕊"),
+            ("AdvPSMP10", "s", "τ"),
+            ("AdvPS44A44B", "1e2 d", "1–2 —"),
+            ("AdvPS3FDD77", "h s z", "≡ ≠ ≈"),
+            ("AdvMathPi1", "a $ z", "α ≥ ζ"),
+            ("AdvMathPi4", "b V", "β Ω"),
+            ("AdvPS586B", "a 5 1 6 3 2 0", "a = + ± × − ″"),
+            ("AdvP4C4E74", "2 62", "∈ ∉"),
+            ("AdvP4C4E51", "@` q", "∂ℓ q"),
+            ("AdvPSMP13", "e +", "ε ∑"),
+            ("AdvPSMP11", "e s", "ε τ"),
+            ("AdvPS3D56D5", "u", "θ"),
+            ("MathematicalPi-One", "q", "q"),
+            ("AdvPi2", "a y D", "α θ Δ"),
+            ("SymbolItalic", "d m - q", "δ μ − θ"),
+            ("AdvP4C4E51", "! \\013 \\025", "ω α λ"),
+            ("AdvPi112", "w s", "χ σ"),
+            ("AdvTpi4", "5", "="),
+            // A code the table says nothing for still reads as itself.
+            ("AdvPS4721B4", "q = 1", "θ = 1"),
+        ] {
+            assert_eq!(read_as(font, text).trim(), shown, "{font} {text}");
+        }
+    }
+
+    #[test]
+    fn a_symbol_font_with_a_wrong_character_table_reads_by_its_glyph_names() {
+        let font = "<</Type/Font/Subtype/Type1/BaseFont/ABCDEF+Symbol\
+                    /Encoding<</Type/Encoding/BaseEncoding/WinAnsiEncoding\
+                    /Differences[27/theta/pi]>>/ToUnicode 6 0 R>>";
+        let map = "1 begincodespacerange <00> <FF> endcodespacerange\n\
+                   2 beginbfchar <1B> <0071> <1C> <0070> endbfchar";
+        let map = format!("<</Length {}>>\nstream\n{map}\nendstream", map.len());
+        let stream = "BT /F1 10 Tf 72 720 Td (\\033 and \\034) Tj ET".to_string();
+        let (_dir, path) = write(&pdf_in(font, &[stream], &[&map]));
+        let mut work = source::open(&convert_pdf(&path).unwrap()).unwrap();
+        let body = work.read_article("page-000001").unwrap().body_text;
+        assert!(body.contains("θ and π"), "{body}");
+    }
+
+    #[test]
+    fn a_truetype_copy_of_a_tex_font_reads_by_its_positions() {
+        // WinAnsi codes: ® is TeX position 11, ¡ is 0, ! and : are where TeX keeps them.
+        for (font, text, shown) in [
+            ("CMMI10", "\\256\\257 a : !", "αβ a . ω"),
+            ("CMSY10", "\\241 ! 2 f g", "− → ∈ { }"),
+            ("CMR10", "\\241 = 1", "Γ = 1"),
+        ] {
+            let font = format!(
+                "<</Type/Font/Subtype/TrueType/BaseFont/ABCDEF+{font}\
+                 /Encoding/WinAnsiEncoding>>"
+            );
+            let stream = format!("BT /F1 10 Tf 72 720 Td ({text}) Tj ET");
+            let (_dir, path) = write(&pdf_in(&font, &[stream], &[]));
+            let mut work = source::open(&convert_pdf(&path).unwrap()).unwrap();
+            let body = work.read_article("page-000001").unwrap().body_text;
+            assert!(body.contains(shown), "{body}");
+        }
+    }
+
+    #[test]
+    fn letterspaced_words_stay_whole_and_the_typesetters_stamp_is_left_out() {
+        // A typesetter's stamp sits above the page; the heading is tracked out and kerned.
+        // The second line spaces all its letters wide and pulls back all but the word gaps;
+        // the third is a heading spaced just as wide that pulls nothing back.
+        // Last, a space marked as a hyphenation point that was not used.
+        let font = "<</Type/Font/Subtype/Type1/BaseFont/Times-Roman>>";
+        let stream = "BT /F1 1 Tf 10 0 0 10 72 700 Tm 0.15 Tc [(Bibliog)-12(raph)14(y)] TJ \
+                      0 -2 TD 0.38 Tc [(a)380(si)380(n)(t)380(h)380(e)] TJ \
+                      0 -2 TD 0.3 Tc [(edit)-12(ion)] TJ \
+                      0 Tc 10 0 0 10 72 500 Tm (infor) Tj /Span <</ActualText<FEFF00AD>>> BDC ( ) Tj EMC \
+                      1.944 0 Td (mation) Tj \
+                      10 0 0 10 98 1041 Tm (b_C 1/2/05 10:19 AM Page 4) Tj ET";
+        let (_dir, path) = write(&pdf_in(font, &[stream.to_string()], &[]));
+        let mut work = source::open(&convert_pdf(&path).unwrap()).unwrap();
+        let body = work.read_article("page-000001").unwrap().body_text;
+        assert!(body.contains("Bibliography"), "{body}");
+        assert!(body.contains("as in the"), "{body}");
+        assert!(body.contains("edition"), "{body}");
+        assert!(body.contains("information"), "{body}");
+        assert!(!body.contains("10:19"), "{body}");
+    }
+
+    #[test]
+    fn hats_and_dots_join_the_letter_after_them() {
+        // Position 94 is the hat of the accent font, 95 its dot, `b` the Greek beta.
+        let fonts = "<</Type/Font/Subtype/Type1/BaseFont/ABCDEF+AdvP4C4E59>>";
+        let stream = "BT /F1 10 Tf 72 720 Td (^x and _y) Tj ET".to_string();
+        let (_dir, path) = write(&pdf_in(fonts, &[stream], &[]));
+        let mut work = source::open(&convert_pdf(&path).unwrap()).unwrap();
+        let body = work.read_article("page-000001").unwrap().body_text;
+        assert!(body.contains("x\u{302} and \u{1e8f}"), "{body}");
+    }
+
+    #[test]
+    fn an_accent_drawn_before_its_letter_joins_it() {
+        let font = "<</Type/Font/Subtype/Type1/BaseFont/ABCDEF+AdvP4C4E59\
+                    /Encoding<</Type/Encoding/BaseEncoding/WinAnsiEncoding\
+                    /Differences[1/C19/C20/C21/C22]>>>>";
+        let stream = "BT /F1 12 Tf 72 720 Td (Babi\\001c Sta\\002sa Chos\\003on M\\004anoa) Tj ET";
+        let (_dir, path) = write(&pdf_in(font, &[stream.to_string()], &[]));
+        let mut work = source::open(&convert_pdf(&path).unwrap()).unwrap();
+        let body = work.read_article("page-000001").unwrap().body_text;
+        let expected = "Babi\u{107} Sta\u{161}a Chos\u{14f}n M\u{101}noa";
+        assert!(body.contains(expected), "{body}");
+    }
+
+    #[test]
+    fn what_text_extraction_never_reads_is_not_kept() {
+        // Objects 6 to 9; a tagged PDF's structure tree can fill gigabytes.
+        let bytes = pdf_with(
+            &[String::new()],
+            &[
+                "<</Nums[0 [1 0 R 2 0 R]]>>",
+                "<</S/P/P 1 0 R/K 0>>",
+                "<</Type/Annot/Subtype/Link/Rect[0 0 1 1]>>",
+                "<</Type/XObject/Subtype/Image/Width 1/Height 1/Length 4>>\nstream\nabcd\nendstream",
+            ],
+        );
+        let document = load(&bytes).unwrap();
+        for number in 6..=8 {
+            assert!(!document.objects.contains_key(&(number, 0)), "{number}");
+        }
+        let image = document.objects[&(9, 0)].as_stream().unwrap();
+        assert!(image.content.is_empty());
+    }
+
+    #[test]
+    fn an_encrypted_pdf_is_trimmed_the_same_way() {
+        use pdf_extract::{EncryptionState, EncryptionVersion, Object, Permissions};
+        let bytes = pdf_with(&[String::new()], &["<</S/P/P 1 0 R/K 0>>"]);
+        let mut plain = Document::load_mem(&bytes).unwrap();
+        let id = Object::string_literal("id");
+        plain.trailer.set("ID", vec![id.clone(), id]);
+        let state = EncryptionState::try_from(EncryptionVersion::V2 {
+            document: &plain,
+            owner_password: "owner",
+            user_password: "",
+            key_length: 128,
+            permissions: Permissions::all(),
+        })
+        .unwrap();
+        plain.encrypt(&state).unwrap();
+        let mut locked = Vec::new();
+        plain.save_to(&mut locked).unwrap();
+        let document = load(&locked).unwrap();
+        assert_eq!(document.get_pages().len(), 1);
+        assert!(!document.objects.contains_key(&(6, 0)));
+    }
+
+    #[test]
     fn each_page_becomes_an_article_the_reader_opens() {
         let (_dir, path) = write(&pdf(&["Alpha begins here", "Delta <b>follows</b> & ends"]));
         let out = convert_pdf(&path).unwrap();
@@ -249,6 +659,137 @@ mod tests {
         let second = work.read_article("page-000002").unwrap();
         // Text that looks like markup stays text.
         assert!(second.body_text.contains("<b>follows</b> &"), "{second:?}");
+    }
+
+    #[test]
+    fn raised_and_lowered_text_stays_raised_and_lowered() {
+        // x, a raised 2, " + a", a lowered i, " = y".
+        let stream = "BT /F1 12 Tf 72 720 Td (x) Tj /F1 8 Tf 6 4 Td (2) Tj \
+                      /F1 12 Tf 4.5 -4 Td ( + a) Tj /F1 8 Tf 20.4 -2 Td (i) Tj \
+                      /F1 12 Tf 4 2 Td (= y) Tj ET";
+        let (_dir, path) = write(&pdf_of(&[stream.to_string()]));
+        let mut work = source::open(&convert_pdf(&path).unwrap()).unwrap();
+        let html = work.read_document("page-000001").unwrap().html;
+        assert!(html.contains("x<sup>2</sup> + a<sub>i</sub> = y"), "{html}");
+    }
+
+    /// The first page's HTML after converting a PDF with this content stream.
+    fn first_page(stream: &str) -> String {
+        let (_dir, path) = write(&pdf_of(&[stream.to_string()]));
+        let mut work = source::open(&convert_pdf(&path).unwrap()).unwrap();
+        work.read_document("page-000001").unwrap().html
+    }
+
+    fn line(x: f64, y: f64, text: &str) -> String {
+        format!("BT /F1 10 Tf {x} {y} Td ({text}) Tj ET ")
+    }
+
+    #[test]
+    fn a_fraction_bar_becomes_a_slash() {
+        // Drawn as a stroked line and as a thin filled box, as different writers do.
+        for bar in ["0.4 w 91 702.5 m 109 702.5 l S ", "91 702.3 18 0.4 re f "] {
+            let stream = [
+                line(72.0, 700.0, "x ="),
+                line(91.5, 704.5, "a+b"),
+                bar.to_string(),
+                line(97.0, 694.0, "2"),
+                line(113.0, 700.0, "end"),
+            ]
+            .concat();
+            let html = first_page(&stream);
+            assert!(html.contains("x = (a+b)/2 end"), "{html}");
+        }
+    }
+
+    #[test]
+    fn a_heading_ruled_over_two_columns_is_not_a_fraction() {
+        let stream = [
+            line(95.8, 704.5, "BLEU"),
+            "0.4 w 72 702.5 m 145.7 702.5 l S ".to_string(),
+            line(72.0, 694.0, "EN-DE"),
+            line(115.1, 694.0, "EN-FR"),
+        ]
+        .concat();
+        let html = first_page(&stream);
+        assert!(!html.contains(")/("), "{html}");
+    }
+
+    #[test]
+    fn rows_of_a_ruled_table_are_not_fractions() {
+        // Numbers centred between lines of one width, as in a table.
+        let mut stream = String::new();
+        for row in 0..4 {
+            let y = 700.0 - f64::from(row) * 14.0;
+            stream.push_str(&line(94.0, y, "12"));
+            stream.push_str(&format!("0.4 w 91 {0} m 109 {0} l S ", y - 4.0));
+        }
+        let html = first_page(&stream);
+        assert!(!html.contains("12/12"), "{html}");
+    }
+
+    #[test]
+    fn a_line_between_two_passages_is_not_a_fraction_bar() {
+        let stream = [
+            line(
+                72.0,
+                704.5,
+                "one two three four five six seven eight nine ten eleven",
+            ),
+            "0.4 w 72 702.5 m 320 702.5 l S ".to_string(),
+            line(
+                72.0,
+                694.0,
+                "one two three four five six seven eight nine ten eleven",
+            ),
+        ]
+        .concat();
+        let html = first_page(&stream);
+        assert!(!html.contains(")/("), "{html}");
+    }
+
+    #[test]
+    fn a_line_drawn_apart_from_its_text_is_not_a_fraction_bar() {
+        // Table borders and diagram links are drawn on their own, not between the two
+        // things that happen to be above and below them.
+        let bar = "0.4 w 91 702.5 m 109 702.5 l S ".to_string();
+        let above = line(91.5, 704.5, "a+b");
+        let below = line(97.0, 694.0, "2");
+        let other = line(72.0, 500.0, "words drawn somewhere else on the page");
+        for stream in [
+            [above.as_str(), &below, &other, &bar].concat(),
+            [above.as_str(), &bar, &other, &below].concat(),
+        ] {
+            let html = first_page(&stream);
+            assert!(!html.contains("(a+b)/2"), "{html}");
+        }
+    }
+
+    #[test]
+    fn a_fraction_inside_a_fraction_is_read() {
+        let stream = [
+            line(97.0, 716.0, "1"),
+            "0.4 w 95 713 m 105 713 l S ".to_string(),
+            line(97.0, 704.5, "a"),
+            "0.4 w 91 702.5 m 109 702.5 l S ".to_string(),
+            line(97.0, 694.0, "2"),
+        ]
+        .concat();
+        let html = first_page(&stream);
+        assert!(html.contains("(1/a)/2"), "{html}");
+    }
+
+    #[test]
+    fn an_underline_is_not_a_fraction_bar() {
+        // "Alpha" underlined in a sentence, with the next line close under it.
+        let stream = [
+            line(72.0, 700.0, "see Alpha now"),
+            "0.4 w 89 698.5 m 117 698.5 l S ".to_string(),
+            line(72.0, 688.0, "and then more text"),
+        ]
+        .concat();
+        let html = first_page(&stream);
+        assert!(html.contains("see Alpha now"), "{html}");
+        assert!(!html.contains(")/("), "{html}");
     }
 
     #[test]
