@@ -41,7 +41,7 @@
   /* Lucide icons: text-sized, in the text's colour. */
   .lucide { @apply shrink-0; width: var(--icon-size); height: var(--icon-size); stroke-width: var(--icon-stroke); }
 
-  /* The window is one ruled sheet: a margin of paper, then a thin line around everything. */
+  /* No box around the window; a theme can put a margin back with --frame-gap. */
   #root { box-sizing: border-box; padding: var(--frame-gap); }
   @media (max-width: 40rem) { #root { padding: 0; } }
 
@@ -52,7 +52,7 @@
   [data-part="workbench"] { background: var(--surface-base); }
 
   [data-part="workbench"] {
-    @apply grid h-full border border-line;
+    @apply grid h-full;
     box-sizing: border-box;
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) auto;
@@ -123,7 +123,7 @@
     @apply text-label font-semibold text-fg-muted;
   }
   /* A cell of its own, level with the bar above the note. */
-  .sidebar-head { @apply flex items-center border-b border-line; box-sizing: border-box; min-height: var(--bar-height); margin: calc(-3 * var(--space)) calc(-2 * var(--space)) 0; padding-inline: calc(2 * var(--space)); }
+  .sidebar-head { @apply flex items-center; box-sizing: border-box; min-height: var(--bar-height); margin: calc(-3 * var(--space)) calc(-2 * var(--space)) 0; padding-inline: calc(2 * var(--space)); }
   .vault-switch {
     @apply flex flex-1 min-w-0 items-center gap-2 px-2 bg-transparent font-semibold text-left border-0 rounded-md cursor-pointer;
     height: var(--row-height);
@@ -137,9 +137,9 @@
   .search-box { @apply relative flex items-center; }
   .search-box .lucide { @apply absolute pointer-events-none text-fg-muted; left: calc(2.5 * var(--space)); }
   .search-field {
-    @apply w-full text-fg text-base font-ui border rounded-md;
-    border-color: var(--border-control);
-    background: var(--surface-overlay);
+    @apply w-full text-fg text-base font-ui border rounded-sm;
+    border-color: transparent; /* the icon and the words mark the field; a forced-colors mode draws the edge */
+    background: var(--selection);
     box-sizing: border-box;
     height: var(--field-height);
     padding: 0 calc(2.5 * var(--space)) 0 calc(2.5 * var(--space) + var(--icon-size) + 2 * var(--space));
@@ -147,17 +147,14 @@
   .search-field::placeholder { @apply text-fg-muted; }
   .search-field:focus-visible { outline: var(--focus-ring); outline-offset: -1px; }
 
-  /* Three words on one rule; the chosen one carries a thicker piece of it. */
-  .sidebar-views { @apply flex flex-wrap border-b border-line; column-gap: calc(4 * var(--space)); margin-inline: calc(2 * var(--space)); }
+  /* Three words; the chosen one is on a pill, and bold so color is not its only mark. */
+  .sidebar-views { @apply flex flex-wrap gap-1; }
   .sidebar-view {
-    @apply flex items-center p-0 bg-transparent border-0 text-base text-fg-muted cursor-pointer;
-    height: calc(8 * var(--space));
-    margin-bottom: -1px;
-    border-bottom: 2px solid transparent;
+    @apply flex items-center px-2 bg-transparent border-0 rounded-sm text-base text-fg-muted cursor-pointer;
+    height: calc(7 * var(--space));
   }
   .sidebar-view .lucide { display: none; }
-  /* The rule as well: the two text colours differ too little to carry it alone (WCAG 1.4.1). */
-  .sidebar-view[aria-selected="true"] { @apply text-fg font-semibold; border-bottom-color: var(--ornament); }
+  .sidebar-view[aria-selected="true"] { @apply bg-selection text-fg font-semibold; }
   .sidebar-panel { @apply flex flex-col flex-1 min-h-0; }
   .side-panel { @apply flex flex-col gap-3 h-full min-h-0 min-w-0 overflow-hidden; padding: calc(3 * var(--space)) calc(2 * var(--space)); }
   .side-panel-back { align-self: flex-start; }
@@ -167,7 +164,7 @@
   .tree { @apply relative flex-1 min-h-0 overflow-auto; }
   .tree-canvas { @apply relative w-full; }
   .tree-row {
-    @apply absolute top-0 left-0 right-0 flex items-center gap-2 pr-2 rounded-md cursor-pointer select-none whitespace-nowrap;
+    @apply absolute top-0 left-0 right-0 flex items-center gap-2 pr-2 rounded-sm cursor-pointer select-none whitespace-nowrap;
     height: var(--row-height);
     padding-left: calc(var(--depth) * var(--indent) + 2 * var(--space));
   }
@@ -186,8 +183,8 @@
   .tree-name { @apply flex-1 min-w-0 truncate; unicode-bidi: plaintext; }
   .tree-empty { overflow-wrap: anywhere; }
   .tree-row[data-kind="attachment"] { @apply text-fg-muted; }
-  /* The open note is bold, with a burst where its icon was, so color is not its only mark. */
-  .tree-row[aria-current="page"] { @apply text-fg font-semibold; }
+  /* The open note is filled and bold, with a theme's mark where its icon was. */
+  .tree-row[aria-current="page"] { @apply bg-selection text-fg font-semibold; }
   .tree-row[aria-current="page"] .lucide { background: var(--ornament-mark); clip-path: var(--ornament-clip); }
   .tree-row[aria-current="page"] .lucide > * { display: var(--ornament-icon); }
   /* The ring sits on the keyboard row; with no row yet, it sits on the tree itself. */
