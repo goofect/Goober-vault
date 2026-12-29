@@ -130,6 +130,20 @@ describe("live preview", () => {
     expect(afterFar).toBe(beforeFar);
   });
 
+  it("marks the links that name no file, and only those", () => {
+    hooks = { missingLinks: () => new Set(["Gamma", "Delta.md"]) };
+    const classes = markClasses("[[Beta]] [[Gamma|g]] [[part:: Gamma]] [d](Delta.md) [e](Echo.md)").filter((cls) => cls.startsWith("cm-lp-link"));
+    hooks = {};
+
+    expect(classes).toEqual([
+      "cm-lp-link",
+      "cm-lp-link cm-lp-link-missing",
+      "cm-lp-link cm-lp-link-missing",
+      "cm-lp-link cm-lp-link-missing",
+      "cm-lp-link",
+    ]);
+  });
+
   it("shows a heading's marks only while the cursor is in the heading", () => {
     expect(seen("# Title\ntext")).toBe("Title\ntext");
     expect(seen("# Title\ntext", 4)).toBe("# Title\ntext");
