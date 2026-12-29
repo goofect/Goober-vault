@@ -3,9 +3,11 @@
 //! glyph is at which code is still known, so those fonts, and no others, get a corrected
 //! character table.
 
+use std::collections::HashMap;
+
 use pdf_extract::{Dictionary, Document, Object, ObjectId, Stream};
 
-use crate::pdf_glyphs;
+use crate::{pdf_glyphs, pdf_paths};
 
 /// TeX's extension font (`cmex10`) by position: tall brackets, their pieces, and the large
 /// operators. A position it has nothing to say for is left as it is.
@@ -369,19 +371,62 @@ fn without_unused_hyphens(content: &[u8]) -> Option<Vec<u8>> {
     (!spaces.is_empty()).then_some(kept)
 }
 
+/// Keeps one copy of each list of letter widths. Some files repeat every font on every page,
+/// and the lists then take most of a gigabyte.
+fn share_widths(document: &mut Document) {
+    let mut lists: HashMap<Vec<u32>, ObjectId> = HashMap::new();
+    let mut shared = Vec::new();
+    for object in document.objects.values_mut() {
+        let Ok(font) = object.as_dict_mut() else {
+            continue;
+        };
+        if !font.has_type(b"Font") {
+            continue;
+        }
+        let Ok(Object::Array(widths)) = font.get(b"Widths") else {
+            continue;
+        };
+        let Ok(key) = widths
+            .iter()
+            .map(|width| width.as_float().map(f32::to_bits))
+            .collect::<Result<Vec<_>, _>>()
+        else {
+            continue;
+        };
+        let id = *lists.entry(key).or_insert_with(|| {
+            document.max_id += 1;
+            shared.push(((document.max_id, 0), Object::Array(widths.clone())));
+            (document.max_id, 0)
+        });
+        font.set("Widths", Object::Reference(id));
+    }
+    document.objects.extend(shared);
+}
+
 /// Gives each mislabelled math font a character table that matches its glyphs.
 pub(crate) fn repair(document: &mut Document) {
-    for page in document.get_pages().into_values() {
-        for id in document.get_page_contents(page) {
-            let Ok(Object::Stream(stream)) = document.get_object_mut(id) else {
-                continue;
-            };
-            let content = stream
-                .decompressed_content()
-                .unwrap_or_else(|_| stream.content.clone());
-            if let Some(content) = without_unused_hyphens(&content) {
-                stream.set_plain_content(content);
-            }
+    share_widths(document);
+    let mut contents: Vec<ObjectId> = document
+        .get_pages()
+        .into_values()
+        .flat_map(|page| document.get_page_contents(page))
+        .collect();
+    contents.extend(document.objects.iter().filter_map(|(id, object)| {
+        let stream = object.as_stream().ok()?;
+        let kind = stream.dict.get(b"Subtype").and_then(Object::as_name).ok()?;
+        (kind == b"Form").then_some(*id)
+    }));
+    for id in contents {
+        let Ok(Object::Stream(stream)) = document.get_object_mut(id) else {
+            continue;
+        };
+        let Ok(mut content) = stream.decompressed_content() else {
+            continue;
+        };
+        let painted = pdf_paths::repair(&mut content);
+        let joined = without_unused_hyphens(&content);
+        if painted || joined.is_some() {
+            stream.set_plain_content(joined.unwrap_or(content));
         }
     }
     // Found before any table is added: a font that declares its encoding has none.

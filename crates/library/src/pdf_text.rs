@@ -9,16 +9,27 @@ use pdf_extract::{ColorSpace, MediaBox, OutputDev, OutputError, Path, PathOp, Tr
 use unicode_normalization::UnicodeNormalization;
 
 use crate::pdf_brackets::fold_brackets;
+use crate::pdf_table::fold_tables;
 
-/// Markers around a raised or lowered run. Control characters, which are never taken from
+/// Markers around a raised or lowered run, and in a table. Control characters, which are never taken from
 /// the PDF itself.
-pub(crate) const MARKS: [(char, &str); 5] = [
+pub(crate) const MARKS: [(char, &str); 9] = [
     (SUP, "<sup>"),
     (SUP_END, "</sup>"),
     (SUB, "<sub>"),
     (SUB_END, "</sub>"),
     (LINE, "<br>"),
+    (TABLE, "<table>"),
+    (ROW, "<tr><td>"),
+    (CELL, "</td><td>"),
+    (TABLE_END, "</td></tr></table>"),
 ];
+pub(crate) const TABLE: char = '\u{e}';
+/// Starts a row. HTML ends the row before it.
+pub(crate) const ROW: char = '\u{f}';
+/// Between two cells of a row.
+pub(crate) const CELL: char = '\u{10}';
+pub(crate) const TABLE_END: char = '\u{11}';
 /// A line break that stays one, between the rows of a matrix.
 pub(crate) const LINE: char = '\u{6}';
 const SUP: char = '\u{2}';
@@ -41,8 +52,9 @@ const NOT: char = '\u{eff9}';
 /// TeX's arrow over a vector, drawn before its letter.
 const VECTOR: char = '\u{effa}';
 
-/// More horizontal lines than this on a page are drawings, not fraction bars.
+/// More lines than this on a page are drawings, not fraction bars or tables.
 const MAX_RULES: usize = 1000;
+const MAX_SEGMENTS: usize = 5000;
 /// The most characters on one page; a dense page of print has about ten thousand.
 const MAX_PAGE_GLYPHS: usize = 200_000;
 /// Past this a page is not searched for fractions, and past the second a side is not one.
@@ -82,12 +94,33 @@ impl Glyph {
 
 /// A horizontal line drawn on the page.
 #[derive(Clone, Copy)]
-struct Rule {
+pub(crate) struct Rule {
     /// How many characters had been drawn before it.
     at: usize,
-    x0: f64,
-    x1: f64,
-    y: f64,
+    pub x0: f64,
+    pub x1: f64,
+    pub y: f64,
+}
+
+/// Which way up text is, in quarter turns against the clock.
+type Turn = u8;
+
+/// Where a point of the page is to a reader who has turned it so that the text is upright:
+/// how far along the line, and how far down.
+fn turned(turn: Turn, x: f64, y: f64, top: f64) -> (f64, f64) {
+    match turn {
+        0 => (x, top - y),
+        1 => (y, x),
+        2 => (-x, y),
+        _ => (-y, -x),
+    }
+}
+
+/// Text that is not upright, sideways or upside down, such as a slanted label. Each piece
+/// is read along its own line, from where it starts.
+struct Slant {
+    from: (f64, f64),
+    angle: f64,
 }
 
 #[derive(Default)]
@@ -100,11 +133,19 @@ pub(crate) struct PageText {
     total: usize,
     /// The page being read, in the order it is drawn.
     glyphs: Vec<Glyph>,
-    rules: Vec<Rule>,
+    /// Which way up each of them is.
+    turns: Vec<Turn>,
+    slant: Option<Slant>,
+    /// Level and upright lines of any length, with how many characters came before.
+    segments: Vec<(usize, Point, Point)>,
     bytes: usize,
     top: f64,
+    /// The left and right edges of the page.
+    sides: (f64, f64),
     word_start: bool,
 }
+
+type Point = (f64, f64);
 
 impl PageText {
     pub(crate) fn new(limit: usize) -> Self {
@@ -114,15 +155,84 @@ impl PageText {
         }
     }
 
-    fn rule(&mut self, a: (f64, f64), b: (f64, f64)) {
-        let rule = Rule {
-            at: self.glyphs.len(),
-            x0: a.0.min(b.0),
-            x1: a.0.max(b.0),
-            y: self.top - (a.1 + b.1) / 2.0,
-        };
-        if (2.0..=300.0).contains(&(rule.x1 - rule.x0)) && self.rules.len() < MAX_RULES {
-            self.rules.push(rule);
+    fn segment(&mut self, a: (f64, f64), b: (f64, f64)) {
+        if self.segments.len() < MAX_SEGMENTS {
+            self.segments.push((self.glyphs.len(), a, b));
+        }
+    }
+
+    /// The lines that are level to a reader of text turned this way.
+    fn rules(&self, turn: Turn) -> Vec<Rule> {
+        self.segments
+            .iter()
+            .filter_map(|&(at, a, b)| {
+                let (a, b) = (
+                    turned(turn, a.0, a.1, self.top),
+                    turned(turn, b.0, b.1, self.top),
+                );
+                ((a.1 - b.1).abs() < 1.5).then(|| Rule {
+                    at,
+                    x0: a.0.min(b.0),
+                    x1: a.0.max(b.0),
+                    y: (a.1 + b.1) / 2.0,
+                })
+            })
+            .filter(|rule| rule.x1 - rule.x0 >= 2.0)
+            .collect()
+    }
+
+    /// The text of the page that is turned one way.
+    fn read(&self, mut glyphs: Vec<Glyph>, turn: Turn) -> String {
+        settle_spacing(&mut glyphs);
+        if turn == 0 {
+            drop_thumb_letter(&mut glyphs, self.sides);
+        }
+        let mut slots: Vec<Option<Glyph>> = glyphs.into_iter().map(Some).collect();
+        // Looking for these costs time that grows with the square of the page.
+        if slots.len() <= MAX_FRACTION_PAGE_GLYPHS {
+            let rules = self.rules(turn);
+            let mut bars: Vec<Rule> = rules
+                .iter()
+                .filter(|rule| rule.x1 - rule.x0 <= 300.0)
+                .take(MAX_RULES)
+                .copied()
+                .collect();
+            fold_fractions(&mut slots, &mut bars);
+            fold_brackets(&mut slots);
+            fold_tables(&mut slots, &rules);
+        }
+        tidy(&layout(edges_apart(slots.iter().flatten().collect())))
+    }
+}
+
+/// Takes out the letter printed on the edge of a page to thumb through a book by: a single
+/// capital in the margin, with all other text to one side of it.
+fn drop_thumb_letter(glyphs: &mut Vec<Glyph>, (left, right): (f64, f64)) {
+    let margin = (right - left) * 0.1;
+    let is_letter = |g: &Glyph| {
+        g.text.trim().len() == 1
+            && g.text.trim().bytes().all(|b| b.is_ascii_uppercase())
+            && (g.end < left + margin || g.x > right - margin)
+    };
+    let letters: Vec<usize> = (0..glyphs.len())
+        .filter(|&i| is_letter(&glyphs[i]))
+        .collect();
+    for i in letters.into_iter().rev().take(4) {
+        let letter = &glyphs[i];
+        let mut others = glyphs
+            .iter()
+            .enumerate()
+            .filter(|(at, g)| *at != i && !g.blank())
+            .map(|(_, g)| g)
+            .peekable();
+        let alone = others.peek().is_some()
+            && match letter.x > (left + right) / 2.0 {
+                true => others.all(|g| g.end < letter.x - letter.size * 0.3),
+                false => others.all(|g| g.x > letter.end + letter.size * 0.3),
+            };
+        if alone {
+            glyphs.remove(i);
+            return;
         }
     }
 }
@@ -213,6 +323,8 @@ pub(crate) fn layout<'a>(glyphs: impl IntoIterator<Item = &'a Glyph>) -> String 
     let mut open: Option<char> = None;
     // What follows a radical sign is on its line, though its origin is far below.
     let mut rooted = false;
+    // The size of the character before.
+    let mut before = 0.0_f64;
     for glyph in glyphs {
         let (x, y, size) = (glyph.x, glyph.y, glyph.size);
         // A smaller character close to the line, and off its baseline, is raised or lowered.
@@ -238,7 +350,10 @@ pub(crate) fn layout<'a>(glyphs: impl IntoIterator<Item = &'a Glyph>) -> String 
             if run.is_none() && !rooted && broke {
                 text.push('\n');
             }
-            if x > last + size * 0.1 {
+            // A small letter after a large initial is still one word, and a jump far back
+            // on almost the same line is to another column.
+            let elsewhere = run.is_none() && !broke && !text.is_empty() && x < last - size * 5.0;
+            if x > last + size.max(before) * 0.1 || elsewhere {
                 text.push(' ');
             }
         }
@@ -252,9 +367,60 @@ pub(crate) fn layout<'a>(glyphs: impl IntoIterator<Item = &'a Glyph>) -> String 
         }
         last = glyph.end;
         rooted = glyph.text == "√";
+        before = size;
     }
     text.extend(open);
     text
+}
+
+/// What is set apart at the head or foot of a page, such as a running head or a page number,
+/// is often drawn in the middle of the text. It is read first or last instead, so that it
+/// does not break a sentence.
+fn edges_apart(mut glyphs: Vec<&Glyph>) -> Vec<&Glyph> {
+    let mut lines: Vec<(f64, f64)> = glyphs
+        .iter()
+        .filter(|g| !g.blank())
+        .map(|g| (g.y, g.size))
+        .collect();
+    lines.sort_by(|a, b| a.0.total_cmp(&b.0));
+    // `y` counts from the top of the page.
+    let head = edge(lines.iter().copied());
+    let foot = edge(lines.iter().rev().copied());
+    // A stable sort: each part stays in the order drawn.
+    glyphs.sort_by_key(|g| {
+        if head.is_some_and(|head| g.y <= head) {
+            0
+        } else if foot.is_some_and(|foot| g.y >= foot) {
+            2
+        } else {
+            1
+        }
+    });
+    glyphs
+}
+
+/// The last baseline of the block at one edge of a page: at most two lines, then a wide gap.
+/// `lines` gives each letter's baseline and size, from that edge inwards.
+fn edge(lines: impl Iterator<Item = (f64, f64)>) -> Option<f64> {
+    let mut count = 1;
+    let mut last: Option<(f64, f64)> = None;
+    for (y, size) in lines {
+        if let Some((was, height)) = last {
+            let gap = (y - was).abs();
+            if gap > size.max(height) * 1.8 {
+                return Some(was);
+            }
+            // A raised or lowered letter is not a line of its own.
+            if gap > size * 0.5 {
+                count += 1;
+                if count > 2 {
+                    return None;
+                }
+            }
+        }
+        last = Some((y, size));
+    }
+    None
 }
 
 /// Settles what the spacing after each letter is. It is tracking, and part of the letter, or
@@ -291,7 +457,8 @@ fn stamp(line: &str) -> bool {
 /// Puts back together the words a line's end broke in two. After a hyphen, only a word the
 /// book also writes whole is joined, so a compound such as `self-contradictory` keeps its
 /// hyphen. Some files lost the hyphen: there the whole word must stand inside lines, and
-/// over twenty times as often as one of its pieces.
+/// over twenty times as often as one of its pieces, and the book must never write the two
+/// pieces side by side.
 pub(crate) fn join_broken_words(pages: &mut [String]) {
     fn words(text: &str) -> impl Iterator<Item = &str> {
         text.split(|c: char| !c.is_alphabetic())
@@ -308,6 +475,29 @@ pub(crate) fn join_broken_words(pages: &mut [String]) {
                 for word in words(token) {
                     *inside.entry(word.to_lowercase()).or_default() += 1;
                 }
+            }
+        }
+    }
+    // Every pair of words a line end parts, and those of them also found inside a line.
+    let pair = |line: &str, next: &str| {
+        let head = words(line.split_whitespace().next_back()?).last()?;
+        let tail = words(next.split_whitespace().next()?).next()?;
+        Some((head.to_lowercase(), tail.to_lowercase()))
+    };
+    let parted: HashSet<(String, String)> = pages
+        .iter()
+        .flat_map(|page| page.split('\n').zip(page.split('\n').skip(1)))
+        .filter(|(line, _)| line.ends_with(char::is_alphabetic))
+        .filter_map(|(line, next)| pair(line, next))
+        .collect();
+    let mut beside: HashSet<(String, String)> = HashSet::new();
+    for line in pages.iter().flat_map(|page| page.split('\n')) {
+        for (a, b) in line.split_whitespace().zip(line.split_whitespace().skip(1)) {
+            if a.ends_with(char::is_alphabetic)
+                && let Some(pair) = pair(a, b)
+                && parted.contains(&pair)
+            {
+                beside.insert(pair);
             }
         }
     }
@@ -335,9 +525,11 @@ pub(crate) fn join_broken_words(pages: &mut [String]) {
                 true => whole.contains(&word),
                 false => {
                     let seen = |word: &str| inside.get(word).copied().unwrap_or(0);
-                    [head, tail].iter().any(|piece| {
-                        piece.chars().count() > 1 && seen(&piece.to_lowercase()) * 20 < seen(&word)
-                    })
+                    !beside.contains(&(head.to_lowercase(), tail.to_lowercase()))
+                        && [head, tail].iter().any(|piece| {
+                            piece.chars().count() > 1
+                                && seen(&piece.to_lowercase()) * 20 < seen(&word)
+                        })
                 }
             };
             if !broken {
@@ -572,24 +764,32 @@ impl OutputDev for PageText {
         _: Option<(f64, f64, f64, f64)>,
     ) -> Result<(), OutputError> {
         self.glyphs.clear();
-        self.rules.clear();
+        self.turns.clear();
+        self.segments.clear();
+        self.slant = None;
         self.bytes = 0;
+        self.sides = (media.llx, media.urx);
         self.top = media.ury - media.lly;
         Ok(())
     }
 
     fn end_page(&mut self) -> Result<(), OutputError> {
-        settle_spacing(&mut self.glyphs);
-        let mut slots: Vec<Option<Glyph>> = std::mem::take(&mut self.glyphs)
+        // Text turned another way is read apart, after what most of the page says.
+        let mut parts: [Vec<Glyph>; 4] = Default::default();
+        for (glyph, &turn) in std::mem::take(&mut self.glyphs)
             .into_iter()
-            .map(Some)
-            .collect();
-        // Looking for fractions and brackets costs time that grows with the square of the page.
-        if slots.len() <= MAX_FRACTION_PAGE_GLYPHS {
-            fold_fractions(&mut slots, &mut self.rules);
-            fold_brackets(&mut slots);
+            .zip(&self.turns)
+        {
+            parts[usize::from(turn)].push(glyph);
         }
-        let text = tidy(&layout(slots.iter().flatten()));
+        let mut parts: Vec<(Turn, Vec<Glyph>)> = (0..).zip(parts).collect();
+        parts.retain(|(_, glyphs)| !glyphs.is_empty());
+        parts.sort_by_key(|(_, glyphs)| std::cmp::Reverse(glyphs.len()));
+        let text = parts
+            .into_iter()
+            .map(|(turn, glyphs)| self.read(glyphs, turn))
+            .collect::<Vec<_>>()
+            .join("\n\n");
         // `pdf-extract` does not say what lies outside the page, so the typesetter's stamp
         // is known by what it says.
         let text = match text.lines().any(stamp) {
@@ -618,7 +818,7 @@ impl OutputDev for PageText {
             self.over_limit = true;
             return Err(OutputError::FormatError(std::fmt::Error));
         }
-        let size = ((at.m11 + at.m21) * (at.m12 + at.m22)).abs().sqrt() * font_size;
+        let size = (at.m11 * at.m22 - at.m12 * at.m21).abs().sqrt() * font_size;
         let spacing = if font_size == 0.0 {
             0.0
         } else {
@@ -626,11 +826,42 @@ impl OutputDev for PageText {
         };
         let text: String = character.chars().filter(|c| !c.is_control()).collect();
         self.bytes += text.len();
+        let angle = at.m12.atan2(at.m11);
+        let quarters = angle / std::f64::consts::FRAC_PI_2;
+        let turn = quarters.round().rem_euclid(4.0) as Turn;
+        let (mut x, mut y) = (at.m31, at.m32);
+        let mut text = text;
+        if (quarters - quarters.round()).abs() < 0.05 {
+            self.slant = None;
+        } else {
+            if self.slant.is_none() {
+                // A slanted label is not part of the line it starts beside.
+                text.insert(0, '\n');
+            }
+            let slant = match self.slant.take() {
+                Some(slant) if !self.word_start && (slant.angle - angle).abs() < 0.05 => slant,
+                _ => Slant {
+                    from: (x, y),
+                    angle,
+                },
+            };
+            let along = (x - slant.from.0).hypot(y - slant.from.1);
+            (x, y) = slant.from;
+            match turn {
+                0 => x += along,
+                1 => y += along,
+                2 => x -= along,
+                _ => y -= along,
+            }
+            self.slant = Some(slant);
+        }
+        self.turns.push(turn);
+        let (x, y) = turned(turn, x, y, self.top);
         self.glyphs.push(Glyph {
-            x: at.m31,
-            end: at.m31 + width * size,
+            x,
+            end: x + width * size,
             spacing,
-            y: self.top - at.m32,
+            y,
             size,
             word_start: std::mem::take(&mut self.word_start),
             fraction: false,
@@ -654,13 +885,22 @@ impl OutputDev for PageText {
                 PathOp::LineTo(x, y) => {
                     let to = place(ctm, x, y);
                     if let Some(from) = from
-                        && (from.1 - to.1).abs() < 0.2
+                        && ((from.1 - to.1).abs() < 0.2 || (from.0 - to.0).abs() < 0.2)
                     {
-                        self.rule(from, to);
+                        self.segment(from, to);
                     }
                     from = Some(to);
                 }
                 PathOp::CurveTo(.., x, y) => from = Some(place(ctm, x, y)),
+                PathOp::Rect(x, y, width, height) if self.segments.len() < MAX_SEGMENTS => {
+                    let (a, b) = (place(ctm, x, y), place(ctm, x + width, y + height));
+                    // The frame around a table.
+                    for y in [a.1, b.1] {
+                        // Never a fraction bar, so it counts as drawn far from any text.
+                        self.segments.push((usize::MAX, (a.0, y), (b.0, y)));
+                    }
+                    from = None;
+                }
                 PathOp::Rect(..) | PathOp::Close => from = None,
             }
         }
@@ -674,15 +914,34 @@ impl OutputDev for PageText {
         _: &[f64],
         path: &Path,
     ) -> Result<(), OutputError> {
-        // A line can also be drawn as a very thin filled box.
-        for op in &path.ops {
-            if let PathOp::Rect(x, y, width, height) = *op {
-                let (a, b) = (place(ctm, x, y), place(ctm, x + width, y + height));
-                if (a.1 - b.1).abs() < 1.5 {
-                    self.rule(a, b);
-                }
+        // A line can also be drawn as a very thin filled box, or as the outline of one.
+        let mut line = |(a, b): ((f64, f64), (f64, f64))| {
+            if (a.1 - b.1).abs() < 1.5 || (a.0 - b.0).abs() < 1.5 {
+                self.segment(a, b);
             }
+        };
+        // The corners of the outline so far.
+        let mut outline: Option<((f64, f64), (f64, f64))> = None;
+        for op in &path.ops {
+            let corner = match *op {
+                PathOp::MoveTo(x, y) => {
+                    outline.take().into_iter().for_each(&mut line);
+                    place(ctm, x, y)
+                }
+                PathOp::LineTo(x, y) | PathOp::CurveTo(.., x, y) => place(ctm, x, y),
+                PathOp::Rect(x, y, width, height) => {
+                    line((place(ctm, x, y), place(ctm, x + width, y + height)));
+                    continue;
+                }
+                PathOp::Close => continue,
+            };
+            let (low, high) = outline.unwrap_or((corner, corner));
+            outline = Some((
+                (low.0.min(corner.0), low.1.min(corner.1)),
+                (high.0.max(corner.0), high.1.max(corner.1)),
+            ));
         }
+        outline.into_iter().for_each(line);
         Ok(())
     }
 
@@ -824,6 +1083,6 @@ mod tests {
         let text = page.pages[0]
             .replace([SUP, SUB], "^")
             .replace([SUP_END, SUB_END], "");
-        assert!(text.contains("( (QK ^T)/(√d^k) )"), "{text:?}");
+        assert!(text.contains("( (QK^T)/(√d^k) )"), "{text:?}");
     }
 }

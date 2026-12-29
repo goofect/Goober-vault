@@ -5,7 +5,9 @@ use std::io::Write;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 
-use pdf_extract::{Document, LoadOptions, Object, ObjectId, output_doc, output_doc_page};
+use pdf_extract::{
+    Dictionary, Document, LoadOptions, Object, ObjectId, output_doc, output_doc_page,
+};
 
 use crate::error::{Error, Result};
 use crate::pdf_fonts;
@@ -36,7 +38,21 @@ fn trim(object: &mut Object) -> bool {
         Object::Dictionary(dict)
             if dict.has(b"Nums")
                 || (dict.has(b"S") && dict.has(b"P") && (dict.has(b"K") || dict.has(b"Pg")))
+                // Name trees, bookmarks, and the notes and links on a page.
+                || dict.has(b"Limits")
+                || (dict.has(b"Title") && dict.has(b"Parent"))
                 || dict.has_type(b"Annot") =>
+        {
+            return false;
+        }
+        Object::Dictionary(dict) if dict.has_type(b"Page") => {
+            dict.remove(b"Annots");
+        }
+        // Where a link goes: a page, and how to show it.
+        Object::Array(items)
+            if items.len() > 1
+                && items[0].as_reference().is_ok()
+                && matches!(items[1].as_name(), Ok(b"XYZ" | b"Fit" | b"FitH" | b"FitR")) =>
         {
             return false;
         }
@@ -46,9 +62,53 @@ fn trim(object: &mut Object) -> bool {
             stream.set_content(Vec::new());
             stream.dict.remove(b"Filter");
         }
+        Object::Stream(stream) if stream.dict.has_type(b"ObjStm") => {
+            // This runs before `lopdf` unpacks the stream.
+            let _ = stream.decompress();
+            if let Some((index, rest)) = without_number_trees(&stream.content, &stream.dict) {
+                stream
+                    .dict
+                    .set("N", (index.split(|&b| b == b' ').count() / 2) as i64);
+                stream.dict.set("First", index.len() as i64);
+                stream.set_content([index, rest].concat());
+            }
+        }
         _ => {}
     }
     true
+}
+
+/// The index and objects of an object stream without its number trees, or `None` when it
+/// has none. A tagged PDF's can hold millions of `null`s, each 120 bytes once parsed.
+fn without_number_trees(content: &[u8], dict: &Dictionary) -> Option<(Vec<u8>, Vec<u8>)> {
+    if !holds(content, b"/Nums") {
+        return None;
+    }
+    let first = usize::try_from(dict.get(b"First").and_then(Object::as_i64).ok()?).ok()?;
+    let numbers: Vec<usize> = std::str::from_utf8(content.get(..first)?)
+        .ok()?
+        .split_whitespace()
+        .map(|number| number.parse().ok())
+        .collect::<Option<_>>()?;
+    let objects = content.get(first..)?;
+    let (mut index, mut rest) = (String::new(), Vec::new());
+    let mut entries = numbers.as_chunks::<2>().0.iter().peekable();
+    while let Some(entry) = entries.next() {
+        let end = entries.peek().map_or(objects.len(), |next| next[1]);
+        // Out of order, so where each object ends is not known.
+        let object = objects.get(entry[1]..end)?;
+        // Its keys come before its long list.
+        if !holds(&object[..object.len().min(200)], b"/Nums") {
+            index.push_str(&format!("{} {} ", entry[0], rest.len()));
+            rest.extend_from_slice(object);
+            rest.push(b' ');
+        }
+    }
+    Some((index.into_bytes(), rest))
+}
+
+fn holds(bytes: &[u8], word: &[u8]) -> bool {
+    bytes.windows(word.len()).any(|window| window == word)
 }
 
 /// The parsed PDF, or `None` when it cannot be read.
@@ -79,8 +139,10 @@ fn load(bytes: &[u8]) -> Option<Document> {
 
 /// The text of each page; an unreadable page is empty. The PDF is untrusted, and the parser
 /// panics on some damaged files.
-fn page_texts(bytes: &[u8]) -> Result<Vec<String>> {
-    let document = load(bytes).ok_or_else(unreadable)?;
+fn page_texts(bytes: Vec<u8>) -> Result<Vec<String>> {
+    let document = load(&bytes).ok_or_else(unreadable)?;
+    // Freed now: the parsed document holds its own copy of everything.
+    drop(bytes);
     let pages =
         catch_unwind(AssertUnwindSafe(|| document.get_pages().len())).map_err(|_| unreadable())?;
     if pages > MAX_PAGES {
@@ -152,7 +214,11 @@ fn pages_of(name: &str, texts: &[String]) -> Vec<Page> {
             for (mark, tag) in MARKS {
                 paragraph = paragraph.replace(mark, tag);
             }
-            body.push_str(&format!("<p>{paragraph}</p>"));
+            // A paragraph cannot hold a table.
+            match paragraph.starts_with("<table>") {
+                true => body.push_str(&paragraph),
+                false => body.push_str(&format!("<p>{paragraph}</p>")),
+            }
         }
         for (label, other) in [("Previous page", number - 1), ("Next page", number + 1)] {
             if (1..=texts.len()).contains(&other) {
@@ -193,7 +259,7 @@ fn create_beside(pdf: &Path, name: &str) -> Result<(PathBuf, File)> {
 pub fn convert_pdf(pdf: &Path) -> Result<PathBuf> {
     let file = File::open(pdf).map_err(Error::io(pdf))?;
     let bytes = read_limited(file, MAX_PDF_BYTES, "the PDF")?;
-    let texts = page_texts(&bytes)?;
+    let texts = page_texts(bytes)?;
     if texts.iter().all(|text| text.trim().is_empty()) {
         return Err(Error::UnsupportedSource(
             "this PDF has no text to take; scanned pages need OCR first".into(),
@@ -550,6 +616,34 @@ mod tests {
     }
 
     #[test]
+    fn a_running_head_and_foot_drawn_mid_text_are_read_at_the_edges() {
+        let font = "<</Type/Font/Subtype/Type1/BaseFont/Times-Roman>>";
+        let stream = "BT /F1 10 Tf 72 600 Td (The sentence starts) Tj ET \
+                      BT /F1 9 Tf 72 40 Td (Foot 12) Tj ET BT /F1 9 Tf 72 760 Td (Head 12) Tj ET \
+                      BT /F1 10 Tf 72 588 Td (and goes on) Tj 0 -12 Td (to its end.) Tj ET";
+        let (_dir, path) = write(&pdf_in(font, &[stream.to_string()], &[]));
+        let mut work = source::open(&convert_pdf(&path).unwrap()).unwrap();
+        let body = work.read_article("page-000001").unwrap().body_text;
+        let at = |text: &str| body.find(text).unwrap();
+        assert!(at("Head 12") < at("The sentence"), "{body}");
+        assert!(at("and goes on") < at("Foot 12"), "{body}");
+        assert!(at("to its end.") < at("Foot 12"), "{body}");
+    }
+
+    #[test]
+    fn a_large_initial_joins_its_word_and_a_jump_back_parts_two() {
+        let font = "<</Type/Font/Subtype/Type1/BaseFont/Times-Roman>>";
+        // A small-capitals word, then a label and the next column's text a touch lower.
+        let stream = "BT /F1 9.5 Tf 72 700 Td (I) Tj /F1 7.5 Tf 3.99 0 Td (NJURY) Tj ET \
+                      BT /F1 10 Tf 300 650 Td (TABLE 1) Tj ET BT /F1 10 Tf 72 649 Td (of the) Tj ET";
+        let (_dir, path) = write(&pdf_in(font, &[stream.to_string()], &[]));
+        let mut work = source::open(&convert_pdf(&path).unwrap()).unwrap();
+        let body = work.read_article("page-000001").unwrap().body_text;
+        assert!(body.contains("INJURY"), "{body}");
+        assert!(body.contains("TABLE 1 of the"), "{body}");
+    }
+
+    #[test]
     fn letterspaced_words_stay_whole_and_the_typesetters_stamp_is_left_out() {
         // A typesetter's stamp sits above the page; the heading is tracked out and kerned.
         // The second line spaces all its letters wide and pulls back all but the word gaps;
@@ -836,5 +930,129 @@ mod tests {
             assert_eq!(convert_pdf(&path).unwrap_err().code(), code);
             assert!(!path.with_extension("zim").exists());
         }
+    }
+
+    /// Each piece of text at its own place, in 10 point type.
+    fn placed(pieces: &[(i32, i32, &str)]) -> String {
+        pieces
+            .iter()
+            .map(|(x, y, text)| format!("BT /F1 10 Tf {x} {y} Td ({text}) Tj ET\n"))
+            .collect()
+    }
+
+    /// The article of a one-page PDF, as HTML and as text.
+    fn page_of(stream: String) -> (String, String) {
+        let (_dir, path) = write(&pdf_of(&[stream]));
+        let mut work = source::open(&convert_pdf(&path).unwrap()).unwrap();
+        let html = work.read_document("page-000001").unwrap().html;
+        (html, work.read_article("page-000001").unwrap().body_text)
+    }
+
+    const TABLE: [(i32, i32, &str); 9] = [
+        (72, 690, "Item"),
+        (200, 690, "Status"),
+        (300, 690, "Count"),
+        (72, 670, "Alpha"),
+        (200, 670, "open"),
+        (300, 670, "12"),
+        (72, 658, "Beta"),
+        (200, 658, "closed"),
+        (300, 658, "7"),
+    ];
+
+    #[test]
+    fn a_table_between_lines_keeps_its_rows_and_columns() {
+        // The same three lines, stroked, and as thin outlines filled with an operator that
+        // `pdf-extract` does not know.
+        let stroked = "72 702 m 360 702 l S 72 684 m 360 684 l S 72 650 m 360 650 l S\n";
+        let filled: String = [702, 684, 650]
+            .iter()
+            .map(|y| format!("q 1 0 0 1 72 {y} cm 0 0 m 288 0 l 288 -.5 l 0 -.5 l b* Q\n"))
+            .collect();
+        for lines in [stroked, &filled] {
+            let (html, text) = page_of(format!(
+                "{lines}{}{}",
+                placed(&[(72, 730, "Before it.")]),
+                placed(&TABLE)
+            ));
+            let bare: String = html.split_whitespace().collect();
+            assert!(
+                bare.contains("<td>Alpha</td><td>open</td><td>12<tr><td>Beta</td>"),
+                "{html}"
+            );
+            assert!(bare.contains("<td>Item</td><td>Status</td>"), "{html}");
+            assert!(!text.contains("Alphaopen"), "{text}");
+        }
+    }
+
+    #[test]
+    fn columns_of_prose_between_page_lines_are_not_a_table() {
+        let line = "Alpha beta gamma delta epsilon zeta eta theta";
+        let mut pieces = Vec::new();
+        for x in [72, 320] {
+            pieces.extend((0..20).map(|row| (x, 690 - row * 12, line)));
+        }
+        let lines = "72 702 m 540 702 l S 72 440 m 540 440 l S\n";
+        let (html, _) = page_of(format!("{lines}{}", placed(&pieces)));
+        assert!(!html.contains("<table"), "{html}");
+    }
+
+    #[test]
+    fn sideways_and_slanted_text_is_read_along_its_own_line() {
+        let upright = placed(&[(
+            100,
+            700,
+            "Upright text on the page, more of it than the rest.",
+        )]);
+        let sideways = "BT /F1 10 Tf 0 1 -1 0 60 300 Tm (12.5) Tj ET\n\
+                        BT /F1 10 Tf 0 1 -1 0 60 360 Tm (70.1) Tj ET\n\
+                        BT /F1 10 Tf 0 1 -1 0 72 300 Tm (Next line) Tj ET\n\
+                        BT /F1 10 Tf .7071 .7071 -.7071 .7071 300 300 Tm (Slanted label) Tj ET\n";
+        let (_, text) = page_of(format!("{sideways}{upright}"));
+        for part in ["12.5 70.1", "Next line", "Slanted label", "Upright text on"] {
+            assert!(text.contains(part), "{part}: {text}");
+        }
+        assert!(text.find("Upright") < text.find("12.5"), "{text}");
+    }
+
+    #[test]
+    fn the_letter_on_the_edge_of_a_page_is_left_out() {
+        let body: Vec<(i32, i32, &str)> = (0..5)
+            .map(|row| (90, 700 - row * 12, "A line of the page."))
+            .collect();
+        let (_, text) = page_of(placed(&body) + &placed(&[(590, 500, "Q")]));
+        assert!(!text.contains('Q'), "{text}");
+        // One that begins a line stays.
+        let (_, text) = page_of(placed(&body) + &placed(&[(90, 500, "Q")]));
+        assert!(text.contains('Q'), "{text}");
+    }
+
+    #[test]
+    fn number_trees_are_dropped_before_they_are_parsed() {
+        let first = "7 0 8 21 9 60 ";
+        let objects = "<</Type/Font/A 1>>   <</Limits[0 9]/Nums[0[null null null]]>><</Type/Page>>";
+        let at = objects.find("<</Limits").unwrap();
+        assert_eq!(at, 21);
+        let last = objects.find("<</Type/Page").unwrap();
+        let first = first.replace("60", &last.to_string());
+        let mut dict = Dictionary::new();
+        dict.set("First", first.len() as i64);
+        let (index, rest) =
+            without_number_trees(format!("{first}{objects}").as_bytes(), &dict).unwrap();
+        assert_eq!(index, b"7 0 9 22 ");
+        assert_eq!(rest, b"<</Type/Font/A 1>>    <</Type/Page>> ");
+        assert!(without_number_trees(b"7 0 <</A 1>>", &dict).is_none());
+    }
+
+    #[test]
+    fn two_words_the_book_also_writes_apart_are_not_joined() {
+        let mut pages = vec!["we set up a setup here\n".repeat(30) + "a zeta\nup end"];
+        pages[0].push_str("\nsay zetaup now\nsay zeta up now\n");
+        pages[0].push_str(&"say zetaup now\n".repeat(30));
+        join_broken_words(&mut pages);
+        assert!(pages[0].contains("a zeta\nup end"));
+        let mut pages = vec!["say zetaup now\n".repeat(30) + "a zeta\nup end"];
+        join_broken_words(&mut pages);
+        assert!(pages[0].contains("a zetaup"), "{}", pages[0]);
     }
 }

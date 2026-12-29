@@ -20,6 +20,8 @@ mod pdf;
 mod pdf_brackets;
 mod pdf_fonts;
 mod pdf_glyphs;
+mod pdf_paths;
+mod pdf_table;
 mod pdf_text;
 pub mod rank;
 pub mod registry;
