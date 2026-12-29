@@ -4,12 +4,10 @@ on:
   push:
     branches: [main]
   pull_request:
+  # release.yml builds a commit only after a run of this file on it passed.
   workflow_dispatch:
-  # release.yml runs every job here on the commit it builds.
-  workflow_call:
 
-# A newer push to a pull request makes the older run useless. When release.yml calls this file,
-# `github.workflow` is "release", so that run does not share a group with, or replace, a plain one.
+# A newer push to a pull request makes the older run useless.
 concurrency:
   group: checks-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
