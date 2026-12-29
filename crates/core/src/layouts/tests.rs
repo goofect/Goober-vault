@@ -1679,10 +1679,10 @@ fn duplicating_a_node_preserves_unknown_panel_members_and_mints_a_distinct_id() 
 
 #[test]
 fn appendix_b_layout_tree_loads_with_required_panel_members() {
-    let roadmap = include_str!("../../../../docs/archive/legacy-roadmap-D1-D157.md");
+    let examples = include_str!("../../../../spec/fixtures/appendix-b.md");
     let marker = "`.notes-app/layouts/workbench.json`";
-    let start = roadmap.find(marker).expect("Appendix B layout example") + marker.len();
-    let example = &roadmap[start..];
+    let start = examples.find(marker).expect("Appendix B layout example") + marker.len();
+    let example = &examples[start..];
     let opening = example.find("```").expect("code fence");
     let fence = opening + example[opening..].find('\n').expect("code fence header") + 1;
     let end = example[fence..].find("```").expect("end JSON fence") + fence;

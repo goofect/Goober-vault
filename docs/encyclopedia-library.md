@@ -32,7 +32,7 @@ Everything works offline. The encyclopedias are never modified, and nothing leav
 - Web search, or fetching or downloading encyclopedias for you.
 - Editing, annotating inside, or republishing the source works.
 - Any hosted service. Matching is local by default.
-- Importing PDFs (deferred; see section 5).
+- Importing PDFs directly (see section 5: a PDF is converted to a ZIM file first).
 
 ## 3. Principles
 
@@ -94,7 +94,7 @@ Article {
 | A | Folders of Markdown or HTML files; EPUB | Simplest; proves the whole pipeline |
 | B | ZIM archives (the openZIM format used by Kiwix) | Large encyclopedias are commonly distributed this way; read in place, not extracted |
 | C | Wikipedia XML dumps; dictionary-style formats | Bigger parsing effort |
-| Deferred | PDF | Needs text extraction and often OCR; low reliability for article boundaries |
+| Converted | PDF | Not read directly: its text and figures are converted to a ZIM file, one article per page. No OCR |
 
 A spike evaluates the available Rust ZIM readers and the libzim bindings before committing to one.
 
@@ -126,7 +126,7 @@ index_meta(source_hash, index_version, passes_done)
 **Behavior**
 
 - Runs on a background worker with a single writer per work. It is pausable, resumable after a crash or quit, and reports progress through typed events.
-- Detects source changes by BLAKE3 hash and re-indexes only what changed. A bumped `index_version` triggers a rebuild.
+- Detects source changes by BLAKE3 hash and re-indexes only what changed. A bumped `index_version` triggers a rebuild. A ZIM file is not hashed whole: its hash covers the header, the checksum stored at its end and its size, so every entry is read again when it changes, and an edit in place that keeps the old checksum is not noticed.
 - Normalization for matching: Unicode NFC, case folding, and diacritic folding. Originals are kept for display.
 - A work can be searched while its later passes are still running.
 
@@ -205,7 +205,7 @@ Workstream **W8** in the roadmap. Dependencies: Stage 2 (properties, aliases), S
 - **E3** Citations are standard Markdown links with a `ref:` scheme and a readable label.
 - **E4** Pins and dismissals are app-only by default.
 - **E5** Semantic matching is opt-in, local, and off by default.
-- **E6** Formats are phased; PDF is deferred.
+- **E6** Formats are phased; a PDF is added by converting it to a ZIM file, not read directly.
 - **E7** The reader shows sanitized static content in a sandbox; no scripts.
 - **E8** Suggestions default to the side panel, following the current heading, with an idle delay.
 - **E9** Excerpts require an explicit action and carry attribution.
@@ -225,7 +225,7 @@ These are defaults chosen so building could start. Each is a guess and can chang
 
 | Question | Working answer |
 |---|---|
-| Formats first | Phase A: folders of Markdown or HTML files, and EPUB. ZIM waits for its reader spike. |
+| Formats first | Phase A: folders of Markdown or HTML files, and EPUB. ZIM came after its reader spike. |
 | Size and disk | No disk budget by default. A work whose estimated index exceeds the budget, once one is set, gets the warning and the lighter mode. |
 | Global or per vault | Global, in per-user app data, with a per-vault enable (E1). |
 | Semantic matching | Keyword and title matching first. The semantic layer stays off and unbuilt until L4. |
@@ -241,6 +241,7 @@ Where the build fills a gap the sections above leave open. Each is reported, not
 * **Context.** `type` is left out of the context (invariant 10). Tags, aliases, the note title, the heading path, the selection or current block, and the link targets of the note are in it, capped at 4,000 characters.
 * **Pins and dismissals (E4).** Stored per vault and note in the device-local library database for now, not in the vault catalog, because a new catalog event kind changes the synced catalog format. Moving them into the catalog is an open question for the owner.
 * **Reference links (E10).** A `ref:` link is an external link to the vault index, so it never reaches `backlink_count` or `in_degree_distinct`. The separate `reference_links` table is not built yet.
-* **ZIM.** Not built until the reader spike in `docs/spikes/w8-zim-readers.md` recommends a reader and the owner accepts it.
+* **ZIM.** Built with the library's own reader: format 6.1 and later, zstd and uncompressed clusters, up to 2,000,000 articles and redirects, so the full English Wikipedia is refused. Images are shown when their path has an image extension. An article's ID is its full path, extension included, and its title is the file's own. Not built: xz and older layouts, the file's own search index, and the rest of L3 (link-graph ranking, categories filter, grouping and priorities).
+* **PDF conversion.** "Convert PDF…" writes `name.zim` beside the PDF: the text of each page as an article and a contents page. Each figure on a page (a drawing, chart or photograph) is drawn as a PNG, stored in the ZIM file under `img/` and shown where it stands in the page; the text drawn inside it, which the picture already shows, becomes its alternative text instead of a line in the article. Superscripts and subscripts are kept, and a fraction drawn with a bar reads as `numerator/denominator`. Tall brackets drawn in pieces, as the Elsevier math fonts draw them, read as ordinary brackets around one line; around several, as in a matrix or a set of cases, each row keeps its own line with its columns spaced. Nothing is said about what the rows mean, and brackets around rows already laid out read as single brackets. A table with lines ruled above and below it becomes an HTML table. One with a `Table 1` caption above it may hold long cells, and one that fills a sideways page may run on to the next without a last line. A table without ruled lines, or with one column, stays lines of text. A box or table ruled like a fraction can be read as one. Text turned sideways is read apart from the upright text, whichever there is more of first, and a slanted label along its own line. The single letter in the margin that marks a chapter's place in the alphabet is left out. Ligatures are spelled out. A typesetter's margin stamp is left out, and a word broken at the end of a line is joined when the book also writes it whole, or, where the file lost the hyphen, when the whole word is far commoner than one of its pieces. A space the typesetter marks as an unused hyphenation point is dropped. Wide letter spacing that is pulled back inside words reads as the space between them. Up to two lines set apart at the top or bottom of a page, such as a running head, are read first or last. Fonts that label their glyphs wrongly are read by what they draw: the Elsevier math, Greek, script and Cyrillic fonts, MathematicalPi, mislabelled Symbol fonts and TrueType copies of the TeX fonts. A font's declared encoding wins over the one inside its font file. A font nobody has a table for can still read wrongly. Figures are found by drawing each page with hayro, a renderer in Rust (MIT or Apache-2.0; the converter holds a second copy of the file while it runs). Shapes within 14 points of each other, and parts of one figure within 40, make a figure when they hold a picture of at least 1,600 square points, at least six curves or slanted lines over 40 by 30 points, at least two over 60 by 40, or bars: four or more boxes that stand on one line, or start from one, in three different lengths. Boxes of one size are the cells of a table, not bars. A page may be turned. A page that would take more than 150 million pixels at two pixels to the point is drawn smaller, and a picture over 32 MiB is left out, with its text kept as a line of text. Pictures are PNG at two pixels to the point and are not reduced further, so a book of photographs makes a ZIM file larger than the PDF (a 49 MB PDF gave 93 MB); the largest book tried, 380 MB, took 105 seconds and 4.6 GB of memory. Lines and boxes alone (a chart of straight horizontal and vertical lines, a diagram of boxes of one size) make a figure only when a line beginning `Fig.` or `Figure` stands within 40 points above or below them, since such drawings are as often a table. Limits: 1 GiB and 50,000 pages. The PDF is untrusted; a deliberately malformed one can still crash the app, because the parser can recurse without end.
 * **Semantic layer.** Not built (E5, L4).
 * **Also not built.** The `library.read` plugin capability (section 9), and a "Related reference" section on a note (section 4); suggestions are in the Reference panel.

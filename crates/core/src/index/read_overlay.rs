@@ -583,7 +583,7 @@ where
         };
         if let Some(via) = value.get("via") {
             // One stored edge for symmetric, inverse and sub-property rows; a list of them,
-            // in walk order, for chains and derived-edge rules (A003).
+            // in walk order, for chains and derived-edge rules.
             let edges: Vec<&Value> = match via {
                 Value::Array(items) => items.iter().collect(),
                 single => vec![single],
@@ -717,7 +717,7 @@ where
     }
 }
 
-/// Whether the qualifiers a rule propagated (`{key: [{"type","value"}]}`, docs/adr/A003)
+/// Whether the qualifiers a rule propagated (`{key: [{"type","value"}]}`)
 /// satisfy every filter.
 fn propagated_qualifiers_match(
     propagated: Option<&str>,

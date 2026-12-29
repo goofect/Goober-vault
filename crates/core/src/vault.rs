@@ -56,6 +56,11 @@ pub(crate) enum ContentAvailability {
     Unavailable,
 }
 
+/// Whether the OS reports that a file's contents are evicted, so reading it would download it.
+pub fn content_evicted(metadata: &std::fs::Metadata) -> bool {
+    content_availability(metadata) == ContentAvailability::Unavailable
+}
+
 /// Checks platform metadata without opening the file, which could start a provider download.
 pub(crate) fn content_availability(metadata: &std::fs::Metadata) -> ContentAvailability {
     #[cfg(target_os = "macos")]

@@ -16,6 +16,14 @@ pub mod html;
 mod indexer;
 pub mod normalize;
 pub mod paths;
+mod pdf;
+mod pdf_brackets;
+mod pdf_figures;
+mod pdf_fonts;
+mod pdf_glyphs;
+mod pdf_paths;
+mod pdf_table;
+mod pdf_text;
 pub mod rank;
 pub mod registry;
 pub mod sanitize;
@@ -35,6 +43,7 @@ use ts_rs::TS;
 pub use citation::{RefTarget, parse_ref};
 pub use context::{ContextMode, SuggestContext, note_context};
 pub use error::{Error, Result};
+pub use pdf::convert_pdf;
 pub use rank::{MatchReason, RankingWeights};
 pub use registry::{Mark, WorkInfo, WorkStatus};
 pub use search::{LibraryHit, SearchRequest, SearchResult, SnippetPart};
@@ -266,10 +275,17 @@ impl Library {
         let canonical = source_path.canonicalize().map_err(Error::io(source_path))?;
         let mut source = source::open(&canonical)?;
         let entries = source.entries(false)?;
-        let source_bytes: u64 = entries.iter().map(|entry| entry.size).sum();
+        let mut source_bytes: u64 = entries.iter().map(|entry| entry.size).sum();
         // Rough until L0 measures it: the full-text index keeps a copy of the text, about
         // half of the source bytes for HTML; the lighter mode keeps titles and leads.
-        let estimated_index_bytes = source_bytes / 2 + entries.len() as u64 * 1024;
+        let mut estimated_index_bytes = source_bytes / 2 + entries.len() as u64 * 1024;
+        if source.format() == SourceFormat::Zim {
+            // Compressed, and images are in it: the file size says little about the text.
+            source_bytes = std::fs::metadata(&canonical)
+                .map_err(Error::io(&canonical))?
+                .len();
+            estimated_index_bytes = entries.len() as u64 * 8 * 1024;
+        }
         let estimated_light_bytes = entries.len() as u64 * 900;
         let disk_budget_bytes = self.disk_budget()?;
         let path = canonical.display().to_string();
@@ -535,6 +551,7 @@ impl Library {
                 work_id: info.id.clone(),
                 dir: document.dir,
                 id_root: document.id_root,
+                exact_names: document.exact_names,
             },
         );
         Ok(ArticleView {
@@ -603,7 +620,12 @@ impl Library {
     /// An image inside a work, for the reader: `(bytes, content type)`.
     pub fn asset(&self, work_id: &str, path: &str) -> Result<(Vec<u8>, &'static str)> {
         let info = self.work(work_id)?;
-        let path = paths::normalize(path)
+        let normalize = if info.format == SourceFormat::Zim {
+            paths::normalize_name
+        } else {
+            paths::normalize
+        };
+        let path = normalize(path)
             .ok_or_else(|| Error::InvalidRequest(format!("{path} is not a path in the work")))?;
         let content_type = paths::image_type(&path)
             .ok_or_else(|| Error::InvalidRequest(format!("{path} is not an image")))?;

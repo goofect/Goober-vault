@@ -8,7 +8,7 @@
 # session::tests::storage_detection_platform_probe with NOTES_STORAGE_PROBE_NETWORK_DIR set,
 # then unmounts and stops the server. NOTES_STORAGE_PROBE_SYNC_PATH and
 # NOTES_STORAGE_PROBE_PLACEHOLDER_FILE pass through when set. Results go in
-# docs/spikes/catalog-sync.md.
+# docs/spec/storage-and-sync.md.
 #
 # The app running this (Terminal, VS Code, ...) needs Network Volumes access in
 # System Settings > Privacy & Security > Files & Folders, or every read and write on

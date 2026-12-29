@@ -10,20 +10,25 @@ A desktop notes app for Obsidian-compatible Markdown vaults.
 - Markdown files are the portable source of truth. App-owned durable state lives in `.notes-app/` inside the vault. A SQLite index is derived, per user, stored outside the vault, and always rebuildable.
 - The goal is an app with no built-in note types, property names, predicates, views, or layouts. Users declare all of them in files.
 
+## Start here
+
+1. [`docs/architecture.md`](docs/architecture.md): how the code is laid out, how data flows, and the steps for adding a feature.
+2. [`docs/README.md`](docs/README.md): which file answers which question.
+3. The `INV-*` invariants and the `REQ-*` rules of your topic in the rulebook. Do not read the whole rulebook.
+
 ## Source of truth
 
 `docs/implementation-roadmap.md` (the rulebook, revision 4-rulebook) is the spec. Every fact has one home:
 
 | File | Holds |
 | --- | --- |
+| `docs/architecture.md` | How the code works today and where a change goes |
 | `docs/implementation-roadmap.md` | Purpose, invariants (`INV-*`), requirements (`REQ-*`), build order, release gates, glossary |
 | `docs/spec/<topic>.md` | How it behaves: formats, edge cases, examples. No new rules |
 | `docs/contracts/` | Exact values: schema, defaults, expression grammar |
-| `docs/adr/` | Why a choice was made |
 | `docs/status.md` | What is built, for each requirement |
-| `docs/archive/legacy-id-map.md` | Where each legacy `D#` went |
 
-If two files disagree, contracts win on exact values and the rulebook wins on everything else. Report the disagreement. The legacy roadmap with its `D1`-`D157` decision log is frozen at `docs/archive/legacy-roadmap-D1-D157.md`.
+If two files disagree, contracts win on exact values and the rulebook wins on everything else. Report the disagreement. `D#` numbers in comments name past decisions whose log is only in Git history.
 
 Before changing code, read the invariants and the rules of the topic you are working in.
 
@@ -51,7 +56,8 @@ Before changing code, read the invariants and the rules of the topic you are wor
 
 ## How to work
 
-- Work one stage or one task at a time. Finish and verify it before starting the next.
+- Work one stage or one task at a time. Finish and verify it before starting the next. The rulebook's build order says what comes first.
+- Write the contract first when one exists (`docs/contracts/`, `spec/schemas/`). A default in code must match `docs/contracts/defaults.toml`.
 - Before a large change, write a short audit or plan: what the roadmap requires, what the code does now, what you will change. Put it in `docs/audit/` when the task is a stage audit.
 - Prefer small, reviewable commits with clear messages. One logical change per commit.
 - Do not delete working behavior without recording why. Remove code only when the roadmap says the feature is gone.
@@ -61,12 +67,12 @@ Before changing code, read the invariants and the rules of the topic you are wor
 
 ## Checks before you finish
 
-Discover the exact commands from the repository (workspace manifests, `package.json` scripts, CI configuration, a Makefile or task runner), and run them. At minimum:
+Discover the exact commands from the repository (workspace manifests, `package.json` scripts, CI configuration, a Makefile or task runner), and run them. `node tools/work.mjs check` runs them all; the release gates are in `docs/release-gates.md`. At minimum:
 
 - Rust formatting, lints, and tests pass.
 - Frontend typecheck and tests pass.
 - Generated Host bindings are current.
-- The index regression harness (written against legacy Appendix A, now in the archive) stays green after any change to indexing or schema logic.
+- The index regression harness (written against the legacy roadmap's Appendix A) stays green after any change to indexing or schema logic.
 - New behavior has tests matching its requirement's "Done when" line and the rulebook's release gates. Add missing ones when you touch an area.
 - The spec check passes (`node tools/check-spec.mjs`; `node tools/work.mjs check` runs it).
 

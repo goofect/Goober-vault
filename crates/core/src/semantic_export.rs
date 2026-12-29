@@ -1,7 +1,7 @@
 //! Optional, explicitly lossy graph export (REQ-EXT-11): `csv-edges`,
 //! Turtle 1.1 and JSON-LD 1.1. Only note-to-note edges leave the app. Nothing here fetches
 //! anything: a JSON-LD `@context` is embedded from a file the caller read locally, never from
-//! a URL. See docs/adr/A013.
+//! a URL.
 
 use std::collections::{BTreeMap, BTreeSet};
 

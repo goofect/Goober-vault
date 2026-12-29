@@ -1,6 +1,6 @@
 //! A vault opened for use: the current tree snapshot, the one index writer, readers for
 //! queries, app saves, and the watcher. The contract it implements is written down in
-//! docs/architecture.md and docs/save-contract.md.
+//! docs/architecture.md and docs/spec/patching-and-moves.md.
 //!
 //! Runtime index writes go through ONE worker thread fed by a bounded queue. Startup uses
 //! the same writer connection for its initial sync before handing it to that worker. The

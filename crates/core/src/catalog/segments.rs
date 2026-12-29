@@ -6,7 +6,7 @@
 //! between sessions without losing its place.
 //!
 //! Appending to a file is what sync providers handle worst, and no provider has a result
-//! in `docs/spikes/catalog-sync.md` yet. So segments are written only where no sync
+//! in `docs/spec/storage-and-sync.md` yet. So segments are written only where no sync
 //! provider manages the vault; everywhere else the device keeps one immutable file per
 //! event (D51: a provider with no result is unsupported for segments).
 

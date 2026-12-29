@@ -2,7 +2,7 @@
 // Stage 4 spike runner (7.1). From app/:
 //   node spikes/stage-4/run.mjs            build, bench, then run the harness in the Tauri app
 //   node spikes/stage-4/run.mjs --browser  build, bench, then serve the harness for any browser
-// Results land in spikes/stage-4/results/; the ledger is docs/spikes/stage-4-editor.md.
+// Results land in spikes/stage-4/results/.
 // Needs ~/.cargo/bin with the wasm32-unknown-unknown target and wasm-bindgen-cli 0.2.130.
 
 import { spawn, execFileSync } from "node:child_process";

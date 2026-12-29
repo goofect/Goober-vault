@@ -109,7 +109,7 @@ pub enum SavedViewConnectFailureSide {
     Range,
 }
 
-// The lens fields a view can set (REQ-VUE-17, docs/adr/A008 and A015). REQ-VUE-18
+// The lens fields a view can set (REQ-VUE-17). REQ-VUE-18
 // names `schemes` and `as_of` but gives them no meaning; they are refused as unknown, so a
 // view never silently ignores a filter it asked for.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -124,7 +124,7 @@ pub struct ViewLens {
     #[ts(optional)]
     pub max_inference_hops: Option<u8>,
     // Keep only edges whose qualifiers satisfy every entry. Applies to stored and inferred
-    // edges; an inferred edge has the qualifiers its rules propagate (docs/adr/A003).
+    // edges; an inferred edge has the qualifiers its rules propagate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub qualifier_filter: Option<Vec<ViewQualifierFilter>>,
@@ -186,7 +186,7 @@ pub struct SavedViewSpec {
     pub on_drop: Option<SavedViewDrop>,
     #[serde(default)]
     pub on_connect: Option<SavedViewConnect>,
-    // The epistemic lens (REQ-VUE-17); docs/adr/A008 and A015.
+    // The epistemic lens (REQ-VUE-17).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub lens: Option<ViewLens>,

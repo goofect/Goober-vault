@@ -136,7 +136,7 @@ Virtual inverse and symmetric rows are for traversal and display and are not cou
 
 ## Differences from the schema contract
 
-The live index is created from `docs/contracts/schema.sql`, so the two do not differ ([A019](../adr/A019-one-schema.md)). One point is worth knowing: `links` carries `target_file_id`, `target_anchor` and `is_embed`, refreshed after every parse for `note_link_metrics`, but backlinks and relations still resolve a target when read ([A010](../adr/A010-links-resolve-at-read-time.md), `REQ-ONT-16`).
+The live index is created from `docs/contracts/schema.sql`, so the two do not differ. One point is worth knowing: `links` carries `target_file_id`, `target_anchor` and `is_embed`, refreshed after every parse for `note_link_metrics`, but backlinks and relations still resolve a target when read (`REQ-ONT-16`).
 
 ## Concept schemes
 
@@ -148,6 +148,26 @@ The live index is created from `docs/contracts/schema.sql`, so the two do not di
 - A redirect to a missing concept, or one that closes a cycle, is dropped (`REQ-ONT-19`).
 
 Completion writes `[[scheme:id|Label]]`, matching any label of an `active` concept and showing the scheme and scope note, which is what tells homonyms apart. Concepts appear only in unscoped completion (`REQ-ONT-20`).
+
+### Scheme and concept files
+
+**`schemes/<scheme-id>.json`**: one JSON object. `title` is required (`schemes.title` is `NOT NULL`). `base_uri` and `pack_id` are optional strings. The scheme id is the file stem and must be non-empty and contain no `:`. Indexed with `origin = 'vault'`; `origin = 'pack'` stays reserved for vocabulary packs (W5, not built).
+
+**`concepts/<scheme-id>.ndjson`**: one JSON object per line, blank lines ignored.
+
+| Key | Meaning |
+| --- | --- |
+| `id` | Required, unique in the file. |
+| `uri` | Optional, stored as `canonical_uri`. |
+| `status` | `active` (default), `deprecated`, `split`, `merged`. |
+| `labels` | Array of `{label, lang?, kind?, scope_note?}`. `kind` is `pref` (default), `alt`, `notation`, `symbol`, `hidden`. Indexed with `origin = 'scheme'`. |
+| `redirects` | Array of `{to, kind, effective_year?}`. `to` is another concept id in the same scheme; `kind` is `merged_into`, `split_into` or `replaced_by`. |
+
+A concept's entity id is `concept:<scheme-id>:<id>`, which cannot collide with note or block ids. Notes and anchored blocks are entities too (ids are their `file_id` and `block_id`); a note's title is a `pref` label and its `aliases` are `alt` labels, both with `origin = 'frontmatter'`.
+
+**Limits.** 16 MiB and 200,000 concepts per concepts file, 64 labels per concept, 1 MiB per scheme file. A breach, an unreadable file or any invalid line skips the whole file with an `invalid_concept_declaration` diagnostic, never a partial result. A redirect to an undeclared concept, or one that would close a cycle, is dropped with a diagnostic; the table triggers stay as the backstop.
+
+**Refresh.** The registry hash (`metadata_state.concept_hash`) is compared at each sync; rows are replaced only when it changes. Note edits never touch concept rows, and concept changes never touch note rows.
 
 ## Concept mappings
 
@@ -180,7 +200,7 @@ Confirming adds one line to `.notes-app/concepts/<scheme-id>.ndjson`, with a `sc
 
 A new scheme is `.notes-app/schemes/<scheme-id>.json` holding its `title`. A name cannot hold `[`, `]` or `|`, which would break the link. The ID stays when the label is edited later, so links keep working. Two devices that add the same name while apart make the same ID; if a sync tool then merges their lines, the file is skipped with a diagnostic naming the line (`REQ-ONT-17`, `REQ-ONT-34`).
 
-Following a concept link does not open anything yet ([A007](../adr/A007-concept-completion.md)).
+Following a concept link does not open anything yet.
 
 ## Qualifiers
 
@@ -191,7 +211,7 @@ Following a concept link does not open anything yet ([A007](../adr/A007-concept-
 
 A property on an indented child bullet is a `child_block` qualifier. An inline span in the same block is a `span` qualifier, unless its key is one of the block's relations (`REQ-ONT-21`). Each qualifier attaches through an `assertion_key` computed per note from the authored `^anchor`, or from the content and rank of the relation (`REQ-ONT-22`, `REQ-ONT-23`).
 
-A link value records the note, the anchored block, or the declared concept it names, and is empty otherwise (`REQ-ONT-24`, [A004](../adr/A004-link-valued-qualifiers.md)).
+A link value records the note, the anchored block, or the declared concept it names, and is empty otherwise (`REQ-ONT-24`).
 
 Qualifiers stored in the catalog wait behind the [Dual-Authority Gate](../implementation-roadmap.md#dual-authority-gate) (`REQ-ONT-25`). They never point at an edge row, so rebuilding edges leaves them in place (`REQ-ONT-31`).
 
@@ -207,7 +227,21 @@ Input is the stored edges between notes (authored and promoted), without self ed
 
 `propagate_qualifiers` copies up to 16 qualifier keys from Markdown-origin qualifiers in the row's trace. `derivation_json` records the rule and path. See `REQ-ONT-27` and `REQ-ONT-29`.
 
-A `when` guard is one expression over the source note's own file-level properties. It may not read relations or the date ([A006](../adr/A006-derive-edge-guard.md)).
+A `when` guard is one expression over the source note's own file-level properties. It may not read relations or the date.
+
+### Inference semantics
+
+`property_chain` is no longer supported: use a `[[derive_edge]]` rule. A malformed field or
+rule is skipped as a whole with an `invalid_inference_rule` diagnostic.
+
+- **Input is stored edges only**. A derived row never feeds another rule, so a `sub_property_of` cycle terminates and rules do not depend on each other's order.
+- **`sub_property`**: `predicate` is the implied predicate, `rule_id` the declaring predicate, `depth` 1. The hierarchy is followed transitively and cycle-safe; the declaring predicate is never implied by itself.
+- A row is never a stored edge, a self edge, or a duplicate of the same rule. Different rules may derive the same triple, each as its own row.
+- **Trace.** `derivation_json` for a rule is `{"rule", "id", "predicate", "chain": [steps], "path": [entity ids], "via": [stored edges]}`. When several paths reach the same pair, the one found first in name order is recorded.
+- **Limit.** More than 500,000 rows is a breach: the cache is left empty and an `invalid_inference_rule` diagnostic says so (INV-SAFE-01).
+- **`derived_rule`** rows have `rule_id` = the rule's `id` and `depth` = its step count.
+
+`propagated_qual_json` is `{key: [{"type", "value"}, ...]}` over the **Markdown-origin** qualifiers (`span`, `child_block`) of the edges in the row's own trace, for the keys the rule's owner lists in `propagate_qualifiers`. The owner is the predicate that declares the rule, or the `derive_edge` rule itself. Values are deduplicated and sorted; the column is NULL when nothing matches. `catalog` and `pack` qualifiers are never read, so propagation stays behind the Dual-Authority Gate.
 
 ## Relation shapes
 
@@ -266,4 +300,3 @@ The note's URI is its subject template IRI, else `<base>note/<stored ID>`, so a 
 
 A list keeps its text beside its links. Left out: relations and qualifier links that point at no note or concept (reported), and block properties. This maps notes only. RML also reads CSV, JSON, XML and databases, and this does not. RDF 1.2 triple terms wait (`REQ-EXT-13`).
 
-The choice of ID is recorded in [A020](../adr/A020-typed-links-and-note-ids.md).

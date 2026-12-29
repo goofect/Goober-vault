@@ -15,7 +15,7 @@ alias: string | null,
 label: string | null,
 /**
  * Set when this is a declared concept, not a note: the target to write inside `[[ ]]`,
- * `scheme:id` (docs/adr/A001, A007). `path` is empty then, and `title` is the concept's
+ * `scheme:id`. `path` is empty then, and `title` is the concept's
  * preferred label.
  */
 concept: string | null, };

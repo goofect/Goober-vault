@@ -69,7 +69,7 @@ pub struct Mapping {
     prefixes: BTreeMap<String, String>,
     subjects: Vec<SubjectRule>,
     properties: BTreeMap<String, PropertyRule>,
-    /// Predicate name to IRI from the schemes' `rdf_map` (docs/adr/A013).
+    /// Predicate name to IRI from the schemes' `rdf_map`.
     scheme_terms: BTreeMap<String, String>,
     pub diagnostics: Vec<String>,
 }
