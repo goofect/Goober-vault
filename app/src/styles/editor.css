@@ -55,7 +55,7 @@
 
 /* One row, however narrow the space: the name gives way. Its room shrinks with the space. */
 .editor-bar {
-  @apply flex items-center py-1 border-b border-line text-fg-muted;
+  @apply flex items-center py-1 text-fg-muted;
   column-gap: min(calc(4 * var(--space)), 3%);
   padding-inline: min(calc(6 * var(--space)), 5%);
   box-sizing: border-box;
@@ -258,14 +258,19 @@
    line taller. Math keeps KaTeX's metrics. :where() keeps this below the rules after it
    (footnotes, sup and sub set their own). */
 .editor .cm-line :where(span:not(.cm-lp-math *)) { line-height: 1; }
-/* The words of a link keep the text's color, which is easy to read; the thick line under them says it is one. */
-.editor .cm-lp-link { @apply underline cursor-pointer; color: inherit; text-decoration-color: var(--ornament); text-decoration-thickness: 2px; text-underline-offset: 0.2em; }
-@media (any-hover: hover) { .editor .cm-lp-link:hover { color: var(--accent); } }
+/* A link is in the accent, which reads at 4.5:1, with a faint line under it so color is not its only mark. */
+.editor .cm-lp-link { @apply underline cursor-pointer; color: var(--accent); text-decoration-color: color-mix(in srgb, var(--accent) 45%, transparent); text-decoration-thickness: 1px; text-underline-offset: 0.2em; }
+/* No file yet: dashed, so color is not what says it. */
+.editor .cm-lp-link-missing { text-decoration-style: dashed; text-decoration-color: var(--accent); }
+@media (any-hover: hover) { .editor .cm-lp-link:hover { color: var(--accent); text-decoration-color: currentColor; } }
 .editor .cm-lp-embed { @apply text-fg-muted; }
 .editor .cm-lp-highlight { background: var(--mark); }
 /* CodeMirror sets a line's own padding, so a line says how far in its text starts (extensions.ts). */
 .editor .cm-lp-quote { @apply border-l-2 border-line text-fg-muted; --line-inset: calc(4 * var(--space)); }
 .editor .cm-lp-callout { @apply border-l-2 border-accent bg-bg-raised; --line-inset: calc(4 * var(--space)); }
+/* A callout is several lines: only its first and last round off, on the side away from the rule. */
+.editor .cm-lp-callout:not(.cm-lp-callout + .cm-lp-callout) { border-top-right-radius: var(--radius); }
+.editor .cm-lp-callout:not(:has(+ .cm-lp-callout)) { border-bottom-right-radius: var(--radius); }
 .editor .cm-lp-callout-title,
 .editor .cm-lp-callout-label { @apply font-semibold; }
 /* Lists: a hanging indent, so wrapped lines start under the text, not the marker. */
@@ -359,8 +364,9 @@
    counts for no width of its own, or the whole text would grow to fit it. */
 .editor .cm-lp-table-wrap { @apply overflow-x-auto py-1 cursor-text; width: 0; min-width: 100%; word-break: normal; overflow-wrap: normal; }
 .editor .cm-lp-table-widget { @apply border-collapse; }
-.editor .cm-lp-table-widget :is(th, td) { @apply px-2 py-1 border border-line align-top; }
-.editor .cm-lp-table-widget th { @apply font-semibold bg-bg-raised; }
+/* Rules between rows only. */
+.editor .cm-lp-table-widget :is(th, td) { @apply px-3 py-1 border-b border-line align-top; }
+.editor .cm-lp-table-widget th { @apply font-semibold text-fg-muted; }
 .editor .cm-lp-table-widget code { @apply font-code; }
 
 /* HTML: formatting tags styled by name; blocks drawn from the host's sanitised HTML. */

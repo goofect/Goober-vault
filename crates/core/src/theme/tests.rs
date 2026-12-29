@@ -1077,20 +1077,20 @@ fn contrast_reference_matches_the_shipped_light_and_dark_tokens() {
     let light = std::fs::read_to_string(styles.join("tokens.css")).unwrap();
     let dark = std::fs::read_to_string(styles.join("tokens-dark.css")).unwrap();
     for (name, light_value, dark_value) in [
-        ("--surface-base", "#ffffff", "#1e1e20"),
-        ("--surface-elevated", "#f4f4f5", "#27272a"),
-        ("--surface-overlay", "#ffffff", "#2d2d31"),
-        ("--text-primary", "#1f1f23", "#ececee"),
-        ("--text-secondary", "#55555e", "#b4b4bc"),
+        ("--surface-base", "#ffffff", "#18181b"),
+        ("--surface-elevated", "#f7f7f8", "#131316"),
+        ("--surface-overlay", "#ffffff", "#222226"),
+        ("--text-primary", "#1b1b1f", "#ececef"),
+        ("--text-secondary", "#65656f", "#9d9da8"),
         ("--danger", "#9b1440", "#ffa3b8"),
         ("--danger-bg", "#fbe3e6", "#4a2036"),
         ("--danger-contrast", "#1f1f23", "#ffffff"),
-        ("--accent", "#1d4ed8", "#93b4fd"),
+        ("--accent", "#4f46e5", "#a5a0ff"),
         ("--accent-contrast", "#ffffff", "#14161f"),
         (
             "--selection",
-            "rgb(29 78 216 / 0.09)",
-            "rgb(147 180 253 / 0.14)",
+            "rgb(20 20 35 / 0.065)",
+            "rgb(255 255 255 / 0.07)",
         ),
     ] {
         assert!(light.contains(&format!("{name}: {light_value};")));
@@ -1100,7 +1100,7 @@ fn contrast_reference_matches_the_shipped_light_and_dark_tokens() {
 
 #[test]
 fn contrast_boundary_accepts_four_point_five_and_rejects_just_below() {
-    let selection_srgb = [29.0, 78.0, 216.0].map(|channel| channel / 255.0);
+    let selection_srgb = [20.0, 20.0, 35.0].map(|channel| channel / 255.0);
     let decode_srgb = |channel: f64| {
         if channel <= 0.04045 {
             channel / 12.92
@@ -1113,7 +1113,8 @@ fn contrast_boundary_accepts_four_point_five_and_rejects_just_below() {
     for _ in 0..64 {
         let surface_srgb = (lower + upper) / 2.0;
         let selected_luminance = super::relative_luminance(
-            selection_srgb.map(|channel| decode_srgb(channel * 0.09 + surface_srgb * (1.0 - 0.09))),
+            selection_srgb
+                .map(|channel| decode_srgb(channel * 0.065 + surface_srgb * (1.0 - 0.065))),
         );
         if selected_luminance < 0.175 {
             lower = surface_srgb;

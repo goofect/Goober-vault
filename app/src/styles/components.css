@@ -41,7 +41,7 @@
   /* Lucide icons: text-sized, in the text's colour. */
   .lucide { @apply shrink-0; width: var(--icon-size); height: var(--icon-size); stroke-width: var(--icon-stroke); }
 
-  /* The window is one ruled sheet: a margin of paper, then a thin line around everything. */
+  /* No box around the window; a theme can put a margin back with --frame-gap. */
   #root { box-sizing: border-box; padding: var(--frame-gap); }
   @media (max-width: 40rem) { #root { padding: 0; } }
 
@@ -52,7 +52,7 @@
   [data-part="workbench"] { background: var(--surface-base); }
 
   [data-part="workbench"] {
-    @apply grid h-full border border-line;
+    @apply grid h-full;
     box-sizing: border-box;
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) auto;
@@ -70,7 +70,7 @@
     padding: calc(4 * var(--space));
     border: var(--border-width) solid var(--border-subtle);
     border-radius: var(--radius);
-    background: var(--surface-elevated);
+    background: var(--surface-overlay);
     color: var(--text-primary);
     box-shadow: var(--shadow);
   }
@@ -87,6 +87,11 @@
     background: var(--surface-base);
     color: var(--text-primary);
   }
+  /* The palette is a field and its list: its title and the field's name are for screen readers. */
+  [data-part="palette"] > :is(h2, label) { @apply sr-only; }
+  [data-part="palette"] > input:where([type="search"]) { border-width: 0 0 2px; border-color: var(--border-subtle); border-radius: 0; background: transparent; }
+  /* The line under the field is its focus mark; the clear outline shows in a forced-colors mode. */
+  [data-part="palette"] > input:focus-visible { border-color: var(--accent); outline: 2px solid transparent; }
   [data-part="palette-options"] { max-height: 50vh; overflow: auto; margin-top: calc(2 * var(--space)); }
   [data-part="palette-option"] {
     display: flex;
@@ -103,7 +108,7 @@
   }
   [data-part="palette-option"][aria-selected="true"] {
     background: var(--selection);
-    outline: 1px solid var(--accent);
+    outline: 1px solid transparent; /* shows in a forced-colors mode, which drops the fill */
     font-weight: 600;
   }
   [data-part="palette-icon"] { display: grid; flex: none; align-self: center; width: var(--icon-size); color: var(--text-secondary); }
@@ -123,7 +128,7 @@
     @apply text-label font-semibold text-fg-muted;
   }
   /* A cell of its own, level with the bar above the note. */
-  .sidebar-head { @apply flex items-center border-b border-line; box-sizing: border-box; min-height: var(--bar-height); margin: calc(-3 * var(--space)) calc(-2 * var(--space)) 0; padding-inline: calc(2 * var(--space)); }
+  .sidebar-head { @apply flex items-center; box-sizing: border-box; min-height: var(--bar-height); margin: calc(-3 * var(--space)) calc(-2 * var(--space)) 0; padding-inline: calc(2 * var(--space)); }
   .vault-switch {
     @apply flex flex-1 min-w-0 items-center gap-2 px-2 bg-transparent font-semibold text-left border-0 rounded-md cursor-pointer;
     height: var(--row-height);
@@ -137,9 +142,9 @@
   .search-box { @apply relative flex items-center; }
   .search-box .lucide { @apply absolute pointer-events-none text-fg-muted; left: calc(2.5 * var(--space)); }
   .search-field {
-    @apply w-full text-fg text-base font-ui border rounded-md;
-    border-color: var(--border-control);
-    background: var(--surface-overlay);
+    @apply w-full text-fg text-base font-ui border rounded-sm;
+    border-color: transparent; /* the icon and the words mark the field; a forced-colors mode draws the edge */
+    background: var(--selection);
     box-sizing: border-box;
     height: var(--field-height);
     padding: 0 calc(2.5 * var(--space)) 0 calc(2.5 * var(--space) + var(--icon-size) + 2 * var(--space));
@@ -147,17 +152,14 @@
   .search-field::placeholder { @apply text-fg-muted; }
   .search-field:focus-visible { outline: var(--focus-ring); outline-offset: -1px; }
 
-  /* Three words on one rule; the chosen one carries a thicker piece of it. */
-  .sidebar-views { @apply flex flex-wrap border-b border-line; column-gap: calc(4 * var(--space)); margin-inline: calc(2 * var(--space)); }
+  /* Three words; the chosen one is on a pill, and bold so color is not its only mark. */
+  .sidebar-views { @apply flex flex-wrap gap-1; }
   .sidebar-view {
-    @apply flex items-center p-0 bg-transparent border-0 text-base text-fg-muted cursor-pointer;
-    height: calc(8 * var(--space));
-    margin-bottom: -1px;
-    border-bottom: 2px solid transparent;
+    @apply flex items-center px-2 bg-transparent border-0 rounded-sm text-base text-fg-muted cursor-pointer;
+    height: calc(7 * var(--space));
   }
   .sidebar-view .lucide { display: none; }
-  /* The rule as well: the two text colours differ too little to carry it alone (WCAG 1.4.1). */
-  .sidebar-view[aria-selected="true"] { @apply text-fg font-semibold; border-bottom-color: var(--ornament); }
+  .sidebar-view[aria-selected="true"] { @apply bg-selection text-fg font-semibold; }
   .sidebar-panel { @apply flex flex-col flex-1 min-h-0; }
   .side-panel { @apply flex flex-col gap-3 h-full min-h-0 min-w-0 overflow-hidden; padding: calc(3 * var(--space)) calc(2 * var(--space)); }
   .side-panel-back { align-self: flex-start; }
@@ -167,7 +169,7 @@
   .tree { @apply relative flex-1 min-h-0 overflow-auto; }
   .tree-canvas { @apply relative w-full; }
   .tree-row {
-    @apply absolute top-0 left-0 right-0 flex items-center gap-2 pr-2 rounded-md cursor-pointer select-none whitespace-nowrap;
+    @apply absolute top-0 left-0 right-0 flex items-center gap-2 pr-2 rounded-sm cursor-pointer select-none whitespace-nowrap;
     height: var(--row-height);
     padding-left: calc(var(--depth) * var(--indent) + 2 * var(--space));
   }
@@ -186,8 +188,8 @@
   .tree-name { @apply flex-1 min-w-0 truncate; unicode-bidi: plaintext; }
   .tree-empty { overflow-wrap: anywhere; }
   .tree-row[data-kind="attachment"] { @apply text-fg-muted; }
-  /* The open note is bold, with a burst where its icon was, so color is not its only mark. */
-  .tree-row[aria-current="page"] { @apply text-fg font-semibold; }
+  /* The open note is filled and bold, with a theme's mark where its icon was. */
+  .tree-row[aria-current="page"] { @apply bg-selection text-fg font-semibold; }
   .tree-row[aria-current="page"] .lucide { background: var(--ornament-mark); clip-path: var(--ornament-clip); }
   .tree-row[aria-current="page"] .lucide > * { display: var(--ornament-icon); }
   /* The ring sits on the keyboard row; with no row yet, it sits on the tree itself. */
@@ -244,7 +246,8 @@
 
   /* Context menu */
   [data-part="menu"] {
-    @apply fixed z-20 flex flex-col p-1 bg-bg-raised border border-line rounded-md;
+    @apply fixed z-20 flex flex-col p-1 border border-line rounded-md;
+    background: var(--surface-overlay);
     box-shadow: var(--shadow);
     min-width: 220px;
   }
@@ -319,7 +322,8 @@
   [data-part="status-diagnostics"] summary { @apply list-none underline cursor-pointer; }
   [data-part="status-diagnostics"] summary::-webkit-details-marker { display: none; }
   [data-part="diagnostic-list"] {
-    @apply absolute bottom-full right-0 z-10 m-0 mb-2 p-2 w-96 max-h-64 overflow-auto bg-bg-raised border border-line rounded-md list-none whitespace-normal text-base;
+    @apply absolute bottom-full right-0 z-10 m-0 mb-2 p-2 w-96 max-h-64 overflow-auto border border-line rounded-md list-none whitespace-normal text-base;
+    background: var(--surface-overlay);
     box-shadow: var(--shadow);
   }
   [data-part="diagnostic-list"] { max-width: calc(100vw - 1rem); }

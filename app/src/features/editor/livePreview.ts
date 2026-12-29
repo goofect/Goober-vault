@@ -58,6 +58,8 @@ export interface PreviewHooks {
   sanitize?: Sanitize;
   /** The vault's task status map (D15); the core's fallback until it is known. */
   taskStatuses?(): readonly TaskStatusDefinition[] | undefined;
+  /** The written targets of the note's links that name no file, as last indexed. */
+  missingLinks?(): ReadonlySet<string>;
   /** A property's type from the vault's Obsidian settings (`multitext`, `date`…). */
   /** Draws a fenced `view` block (REQ-VUE-11) into `container`; `from` follows its widget as edits
    *  map it. `changed` asks the editor to measure again. Returns a disposer. */
@@ -705,6 +707,11 @@ function buildDecorationSets(
     });
   }
 
+  function linkClass(target: SyntaxNode | null): string {
+    const missing = target && state.facet(previewHooks).missingLinks?.().has(doc.sliceString(target.from, target.to).trim());
+    return missing ? "cm-lp-link cm-lp-link-missing" : "cm-lp-link";
+  }
+
   /** Draws `node` if it is a link; false when what is inside it is ordinary text. */
   function link(node: SyntaxNode): boolean {
     const marks = node.getChildren("LinkMark");
@@ -715,7 +722,7 @@ function buildDecorationSets(
     }
     // Only inline links (`[text](destination)`); `[text]` and `[text][ref]` stay as written.
     if (marks.length < 3 || !node.getChild("URL")) return false;
-    add(marks[0].to, marks[1].from, markClass("cm-lp-link"));
+    add(marks[0].to, marks[1].from, markClass(linkClass(node.getChild("URL"))));
     if (!isActive(node.from, node.to)) {
       add(marks[0].from, marks[0].to, hide);
       add(marks[1].from, node.to, hide); // `](destination "title")`
@@ -732,9 +739,8 @@ function buildDecorationSets(
       ? splitRelation(doc.sliceString(relation.from, target.to)).relation
       : null;
     // A typed link says which relation it states on hover, and a theme can style by it.
-    const mark = stated
-      ? Decoration.mark({ class: "cm-lp-link", attributes: { "data-relation": stated, title: stated } })
-      : markClass("cm-lp-link");
+    const cls = linkClass(target);
+    const mark = stated ? Decoration.mark({ class: cls, attributes: { "data-relation": stated, title: stated } }) : markClass(cls);
     if (label) add(label.from, label.to, mark);
     if (isActive(node.from, node.to)) return;
     const marks = node.getChildren("WikilinkMark");

@@ -28,7 +28,7 @@ For screen readers, the workspace's centre is the page's one main landmark and h
 
 A list that cannot be read, such as the tags or the notes in "Go to note", says why instead of looking empty. The Problems panel announces loading only before a list's first reply.
 
-**Lists that stand alone.** `file_tree` is the whole sidebar: the folder's name, search, files, tags and outline. A layout may also give `search`, `tags`, `outline` or `links` a panel of its own (`REQ-WRK-27`). The sidebar then leaves that list out, and the open note leaves "Linked from" out while a `links` panel is on screen. Closing the panel puts it back. Search results show in the `search` panel, or else in the sidebar, or else in the `tags` panel. `outline` and `links` follow the same note as a following panel. "Search the folder", "Show tags" and "Show outline" bring the list's own panel forward when there is one.
+**Lists that stand alone.** `file_tree` is the whole sidebar: the folder's name with buttons for a new note (left out of a read-only folder) and the command palette, then search, files, tags and outline. A layout may also give `search`, `tags`, `outline` or `links` a panel of its own (`REQ-WRK-27`). The sidebar then leaves that list out, and the open note leaves "Linked from" out while a `links` panel is on screen. Closing the panel puts it back. Search results show in the `search` panel, or else in the sidebar, or else in the `tags` panel. `outline` and `links` follow the same note as a following panel. "Search the folder", "Show tags" and "Show outline" bring the list's own panel forward when there is one.
 
 **Buttons and headings.** Two small pieces hold no notes (`REQ-WRK-32`):
 
@@ -353,7 +353,7 @@ The app never writes in that file, except to move [look blocks](#where-looks-are
 
 Styles for view blocks and canvas cards are scoped by `data-scope-id`, with `@scope` where the webview has it (`REQ-WRK-17`).
 
-The chosen sidebar tab is underlined, so color is not its only mark, and the tabs control one tab panel named by it.
+The chosen sidebar tab is filled and bold, so color is not its only mark, and the tabs control one tab panel named by it.
 
 ### Editing a theme
 
@@ -387,11 +387,11 @@ A space the theme paints with its own gradient keeps that paint. A page from the
 
 ### The built-in look
 
-The look built into the app is plain (`REQ-WRK-33`): neutral gray surfaces, a blue accent, the device's own typefaces, square corners, no mark and no glow. It is what shows where a theme sets nothing.
+The look built into the app is plain (`REQ-WRK-33`): neutral surfaces, an indigo accent, the device's own typefaces, rounded corners, no mark and no glow. It is what shows where a theme sets nothing.
 
-- **Lines.** A margin goes around the window, and a thin line (`--border-subtle`) around and between everything. Corners are square (`--radius`) and nothing has a shadow (`--shadow`). The folder's name, the note's path, and the head of a properties panel share one height, `--bar-height`, so their line runs across the window. On a narrow window the margin goes.
+- **Lines.** No margin (`--frame-gap`) or line goes around the window or under the top bars, and a faint line (`--border-subtle`) sets the side columns and the status bar apart. Cards and popups have round corners (`--radius`), rows, tabs and fields smaller ones (`--radius-small`), and only what floats has a shadow (`--shadow`). The side columns are on `--surface-elevated` and popups on `--surface-overlay`. The folder's name, the note's path, and the head of a properties panel share one height, `--bar-height`. The open note, the chosen side view and the open tab sit on a filled pill and are bold.
 - **Typefaces.** IBM Plex Mono and Poppins ship with the app under the SIL Open Font License 1.1, for a theme or a look to name; the license texts are in `font-licenses.txt` beside the app's page. The built-in look uses the device's own typefaces.
-- **The mark.** A theme draws one with `--ornament-shape`. `--ornament` is for shapes and lines and never for text, since it need not reach 4.5:1. The open note is bold, with the mark, where there is one, in place of its icon. A link in a note keeps the text's color and has a thick line of `--ornament` under it.
+- **The mark.** A theme draws one with `--ornament-shape`. `--ornament` is for shapes and lines and never for text, since it need not reach 4.5:1. The open note is bold, with the mark, where there is one, in place of its icon. A link in a note is in the accent with a faint line under it, and one that names no file has a dashed line (except in a table cell). Tables have rules between rows only.
 - **Changing it.** A theme that sets `--color-accent` moves the mark along with it, and one that sets `--font-text` moves the headings along with the text, as does a look with its own typeface. A look with its own colors draws the mark in a color near its own text.
 
 ### A look for one note
