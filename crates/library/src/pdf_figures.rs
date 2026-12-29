@@ -38,7 +38,9 @@ const FEW_STROKES: usize = 2;
 const FEW_WIDTH: f64 = 60.0;
 const FEW_HEIGHT: f64 = 40.0;
 /// A drawing of lines and boxes alone, for a caption to vouch for, has at least this many.
-const MIN_WEAK_SHAPES: usize = 3;
+const MIN_WEAK_SHAPES: usize = 4;
+/// A strip of boxes and arrows under a caption is low.
+const MIN_WEAK_HEIGHT: f64 = 10.0;
 const MIN_WIDTH: f64 = 40.0;
 const MIN_HEIGHT: f64 = 30.0;
 const MIN_PICTURE_AREA: f64 = 1600.0;
@@ -223,7 +225,7 @@ fn figures_in(items: Vec<Item>, page: f64) -> Vec<(Rect, bool)> {
         .filter(|g| {
             g.count >= MIN_WEAK_SHAPES
                 && g.rect.width() >= MIN_WIDTH
-                && g.rect.height() >= MIN_HEIGHT
+                && g.rect.height() >= MIN_WEAK_HEIGHT
         })
         .map(|g| g.rect)
         .collect();
