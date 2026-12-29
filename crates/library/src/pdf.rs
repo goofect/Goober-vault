@@ -876,6 +876,26 @@ mod tests {
     }
 
     #[test]
+    fn boxes_of_one_size_are_a_picture_only_under_a_figure_caption() {
+        let cells: String = (0..5)
+            .map(|i| format!("{} 400 20 50 re f\n", 100 + i * 30))
+            .collect();
+        for (caption, picture) in [
+            ("Figure 1 Five boxes.", true),
+            ("Table 1 Five boxes.", false),
+        ] {
+            let (_dir, path) = write(&pdf_of(&[format!(
+                "{cells}{}",
+                placed(&[(72, 700, "Text."), (100, 380, caption)])
+            )]));
+            let mut work = source::open(&convert_pdf(&path).unwrap()).unwrap();
+            let document = work.read_document("page-000001").unwrap().html;
+            assert_eq!(document.contains("<img"), picture, "{document}");
+            assert!(document.contains(caption), "{document}");
+        }
+    }
+
+    #[test]
     fn a_page_of_only_a_drawing_is_not_refused() {
         let strokes: String = (0..8)
             .map(|i| format!("{} 400 m {} 520 l S\n", 100 + i * 20, 130 + i * 20))
@@ -1240,6 +1260,17 @@ mod tests {
         // Without the caption the same page could be anything.
         let (html, _) = page_of(format!("{lines}{}", placed(&cells)));
         assert!(!html.contains("<table"), "{html}");
+    }
+
+    #[test]
+    fn a_ruled_table_under_a_figure_caption_is_still_read_as_a_table() {
+        let lines = level(72, 400, 702) + &level(72, 400, 650) + &level(72, 400, 610);
+        let caption = placed(&[(72, 590, "Figure 1  Entries by group")]);
+        let (_dir, path) = write(&pdf_of(&[format!("{lines}{}{caption}", placed(&TABLE))]));
+        let mut work = source::open(&convert_pdf(&path).unwrap()).unwrap();
+        let html = work.read_document("page-000001").unwrap().html;
+        assert!(html.contains("<table"), "{html}");
+        assert!(!html.contains("<img"), "{html}");
     }
 
     #[test]

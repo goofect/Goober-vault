@@ -37,9 +37,11 @@ pub(crate) const LINE: char = '\u{6}';
 pub(crate) const FIGURE: char = '\u{12}';
 pub(crate) const FIGURE_END: char = '\u{13}';
 /// Text this close to a drawing, and no wider than it, is part of it.
-const FIGURE_REACH: f64 = 8.0;
+const FIGURE_REACH: f64 = 14.0;
 /// A drawing wider than this share of the page is not taken for a figure.
 const MAX_FIGURE_SHARE: f64 = 0.8;
+/// How far a figure's caption may stand from it.
+const FIGURE_CAPTION_REACH: f64 = 40.0;
 const SUP: char = '\u{2}';
 const SUP_END: char = '\u{3}';
 const SUB: char = '\u{4}';
@@ -127,6 +129,43 @@ fn turned(turn: Turn, x: f64, y: f64, top: f64) -> (f64, f64) {
     }
 }
 
+/// Whether the line starts as a caption of a figure or a table.
+fn captions(glyphs: &[Glyph], run: &[usize]) -> bool {
+    let word: String = run
+        .iter()
+        .take(6)
+        .map(|&at| glyphs[at].text.as_str())
+        .collect();
+    ["Fig.", "Figure", "Table"]
+        .iter()
+        .any(|start| word.starts_with(start))
+}
+
+/// Whether a line that begins `Fig.` or `Figure` stands just above or below `rect`, over it.
+fn captioned(glyphs: &[Glyph], runs: &[Vec<usize>], rect: (f64, f64, f64, f64)) -> bool {
+    runs.iter().any(|run| {
+        let first = &glyphs[run[0]];
+        let (x0, x1) = (
+            first.x,
+            run.iter().map(|&at| glyphs[at].end).fold(0.0, f64::max),
+        );
+        let beside = x0 < rect.2 && x1 > rect.0;
+        let apart = if first.y < rect.1 {
+            rect.1 - first.y
+        } else {
+            first.y - rect.3
+        };
+        let word: String = run
+            .iter()
+            .take(6)
+            .map(|&at| glyphs[at].text.as_str())
+            .collect();
+        beside
+            && apart < FIGURE_CAPTION_REACH
+            && (word.starts_with("Fig.") || word.starts_with("Figure"))
+    })
+}
+
 /// The page's own point for a point read by a reader who has turned the page.
 fn unturned(turn: Turn, x: f64, y: f64, top: f64) -> (f64, f64) {
     match turn {
@@ -202,12 +241,6 @@ impl PageText {
                 turned(turn, area.x1, area.y1, self.top),
             );
             let mut rect = (a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1));
-            let near = (
-                rect.0 - FIGURE_REACH,
-                rect.1 - FIGURE_REACH,
-                rect.2 + FIGURE_REACH,
-                rect.3 + FIGURE_REACH,
-            );
             // Runs of text on one line, with no wide gap in them.
             let mut order: Vec<usize> = (0..glyphs.len()).collect();
             order.sort_by(|&a, &b| {
@@ -229,27 +262,45 @@ impl PageText {
                 }
             }
             let mut taken: Vec<Vec<usize>> = Vec::new();
+            let mut done = vec![false; runs.len()];
             let mut grown = rect;
-            for run in runs {
-                let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
-                for &at in &run {
-                    let g = &glyphs[at];
-                    x0 = x0.min(g.x);
-                    x1 = x1.max(g.end);
-                    y0 = y0.min(g.y - g.size);
-                    y1 = y1.max(g.y + g.size * 0.25);
-                }
-                if x0 >= near.0 && y0 >= near.1 && x1 <= near.2 && y1 <= near.3 {
-                    grown = (
-                        grown.0.min(x0),
-                        grown.1.min(y0),
-                        grown.2.max(x1),
-                        grown.3.max(y1),
-                    );
-                    taken.push(run);
+            // A label can stand beyond another, so the reach is measured again from what
+            // has been taken. A caption is the page's text, not the picture's.
+            for _ in 0..3 {
+                let near = (
+                    grown.0 - FIGURE_REACH,
+                    grown.1 - FIGURE_REACH,
+                    grown.2 + FIGURE_REACH,
+                    grown.3 + FIGURE_REACH,
+                );
+                for (at, run) in runs.iter().enumerate() {
+                    if done[at] || captions(glyphs, run) {
+                        continue;
+                    }
+                    let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+                    for &at in run {
+                        let g = &glyphs[at];
+                        x0 = x0.min(g.x);
+                        x1 = x1.max(g.end);
+                        y0 = y0.min(g.y - g.size);
+                        y1 = y1.max(g.y + g.size * 0.25);
+                    }
+                    if x0 >= near.0 && y0 >= near.1 && x1 <= near.2 && y1 <= near.3 {
+                        grown = (
+                            grown.0.min(x0),
+                            grown.1.min(y0),
+                            grown.2.max(x1),
+                            grown.3.max(y1),
+                        );
+                        taken.push(run.clone());
+                        done[at] = true;
+                    }
                 }
             }
             if (grown.2 - grown.0) * (grown.3 - grown.1) > page * MAX_FIGURE_SHARE {
+                continue;
+            }
+            if area.weak && !captioned(glyphs, &runs, rect) {
                 continue;
             }
             rect = grown;
@@ -304,6 +355,7 @@ impl PageText {
                         x1: a.0.max(b.0),
                         y0: a.1.min(b.1),
                         y1: a.1.max(b.1),
+                        weak: false,
                     }
                 },
                 alt: alt.join(" "),

@@ -21,6 +21,9 @@ pub(crate) struct Area {
     pub y0: f64,
     pub x1: f64,
     pub y1: f64,
+    /// Only a figure if the page captions it as one: ruled lines and boxes alone are as
+    /// often a table.
+    pub weak: bool,
 }
 
 /// Shapes closer than this belong to one figure.
@@ -34,6 +37,8 @@ const MIN_STROKES: usize = 6;
 const FEW_STROKES: usize = 2;
 const FEW_WIDTH: f64 = 60.0;
 const FEW_HEIGHT: f64 = 40.0;
+/// A drawing of lines and boxes alone, for a caption to vouch for, has at least this many.
+const MIN_WEAK_SHAPES: usize = 3;
 const MIN_WIDTH: f64 = 40.0;
 const MIN_HEIGHT: f64 = 30.0;
 const MIN_PICTURE_AREA: f64 = 1600.0;
@@ -62,6 +67,8 @@ struct Item {
     picture: f64,
     /// Plain boxes drawn in it: the bars of a chart, or the cells of a table.
     boxes: Vec<Rect>,
+    /// How many shapes were joined into it.
+    count: usize,
 }
 
 /// Bars that stand on one line, or start from one, and are not all the same length: a bar
@@ -124,6 +131,7 @@ impl<'a> Device<'a> for Shapes {
             strokes,
             picture: 0.0,
             boxes: if is_box { vec![rect] } else { Vec::new() },
+            count: 1,
         });
     }
 
@@ -145,6 +153,7 @@ impl<'a> Device<'a> for Shapes {
             strokes: 0,
             picture: rect.area(),
             boxes: Vec::new(),
+            count: 1,
         });
     }
 
@@ -171,7 +180,7 @@ fn distance(a: &Rect, b: &Rect) -> f64 {
 
 /// The shapes that lie near each other, as one area each, and the figures among them. A
 /// shape that covers most of the page is a background or a frame, not part of a figure.
-fn figures_in(items: Vec<Item>, page: f64) -> Vec<Rect> {
+fn figures_in(items: Vec<Item>, page: f64) -> Vec<(Rect, bool)> {
     let mut groups: Vec<Item> = items
         .into_iter()
         .filter(|item| item.picture > 0.0 || item.rect.area() <= page * MAX_SHAPE_SHARE)
@@ -189,6 +198,7 @@ fn figures_in(items: Vec<Item>, page: f64) -> Vec<Rect> {
                 group.strokes += item.strokes;
                 group.picture += item.picture;
                 group.boxes.extend(item.boxes);
+                group.count += item.count;
                 joined = true;
             } else {
                 other += 1;
@@ -198,16 +208,22 @@ fn figures_in(items: Vec<Item>, page: f64) -> Vec<Rect> {
             at += 1;
         }
     }
-    let mut figures: Vec<Rect> = groups
+    let (strong, rest): (Vec<Item>, Vec<Item>) = groups.into_iter().partition(|g| {
+        g.picture >= MIN_PICTURE_AREA
+            || ((g.strokes >= MIN_STROKES || bars(&g.boxes))
+                && g.rect.width() >= MIN_WIDTH
+                && g.rect.height() >= MIN_HEIGHT)
+            || (g.strokes >= FEW_STROKES
+                && g.rect.width() >= FEW_WIDTH
+                && g.rect.height() >= FEW_HEIGHT)
+    });
+    let mut figures: Vec<Rect> = strong.into_iter().map(|g| g.rect).collect();
+    let weak: Vec<Rect> = rest
         .into_iter()
         .filter(|g| {
-            g.picture >= MIN_PICTURE_AREA
-                || ((g.strokes >= MIN_STROKES || bars(&g.boxes))
-                    && g.rect.width() >= MIN_WIDTH
-                    && g.rect.height() >= MIN_HEIGHT)
-                || (g.strokes >= FEW_STROKES
-                    && g.rect.width() >= FEW_WIDTH
-                    && g.rect.height() >= FEW_HEIGHT)
+            g.count >= MIN_WEAK_SHAPES
+                && g.rect.width() >= MIN_WIDTH
+                && g.rect.height() >= MIN_HEIGHT
         })
         .map(|g| g.rect)
         .collect();
@@ -230,7 +246,13 @@ fn figures_in(items: Vec<Item>, page: f64) -> Vec<Rect> {
             at += 1;
         }
     }
-    figures
+    let mut all: Vec<(Rect, bool)> = figures.into_iter().map(|r| (r, false)).collect();
+    let apart: Vec<Rect> = weak
+        .into_iter()
+        .filter(|w| all.iter().all(|(f, _)| distance(f, w) > 0.0))
+        .collect();
+    all.extend(apart.into_iter().map(|r| (r, true)));
+    all
 }
 
 /// The smallest area of the page's own units that holds `rect` of the drawn page, or the
@@ -249,6 +271,7 @@ fn mapped(map: Affine, rect: Rect) -> Area {
         y0: low(|p| p.y),
         x1: high(|p| p.x),
         y1: high(|p| p.y),
+        weak: false,
     }
 }
 
@@ -285,7 +308,10 @@ impl Figures {
                     Some(
                         figures_in(shapes.items, f64::from(width) * f64::from(height))
                             .into_iter()
-                            .map(|rect| mapped(back, rect))
+                            .map(|(rect, weak)| Area {
+                                weak,
+                                ..mapped(back, rect)
+                            })
                             .collect(),
                     )
                 }))
