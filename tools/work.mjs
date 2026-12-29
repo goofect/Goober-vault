@@ -6,7 +6,7 @@
 //       UI tests (they build the comrak wasm first). Prints `pass: …` or
 //       `failed: <step>: <test> — <its first error line>`; the whole output in target/check.txt.
 //       --changed <ref>: only the halves the change since <ref> can affect (see affected()).
-//       CI on main always runs everything.
+//       CI on main always runs everything. In CI a failed step's whole output is printed too.
 //   node tools/work.mjs digest [--staged | <commit>]
 //       what changed, without the diff: each file's lines added and removed, and the functions,
 //       types and constants the change touched (tools/symbols.py). With no argument, the
@@ -54,7 +54,7 @@ const PARSE = {
   }),
   // `error[E0382]: message` or `error: message`, then ` --> file:line:col`.
   clippy: (lines) => lines.flatMap((l, i) => {
-    const m = /^(?:error|warning)(?:\[\w+\])?: (.+)$/.exec(l);
+    const m = /^error(?:\[\w+\])?: (.+)$/.exec(l);
     if (!m || /^(could not compile|aborting|build failed)/.test(m[1]) || /generated \d+ warning/.test(m[1])) return [];
     const where = lines.slice(i + 1, i + 4).map((x) => /^\s*--> (.+)$/.exec(x)).find(Boolean);
     return [`${where ? `${where[1]}: ` : ''}${m[1]}`];
@@ -86,13 +86,14 @@ export function summary(name, out) {
   return { spec: 'spec ok', clippy: 'clippy clean', typecheck: 'types ok' }[name] || `${name} ok`;
 }
 
-function failures(step, out) {
-  // Colour codes (CI forces them) would hide FAIL lines from the patterns below.
-  const lines = out.replace(/\u001b\[[0-9;]*m/g, '').split('\n');
+export function failures(step, out) {
+  const lines = out.split('\n');
   const found = (PARSE[step] ? PARSE[step](lines) : []).map((f) => cut(f));
   if (found.length) return [...new Set(found)];
-  const last = lines.map((l) => l.trim()).filter(Boolean);
-  return [cut(last.find((l) => /error|refuse|fail|panick/i.test(l) && !/\b0 failed/.test(l)) || last.at(-1) || 'no output')];
+  // Nothing recognised: a step stops where it fails, so its last lines say why. Searching for the first
+  // "fail" would find an earlier part's "0 failed".
+  const last = lines.filter((l) => l.trim());
+  return last.length ? [`no failure recognised; the last lines were:\n  ${last.slice(-15).map((l) => cut(l)).join('\n  ')}`] : ['no output'];
 }
 
 /**
@@ -157,6 +158,8 @@ function check(flags) {
     if (!r.ok) {
       save();
       const f = failures(name, r.out);
+      // target/check.txt is lost with a CI runner: the job log is all that is left to read.
+      if (process.env.CI) console.log(`::group::full output of ${name}\n${r.out}\n::endgroup::`);
       console.log(`failed: ${name}: ${f.slice(0, 5).join('\n  ')}${f.length > 5 ? `\n  and ${f.length - 5} more` : ''}\nmore: target/check.txt`);
       return false;
     }
