@@ -9,6 +9,7 @@ runs:
         cache: npm
         cache-dependency-path: app/package-lock.json
 
-    - name: Install wasm-bindgen-cli
-      shell: bash
-      run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+    # A prebuilt binary, checked against a recorded hash: compiling it took minutes in every job.
+    - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+      with:
+        tool: wasm-bindgen@0.2.130

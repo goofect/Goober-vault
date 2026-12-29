@@ -63,7 +63,7 @@ the manifest format is in [Extensions and CLI](spec/extensions-and-cli.md).
 
 | What | Command |
 | --- | --- |
-| Run every check, print one line | `node tools/work.mjs check [--quick] [--budget] [--only <step>]`; the full output is in `target/check.txt` |
+| Run every check, print one line | `node tools/work.mjs check [--quick] [--budget] [--only <step>]`; the full output is in `target/check.txt`, and CI prints a failed step's output in the job log |
 | What a change touched, without the diff | `node tools/work.mjs digest [--staged \| <commit>]` |
 | Read one function or type, not the file | `python tools/symbols.py outline <file>` or `python tools/symbols.py read <name> [file]` |
 

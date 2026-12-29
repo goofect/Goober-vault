@@ -9,9 +9,10 @@ first time.
 **From GitHub Actions (no tools needed).** Open the repository's Actions tab, pick the
 `release` workflow, choose Run workflow, and download the `notes-<platform>` artifact
 when it finishes. Pushing a tag such as `v0.1.0` also attaches the installers to a draft
-GitHub release. Either way, the run first does every check in `checks.yml` on that commit and
-builds nothing if one fails. It then installs and starts each installer on a fresh runner
-(`tools/smoke-installers.mjs`), and makes the draft release only if that passes.
+GitHub release. Either way, every check in `checks.yml` must already have passed on that commit
+(on `main`, or in a manual `checks` run), or nothing is built. The run then installs and starts
+each installer on a fresh runner (`tools/smoke-installers.mjs`), and makes the draft release only
+if that passes.
 
 **Build it yourself.** Needs Rust (rustup.rs), Node 24 or newer, and
 `cargo install wasm-bindgen-cli --version 0.2.130 --locked`. Then, from the repository root:

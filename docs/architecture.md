@@ -1,7 +1,7 @@
 # Architecture
 
 How the code is put together today, and where a new feature goes. Read this with
-[AGENTS.md](../AGENTS.md) (how to work) and use [the doc index](README.md) to find the rules
+[AGENTS.md](../AGENTS.md) (how to work) and use its topic table to find the rules
 of one topic. [The rulebook](implementation-roadmap.md) says what the app must do; if this
 page disagrees with the code, the code is right and this page is the bug.
 

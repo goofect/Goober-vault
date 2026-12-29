@@ -2,8 +2,9 @@
 
 The rulebook lists four gates that block a release. Gates 1 to 3 run in CI as the
 `release-gates` job in `.github/workflows/checks.yml`, and the required `checks` job fails when
-they fail. The `release` workflow runs all of `checks.yml` on the commit first and builds no
-installer unless it passes. Gate 4 cannot run in CI.
+they fail. The `release` workflow builds no installer for a tag or a manual run unless all of
+`checks.yml` has already passed on that exact commit (a run on `main` or a manual run; a pull
+request's run does not count). Gate 4 cannot run in CI.
 
 | Gate | What it checks | Where |
 | --- | --- | --- |

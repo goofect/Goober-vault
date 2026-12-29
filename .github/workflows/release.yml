@@ -3,12 +3,15 @@ name: release
 # Builds installers for Windows, macOS and Linux.
 #   - Run it by hand (Actions > release > Run workflow): installers are attached to the run as artifacts.
 #   - Push a tag like v0.1.0: the same installers are also attached to a draft GitHub release.
-# Either way, every job in checks.yml must pass on that commit first, or nothing is built.
+# Either way, checks.yml must already have passed on that exact commit, or nothing is built.
 # Each installer is then installed and started on a fresh machine (tools/smoke-installers.mjs);
 # the draft release is made only if that passes too.
+#   - A push to main only builds: it fills the Rust cache that tag and manual runs restore, which
+#     is what keeps them short.
 on:
   workflow_dispatch:
   push:
+    branches: [main]
     tags: ["v*"]
 
 concurrency:
@@ -19,8 +22,28 @@ permissions:
   contents: read
 
 jobs:
+  # checks.yml runs on every commit that reaches main: require that run instead of repeating it.
   checks:
-    uses: ./.github/workflows/checks.yml
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      actions: read
+      checks: read
+    steps:
+      - name: Every check passed on this commit
+        if: github.event_name != 'push' || github.ref != 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Not a pull request's run: that one tested the merge with its base, not this commit.
+          id=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow checks.yml --commit "$GITHUB_SHA" \
+            --json databaseId,event -q 'map(select(.event != "pull_request"))[0].databaseId // empty')
+          if [ -z "$id" ]; then
+            echo "::error::checks.yml has not run on $GITHUB_SHA. Run it (Actions > checks > Run workflow), then re-run this job."
+            exit 1
+          fi
+          # Waits for a run that is still going, and fails if it failed.
+          gh run watch "$id" --repo "$GITHUB_REPOSITORY" --interval 30 --exit-status > /dev/null
 
   build:
     needs: checks
@@ -34,9 +57,11 @@ jobs:
           - name: macos-arm64
             os: macos-latest
             args: ""
+          # Cross-compiled: the Intel runner takes about three times as long to build.
           - name: macos-x64
-            os: macos-15-intel
-            args: ""
+            os: macos-latest
+            args: "--target x86_64-apple-darwin"
+            target: x86_64-apple-darwin
           - name: windows-x64
             os: windows-latest
             args: ""
@@ -51,11 +76,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: stable
-          targets: wasm32-unknown-unknown
+          targets: wasm32-unknown-unknown,${{ matrix.target }}
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: ${{ hashFiles('Cargo.toml') }}
+          # Both macOS builds run on the same runner type: the name keeps their caches apart.
+          key: ${{ matrix.name }}-${{ hashFiles('Cargo.toml') }}
           workspaces: |
             . -> target
             app/wasm/comrak -> ../../target
@@ -73,6 +99,7 @@ jobs:
 
       # Installers ship only the dependency versions that were committed.
       - name: Cargo.lock is current
+        shell: bash # Windows runners default to PowerShell, which has no /dev/null
         run: cargo metadata --locked --format-version 1 > /dev/null
 
       - name: Build installers
@@ -83,7 +110,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p installers
-          find target/release/bundle -not -path '*/tools/*' -type f \
+          find "target/${{ matrix.target }}/release/bundle" -not -path '*/tools/*' -type f \
             \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.dmg' \
                -o -name '*.msi' -o -name '*-setup.exe' \) -exec cp {} installers/ \;
           ls -l installers
@@ -98,6 +125,7 @@ jobs:
   # A separate job, so the installers meet a machine without the build's packages.
   smoke:
     needs: build
+    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
     strategy:
       fail-fast: false
       matrix:

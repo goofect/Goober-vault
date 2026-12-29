@@ -1,7 +1,7 @@
 // node tools/work.test.mjs: which halves of the check a change runs, and what a step reports.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { halves, summary } from './work.mjs';
+import { failures, halves, summary } from './work.mjs';
 
 assert.deepEqual(halves(['crates/core/src/index.rs']), { rust: true, ui: false });
 assert.deepEqual(halves(['app/src/App.tsx']), { rust: false, ui: true });
@@ -27,4 +27,9 @@ const workflow = fs.readFileSync(new URL('../.github/workflows/checks.yml', impo
 const skipped = [...workflow.matchAll(/binary\(=(\w+)\)/g)].map((m) => m[1]);
 assert.ok(skipped.length, 'checks.yml names the gate binaries it leaves to release-gates');
 for (const name of skipped) assert.match(workflow, new RegExp(`cargo test -p notes-core --test ${name}\\b`), name);
+// `npm test` runs the wasm crate's tests before vitest: their "0 failed" is not the failure.
+const unknown = failures('ui tests', 'test result: ok. 3 passed; 0 failed\n\nUnhandled Rejection: boom\n');
+assert.match(unknown[0], /Unhandled Rejection: boom/);
+// A build script's warning is not why clippy failed.
+assert.deepEqual(failures('clippy', 'warning: failed to parse serde attribute\n\nerror: needless borrow\n --> a.rs:1:2\n'), ['a.rs:1:2: needless borrow']);
 console.log('work test passed');
