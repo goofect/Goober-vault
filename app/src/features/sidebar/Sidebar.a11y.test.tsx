@@ -75,6 +75,16 @@ describe("sidebar view tabs", () => {
     expect(root.querySelector(".vault-switch")!.getAttribute("title")).toBe("Vault\nOpen another folder (Ctrl+O)");
   });
 
+  it("offers a new note and the command palette beside the folder's name", () => {
+    setState({ info: { name: "Vault", root: "/v", note_count: 0, scan_ms: 0 } as never, entries: [] });
+    mount(() => <Sidebar />);
+    const names = () => [...root.querySelectorAll(".sidebar-head .icon-button")].map((button) => button.getAttribute("aria-label"));
+    expect(names()).toEqual(["New note", "Open command palette"]);
+    setState("readOnly", true);
+    expect(names()).toEqual(["Open command palette"]);
+    setState("readOnly", false);
+  });
+
   it("ties each tab to one panel named by the chosen tab (REQ-EDT-02)", () => {
     setState({ info: { name: "Vault", root: "/v", note_count: 0, scan_ms: 0 } as never, sidebarView: "files", entries: [], current: null });
     mount(() => <Sidebar />);

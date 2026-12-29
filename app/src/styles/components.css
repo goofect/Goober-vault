@@ -87,6 +87,11 @@
     background: var(--surface-base);
     color: var(--text-primary);
   }
+  /* The palette is a field and its list: its title and the field's name are for screen readers. */
+  [data-part="palette"] > :is(h2, label) { @apply sr-only; }
+  [data-part="palette"] > input:where([type="search"]) { border-width: 0 0 2px; border-color: var(--border-subtle); border-radius: 0; background: transparent; }
+  /* The line under the field is its focus mark; the clear outline shows in a forced-colors mode. */
+  [data-part="palette"] > input:focus-visible { border-color: var(--accent); outline: 2px solid transparent; }
   [data-part="palette-options"] { max-height: 50vh; overflow: auto; margin-top: calc(2 * var(--space)); }
   [data-part="palette-option"] {
     display: flex;
@@ -103,7 +108,7 @@
   }
   [data-part="palette-option"][aria-selected="true"] {
     background: var(--selection);
-    outline: 1px solid var(--accent);
+    outline: 1px solid transparent; /* shows in a forced-colors mode, which drops the fill */
     font-weight: 600;
   }
   [data-part="palette-icon"] { display: grid; flex: none; align-self: center; width: var(--icon-size); color: var(--text-secondary); }
