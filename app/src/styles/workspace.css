@@ -171,15 +171,15 @@
   .workspace-board-scroll { @apply flex min-h-0 min-w-0 flex-1 flex-col overflow-auto; padding: var(--space); }
   /* No taller than the panel, so each column scrolls its own cards under its heading. */
   .workspace-board-columns { @apply flex w-max flex-auto items-stretch; min-block-size: calc(6 * var(--row-height)); gap: calc(2 * var(--space)); }
-  .workspace-board-column { @apply flex min-h-0 flex-col overflow-hidden; inline-size: calc(40 * var(--space)); min-inline-size: calc(28 * var(--space)); border: var(--border-width) solid var(--border-subtle); background: var(--surface-elevated); color: var(--text-primary); }
-  .workspace-board-heading { @apply m-0 flex shrink-0 items-baseline justify-between; gap: var(--space); padding: calc(2 * var(--space)); border-bottom: var(--border-width) solid var(--border-subtle); font-size: var(--label-size); }
+  .workspace-board-column { @apply flex min-h-0 flex-col overflow-hidden; inline-size: calc(40 * var(--space)); min-inline-size: calc(28 * var(--space)); border-radius: var(--radius); background: var(--surface-elevated); color: var(--text-primary); }
+  .workspace-board-heading { @apply m-0 flex shrink-0 items-baseline justify-between; gap: var(--space); padding: calc(2 * var(--space)); font-size: var(--label-size); }
   .workspace-board-group-label { min-inline-size: 0; overflow-wrap: anywhere; }
   .workspace-board-count { @apply shrink-0 whitespace-nowrap; color: var(--text-secondary); font-size: var(--label-size); font-variant-numeric: tabular-nums; }
   .workspace-board-cards { @apply min-h-0 flex-1 overflow-hidden; --workspace-board-card-height: calc(4 * var(--row-height)); }
   .workspace-board-list { @apply relative h-full min-h-0 overflow-auto; background: var(--surface-elevated); }
   .workspace-board-list:focus-visible { outline: var(--focus-ring); outline-offset: calc(-1 * var(--border-width)); }
   .workspace-board-canvas { @apply relative min-w-full; }
-  .workspace-board-card { @apply absolute flex flex-col overflow-hidden text-left; inset-block-start: 0; inset-inline: var(--space); gap: var(--space); box-sizing: border-box; height: calc(var(--workspace-board-card-height) - var(--space)); padding: var(--space); border: var(--border-width) solid var(--border-subtle); background: var(--surface-base); color: var(--text-primary); cursor: pointer; }
+  .workspace-board-card { @apply absolute flex flex-col overflow-hidden text-left; inset-block-start: 0; inset-inline: var(--space); gap: var(--space); box-sizing: border-box; height: calc(var(--workspace-board-card-height) - var(--space)); padding: var(--space); border: var(--border-width) solid var(--border-subtle); border-radius: var(--radius-small); background: var(--surface-base); color: var(--text-primary); cursor: pointer; }
   .view-block-static-board .workspace-board-card { cursor: default; }
   /* Each column remembers a card; only the column with the focus shows it. */
   .workspace-board-list:focus-within .workspace-board-card[aria-selected="true"] { background: var(--selection); box-shadow: inset var(--border-width) 0 var(--accent); }
@@ -292,15 +292,14 @@
   /* The header and every row are separate grids, so their tracks must come from the panel's width
      alone. Sized to its own words, each row would set its own columns. */
   .query-table-header {
-    @apply sticky top-0 z-[3] box-border grid w-full border-b border-line bg-bg-raised;
+    @apply sticky top-0 z-[3] box-border grid w-full border-b border-line bg-bg;
     min-width: min-content;
     border-inline-start: 2px solid transparent; /* a row's rule stripe, so columns line up */
   }
   .query-table-header-cell {
-    @apply flex min-w-0 items-center overflow-hidden whitespace-nowrap font-semibold text-fg;
+    @apply flex min-w-0 items-center overflow-hidden whitespace-nowrap font-semibold text-fg-muted;
     padding-inline: var(--table-cell-padding);
     height: calc(var(--row-height) + var(--table-header-extra-height));
-    border-right: var(--border-width) solid var(--border-subtle);
   }
   /* text-overflow does nothing on a flex container, so the words sit in their own box. */
   .query-table-text { @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap; }
@@ -315,14 +314,13 @@
     padding-inline: var(--table-cell-padding);
     height: var(--row-height);
     border-bottom: var(--border-width) solid var(--border-subtle);
-    border-right: var(--border-width) solid var(--border-subtle);
   }
   .query-table-pinned {
     @apply sticky left-0;
     background: var(--surface-base);
     box-shadow: var(--border-width) 0 var(--border-subtle);
   }
-  .query-table-header-cell.query-table-pinned { z-index: 4; background: var(--surface-elevated); }
+  .query-table-header-cell.query-table-pinned { z-index: 4; background: var(--surface-base); }
   .query-table-header-cell.query-table-sortable { cursor: pointer; }
   .query-table-cell.query-table-pinned { cursor: pointer; }
   .query-table-header-cell[aria-selected="true"] { outline: var(--focus-ring); outline-offset: var(--focus-inset); }
@@ -347,7 +345,7 @@
     grid-template-columns: minmax(8rem, 0.8fr) minmax(0, 1.2fr);
     min-height: var(--list-row-height);
   }
-  .query-list-option[aria-selected="true"] { background: var(--selection); box-shadow: inset 3px 0 var(--accent); }
+  .query-list-option[aria-selected="true"] { background: var(--selection); box-shadow: inset 3px 0 var(--accent); border-radius: var(--radius-small); }
   .query-list-entry-cell { @apply flex min-w-0 flex-col overflow-hidden; }
   .query-list-entry { @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap font-semibold; }
   .query-list-path { @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-label text-fg-muted; }
@@ -372,7 +370,7 @@
     grid-template-columns: 1.25rem minmax(8rem, 0.8fr) minmax(0, 1.2fr);
     height: var(--tree-row-height);
   }
-  .query-tree-item[aria-selected="true"] { background: var(--selection); box-shadow: inset 3px 0 var(--accent); }
+  .query-tree-item[aria-selected="true"] { background: var(--selection); box-shadow: inset 3px 0 var(--accent); border-radius: var(--radius-small); }
   .query-tree-disclosure { @apply text-center text-fg-muted; }
   /* One line each: a folder or field that does not fit wraps out of sight whole, never as a fragment.
      The marks after the name stay in view, and the name gives way to them. */

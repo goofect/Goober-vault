@@ -80,6 +80,7 @@ export interface EditorHooks {
   /** Saves pasted and dropped images; without it they are refused. */
   images?: ImageInsertHooks;
   taskStatuses?: PreviewHooks["taskStatuses"];
+  missingLinks?: PreviewHooks["missingLinks"];
   /** Draws a fenced `view` block (REQ-VUE-11); see `PreviewHooks.viewBlock`. */
   viewBlock?(from: () => number, body: string, container: HTMLElement, changed: () => void): () => void;
   /** Draws a fenced `view` block read-only from a saved file; see `PreviewHooks`. */
@@ -315,6 +316,7 @@ export function noteEditorExtensions(hooks: EditorHooks): Extension[] {
       image: hooks.image,
       sanitize: hooks.sanitize,
       taskStatuses: hooks.taskStatuses,
+      missingLinks: hooks.missingLinks,
       viewBlock: hooks.viewBlock,
       staticViewBlock: hooks.staticViewBlock,
     }),
