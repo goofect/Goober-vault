@@ -210,7 +210,7 @@ fn read_below(
     };
     // The source of a table is told below it, inside its frame.
     let mut left_out = Vec::new();
-    while captioned && lines.last().is_some_and(&whole) {
+    while captioned && lines.last().is_some_and(whole) {
         left_out.extend(lines.pop()?.members);
     }
     members.retain(|i| !left_out.contains(i));
