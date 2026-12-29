@@ -87,11 +87,12 @@ export function summary(name, out) {
 }
 
 function failures(step, out) {
-  const lines = out.split('\n');
+  // Colour codes (CI forces them) would hide FAIL lines from the patterns below.
+  const lines = out.replace(/\u001b\[[0-9;]*m/g, '').split('\n');
   const found = (PARSE[step] ? PARSE[step](lines) : []).map((f) => cut(f));
   if (found.length) return [...new Set(found)];
   const last = lines.map((l) => l.trim()).filter(Boolean);
-  return [cut(last.find((l) => /error|refuse|fail|panick/i.test(l)) || last.at(-1) || 'no output')];
+  return [cut(last.find((l) => /error|refuse|fail|panick/i.test(l) && !/\b0 failed/.test(l)) || last.at(-1) || 'no output')];
 }
 
 /**
