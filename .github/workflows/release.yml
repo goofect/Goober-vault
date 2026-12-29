@@ -73,6 +73,7 @@ jobs:
 
       # Installers ship only the dependency versions that were committed.
       - name: Cargo.lock is current
+        shell: bash # Windows runners default to PowerShell, which has no /dev/null
         run: cargo metadata --locked --format-version 1 > /dev/null
 
       - name: Build installers
