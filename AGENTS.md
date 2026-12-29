@@ -13,7 +13,7 @@ A desktop notes app for Obsidian-compatible Markdown vaults.
 ## Start here
 
 1. [`docs/architecture.md`](docs/architecture.md): how the code is laid out, how data flows, and the steps for adding a feature.
-2. [`docs/README.md`](docs/README.md): which file answers which question.
+2. The table under "Source of truth" below: which file answers which question.
 3. The `INV-*` invariants and the `REQ-*` rules of your topic in the rulebook. Do not read the whole rulebook.
 
 ## Source of truth
