@@ -40,41 +40,101 @@ fn joined(rules: &[Rule]) -> Vec<Rule> {
     out
 }
 
-/// Replaces the characters of each ruled table with one that holds its rows and cells.
-pub(crate) fn fold_tables(slots: &mut [Option<Glyph>], rules: &[Rule]) {
+/// Replaces the characters of each ruled table with one that holds its rows and cells. A
+/// table that fills a page `sideways` may run on to the next, and then has no last line.
+pub(crate) fn fold_tables(slots: &mut [Option<Glyph>], rules: &[Rule], sideways: bool) {
     let mut bars = joined(rules);
     let mut tries = 0;
     while let Some(&first) = bars.first() {
-        let (group, rest): (Vec<Rule>, Vec<Rule>) = bars
+        let (mut group, rest): (Vec<Rule>, Vec<Rule>) = bars
             .into_iter()
             .partition(|o| (o.x0 - first.x0).abs() < 3.0 && (o.x1 - first.x1).abs() < 3.0);
         bars = rest;
+        let foot = slots.iter().flatten().map(|g| g.y).fold(f64::MIN, f64::max) + 1.0;
+        let last = group[group.len() - 1];
+        if sideways && foot - last.y > MIN_WIDTH && caption_above(slots, &group[0]).is_some() {
+            group.push(Rule { y: foot, ..last });
+        }
         let mut top = 0;
         while top + 1 < group.len() {
-            // Of two tables one above the other, each has more columns than both read as one.
-            let mut best: Option<(usize, Found)> = None;
-            for bottom in (top + 1..group.len()).rev() {
-                tries += 1;
-                if tries > MAX_TRIES {
-                    return;
-                }
-                if let Some(found) = read(slots, &group[top..=bottom])
-                    && best.as_ref().is_none_or(|(_, most)| found.0 > most.0)
-                {
-                    best = Some((bottom, found));
-                }
+            let mut best = widest(slots, &group[top..], &mut tries);
+            // The caption of a table is not its first row.
+            if caption_above(slots, &group[top + 1]).is_some_and(|y| y > group[top].y)
+                && let Some(found) = widest(slots, &group[top + 1..], &mut tries)
+            {
+                top += 1;
+                best = Some(found);
+            }
+            if tries > MAX_TRIES {
+                return;
             }
             let mut next = top + 1;
-            if let Some((bottom, (_, members, table))) = best {
+            if let Some((bars, (_, members, table))) = best {
                 for &i in &members {
                     slots[i] = None;
                 }
                 slots[members[0]] = Some(table);
-                next = bottom;
+                next = top + bars;
             }
             top = next;
         }
     }
+}
+
+/// The table that starts at the first of `bars`, and how many bars down it ends. Of two
+/// tables one above the other, each has more columns than both read as one.
+fn widest(slots: &[Option<Glyph>], bars: &[Rule], tries: &mut usize) -> Option<(usize, Found)> {
+    let mut best: Option<(usize, Found)> = None;
+    for bottom in (1..bars.len()).rev() {
+        *tries += 1;
+        if *tries > MAX_TRIES {
+            return None;
+        }
+        if let Some(found) = read(slots, &bars[..=bottom])
+            && best.as_ref().is_none_or(|(_, most)| found.0 > most.0)
+        {
+            best = Some((bottom, found));
+        }
+    }
+    best
+}
+
+/// Where the caption right above a line is, such as `Table 1  Alpha by group`.
+fn caption_above(slots: &[Option<Glyph>], first: &Rule) -> Option<f64> {
+    let above: Vec<usize> = (0..slots.len())
+        .filter(|&i| {
+            slots[i].as_ref().is_some_and(|g| {
+                (first.x0 - 3.0..=first.x1 + 3.0).contains(&g.middle())
+                    && (first.y - g.size * 8.0..=first.y).contains(&g.y)
+            })
+        })
+        .collect();
+    let mut below = first.y;
+    for line in lines(slots, &above, std::slice::from_ref(first))
+        .iter()
+        .rev()
+    {
+        if below - line.y > line.size * 2.5 {
+            return None;
+        }
+        below = line.y;
+        if is_caption(slots, line) {
+            return Some(line.y);
+        }
+    }
+    None
+}
+
+fn is_caption(slots: &[Option<Glyph>], line: &Line) -> bool {
+    let text = layout(line.members.iter().filter_map(|&i| slots[i].as_ref()));
+    let mut words = text.split_whitespace();
+    let numeral = |word: &str| {
+        word.contains(|c: char| c.is_ascii_digit()) || word.chars().all(|c| "IVX.".contains(c))
+    };
+    words
+        .next()
+        .is_some_and(|word| word.eq_ignore_ascii_case("table"))
+        && words.next().is_some_and(numeral)
 }
 
 /// How many columns a table has, the characters in it, and what replaces them.
@@ -84,17 +144,25 @@ type Found = (usize, Vec<usize>, Glyph);
 fn read(slots: &[Option<Glyph>], bars: &[Rule]) -> Option<Found> {
     // A heading over several columns may have a line of its own under it, so the reading
     // that finds the most columns is taken.
+    let captioned = caption_above(slots, bars.first()?).is_some();
     (0..bars.len().min(4) - 1)
         .rev()
-        .filter_map(|bands| read_below(slots, bars, bands))
+        .flat_map(|bands| [(bands, false), (bands, true)])
+        .filter(|&(_, captioned_reading)| captioned || !captioned_reading)
+        .filter_map(|(bands, captioned)| read_below(slots, bars, bands, captioned))
         .max_by_key(|(columns, ..)| *columns)
 }
 
 /// The same, with the text above the line numbered `bands` as the heading.
-fn read_below(slots: &[Option<Glyph>], bars: &[Rule], bands: usize) -> Option<Found> {
+fn read_below(
+    slots: &[Option<Glyph>],
+    bars: &[Rule],
+    bands: usize,
+    captioned: bool,
+) -> Option<Found> {
     let (first, last) = (bars.first()?, bars.last()?);
     let at = |i: usize| slots[i].as_ref();
-    let members: Vec<usize> = (0..slots.len())
+    let mut members: Vec<usize> = (0..slots.len())
         .filter(|&i| {
             at(i).is_some_and(|g| {
                 (first.x0 - 3.0..=first.x1 + 3.0).contains(&g.middle())
@@ -103,7 +171,7 @@ fn read_below(slots: &[Option<Glyph>], bars: &[Rule], bands: usize) -> Option<Fo
             })
         })
         .collect();
-    let lines = lines(slots, &members, bars);
+    let mut lines = lines(slots, &members, bars);
     // The heading may span columns, and so may a line that is all one piece.
     let heading = |line: &Line| line.band < bands;
     let width = first.x1 - first.x0;
@@ -118,15 +186,44 @@ fn read_below(slots: &[Option<Glyph>], bars: &[Rule], bands: usize) -> Option<Fo
         spans.sort_by(|a, b| a.0.total_cmp(&b.0));
         spans
     };
-    let whole = |line: &Line| {
+    // How far the line runs, when it is all one piece.
+    let piece = |line: &Line| {
         let spans = ink(line);
         let mut end = spans[0].1;
-        spans.iter().all(|span| {
+        let one = spans.iter().all(|span| {
             let near = span.0 - end < line.size * 0.7;
             end = end.max(span.1);
             near
-        }) && end - spans[0].0 > width * 0.4
+        });
+        one.then(|| (spans[0].0, end))
     };
+    let whole = |line: &Line| {
+        piece(line).is_some_and(|(from, to)| {
+            to - from > width * 0.4
+            // Under a caption, this is a cell that runs on below the first column.
+            && !(captioned && from > first.x0 + width * 0.1)
+        })
+    };
+    // A name for the rows below it, which may run on over the next column.
+    let named = |line: &Line| {
+        captioned && piece(line).is_some_and(|(from, _)| from < first.x0 + width * 0.1)
+    };
+    // The source of a table is told below it, inside its frame.
+    let mut left_out = Vec::new();
+    while captioned && lines.last().is_some_and(&whole) {
+        left_out.extend(lines.pop()?.members);
+    }
+    members.retain(|i| !left_out.contains(i));
+    // Never over a table already read, or on into the next one.
+    let other = members
+        .iter()
+        .any(|&i| at(i).is_some_and(|g| g.text.contains(TABLE)))
+        || lines
+            .iter()
+            .any(|line| line.band > 0 && is_caption(slots, line));
+    if other {
+        return None;
+    }
     let body: Vec<&Line> = lines.iter().filter(|line| !heading(line)).collect();
     let rows: Vec<&&Line> = body.iter().filter(|line| !whole(line)).collect();
     if rows.len() < 2 || rows.len() * 10 < body.len() * 6 {
@@ -140,10 +237,11 @@ fn read_below(slots: &[Option<Glyph>], bars: &[Rule], bands: usize) -> Option<Fo
         return None;
     }
     let size = rows.iter().map(|line| line.size).fold(0.0, f64::max);
+    let parted: Vec<&&Line> = rows.iter().copied().filter(|line| !named(line)).collect();
     let gaps = gutters(
-        rows.iter().flat_map(|line| ink(line)).collect(),
+        parted.iter().flat_map(|line| ink(line)).collect(),
         // With few rows, the spaces between words line up by chance.
-        size * match rows.len() {
+        size * match parted.len() {
             0..4 => 1.5,
             4..10 => 0.7,
             _ => 0.4,
@@ -154,7 +252,14 @@ fn read_below(slots: &[Option<Glyph>], bars: &[Rule], bands: usize) -> Option<Fo
     }
     let cells: Vec<Vec<String>> = lines
         .iter()
-        .map(|line| cells(slots, line, &gaps, heading(line) || whole(line)))
+        .map(|line| {
+            cells(
+                slots,
+                line,
+                &gaps,
+                heading(line) || whole(line) || named(line),
+            )
+        })
         .collect();
     let body_cells = || {
         lines
@@ -209,7 +314,7 @@ fn read_below(slots: &[Option<Glyph>], bars: &[Rule], bands: usize) -> Option<Fo
     // Two columns of references do not line up, so few of their lines are side by side.
     let shortest = (0..=gaps.len()).map(length).min()?;
     let wordy = prose * 10 > rows.len() * 3 || (rows.len() >= 15 && shortest >= 25);
-    if (!ruled && wordy) || (bars.len() == 2 && longest > 12 && !figures) {
+    if !captioned && ((!ruled && wordy) || (bars.len() == 2 && longest > 12 && !figures)) {
         return None;
     }
     let table = rows_of(&lines, &cells, ruled);
@@ -221,7 +326,10 @@ fn read_below(slots: &[Option<Glyph>], bars: &[Rule], bands: usize) -> Option<Fo
         .collect();
     let all = full.len() * (gaps.len() + 1);
     let filled: usize = full.iter().sum();
-    if full.len() < 2 || filled * 10 < all * 6 || (full.len() == 2 && filled < all) {
+    if full.len() < 2
+        || filled * 10 < all * if captioned { 3 } else { 6 }
+        || (full.len() == 2 && filled < all)
+    {
         return None;
     }
     let mut text = format!("\n\n{TABLE}");
@@ -346,7 +454,15 @@ fn cells(slots: &[Option<Glyph>], line: &Line, gaps: &[f64], spans: bool) -> Vec
 }
 
 fn number(cell: &str) -> bool {
-    cell.contains(|c: char| c.is_ascii_digit()) && !cell.contains(char::is_alphabetic)
+    let mut words = cell.split_whitespace();
+    let digits = |word: &str| word.contains(|c: char| c.is_ascii_digit());
+    let bare = |word: &str| !word.contains(char::is_alphabetic);
+    // `0.136 s` is one too.
+    let unit = |word: &str| word.chars().filter(|c| c.is_alphabetic()).count() <= 3;
+    match (words.next(), words.next(), words.next()) {
+        (Some(value), Some(name), None) if digits(value) && bare(value) => unit(name),
+        _ => digits(cell) && bare(cell),
+    }
 }
 
 /// Puts the lines of a cell that runs over several back into one row.
@@ -381,7 +497,18 @@ fn rows_of(lines: &[Line], cells: &[Vec<String>], ruled: bool) -> Vec<Vec<String
                     || rows.last().is_some_and(|row| {
                         row[1..].iter().any(|cell| !cell.is_empty()) && line.x > start + 3.0
                     }));
-            banded || !ruled && !named && !goes_on && (apart || numbers || starts && !spaced)
+            // Figures under figures are rows even inside one frame. In parentheses they go
+            // with those above.
+            let under = cells[at][1..]
+                .iter()
+                .zip(&cells[at - 1][1..])
+                .filter(|(cell, above)| number(cell) && number(above) && !cell.starts_with('('))
+                .count();
+            let both_named = starts && !cells[at - 1][0].is_empty();
+            let stacked = under > 1 || under == 1 && both_named;
+            banded
+                || stacked
+                || !ruled && !named && !goes_on && (apart || numbers || starts && !spaced)
         };
         match rows.last_mut() {
             Some(row) if !new => {

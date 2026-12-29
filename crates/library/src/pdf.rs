@@ -1055,4 +1055,128 @@ mod tests {
         join_broken_words(&mut pages);
         assert!(pages[0].contains("a zetaup"), "{}", pages[0]);
     }
+
+    /// The rows of the tables on a page, each as its cells joined by `|`.
+    fn rows(html: &str) -> Vec<String> {
+        html.split("<tr><td>")
+            .skip(1)
+            .map(|row| {
+                let row = row.split("</td></tr>").next().unwrap_or_default();
+                row.replace("</td><td>", "|").replace('\n', "/")
+            })
+            .collect()
+    }
+
+    fn level(x0: i32, x1: i32, y: i32) -> String {
+        format!("{x0} {y} m {x1} {y} l S\n")
+    }
+
+    #[test]
+    fn a_caption_lets_a_table_hold_long_cells_that_run_on() {
+        let lines = level(72, 400, 702) + &level(72, 400, 610);
+        let cells = [
+            (72, 690, "Alpha"),
+            (150, 690, "The first of the entries, told at some length"),
+            (160, 678, "and then told over a further line of the cell"),
+            (160, 666, "and over yet another line of the same cell"),
+            (160, 654, "and to the end of it on a line of its own"),
+            (72, 642, "Beta"),
+            (150, 642, "The second of the entries, told at some length"),
+            (72, 630, "Gamma"),
+            (150, 630, "The third"),
+        ];
+        let caption = placed(&[(72, 710, "Table 1  Entries by group")]);
+        let (html, _) = page_of(format!("{caption}{lines}{}", placed(&cells)));
+        let found = rows(&html);
+        assert_eq!(found.len(), 3, "{html}");
+        assert!(found[0].starts_with("Alpha|The first"), "{html}");
+        assert!(found[0].ends_with("on a line of its own"), "{html}");
+        // Without the caption the same page could be anything.
+        let (html, _) = page_of(format!("{lines}{}", placed(&cells)));
+        assert!(!html.contains("<table"), "{html}");
+    }
+
+    #[test]
+    fn a_sideways_table_that_runs_on_to_the_next_page_needs_no_last_line() {
+        let mut stream = String::new();
+        for x in [100, 120] {
+            stream += &format!("{x} 100 m {x} 500 l S\n");
+        }
+        let mut put = |x: i32, y: i32, text: &str| {
+            stream += &format!("BT /F1 10 Tf 0 1 -1 0 {x} {y} Tm ({text}) Tj ET\n");
+        };
+        put(92, 100, "Table 2  Continued");
+        put(114, 100, "Item");
+        put(114, 300, "Status");
+        for row in 0..8 {
+            put(134 + row * 14, 100, "Alpha");
+            put(134 + row * 14, 300, "open");
+        }
+        let (html, _) = page_of(stream);
+        let found = rows(&html);
+        assert_eq!(found.len(), 9, "{html}");
+        assert_eq!(found[1], "Alpha|open");
+    }
+
+    #[test]
+    fn figures_set_apart_by_wide_letter_spacing_are_not_one_number() {
+        let (_, text) = page_of("BT /F1 10 Tf 25 Tc 72 700 Td (101) Tj ET\n".to_owned());
+        assert!(text.contains("1 0 1"), "{text}");
+        // Tracking still is.
+        let (_, text) = page_of("BT /F1 10 Tf 3 Tc 72 700 Td (WORD) Tj ET\n".to_owned());
+        assert!(text.contains("WORD"), "{text}");
+    }
+
+    #[test]
+    fn the_strokes_of_a_map_leave_room_for_the_lines_of_a_table() {
+        let map = "300 300 m 300 301 l S\n".repeat(6000);
+        let lines = level(72, 360, 702) + &level(72, 360, 684) + &level(72, 360, 650);
+        let (html, _) = page_of(format!("{map}{lines}{}", placed(&TABLE)));
+        assert_eq!(rows(&html).len(), 3, "{html}");
+    }
+
+    #[test]
+    fn two_ruled_tables_in_one_frame_keep_a_row_for_each_line() {
+        let mut stream: String = [702, 684, 650, 632, 598]
+            .iter()
+            .map(|y| level(72, 360, *y))
+            .collect();
+        stream += &placed(&TABLE);
+        let lower: Vec<_> = TABLE.iter().map(|&(x, y, t)| (x, y - 52, t)).collect();
+        stream += &placed(&lower);
+        let (html, _) = page_of(stream);
+        let found = rows(&html);
+        assert_eq!(found.len(), 6, "{html}");
+        assert_eq!(found[2], "Beta|closed|7");
+    }
+
+    #[test]
+    fn a_table_does_not_run_on_past_the_caption_of_the_next() {
+        let mut stream: String = [702, 684, 650, 610, 592, 558]
+            .iter()
+            .map(|y| level(72, 360, *y))
+            .collect();
+        stream += &placed(&TABLE);
+        stream += &placed(&[(72, 620, "Table 2  More of them")]);
+        let lower: Vec<_> = TABLE.iter().map(|&(x, y, t)| (x, y - 92, t)).collect();
+        stream += &placed(&lower);
+        let (html, _) = page_of(stream);
+        assert_eq!(html.matches("<table>").count(), 2, "{html}");
+        assert!(
+            rows(&html).iter().all(|row| !row.contains("More")),
+            "{html}"
+        );
+    }
+
+    #[test]
+    fn a_fraction_in_a_box_is_still_a_fraction() {
+        let boxes = "80 670 60 40 re S\n".repeat(3);
+        let (_, text) = page_of(format!(
+            "{boxes}{}{}{}",
+            placed(&[(98, 695, "C")]),
+            level(90, 112, 690),
+            placed(&[(91, 680, "k+1")])
+        ));
+        assert!(text.contains("C/(k+1)"), "{text}");
+    }
 }

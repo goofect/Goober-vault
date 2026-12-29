@@ -55,6 +55,9 @@ const VECTOR: char = '\u{effa}';
 /// More lines than this on a page are drawings, not fraction bars or tables.
 const MAX_RULES: usize = 1000;
 const MAX_SEGMENTS: usize = 5000;
+const MIN_SEGMENT: f64 = 2.0;
+/// Stands for when the edge of a frame was drawn.
+const FRAME: usize = usize::MAX;
 /// The most characters on one page; a dense page of print has about ten thousand.
 const MAX_PAGE_GLYPHS: usize = 200_000;
 /// Past this a page is not searched for fractions, and past the second a side is not one.
@@ -96,7 +99,7 @@ impl Glyph {
 #[derive(Clone, Copy)]
 pub(crate) struct Rule {
     /// How many characters had been drawn before it.
-    at: usize,
+    pub at: usize,
     pub x0: f64,
     pub x1: f64,
     pub y: f64,
@@ -156,7 +159,9 @@ impl PageText {
     }
 
     fn segment(&mut self, a: (f64, f64), b: (f64, f64)) {
-        if self.segments.len() < MAX_SEGMENTS {
+        // The strokes of a map would use up the room for the lines of a table.
+        let long = (a.0 - b.0).abs().max((a.1 - b.1).abs()) >= MIN_SEGMENT;
+        if long && self.segments.len() < MAX_SEGMENTS {
             self.segments.push((self.glyphs.len(), a, b));
         }
     }
@@ -177,7 +182,7 @@ impl PageText {
                     y: (a.1 + b.1) / 2.0,
                 })
             })
-            .filter(|rule| rule.x1 - rule.x0 >= 2.0)
+            .filter(|rule| rule.x1 - rule.x0 >= MIN_SEGMENT)
             .collect()
     }
 
@@ -193,13 +198,14 @@ impl PageText {
             let rules = self.rules(turn);
             let mut bars: Vec<Rule> = rules
                 .iter()
-                .filter(|rule| rule.x1 - rule.x0 <= 300.0)
+                // The frame around a box is not a fraction bar, nor a line of a table.
+                .filter(|rule| rule.at != FRAME && rule.x1 - rule.x0 <= 300.0)
                 .take(MAX_RULES)
                 .copied()
                 .collect();
             fold_fractions(&mut slots, &mut bars);
             fold_brackets(&mut slots);
-            fold_tables(&mut slots, &rules);
+            fold_tables(&mut slots, &rules, turn != 0);
         }
         tidy(&layout(edges_apart(slots.iter().flatten().collect())))
     }
@@ -425,14 +431,15 @@ fn edge(lines: impl Iterator<Item = (f64, f64)>) -> Option<f64> {
 
 /// Settles what the spacing after each letter is. It is tracking, and part of the letter, or
 /// a spaced-out heading reads as several words. But some typesetters give every letter a wide
-/// spacing and pull it back between the letters of a word: then what is left is a space.
+/// spacing and pull it back between the letters of a word: then what is left is a space. So is
+/// a spacing wider than a letter, which sets the figures of a table apart.
 fn settle_spacing(glyphs: &mut [Glyph]) {
     for run in glyphs.chunk_by_mut(|a, b| a.y == b.y && (a.spacing - b.spacing).abs() < 0.001) {
         let pulled_back = run[0].spacing > run[0].size * 0.2
             && run
                 .windows(2)
                 .any(|pair| (pair[1].x - pair[0].end).abs() < pair[0].size * 0.1);
-        if pulled_back {
+        if pulled_back || run[0].spacing > run[0].size {
             // What follows each gap is measured for a space, as if it began a new word.
             run.iter_mut().skip(1).for_each(|g| g.word_start = true);
         } else {
@@ -450,7 +457,9 @@ fn stamp(line: &str) -> bool {
         [.., date, time, "AM" | "PM", "Page", number]
             if date.matches('/').count() == 2
                 && time.contains(':')
-                && number.bytes().all(|b| b.is_ascii_digit())
+                && (number.bytes().all(|b| b.is_ascii_digit())
+                    // The pages before the first are numbered in roman figures.
+                    || number.bytes().all(|b| b"ivxlc".contains(&b)))
     )
 }
 
@@ -896,8 +905,7 @@ impl OutputDev for PageText {
                     let (a, b) = (place(ctm, x, y), place(ctm, x + width, y + height));
                     // The frame around a table.
                     for y in [a.1, b.1] {
-                        // Never a fraction bar, so it counts as drawn far from any text.
-                        self.segments.push((usize::MAX, (a.0, y), (b.0, y)));
+                        self.segments.push((FRAME, (a.0, y), (b.0, y)));
                     }
                     from = None;
                 }
@@ -1011,6 +1019,7 @@ mod tests {
     #[test]
     fn only_a_typesetters_stamp_is_a_stamp() {
         assert!(stamp("b_C  1/2/05  10:19 AM  Page 4"));
+        assert!(stamp("b_fm  1/2/05  3:58 PM  Page xliv"));
         assert!(!stamp("Meet at 10:19 AM on Page 324"));
     }
 
