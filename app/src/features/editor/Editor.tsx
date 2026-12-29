@@ -26,7 +26,7 @@ import { followNoteRuleStyles, followOwnRuleStyles, liveBlockEnd, type OwnRuleSt
 import { closeLookPanel, hasOwnColors, hasOwnFont, hasOwnPaper, lookOf, lookPanelFor, openLookPanel } from "../looks/looks";
 import { RuleDiagnostics } from "./RuleDiagnostics";
 import { onAppearanceChange } from "../../state/appearance";
-import { setState } from "../../state/vault";
+import { isRelativeLink, setState } from "../../state/vault";
 import { composing } from "../../ime";
 
 export interface EditorProps {
@@ -122,6 +122,7 @@ export function Editor(props: EditorProps) {
   let unregisterFocus: (() => void) | undefined;
   /** The vault's status map (D15), as the index holds it. */
   const [taskStatuses, setTaskStatuses] = createSignal<readonly TaskStatusDefinition[]>();
+  let missingLinks: ReadonlySet<string> = new Set();
   let currentTheme = document.documentElement.dataset.theme;
   onAppearanceChange(() => {
     view?.requestMeasure();
@@ -196,6 +197,7 @@ export function Editor(props: EditorProps) {
       failed: (message) => props.onAttachmentError?.(message),
     } : undefined,
     taskStatuses,
+    missingLinks: () => missingLinks,
   })];
 
   function makeBuffer(): EditorBuffer {
@@ -408,6 +410,20 @@ export function Editor(props: EditorProps) {
   createEffect(on(() => props.indexVersion, () => void session()?.recheckRemoved(), { defer: true }));
   createEffect(on(() => session()?.path(), () => view && checkTitle(), { defer: true }));
   createEffect(on(taskStatuses, () => view?.dispatch({ effects: redrawTasks.of(null) })));
+  // Links that name no file are drawn dashed. The index says which, after each save.
+  createEffect(on(() => [session()?.path(), props.indexVersion] as const, async ([path]) => {
+    if (!path) return;
+    let found: ReadonlySet<string> = new Set();
+    try {
+      found = new Set((await host.linkOutgoing(path)).filter((l) => l.missing && !isRelativeLink(l.path)).map((l) => l.target));
+    } catch {
+      // No answer: nothing is marked. The links panel reports a failed read.
+    }
+    if (session()?.path() !== path) return;
+    const changed = found.size !== missingLinks.size || [...found].some((target) => !missingLinks.has(target));
+    missingLinks = found;
+    if (changed) view?.dispatch({ effects: redrawTasks.of(null) });
+  }));
   // A stale parse (null) keeps the view widgets, mapped through the edits, until the next
   // one (D146). Only a switch to another session clears them.
   createEffect((previous: EditorSession | null) => {
