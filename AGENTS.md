@@ -13,7 +13,7 @@ A desktop notes app for Obsidian-compatible Markdown vaults.
 ## Start here
 
 1. [`docs/architecture.md`](docs/architecture.md): how the code is laid out, how data flows, and the steps for adding a feature.
-2. The table under "Source of truth" below: which file answers which question.
+2. The tables below: "Source of truth" and "Where each topic is specified".
 3. The `INV-*` invariants and the `REQ-*` rules of your topic in the rulebook. Do not read the whole rulebook.
 
 ## Source of truth
@@ -29,6 +29,24 @@ A desktop notes app for Obsidian-compatible Markdown vaults.
 | `docs/status.md` | What is built, for each requirement |
 
 If two files disagree, contracts win on exact values and the rulebook wins on everything else. Report the disagreement. `D#` numbers in comments name past decisions whose log is only in Git history.
+
+### Where each topic is specified
+
+| Topic | Read |
+| --- | --- |
+| Vault layout, index, sync folders | [spec/storage-and-sync.md](docs/spec/storage-and-sync.md) |
+| Block IDs and the catalog | [spec/identity-and-catalog.md](docs/spec/identity-and-catalog.md), [spec/device-retirement.md](docs/spec/device-retirement.md) |
+| Writing to a note safely, block moves | [spec/patching-and-moves.md](docs/spec/patching-and-moves.md) |
+| Properties, scopes, schemas | [spec/properties-and-schemas.md](docs/spec/properties-and-schemas.md) |
+| Relations, concepts, mappings | [spec/ontology-and-relations.md](docs/spec/ontology-and-relations.md) |
+| Formulas and views | [spec/queries-and-views.md](docs/spec/queries-and-views.md) |
+| Editor, inspector, Markdown syntax | [spec/editor-and-inspector.md](docs/spec/editor-and-inspector.md), [obsidian-syntax.md](docs/obsidian-syntax.md) |
+| Layouts, themes, styling | [spec/workbench-and-styling.md](docs/spec/workbench-and-styling.md), [free-form-css.md](docs/free-form-css.md) |
+| Encyclopedia Library and PDF conversion | [encyclopedia-library.md](docs/encyclopedia-library.md) |
+| Extensions and the CLI | [spec/extensions-and-cli.md](docs/spec/extensions-and-cli.md) |
+| Real-time collaboration and canvas | [spec/canvas-and-collaboration.md](docs/spec/canvas-and-collaboration.md) |
+
+Running and shipping: [development.md](docs/development.md) (setup and commands), [release-gates.md](docs/release-gates.md), [install.md](docs/install.md) (for people installing the app).
 
 Before changing code, read the invariants and the rules of the topic you are working in.
 
