@@ -16,7 +16,7 @@ use crate::source::{ImportedArticle, OutgoingLink};
 
 /// Bumped when the schema or what a pass stores changes; an index with another version
 /// is deleted and rebuilt.
-pub const INDEX_VERSION: u32 = 1;
+pub const INDEX_VERSION: u32 = 2;
 /// The passes, in order (spec section 6).
 pub const PASS_TITLES: u8 = 1;
 pub const PASS_LEADS: u8 = 2;
@@ -54,9 +54,15 @@ CREATE INDEX IF NOT EXISTS aliases_norm ON aliases(norm_alias);
 CREATE INDEX IF NOT EXISTS aliases_article ON aliases(article_id);
 CREATE TABLE IF NOT EXISTS redirects(
   entry_key TEXT NOT NULL REFERENCES entries(key) ON DELETE CASCADE,
+  source_id TEXT NOT NULL,
+  norm_source TEXT NOT NULL,
   alias TEXT NOT NULL,
-  norm_target TEXT NOT NULL
+  target TEXT NOT NULL,
+  norm_target TEXT NOT NULL,
+  dst_id INTEGER
 );
+CREATE INDEX IF NOT EXISTS redirects_source ON redirects(source_id);
+CREATE INDEX IF NOT EXISTS redirects_norm_source ON redirects(norm_source);
 CREATE TABLE IF NOT EXISTS article_targets(
   src_id INTEGER NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
   by_title INTEGER NOT NULL,
@@ -275,21 +281,41 @@ impl WorkIndex {
         Ok(true)
     }
 
-    pub fn insert_redirect(&self, entry_key: &str, alias: &str, target: &str) -> Result<()> {
+    pub fn insert_redirect(
+        &self,
+        entry_key: &str,
+        source_id: &str,
+        alias: &str,
+        target: &str,
+    ) -> Result<()> {
         self.connection.execute(
-            "INSERT INTO redirects(entry_key, alias, norm_target) VALUES (?1, ?2, ?3)",
-            params![entry_key, alias, fold(target)],
+            "INSERT INTO redirects(entry_key, source_id, norm_source, alias, target, norm_target)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                entry_key,
+                source_id,
+                fold(source_id),
+                alias,
+                target,
+                fold(target)
+            ],
         )?;
         Ok(())
     }
 
-    /// Turns every redirect whose target exists into an alias of that target.
+    /// Turns every redirect whose target exists into an alias of that one article: the
+    /// exact ID first, then the first that matches folded.
     pub fn apply_redirects(&self) -> Result<()> {
-        self.connection
-            .execute("DELETE FROM aliases WHERE redirect = 1", [])?;
+        self.connection.execute_batch(
+            "DELETE FROM aliases WHERE redirect = 1;
+             UPDATE redirects SET dst_id = coalesce(
+               (SELECT id FROM articles WHERE article_id = redirects.target),
+               (SELECT id FROM articles WHERE norm_article_id = redirects.norm_target
+                ORDER BY id LIMIT 1));",
+        )?;
         let mut statement = self
             .connection
-            .prepare("SELECT r.alias, a.id FROM redirects r JOIN articles a ON a.norm_article_id = r.norm_target")?;
+            .prepare("SELECT alias, dst_id FROM redirects WHERE dst_id IS NOT NULL")?;
         let rows: Vec<(String, i64)> = statement
             .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
             .collect::<rusqlite::Result<_>>()?;
@@ -300,6 +326,22 @@ impl WorkIndex {
             insert.execute(params![rowid, alias, fold(&alias)])?;
         }
         Ok(())
+    }
+
+    /// The article a redirect with this name leads to.
+    fn redirected(&self, column: &str, value: &str) -> Result<Option<ArticleRow>> {
+        Ok(self
+            .connection
+            .query_row(
+                &format!(
+                    "SELECT {ARTICLE_COLUMNS} FROM articles WHERE id =
+                     (SELECT dst_id FROM redirects WHERE {column} = ?1 AND dst_id IS NOT NULL
+                      LIMIT 1)"
+                ),
+                [value],
+                article_row,
+            )
+            .optional()?)
     }
 
     /// Articles waiting for `pass`, oldest first: `(rowid, entry_key)`.
@@ -403,6 +445,11 @@ impl WorkIndex {
                JOIN articles a ON t.by_title = 0 AND a.norm_article_id = t.norm_target
                WHERE a.id != t.src_id;
              INSERT OR IGNORE INTO article_links(src_id, dst_id)
+               SELECT t.src_id, r.dst_id FROM article_targets t
+               JOIN redirects r ON r.rowid = (SELECT rowid FROM redirects
+                 WHERE norm_source = t.norm_target AND dst_id IS NOT NULL LIMIT 1)
+               WHERE t.by_title = 0 AND r.dst_id != t.src_id;
+             INSERT OR IGNORE INTO article_links(src_id, dst_id)
                SELECT t.src_id, a.id FROM article_targets t
                JOIN articles a ON t.by_title = 1 AND a.norm_title = t.norm_target
                WHERE a.id != t.src_id;
@@ -435,8 +482,8 @@ impl WorkIndex {
             .optional()?)
     }
 
-    /// Finds an article by ID: exact, then folded, then by the last segment as a title
-    /// or alias (spec section 8, "falling back to title").
+    /// Finds an article by ID: exact, then as a redirect's name, then both folded, then by
+    /// the last segment as a title or alias (spec section 8, "falling back to title").
     pub fn find_article(&self, article_id: &str) -> Result<Option<ArticleRow>> {
         let exact = self
             .connection
@@ -448,6 +495,9 @@ impl WorkIndex {
             .optional()?;
         if exact.is_some() {
             return Ok(exact);
+        }
+        if let Some(row) = self.redirected("source_id", article_id)? {
+            return Ok(Some(row));
         }
         let folded = self
             .connection
@@ -461,6 +511,9 @@ impl WorkIndex {
             .optional()?;
         if folded.is_some() {
             return Ok(folded);
+        }
+        if let Some(row) = self.redirected("norm_source", &fold(article_id))? {
+            return Ok(Some(row));
         }
         let title = article_id.rsplit('/').next().unwrap_or(article_id);
         Ok(self.titled(&fold(title), 1)?.into_iter().next())

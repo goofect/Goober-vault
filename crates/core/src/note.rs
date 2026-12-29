@@ -3,7 +3,7 @@
 //! Every read returns a `Revision`: the size, the modification time and a BLAKE3 hash of
 //! the exact bytes. The hash decides; mtime is only a hint. A save names the revision it
 //! was based on, and is refused as a conflict if the file on disk no longer matches it.
-//! The full contract, including external changes, is in docs/save-contract.md.
+//! The full contract, including external changes, is in docs/spec/patching-and-moves.md.
 
 use std::borrow::Cow;
 use std::fs::{self, File, OpenOptions};

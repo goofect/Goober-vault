@@ -66,6 +66,12 @@ pub fn normalize(path: &str) -> Option<String> {
     if path.starts_with('/') || path.contains('\0') || has_drive_prefix(&path) {
         return None;
     }
+    normalize_name(&path)
+}
+
+/// `normalize` for names that never reach the file system (ZIM entries): a title such as
+/// `Q: A` is not a drive, and a backslash is part of the name.
+pub fn normalize_name(path: &str) -> Option<String> {
     let mut parts: Vec<&str> = Vec::new();
     for part in path.split('/') {
         match part {
@@ -88,6 +94,32 @@ fn has_drive_prefix(path: &str) -> bool {
 /// `base_dir`. Query and fragment are dropped. URLs with a scheme, network paths (`//`),
 /// and anything that leaves the root give `None`.
 pub fn resolve(base_dir: &str, reference: &str) -> Option<String> {
+    resolve_with(base_dir, reference, normalize)
+}
+
+/// The path a link leads to and the article ID there. With `exact` names (ZIM) the path is
+/// the ID.
+pub fn link_target(
+    base_dir: &str,
+    id_root: &str,
+    reference: &str,
+    exact: bool,
+) -> Option<(String, String)> {
+    if exact {
+        let path = resolve_with(base_dir, reference, normalize_name)?;
+        Some((path.clone(), path))
+    } else {
+        let path = resolve(base_dir, reference)?;
+        let id = article_id(id_root, &path);
+        Some((path, id))
+    }
+}
+
+fn resolve_with(
+    base_dir: &str,
+    reference: &str,
+    normalize: fn(&str) -> Option<String>,
+) -> Option<String> {
     let reference = reference.trim();
     if reference.starts_with("//") || reference.starts_with("\\\\") || has_scheme(reference) {
         return None;

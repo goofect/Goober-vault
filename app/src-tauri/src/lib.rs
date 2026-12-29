@@ -737,6 +737,7 @@ pub fn run(started: Instant) {
             commands::lookup::html_sanitize,
             commands::library::library_list,
             commands::library::library_inspect,
+            commands::library::library_convert_pdf,
             commands::library::library_add_work,
             commands::library::library_set_enabled,
             commands::library::library_set_priority,

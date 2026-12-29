@@ -1,5 +1,5 @@
 //! `notes index rebuild` reads device-local vocabulary packs like a session does (roadmap
-//! section 5, ADR A001), so a CLI rebuild no longer drops pack concepts.
+//! section 5), so a CLI rebuild no longer drops pack concepts.
 
 use std::fs;
 use std::process::Command;

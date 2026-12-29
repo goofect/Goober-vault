@@ -4,6 +4,9 @@
 
 mod epub;
 mod folder;
+mod zim;
+mod zim_file;
+pub(crate) mod zim_write;
 
 use std::path::Path;
 
@@ -14,6 +17,7 @@ use crate::error::{Error, Result};
 
 pub use epub::EpubSource;
 pub use folder::FolderSource;
+pub use zim::ZimSource;
 
 /// The most bytes one article file may hold.
 pub const MAX_ENTRY_BYTES: u64 = 32 * 1024 * 1024;
@@ -31,6 +35,7 @@ pub enum SourceFormat {
     /// A folder of Markdown or HTML files.
     Folder,
     Epub,
+    Zim,
 }
 
 impl SourceFormat {
@@ -38,6 +43,7 @@ impl SourceFormat {
         match self {
             Self::Folder => "folder",
             Self::Epub => "epub",
+            Self::Zim => "zim",
         }
     }
 
@@ -45,6 +51,7 @@ impl SourceFormat {
         match value {
             "folder" => Some(Self::Folder),
             "epub" => Some(Self::Epub),
+            "zim" => Some(Self::Zim),
             _ => None,
         }
     }
@@ -103,6 +110,8 @@ pub struct RawDocument {
     pub html: String,
     pub dir: String,
     pub id_root: String,
+    /// Names are used as they are (ZIM), see `paths::link_target`.
+    pub exact_names: bool,
 }
 
 pub trait Source: Send {
@@ -139,12 +148,12 @@ pub fn open(path: &Path) -> Result<Box<dyn Source>> {
         .map(str::to_ascii_lowercase);
     match extension.as_deref() {
         Some("epub") => Ok(Box::new(EpubSource::open(path)?)),
-        Some("zim") => Err(Error::UnsupportedSource(
-            "ZIM archives are not supported yet; their reader is still being chosen".into(),
+        Some("zim") => Ok(Box::new(ZimSource::open(path)?)),
+        Some("pdf") => Err(Error::UnsupportedSource(
+            "convert the PDF to a ZIM file first".into(),
         )),
-        Some("pdf") => Err(Error::UnsupportedSource("PDF import is deferred".into())),
         _ => Err(Error::UnsupportedSource(
-            "add a folder of Markdown or HTML files, or an EPUB file".into(),
+            "add a folder of Markdown or HTML files, an EPUB file or a ZIM file".into(),
         )),
     }
 }
@@ -192,13 +201,11 @@ pub(crate) fn article_from_html(
     dir: &str,
     id_root: &str,
     fallback_title: &str,
+    exact_names: bool,
 ) -> ImportedArticle {
     let facts = crate::html::extract(html);
-    let redirect_to = facts
-        .refresh
-        .as_deref()
-        .and_then(|target| crate::paths::resolve(dir, target))
-        .map(|path| crate::paths::article_id(id_root, &path));
+    let target = |href: &str| crate::paths::link_target(dir, id_root, href, exact_names);
+    let redirect_to = facts.refresh.as_deref().and_then(target).map(|(_, id)| id);
     let title = facts
         .heading
         .clone()
@@ -207,9 +214,16 @@ pub(crate) fn article_from_html(
     let outgoing_links = facts
         .links
         .iter()
-        .filter_map(|href| crate::paths::resolve(dir, href))
-        .filter(|path| crate::paths::is_article_path(path))
-        .map(|path| OutgoingLink::Article(crate::paths::article_id(id_root, &path)))
+        .filter_map(|href| target(href))
+        // A ZIM page has no extension to go by, so anything but an image may be a page.
+        .filter(|(path, _)| {
+            if exact_names {
+                crate::paths::image_type(path).is_none()
+            } else {
+                crate::paths::is_article_path(path)
+            }
+        })
+        .map(|(_, id)| OutgoingLink::Article(id))
         .collect();
     ImportedArticle {
         article_id,

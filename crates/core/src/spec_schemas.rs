@@ -94,8 +94,8 @@ struct Example {
 }
 
 fn appendix_b_examples() -> Vec<Example> {
-    let roadmap = fs::read_to_string(repo_root().join("docs/archive/legacy-roadmap-D1-D157.md"))
-        .expect("the roadmap is readable");
+    let roadmap = fs::read_to_string(repo_root().join("spec/fixtures/appendix-b.md"))
+        .expect("the examples are readable");
     let start = roadmap.find("\n## Appendix B").expect("Appendix B exists");
     let end = roadmap[start..]
         .find("\n## Appendix C")

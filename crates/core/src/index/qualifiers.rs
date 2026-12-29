@@ -194,7 +194,7 @@ pub(super) fn refresh_qualifiers(tx: &Transaction<'_>, vault: &Vault) -> rusqlit
     Ok(())
 }
 
-/// Resolves a link-valued qualifier to an entity (docs/adr/A004): a note by the same resolver
+/// Resolves a link-valued qualifier to an entity: a note by the same resolver
 /// relations use, or the anchored block after `#^`, or else a declared concept written as
 /// `scheme:id`. Anything else stays unresolved, which is NULL, never a guess.
 struct LinkResolver<'a> {

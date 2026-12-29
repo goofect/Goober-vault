@@ -83,6 +83,18 @@ pub(crate) async fn library_inspect(
     .await
 }
 
+/// Writes a ZIM file beside a PDF the person picked, and returns its path.
+#[tauri::command]
+pub(crate) async fn library_convert_pdf(
+    path: String,
+    picked: State<'_, crate::picked::Picked>,
+) -> HostResult<String> {
+    picked.require(&path)?;
+    let zim =
+        spawn_blocking(move || notes_library::convert_pdf(std::path::Path::new(&path))).await??;
+    Ok(zim.display().to_string())
+}
+
 #[tauri::command]
 pub(crate) async fn library_add_work(
     path: String,

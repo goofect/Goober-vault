@@ -1,6 +1,6 @@
 // What the editor needs from the host: the agreed note read/check/save commands.
 // The editor depends on this narrow interface (so tests can fake it); `hostBackend`
-// adapts the Host API client. Requirements still open: docs/editor-host-contract.md.
+// adapts the Host API client. Requirements still open: docs/spec/editor-and-inspector.md.
 
 import { host } from "../../host";
 import type {

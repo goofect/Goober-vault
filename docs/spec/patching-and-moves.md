@@ -2,6 +2,18 @@
 
 How the `PAT` rules of [the rulebook](../implementation-roadmap.md#pat-patching-and-moves) behave. This file adds formats and edge cases, not rules. The code is mainly `crates/core/src/source_offset.rs`, `metadata/patching.rs`, `block_ops.rs` with `block_ops/`, and `constructors.rs`.
 
+## Saving and external changes
+
+Code: `crates/core/src/note.rs`, run by `VaultSession` in `session.rs`; Host API `note_read`, `note_check`, `note_save`, `note_save_edits`.
+
+- A revision is the byte length, modification time and BLAKE3 hash of the file. Only the hash compares. Invalid UTF-8 comes back with replacement characters and `lossy: true`.
+- A save compares the disk with `base.hash` (downloading an evicted note), writes a temporary file beside the note with the same permissions, checks the revision again and renames over it. Either mismatch returns `conflict` and writes nothing. An outside writer can still slip in between the last check and the rename.
+- A save is committed by the file write. If recording block identities then fails, it still reports `saved` and an `index_failed` event follows. Indexing is queued directly, not left to the watcher.
+- Outside edits are input: the worker reconciles by hash, indexes the new revision and emits `file_changed`. The app never rewrites the file.
+- A rename is journaled in the per-user vault folder (`journal/rename.json`). Each rewrite is a revision-checked save, a changed note is skipped and reported, an interrupted rename rolls forward at the next open, and `rename_undo` reverses the last one (`ops.rs`).
+- A block move waits for the index before looking up `[[Source#^id]]` referrers, and sweeps for remaining links afterwards. A referrer written by another process at that moment can keep pointing at the old note.
+- Creating never overwrites. `path_trash` moves to the vault's `.trash/`.
+
 ## Offsets
 
 Rules: REQ-PAT-01 and REQ-PAT-02.
@@ -14,7 +26,7 @@ Rules: REQ-PAT-03, REQ-PAT-06, REQ-PAT-11, REQ-PAT-12, REQ-PAT-15, REQ-PAT-17 an
 
 The patcher edits spans of the source instead of rewriting the file, so comments, quoting and order survive. It refuses cases it cannot edit safely, such as removing a list item that shares an anchor. Making a block linkable is refused when the marker would not be read as that block's anchor, as on a list item that ends in a code fence.
 
-The corpus for YAML edits covers colons, leading zeros and tabs; YAML 1.1 booleans (`yes`, `no`, `on`, `off`); multiple documents (`---`, `...`); custom tags (`!expr`); anchors and aliases, with a budget on alias expansion; non-string keys (`true: true`); flow and block lists; and wikilink lists in frontmatter. The library comparison is in [yaml-corpus.md](../spikes/yaml-corpus.md): the benchmark pair is `yamlpath` with `yamlpatch` (`1.32.0`) against `oneyaml` (`1.2.0`), with `yaml-edit`, `noyalib` and `yaml-rt-core` (`0.3.2`) as baselines. Archived `serde_yaml`, unmaintained `yaml-rust` (`RUSTSEC-2024-0320`) and the deprecated `serde_yml` shim are excluded.
+The corpus for YAML edits covers colons, leading zeros and tabs; YAML 1.1 booleans (`yes`, `no`, `on`, `off`); multiple documents (`---`, `...`); custom tags (`!expr`); anchors and aliases, with a budget on alias expansion; non-string keys (`true: true`); flow and block lists; and wikilink lists in frontmatter. For the [library comparison](#yaml-writer-spike), the benchmark pair is `yamlpath` with `yamlpatch` (`1.32.0`) against `oneyaml` (`1.2.0`), with `yaml-edit`, `noyalib` and `yaml-rt-core` (`0.3.2`) as baselines. Archived `serde_yaml`, unmaintained `yaml-rust` (`RUSTSEC-2024-0320`) and the deprecated `serde_yml` shim are excluded.
 
 The Comrak cases that need fixtures are autocompleted table cell `sourcepos`, a same-line `$$...$$` breaking the wikilinks after it, and several frontmatter wikilinks, which need a YAML list.
 
@@ -59,3 +71,11 @@ A template is expanded by replacing `{{slug}}`, `{{title}}` and `{{property}}` w
 Comrak builds a whole tree at once (`typed_arena` and `RefCell`), so it is not incremental. `try_parse_document` checks for cancellation every 256 steps. Versions are in the rulebook's dependency baseline.
 
 Comrak does not close front matter on the line right after the opening one, so the two fences of an empty block reach it as blank lines of the same length. Offsets are unchanged.
+
+## YAML writer spike
+
+Status: not run. No results exist yet. The question: which YAML writer preserves the bytes
+outside the edited key across a messy frontmatter corpus. Candidates: `yaml-edit`, `noyalib`,
+`oneyaml`, and `yamlpath` with `yamlpatch`. For each, apply one key edit to every file of a
+corpus of neutral-name frontmatter (comments, anchors, flow style, odd quoting, CRLF, BOM),
+compare every untouched byte, and record pass or fail per file here.

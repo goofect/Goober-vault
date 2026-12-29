@@ -1,5 +1,4 @@
-//! `[[` completion offers declared concepts beside notes (REQ-ONT-20;
-//! docs/adr/A007): homonym labels from one or more schemes, alt labels, and vocabulary packs.
+//! `[[` completion offers declared concepts beside notes (REQ-ONT-20): homonym labels from one or more schemes, alt labels, and vocabulary packs.
 
 use super::*;
 

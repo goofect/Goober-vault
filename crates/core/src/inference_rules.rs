@@ -6,7 +6,7 @@
 //!   `propagate_qualifiers` (read by `predicates.rs`, which calls [`parse_chain`] here).
 //! - `.notes-app/rules/*.toml`: `[[derive_edge]]` entries, loaded by [`InferenceRules`].
 //!
-//! The formats are recorded in `docs/adr/A003-inference-rules.md`. A rule that is malformed or
+//! A rule that is malformed or
 //! over a limit is skipped as a whole with a diagnostic; the rest still load.
 
 use std::collections::BTreeSet;
@@ -29,7 +29,7 @@ pub struct DeriveEdge {
     pub steps: Vec<Step>,
     pub propagate_qualifiers: Vec<String>,
     /// A formula over the source note's own properties; the rule fires for a source only
-    /// when it is `true` (docs/adr/A006).
+    /// when it is `true`.
     pub when: Option<String>,
     pub path: String,
     pub line: u32,

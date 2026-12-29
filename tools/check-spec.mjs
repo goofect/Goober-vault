@@ -1,4 +1,4 @@
-// Keeps the rulebook, the status file and the legacy ID map consistent.
+// Keeps the rulebook, and the status file consistent.
 //
 //   node tools/check-spec.mjs [--strict-sections] [--warnings]
 //       Prints each problem and exits 1 when there is an error. Section-number citations of the
@@ -14,10 +14,9 @@
 //   - a `verified` row is for an approved or provisional rule; every `backticked` or "quoted" name
 //     in its evidence is a test that exists (see test-index.mjs), at least one of them backticked,
 //     and it names every test and release gate that the rule's "Done when" line names;
-//   - no doc or source file outside the archive cites a requirement that does not exist;
+//   - no doc or source file cites a requirement that does not exist;
 //   - links in topic specs resolve;
-//   - docs/archive/legacy-id-map.md has one row for each of D1 to D157, with a target that exists;
-//   - no file outside the archive cites a roadmap section number.
+//   - no file cites a roadmap section number.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -26,19 +25,17 @@ import { indexTests } from './test-index.mjs';
 
 export const ROADMAP = 'docs/implementation-roadmap.md';
 export const STATUS = 'docs/status.md';
-export const LEGACY_MAP = 'docs/archive/legacy-id-map.md';
 /** `{ "highest": { "<TOPIC>": <last number issued> }, "retired": ["REQ-..."] }` */
 export const REGISTRY = 'tools/req-ids.json';
 export const STATES = ['verified', 'built', 'not built', 'waiting'];
-export const LAST_LEGACY_ID = 157;
 
 const REQ_ID = /^REQ-[A-Z]{3}-\d{2,}$/;
 const REQ_ANY = /REQ-[A-Z]{3}-\d+/g;
 const APPROVAL = /^(approved|provisional|deferred|gated by \S.*)$/;
-/** Places that may cite section numbers: the archive keeps old text, and the plans are dated records. */
-const EXEMPT = [/^docs\/archive\//, /^docs\/superpowers\//, /^tools\/check-spec(\.test)?\.mjs$/];
-/** Places whose REQ citations are not checked: old text, this check's own fixtures, and the registry. */
-const UNCHECKED_CITES = [/^docs\/archive\//, /^tools\/check-spec(\.test)?\.mjs$/, /^tools\/req-ids\.json$/];
+/** Places that may cite section numbers: this check's own patterns and fixtures. */
+const EXEMPT = [/^tools\/check-spec(\.test)?\.mjs$/];
+/** Places whose REQ citations are not checked: this check's own fixtures, and the registry. */
+const UNCHECKED_CITES = [/^tools\/check-spec(\.test)?\.mjs$/, /^tools\/req-ids\.json$/];
 const MIN_RULE_WORDS = 6;
 
 /** A GitHub-style anchor for a heading's text. */
@@ -212,14 +209,14 @@ function checkRegistry(text, ids, errors) {
   return gone;
 }
 
-/** Every REQ citation in docs and source names a requirement. ADRs may also name retired ones. */
-function checkCitations(files, rulebook, ids, retired, errors) {
+/** Every REQ citation in docs and source names a requirement. */
+function checkCitations(files, rulebook, ids, errors) {
   for (const [file, text] of Object.entries({ ...files, [ROADMAP]: rulebook })) {
     if (UNCHECKED_CITES.some((re) => re.test(file)) || !text) continue;
     const lines = file.endsWith('.md') ? proseLines(text) : text.split('\n').map((line, i) => [i + 1, line]);
     for (const [no, line] of lines) {
       for (const [id] of line.matchAll(REQ_ANY)) {
-        if (ids.has(id) || (retired.has(id) && file.startsWith('docs/adr/'))) continue;
+        if (ids.has(id)) continue;
         errors.push(`${file}:${no}: cites ${id}, which is not in ${ROADMAP}`);
       }
     }
@@ -241,32 +238,6 @@ function checkTopicLinks(files, errors) {
       }
     }
   }
-}
-
-function checkLegacyMap(legacyMap, ids, files, errors) {
-  const exists = (p) => p in files || Object.keys(files).some((f) => f.startsWith(`${p.replace(/\/$/, '')}/`));
-  const rows = new Map();
-  for (const { no, cells } of tableRows(legacyMap, /^D\d+$/)) {
-    const n = Number(cells[0].slice(1));
-    const at = `${LEGACY_MAP}:${no}: ${cells[0]}`;
-    if (n < 1 || n > LAST_LEGACY_ID) errors.push(`${at}: legacy IDs run from D1 to D${LAST_LEGACY_ID}`);
-    if (rows.has(n)) errors.push(`${at}: listed twice (duplicate row)`);
-    rows.set(n, cells);
-    const targets = (cells[1] || '').split(/[,;]/).map((t) => t.trim().replace(/^`|`$/g, '')).filter(Boolean);
-    if (!targets.length) errors.push(`${at}: no new home`);
-    for (const t of targets) {
-      if (/^REQ-/.test(t)) {
-        if (!ids.has(t)) errors.push(`${at}: ${t} is not a requirement in ${ROADMAP}`);
-      } else if (/^A\d{3}$/.test(t)) {
-        if (!Object.keys(files).some((f) => f.startsWith(`docs/adr/${t}-`))) errors.push(`${at}: no ADR file docs/adr/${t}-*.md`);
-      } else if (!exists(t.split('#')[0])) {
-        errors.push(`${at}: ${t} does not exist`);
-      }
-    }
-  }
-  const missing = [];
-  for (let n = 1; n <= LAST_LEGACY_ID; n++) if (!rows.has(n)) missing.push(`D${n}`);
-  if (missing.length) errors.push(`${LEGACY_MAP}: missing rows for ${missing.slice(0, 12).join(', ')}${missing.length > 12 ? `, and ${missing.length - 12} more` : ''}`);
 }
 
 const CITES = [
@@ -292,11 +263,11 @@ function checkSections(files, rulebook, found) {
 }
 
 /**
- * @param {{ rulebook: string, status: string, legacyMap: string, files?: Record<string, string>, strictSections?: boolean }} input
+ * @param {{ rulebook: string, status: string, files?: Record<string, string>, strictSections?: boolean }} input
  *   `files` maps repo paths to text (an empty string for a file that is not text).
  * @returns {{ errors: string[], warnings: string[], requirements: number }}
  */
-export function checkSpec({ rulebook, status, legacyMap, files = {}, strictSections = false }) {
+export function checkSpec({ rulebook, status, files = {}, strictSections = false }) {
   const errors = [];
   const reqs = parseRequirements(rulebook, errors);
   const ids = new Set();
@@ -305,11 +276,10 @@ export function checkSpec({ rulebook, status, legacyMap, files = {}, strictSecti
     ids.add(r.id);
     checkRequirement(r, errors, files);
   }
-  const retired = checkRegistry(files[REGISTRY], ids, errors);
+  checkRegistry(files[REGISTRY], ids, errors);
   checkStatus(status, new Map(reqs.map((r) => [r.id, r])), indexTests(files), errors);
-  checkCitations(files, rulebook, ids, retired, errors);
+  checkCitations(files, rulebook, ids, errors);
   checkTopicLinks(files, errors);
-  checkLegacyMap(legacyMap, ids, files, errors);
   const sections = [];
   checkSections(files, rulebook, sections);
   const count = reqs.length;
@@ -341,12 +311,12 @@ function readRepo(root) {
 function main(args) {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const files = readRepo(root);
-  const need = [ROADMAP, STATUS, LEGACY_MAP].filter((f) => !files[f]);
+  const need = [ROADMAP, STATUS].filter((f) => !files[f]);
   if (need.length) {
     console.log(`error: missing ${need.join(', ')}`);
     return 1;
   }
-  const { errors, warnings, requirements } = checkSpec({ rulebook: files[ROADMAP], status: files[STATUS], legacyMap: files[LEGACY_MAP], files, strictSections: args.includes('--strict-sections') });
+  const { errors, warnings, requirements } = checkSpec({ rulebook: files[ROADMAP], status: files[STATUS], files, strictSections: args.includes('--strict-sections') });
   for (const e of errors) console.log(`error: ${e}`);
   if (warnings.length) {
     const byFile = new Set(warnings.map((w) => w.split(':')[0]));

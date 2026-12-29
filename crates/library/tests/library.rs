@@ -2,6 +2,9 @@
 //! ingestion, hostile archives, indexing and resuming, citations, removal and safety.
 //! Fixtures use neutral names and live in temporary folders.
 
+#[path = "support/zim.rs"]
+mod zim_writer;
+
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -9,9 +12,10 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
 use notes_library::{
-    AddWorkRequest, ContextMode, Library, LibraryEvent, Mark, SearchRequest, SuggestRequest,
-    WorkStatus, note_context, parse_ref,
+    AddWorkRequest, ContextMode, Library, LibraryEvent, Mark, SearchRequest, SourceFormat,
+    SuggestRequest, WorkStatus, note_context, parse_ref,
 };
+use zim_writer::ZimWriter;
 
 const WAIT: Duration = Duration::from_secs(60);
 
@@ -712,7 +716,7 @@ fn unsupported_sources_say_what_is_supported() {
     let fixture = Fixture::new();
     let library = fixture.open();
     for (name, code) in [
-        ("archive.zim", "unsupported_source"),
+        ("archive.zim", "malformed_source"),
         ("paper.pdf", "unsupported_source"),
         ("notes.txt", "unsupported_source"),
     ] {
@@ -733,4 +737,144 @@ fn unsupported_sources_say_what_is_supported() {
         .unwrap_err();
     assert_eq!(again.code(), "work_already_added");
     assert!(again.to_string().contains(&id));
+}
+
+fn zim_fixture() -> ZimWriter {
+    ZimWriter::new()
+        .file(b'M', "Title", "text/plain", 0, b"Reference Three")
+        .file(b'M', "Creator", "text/plain", 0, b"Owner")
+        .file(b'M', "License", "text/plain", 0, b"CC BY 4.0")
+        .html(
+            "Alpha",
+            "Alpha",
+            1,
+            r#"<h1>Alpha</h1><p>Alpha leads to <a href="./Delta">Delta</a>.</p>
+            <img src="./_assets_/pic.png"><script>alert(1)</script>"#,
+        )
+        .redirect("Delta_prime", "Delta prime", "Delta")
+        .file(
+            b'C',
+            "_assets_/pic.png",
+            "image/png",
+            0,
+            b"\x89PNG zim fixture",
+        )
+        .compressed(1)
+}
+
+fn zim_work(root: &Path, writer: ZimWriter) -> PathBuf {
+    let path = root.join("three.zim");
+    std::fs::write(&path, writer.build()).unwrap();
+    path
+}
+
+fn zim_delta() -> ZimWriter {
+    zim_fixture().html(
+        "Delta",
+        "Delta",
+        1,
+        "<h1>Delta</h1><p>Delta follows Alpha.</p>",
+    )
+}
+
+#[test]
+fn a_zim_work_is_read_in_place() {
+    let fixture = Fixture::new();
+    let source = zim_work(&fixture.root, zim_delta());
+    let before = tree_hashes(&source);
+    let library = fixture.open();
+    let id = add(&library, &source);
+    assert!(library.wait_idle(WAIT));
+    let work = &library.list(None).unwrap()[0];
+    assert_eq!(work.status, WorkStatus::Ready, "{:?}", work.error);
+    assert_eq!(work.format, SourceFormat::Zim);
+    assert_eq!(work.name, "Reference Three");
+    assert_eq!(work.license.as_deref(), Some("CC BY 4.0"));
+    assert_eq!(work.attribution.as_deref(), Some("Owner"));
+    assert_eq!((work.article_count, work.skipped_entries), (2, 0));
+    assert_eq!(search(&library, "delta prime")[0].1, "Delta");
+    let alpha = library.article(&id, "Alpha").unwrap();
+    assert!(alpha.html.contains(r#"href="ref:reference-three/Delta""#));
+    assert!(
+        alpha
+            .html
+            .contains("library-asset://localhost/reference-three/_assets_/pic.png")
+    );
+    assert!(!alpha.html.contains("script"));
+    assert_eq!(
+        library.asset(&id, "_assets_/pic.png").unwrap().0,
+        b"\x89PNG zim fixture"
+    );
+    assert_eq!(tree_hashes(&source), before);
+}
+
+#[test]
+fn a_replaced_zim_is_indexed_again() {
+    let fixture = Fixture::new();
+    let source = zim_work(&fixture.root, zim_delta());
+    let library = fixture.open();
+    let id = add(&library, &source);
+    assert!(library.wait_idle(WAIT));
+    zim_work(&fixture.root, zim_fixture());
+    library.resume(&id).unwrap();
+    assert!(library.wait_idle(WAIT));
+    assert_eq!(library.list(None).unwrap()[0].article_count, 1);
+    assert!(search(&library, "delta").iter().all(|hit| hit.1 != "Delta"));
+}
+
+#[test]
+fn a_missing_zim_is_unavailable_and_keeps_its_index() {
+    let fixture = Fixture::new();
+    let source = zim_work(&fixture.root, zim_delta());
+    let library = fixture.open();
+    let id = add(&library, &source);
+    assert!(library.wait_idle(WAIT));
+    std::fs::remove_file(&source).unwrap();
+    let error = library.article(&id, "Alpha").unwrap_err();
+    assert_eq!(error.code(), "work_unavailable");
+    assert_eq!(search(&library, "alpha")[0].1, "Alpha");
+}
+
+#[test]
+fn zim_redirect_links_open_their_target() {
+    let fixture = Fixture::new();
+    let writer = ZimWriter::new()
+        .html("11", "11", 0, "eleven")
+        .html("Events", "Events", 0, "events")
+        .html("Q:_Are_We", "Q: Are We", 0, "q")
+        .html("Start", "Start", 0, r#"<a href="./Q:_Are_We">q</a>"#)
+        .redirect("9/11", "9/11", "Events")
+        .redirect("Alpha/Beta", "Another name", "Events");
+    let source = zim_work(&fixture.root, writer);
+    let library = fixture.open();
+    let id = add(&library, &source);
+    assert!(library.wait_idle(WAIT));
+    assert_eq!(library.list(None).unwrap()[0].skipped_entries, 0);
+    for path in ["9/11", "Alpha/Beta"] {
+        assert_eq!(library.article(&id, path).unwrap().article_id, "Events");
+    }
+    let link = notes_library::sanitize::ref_href(&id, "Q:_Are_We");
+    assert!(library.article(&id, "Start").unwrap().html.contains(&link));
+    assert_eq!(
+        library.article(&id, "Q:_Are_We").unwrap().title,
+        "Q: Are We"
+    );
+}
+
+#[test]
+fn a_redirect_names_one_article_even_when_ids_fold_alike() {
+    let fixture = Fixture::new();
+    let writer = ZimWriter::new()
+        .html("Sat", "Sat", 0, "day")
+        .html("SAT", "SAT", 0, "test")
+        .redirect("Exam", "Exam", "SAT");
+    let source = zim_work(&fixture.root, writer);
+    let library = fixture.open();
+    add(&library, &source);
+    assert!(library.wait_idle(WAIT));
+    let hits: Vec<String> = search(&library, "exam")
+        .into_iter()
+        .map(|hit| hit.1)
+        .collect();
+    assert_eq!(hits, ["SAT"]);
 }

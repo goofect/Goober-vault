@@ -59,17 +59,6 @@ fails if a folder is missing from the catalog, a listed case has no folder, or a
 differs. `cargo test --workspace` runs it. The rules are the `EXT` rules in the rulebook;
 the manifest format is in [Extensions and CLI](spec/extensions-and-cli.md).
 
-## Removed duplicates (2026-12-06)
-
-Two other setups existed and were moved to the macOS Trash (`~/.Trash/notes-app-duplicates-*`),
-not deleted:
-
-- `goober vault/`: an unmodified `create-tauri-app` Solid starter ("greet" demo), never
-  installed and not in the Cargo workspace.
-- Root `package.json`, `package-lock.json`, `node_modules/`: no scripts, only the libraries
-  listed above. A root `node_modules` also let imports from `app/` resolve packages that
-  `app/package.json` does not declare.
-
 ## Agent tools (`tools/`)
 
 | What | Command |
