@@ -28,7 +28,7 @@ For screen readers, the workspace's centre is the page's one main landmark and h
 
 A list that cannot be read, such as the tags or the notes in "Go to note", says why instead of looking empty. The Problems panel announces loading only before a list's first reply.
 
-**Lists that stand alone.** `file_tree` is the whole sidebar: the folder's name, search, files, tags and outline. A layout may also give `search`, `tags`, `outline` or `links` a panel of its own (`REQ-WRK-27`). The sidebar then leaves that list out, and the open note leaves "Linked from" out while a `links` panel is on screen. Closing the panel puts it back. Search results show in the `search` panel, or else in the sidebar, or else in the `tags` panel. `outline` and `links` follow the same note as a following panel. "Search the folder", "Show tags" and "Show outline" bring the list's own panel forward when there is one.
+**Lists that stand alone.** `file_tree` is the whole sidebar: the folder's name with buttons for a new note (left out of a read-only folder) and the command palette, then search, files, tags and outline. A layout may also give `search`, `tags`, `outline` or `links` a panel of its own (`REQ-WRK-27`). The sidebar then leaves that list out, and the open note leaves "Linked from" out while a `links` panel is on screen. Closing the panel puts it back. Search results show in the `search` panel, or else in the sidebar, or else in the `tags` panel. `outline` and `links` follow the same note as a following panel. "Search the folder", "Show tags" and "Show outline" bring the list's own panel forward when there is one.
 
 **Buttons and headings.** Two small pieces hold no notes (`REQ-WRK-32`):
 

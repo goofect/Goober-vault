@@ -1,9 +1,11 @@
 import { createUniqueId, For, Match, Show, Suspense, Switch } from "solid-js";
+import { runCommand } from "../../commands";
 import { pickAndOpenFolder, setState, state } from "../../state/vault";
 import { keyLabel } from "../file-tree/ContextMenu";
 import { FileTree } from "../file-tree/FileTree";
 import { SearchField, SearchResults } from "../search/Search";
-import { FilesIcon, OutlineIcon, TagIcon, VaultIcon } from "../icons";
+import { CommandsIcon, FilesIcon, NewNoteIcon, OutlineIcon, TagIcon, VaultIcon } from "../icons";
+import { IconButton } from "../icons/IconButton";
 import { markPanelOnScreen, panelOnScreen } from "../workspace/panelsOnScreen";
 import { Outline } from "./Outline";
 import { sidebarHidden } from "./sidebarState";
@@ -43,6 +45,12 @@ export function Sidebar() {
           <span class="vault-switch-name">{state.info?.name ?? "Open folder"}</span>
           <VaultIcon aria-hidden="true" />
         </button>
+        <Show when={state.info}>
+          <Show when={!state.readOnly}>
+            <IconButton label="New note" command="new-note" icon={NewNoteIcon} press={() => runCommand("new-note")} />
+          </Show>
+          <IconButton label="Open command palette" command="palette.open" icon={CommandsIcon} press={() => runCommand("palette.open")} />
+        </Show>
       </header>
       <Show when={state.info}>
         <Show when={!panelOnScreen("search")}><SearchField /></Show>

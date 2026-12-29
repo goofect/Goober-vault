@@ -74,6 +74,7 @@ export function CommandPalette(props: CommandPaletteProps = {}) {
   const stale = () => mode() === "notes" && found()?.term !== query();
   const emptyText = () => (mode() === "commands" ? "No matching commands." : found()?.failed || "No matching notes.");
   const title = () => (mode() === "commands" ? "Command palette" : "Go to note");
+  const fieldName = () => (mode() === "commands" ? "Filter commands" : "Note name");
 
   // Arrow keys can move past the visible part of a long list: keep the active option in view.
   createEffect(() => {
@@ -148,10 +149,11 @@ export function CommandPalette(props: CommandPaletteProps = {}) {
       ref={dialog}
     >
       <h2 id="command-palette-title">{title()}</h2>
-      <label for="command-palette-query">{mode() === "commands" ? "Filter commands" : "Note name"}</label>
+      <label for="command-palette-query">{fieldName()}</label>
       <input
         id="command-palette-query"
         type="search"
+        placeholder={fieldName()}
         role="combobox"
         aria-autocomplete="list"
         aria-controls="command-palette-options"
