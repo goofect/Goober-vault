@@ -29,6 +29,10 @@ flate2 = { version = "1.1.11", default-features = false, features = ["rust_backe
 zstd = { version = "0.14", default-features = false }
 # Text out of a PDF, to convert it to a ZIM file. MIT, maintained; built on lopdf.
 pdf-extract = "0.12.1"
+# Draws the pictures of a PDF page, to keep its figures. MIT or Apache-2.0, maintained; a pure Rust renderer.
+hayro = { version = "0.10.0", default-features = false, features = ["embed-fonts", "embed-cmaps"] }
+# Encodes those pictures. MIT or Apache-2.0, maintained by the image-rs project.
+png = "0.18.1"
 # The checksum a ZIM file ends with. MIT or Apache-2.0, RustCrypto.
 md-5 = "0.11.0"
 

@@ -9,6 +9,7 @@ use pdf_extract::{ColorSpace, MediaBox, OutputDev, OutputError, Path, PathOp, Tr
 use unicode_normalization::UnicodeNormalization;
 
 use crate::pdf_brackets::fold_brackets;
+use crate::pdf_figures::Area;
 use crate::pdf_table::fold_tables;
 
 /// Markers around a raised or lowered run, and in a table. Control characters, which are never taken from
@@ -32,6 +33,13 @@ pub(crate) const CELL: char = '\u{10}';
 pub(crate) const TABLE_END: char = '\u{11}';
 /// A line break that stays one, between the rows of a matrix.
 pub(crate) const LINE: char = '\u{6}';
+/// Around the number of a figure, where the page shows it.
+pub(crate) const FIGURE: char = '\u{12}';
+pub(crate) const FIGURE_END: char = '\u{13}';
+/// Text this close to a drawing, and no wider than it, is part of it.
+const FIGURE_REACH: f64 = 8.0;
+/// A drawing wider than this share of the page is not taken for a figure.
+const MAX_FIGURE_SHARE: f64 = 0.8;
 const SUP: char = '\u{2}';
 const SUP_END: char = '\u{3}';
 const SUB: char = '\u{4}';
@@ -119,6 +127,16 @@ fn turned(turn: Turn, x: f64, y: f64, top: f64) -> (f64, f64) {
     }
 }
 
+/// The page's own point for a point read by a reader who has turned the page.
+fn unturned(turn: Turn, x: f64, y: f64, top: f64) -> (f64, f64) {
+    match turn {
+        0 => (x, top - y),
+        1 => (y, x),
+        2 => (-x, y),
+        _ => (-y, -x),
+    }
+}
+
 /// Text that is not upright, sideways or upside down, such as a slanted label. Each piece
 /// is read along its own line, from where it starts.
 struct Slant {
@@ -126,10 +144,21 @@ struct Slant {
     angle: f64,
 }
 
+/// A figure the page shows, and the text that was drawn in it.
+pub(crate) struct Placed {
+    pub area: Area,
+    pub alt: String,
+}
+
 #[derive(Default)]
 pub(crate) struct PageText {
     /// One per page that was read to its end.
     pub pages: Vec<String>,
+    /// The drawings of each page, found before its text is read.
+    pub figures: Vec<Vec<Area>>,
+    /// The figures shown in each page's text, one list per page of `pages`.
+    pub placed: Vec<Vec<Placed>>,
+    page: usize,
     /// Stops once all pages together pass this.
     pub limit: usize,
     pub over_limit: bool,
@@ -156,6 +185,131 @@ impl PageText {
             limit,
             ..Self::default()
         }
+    }
+
+    /// Takes the text drawn inside each figure of the page out of `glyphs`, and puts a mark
+    /// for the figure in its place in the reading order. What was taken is the figure's
+    /// alternative text: the picture shows it.
+    fn take_figures(&self, turn: Turn, glyphs: &mut Vec<Glyph>) -> Vec<Placed> {
+        let Some(areas) = self.figures.get(self.page) else {
+            return Vec::new();
+        };
+        let page = (self.sides.1 - self.sides.0) * self.top;
+        let mut placed: Vec<Placed> = Vec::new();
+        for area in areas {
+            let (a, b) = (
+                turned(turn, area.x0, area.y0, self.top),
+                turned(turn, area.x1, area.y1, self.top),
+            );
+            let mut rect = (a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1));
+            let near = (
+                rect.0 - FIGURE_REACH,
+                rect.1 - FIGURE_REACH,
+                rect.2 + FIGURE_REACH,
+                rect.3 + FIGURE_REACH,
+            );
+            // Runs of text on one line, with no wide gap in them.
+            let mut order: Vec<usize> = (0..glyphs.len()).collect();
+            order.sort_by(|&a, &b| {
+                (glyphs[a].y.round(), glyphs[a].x)
+                    .partial_cmp(&(glyphs[b].y.round(), glyphs[b].x))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
+            let mut runs: Vec<Vec<usize>> = Vec::new();
+            for &at in &order {
+                let g = &glyphs[at];
+                let joins = runs.last().and_then(|run| run.last()).is_some_and(|&last| {
+                    let l = &glyphs[last];
+                    (g.y - l.y).abs() <= l.size.max(g.size) * 0.4
+                        && g.x - l.end <= l.size.max(g.size) * 1.5
+                });
+                match joins {
+                    true => runs.last_mut().expect("checked").push(at),
+                    false => runs.push(vec![at]),
+                }
+            }
+            let mut taken: Vec<Vec<usize>> = Vec::new();
+            let mut grown = rect;
+            for run in runs {
+                let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+                for &at in &run {
+                    let g = &glyphs[at];
+                    x0 = x0.min(g.x);
+                    x1 = x1.max(g.end);
+                    y0 = y0.min(g.y - g.size);
+                    y1 = y1.max(g.y + g.size * 0.25);
+                }
+                if x0 >= near.0 && y0 >= near.1 && x1 <= near.2 && y1 <= near.3 {
+                    grown = (
+                        grown.0.min(x0),
+                        grown.1.min(y0),
+                        grown.2.max(x1),
+                        grown.3.max(y1),
+                    );
+                    taken.push(run);
+                }
+            }
+            if (grown.2 - grown.0) * (grown.3 - grown.1) > page * MAX_FIGURE_SHARE {
+                continue;
+            }
+            rect = grown;
+            let mut alt = Vec::new();
+            for run in &taken {
+                let text = layout(run.iter().map(|&at| &glyphs[at]));
+                let text: String = text.chars().filter(|c| !c.is_control()).collect();
+                if !text.trim().is_empty() {
+                    alt.push(text.trim().to_string());
+                }
+            }
+            let gone: HashSet<usize> = taken.into_iter().flatten().collect();
+            let mut at = 0;
+            glyphs.retain(|_| {
+                at += 1;
+                !gone.contains(&(at - 1))
+            });
+            // Before the first text under it, in the column it is in; else at the end.
+            let below = glyphs.iter().position(|g| {
+                g.y >= rect.3 && g.middle() >= rect.0 && g.middle() <= rect.2 && !g.blank()
+            });
+            let number = placed.len() + 1;
+            let mark = Glyph {
+                x: rect.0,
+                end: rect.2,
+                y: rect.3,
+                size: 10.0,
+                word_start: true,
+                fraction: true,
+                spacing: 0.0,
+                drawn: (usize::MAX / 2, usize::MAX / 2),
+                text: format!("\n\n{FIGURE}{number}{FIGURE_END}\n\n"),
+            };
+            // The mark goes before the line, not into it.
+            let mut at = below.unwrap_or(glyphs.len());
+            while at > 0
+                && at < glyphs.len()
+                && (glyphs[at - 1].y - glyphs[at].y).abs() <= glyphs[at].size * 0.4
+                && glyphs[at - 1].end <= glyphs[at].x + glyphs[at].size
+            {
+                at -= 1;
+            }
+            glyphs.insert(at, mark);
+            placed.push(Placed {
+                area: {
+                    let (a, b) = (
+                        unturned(turn, rect.0, rect.1, self.top),
+                        unturned(turn, rect.2, rect.3, self.top),
+                    );
+                    Area {
+                        x0: a.0.min(b.0),
+                        x1: a.0.max(b.0),
+                        y0: a.1.min(b.1),
+                        y1: a.1.max(b.1),
+                    }
+                },
+                alt: alt.join(" "),
+            });
+        }
+        placed
     }
 
     fn segment(&mut self, a: (f64, f64), b: (f64, f64)) {
@@ -768,10 +922,11 @@ fn fold_fractions(slots: &mut [Option<Glyph>], rules: &mut [Rule]) {
 impl OutputDev for PageText {
     fn begin_page(
         &mut self,
-        _: u32,
+        number: u32,
         media: &MediaBox,
         _: Option<(f64, f64, f64, f64)>,
     ) -> Result<(), OutputError> {
+        self.page = number.saturating_sub(1) as usize;
         self.glyphs.clear();
         self.turns.clear();
         self.segments.clear();
@@ -794,6 +949,15 @@ impl OutputDev for PageText {
         let mut parts: Vec<(Turn, Vec<Glyph>)> = (0..).zip(parts).collect();
         parts.retain(|(_, glyphs)| !glyphs.is_empty());
         parts.sort_by_key(|(_, glyphs)| std::cmp::Reverse(glyphs.len()));
+        // The figures are marked in the text that most of the page says.
+        let has_figures = self.figures.get(self.page).is_some_and(|f| !f.is_empty());
+        if has_figures && parts.is_empty() {
+            parts.push((0, Vec::new()));
+        }
+        let placed = match parts.first_mut() {
+            Some((turn, glyphs)) if has_figures => self.take_figures(*turn, glyphs),
+            _ => Vec::new(),
+        };
         let text = parts
             .into_iter()
             .map(|(turn, glyphs)| self.read(glyphs, turn))
@@ -811,6 +975,7 @@ impl OutputDev for PageText {
         };
         self.total += text.len();
         self.pages.push(text);
+        self.placed.push(placed);
         self.bytes = 0;
         Ok(())
     }

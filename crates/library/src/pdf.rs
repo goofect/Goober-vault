@@ -10,10 +10,11 @@ use pdf_extract::{
 };
 
 use crate::error::{Error, Result};
+use crate::pdf_figures::{Area, Figures};
 use crate::pdf_fonts;
-use crate::pdf_text::{MARKS, PageText, join_broken_words};
+use crate::pdf_text::{FIGURE, FIGURE_END, MARKS, PageText, Placed, join_broken_words};
 use crate::source::read_limited;
-use crate::source::zim_write::{self, Page};
+use crate::source::zim_write::{self, Image, Page};
 
 /// The largest PDF converted, and the most pages one may have.
 const MAX_PDF_BYTES: u64 = 1024 * 1024 * 1024;
@@ -139,7 +140,7 @@ fn load(bytes: &[u8]) -> Option<Document> {
 
 /// The text of each page; an unreadable page is empty. The PDF is untrusted, and the parser
 /// panics on some damaged files.
-fn page_texts(bytes: Vec<u8>) -> Result<Vec<String>> {
+fn page_texts(bytes: Vec<u8>, figures: Vec<Vec<Area>>) -> Result<(Vec<String>, Vec<Vec<Placed>>)> {
     let document = load(&bytes).ok_or_else(unreadable)?;
     // Freed now: the parsed document holds its own copy of everything.
     drop(bytes);
@@ -153,6 +154,7 @@ fn page_texts(bytes: Vec<u8>) -> Result<Vec<String>> {
     // The whole document in one walk. `output_doc_page` walks the page tree on every call,
     // so it is used only past a page that stops the walk.
     let mut output = PageText::new(MAX_TEXT_BYTES);
+    output.figures = figures;
     let _ = catch_unwind(AssertUnwindSafe(|| {
         output_doc(&document, &mut output).map_err(|error| error.to_string())
     }));
@@ -166,13 +168,14 @@ fn page_texts(bytes: Vec<u8>) -> Result<Vec<String>> {
         }));
         if output.pages.len() == done {
             output.pages.push(String::new());
+            output.placed.push(Vec::new());
         }
     }
     if output.over_limit {
         return Err(Error::LimitExceeded("the PDF holds too much text".into()));
     }
     join_broken_words(&mut output.pages);
-    Ok(output.pages)
+    Ok((output.pages, output.placed))
 }
 
 fn escape(text: &str) -> String {
@@ -190,7 +193,13 @@ fn document_html(title: &str, body: &str) -> String {
     )
 }
 
-fn pages_of(name: &str, texts: &[String]) -> Vec<Page> {
+/// A figure on a page: where its picture is kept, if it could be drawn, and its text.
+struct Shown {
+    path: Option<String>,
+    alt: String,
+}
+
+fn pages_of(name: &str, texts: &[String], shown: &[Vec<Shown>]) -> Vec<Page> {
     let path = |number: usize| format!("page-{number:06}");
     let mut contents = String::from("<ul>");
     for number in 1..=texts.len() {
@@ -210,6 +219,22 @@ fn pages_of(name: &str, texts: &[String]) -> Vec<Page> {
         let title = format!("{name}, page {number}");
         let mut body = String::new();
         for paragraph in text.split("\n\n").map(str::trim).filter(|p| !p.is_empty()) {
+            if let Some(figure) = paragraph
+                .strip_prefix(FIGURE)
+                .and_then(|rest| rest.strip_suffix(FIGURE_END))
+                .and_then(|number| number.parse::<usize>().ok())
+                .and_then(|number| shown.get(at)?.get(number - 1))
+            {
+                let alt = escape(&figure.alt);
+                match &figure.path {
+                    Some(path) => {
+                        body.push_str(&format!("<p><img src=\"{path}\" alt=\"{alt}\"></p>"))
+                    }
+                    None if alt.is_empty() => {}
+                    None => body.push_str(&format!("<p>{alt}</p>")),
+                }
+                continue;
+            }
             let mut paragraph = escape(paragraph);
             for (mark, tag) in MARKS {
                 paragraph = paragraph.replace(mark, tag);
@@ -259,7 +284,36 @@ fn create_beside(pdf: &Path, name: &str) -> Result<(PathBuf, File)> {
 pub fn convert_pdf(pdf: &Path) -> Result<PathBuf> {
     let file = File::open(pdf).map_err(Error::io(pdf))?;
     let bytes = read_limited(file, MAX_PDF_BYTES, "the PDF")?;
-    let texts = page_texts(bytes)?;
+    // Drawn from the file again after the text is read: the renderer keeps its own copy.
+    let figures = Figures::open(bytes.clone());
+    let areas = figures.as_ref().map(Figures::find).unwrap_or_default();
+    let (texts, placed) = page_texts(bytes, areas)?;
+    let mut shown: Vec<Vec<Shown>> = Vec::new();
+    let mut images = Vec::new();
+    for (at, list) in placed.iter().enumerate() {
+        let areas: Vec<Area> = list.iter().map(|p| p.area).collect();
+        let pictures = match (&figures, areas.is_empty()) {
+            (Some(figures), false) => figures.draw(at, &areas),
+            _ => vec![None; areas.len()],
+        };
+        let mut page = Vec::new();
+        for (number, (figure, png)) in list.iter().zip(pictures).enumerate() {
+            let path = png.map(|png| {
+                let path = format!("img/page-{:06}-{}.png", at + 1, number + 1);
+                images.push(Image {
+                    path: path.clone(),
+                    png,
+                });
+                path
+            });
+            page.push(Shown {
+                path,
+                alt: figure.alt.clone(),
+            });
+        }
+        shown.push(page);
+    }
+    drop(figures);
     if texts.iter().all(|text| text.trim().is_empty()) {
         return Err(Error::UnsupportedSource(
             "this PDF has no text to take; scanned pages need OCR first".into(),
@@ -271,7 +325,8 @@ pub fn convert_pdf(pdf: &Path) -> Result<PathBuf> {
         .unwrap_or_else(|| "PDF".into());
     let description = format!("Text of the PDF {name}");
     let zim = zim_write::write(
-        &pages_of(&name, &texts),
+        &pages_of(&name, &texts, &shown),
+        &images,
         &[
             ("Description", &description),
             ("Language", "und"),
@@ -753,6 +808,97 @@ mod tests {
         let second = work.read_article("page-000002").unwrap();
         // Text that looks like markup stays text.
         assert!(second.body_text.contains("<b>follows</b> &"), "{second:?}");
+    }
+
+    /// Eight slanted strokes round a label: a drawing, with the text between a line before
+    /// it and a line after.
+    fn drawing() -> String {
+        let strokes: String = (0..8)
+            .map(|i| format!("{} 400 m {} 520 l S\n", 100 + i * 20, 130 + i * 20))
+            .collect();
+        format!(
+            "{strokes}{}",
+            placed(&[
+                (72, 700, "The line before the figure."),
+                (110, 450, "Alpha label"),
+                (72, 300, "The line after the figure."),
+            ])
+        )
+    }
+
+    #[test]
+    fn a_drawing_becomes_a_picture_in_its_place_with_its_labels_as_the_alternative_text() {
+        let (_dir, path) = write(&pdf_of(&[drawing()]));
+        let mut work = source::open(&convert_pdf(&path).unwrap()).unwrap();
+        let document = work.read_document("page-000001").unwrap().html;
+        let at = |part: &str| {
+            document
+                .find(part)
+                .unwrap_or_else(|| panic!("{part}: {document}"))
+        };
+        assert!(at("The line before") < at("<img"), "{document}");
+        assert!(at("<img") < at("The line after"), "{document}");
+        assert!(
+            document.contains("src=\"img/page-000001-1.png\""),
+            "{document}"
+        );
+        assert!(document.contains("alt=\"Alpha label\""), "{document}");
+        assert!(!document.contains("<p>Alpha label"), "{document}");
+        let png = work.read_asset("img/page-000001-1.png").unwrap();
+        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+    }
+
+    #[test]
+    fn bars_of_different_lengths_on_one_line_are_a_picture_and_cells_are_not() {
+        let bars: String = [50, 80, 30, 65, 90]
+            .iter()
+            .enumerate()
+            .map(|(i, h)| format!("{} 400 20 {h} re f\n", 100 + i * 30))
+            .collect();
+        let (_dir, path) = write(&pdf_of(&[format!(
+            "{bars}{}",
+            placed(&[(72, 700, "Bars.")])
+        )]));
+        let mut work = source::open(&convert_pdf(&path).unwrap()).unwrap();
+        let document = work.read_document("page-000001").unwrap().html;
+        assert!(document.contains("<img"), "{document}");
+        // The same boxes, as equal cells in rows, stay text.
+        let cells: String = (0..5)
+            .map(|i| format!("{} 400 20 50 re f\n", 100 + i * 30))
+            .collect();
+        let (_dir, path) = write(&pdf_of(&[format!(
+            "{cells}{}",
+            placed(&[(72, 700, "Cells.")])
+        )]));
+        let mut work = source::open(&convert_pdf(&path).unwrap()).unwrap();
+        let document = work.read_document("page-000001").unwrap().html;
+        assert!(!document.contains("<img"), "{document}");
+    }
+
+    #[test]
+    fn a_page_of_only_a_drawing_is_not_refused() {
+        let strokes: String = (0..8)
+            .map(|i| format!("{} 400 m {} 520 l S\n", 100 + i * 20, 130 + i * 20))
+            .collect();
+        let (_dir, path) = write(&pdf_of(&[strokes]));
+        let mut work = source::open(&convert_pdf(&path).unwrap()).unwrap();
+        let document = work.read_document("page-000001").unwrap().html;
+        assert!(document.contains("<img"), "{document}");
+    }
+
+    #[test]
+    fn a_drawing_on_a_turned_page_keeps_its_labels_and_its_place() {
+        let (_dir, path) = write(&pdf_of(&[format!("q 0 1 -1 0 792 0 cm\n{}Q", drawing())]));
+        let mut work = source::open(&convert_pdf(&path).unwrap()).unwrap();
+        let document = work.read_document("page-000001").unwrap().html;
+        let at = |part: &str| {
+            document
+                .find(part)
+                .unwrap_or_else(|| panic!("{part}: {document}"))
+        };
+        assert!(document.contains("alt=\"Alpha label\""), "{document}");
+        assert!(at("The line before") < at("<img"), "{document}");
+        assert!(at("<img") < at("The line after"), "{document}");
     }
 
     #[test]

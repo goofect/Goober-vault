@@ -18,6 +18,7 @@ pub mod normalize;
 pub mod paths;
 mod pdf;
 mod pdf_brackets;
+mod pdf_figures;
 mod pdf_fonts;
 mod pdf_glyphs;
 mod pdf_paths;

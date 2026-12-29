@@ -5,9 +5,11 @@ use md5::{Digest, Md5};
 /// Clusters stay under the size at which the reader checks a compression ratio, so what is
 /// written here is never refused for it.
 const CLUSTER_BYTES: usize = 1024 * 1024;
+const RAW_CLUSTER_BYTES: usize = 16 * 1024 * 1024;
 const HEADER_LEN: usize = 80;
 const HTML: u16 = 0;
 const PLAIN: u16 = 1;
+const PNG: u16 = 2;
 const REDIRECT: u16 = 0xffff;
 
 pub(crate) struct Page {
@@ -17,31 +19,56 @@ pub(crate) struct Page {
     pub html: String,
 }
 
+/// A picture the pages show: PNG bytes, stored as they are.
+pub(crate) struct Image {
+    pub path: String,
+    pub png: Vec<u8>,
+}
+
 struct Item<'a> {
     namespace: u8,
     path: &'a str,
     title: &'a str,
     /// `None` is the main page, a redirect to the first page.
-    content: Option<(u16, &'a str)>,
+    content: Option<(u16, &'a [u8])>,
 }
 
-/// A whole ZIM file holding `pages`, the first of which is the main page. `metadata` is
-/// `(name, value)`, sorted by name.
-pub(crate) fn write(pages: &[Page], metadata: &[(&str, &str)]) -> std::io::Result<Vec<u8>> {
-    // Entries are sorted by namespace and then path: pages (C), metadata (M), main page (W).
-    let items: Vec<Item> = pages
+/// A whole ZIM file holding `pages`, the first of which is the main page, and the `images`
+/// they show. `metadata` is `(name, value)`, sorted by name.
+pub(crate) fn write(
+    pages: &[Page],
+    images: &[Image],
+    metadata: &[(&str, &str)],
+) -> std::io::Result<Vec<u8>> {
+    // Entries are sorted by namespace and then path: pages and images (C), metadata (M),
+    // main page (W).
+    let mut content: Vec<Item> = pages
         .iter()
         .map(|page| Item {
             namespace: b'C',
             path: &page.path,
             title: &page.title,
-            content: Some((HTML, &page.html)),
+            content: Some((HTML, page.html.as_bytes())),
         })
+        .chain(images.iter().map(|image| Item {
+            namespace: b'C',
+            path: &image.path,
+            title: "",
+            content: Some((PNG, &image.png)),
+        }))
+        .collect();
+    content.sort_by(|a, b| a.path.cmp(b.path));
+    let main = content
+        .iter()
+        .position(|item| item.path == pages[0].path)
+        .expect("the main page is among the entries") as u32;
+    let items: Vec<Item> = content
+        .into_iter()
         .chain(metadata.iter().map(|&(name, value)| Item {
             namespace: b'M',
             path: name,
             title: "",
-            content: Some((PLAIN, value)),
+            content: Some((PLAIN, value.as_bytes())),
         }))
         .chain([Item {
             namespace: b'W',
@@ -51,8 +78,10 @@ pub(crate) fn write(pages: &[Page], metadata: &[(&str, &str)]) -> std::io::Resul
         }])
         .collect();
 
-    let mut clusters: Vec<Vec<&str>> = Vec::new();
-    let mut size = CLUSTER_BYTES;
+    // Text is compressed in clusters of about 1 MiB; pictures are PNG already, so they are
+    // stored as they are, in clusters of their own.
+    let mut clusters: Vec<(bool, Vec<&[u8]>)> = Vec::new();
+    let mut open: [Option<(usize, usize)>; 2] = [None, None];
     let mut dirents = Vec::new();
     for item in &items {
         let mut dirent = item
@@ -62,19 +91,28 @@ pub(crate) fn write(pages: &[Page], metadata: &[(&str, &str)]) -> std::io::Resul
             .to_vec();
         dirent.extend([0, item.namespace, 0, 0, 0, 0]);
         match item.content {
-            Some((_, text)) => {
-                if size + text.len() > CLUSTER_BYTES {
-                    clusters.push(Vec::new());
-                    size = 0;
-                }
-                size += text.len();
-                let number = clusters.len() as u32 - 1;
-                let cluster = clusters.last_mut().expect("one was just added");
-                cluster.push(text);
-                dirent.extend(number.to_le_bytes());
+            Some((mime, bytes)) => {
+                let raw = mime == PNG;
+                let limit = if raw {
+                    RAW_CLUSTER_BYTES
+                } else {
+                    CLUSTER_BYTES
+                };
+                let slot = &mut open[usize::from(raw)];
+                let (at, size) = match *slot {
+                    Some((at, size)) if size + bytes.len() <= limit => (at, size),
+                    _ => {
+                        clusters.push((raw, Vec::new()));
+                        (clusters.len() - 1, 0)
+                    }
+                };
+                *slot = Some((at, size + bytes.len()));
+                let cluster = &mut clusters[at].1;
+                cluster.push(bytes);
+                dirent.extend((at as u32).to_le_bytes());
                 dirent.extend((cluster.len() as u32 - 1).to_le_bytes());
             }
-            None => dirent.extend(0u32.to_le_bytes()),
+            None => dirent.extend(main.to_le_bytes()),
         }
         for text in [item.path, item.title] {
             dirent.extend(text.as_bytes());
@@ -84,7 +122,7 @@ pub(crate) fn write(pages: &[Page], metadata: &[(&str, &str)]) -> std::io::Resul
     }
 
     let mut out = vec![0; HEADER_LEN];
-    out.extend(b"text/html\0text/plain\0\0");
+    out.extend(b"text/html\0text/plain\0image/png\0\0");
     let mut offsets = Vec::new();
     for dirent in &dirents {
         offsets.push(out.len() as u64);
@@ -110,7 +148,7 @@ pub(crate) fn write(pages: &[Page], metadata: &[(&str, &str)]) -> std::io::Resul
     }
     let cluster_list = out.len() as u64;
     out.resize(out.len() + clusters.len() * 8, 0);
-    for (number, blobs) in clusters.iter().enumerate() {
+    for (number, (raw, blobs)) in clusters.iter().enumerate() {
         let at = cluster_list as usize + number * 8;
         let start = out.len() as u64;
         out[at..at + 8].copy_from_slice(&start.to_le_bytes());
@@ -122,11 +160,16 @@ pub(crate) fn write(pages: &[Page], metadata: &[(&str, &str)]) -> std::io::Resul
             data.extend(offset.to_le_bytes());
         }
         for blob in blobs {
-            data.extend(blob.as_bytes());
+            data.extend(*blob);
         }
-        // 5 is zstd.
-        out.push(5);
-        out.extend(zstd::encode_all(data.as_slice(), 9)?);
+        // 1 is none, 5 is zstd.
+        if *raw {
+            out.push(1);
+            out.extend(data);
+        } else {
+            out.push(5);
+            out.extend(zstd::encode_all(data.as_slice(), 9)?);
+        }
     }
     let checksum_pos = out.len() as u64;
 

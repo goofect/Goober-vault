@@ -189,7 +189,7 @@ place, `sanitize` and `html` make article HTML safe, `citation` writes `ref:` li
 PDF conversion is separate: `pdf.rs` loads the file (untrusted, with size limits) and writes
 a ZIM; `pdf_text.rs` lays glyphs out as lines, raised and lowered runs and fractions;
 `pdf_brackets.rs` rebuilds matrices from bracket pieces; `pdf_table.rs` finds tables between
-ruled lines; `pdf_paths.rs` rewrites drawing operators the parser ignores; `pdf_fonts.rs` corrects fonts that
+ruled lines; `pdf_figures.rs` finds drawings and photographs with a renderer (hayro) and draws each as a PNG, and `pdf_text.rs` puts a mark for it in the reading order and keeps the text drawn inside it as the picture's alternative text; `pdf_paths.rs` rewrites drawing operators the parser ignores; `pdf_fonts.rs` corrects fonts that
 label their glyphs wrongly, with the per-font tables in `pdf_glyphs.rs`. To add a font, draw
 its glyphs, compare them with what the converter writes, and add a table row with a test.
 Behaviour and limits: [the library spec](encyclopedia-library.md).
