@@ -1976,6 +1976,15 @@ Wrapped lines of text that starts with spaces or tabs MUST start where its first
 - **Basis:** INV-PORT-01, INV-PARSE-01
 - **Detail:** [Editor and inspector](spec/editor-and-inspector.md#indented-text)
 
+#### REQ-EDT-23: Tables are edited in place
+
+A click on a cell of a drawn table MUST open that cell for typing where it is, and the table and its other cells MUST stay drawn. Typing MUST write only that cell's text, a bar as `\|`, and every other byte of the note MUST stay as written, except a bar the row needs to stay the same row. What is typed MUST be in the note's text at once, except that a composition is written when it ends. It MUST never be written to a cell that has moved or gone. Rows and columns MUST be added and removed by mouse and by keyboard, each as one step to undo. A note that cannot be edited MUST offer none of this. The cell's box MUST be an ordinary text field inside the table's widget, and no more text may be replaced by widgets than before (`REQ-EDT-18`).
+
+- **Done when:** `tableEdit.test.ts`, `tableWidget.test.ts` and `comrak_splits_table_rows_as_the_editor_does` pass, and a cell is edited in the running app.
+- **Approval:** provisional
+- **Basis:** INV-PORT-01, INV-SAFE-01
+- **Detail:** [Editor and inspector](spec/editor-and-inspector.md#tables)
+
 ### WRK: Workbench and styling
 
 #### REQ-WRK-01: Jump to a note from the keyboard
