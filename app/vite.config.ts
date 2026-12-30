@@ -20,5 +20,8 @@ export default defineConfig({
     target: process.env.TAURI_ENV_PLATFORM === "windows" ? "chrome105" : "safari15",
     minify: !process.env.TAURI_ENV_DEBUG,
     sourcemap: !!process.env.TAURI_ENV_DEBUG,
+    // The on-demand workspace chunk (editor and Dockview) is about 1 MB and is read from disk.
+    // scripts/budget.mjs holds the limits that matter; this warns if that chunk grows much more.
+    chunkSizeWarningLimit: 1100,
   },
 });
