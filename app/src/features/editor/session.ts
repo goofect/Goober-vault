@@ -102,6 +102,19 @@ const stepHistory = invertedEffects.of((tr) => tr.effects.flatMap((effect) => ef
   : []));
 const sessionExtensions = () => [history(), stepHistory];
 
+/** The undo steps of a note closed with everything saved, and the note they belong to. */
+export interface KeptHistory {
+  entity: string;
+  state: EditorState;
+  steps: Map<number, StepRecord>;
+  nextStepId: number;
+}
+/** Where the steps of closed notes wait; `take` removes what it returns. */
+export interface HistoryStore {
+  put(path: string, history: KeptHistory): void;
+  take(path: string): KeptHistory | undefined;
+}
+
 /** Host error codes that mean another write got there first, or a move is refused: the
  *  step is stale and is discarded (D98). Other errors leave it in place. */
 const REFUSED_CODES = new Set(["catalog", "unsafe_patch"]);
@@ -172,6 +185,7 @@ export class EditorSession {
   private readonly autosave: ReturnType<typeof boundedTimer>;
   private readonly drafts: DraftKeeper;
   private closed = false;
+  private histories: HistoryStore | null = null;
   /** A restored draft not yet resolved: only an explicit choice may write it. */
   private restored = false;
   /** A stored draft this session has not taken in; `text` is null if it could not be read. */
@@ -299,6 +313,21 @@ export class EditorSession {
     this.drafts.keepIn(sink);
   }
 
+  /** Where this note's undo steps wait between closing it and opening it again. */
+  keepHistoryIn(store: HistoryStore): void {
+    this.histories = store;
+  }
+
+  /** Takes back the steps of the last time this note was open. They fit only the text they
+   *  were made on, so a file that changed since, or another note at this path, drops them. */
+  private resumeHistory(): void {
+    const kept = this.histories?.take(this.path());
+    if (!kept || this.status().kind !== "clean" || kept.entity !== this.noteEntityId || !kept.state.doc.eq(this.state.doc)) return;
+    this.state = kept.state;
+    this.steps = kept.steps;
+    this.nextStepId = kept.nextStepId;
+  }
+
   /** The store holds this note's text; it goes once the text is saved or discarded. */
   draftStored(): void {
     this.drafts.markStored();
@@ -332,6 +361,7 @@ export class EditorSession {
         return;
       }
       this.adoptDisk(doc.text, doc.revision, !doc.lossy, lockedBy(doc));
+      this.resumeHistory();
       if (this.shared && this.status().kind === "clean") await this.startSharing();
     } catch (e) {
       this.fail(e);
@@ -832,6 +862,10 @@ export class EditorSession {
     if (this.dirty) await this.save();
     while (this.inFlight) await this.inFlight;
     if (this.holdsUnsaved) return this.materializeCurrent(this.text);
+    if (this.status().kind === "clean" && this.noteEntityId !== null) {
+      const { state, steps, nextStepId } = this;
+      this.histories?.put(this.path(), { entity: this.noteEntityId, state, steps, nextStepId });
+    }
     await this.drafts.drop();
     return null;
   }

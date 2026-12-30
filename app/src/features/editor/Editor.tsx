@@ -8,7 +8,7 @@ import type { Suggestions } from "./completion";
 import type { Sanitize } from "./sanitize";
 import { type EmbedContent, type ImageSource, readOnlyReconfigured, redrawTasks, themeChanged } from "./livePreview";
 import { hostCollab } from "./hostCollab";
-import { acquireSession, dropDraft, park, registerEditorFocus, returnParked, takeParked } from "./registry";
+import { acquireSession, dropDraft, keepPlace, park, placeIn, registerEditorFocus, returnParked, takeParked } from "./registry";
 import { EditorSession, fromSession, sessionChange, type EditorBuffer, type EditorStatus } from "./session";
 import { LiveSync, type LiveBackend } from "./liveSync";
 import { collabLabel } from "./collab";
@@ -250,6 +250,29 @@ export function Editor(props: EditorProps) {
     view.dispatch({ selection: { anchor: at }, effects: EditorView.scrollIntoView(at, { y: "start" }) });
   }
 
+  /** Notes the selection and the line at the top of the window, for when the note is opened again. */
+  function rememberPlace(s: EditorSession) {
+    if (s.status().kind === "loading") return;
+    const { state, documentTop } = view!;
+    const edge = surface.parentElement!.getBoundingClientRect().top;
+    const line = view!.lineBlockAtHeight(edge - documentTop);
+    const { anchor, head } = state.selection.main;
+    const lineTop = view!.coordsAtPos(line.from)?.top ?? documentTop + line.top;
+    keepPlace(s.vaultKey, s.path(), { anchor, head, top: line.from, margin: lineTop - edge });
+  }
+
+  /** A note opens at the line asked for, or else where it was last left. */
+  function arrive(s: EditorSession, line: number | null | undefined) {
+    if (line) return goToLine(line);
+    const place = placeIn(s.vaultKey, s.path());
+    if (!place) return;
+    const within = (at: number) => Math.min(at, view!.state.doc.length); // the file may be shorter now
+    view!.dispatch({
+      selection: { anchor: within(place.anchor), head: within(place.head) },
+      effects: EditorView.scrollIntoView(within(place.top), { y: "start", yMargin: place.margin }),
+    });
+  }
+
   /** `hadDraft`: the note was opened with parked text, whose draft is still stored. */
   let open: { s: EditorSession; detach: () => void; release: () => void } | null = null;
 
@@ -258,6 +281,7 @@ export function Editor(props: EditorProps) {
   function closeOpen() {
     if (!open) return;
     const { s, detach, release } = open;
+    rememberPlace(s);
     editorClosed(s);
     open = null;
     unregisterFocus?.();
@@ -386,9 +410,9 @@ export function Editor(props: EditorProps) {
               }
               return s.load();
             })
-            .then(() => { if (open === entry) goToLine(line); });
+            .then(() => { if (open === entry) arrive(s, line); });
         } else {
-          goToLine(line);
+          arrive(s, line);
         }
       },
     ),

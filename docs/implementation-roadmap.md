@@ -1930,9 +1930,9 @@ A clean note MUST reload an outside change directly, and a dirty one MUST offer 
 
 #### REQ-EDT-17: Undo covers both stores
 
-Undo MUST step through text edits and app value changes in the order done, and undoing a first write MUST remove the value, not unset it.
+Undo MUST step through text edits and app value changes in the order done, and undoing a first write MUST remove the value, not unset it. A recently open note opened again MUST get back its undo steps, selection and scroll position. The steps MUST be dropped when its text changed meanwhile.
 
-- **Done when:** `session.undo.test.ts` passes.
+- **Done when:** `session.undo.test.ts` and "undoes what was typed before another note was opened, and keeps the cursor" in `Editor.test.tsx` pass.
 - **Approval:** approved
 - **Basis:** INV-SAFE-01
 - **Detail:** [Editor and inspector](spec/editor-and-inspector.md#reload-and-undo)

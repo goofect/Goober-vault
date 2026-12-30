@@ -79,3 +79,5 @@ The editor reaches the host only through `EditorBackend` (`app/src/features/edit
 ## Reload and undo
 
 A clean note reloads an outside change. A dirty one gets a three-way compare (`REQ-EDT-16`). `Cmd+Z` covers Markdown transactions and catalog events together (`REQ-EDT-17`).
+
+The last 20 notes left keep their undo steps, selection and scroll position until the app quits. The steps return only to the same catalog note at the same path, open for writing, with exactly the text they were made on, so undo never puts old text over newer text. A shared note keeps its place but not its steps. A place in a file that changed is cut to its length, and a link to a heading or line goes there instead.
