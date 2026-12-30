@@ -40,6 +40,8 @@ import { showPropertiesOf } from "./shownProperties";
 import type { NotePropertiesPlace } from "../../host";
 import { setState } from "../../state/vault";
 
+Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList; // jsdom has no layout
+
 let dispose: (() => void) | undefined;
 afterEach(() => {
   dispose?.();
@@ -230,8 +232,6 @@ describe("Editor constructor triggers", () => {
 
   it("does not follow a link for a click past the end of its line", async () => {
     const onFollowLink = vi.fn();
-    // CodeMirror's own mouse selection measures text, which jsdom cannot.
-    Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
     const { view } = await open("Alpha.md", "See [[Missing|the link]]", () => 1, { onFollowLink });
     await vi.waitFor(() => expect(document.querySelector(".cm-lp-link")).not.toBeNull());
     // Right of the text, the pointer is on the line itself and the nearest position is its end,
@@ -595,5 +595,68 @@ describe("A stored draft", () => {
     answer("typed before the crash");
     await vi.waitFor(() => expect(view.state.doc.toString()).toBe("typed before the crash"));
     expect(view.state.readOnly).toBe(false);
+  });
+});
+
+describe("Coming back to a note (REQ-EDT-17)", () => {
+  async function twoNotes() {
+    const files: Record<string, string> = { "Alpha.md": "one\ntwo\nthree\nfour", "Beta.md": "beta" };
+    const revision = (path: string) => ({ size: 1, mtime_ms: 1, hash: files[path]! });
+    const apply = (text: string, batches: SourceEdit[][]) => batches.reduce((now, edits) =>
+      [...edits].sort((a, b) => b.from - a.from).reduce((t, e) => t.slice(0, e.from) + e.insert + t.slice(e.to), now), text);
+    const backend: EditorBackend = {
+      read: async (path) => ({ path, text: files[path]!, revision: revision(path), note_entity_id: `id of ${path}`, lossy: false, vault_read_only: false }),
+      save: async (path, text) => (files[path] = text, { outcome: "saved", revision: revision(path) }),
+      saveEdits: async (path, batches) => (files[path] = apply(files[path]!, batches), { outcome: "saved", revision: revision(path) }),
+      applyEdits: async (source, batches) => apply(source, batches),
+      check: async () => ({ state: "unchanged" }),
+    };
+    const vaultKey = crypto.randomUUID();
+    const [at, setAt] = createSignal<{ path: string; line: number | null }>({ path: "Alpha.md", line: null });
+    const root = document.createElement("div");
+    document.body.append(root);
+    dispose = render(() => <Editor path={at().path} line={at().line} backend={backend} vaultKey={vaultKey} scope="/two-notes" indexVersion={1} />, root);
+    const view = EditorView.findFromDOM(root.querySelector<HTMLElement>(".cm-content")!)!;
+    const show = async (path: string, line: number | null = null) => {
+      setAt({ path, line });
+      await vi.waitFor(() => expect(view.state.doc.toString()).toBe(files[path]));
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    };
+    await show("Alpha.md");
+    const undo = () => view.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true }));
+    return { files, view, show, undo };
+  }
+
+  it("undoes what was typed before another note was opened, and keeps the cursor", async () => {
+    const { files, view, show, undo } = await twoNotes();
+    view.dispatch({ changes: { from: 3, insert: " more" }, selection: { anchor: 8 }, userEvent: "input.type" });
+    await show("Beta.md");
+    await vi.waitFor(() => expect(files["Alpha.md"]).toBe("one more\ntwo\nthree\nfour"));
+    undo(); // nothing of Beta's to undo, and Alpha's steps stay with Alpha
+    expect(view.state.doc.toString()).toBe("beta");
+    await show("Alpha.md");
+    expect(view.state.selection.main.head).toBe(8);
+    undo();
+    expect(view.state.doc.toString()).toBe("one\ntwo\nthree\nfour");
+  });
+
+  it("goes to the line asked for instead of the place it was left", async () => {
+    const { view, show } = await twoNotes();
+    view.dispatch({ selection: { anchor: 6 } });
+    await show("Beta.md");
+    await show("Alpha.md", 3);
+    expect(view.state.selection.main.head).toBe(8);
+  });
+
+  it("keeps the cursor inside a note that became shorter on disk, with nothing to undo", async () => {
+    const { files, view, show, undo } = await twoNotes();
+    view.dispatch({ changes: { from: 18, insert: "!" }, selection: { anchor: 19 }, userEvent: "input.type" });
+    await show("Beta.md");
+    await vi.waitFor(() => expect(files["Alpha.md"]).toMatch(/!$/));
+    files["Alpha.md"] = "new";
+    await show("Alpha.md");
+    undo();
+    expect(view.state.doc.toString()).toBe("new");
+    expect(view.state.selection.main.head).toBe(3);
   });
 });

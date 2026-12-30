@@ -252,7 +252,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-EDT-14 | verified | `livePreview.test.ts` (CI) |
 | REQ-EDT-15 | verified | `livePreview.views.test.ts`, `frontMatterGuard.test.ts` (CI) |
 | REQ-EDT-16 | verified | `threeWay.test.ts`, `an_external_edit_pauses_writing_until_the_compare_is_resolved`; the clean-note reload is covered in `session.test.ts` |
-| REQ-EDT-17 | verified | `session.undo.test.ts` (CI) |
+| REQ-EDT-17 | verified | `session.undo.test.ts`, "undoes what was typed before another note was opened, and keeps the cursor" in `Editor.test.tsx` (CI). Tried in the real app on Linux |
 | REQ-EDT-18 | waiting | No recorded pass on physical devices |
 | REQ-EDT-19 | built | `linkGuard.test.ts` and `only_the_apps_own_page_may_load` pass; checked in the running app on Linux only, not on macOS or Windows |
 | REQ-EDT-20 | verified | `note_ids_are_prefixed`, `in_note_anchor_links_follow_the_prefixed_ids`, `attributes_that_name_an_id_are_prefixed_with_it` and `a_wikilink_to_a_heading_of_the_same_note_keeps_its_target` in the core crate, and `a_markdown_article_keeps_its_footnote_links` in the library crate (CI) |
