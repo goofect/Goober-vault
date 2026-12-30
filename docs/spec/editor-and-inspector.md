@@ -39,6 +39,14 @@ A note's text starts without its properties. The button beside the palette, or "
 
 The card holds the note's own properties. A block's are in a `record` panel, which Arrange can put in any space and which follows the cursor. While such a panel on screen shows the same note, the note has no button and no card, so no value is on screen twice. A note that opens with its own name as a level-one heading is drawn without its title above it. That is decided when the note is opened or renamed, never while a person types.
 
+## Indented text
+
+Markdown gives the spaces at the start of a paragraph's lines no meaning, and people use them to set text under an outline item. Live Preview draws them, and never changes them (`REQ-EDT-22`).
+
+- **Width.** Each space is drawn half an em wide, as before a list marker, and a tab goes to the next multiple of four. So text three spaces in lines up with the text of `1. ` above it. A bullet is drawn as wide as a number, so text under it lines up with the bullet's text too. No-break spaces, which pasted text often brings, count as spaces.
+- **Wrapped lines** start under the first word of their line. This holds for paragraphs, for text under a list item or a task, and for footnotes. Headings, quotes, code, tables, math and HTML are drawn as before.
+- **Roman numerals.** `i.`, `ii.` and `iii.` are plain text in Markdown, so nothing keeps their spaces even. One that is one to three spaces short of the numeral before it is drawn in line with that one. One further in, or four or more short, is drawn where it is, so nesting shows. A heading or a numbered line (`2.`, `3.1)`) starts a new outline. Upper and lower case are separate outlines. The lines do not become a list: Enter does not continue them, and the index sees plain text.
+
 ## Keys for formatting and tasks
 
 In the text, Cmd or Ctrl with B makes the selection bold or plain again, and with I italic; with nothing selected the marks appear around the cursor. Cmd or Ctrl with L completes or reopens the task on each selected line, by the same rule as clicking its box. A read-only note is not changed.

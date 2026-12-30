@@ -72,6 +72,26 @@ function expectInlineDecorationsRebuilt(
 }
 
 describe("live preview views", () => {
+  it("keeps one indent per line as the cursor moves and the text changes", () => {
+    const { view, parent } = makeView("Entry\n\n  i. **A**\n ii. B\n\n  - item\n    more\n\nlast");
+    const styles = () => [...view.dom.querySelectorAll(".cm-line")].map((line) => line.getAttribute("style") ?? "");
+    const count = () => inlineDecorations(view).filter(({ value }) => (value as { spec: { attributes?: { style?: string } } }).spec.attributes?.style?.includes("--lp-indent")).length;
+    const first = styles();
+    const marks = count();
+    expect(first.map((style) => /--lp-indent: (\d+)/.exec(style)?.[1])).toEqual([undefined, undefined, "2", "2", undefined, "2", "5", undefined, undefined]);
+
+    view.dispatch({ effects: focusEffect(true) });
+    for (const line of [3, 4, 6, 7, 9, 3]) view.dispatch({ selection: { anchor: view.state.doc.line(line).to } });
+    expect(styles()).toEqual(first);
+    expect(count()).toBe(marks);
+
+    view.dispatch({ changes: { from: view.state.doc.line(3).from, insert: " " } });
+    expect(styles().slice(2, 4).map((style) => /--lp-indent: (\d+)/.exec(style)?.[1])).toEqual(["3", "3"]);
+    expect(count()).toBe(marks);
+    view.destroy();
+    parent.remove();
+  });
+
   it("marks static view block roots for scoped styles", () => {
     const root = document.createElement("div");
     root.innerHTML = '<pre data-sourcepos="2:1-2:14"><code class="language-view">item-view</code></pre>';
