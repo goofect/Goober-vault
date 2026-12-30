@@ -43,6 +43,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-STO-27 | verified | `trash_refuses_a_linked_trash_folder_and_deletes_nothing` |
 | REQ-STO-28 | verified | `a_linked_app_folder_is_refused_before_anything_is_written_through_it` |
 | REQ-STO-29 | verified | `a_read_only_note_opens_read_only_and_refuses_every_write`, `a_rename_leaves_links_in_a_read_only_note_and_lists_it`, `a_block_move_or_extract_from_a_read_only_note_writes_nothing`, `a_migration_skips_a_read_only_note`, `a_note_this_user_cannot_write_is_refused_although_others_can` |
+| REQ-STO-30 | verified | `restore_puts_things_back_where_they_were`, `restore_never_replaces_a_file`, `restore_goes_to_the_top_when_the_old_place_is_unknown_or_unusable`, `restore_does_not_believe_a_place_outside_the_vault`, `restoring_brings_app_values_back_with_the_note`, `TrashPanel.test.tsx` (CI). Tried in the real app on Linux: undo, the sheet and the panel |
 
 ## IDN: Identity and catalog
 
