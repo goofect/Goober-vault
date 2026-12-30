@@ -96,7 +96,6 @@ export function AddPropertyForm(props: Props) {
     }
   }
 
-  const disabled = () => props.disabled || pending();
   return (
     <form class="property-inspector-add-form" aria-label="Add any property" onSubmit={(event) => void submit(event)}>
       <input
@@ -104,13 +103,13 @@ export function AddPropertyForm(props: Props) {
         aria-label="Property name"
         placeholder="Name"
         value={name()}
-        disabled={disabled()}
+        disabled={props.disabled}
         onInput={(event) => setName(event.currentTarget.value)}
       />
       <select
         aria-label="Property type"
         value={type()}
-        disabled={disabled()}
+        disabled={props.disabled}
         onChange={(event) => {
           const next = event.currentTarget.value as NewPropertyType;
           setType(next);
@@ -128,7 +127,7 @@ export function AddPropertyForm(props: Props) {
             aria-label="Property value"
             placeholder={type() === "list" ? "One, two, three" : type() === "link" ? "Note name" : "Value"}
             value={text()}
-            disabled={disabled()}
+            disabled={props.disabled}
             onInput={(event) => setText(event.currentTarget.value)}
           />
         }
@@ -136,14 +135,14 @@ export function AddPropertyForm(props: Props) {
         <select
           aria-label="Property value"
           value={text()}
-          disabled={disabled()}
+          disabled={props.disabled}
           onChange={(event) => setText(event.currentTarget.value)}
         >
           <option value="yes">Yes</option>
           <option value="no">No</option>
         </select>
       </Show>
-      <button type="submit" disabled={disabled()}>Add</button>
+      <button type="submit" disabled={props.disabled}>Add</button>
       <Show when={problem()}><span role="alert" class="property-inspector-message">{problem()}</span></Show>
     </form>
   );

@@ -75,7 +75,7 @@ export function InheritedSection(componentProps: {
 }
 
 export function AddPropertySection(componentProps: { inspector: Inspector; writes: Writes; snapshot: PropertyInspectorData }) {
-  const { props, busy } = componentProps.inspector;
+  const { props } = componentProps.inspector;
   const { addField, addAnyProperty } = componentProps.writes;
   const addableFields = () => {
     const snapshot = componentProps.snapshot;
@@ -98,7 +98,7 @@ export function AddPropertySection(componentProps: { inspector: Inspector; write
             class="property-inspector-add"
             aria-label="Add property"
             value=""
-            disabled={props.disabled() || busy()}
+            disabled={props.disabled()}
             onChange={(event) => {
               const key = event.currentTarget.value;
               if (key) void addField(key);
@@ -113,7 +113,7 @@ export function AddPropertySection(componentProps: { inspector: Inspector; write
         <Show keyed when={`${props.path}\n${targetId(componentProps.snapshot.target) ?? ""}`}>
           <AddPropertyForm
             existing={[...componentProps.snapshot.fields.map((field) => field.key), ...componentProps.snapshot.properties.map((property) => property.key)]}
-            disabled={props.disabled() || busy()}
+            disabled={props.disabled()}
             onAdd={addAnyProperty}
           />
         </Show>

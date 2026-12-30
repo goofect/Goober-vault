@@ -16,6 +16,7 @@ The `record` panel follows the active note or block.
 - A muted default has "Set value". A field with no default has no such action (`REQ-EDT-08`).
 - A failed load says why. The message goes when a later load succeeds.
 - A box saves when it is left. Clicking another note leaves it, and the edit still goes to the note it was typed for.
+- Enter saves a box and leaves the focus in it. After a new list item the focus is on the button that adds the next one. An edit made while the one before it is written, saved or read back waits for it. If the note is left before its turn, the status bar says that it was not saved. A list item that another edit has moved is not changed or removed, and the panel says so.
 - A control that cannot hold the stored value shows the value as written instead, and says what is wrong with it: not one of the choices, not a date, not yes or no, not a number. A datetime with a time zone is sound, and is shown and edited as text so that the zone stays. Nothing is rewritten by being shown.
 - In a link box, picking a suggestion saves it, and Enter with no matching note links to the name as typed. Text left there without either is not saved: the saved link shows again and the panel says so.
 - A value on several lines is shown with its lines and is edited only through "Edit YAML", since a one-line box would drop the breaks. A list with such an item is read-only.

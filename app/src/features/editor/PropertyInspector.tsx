@@ -12,7 +12,8 @@ import { createWrites } from "./inspector/writes";
 /** Schema-driven controls for the currently selected file or block scope. */
 export function PropertyInspector(props: Props) {
   const [selectedTarget, setSelectedTarget] = createSignal<PropertyTarget>();
-  const [busy, setBusy] = createSignal(false);
+  const [writing, setBusy] = createSignal(false);
+  const busy = () => writing() || props.saving?.() === true;
   const [message, setMessage] = createSignal("");
   const [slotDrafts, setSlotDrafts] = createSignal<Record<string, string>>({});
   const [transitionDrafts, setTransitionDrafts] = createSignal<Record<string, string>>({});
@@ -180,7 +181,7 @@ export function PropertyInspector(props: Props) {
             </Show>
             <div class="property-inspector-list">
               <For each={[...rows().keys()]}>{(id) => (
-                <PropertyRow id={id} rows={rows()} inspector={inspector} writes={writes} controls={controls} setListDraftValues={setListDraftValues} />
+                <PropertyRow id={id} rows={rows()} inspector={inspector} writes={writes} controls={controls} />
               )}</For>
             </div>
 
