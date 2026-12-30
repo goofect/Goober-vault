@@ -6,7 +6,7 @@
 import { createSignal } from "solid-js";
 import type { SourceEdit, VaultEvent } from "../../host/types";
 import { type DraftStore, hostDrafts } from "./contract";
-import { editorSessionKey, type EditorSession } from "./session";
+import { editorSessionKey, type EditorSession, type KeptHistory } from "./session";
 
 interface Entry {
   session: EditorSession;
@@ -60,6 +60,23 @@ const [parked, setParked] = createSignal<ReadonlyMap<string, string | null>>(new
 const [sessionRegistryVersion, setSessionRegistryVersion] = createSignal(0);
 const key = (scope: string, path: string) => `${scope}\u0000${path}`;
 const pathKey = (vaultKey: string, path: string) => JSON.stringify([vaultKey, path]);
+
+/** Where a person was in a note: the selection, and the line at the top of the window with
+ *  its distance from the window's edge. */
+export interface NotePlace { anchor: number; head: number; top: number; margin: number }
+
+/** What recently closed notes get back when they are opened again, the latest last. */
+const kept = new Map<string, { place?: NotePlace; history?: KeptHistory }>();
+export const KEPT_NOTES = 20;
+function keep(vaultKey: string, path: string, part: { place?: NotePlace; history?: KeptHistory }): void {
+  const k = pathKey(vaultKey, path);
+  const next = { ...kept.get(k), ...part };
+  kept.delete(k);
+  kept.set(k, next);
+  if (kept.size > KEPT_NOTES) kept.delete(kept.keys().next().value!);
+}
+export const keepPlace = (vaultKey: string, path: string, place: NotePlace) => keep(vaultKey, path, { place });
+export const placeIn = (vaultKey: string, path: string) => kept.get(pathKey(vaultKey, path))?.place;
 
 function activeAtPath(vaultKey: string, path: string): Entry | undefined {
   return [...sessions.values()].find((entry) =>
@@ -132,6 +149,15 @@ export function acquireSession(
     session.keepDraftsIn({
       put: (p, text) => (gone(session.vaultKey) ? Promise.resolve() : sessionDrafts.put(p, text)),
       remove: (p) => (gone(session.vaultKey) ? Promise.resolve() : sessionDrafts.remove(p)),
+    });
+    session.keepHistoryIn({
+      put: (p, history) => keep(session.vaultKey, p, { history }),
+      take(p) {
+        const note = kept.get(pathKey(session.vaultKey, p));
+        const history = note?.history;
+        if (note) note.history = undefined;
+        return history;
+      },
     });
     entry = { session, refs: 0, onLastRelease };
     sessions.set(session.registryKey, entry);

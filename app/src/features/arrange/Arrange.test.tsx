@@ -495,6 +495,14 @@ describe("Arrange", () => {
     expect(files.get("alpha")).not.toContain('"line"');
   });
 
+  it("keeps the layouts in one row, whatever the field for CSS names looks like", async () => {
+    await open("alpha");
+    root.querySelector<HTMLElement>("[data-name]")!.click();
+    const row = root.querySelector(".arrange-bar [aria-label='Layouts']")!;
+    const field = root.querySelector("input[aria-label='Names for your CSS']")!.closest("label")!;
+    expect([...field.classList].filter((name) => row.classList.contains(name))).toEqual([]);
+  });
+
   it("gives a space names for the person's own CSS, and takes them away", async () => {
     await open("alpha");
     (root.querySelectorAll<HTMLElement>("[data-name]")[1]).click();
@@ -761,6 +769,7 @@ describe("Arrange", () => {
     }
     // One icon each, not a column of words.
     expect(button("Problems").textContent).toBe("");
+    for (const kind of ["Search", "Links", "Relations", "Problems"]) expect(button(kind).querySelector("svg"), kind).not.toBeNull();
     expect(root.querySelector(".arrange-panel input[type='checkbox']")).toBeNull();
   });
 

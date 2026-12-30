@@ -14,6 +14,8 @@ import { installTooltips } from "./features/icons/tooltip";
 import { StartActions } from "./features/start/StartActions";
 import { setState } from "./state/vault";
 
+Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList; // jsdom has no layout
+
 let root: HTMLElement;
 let dispose: (() => void) | undefined;
 beforeEach(() => {

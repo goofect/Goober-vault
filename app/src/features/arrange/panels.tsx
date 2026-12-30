@@ -6,7 +6,7 @@ import type { LayoutLine, SavedViewSpec } from "../../host";
 import { composing } from "../../ime";
 import {
   AlertIcon, BringToFrontIcon, ButtonsIcon, FloatIcon, FrameIcon, GraphicIcon, HeadingIcon, HiddenIcon, ImageIcon, KeepHeightIcon,
-  KeepWidthIcon, FilesIcon, LinkIcon, LockIcon, NoteIcon, OutlineIcon, PropertiesIcon, PutBackIcon, RuleIcon, SearchIcon, ShownIcon,
+  KeepWidthIcon, FilesIcon, LinkIcon, LockIcon, NoteIcon, OutlineIcon, PropertiesIcon, PutBackIcon, RelationsIcon, RuleIcon, SearchIcon, ShownIcon,
   SideBySideIcon, StackedIcon, StyleIcon, SwapIcon, TagIcon, TrashIcon, TypefaceIcon, UnlockIcon,
 } from "../icons";
 import { IconButton } from "../icons/IconButton";
@@ -60,6 +60,7 @@ const CHOICE_ICONS: Readonly<Record<string, Component>> = {
   tags: TagIcon,
   outline: OutlineIcon,
   links: LinkIcon,
+  relations: RelationsIcon,
   diagnostics: AlertIcon,
   buttons: ButtonsIcon,
   heading: HeadingIcon,
@@ -165,7 +166,7 @@ export interface Naming {
 
 function Names(props: Naming) {
   return (
-    <label class="arrange-names">
+    <label class="arrange-css-names">
       <span>CSS names</span>
       <input
         type="text"
