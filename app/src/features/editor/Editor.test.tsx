@@ -55,7 +55,7 @@ async function open(
   path: string | (() => string),
   text: string,
   indexVersion: () => number = () => 1,
-  actions: Pick<EditorProps, "onFollowLink" | "onInstantiate" | "onRename" | "properties" | "propertiesPlace"> = {},
+  actions: Pick<EditorProps, "onFollowLink" | "onInstantiate" | "onRename" | "footer" | "properties" | "propertiesPlace"> = {},
 ) {
   const saved: SourceEdit[][][] = [];
   const at = typeof path === "string" ? () => path : path;
@@ -241,6 +241,29 @@ describe("Editor constructor triggers", () => {
     view.contentDOM.querySelector(".cm-line")!.dispatchEvent(event);
 
     expect(onFollowLink).not.toHaveBeenCalled();
+  });
+
+  it("puts the cursor at the end of the text on a click below it, but not beside it", async () => {
+    const { view } = await open("Alpha.md", "First\nLast", () => 1, {
+      footer: <section class="backlinks"><h2 class="backlinks-title">No notes link here</h2><button>Retry</button></section>,
+    });
+    const page = document.querySelector<HTMLElement>(".editor-scroll")!;
+    page.getBoundingClientRect = () => new DOMRect(0, 0, 800, 600);
+    Object.defineProperty(page, "clientWidth", { value: 780 });
+    document.querySelector(".editor-surface")!.getBoundingClientRect = () => new DOMRect(100, 50, 600, 50);
+    const press = (on: Element, clientX: number, clientY: number) => {
+      view.contentDOM.blur();
+      view.dispatch({ selection: { anchor: 0 } });
+      const event = new MouseEvent("mousedown", { button: 0, clientX, clientY, bubbles: true, cancelable: true });
+      on.dispatchEvent(event);
+      return view.hasFocus && event.defaultPrevented && view.state.selection.main.head === view.state.doc.length;
+    };
+
+    expect(press(page, 300, 400)).toBe(true);
+    expect(press(document.querySelector(".backlinks-title")!, 300, 200)).toBe(true);
+    expect(press(page, 50, 60)).toBe(false); // beside the text
+    expect(press(page, 790, 400)).toBe(false); // on the scrollbar
+    expect(press(document.querySelector(".backlinks button")!, 300, 220)).toBe(false);
   });
 
   it("opens /instantiate for the named schema and removes the command only after creation", async () => {
