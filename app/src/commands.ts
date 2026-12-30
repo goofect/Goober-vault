@@ -24,7 +24,7 @@ import { focusNextPart } from "./features/commands/regions";
 import type { BlockMenuRequest } from "./features/editor/extensions";
 import type { CellMenuRequest } from "./features/editor/tableWidget";
 import { openTrash } from "./features/trash/openTrash";
-import { bringPanelForward } from "./features/workspace/panelsOnScreen";
+import { bringPanelForward, panelsClosed, reopenPanels } from "./features/workspace/panelsOnScreen";
 import { toggleFill, toggleFold, toggleSide } from "./features/workspace/filledSpace";
 import { editLayoutJson, toggleArrange } from "./features/arrange/arrangeState";
 import { openSettings } from "./features/settings/settingsState";
@@ -255,6 +255,7 @@ export const commands: Command[] = [
   { id: "focus-next-part", title: "Go to the next part of the window", keys: "F6", anywhere: true, run: () => focusNextPart(1) },
   { id: "focus-previous-part", title: "Go to the previous part of the window", keys: "Shift+F6", anywhere: true, run: () => focusNextPart(-1) },
   { id: "toggle-sidebar", title: "Show or hide the left side", keys: "Mod+\\", run: toggleLeftSide },
+  { id: "panel.reopen", title: "Reopen closed panels", run: reopenPanels },
   { id: "show-tags", title: "Show tags", run: () => showSidebarView("tags") },
   { id: "show-outline", title: "Show outline", run: () => showSidebarView("outline") },
   { id: "settings.open", title: "Settings", keys: "Mod+,", run: openSettings },
@@ -396,6 +397,7 @@ export function commandListed(id: string): boolean {
   if (id === "undo-rename") return !!lastRename();
   if (id === "undo-trash") return !!lastTrashed();
   if (id === "tab.reopen") return canReopenTab();
+  if (id === "panel.reopen") return panelsClosed();
   return true;
 }
 

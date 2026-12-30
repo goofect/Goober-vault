@@ -483,6 +483,16 @@ describe("D86 dock area", () => {
     expect(root.querySelector("[data-part=dock-strip-item]")).not.toBeNull();
   });
 
+  it("brings a closed panel back when its name on the strip is chosen", () => {
+    const { api, onFoldChange } = mount(true);
+    const reopen = vi.fn();
+    window.addEventListener("panel:reopen", reopen, { once: true });
+    api.getPanel.mockReturnValue(undefined);
+    root.querySelector<HTMLButtonElement>('button[aria-label="entry"]')!.click();
+    expect(reopen).toHaveBeenCalledOnce();
+    expect(onFoldChange).toHaveBeenCalledWith("dock-left", false);
+  });
+
   it("activates a panel from an expanded always strip without a workspace transition", async () => {
     const { api, onFoldChange, onActivePanel } = mount(false, "always");
     const startViewTransition = vi.fn();

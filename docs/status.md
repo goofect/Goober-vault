@@ -317,7 +317,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-WRK-51 | verified | `noteTabs.test.tsx` (CI). Tried in the real app on Linux |
 | REQ-WRK-52 | verified | `themeChoice.test.ts`, `the_themes_that_load_are_listed_by_name`, `choosing_a_theme_keeps_it_through_renderer_writes_until_cleared` (CI) |
 | REQ-WRK-53 | verified | "shows and hides a side from a command, and says when there is none" in `Workspace.test.tsx` (CI). Tried in the real app on Linux |
-| REQ-WRK-54 | verified | "remembers the strip on this device, and opens it when its name is chosen" in `Workspace.test.tsx`, "offers Paste and Select all, and pastes the clipboard at the caret" in `commands.test.ts` (CI). Tried in the real app on Linux |
+| REQ-WRK-54 | verified | "remembers the strip on this device, and opens it when its name is chosen", "offers it only once a panel is closed, by command and by right click, and draws the layout again" in `Workspace.test.tsx`, "brings a closed panel back when its name on the strip is chosen" in `DockArea.test.tsx`, "offers Paste and Select all, and pastes the clipboard at the caret" in `commands.test.ts` (CI). Tried in the real app on Linux |
 | REQ-WRK-55 | verified | `ThemeEditor.test.tsx`, `a_saved_theme_changes_only_what_was_edited`, `a_theme_save_is_refused_when_the_file_changed_or_a_value_is_wrong`, `a_new_theme_is_empty_or_a_copy_and_never_replaces_a_file`, `a_preview_draws_what_a_save_would` (CI). Tried in the real app on Linux |
 | REQ-WRK-56 | verified | `a_theme_file_name_sets_and_reads_the_pages_value`, `each_theme_file_color_name_is_the_one_a_theme_sets` (CI) |
 | REQ-WRK-57 | verified | `appearance.test.ts` (CI). Not tried in the real app |

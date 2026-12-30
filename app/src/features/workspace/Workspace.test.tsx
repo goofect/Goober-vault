@@ -62,7 +62,7 @@ import { ActiveLayoutSelect } from "./ActiveLayoutSelect";
 import { filledSpace, toggleFill, toggleFold, toggleSide } from "./filledSpace";
 import { restoreSidebarState, sidebarHidden, sidebarWidth, storeSidebarWidth, toggleSidebar } from "../sidebar/sidebarState";
 import { setState, state } from "../../state/vault";
-import { commandsForCurrentWorkspace } from "../../commands";
+import { commandListed, commandsForCurrentWorkspace } from "../../commands";
 
 let root: HTMLDivElement;
 let dispose: (() => void) | undefined;
@@ -2241,7 +2241,7 @@ describe("folding a space (REQ-WRK-28)", () => {
       grid: { root: { type: "branch", size: 600, data: [leaf("one", first.id!), leaf("two", second.id!)] }, width: 1000, height: 600, orientation: Orientation.HORIZONTAL },
       panels: {},
     });
-    dock.api.getPanel.mockImplementation((id: string) => id === second.id ? { id, group, api: { setActive: vi.fn() } } : undefined);
+    dock.api.getPanel.mockImplementation((id: string) => ({ id, group: id === second.id ? group : { id: "one" }, api: { setActive: vi.fn() } }));
     dock.api.getGroup.mockImplementation((id: string) => id === "two" ? group : undefined);
     dock.api.groups = [group];
     dock.api.hasMaximizedGroup = vi.fn(() => false);
@@ -2318,6 +2318,37 @@ describe("bringing a panel forward (REQ-WRK-27)", () => {
     expect(setActive).toHaveBeenCalledWith("dock-panel");
     expect(root.querySelector('[aria-label="Fold dock left"]')).not.toBeNull();
     expect(ask("tags")).toBe(false);
+  });
+});
+
+describe("reopening closed panels (REQ-WRK-54)", () => {
+  it("offers it only once a panel is closed, by command and by right click, and draws the layout again", () => {
+    mount(1200, 800);
+    setState({ info: { name: "Alpha" } as never, layoutRegistry: { layouts: [dockedLayout()], diagnostics: [] }, activeLayoutId: "alpha" });
+    let closed = false;
+    for (const api of [dock.api, ...dock.areaApis.map((area) => area.api)]) {
+      api.getPanel.mockImplementation((id: string) => !(closed && id === "dock-panel") && api.fromJSON.mock.calls.at(-1)?.[0].panels[id]
+        ? { api: { setActive: vi.fn() } }
+        : undefined);
+    }
+    const menuHost = globalThis.document.body.appendChild(globalThis.document.createElement("div"));
+    const disposeMenu = render(() => <ContextMenu />, menuHost);
+    const offered = () => {
+      root.querySelector("[data-part=main]")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+      return [...globalThis.document.querySelectorAll<HTMLElement>("[data-part=menu-item]")].find((item) => item.textContent === "Reopen closed panels");
+    };
+    expect(commandListed("panel.reopen")).toBe(false);
+    expect(offered()).toBeUndefined();
+
+    closed = true;
+    expect(commandListed("panel.reopen")).toBe(true);
+    const before = dock.areaApis.length;
+    offered()!.click();
+    expect(dock.areaApis.length).toBe(before + 1);
+    expect(dock.areaApis.at(-1)!.api.fromJSON.mock.calls.at(-1)[0].panels["dock-panel"]).toMatchObject({ title: "Entries" });
+    expect(hostMock.layoutSave).not.toHaveBeenCalled();
+    disposeMenu();
+    menuHost.remove();
   });
 });
 
