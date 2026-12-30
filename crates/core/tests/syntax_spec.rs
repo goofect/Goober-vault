@@ -1,7 +1,7 @@
 //! The core's parser (comrak) against the syntax spec it shares with the editor's parser
 //! (Lezer, tested by app/src/features/editor/syntaxFacts.test.ts).
 
-use notes_core::{LinkKind, syntax_facts};
+use notes_core::{LinkKind, render_markdown, syntax_facts};
 use serde_json::Value;
 
 fn strings(v: &Value) -> Vec<String> {
@@ -97,4 +97,48 @@ fn comrak_meets_the_shared_syntax_spec() {
         }
     }
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
+/// The text of some HTML, without its tags.
+fn shown(html: &str) -> String {
+    html.split('<')
+        .map(|part| part.split_once('>').map_or(part, |(_, text)| text))
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+/// A table edited in place writes to the cells the core reads (REQ-EDT-23). The editor's side
+/// is app/src/features/editor/tableEdit.test.ts.
+#[test]
+fn comrak_splits_table_rows_as_the_editor_does() {
+    let spec: Value = serde_json::from_str(include_str!("../../../spec/table-cells.json")).unwrap();
+    for case in spec["cases"].as_array().unwrap() {
+        let html = render_markdown(case["markdown"].as_str().unwrap()).html;
+        let got: Vec<Vec<String>> = html
+            .split("<tr")
+            .skip(1)
+            .map(|row| {
+                let cells = row.replace("<th ", "<td ");
+                cells
+                    .split("<td ")
+                    .skip(1)
+                    .map(|cell| shown(&format!("<td {cell}")))
+                    .collect()
+            })
+            .collect();
+        // A cell's Markdown is drawn as the same words in a paragraph.
+        let want: Vec<Vec<String>> = case["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| {
+                strings(row)
+                    .iter()
+                    .map(|cell| shown(&render_markdown(cell).html))
+                    .collect()
+            })
+            .collect();
+        assert_eq!(got, want, "{}: {html}", case["name"]);
+    }
 }

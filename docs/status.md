@@ -43,6 +43,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-STO-27 | verified | `trash_refuses_a_linked_trash_folder_and_deletes_nothing` |
 | REQ-STO-28 | verified | `a_linked_app_folder_is_refused_before_anything_is_written_through_it` |
 | REQ-STO-29 | verified | `a_read_only_note_opens_read_only_and_refuses_every_write`, `a_rename_leaves_links_in_a_read_only_note_and_lists_it`, `a_block_move_or_extract_from_a_read_only_note_writes_nothing`, `a_migration_skips_a_read_only_note`, `a_note_this_user_cannot_write_is_refused_although_others_can` |
+| REQ-STO-30 | verified | `restore_puts_things_back_where_they_were`, `restore_never_replaces_a_file`, `restore_goes_to_the_top_when_the_old_place_is_unknown_or_unusable`, `restore_does_not_believe_a_place_outside_the_vault`, `restoring_brings_app_values_back_with_the_note`, `TrashPanel.test.tsx` (CI). Tried in the real app on Linux: undo, the sheet and the panel |
 
 ## IDN: Identity and catalog
 
@@ -256,6 +257,9 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-EDT-19 | built | `linkGuard.test.ts` and `only_the_apps_own_page_may_load` pass; checked in the running app on Linux only, not on macOS or Windows |
 | REQ-EDT-20 | verified | `note_ids_are_prefixed`, `in_note_anchor_links_follow_the_prefixed_ids`, `attributes_that_name_an_id_are_prefixed_with_it` and `a_wikilink_to_a_heading_of_the_same_note_keeps_its_target` in the core crate, and `a_markdown_article_keeps_its_footnote_links` in the library crate (CI) |
 | REQ-EDT-21 | verified | `noteContainment.test.mjs` (CI) |
+| REQ-EDT-22 | verified | "keeps the indent of a paragraph on its wrapped lines", "indents text under a list item, a task and a footnote like the list, and leaves other blocks alone" and "lines up roman numerals that are a few spaces out, and shows real nesting" in `livePreview.test.ts`, "keeps one indent per line as the cursor moves and the text changes" in `livePreview.views.test.ts` (CI); seen in the running app on Linux |
+| REQ-EDT-23 | verified | `tableEdit.test.ts`, `tableWidget.test.ts` and `comrak_splits_table_rows_as_the_editor_does` (CI). Tried in the real app on Linux: typing, keys, rows, columns, undo, a quoted table and CRLF. No input method was tried |
+| REQ-EDT-24 | verified | `listKeys.test.ts`, "steps over the closing mark after typing, and leaves no stars behind" in `formatting.test.ts` (CI) |
 
 ## WRK: Workbench and styling
 
@@ -326,6 +330,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-WRK-64 | verified | `a_space_a_dock_and_a_floating_piece_carry_the_names_a_person_gives_them`, `a_space_is_given_names_and_has_them_taken_away`, "carries the names the file gives each space and dock, and its layer" in `spaceDress.test.ts`, "gives a space names for the person's own CSS, and takes them away" in `Arrange.test.tsx` (CI) |
 | REQ-WRK-65 | verified | `frameNames.test.mjs` (CI). What panels and dialogs hold still uses classes |
 | REQ-WRK-66 | built | `LiveBackdrop.test.tsx`, the backdrop tests in `theme/backdrop.rs`, `a_theme_names_a_background_file_and_how_much_shows`. MP4 and WebM played in the Linux app (2026-12-28). Not tried on Windows or macOS, and the file dialog was not driven by hand |
+| REQ-WRK-67 | built | `Settings.test.tsx`, `statusSetting.test.tsx`. Not yet tried in the real app |
 
 ## EXT: Extensions and CLI
 

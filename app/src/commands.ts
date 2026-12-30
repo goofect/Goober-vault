@@ -1,6 +1,6 @@
 // Every action is a named command with an optional key. The palette lists this registry.
 
-import { lastRename, newFolder, newNote, selected, setRenaming, trash, undoRename } from "./features/file-tree/actions";
+import { lastRename, newFolder, newNote, lastTrashed, selected, setRenaming, trash, undoRename, undoTrash } from "./features/file-tree/actions";
 import { backupWorkspace, exportObsidian, importVault, restoreDrafts } from "./features/catalog";
 import { setSidebarHidden, toggleSidebar } from "./features/sidebar/sidebarState";
 import { openCommandPalette } from "./features/commands/paletteState";
@@ -22,9 +22,12 @@ import { viewAt } from "./features/editor/viewAt";
 import { openMenu } from "./features/file-tree/ContextMenu";
 import { focusNextPart } from "./features/commands/regions";
 import type { BlockMenuRequest } from "./features/editor/extensions";
+import type { CellMenuRequest } from "./features/editor/tableWidget";
+import { openTrash } from "./features/trash/openTrash";
 import { bringPanelForward } from "./features/workspace/panelsOnScreen";
 import { toggleFill, toggleFold, toggleSide } from "./features/workspace/filledSpace";
 import { editLayoutJson, toggleArrange } from "./features/arrange/arrangeState";
+import { openSettings } from "./features/settings/settingsState";
 import { openLookPanel, styleSpace } from "./features/looks/looks";
 import { chooseFoldersFor } from "./features/folders/noteFolders";
 import type { PageCommand } from "./features/pages/notePages";
@@ -254,6 +257,7 @@ export const commands: Command[] = [
   { id: "toggle-sidebar", title: "Show or hide the left side", keys: "Mod+\\", run: toggleLeftSide },
   { id: "show-tags", title: "Show tags", run: () => showSidebarView("tags") },
   { id: "show-outline", title: "Show outline", run: () => showSidebarView("outline") },
+  { id: "settings.open", title: "Settings", keys: "Mod+,", run: openSettings },
   { id: "toggle-theme", title: "Switch light and dark", keys: "Mod+Shift+H", run: toggleLightDark },
   // Not under `theme.`, which is where the themes to choose from are listed.
   { id: "edit-theme", title: "Edit theme", run: openThemeEditor },
@@ -297,6 +301,7 @@ export const commands: Command[] = [
       if (e) void trash(e.path);
     },
   },
+  { id: "show-trash", title: "Show trash", run: () => { if (state.info) openTrash(); } },
   { id: "note.properties", title: "Go to this note's properties", run: toggleProperties },
   { id: "note.page.add", title: "Add a page to this note", run: () => askForPage("add") },
   { id: "note.page.break", title: "Start a new page here", run: () => askForPage("split") },
@@ -365,6 +370,7 @@ export const commands: Command[] = [
     }),
   },
   { id: "undo-rename", title: "Undo rename or move", run: () => { if (lastRename()) void undoRename(); } },
+  { id: "undo-trash", title: "Undo move to trash", run: () => void undoTrash() },
 ];
 
 /** Commands that only write a declaration; a read-only vault does not offer them. */
@@ -373,7 +379,7 @@ const WRITING_COMMANDS = new Set(["relation.define", "type.define", "new-note", 
 /** Commands the palette leaves out, since another listed one does the same. Keys and vaults'
  *  keymaps can still name them. */
 const UNLISTED = /^(side\.left|css\.free_form\.(enable|disable)|status\.(top|bottom|hide|reset|toggle\..*))$/;
-const NEEDS_VAULT = new Set(["note.open", "search", "new-note", "new-folder", "constructor.choose", "relation.define", "mapping.coverage", "show-relations", "migration.run", "status.menu", "css.free_form.toggle"]);
+const NEEDS_VAULT = new Set(["note.open", "search", "new-note", "new-folder", "constructor.choose", "relation.define", "mapping.coverage", "show-relations", "show-trash", "migration.run", "status.menu", "css.free_form.toggle"]);
 const NEEDS_NOTE = new Set(["tab.close", "focus-note", "note.properties", "note.page.add", "note.page.break", "note.folders", "style.maker.open",
   "type.define", "note.copy_id", "note.copy_uri", "view.insert", "inspector.fill_properties", "block.make_portable", "block.extract_to_note"]);
 const NEEDS_TABS = new Set(["tab.next", "tab.previous", "tab.move_right", "tab.move_left"]);
@@ -388,6 +394,7 @@ export function commandListed(id: string): boolean {
   if (CHANGES_NOTE.has(id) && state.readOnly) return false;
   if (id === "rename" || id === "trash") return !!selected();
   if (id === "undo-rename") return !!lastRename();
+  if (id === "undo-trash") return !!lastTrashed();
   if (id === "tab.reopen") return canReopenTab();
   return true;
 }
@@ -630,6 +637,11 @@ export function runCommand(id: string) {
 export function installKeys() {
   const onBlockMenu = (event: Event) => openBlockMenu((event as CustomEvent<BlockMenuRequest>).detail);
   window.addEventListener("editor:block-menu", onBlockMenu);
+  const onCellMenu = (event: Event) => {
+    const { x, y, items, returnTo } = (event as CustomEvent<CellMenuRequest>).detail;
+    openMenu(x, y, items, returnTo);
+  };
+  window.addEventListener("editor:cell-menu", onCellMenu);
   const onKeyDown = (e: KeyboardEvent) => {
     if (composing(e)) return;
     const typing = keyIsText(e);
@@ -665,5 +677,6 @@ export function installKeys() {
     window.removeEventListener("mouseup", onSideButton);
     window.removeEventListener("keydown", onKeyDown);
     window.removeEventListener("editor:block-menu", onBlockMenu);
+    window.removeEventListener("editor:cell-menu", onCellMenu);
   };
 }

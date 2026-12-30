@@ -28,6 +28,8 @@ export const commandIcons: Readonly<Record<string, CommandIcon>> = {
   rename: RenameIcon,
   "undo-rename": UndoIcon,
   trash: TrashIcon,
+  "show-trash": TrashIcon,
+  "undo-trash": UndoIcon,
   "style.maker.open": StyleIcon,
   "layout.style": StyleIcon,
   "layout.fill": FillIcon,

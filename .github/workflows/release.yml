@@ -104,6 +104,9 @@ jobs:
 
       - name: Build installers
         working-directory: app
+        env:
+          # Tauri skips the disk image's window layout on CI unless told not to.
+          TAURI_BUNDLER_DMG_IGNORE_CI: "true"
         run: npm run tauri -- build ${{ matrix.args }}
 
       - name: Collect installers

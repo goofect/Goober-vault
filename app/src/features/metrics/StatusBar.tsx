@@ -3,8 +3,9 @@ import { cursorPosition } from "../editor/cursor";
 import { parkedPaths } from "../editor/registry";
 import { unknownCommandDiagnostics } from "../../commands";
 import { currentThemeWarnings } from "../theme/apply";
-import { UndoIcon } from "../icons";
-import { lastRename, undoRename } from "../file-tree/actions";
+import { SettingsIcon, UndoIcon } from "../icons";
+import { openSettings } from "../settings/settingsState";
+import { lastRename, lastTrashed, undoRename, undoTrash } from "../file-tree/actions";
 import { backupAndRecreateVaultIdentity, chooseDataFolder, openUnsaved, refreshMetrics, refreshReadOnly, setState, state } from "../../state/vault";
 import type { Diagnostic, KeymapDiagnostic, LayoutDiagnostic, LayoutRegistry } from "../../host";
 import { arrangeOpen, toggleArrange } from "../arrange/arrangeState";
@@ -207,6 +208,12 @@ export function StatusBar() {
           Undo rename
         </button>
       </Show>
+      <Show when={lastTrashed()}>
+        <button class="link-button" onClick={() => void undoTrash()}>
+          <UndoIcon aria-hidden="true" />
+          Undo move to trash
+        </button>
+      </Show>
       <Show when={state.info && parkedPaths(state.info.root).length > 0}>
         <span data-part="status-unsaved">
           Not saved:
@@ -245,6 +252,11 @@ export function StatusBar() {
             </For>
           </ul>
         </details>
+      </Show>
+      <Show when={statusPlace() !== "hidden"}>
+        <button class="link-button" data-settings-button aria-label="Settings" onClick={openSettings}>
+          <SettingsIcon aria-hidden="true" />
+        </button>
       </Show>
     </footer>
   );

@@ -18,6 +18,7 @@ import { fromDisk, fromSession } from "./session";
 import { frontMatterGuard } from "./frontMatterGuard";
 import { linkSpanAt } from "./linkTarget";
 import { linkHoverPreview } from "./linkHoverPreview";
+import { indentListItems, listEnter, outdentListItems } from "./listKeys";
 import { imageInsert, type ImageInsertHooks } from "./imageInsert";
 export { linkAt } from "./linkTarget";
 export { fromDisk };
@@ -302,6 +303,7 @@ export function noteEditorExtensions(hooks: EditorHooks): Extension[] {
     highlightSpecialChars(),
     EditorView.lineWrapping,
     codeFolding(),
+    listEnter, // before markdown(), whose own Enter would come first
     // GFM base: tables, strikethrough, task lists. Enter continues lists (markdownKeymap).
     markdown({ base: markdownLanguage, extensions: obsidianMarkdown }),
     syntaxHighlighting(markdownClasses),
@@ -342,6 +344,7 @@ export function noteEditorExtensions(hooks: EditorHooks): Extension[] {
       ...searchKeymap,
       ...foldKeymap,
       ...defaultKeymap,
+      { key: "Tab", run: indentListItems, shift: outdentListItems },
       // Tab indents; Escape then Tab moves focus out (CodeMirror's tab-focus escape).
       indentWithTab,
     ]),
