@@ -12,6 +12,7 @@ import { libraryOpen } from "./features/library/state";
 import { lookPanelFor } from "./features/looks/looks";
 import { themeEditorOpen } from "./features/theme/editorOpen";
 import { arrangeOpen } from "./features/arrange/arrangeState";
+import { settingsOpen } from "./features/settings/settingsState";
 import { insertViewOpen } from "./features/views/insertViewState";
 
 const Arrange = lazy(() => import("./features/arrange/Arrange").then(({ Arrange: component }) => ({ default: component })));
@@ -24,6 +25,7 @@ const ConceptCardDialog = lazy(() => import("./features/definitions/ConceptCardD
 const CoverageDialog = lazy(() => import("./features/definitions/CoverageDialog").then(({ CoverageDialog: component }) => ({ default: component })));
 const NewConceptDialog = lazy(() => import("./features/definitions/NewConceptDialog").then(({ NewConceptDialog: component }) => ({ default: component })));
 const ExtractDialog = lazy(() => import("./features/extract/ExtractDialog").then(({ ExtractDialog: component }) => ({ default: component })));
+const Settings = lazy(() => import("./features/settings/Settings").then(({ Settings: component }) => ({ default: component })));
 const LayoutEditor = lazy(() => import("./features/workspace/LayoutEditor").then(({ LayoutEditor: component }) => ({ default: component })));
 const ThemeEditor = lazy(() => import("./features/theme/editor/ThemeEditor").then(({ ThemeEditor: component }) => ({ default: component })));
 const FolderDialog = lazy(() => import("./features/folders/FolderDialog").then(({ FolderDialog: component }) => ({ default: component })));
@@ -70,6 +72,11 @@ export function App() {
       </Show>
       <Show when={statusPlace() !== "top"}>
         <StatusBar />
+      </Show>
+      <Show when={settingsOpen()}>
+        <Suspense>
+          <Settings />
+        </Suspense>
       </Show>
       <ContextMenu />
       <CommandPalette />

@@ -2540,6 +2540,15 @@ A theme MUST be able to name one picture or video of the person's own, kept in `
 - **Basis:** INV-OPEN-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#live-background)
 
+#### REQ-WRK-67: Layout, appearance and the status bar are in one window
+
+The app MUST offer one Settings window that holds the layout choice, Arrange and the layout file, this device's appearance and theme, and where the status bar sits and what it shows. It MUST open from the status bar, a key and a command. It MUST NOT keep settings of its own, and MUST NOT name a layout, theme or panel that no file declares.
+
+- **Done when:** `Settings.test.tsx` and `statusSetting.test.tsx` pass.
+- **Approval:** approved
+- **Basis:** INV-OPEN-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#settings)
+
 ### EXT: Extensions and CLI
 
 #### REQ-EXT-01: Extensions run in a sandbox with limits

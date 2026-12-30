@@ -1,0 +1,32 @@
+/* Settings: tabs down the left, one panel beside them. Loaded with the window. */
+@layer components {
+  .settings { height: min(32rem, calc(100vh - 4rem)); max-height: none; }
+  .settings[open] {
+    display: grid;
+    grid-template: auto 1fr auto / minmax(8rem, max-content) 1fr;
+    column-gap: calc(4 * var(--space));
+  }
+  .settings h2 { grid-column: 1 / -1; }
+  .settings-tabs { display: flex; flex-direction: column; gap: calc(var(--space) / 2); }
+  .settings-tabs button {
+    min-height: var(--row-height);
+    padding: 0 calc(2 * var(--space));
+    border: 0;
+    border-radius: var(--radius-small);
+    background: transparent;
+    color: var(--text-primary);
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+  }
+  .settings-tabs button[aria-selected="true"] { background: var(--selection); font-weight: 600; }
+  .settings-panel { min-height: 0; overflow: auto; padding-inline-start: calc(4 * var(--space)); border-inline-start: var(--border-width) solid var(--border-subtle); }
+  [data-dialog] .settings-field { display: grid; gap: var(--space); margin-bottom: calc(2 * var(--space)); }
+  .settings-field select { min-height: var(--field-height); }
+  [data-dialog] .settings-check { display: flex; align-items: center; gap: calc(2 * var(--space)); min-height: var(--row-height); margin: 0; color: var(--text-primary); }
+  .settings-group { margin: calc(3 * var(--space)) 0; padding: 0; border: 0; }
+  .settings-group legend { padding: 0; color: var(--text-secondary); }
+  .settings-row { display: flex; flex-wrap: wrap; gap: calc(2 * var(--space)); margin: calc(2 * var(--space)) 0; }
+  .settings-hint { margin: 0; color: var(--text-secondary); }
+  .settings-done { grid-column: 1 / -1; display: flex; justify-content: flex-end; margin-top: calc(3 * var(--space)); }
+}

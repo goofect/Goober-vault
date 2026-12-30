@@ -5,6 +5,8 @@ import type { LayoutStatus, LayoutStatusItem, LayoutStatusPart, LayoutStatusPlac
 import { activeLayout, changeLayout } from "../workspace/layoutSetting";
 
 export const STATUS_PARTS: readonly LayoutStatusPart[] = ["notes", "layout", "arrange", "position"];
+/** What shows when the layout says nothing. The layout list and Arrange are in Settings. */
+const DEFAULT_ITEMS: readonly LayoutStatusPart[] = ["notes", "position"];
 export const PART_NAMES: Record<LayoutStatusPart, string> = {
   notes: "note count",
   layout: "layout list",
@@ -13,7 +15,7 @@ export const PART_NAMES: Record<LayoutStatusPart, string> = {
 };
 
 export const statusPlace = (): LayoutStatusPlace => activeLayout()?.spec.status?.place ?? "bottom";
-export const statusItems = (): readonly LayoutStatusItem[] => activeLayout()?.spec.status?.items ?? STATUS_PARTS;
+export const statusItems = (): readonly LayoutStatusItem[] => activeLayout()?.spec.status?.items ?? DEFAULT_ITEMS;
 
 /** Changes the setting in the layout in use. `null` leaves both place and items to the app. */
 export const changeStatus = (change: (now: LayoutStatus) => LayoutStatus | null) => changeLayout((spec) => {
@@ -28,7 +30,7 @@ const isPart = (item: LayoutStatusItem, part: LayoutStatusPart) => item === part
 
 /** Shows the item if it is hidden, or hides it. One shown again goes where the app has it. */
 export const toggleStatusPart = (part: LayoutStatusPart) => changeStatus((now) => {
-  const items = [...(now.items ?? STATUS_PARTS)];
+  const items = [...(now.items ?? DEFAULT_ITEMS)];
   const at = items.findIndex((item) => isPart(item, part));
   if (at >= 0) items.splice(at, 1);
   else {
@@ -41,7 +43,7 @@ export const toggleStatusPart = (part: LayoutStatusPart) => changeStatus((now) =
 
 /** Moves an item one place along the bar. */
 export const moveStatusItem = (index: number, by: 1 | -1) => changeStatus((now) => {
-  const items = [...(now.items ?? STATUS_PARTS)];
+  const items = [...(now.items ?? DEFAULT_ITEMS)];
   const other = index + by;
   if (index < 0 || other < 0 || index >= items.length || other >= items.length) return now;
   [items[index], items[other]] = [items[other]!, items[index]!];

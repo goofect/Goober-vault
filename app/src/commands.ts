@@ -25,6 +25,7 @@ import type { BlockMenuRequest } from "./features/editor/extensions";
 import { bringPanelForward } from "./features/workspace/panelsOnScreen";
 import { toggleFill, toggleFold, toggleSide } from "./features/workspace/filledSpace";
 import { editLayoutJson, toggleArrange } from "./features/arrange/arrangeState";
+import { openSettings } from "./features/settings/settingsState";
 import { openLookPanel, styleSpace } from "./features/looks/looks";
 import { chooseFoldersFor } from "./features/folders/noteFolders";
 import type { PageCommand } from "./features/pages/notePages";
@@ -254,6 +255,7 @@ export const commands: Command[] = [
   { id: "toggle-sidebar", title: "Show or hide the left side", keys: "Mod+\\", run: toggleLeftSide },
   { id: "show-tags", title: "Show tags", run: () => showSidebarView("tags") },
   { id: "show-outline", title: "Show outline", run: () => showSidebarView("outline") },
+  { id: "settings.open", title: "Settings", keys: "Mod+,", run: openSettings },
   { id: "toggle-theme", title: "Switch light and dark", keys: "Mod+Shift+H", run: toggleLightDark },
   // Not under `theme.`, which is where the themes to choose from are listed.
   { id: "edit-theme", title: "Edit theme", run: openThemeEditor },
