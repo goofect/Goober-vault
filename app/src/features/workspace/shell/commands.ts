@@ -4,10 +4,11 @@ import { setState, state } from "../../../state/vault";
 import { arrangeOpen } from "../../arrange/arrangeState";
 import { FALLBACK_LAYOUT_KEY } from "../fallbackLayout";
 import { openMenu, type MenuItem } from "../../file-tree/ContextMenu";
-import { FillIcon, FoldIcon, StyleIcon, UnfillIcon } from "../../icons";
+import { FillIcon, FoldIcon, StyleIcon, UndoIcon, UnfillIcon } from "../../icons";
 import { styleSpace } from "../../looks/looks";
 import { filledSpace, setFilledSpace, toggleFill, toggleFold } from "../filledSpace";
 import type { DockAreaProjection, FloatingProjection } from "../layoutProjection";
+import { panelsClosed, reopenPanels } from "../panelsOnScreen";
 import { findPanel, findProblems, PROBLEMS_PANEL } from "../problemsDock";
 import { FOLDED, foldable } from "../spaceSizes";
 import type { Applied, Timing } from "./applied";
@@ -33,8 +34,9 @@ export function createSpaceCommands(deps: {
   dockAreas: Accessor<DockAreaProjection[]>;
   floatingPieces: Accessor<FloatingProjection[]>;
   setProblemsShown: Setter<boolean>;
+  redraw: () => void;
 }) {
-  const { shell, root, applied, timing, areaApis, declaredDockAreas, dockAreas, floatingPieces, setProblemsShown } = deps;
+  const { shell, root, applied, timing, areaApis, declaredDockAreas, dockAreas, floatingPieces, setProblemsShown, redraw } = deps;
   const { recordActiveTab } = deps.saved;
   const { areaSizes, foldedSpaces, setSpaceFolded } = deps.spaces;
   const { isDockFolded, setDockFolded } = deps.docks;
@@ -96,14 +98,15 @@ export function createSpaceCommands(deps: {
     const group = Object.values(areaApis()).flatMap((areaApi) => areaApi.groups)
       .find((candidate) => (candidate as unknown as { element: HTMLElement }).element.contains(target));
     const panelId = group?.activePanel?.id;
-    if (!group || !panelId) return;
     const spaceId = target.closest<HTMLElement>("[data-part='space']")?.dataset.spaceId;
-    const folded = foldedSpaces().includes(group.id);
-    const items: MenuItem[] = [
+    const folded = group !== undefined && foldedSpaces().includes(group.id);
+    const items: MenuItem[] = !panelId ? [] : [
       { label: filledSpace() ? "Show all spaces" : "Fill the window", icon: filledSpace() ? UnfillIcon : FillIcon, run: () => toggleFill(panelId) },
       { label: folded ? "Open this space" : "Fold to a strip", icon: FoldIcon, run: () => toggleFold(panelId) },
       ...(state.readOnly ? [] : [{ label: "Style this space", icon: StyleIcon, run: () => styleSpace(spaceId) }]),
     ];
+    if (panelsClosed()) items.push({ label: "Reopen closed panels", icon: UndoIcon, run: reopenPanels });
+    if (items.length === 0) return;
     event.preventDefault();
     openMenu(event.clientX, event.clientY, items, target.closest<HTMLElement>("[tabindex], button"));
   };
@@ -145,6 +148,16 @@ export function createSpaceCommands(deps: {
       return;
     }
     if (showFloating(kind)) event.preventDefault();
+  };
+  /** The asker learns that the layout has a panel its area no longer holds. */
+  const onPanelsClosed = (event: Event) => {
+    const gone = (areaId: string, layout: Applied["projection"]) =>
+      Object.keys(layout?.panels ?? {}).some((panelId) => !areaApis()[areaId]?.getPanel(panelId));
+    if (gone("root", applied.projection) || declaredDockAreas().some(({ dock, layout }) => gone(dock.id, layout))) event.preventDefault();
+  };
+  const onReopen = () => {
+    showAll();
+    redraw();
   };
   /** The area used last, so a command from the palette still knows which space is meant. */
   const focus = { area: "root" };
@@ -207,7 +220,7 @@ export function createSpaceCommands(deps: {
   /** Remembers the area used last. */
   const focusArea = (areaId: string) => { focus.area = areaId; };
 
-  return { openStrip, onSpaceMenu, onFold, onSide, onShowPanel, onFill, showProblems, floatingPlace, focusArea };
+  return { openStrip, onSpaceMenu, onFold, onSide, onShowPanel, onPanelsClosed, onReopen, onFill, showProblems, floatingPlace, focusArea };
 }
 
 export type SpaceCommands = ReturnType<typeof createSpaceCommands>;

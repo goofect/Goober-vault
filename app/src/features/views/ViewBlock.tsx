@@ -87,6 +87,8 @@ export interface ViewBlockProps {
   /** Save as view, for an inline spec in a live block. */
   save?: (sort: SavedViewSort[] | null, name?: string) => Promise<SavedViewDocument>;
   onOpenEntry?: (row: QueryRow) => void;
+  /** In a modal dialog the rows have no menu: it would open behind the dialog. */
+  noRowMenu?: boolean;
   /** Called when the drawn height may have changed. */
   onChange?: () => void;
 }
@@ -235,7 +237,7 @@ export function ViewBlock(props: ViewBlockProps) {
       </Match>
       <Match when={state().status === "ready" ? (state() as Ready) : null}>
         {(ready) => (
-          <section ref={rowMenu} class="view-block-body" aria-label={ready().caption ?? ready().view.name}>
+          <section ref={(section) => { if (!props.noRowMenu) rowMenu(section); }} class="view-block-body" aria-label={ready().caption ?? ready().view.name}>
             <Show when={ready().caption || info(ready()) || (props.save && ready().inline)}>
               <div class="view-block-header">
                 <Show when={ready().caption}>

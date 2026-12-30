@@ -8,6 +8,8 @@ import { openLibrary, toggleLibrary } from "./features/library/state";
 import { openConstructorCreation } from "./features/constructors/actions";
 import { openDefineRelation, openDefineType, setCoverageRequest } from "./features/definitions/dialogState";
 import { setInsertViewOpen } from "./features/views/insertViewState";
+import { refreshViews, viewList } from "./features/views/viewList";
+import { setShownCanvas } from "./features/canvas/shownCanvas";
 import { extensionCommandIds, extensionCommands, refreshExtensions } from "./features/extensions/registry";
 import { editorSessionFor } from "./features/editor/registry";
 import { liveBlockEnd } from "./features/rules/noteRuleStyles";
@@ -24,9 +26,9 @@ import { focusNextPart } from "./features/commands/regions";
 import type { BlockMenuRequest } from "./features/editor/extensions";
 import type { CellMenuRequest } from "./features/editor/tableWidget";
 import { openTrash } from "./features/trash/openTrash";
-import { bringPanelForward } from "./features/workspace/panelsOnScreen";
+import { bringPanelForward, panelsClosed, reopenPanels } from "./features/workspace/panelsOnScreen";
 import { toggleFill, toggleFold, toggleSide } from "./features/workspace/filledSpace";
-import { editLayoutJson, toggleArrange } from "./features/arrange/arrangeState";
+import { arrangeOpen, editLayoutJson, toggleArrange } from "./features/arrange/arrangeState";
 import { openSettings } from "./features/settings/settingsState";
 import { openLookPanel, styleSpace } from "./features/looks/looks";
 import { chooseFoldersFor } from "./features/folders/noteFolders";
@@ -231,8 +233,9 @@ let paletteFocus: Element | null = null;
 
 function openPalette(mode: "commands" | "notes" = "commands") {
   paletteFocus = document.activeElement;
-  // Extensions added or removed since the last look show up here.
+  // Extensions and saved views added or removed since the last look show up here.
   void refreshExtensions();
+  void refreshViews();
   openCommandPalette(mode);
 }
 
@@ -255,6 +258,7 @@ export const commands: Command[] = [
   { id: "focus-next-part", title: "Go to the next part of the window", keys: "F6", anywhere: true, run: () => focusNextPart(1) },
   { id: "focus-previous-part", title: "Go to the previous part of the window", keys: "Shift+F6", anywhere: true, run: () => focusNextPart(-1) },
   { id: "toggle-sidebar", title: "Show or hide the left side", keys: "Mod+\\", run: toggleLeftSide },
+  { id: "panel.reopen", title: "Reopen closed panels", run: reopenPanels },
   { id: "show-tags", title: "Show tags", run: () => showSidebarView("tags") },
   { id: "show-outline", title: "Show outline", run: () => showSidebarView("outline") },
   { id: "settings.open", title: "Settings", keys: "Mod+,", run: openSettings },
@@ -396,6 +400,7 @@ export function commandListed(id: string): boolean {
   if (id === "undo-rename") return !!lastRename();
   if (id === "undo-trash") return !!lastTrashed();
   if (id === "tab.reopen") return canReopenTab();
+  if (id === "panel.reopen") return panelsClosed();
   return true;
 }
 
@@ -418,7 +423,7 @@ export function commandsForCurrentWorkspace(target?: Element | null): Command[] 
     () => focusContextFor(focused()),
     () => focusedNotePath(globalThis.document.activeElement),
   );
-  return [...baseCommands, ...dockCommands, ...themeCommands(), ...folderCommands(), ...extensions];
+  return [...baseCommands, ...dockCommands, ...themeCommands(), ...viewCommands(), ...layoutCommands(), ...folderCommands(), ...extensions];
 }
 
 /** One command for each theme there is, and the way back once this device has chosen. */
@@ -426,6 +431,19 @@ function themeCommands(): Command[] {
   const { themes, chosen } = themeList();
   const offered = themes.map(({ id, name }) => ({ id: `theme.use.${id}`, title: `Use theme: ${name}`, run: () => void chooseTheme(id) }));
   if (chosen) offered.push({ id: "theme.use_vault", title: "Use the vault's own theme", run: () => void chooseTheme(null) });
+  return offered;
+}
+
+/** One command for each saved view. It is shown over the window, so no layout has to hold it. */
+const viewCommands = (): Command[] => viewList().map(({ id, name, kind }) => (
+  { id: `view.open.${id}`, title: `Open view: ${name}`, run: () => setShownCanvas({ viewId: id, name, kind }) }));
+
+/** One command for each layout, and the way back while one is in use. Arrange has its own list. */
+function layoutCommands(): Command[] {
+  if (arrangeOpen()) return [];
+  const offered = (state.layoutRegistry?.layouts ?? []).map(({ spec: { id, name } }) => (
+    { id: `layout.use.${id}`, title: `Use layout: ${name || id}`, run: () => setState("activeLayoutId", id) }));
+  if (state.activeLayoutId !== null) offered.push({ id: "layout.use_builtin", title: "Use the built-in layout", run: () => setState("activeLayoutId", null) });
   return offered;
 }
 
@@ -448,8 +466,9 @@ function folderCommands(): Command[] {
 
 /** Keymap entries that name a command no registry holds; only the UI knows the IDs. */
 export function unknownCommandDiagnostics(): KeymapDiagnostic[] {
-  const known = new Set([...commands.map((command) => command.id), ...themeCommands().map((command) => command.id), "theme.use_vault", "layout.folder_default", "theme.folder_default", ...extensionCommandIds()]);
+  const known = new Set([...commands.map((command) => command.id), ...[...themeCommands(), ...viewCommands()].map((command) => command.id), "theme.use_vault", "layout.use_builtin", "layout.folder_default", "theme.folder_default", ...extensionCommandIds()]);
   for (const layout of state.layoutRegistry?.layouts ?? []) {
+    known.add(`layout.use.${layout.spec.id}`);
     for (const dock of layout.spec.docks) known.add(`dock.toggle.${dock.id}`);
   }
   return (state.keymapFile?.bindings ?? []).flatMap(({ chord, command }) => {

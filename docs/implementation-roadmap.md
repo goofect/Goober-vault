@@ -1737,9 +1737,9 @@ A list row, tree row or board card MUST NOT repeat the note's name, and shows it
 
 #### REQ-VUE-27: A linking note shows the line that links
 
-Each note in the links list MUST show the first line in it that links here, without its Markdown brackets, with the linked name marked.
+Each note in the links list MUST show the first line in it that links here, without its Markdown brackets, with the linked name marked. When no note links here the list MUST take no room and no focus, and a click on the blank page under a note's text MUST put the cursor at the end of the text.
 
-- **Done when:** The test "shows the line that links, with the link marked, reading each note once" passes.
+- **Done when:** The tests "shows the line that links, with the link marked, reading each note once", "keeps an explicit empty state when no source links are present" and "puts the cursor at the end of the text on a click below it, but not beside it" pass.
 - **Approval:** provisional
 - **Detail:** [Queries and views](spec/queries-and-views.md#linking-notes)
 
@@ -1922,9 +1922,9 @@ Live Preview MUST change only what is drawn, never the document.
 
 #### REQ-EDT-15: Hidden text is atomic
 
-Replaced ranges MUST be registered with `EditorView.atomicRanges`, on `@codemirror/view` 6.28.5 or later.
+Replaced ranges MUST be registered with `EditorView.atomicRanges`, on `@codemirror/view` 6.28.5 or later. While a note's properties are hidden, the cursor, a selection made by hand and a person's edits MUST stay out of them.
 
-- **Done when:** `livePreview.views.test.ts` passes.
+- **Done when:** `livePreview.views.test.ts` and `frontMatterGuard.test.ts` pass.
 - **Approval:** approved
 - **Detail:** [Editor and inspector](spec/editor-and-inspector.md#live-preview)
 
@@ -1939,9 +1939,9 @@ A clean note MUST reload an outside change directly, and a dirty one MUST offer 
 
 #### REQ-EDT-17: Undo covers both stores
 
-Undo MUST step through text edits and app value changes in the order done, and undoing a first write MUST remove the value, not unset it.
+Undo MUST step through text edits and app value changes in the order done, and undoing a first write MUST remove the value, not unset it. A recently open note opened again MUST get back its undo steps, selection and scroll position. The steps MUST be dropped when its text changed meanwhile.
 
-- **Done when:** `session.undo.test.ts` passes.
+- **Done when:** `session.undo.test.ts` and "undoes what was typed before another note was opened, and keeps the cursor" in `Editor.test.tsx` pass.
 - **Approval:** approved
 - **Basis:** INV-SAFE-01
 - **Detail:** [Editor and inspector](spec/editor-and-inspector.md#reload-and-undo)
@@ -1993,6 +1993,15 @@ A click on a cell of a drawn table MUST open that cell for typing where it is, a
 - **Approval:** provisional
 - **Basis:** INV-PORT-01, INV-SAFE-01
 - **Detail:** [Editor and inspector](spec/editor-and-inspector.md#tables)
+
+#### REQ-EDT-24: Typing keys leave Markdown other apps read the same
+
+The key that starts bold or italic text MUST also end it, leaving no stray marks. Tab MUST put a list item under the one above it and Shift+Tab MUST bring it back, with the indent and numbers that standard Markdown needs to nest it. Enter on an empty item MUST leave one level of the list and add no gap.
+
+- **Done when:** `listKeys.test.ts` and "steps over the closing mark after typing, and leaves no stars behind" pass.
+- **Approval:** provisional
+- **Basis:** INV-PORT-01
+- **Detail:** [Editor and inspector](spec/editor-and-inspector.md#keys-for-formatting-and-tasks)
 
 ### WRK: Workbench and styling
 
@@ -2200,7 +2209,7 @@ Interface text MUST say "relation", "type", and "property", and MUST NOT say "pr
 
 The app MUST let you build a whole layout by drawing on the window: divide it anywhere with no grid, fill each space with panels or saved views, and move, swap, or rub out what is there. Each change MUST save itself as one layout edit under `REQ-WRK-08` and MUST be undoable, also after Arrange is closed and opened again while the app runs, unless the file has changed since. A change made outside Arrange MUST NOT be overwritten. Arrange MUST be able to name a panel's tab and set whether it follows the open note. Everything drawing does MUST also have a way that needs no dragging. The way out of Arrange, and what a panel can do, MUST be on screen at every window size the app allows.
 
-- **Done when:** `Arrange.test.tsx` (with "keeps what a space can do above what it can hold" and "says on the help line what is picked" and "names a tab and says whether it follows the open note"), `arrangeTree.test.ts`, and `drawing.test.ts` pass, as do `arranging_moves_panels_with_their_ids_and_keeps_unknown_members`, `an_arrangement_that_copies_or_invents_a_part_changes_nothing`, and `an_arrangement_of_a_file_that_changed_is_a_conflict`.
+- **Done when:** `Arrange.test.tsx` (with "keeps what a space can do above what it can hold" and "says on the help line what is picked" and "names a tab and says whether it follows the open note" and "keeps the layouts in one row, whatever the field for CSS names looks like"), `arrangeTree.test.ts`, and `drawing.test.ts` pass, as do `arranging_moves_panels_with_their_ids_and_keeps_unknown_members`, `an_arrangement_that_copies_or_invents_a_part_changes_nothing`, and `an_arrangement_of_a_file_that_changed_is_a_conflict`.
 - **Approval:** approved
 - **Basis:** INV-OPEN-01, INV-SAFE-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#arrange)
@@ -2260,9 +2269,9 @@ A layout MUST be able to hold a row of buttons (`buttons`) and a line of text (`
 
 #### REQ-WRK-33: A plain look is built in, and shipped typefaces are not fetched
 
-The look built into the app MUST be plain: neutral surfaces, one accent, the device's own typefaces, and no marks or glow. It MUST exist in light and dark with the contrast of `REQ-WRK-13`. The typefaces the app ships for themes and looks to name MUST ship with their licenses and MUST NOT be fetched. A mark that color alone would carry MUST have a shape or a weight as well. A theme, a look, or the vault's own CSS MUST be able to replace all of it, and a typeface chosen for a note or for all notes MUST reach the headings too.
+The look built into the app MUST be plain: neutral surfaces, one accent, the device's own typefaces, and no marks or glow. It MUST exist in light and dark with the contrast of `REQ-WRK-13`, and text selected in a note MUST keep that contrast. The typefaces the app ships for themes and looks to name MUST ship with their licenses and MUST NOT be fetched. A mark that color alone would carry MUST have a shape or a weight as well. A theme, a look, or the vault's own CSS MUST be able to replace all of it, and a typeface chosen for a note or for all notes MUST reach the headings too.
 
-- **Done when:** `tokens.test.mjs`, `contrast_reference_matches_the_shipped_light_and_dark_tokens`, `a_font_only_theme_uses_the_readable_shipped_base_palette`, and "carries the tags of rules and the note's own look, and says when the look sets colors or a typeface" in `Editor.test.tsx` pass.
+- **Done when:** `tokens.test.mjs`, "takes its color from the theme, with the keyboard in the note or elsewhere" in `selection.test.ts`, `contrast_reference_matches_the_shipped_light_and_dark_tokens`, `a_font_only_theme_uses_the_readable_shipped_base_palette`, and "carries the tags of rules and the note's own look, and says when the look sets colors or a typeface" in `Editor.test.tsx` pass.
 - **Approval:** approved
 - **Basis:** INV-OPEN-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#the-built-in-look)
@@ -2303,10 +2312,11 @@ While the vault's CSS is applied, the app MUST keep an outline on what has the k
 
 #### REQ-WRK-38: The palette finds a command from a few letters
 
-The command palette MUST match typed text against the start of a command's words and their first letters, not only a run of its title, MUST list the better match first and, among equals, the command used last on this device, and MUST show a command's icon where the command has one.
+The command palette MUST match typed text against the start of a command's words and their first letters, not only a run of its title, MUST list the better match first and, among equals, the command used last on this device, and MUST show a command's icon where the command has one. It MUST list one command for each saved view and each layout of the folder, by the name its file gives, that opens the view or goes to the layout without a change to any file.
 
-- **Done when:** `rank.test.ts` and `CommandPalette.test.tsx` pass.
+- **Done when:** `rank.test.ts`, `CommandPalette.test.tsx`, "lists each by the name in its file, and runs it" in `commands.test.ts` and "draws the rows for the open note, and opens the one that is clicked in place of the dialog" in `CanvasDialog.test.tsx` pass.
 - **Approval:** approved
+- **Basis:** INV-OPEN-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#finding-a-command)
 
 #### REQ-WRK-39: An empty window says what to do next
@@ -2319,9 +2329,9 @@ With no folder open, and in a note pane with no note, the app MUST offer the nex
 
 #### REQ-WRK-40: Icon names can be shown
 
-A command MUST turn on and off the name written beside each picture button. It MUST be a switch of this device that starts off.
+A command MUST turn on and off the name written beside each picture button. A shown name MUST NOT cover another control or its text. It MUST be a switch of this device that starts off.
 
-- **Done when:** `iconNames.test.ts` passes.
+- **Done when:** `iconNames.test.ts` and "let a shown icon name set the width of its button" in `tokens.test.mjs` pass.
 - **Approval:** approved
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#names-for-picture-buttons)
 
@@ -2444,9 +2454,9 @@ A command for the left, the right and the bottom MUST fold the dock on that side
 
 #### REQ-WRK-54: A right click on a space offers its actions
 
-A right click on the tabs, the buttons or the background of a space MUST offer to fill the window with it, to fold it, and, in a vault that can be written, to style it. A right click on a text field, the editor, selected text, a link, a picture or anything with a menu of its own MUST be left to it. The editor's own menu beside a line MUST offer Paste and Select all with extracting the block.
+A right click on the tabs, the buttons or the background of a space MUST offer to fill the window with it, to fold it, and, in a vault that can be written, to style it. While a panel of the layout is closed, the same menu and a command MUST offer to reopen it where the layout has it, without a change to the layout file. A right click on a text field, the editor, selected text, a link, a picture or anything with a menu of its own MUST be left to it. The editor's own menu beside a line MUST offer Paste and Select all with extracting the block.
 
-- **Done when:** "remembers the strip on this device, and opens it when its name is chosen" in `Workspace.test.tsx` and "offers Paste and Select all, and pastes the clipboard at the caret" in `commands.test.ts` pass.
+- **Done when:** "remembers the strip on this device, and opens it when its name is chosen" and "offers it only once a panel is closed, by command and by right click, and draws the layout again" in `Workspace.test.tsx`, "brings a closed panel back when its name on the strip is chosen" in `DockArea.test.tsx` and "offers Paste and Select all, and pastes the clipboard at the caret" in `commands.test.ts` pass.
 - **Approval:** approved
 - **Basis:** INV-SYNC-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#layouts)

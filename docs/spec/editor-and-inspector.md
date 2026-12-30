@@ -35,7 +35,7 @@ Live Preview combines `Decoration.replace`, a `StateField`, and `EditorView.atom
 
 Before block widgets grow, a spike (`app/spikes/stage-4/`) checks, on each engine: boundaries between block replacements and point widgets, drag-selection flicker, viewport clipping in find and print, view-tree corruption signs (`ChildCursor.findPos`, `measureVisibleLineHeights`, `drawForLine`, `posAtCoords`), and Chinese and Korean input, including WebView2 issues `#5475` and `#5637` (`REQ-EDT-18`).
 
-A note's text starts without its properties. The button beside the palette, or "Go to this note's properties" in the command palette (`note.properties`), opens them in a card over the note's corner, on the note's own paper (`REQ-EDT-04`). Each property is a ruled box with the name over the value, and a value is changed in its box. The buttons at the card's top add a property, open the properties as text, and close the card, as Escape does. The card stays open from note to note until it is closed. What comes from elsewhere starts folded. A layout can put them above the text, under it, or along the bottom instead, or leave them out ([Layouts](workbench-and-styling.md#layouts), `REQ-WRK-41`). There they are always open, so the command moves the focus to them.
+A note's text starts without its properties. While they are hidden, no key reaches them: a note opens with the cursor in its text, and select all takes the text alone (`REQ-EDT-15`). Opening the properties as text, or a search hit in them, shows them and makes them ordinary text. The button beside the palette, or "Go to this note's properties" in the command palette (`note.properties`), opens them in a card over the note's corner, on the note's own paper (`REQ-EDT-04`). Each property is a ruled box with the name over the value, and a value is changed in its box. The buttons at the card's top add a property, open the properties as text, and close the card, as Escape does. The card stays open from note to note until it is closed. What comes from elsewhere starts folded. A layout can put them above the text, under it, or along the bottom instead, or leave them out ([Layouts](workbench-and-styling.md#layouts), `REQ-WRK-41`). There they are always open, so the command moves the focus to them.
 
 The card holds the note's own properties. A block's are in a `record` panel, which Arrange can put in any space and which follows the cursor. While such a panel on screen shows the same note, the note has no button and no card, so no value is on screen twice. A note that opens with its own name as a level-one heading is drawn without its title above it. That is decided when the note is opened or renamed, never while a person types.
 
@@ -79,7 +79,9 @@ Rows split into cells as Comrak splits them, held by `spec/table-cells.json`, wh
 
 ## Keys for formatting and tasks
 
-In the text, Cmd or Ctrl with B makes the selection bold or plain again, and with I italic; with nothing selected the marks appear around the cursor. Cmd or Ctrl with L completes or reopens the task on each selected line, by the same rule as clicking its box. A read-only note is not changed.
+In the text, Cmd or Ctrl with B makes the selection bold or plain again, and with I italic; with nothing selected the marks appear around the cursor, and the same key after typing steps over the closing one (`REQ-EDT-24`). Cmd or Ctrl with L completes or reopens the task on each selected line, by the same rule as clicking its box. A read-only note is not changed.
+
+In a list, Tab puts an item under the one above it, in line with the items already there or with that item's text, so `2. b` goes in by three spaces and becomes `1. b`. What is under the item goes with it, and the numbers after it count on. Shift+Tab takes the item out again, and the items below it in its list go under it. An item with nothing above it to go under stays. Outside a list, Tab indents by two spaces. Enter on an empty item leaves one level (`REQ-EDT-24`).
 
 ## A kept draft
 
@@ -109,3 +111,5 @@ The editor reaches the host only through `EditorBackend` (`app/src/features/edit
 ## Reload and undo
 
 A clean note reloads an outside change. A dirty one gets a three-way compare (`REQ-EDT-16`). `Cmd+Z` covers Markdown transactions and catalog events together (`REQ-EDT-17`).
+
+The last 20 notes left keep their undo steps, selection and scroll position until the app quits. The steps return only to the same catalog note at the same path, open for writing, with exactly the text they were made on, so undo never puts old text over newer text. A shared note keeps its place but not its steps. A place in a file that changed is cut to its length, and a link to a heading or line goes there instead.
