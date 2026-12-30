@@ -3,7 +3,7 @@
 
 import { createSignal, onCleanup } from "solid-js";
 
-export type StandalonePanel = "file_tree" | "search" | "tags" | "outline" | "links" | "relations";
+export type StandalonePanel = "file_tree" | "search" | "tags" | "outline" | "links" | "relations" | "trash";
 
 const [counts, setCounts] = createSignal<Readonly<Partial<Record<StandalonePanel, number>>>>({});
 

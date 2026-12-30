@@ -22,6 +22,7 @@ import { setPanelDragPayload } from "../workspaceDnd";
 import { FILE_TREE_COMPONENT, NOTE_COMPONENT, RECORD_COMPONENT } from "./constants";
 
 const RelationsPanel = lazy(() => import("../../relations/RelationsPanel"));
+const TrashPanel = lazy(() => import("../../trash/TrashPanel"));
 
 export type PanelPreferences = Pick<PanelViewState, "fields" | "sort">;
 export type PanelPreferenceReader = (params: Record<string, unknown> | undefined) => PanelViewState | null;
@@ -143,6 +144,7 @@ export function panelContent(
         if (name === "outline") return <OutlinePanel />;
         if (name === "links") return <LinksPanel />;
         if (name === "relations") return <RelationsPanel />;
+        if (name === "trash") return <TrashPanel />;
         if (name === "buttons") return <ButtonsPanel items={params?.items as LayoutButton[] | undefined ?? []} />;
         if (name === "text") return <TextPiece text={typeof params?.text === "string" ? params.text : ""} />;
         if (name === "picture") return <PicturePiece image={typeof params?.image === "string" ? params.image : ""} cover={params?.fit === "cover"} />;

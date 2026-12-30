@@ -1,4 +1,4 @@
-//! Creating, importing, exporting, backing up, renaming and trashing files.
+//! Creating, importing, exporting, backing up, renaming, trashing and restoring files.
 
 use crate::picked::Picked;
 use crate::*;
@@ -202,4 +202,17 @@ pub(crate) async fn rename_undo(state: State<'_, AppState>) -> HostResult<Rename
 pub(crate) async fn path_trash(path: String, state: State<'_, AppState>) -> HostResult<String> {
     let session = state.session()?;
     Ok(spawn_blocking(move || session.trash(&path)).await??)
+}
+
+#[tauri::command]
+pub(crate) async fn trash_list(state: State<'_, AppState>) -> HostResult<Vec<TrashEntry>> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.trash_list()).await??)
+}
+
+/// Brings back what `.trash` holds under `name` and returns the path it now has.
+#[tauri::command]
+pub(crate) async fn trash_restore(name: String, state: State<'_, AppState>) -> HostResult<String> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.restore(&name)).await??)
 }

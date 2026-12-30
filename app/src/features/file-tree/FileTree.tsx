@@ -7,6 +7,7 @@ import { commitRename, keepRenameDraft, moveTo, newFolder, newNote, renameDraft,
 import { openMenu, type MenuItem } from "./ContextMenu";
 import { openBeside } from "../tabs/tabState";
 import { composing } from "../../ime";
+import { openTrash } from "../trash/openTrash";
 import { chooseFoldersFor, listedIn } from "../folders/noteFolders";
 import { unlist } from "../folders/unlist";
 import { lookOf, openLookPanel } from "../looks/looks";
@@ -35,7 +36,8 @@ export function rowActions(e: Row | undefined): MenuItem[] {
     { label: "New note", icon: NewNoteIcon, keys: "Mod+N", run: () => void newNote(folder) },
     { label: "New folder", icon: NewFolderIcon, keys: "Mod+Shift+D", run: () => void newFolder(folder) },
   ];
-  if (!e) return items;
+  const showTrash: MenuItem = { label: "Show trash", separated: true, run: () => openTrash() };
+  if (!e) return [...items, showTrash];
   items.push(
     { label: "Rename", icon: RenameIcon, keys: "F2", run: () => (via === undefined ? setRenaming(e.path) : renameAtHome(e.path)) },
     ...(e.kind === "note"
@@ -49,6 +51,7 @@ export function rowActions(e: Row | undefined): MenuItem[] {
     via === undefined
       ? { label: "Move to trash", icon: TrashIcon, keys: "Mod+Backspace", danger: true, run: () => void trash(e.path) }
       : { label: "Remove from this folder", keys: "Mod+Backspace", run: () => void unlist(e.path, via) },
+    showTrash,
   );
   return items;
 }

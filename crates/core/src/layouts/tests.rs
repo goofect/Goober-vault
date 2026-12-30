@@ -402,7 +402,7 @@ fn sidebar_lists_are_panel_kinds_that_need_nothing_chosen() {
         "format": 2,
         "id": "main",
         "root": { "tabs": [
-            { "kind": "search" }, { "kind": "tags" }, { "kind": "outline" }, { "kind": "links" }, { "kind": "relations" },
+            { "kind": "search" }, { "kind": "tags" }, { "kind": "outline" }, { "kind": "links" }, { "kind": "relations" }, { "kind": "trash" },
             { "kind": "tags", "source": { "tag": "Alpha" } }
         ] }
     }));
@@ -411,10 +411,10 @@ fn sidebar_lists_are_panel_kinds_that_need_nothing_chosen() {
     };
     let kinds: Vec<_> = panels.iter().map(LayoutPanelEntry::kind).collect();
     assert_eq!(
-        kinds[..5],
-        ["search", "tags", "outline", "links", "relations"]
+        kinds[..6],
+        ["search", "tags", "outline", "links", "relations", "trash"]
     );
-    assert!(matches!(&panels[5], LayoutPanelEntry::Placeholder { .. }));
+    assert!(matches!(&panels[6], LayoutPanelEntry::Placeholder { .. }));
     assert_eq!(document.diagnostics.len(), 1);
 }
 
