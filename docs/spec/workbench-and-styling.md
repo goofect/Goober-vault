@@ -318,7 +318,7 @@ Three things change how the app looks, from broad to narrow:
    | `--surface-backdrop` | Behind the frame and between spaces |
    | `--ink-primary`, `--ink-muted` | Text and quieter text |
    | `--border-subtle`, `--border-control` | Lines; edges of fields |
-   | `--color-accent` | Links and marks. The selection tint and the link hover color follow it |
+   | `--color-accent` | Links and marks. The selection tint, the color of text selected in a note and the link hover color follow it |
    | `--color-ornament`, `--color-highlight` | Small marks; `==highlight==`. A highlight may be see-through hex, used as written |
    | `--color-selection`, `--color-link-hover`, `--color-on-accent` | Optional. The selection tint, a link under the pointer and text on the accent. Each is made from the accent when left out, and a named one that carries text is checked for contrast |
 
