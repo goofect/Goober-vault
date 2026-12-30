@@ -106,7 +106,7 @@ something with a lower module, move it down rather than import up.
 | Job | Modules |
 | --- | --- |
 | Front door | `session` (`VaultSession`: writer thread, watcher, events; public methods by feature in `session/`) |
-| Files and saving | `vault`, `note`, `ops` (create, rename, move, trash), `block_ops` (journalled block moves), `write_token`, `link_source`, `lock`, `storage`, `platform`, `identity`, `drafts`, `transfer` |
+| Files and saving | `vault`, `note`, `ops` (create, rename, move, trash, restore), `block_ops` (journalled block moves), `write_token`, `link_source`, `lock`, `storage`, `platform`, `identity`, `drafts`, `transfer` |
 | Markdown | `markdown` (the only parser), `yaml`, `live` (parse for open editors), `source_offset`, `view_block` |
 | Index and search | `index` (SQLite, derived), `index_keys`, `search`, `query` |
 | Properties and schemas | `metadata` (extract, match, patch), `value_type`, `constructors`, `formula`, `derivations`, `rules`, `migrate` |
@@ -136,7 +136,7 @@ something with a lower module, move it down rather than import up.
 | `features/editor/` | CodeMirror editor, live preview, property inspector (`inspector/`), collab |
 | `features/workspace/` | Dockview workbench; `shell/` holds panels, docks, moves, saved arrangement |
 | `features/arrange`, `looks`, `theme` | Rearranging the layout, per-note looks, themes |
-| `features/file-tree`, `sidebar`, `tabs`, `history`, `folders`, `search`, `commands` | Finding and opening notes |
+| `features/file-tree`, `trash`, `sidebar`, `tabs`, `history`, `folders`, `search`, `commands` | Finding and opening notes |
 | `features/views`, `canvas`, `pages`, `record`, `backlinks`, `note-view` | Ways of showing notes |
 | `features/definitions`, `relations`, `constructors`, `migrations`, `extract` | Dialogs that declare or change types, relations and notes |
 | `features/catalog`, `conflicts`, `problems`, `rules`, `metrics` | Identity reviews, conflicts, diagnostics, rule styles, status bar |
@@ -309,7 +309,7 @@ special files and unreadable entries are listed under `skipped` with the reason.
 ## File operations
 
 `ops.rs` creates notes and folders (never replacing a file), moves things to the vault's
-`.trash` folder, and renames or moves notes, attachments and folders. A rename rewrites
+`.trash` folder and back, and renames or moves notes, attachments and folders. A rename rewrites
 every link that resolved to what moved: wikilinks, embeds and Markdown links, keeping
 fragments, aliases and labels. The new link uses the bare name when it is unique after the
 move and the old link did not spell out a folder; otherwise the path.

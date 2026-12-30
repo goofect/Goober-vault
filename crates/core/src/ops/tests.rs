@@ -421,6 +421,10 @@ fn trash_refuses_a_linked_trash_folder_and_deletes_nothing() {
     assert_eq!(f.read("Alpha.md"), "alpha");
     assert_eq!(f.read("Group/Item.md"), "item");
     assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
+    fs::write(outside.path().join("Other.md"), "other").unwrap();
+    assert!(trash_list(f.vault_dir.path()).is_err());
+    assert!(restore(f.vault_dir.path(), "Other.md", |_| false).is_err());
+    assert!(outside.path().join("Other.md").exists());
 }
 
 #[test]
@@ -464,6 +468,146 @@ fn create_and_trash() {
         ".trash/Folder"
     );
     assert!(!root.join("Folder").exists());
+}
+
+/// Deletes `path` and returns its name in the trash.
+fn throw(f: &Fixture, path: &str) -> String {
+    let to = trash(&f.vault(), path, |_| false).unwrap();
+    to.strip_prefix(".trash/").unwrap().to_string()
+}
+
+#[test]
+fn restore_puts_things_back_where_they_were() {
+    let f = Fixture::new(&[
+        ("Group/Inner/Alpha.md", "a \r\nb"),
+        ("Group/Inner/part.png", "p"),
+        ("Bravo.md", "bravo"),
+    ]);
+    let root = f.vault_dir.path();
+    let alpha = throw(&f, "Group/Inner/Alpha.md");
+    let bravo = throw(&f, "Bravo.md");
+    let group = throw(&f, "Group");
+
+    let list = trash_list(root).unwrap();
+    let mut places: Vec<_> = list
+        .iter()
+        .map(|entry| (entry.name.as_str(), entry.kind, entry.from.as_deref()))
+        .collect();
+    places.sort_by_key(|place| place.0);
+    assert_eq!(
+        places,
+        [
+            ("Alpha.md", EntryKind::Note, Some("Group/Inner/Alpha.md")),
+            ("Bravo.md", EntryKind::Note, Some("Bravo.md")),
+            ("Group", EntryKind::Folder, Some("Group")),
+        ]
+    );
+    assert!(
+        list.windows(2)
+            .all(|two| two[0].trashed_ms >= two[1].trashed_ms)
+    );
+
+    // Its folder is in the trash too, so it is made again.
+    assert_eq!(
+        restore(root, &alpha, |_| false).unwrap(),
+        "Group/Inner/Alpha.md"
+    );
+    assert_eq!(f.read("Group/Inner/Alpha.md"), "a \r\nb");
+    assert_eq!(restore(root, &bravo, |_| false).unwrap(), "Bravo.md");
+    // The folder has a new one in its place, and comes back whole beside it.
+    assert_eq!(restore(root, &group, |_| false).unwrap(), "Group 2");
+    assert_eq!(f.read("Group 2/Inner/part.png"), "p");
+    assert_eq!(trash_list(root).unwrap(), []);
+    assert_eq!(fs::read_dir(root.join(TRASH_ORIGINS)).unwrap().count(), 0);
+}
+
+#[test]
+fn restore_never_replaces_a_file() {
+    let f = Fixture::new(&[("Group/Alpha.md", "one")]);
+    let root = f.vault_dir.path();
+    for text in ["two", "three"] {
+        throw(&f, "Group/Alpha.md");
+        fs::write(root.join("Group/Alpha.md"), text).unwrap();
+    }
+    assert_eq!(
+        restore(root, "Alpha.md", |_| false).unwrap(),
+        "Group/Alpha 2.md"
+    );
+    // Numbered in the trash, it still has the name it had.
+    fs::remove_file(root.join("Group/Alpha.md")).unwrap();
+    assert_eq!(
+        restore(root, "Alpha 2.md", |_| false).unwrap(),
+        "Group/Alpha.md"
+    );
+    assert_eq!(f.read("Group/Alpha 2.md"), "one");
+    assert_eq!(f.read("Group/Alpha.md"), "two");
+    assert!(
+        restore(root, "Alpha.md", |_| false).is_err(),
+        "it is back already"
+    );
+}
+
+#[test]
+fn restore_goes_to_the_top_when_the_old_place_is_unknown_or_unusable() {
+    let f = Fixture::new(&[
+        ("Group/Alpha.md", "alpha"),
+        ("Group/Bravo.md", "bravo"),
+        (".trash/Other.md", "other"),
+    ]);
+    let root = f.vault_dir.path();
+    let other = &trash_list(root).unwrap()[0];
+    assert_eq!((other.from.clone(), other.trashed_ms), (None, None));
+    assert_eq!(restore(root, "Other.md", |_| false).unwrap(), "Other.md");
+
+    // A file has taken the folder's name.
+    throw(&f, "Group/Alpha.md");
+    throw(&f, "Group/Bravo.md");
+    fs::remove_dir(root.join("Group")).unwrap();
+    fs::write(root.join("Group"), "file").unwrap();
+    assert_eq!(restore(root, "Alpha.md", |_| false).unwrap(), "Alpha.md");
+    assert_eq!(f.read("Group"), "file");
+
+    // The folder is now a link out of the vault.
+    #[cfg(unix)]
+    {
+        let outside = tempfile::tempdir().unwrap();
+        fs::remove_file(root.join("Group")).unwrap();
+        std::os::unix::fs::symlink(outside.path(), root.join("Group")).unwrap();
+        assert_eq!(restore(root, "Bravo.md", |_| false).unwrap(), "Bravo.md");
+        assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
+    }
+}
+
+#[test]
+fn restore_does_not_believe_a_place_outside_the_vault() {
+    let f = Fixture::new(&[("Alpha.md", "alpha")]);
+    let root = f.vault_dir.path();
+    for from in [
+        "../Alpha.md",
+        "/tmp/Alpha.md",
+        "a/../../Alpha.md",
+        ".notes-app/Alpha.md",
+        "a//b.md",
+        "",
+    ] {
+        throw(&f, "Alpha.md");
+        let origin = serde_json::json!({ "from": from, "trashed_ms": 1 });
+        fs::write(
+            root.join(TRASH_ORIGINS).join("Alpha.md.json"),
+            origin.to_string(),
+        )
+        .unwrap();
+        assert_eq!(trash_list(root).unwrap()[0].from, None, "{from}");
+        assert_eq!(
+            restore(root, "Alpha.md", |_| false).unwrap(),
+            "Alpha.md",
+            "{from}"
+        );
+    }
+    for name in ["", "..", "../Alpha.md", ".hidden", "a/b.md"] {
+        assert!(restore(root, name, |_| false).is_err(), "{name}");
+    }
+    assert_eq!(f.read("Alpha.md"), "alpha");
 }
 
 /// One link's source text, pointed at `name` as a rename does it.

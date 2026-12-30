@@ -138,7 +138,7 @@ describe("FileTree", () => {
       const row = view.rows().find((r) => r.querySelector(".tree-name")!.textContent === name)!;
       row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
       rowActions(left.find((e) => e.path === state.cursor)).find((a) => a.label === "Move to trash")!.run();
-      expect(pathTrash).toHaveBeenLastCalledWith(name);
+      await vi.waitFor(() => expect(pathTrash).toHaveBeenLastCalledWith(name));
     }
 
     pathTrash.mockRestore();
