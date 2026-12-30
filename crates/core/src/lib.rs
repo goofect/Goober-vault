@@ -89,7 +89,7 @@ pub use metadata::{
     PortableEdit, SchemaOutcome, SchemaSeverity, SchemaState, SchemaStatus, SchemaStatusDiagnostic,
 };
 pub use note::{NoteFile, NoteSource, RenderedNote, Revision, SaveOutcome};
-pub use ops::RenameReport;
+pub use ops::{RenameReport, TrashEntry};
 pub use query::{
     QueryDelta, QueryFilter, QueryOperator, QueryPage, QueryRequest, QueryRow, QueryScope,
     QuerySubscription,

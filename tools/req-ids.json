@@ -1,4 +1,4 @@
 {
-  "highest": { "STO": 29, "IDN": 24, "RET": 10, "PAT": 22, "PRP": 23, "ONT": 44, "VUE": 34, "EDT": 22, "WRK": 67, "EXT": 13, "COL": 10, "LIB": 12 },
+  "highest": { "STO": 30, "IDN": 24, "RET": 10, "PAT": 22, "PRP": 23, "ONT": 44, "VUE": 34, "EDT": 23, "WRK": 67, "EXT": 13, "COL": 10, "LIB": 12 },
   "retired": ["REQ-WRK-24"]
 }

@@ -1,4 +1,4 @@
-// File actions: new note, new folder, rename or move, move to trash, undo a rename.
+// File actions: new note, new folder, rename or move, move to trash and back, undo a rename.
 // Creating makes the file at once (no naming step, no save step); renaming is done
 // afterwards, in place. Trash is the vault's .trash folder, so nothing asks to confirm.
 
@@ -6,7 +6,7 @@ import { createSignal } from "solid-js";
 import { errorText, host, type RenameReport, type TreeEntry } from "../../host";
 import { openCreated, setState, state } from "../../state/vault";
 import { saveOpenNotes } from "../editor/registry";
-import { closeTrashed } from "../tabs/tabState";
+import { closeTrashed, openBeside } from "../tabs/tabState";
 
 /** The tree row being renamed in place, if any. A read-only vault starts no rename. */
 export const [renaming, setRenamingPath] = createSignal<string | null>(null);
@@ -29,6 +29,15 @@ export const keepRenameDraft = (path: string, field: HTMLInputElement) => {
 export const [titleFocus, setTitleFocus] = createSignal<string | null>(null);
 /** The last rename or move, while it can still be undone from the status bar. */
 export const [lastRename, setLastRename] = createSignal<RenameReport | null>(null);
+
+/** What was last moved to the trash: its name there, the path it had, and the note that was
+ *  open in it. */
+interface Trashed { vaultKey: string | null; name: string; from: string; open: string | null }
+const [trashed, setTrashed] = createSignal<Trashed | null>(null);
+/** The same, while it can still be undone from the status bar. */
+export const lastTrashed = () => (trashed()?.vaultKey === state.vaultKey ? trashed() : null);
+/** Counts what went into and out of the trash here, for the list of it to follow. */
+export const [trashChanges, setTrashChanges] = createSignal(0);
 
 const entryAt = (path: string | null): TreeEntry | undefined =>
   path === null ? undefined : state.entries.find((e) => e.path === path);
@@ -195,12 +204,52 @@ export async function undoRename() {
 /** Moves to the vault's .trash folder at once; links to it are left as they are. */
 export async function trash(path: string) {
   try {
+    // What was typed last goes to the trash with the note.
+    await saveOpenNotes();
+    const { vaultKey, current } = state;
     const to = await host.pathTrash(path);
     closeTrashed(path);
-    setState({ notice: `Moved ${path.split("/").pop()} to ${to.split("/").slice(0, -1).join("/") || ".trash"}.`, error: null });
+    setTrashed({
+      vaultKey,
+      name: to.split("/").pop()!,
+      from: path,
+      open: current === path || current?.startsWith(`${path}/`) ? current : null,
+    });
+    setTrashChanges((n) => n + 1);
+    setState({ notice: `Moved ${path.split("/").pop()} to the trash.`, error: null });
   } catch (e) {
     fail(e);
   }
+}
+
+/** Brings something back from the trash to where it was. Returns its path, or null if it could
+ *  not be. */
+export async function restore(name: string, from: string | null): Promise<string | null> {
+  try {
+    const to = await host.trashRestore(name);
+    if (lastTrashed()?.name === name) setTrashed(null);
+    const moved = from === null || to === from ? ""
+      : parentOf(to) === parentOf(from) ? ` ${from.split("/").pop()} is taken.`
+        : " Its old folder could not be used.";
+    setState({ notice: `Restored ${to.split("/").pop()} to ${parentOf(to) || "the top of the folder"}.${moved}`, error: null });
+    return to;
+  } catch (e) {
+    fail(e);
+    return null;
+  } finally {
+    setTrashChanges((n) => n + 1);
+  }
+}
+
+/** Takes back the last move to the trash. The note that was open in it opens again. */
+export async function undoTrash() {
+  const last = lastTrashed();
+  if (!last) return;
+  const to = await restore(last.name, last.from);
+  if (to === null || last.open === null) return;
+  const { notice } = state;
+  await openBeside(() => openCreated(to + last.open!.slice(last.from.length)));
+  setState({ notice });
 }
 
 /** The tree cursor's entry, or the open note: what keyboard commands act on. */
