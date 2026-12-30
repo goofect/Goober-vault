@@ -270,6 +270,13 @@ describe("keys in a cell", () => {
     expect(text(view)).toBe(DOC.replace("| Beta |", "| Beta |\n| x |  |"));
   });
 
+  it("Shift+Tab stays in the table where the web view gives the key no name", () => {
+    const view = show();
+    click(view, 1, 1);
+    expect(key(box(view), "Unidentified", { code: "Tab", shiftKey: true }).defaultPrevented).toBe(true);
+    expect(at(view)).toEqual([1, 0]);
+  });
+
   it("undoing a new row goes back to a cell that exists", () => {
     const view = show();
     click(view, 2, 1);

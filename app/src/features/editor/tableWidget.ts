@@ -372,7 +372,8 @@ class DrawnTable {
     const oneLine = !(box.clientHeight >= 2 * parseFloat(getComputedStyle(box).lineHeight));
     const atStart = caret === 0;
     const atEnd = caret === box.value.length;
-    switch (event.key) {
+    // WebKitGTK gives Shift+Tab no name, and unhandled it leaves the table for the note's text.
+    switch (event.key === "Unidentified" ? event.code : event.key) {
       case "Tab": this.step(event.shiftKey ? -1 : 1, true); break;
       case "Enter": this.goDown(); break;
       case "Escape":
