@@ -7,7 +7,7 @@ import { showsDark, toggleDensity, toggleLightDark } from "../../state/appearanc
 import { guardOn, toggleGuard } from "../../state/guards";
 import { iconNamesShown, toggleIconNames } from "../../state/iconNames";
 import { setState, state } from "../../state/vault";
-import { editLayoutJson, toggleArrange } from "../arrange/arrangeState";
+import { arrangeOpen, editLayoutJson, toggleArrange } from "../arrange/arrangeState";
 import { PART_NAMES, placeStatus, resetStatus, STATUS_PARTS, statusItems, statusPlace, toggleStatusPart } from "../metrics/statusSetting";
 import { paused, togglePaused } from "../theme/backdropMotion";
 import { openThemeEditor } from "../theme/editorOpen";
@@ -75,11 +75,15 @@ export function Settings() {
     event.currentTarget.querySelectorAll<HTMLButtonElement>("[role=tab]")[TABS.indexOf(next)]!.focus();
   };
 
+  const themeInUse = () => activeLayout()?.spec.theme ?? themeList().chosen ?? "";
   const canWrite = () => Boolean(state.vaultKey) && !state.readOnly && state.workspaceStateLoadedFor === state.vaultKey;
 
   const panels: Record<Tab, () => JSX.Element> = {
     Layout: () => (
-      <Show when={state.vaultKey} fallback={<p class="settings-hint">Open a folder to choose its layout.</p>}>
+      <Show
+        when={state.vaultKey && !arrangeOpen()}
+        fallback={<p class="settings-hint">{state.vaultKey ? "Finish arranging to choose another layout." : "Open a folder to choose its layout."}</p>}
+      >
         <Show
           when={state.layoutRegistry?.layouts.length}
           fallback={<p class="settings-hint">This folder has no layout file yet. Arrange makes one.</p>}
@@ -101,11 +105,11 @@ export function Settings() {
         <label class="settings-field">
           Theme
           <select
-            value={activeLayout()?.spec.theme ?? themeList().chosen ?? ""}
-            onChange={(event) => void chooseTheme(event.currentTarget.value || null)}
+            value={themeInUse()}
+            onChange={({ currentTarget: select }) => void chooseTheme(select.value || null).then(() => { select.value = themeInUse(); })}
           >
             <option value="">The folder's own</option>
-            <For each={themeList().themes}>{(theme) => <option value={theme.id}>{theme.name}</option>}</For>
+            <For each={themeList().themes}>{(theme) => <option value={theme.id} selected={theme.id === themeInUse()}>{theme.name}</option>}</For>
           </select>
         </label>
         <div class="settings-row">
@@ -135,7 +139,7 @@ export function Settings() {
           <select
             disabled={!canWrite()}
             value={statusPlace()}
-            onChange={(event) => void placeStatus(event.currentTarget.value as LayoutStatusPlace)}
+            onChange={({ currentTarget: select }) => void placeStatus(select.value as LayoutStatusPlace).then(() => { select.value = statusPlace(); })}
           >
             <option value="bottom">Bottom</option>
             <option value="top">Top</option>

@@ -247,9 +247,11 @@ export function StatusBar() {
           </ul>
         </details>
       </Show>
-      <button class="link-button" data-settings-button aria-label="Settings" onClick={openSettings}>
-        <SettingsIcon aria-hidden="true" />
-      </button>
+      <Show when={statusPlace() !== "hidden"}>
+        <button class="link-button" data-settings-button aria-label="Settings" onClick={openSettings}>
+          <SettingsIcon aria-hidden="true" />
+        </button>
+      </Show>
     </footer>
   );
 }

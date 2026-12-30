@@ -166,7 +166,7 @@ It keeps no setting of its own: each control does what its command does, and wri
 
 ## A layout as a whole design
 
-A layout says where things are. It may also say what they look like and how much of the frame shows, so that two layouts can be two unrelated designs. The "Design" list in the status bar goes between them.
+A layout says where things are. It may also say what they look like and how much of the frame shows, so that two layouts can be two unrelated designs. The layout list in [Settings](#settings) goes between them.
 
 Copying a layout in Arrange copies the theme it names, with its stylesheet, and the space looks it uses, under new names, so that changing the copy leaves the first as it was (`REQ-WRK-46`). Choosing a theme while the layout names one changes the layout's theme (`REQ-WRK-52`).
 

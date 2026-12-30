@@ -6,7 +6,7 @@ import type { LayoutDocument } from "../../host";
 const host = vi.hoisted(() => ({ layoutReadText: vi.fn(), layoutMakerEdit: vi.fn(), themeList: vi.fn() }));
 vi.mock("../../host", async (original) => ({ ...(await original<typeof import("../../host")>()), host }));
 
-import { arrangeOpen, closeArrange } from "../arrange/arrangeState";
+import { arrangeOpen, closeArrange, toggleArrange } from "../arrange/arrangeState";
 import { setState } from "../../state/vault";
 import { Settings } from "./Settings";
 import { openSettings, settingsOpen } from "./settingsState";
@@ -24,7 +24,7 @@ beforeAll(() => {
   HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.open = false; this.dispatchEvent(new Event("close")); };
 });
 beforeEach(() => {
-  host.themeList.mockResolvedValue({ themes: [{ id: "paper", name: "Paper" }], chosen: null });
+  host.themeList.mockResolvedValue({ themes: [{ id: "paper", name: "Paper" }, { id: "plain", name: "Plain" }], chosen: null });
   host.layoutReadText.mockResolvedValue({ text: "{}", hash: "read-hash" });
   host.layoutMakerEdit.mockResolvedValue({ changed: true, document: layout, text: "{}", previous_text: "{}" });
   setState({
@@ -66,6 +66,24 @@ describe("settings", () => {
     button("Arrange").click();
     expect(arrangeOpen()).toBe(true);
     expect(settingsOpen()).toBe(false);
+  });
+
+  it("offers no other layout while one is being arranged", () => {
+    toggleArrange();
+    expect(root.querySelector("select")).toBeNull();
+    expect(button("Arrange")).toBeUndefined();
+  });
+
+  it("goes back to the theme in use when a choice is refused", async () => {
+    setState({ readOnly: true, layoutRegistry: { layouts: [{ ...layout, spec: { ...layout.spec, theme: "paper" } }], diagnostics: [] } });
+    tab("Appearance").click();
+    const theme = field<HTMLSelectElement>("Theme");
+    await vi.waitFor(() => expect(theme.value).toBe("paper"));
+    theme.value = "plain";
+    expect(theme.value).toBe("plain");
+    theme.dispatchEvent(new Event("change", { bubbles: true }));
+    await vi.waitFor(() => expect(theme.value).toBe("paper"));
+    expect(host.layoutMakerEdit).not.toHaveBeenCalled();
   });
 
   it("switches this device's appearance", () => {

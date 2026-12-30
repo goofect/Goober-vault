@@ -77,6 +77,8 @@ describe("the status bar", () => {
   it("still says what is wrong when it is hidden", () => {
     mount({ place: "hidden" });
     expect(text()).toEqual([]);
+    // Anything but the spacer would keep the bar on screen (workspace.css).
+    expect([...bar().children].map((child) => child.getAttribute("data-part"))).toEqual(["status-spacer"]);
     setState("error", "The note could not be saved.");
     expect(bar().textContent).toContain("The note could not be saved.");
   });
