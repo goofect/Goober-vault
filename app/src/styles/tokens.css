@@ -1,5 +1,9 @@
 /* Semantic tokens are the only place shared colour values are set. The utility
    aliases below map the current component class names to these tokens. */
+/* Registered so that a theme's `calc()` reads back in pixels, which the long lists need. */
+@property --row-height { syntax: "<length>"; inherits: true; initial-value: 30px; }
+@property --bar-height { syntax: "<length>"; inherits: true; initial-value: 44px; }
+
 :root {
   color-scheme: light;
 

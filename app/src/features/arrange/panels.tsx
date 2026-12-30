@@ -122,7 +122,7 @@ function Contents(props: Holding) {
   );
   return (
     <>
-      <Index each={props.items.filter(({ panel }) => ["heading", "text", "picture", "line", "ornament", "buttons", "editor"].includes(String(panel.kind)))}>
+      <Index each={props.items.filter(({ panel }) => ["heading", "text", "picture", "line", "ornament", "buttons", "editor", "file_tree"].includes(String(panel.kind)))}>
         {(item) => <PieceEditor item={item()} change={(panel) => props.rewrite(item().uid, panel)} />}
       </Index>
       <div class="arrange-choices" role="group" aria-label="What goes here. More than one makes tabs">
@@ -388,6 +388,8 @@ export function LayoutMenu(props: {
   duplicate: () => void;
   /** Opens the layout's file in the JSON editor. */
   editJson: () => void;
+  /** Opens the theme editor: what the layout's parts look like. */
+  editTheme: () => void;
   remove: () => void;
 }) {
   return (
@@ -409,6 +411,7 @@ export function LayoutMenu(props: {
       </label>
       <div class="arrange-line-actions">
         <button type="button" disabled={props.readOnly} onClick={() => props.duplicate()}>Duplicate this layout</button>
+        <button type="button" onClick={() => props.editTheme()}>Edit theme</button>
         <button type="button" onClick={() => props.editJson()}>Edit as JSON</button>
         <button type="button" disabled={props.readOnly} class="arrange-danger" onClick={() => props.remove()}>Delete this layout</button>
       </div>

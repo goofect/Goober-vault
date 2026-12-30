@@ -124,7 +124,7 @@ export function panelContent(
         return document && !document.read_only && panelId !== PROBLEMS_PANEL ? layoutMoveTargets(document, panelId) : [];
       };
       const content = () => {
-        if (name === FILE_TREE_COMPONENT) return <Sidebar />;
+        if (name === FILE_TREE_COMPONENT) return <Sidebar buttons={params?.items as LayoutButton[] | undefined} />;
         if (name === NOTE_COMPONENT) {
           const properties = params?.properties as NotePropertiesPlace | undefined;
           return !followsFocusedNote(params) && targetNoteId(params?.target)

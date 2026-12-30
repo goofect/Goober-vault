@@ -87,6 +87,7 @@ export { default as UnlockIcon } from "lucide-solid/icons/lock-open";
 export { default as ShownIcon } from "lucide-solid/icons/eye";
 export { default as HiddenIcon } from "lucide-solid/icons/eye-off";
 export { default as PiecesIcon } from "lucide-solid/icons/layers";
+export { default as SmallCornersIcon } from "lucide-solid/icons/squircle";
 export { default as ControlCornersIcon } from "lucide-solid/icons/rectangle-horizontal";
 export { default as FrameGapIcon } from "lucide-solid/icons/frame";
 export { default as PaneGapIcon } from "lucide-solid/icons/columns-2";

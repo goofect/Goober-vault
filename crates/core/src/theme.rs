@@ -759,7 +759,38 @@ fn parse_flat_theme(
             "--radius" => {
                 let radius = flat_pixels(name, value, 0.0, MAX_RADIUS_PX)?;
                 shared.insert(name.clone(), format!("{radius}px"));
-                shared.insert("--radius-small".into(), format!("{}px", radius / 2.0));
+                shared
+                    .entry("--radius-small".into())
+                    .or_insert_with(|| format!("{}px", radius / 2.0));
+            }
+            "--radius-small" => {
+                let radius = flat_pixels(name, value, 0.0, MAX_RADIUS_PX)?;
+                shared.insert(name.clone(), format!("{radius}px"));
+            }
+            "--row-height" | "--bar-height" => {
+                let (min, max) = if name == "--row-height" {
+                    (22.0, 44.0)
+                } else {
+                    (32.0, 72.0)
+                };
+                let height = flat_pixels(name, value, min, max)?;
+                shared.insert(
+                    name.clone(),
+                    format!("calc({height}px * var(--density-scale))"),
+                );
+            }
+            // Words the window reads as they are (themeMaterials.css).
+            "--lines" => {
+                let word = flat_word(name, value, &["none", "ruled"])?;
+                shared.insert(name.clone(), word.into());
+            }
+            "--chosen-mark" => {
+                let word = flat_word(name, value, &["fill", "underline"])?;
+                shared.insert(name.clone(), word.into());
+            }
+            "--link-style" => {
+                let word = flat_word(name, value, &["accent", "text"])?;
+                shared.insert(name.clone(), word.into());
             }
             "--border-width" => {
                 let width = flat_pixels(name, value, 0.0, MAX_BORDER_WIDTH_PX)?;

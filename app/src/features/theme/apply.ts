@@ -1,4 +1,5 @@
 import { createSignal } from "solid-js";
+import { notifyAppearanceChanged } from "../../state/appearance";
 import { host } from "../../host";
 import type { ThemeDiagnostic, ThemeLoad } from "../../host";
 
@@ -48,10 +49,14 @@ const MATERIALS: Readonly<Record<string, string>> = {
   "--tab-paint": "tab",
 };
 
+/** Theme words that choose between two ways of drawing; each one is flagged as `name-word`. */
+const WORDS = ["--lines", "--chosen-mark", "--link-style"];
+
 /** Flags the root with what the theme paints, and loads the rules only then. */
 function showMaterials(sets: (Record<string, string> | undefined)[]): void {
   const names = sets.flatMap((set) => Object.keys(set ?? {}));
-  const flags = new Set(names.flatMap((name) => MATERIALS[name] ?? []));
+  const words = sets.flatMap((set) => WORDS.flatMap((name) => (set?.[name] ? `${name.slice(2)}-${set[name]}` : [])));
+  const flags = new Set([...names.flatMap((name) => MATERIALS[name] ?? []), ...words]);
   const parts = new Set(names.filter((name) => PART_SETTING.test(name)).map((name) => name.slice(2)));
   setThemeParts(parts);
   const root = document.documentElement;
@@ -104,6 +109,7 @@ export function applyTheme(theme: ThemeLoad | null): void {
     document.getElementById(STYLE_ID)?.remove();
     showMaterials([]);
     showBackdrop(undefined);
+    notifyAppearanceChanged();
     return;
   }
 
@@ -126,6 +132,8 @@ export function applyTheme(theme: ThemeLoad | null): void {
   root.setAttribute("data-active-theme", theme.theme_id);
   showMaterials(sets);
   showBackdrop(theme.css_variables);
+  // A row's height may have changed, so the long lists measure again.
+  notifyAppearanceChanged();
 }
 
 /** The theme last read from the vault; a new object each time, so the editor reads it again. */

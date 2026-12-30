@@ -128,12 +128,15 @@
     @apply text-label font-semibold text-fg-muted;
   }
   /* A cell of its own, level with the bar above the note. */
-  .sidebar-head { @apply flex items-center; box-sizing: border-box; min-height: var(--bar-height); margin: calc(-3 * var(--space)) calc(-2 * var(--space)) 0; padding-inline: calc(2 * var(--space)); }
+  .sidebar-head { @apply flex flex-wrap items-center; box-sizing: border-box; min-height: var(--bar-height); margin: calc(-3 * var(--space)) calc(-2 * var(--space)) 0; padding-inline: calc(2 * var(--space)); }
   .vault-switch {
-    @apply flex flex-1 min-w-0 items-center gap-2 px-2 bg-transparent font-semibold text-left border-0 rounded-md cursor-pointer;
+    @apply flex flex-1 items-center gap-2 px-2 bg-transparent font-semibold text-left border-0 rounded-md cursor-pointer;
     height: var(--row-height);
+    min-width: calc(16 * var(--space));
   }
   .vault-switch-name { @apply flex-1 truncate; unicode-bidi: plaintext; }
+  /* A button the layout words itself. */
+  .sidebar-head > button:not(.vault-switch, .icon-button) { @apply px-2 bg-transparent border-0 rounded-sm text-base cursor-pointer; height: var(--control-size); }
   .vault-switch::before { content: ""; display: var(--ornament-lead); flex: none; width: calc(5 * var(--space)); height: calc(5 * var(--space)); background: var(--ornament-mark); clip-path: var(--burst); }
   .vault-switch .lucide { @apply text-fg-muted; }
   @media (any-hover: hover) { .vault-switch:hover { background: var(--selection); } }

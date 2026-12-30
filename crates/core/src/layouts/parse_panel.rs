@@ -137,7 +137,34 @@ pub(super) fn parse_panel(
     let raw = raw.clone();
 
     match kind {
-        "file_tree" | "diagnostics" | "search" | "tags" | "outline" | "links" | "relations" => {
+        "file_tree" => {
+            if ["source", "scope", "follow_focus", "target", "view"]
+                .iter()
+                .any(|field| object.contains_key(*field))
+            {
+                return binding_invalid();
+            }
+            // A list that cannot be used must not take the files away with it.
+            let items = match object.get("items") {
+                None => None,
+                Some(Value::Array(items)) => Some(read_buttons(items, path, diagnostics)),
+                Some(_) => {
+                    diagnostics.push(LayoutDiagnostic {
+                        path: format!("{path}/items"),
+                        code: "layout_button_invalid".into(),
+                        message: "The buttons must be a list. The app's own are shown.".into(),
+                    });
+                    None
+                }
+            };
+            LayoutPanelEntry::FileTree {
+                id,
+                name,
+                items,
+                raw,
+            }
+        }
+        "diagnostics" | "search" | "tags" | "outline" | "links" | "relations" => {
             if ["source", "scope", "follow_focus", "target", "view"]
                 .iter()
                 .any(|field| object.contains_key(*field))
@@ -145,7 +172,6 @@ pub(super) fn parse_panel(
                 return binding_invalid();
             }
             match kind {
-                "file_tree" => LayoutPanelEntry::FileTree { id, name, raw },
                 "diagnostics" => LayoutPanelEntry::Diagnostics { id, name, raw },
                 "search" => LayoutPanelEntry::Search { id, name, raw },
                 "tags" => LayoutPanelEntry::Tags { id, name, raw },
@@ -158,21 +184,7 @@ pub(super) fn parse_panel(
         "buttons" => {
             let items = match object.get("items") {
                 None => Vec::new(),
-                Some(Value::Array(items)) => {
-                    let mut buttons = Vec::with_capacity(items.len());
-                    for (index, item) in items.iter().enumerate() {
-                        match read_button(item) {
-                            Some(button) => buttons.push(button),
-                            None => diagnostics.push(LayoutDiagnostic {
-                                path: format!("{path}/items/{index}"),
-                                code: "layout_button_invalid".into(),
-                                message: "A button needs either a command or a layout, and its label must be text. This one is left out."
-                                    .into(),
-                            }),
-                        }
-                    }
-                    buttons
-                }
+                Some(Value::Array(items)) => read_buttons(items, path, diagnostics),
                 Some(_) => return binding_invalid(),
             };
             LayoutPanelEntry::Buttons {
@@ -561,6 +573,26 @@ pub(super) fn parse_status(
         }
     };
     Some(LayoutStatus { place, items })
+}
+
+fn read_buttons(
+    items: &[Value],
+    path: &str,
+    diagnostics: &mut Vec<LayoutDiagnostic>,
+) -> Vec<LayoutButton> {
+    let mut buttons = Vec::with_capacity(items.len());
+    for (index, item) in items.iter().enumerate() {
+        match read_button(item) {
+            Some(button) => buttons.push(button),
+            None => diagnostics.push(LayoutDiagnostic {
+                path: format!("{path}/items/{index}"),
+                code: "layout_button_invalid".into(),
+                message: "A button needs either a command or a layout, and its label must be text. This one is left out."
+                    .into(),
+            }),
+        }
+    }
+    buttons
 }
 
 pub(super) fn read_button(item: &Value) -> Option<LayoutButton> {

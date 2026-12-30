@@ -10,7 +10,7 @@ import {
   FrameGapIcon, GlowIcon, GraphicIcon, HeadingCaseIcon, HeadingIcon, LabelCaseIcon, LineSpacingIcon, NoteIcon, OwnDarkIcon,
   MenusIcon, PaddingIcon, PaneGapIcon, PaneStyleIcon, PlusIcon, PressIcon, RedoIcon, ShadowIcon, ShadowKindIcon, SpaceIcon,
   StatusBarIcon, TabsIcon, TextColorIcon, TextSizeIcon, TextWidthIcon, TitleSizeIcon, TypefaceIcon, UndoIcon, VideoIcon, WeightIcon,
-  WindowIcon,
+  WindowIcon, CheckIcon, LinkIcon, ListViewIcon, RuleIcon, SmallCornersIcon,
 } from "../../icons";
 import { ColorField } from "../../looks/ColorField";
 import { parseColor, toHex } from "../../looks/color";
@@ -46,7 +46,8 @@ const SETTING_ICONS: Record<string, Icon> = {
 const SHAPE_ICONS: Record<string, Icon> = {
   "--radius": CornersIcon, "--control-radius": ControlCornersIcon, "--border-width": BorderIcon, "--space-unit": PaddingIcon,
   "--frame-gap": FrameGapIcon, "--pane-gap": PaneGapIcon, "--shadow-size": ShadowIcon, "--blur": BlurIcon,
-  "--press-offset": PressIcon, "--text-size": TextSizeIcon, "--display-size": TitleSizeIcon, "--label-tracking": TextWidthIcon,
+  "--press-offset": PressIcon, "--radius-small": SmallCornersIcon, "--row-height": ListViewIcon, "--bar-height": TabsIcon,
+  "--lines": RuleIcon, "--chosen-mark": CheckIcon, "--link-style": LinkIcon, "--text-size": TextSizeIcon, "--display-size": TitleSizeIcon, "--label-tracking": TextWidthIcon,
   "--shadow-style": ShadowKindIcon, "--pane-style": PaneStyleIcon, "--heading-weight": WeightIcon, "--heading-case": HeadingCaseIcon,
   "--label-case": LabelCaseIcon, "--ornament-shape": GraphicIcon, "--note-glow": GlowIcon, "--window-material": WindowIcon,
 };
