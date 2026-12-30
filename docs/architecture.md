@@ -168,7 +168,7 @@ Special cases:
 | --- | --- |
 | A panel kind | `core/src/layouts/`, `features/workspace/layoutProjection.ts`, `LayoutEditor.tsx`, `shell/panelContent.tsx` |
 | A declared file format | A schema in `spec/schemas/`, fixtures in `spec/fixtures/` |
-| Markdown syntax | `spec/obsidian-syntax.json`: core and editor are both tested against it |
+| Markdown syntax | `spec/obsidian-syntax.json` (`spec/table-cells.json` for table rows): core and editor are both tested against it |
 | An index column or table | `docs/contracts/schema.sql`; `cache_*` tables need an oracle |
 | A setting with a shipped default | `docs/contracts/defaults.toml` |
 | A library source format | A reader in `crates/library/src/source/`; see [the library spec](encyclopedia-library.md) |

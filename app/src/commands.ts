@@ -22,6 +22,7 @@ import { viewAt } from "./features/editor/viewAt";
 import { openMenu } from "./features/file-tree/ContextMenu";
 import { focusNextPart } from "./features/commands/regions";
 import type { BlockMenuRequest } from "./features/editor/extensions";
+import type { CellMenuRequest } from "./features/editor/tableWidget";
 import { openTrash } from "./features/trash/openTrash";
 import { bringPanelForward } from "./features/workspace/panelsOnScreen";
 import { toggleFill, toggleFold, toggleSide } from "./features/workspace/filledSpace";
@@ -636,6 +637,11 @@ export function runCommand(id: string) {
 export function installKeys() {
   const onBlockMenu = (event: Event) => openBlockMenu((event as CustomEvent<BlockMenuRequest>).detail);
   window.addEventListener("editor:block-menu", onBlockMenu);
+  const onCellMenu = (event: Event) => {
+    const { x, y, items, returnTo } = (event as CustomEvent<CellMenuRequest>).detail;
+    openMenu(x, y, items, returnTo);
+  };
+  window.addEventListener("editor:cell-menu", onCellMenu);
   const onKeyDown = (e: KeyboardEvent) => {
     if (composing(e)) return;
     const typing = keyIsText(e);
@@ -671,5 +677,6 @@ export function installKeys() {
     window.removeEventListener("mouseup", onSideButton);
     window.removeEventListener("keydown", onKeyDown);
     window.removeEventListener("editor:block-menu", onBlockMenu);
+    window.removeEventListener("editor:cell-menu", onCellMenu);
   };
 }
