@@ -20,6 +20,8 @@ export interface Props {
   keyOrder?: () => string[];
   /** In a note: what comes from elsewhere starts folded. */
   compact?: boolean;
+  /** Each part scrolls by itself, so one that holds only words is a stop for the Tab key. */
+  scrolls?: boolean;
   /** Opens "Define a relation"; absent where definitions cannot be written. */
   onDefineRelation?: (name: string) => void;
   applyMarkdownPatch: (

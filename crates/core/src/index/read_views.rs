@@ -94,6 +94,26 @@ where
         Ok(ids)
     }
 
+    /// How many indexed notes one `match` entry of a schema takes. `property` is the property it
+    /// reads, if it reads one: a note without it cannot match.
+    pub fn notes_matching(&self, selector: &Value, property: Option<&str>) -> Result<u32> {
+        let mut statement = self.conn.prepare_cached(
+            "SELECT file_id,path FROM files WHERE ?1 IS NULL OR file_id IN
+               (SELECT file_id FROM properties WHERE scope_id=file_id AND key=?1 COLLATE NOCASE)",
+        )?;
+        let mut rows = statement.query([property])?;
+        let mut count = 0;
+        while let Some(row) = rows.next()? {
+            let (file_id, path) = (row.get::<_, String>(0)?, row.get::<_, String>(1)?);
+            let properties = match property {
+                Some(_) => self.note_metadata(&file_id)?.properties,
+                None => Vec::new(),
+            };
+            count += u32::from(crate::metadata::note_matches(selector, &path, &properties));
+        }
+        Ok(count)
+    }
+
     /// Lists every indexed block in source order with the revision the IDs and locations
     /// belong to. Internal IDs are exposed as opaque strings; byte ranges are not.
     pub fn blocks(&self, path: &str) -> Result<NoteBlocks> {

@@ -57,7 +57,7 @@ A button has either a `command`, by its ID in the command registry, or a `layout
 | `card` | In a card that a button over the note opens. The same as leaving the member out |
 | `above` | In boxes above the text |
 | `below` | In boxes under the text, before "Linked from" |
-| `strip` | In one line along the bottom of the note's space, which stays while the text scrolls. It scrolls sideways when there are many |
+| `strip` | In one line along the bottom of the note's space, which stays while the text scrolls. It scrolls sideways when there are many. Relations, warnings and what you open take lines above it. Together they get at most 40% of the note, and past that each scrolls by itself |
 | `hidden` | Nowhere. The command `note.properties` still opens the card |
 
 Any other value is reported as `layout_properties_invalid`, and the card is used. In Arrange, a space that holds a note has a small picture of each place below its list of panels. A `record` panel on screen for the same note takes the place of all of them (`REQ-EDT-04`).
@@ -68,7 +68,7 @@ A dock may carry `size`, its share of the window from 0.02 to 0.9. Without one i
 
 **The command list** leaves out a command that could do nothing now, such as one for a note when none is open.
 
-**A space's menu.** A right click on a space's tabs, buttons or background offers what the buttons do: fill the window, fold to a strip and, in a vault that can be written, style the space (`REQ-WRK-54`). A right click on a text field, the editor, selected text, a link, a picture or anything with a menu of its own is left to it. In a note, a right click on the text opens the system's menu. Beside a line, or with the keyboard's menu key, the menu offers Paste, Select all and Extract block to note. With no text on the clipboard, as with an image alone, Paste changes nothing and says so in the status bar.
+**A space's menu.** A right click on a space's tabs, buttons or background offers what the buttons do: fill the window, fold to a strip and, in a vault that can be written, style the space (`REQ-WRK-54`). A right click on a text field, the editor, selected text, a link, a picture or anything with a menu of its own is left to it. While a panel is closed, the menu and the command "Reopen closed panels" (`panel.reopen`) draw the layout again with every panel in its place, and so does a closed panel's name on a dock's strip. In a note, a right click on the text opens the system's menu. Beside a line, or with the keyboard's menu key, the menu offers Paste, Select all and Extract block to note. With no text on the clipboard, as with an image alone, Paste changes nothing and says so in the status bar.
 
 **Names for your CSS.** A space, a dock or a floating piece may carry `hooks`, such as `"hooks": ["alpha"]`, with up to eight names, each a lowercase letter and then up to 31 lowercase letters, digits and hyphens (`REQ-WRK-64`). Each shows as `data-hook` on what carries it, for the [free-form CSS](../free-form-css.md#18-hooks-contract). A name that cannot be used is reported as `layout_hooks_invalid` and left out. The app gives no name a meaning. In Arrange, the panel of a space or floating piece has a "CSS names" box for them, separated by spaces or commas; a list with a name that cannot be used changes nothing. A dock's names are those of the space that shows it.
 
@@ -263,7 +263,7 @@ Rule: REQ-WRK-34.
 
 - **One tooltip.** The app draws one tooltip for everything (`features/icons/tooltip.ts`). An element asks for it with `data-tip="…"`, and `data-command="id"` adds that command's key. A button, summary, tab, or `role="button"` element that holds a picture and no words gets it from its `title`, or else its `aria-label`, without asking. While the tooltip is open the `title` is set aside, so the system's own tooltip does not cover it.
 - **When.** On hover after half a second, at once on a neighbor, and at once on keyboard focus. Not on touch, and not on the focus a click gives.
-- **Names shown.** The command "Show icon names: on or off" writes each name beside its picture, on this device (`REQ-WRK-40`).
+- **Names shown.** The command "Show icon names: on or off" writes each name beside its picture, on this device (`REQ-WRK-40`). A button is then as wide as its name, a row of them wraps, and the folder's name has a row of its own.
 - **Leaving.** Escape closes the tooltip and nothing behind it. A press, a scroll of the control, or losing the window closes it too.
 - **The button.** `IconButton` (`features/icons/IconButton.tsx`) is the component for a new picture button. One that cannot be used takes `aria-disabled`, so it can still be reached and its name read.
 
@@ -281,6 +281,7 @@ Rule: REQ-WRK-38.
 - **Matching.** In order: the title starts with the text; each typed word starts a word of the title ("sho pro"); the first letters ("sp"); the text is anywhere in the title or id.
 - **Used last.** The last eight commands run from the palette are kept on this device and come first among equals.
 - **Icons.** `features/commands/commandIcons.ts` holds the icon of each command that has one. A menu or button for the same action uses the same icon.
+- **Views and layouts.** "Open view: <name>" (`view.open.<id>`) shows a saved view over the window, for the open note, and choosing an entry opens it and closes the view. "Use layout: <name>" (`layout.use.<id>`) goes to a layout, and "Use the built-in layout" (`layout.use_builtin`) goes back. The layout commands are left out while Arrange is open, which has its own list. Keys may name them all.
 
 ### Where to start
 
@@ -318,7 +319,7 @@ Three things change how the app looks, from broad to narrow:
    | `--surface-backdrop` | Behind the frame and between spaces |
    | `--ink-primary`, `--ink-muted` | Text and quieter text |
    | `--border-subtle`, `--border-control` | Lines; edges of fields |
-   | `--color-accent` | Links and marks. The selection tint and the link hover color follow it |
+   | `--color-accent` | Links and marks. The selection tint, the color of text selected in a note and the link hover color follow it |
    | `--color-ornament`, `--color-highlight` | Small marks; `==highlight==`. A highlight may be see-through hex, used as written |
    | `--color-selection`, `--color-link-hover`, `--color-on-accent` | Optional. The selection tint, a link under the pointer and text on the accent. Each is made from the accent when left out, and a named one that carries text is checked for contrast |
 

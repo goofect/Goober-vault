@@ -199,6 +199,8 @@ describe("Backlinks", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(root.textContent).toContain("No notes link here");
     expect(root.querySelectorAll("[role='treeitem']")).toHaveLength(0);
+    // Blank space under a note takes no focus from a click.
+    expect(root.querySelector<HTMLElement>("[role='tree']")!.hidden).toBe(true);
   });
 });
 
