@@ -184,6 +184,47 @@ describe("live preview", () => {
     expect(markClasses("- a\n  - b")).toContain("cm-lp-indent");
   });
 
+  /** The columns each line's text starts at, or null for a line that keeps no indent. */
+  function indents(doc: string): (number | null)[] {
+    const state = stateOf(doc);
+    const found: (number | null)[] = Array.from({ length: state.doc.lines }, () => null);
+    previewOf(state, []).between(0, doc.length, (from, _to, deco) => {
+      if (!deco.point || !/\bcm-lp-(list|indented)\b/.test(deco.spec.class ?? "")) return;
+      found[state.doc.lineAt(from).number - 1] = Number(/--lp-indent: (\d+)/.exec(deco.spec.attributes.style)![1]);
+    });
+    return found;
+  }
+
+  it("keeps the indent of a paragraph on its wrapped lines", () => {
+    const doc = "Entry\n    *Alpha* is a long line\n\tand a tab\n \tand both\n\u00a0\u00a0no-break spaces\nflush";
+    expect(indents(doc)).toEqual([null, 4, 4, 4, 2, null]);
+    expect(lineClasses(doc, 2)).toContain("cm-lp-indented");
+    expect(markClasses(doc).filter((cls) => cls === "cm-lp-indent")).toHaveLength(4);
+    expect(lineClasses(doc, 2, 12)).toBe(lineClasses(doc, 2));
+    expect(seen(doc)).toBe(doc.replaceAll("*", ""));
+  });
+
+  it("indents text under a list item, a task and a footnote like the list, and leaves other blocks alone", () => {
+    expect(indents("1. one\n   more\n\n   next\n   - sub")).toEqual([0, 3, null, 3, 3]);
+    // A bullet is drawn as wide as a number, so the text under it is one column further in.
+    expect(indents("- [ ] open\n  more")).toEqual([0, 3]);
+    expect(indents("- one\n  - two\n    more\n  lazy")).toEqual([0, 2, 5, 2]);
+    expect(indents("A[^1]\n\n[^1]: Source\n  more")).toEqual([null, null, null, 2]);
+    expect(indents("- > quoted\n  > more\n  lazy")).toEqual([0, null, null]);
+    expect(indents("  # Title\n\n```\n  code\n```\n\n    code\n\n  | a |\n  | - |")).toEqual(Array(10).fill(null));
+  });
+
+  it("lines up roman numerals that are a few spaces out, and shows real nesting", () => {
+    const outline = "2.x\n    i. **A**\n    text\n\n ii. **B**\n\n iii. **C**\n    text\n\n iv. **D**";
+    expect(indents(outline)).toEqual([null, 4, 4, null, 4, null, 4, 4, null, 4]);
+    expect(indents("  3.1) Entry\n   i. A\n ii. B")).toEqual([2, 3, 3]);
+    expect(indents("i. A\n  i. sub\n  ii. sub\nii. B")).toEqual([null, 2, 2, null]);
+    expect(indents("i. A\n  ii. deeper")).toEqual([null, 2]);
+    expect(indents("Entry\n     i. A\nii. far out")).toEqual([null, 5, null]);
+    expect(indents("  i. A\n# New\nii. B")).toEqual([2, null, null]);
+    expect(indents("  I. A\nii. B\nmix. word")).toEqual([2, null, null]);
+  });
+
   it("hides quote marks and turns a callout header into its title", () => {
     expect(seen("> quoted\n> more")).toBe("quoted\nmore");
     expect(seen("> [!note] Conflicts\n> body")).toBe("Conflicts\nbody");

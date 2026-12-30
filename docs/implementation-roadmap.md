@@ -1967,6 +1967,15 @@ Styles that a note sets on its own HTML MUST NOT paint outside the note that sho
 - **Done when:** `noteContainment.test.mjs` passes.
 - **Approval:** approved
 
+#### REQ-EDT-22: Indented text keeps its indent
+
+Wrapped lines of text that starts with spaces or tabs MUST start where its first line starts, with the cursor in it or not. A roman numeral up to three spaces short of the numeral before it MUST be drawn in line with that one. Neither may change the file, or make a list of text that Markdown does not read as one.
+
+- **Done when:** "keeps the indent of a paragraph on its wrapped lines", "lines up roman numerals that are a few spaces out, and shows real nesting" and "keeps one indent per line as the cursor moves and the text changes" pass.
+- **Approval:** provisional
+- **Basis:** INV-PORT-01, INV-PARSE-01
+- **Detail:** [Editor and inspector](spec/editor-and-inspector.md#indented-text)
+
 ### WRK: Workbench and styling
 
 #### REQ-WRK-01: Jump to a note from the keyboard

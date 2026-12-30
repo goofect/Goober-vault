@@ -256,6 +256,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-EDT-19 | built | `linkGuard.test.ts` and `only_the_apps_own_page_may_load` pass; checked in the running app on Linux only, not on macOS or Windows |
 | REQ-EDT-20 | verified | `note_ids_are_prefixed`, `in_note_anchor_links_follow_the_prefixed_ids`, `attributes_that_name_an_id_are_prefixed_with_it` and `a_wikilink_to_a_heading_of_the_same_note_keeps_its_target` in the core crate, and `a_markdown_article_keeps_its_footnote_links` in the library crate (CI) |
 | REQ-EDT-21 | verified | `noteContainment.test.mjs` (CI) |
+| REQ-EDT-22 | verified | "keeps the indent of a paragraph on its wrapped lines", "indents text under a list item, a task and a footnote like the list, and leaves other blocks alone" and "lines up roman numerals that are a few spaces out, and shows real nesting" in `livePreview.test.ts`, "keeps one indent per line as the cursor moves and the text changes" in `livePreview.views.test.ts` (CI); seen in the running app on Linux |
 
 ## WRK: Workbench and styling
 
