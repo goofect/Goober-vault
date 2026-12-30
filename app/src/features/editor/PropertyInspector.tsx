@@ -188,7 +188,7 @@ export function PropertyInspector(props: Props) {
 
             <TransitionSection snapshot={snapshot()} />
 
-            <ValueDiagnostics diagnostics={propertyDiagnostics()} />
+            <ValueDiagnostics diagnostics={propertyDiagnostics()} scrolls={props.scrolls} />
 
             <InheritedSection inspector={inspector} writes={writes} snapshot={snapshot()} indirect={indirectRows()} inherited={inherited()} />
 
@@ -196,7 +196,7 @@ export function PropertyInspector(props: Props) {
 
             <RuleWarnings failures={ruleFailures()} />
 
-            <NoteDiagnostics snapshot={snapshot()} />
+            <NoteDiagnostics snapshot={snapshot()} scrolls={props.scrolls} />
           </>
         )}
       </Show>

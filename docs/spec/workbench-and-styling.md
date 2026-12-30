@@ -57,7 +57,7 @@ A button has either a `command`, by its ID in the command registry, or a `layout
 | `card` | In a card that a button over the note opens. The same as leaving the member out |
 | `above` | In boxes above the text |
 | `below` | In boxes under the text, before "Linked from" |
-| `strip` | In one line along the bottom of the note's space, which stays while the text scrolls. It scrolls sideways when there are many |
+| `strip` | In one line along the bottom of the note's space, which stays while the text scrolls. It scrolls sideways when there are many. Relations, warnings and what you open take lines above it. Together they get at most 40% of the note, and past that each scrolls by itself |
 | `hidden` | Nowhere. The command `note.properties` still opens the card |
 
 Any other value is reported as `layout_properties_invalid`, and the card is used. In Arrange, a space that holds a note has a small picture of each place below its list of panels. A `record` panel on screen for the same note takes the place of all of them (`REQ-EDT-04`).
