@@ -274,7 +274,7 @@ Rule: REQ-WRK-38.
 
 Rule: REQ-WRK-39.
 
-- **No folder open.** The "Open folder" button, and under it the command palette with its key.
+- **No folder open.** The "Open folder" and "Create folder" buttons, and under them the command palette with its key. "Create folder" asks for a name and place, then makes the folder and opens it. A name that is taken is refused. The same action is the command `create-folder`, so a layout can put it on a button.
 - **No note open.** "New note", "Go to note", and the command palette, each with its key.
 
 ## Constructors

@@ -675,6 +675,7 @@ pub fn run(started: Instant) {
             commands::files::note_create,
             commands::files::attachment_save,
             picked::pick_folder,
+            picked::create_folder,
             picked::pick_file,
             commands::files::vault_import,
             commands::files::vault_export_obsidian,

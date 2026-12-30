@@ -14,6 +14,7 @@ export const commandIcons: Readonly<Record<string, CommandIcon>> = {
   "palette.open": CommandsIcon,
   "note.open": GoToNoteIcon,
   "open-folder": FolderOpenIcon,
+  "create-folder": NewFolderIcon,
   search: SearchIcon,
   "focus-files": FilesIcon,
   "toggle-sidebar": SidebarIcon,

@@ -9,5 +9,6 @@ it("is not a landmark of its own", () => {
   const dispose = render(() => <NoteView />, root);
   expect(root.querySelector('main, [role="main"]')).toBeNull();
   expect(root.querySelector(".note-pane h1")?.textContent).toBe("No folder open");
+  expect([...root.querySelectorAll(".welcome button.button")].map((b) => b.textContent)).toEqual(["Open folder…", "Create folder…"]);
   dispose();
 });
