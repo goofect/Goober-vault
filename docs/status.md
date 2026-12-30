@@ -259,6 +259,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-EDT-21 | verified | `noteContainment.test.mjs` (CI) |
 | REQ-EDT-22 | verified | "keeps the indent of a paragraph on its wrapped lines", "indents text under a list item, a task and a footnote like the list, and leaves other blocks alone" and "lines up roman numerals that are a few spaces out, and shows real nesting" in `livePreview.test.ts`, "keeps one indent per line as the cursor moves and the text changes" in `livePreview.views.test.ts` (CI); seen in the running app on Linux |
 | REQ-EDT-23 | verified | `tableEdit.test.ts`, `tableWidget.test.ts` and `comrak_splits_table_rows_as_the_editor_does` (CI). Tried in the real app on Linux: typing, keys, rows, columns, undo, a quoted table and CRLF. No input method was tried |
+| REQ-EDT-24 | verified | `listKeys.test.ts`, "steps over the closing mark after typing, and leaves no stars behind" in `formatting.test.ts` (CI) |
 
 ## WRK: Workbench and styling
 

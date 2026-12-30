@@ -1994,6 +1994,15 @@ A click on a cell of a drawn table MUST open that cell for typing where it is, a
 - **Basis:** INV-PORT-01, INV-SAFE-01
 - **Detail:** [Editor and inspector](spec/editor-and-inspector.md#tables)
 
+#### REQ-EDT-24: Typing keys leave Markdown other apps read the same
+
+The key that starts bold or italic text MUST also end it, leaving no stray marks. Tab MUST put a list item under the one above it and Shift+Tab MUST bring it back, with the indent and numbers that standard Markdown needs to nest it. Enter on an empty item MUST leave one level of the list and add no gap.
+
+- **Done when:** `listKeys.test.ts` and "steps over the closing mark after typing, and leaves no stars behind" pass.
+- **Approval:** provisional
+- **Basis:** INV-PORT-01
+- **Detail:** [Editor and inspector](spec/editor-and-inspector.md#keys-for-formatting-and-tasks)
+
 ### WRK: Workbench and styling
 
 #### REQ-WRK-01: Jump to a note from the keyboard
