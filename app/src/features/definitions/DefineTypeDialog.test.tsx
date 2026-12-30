@@ -3,13 +3,14 @@ import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { hostMock } = vi.hoisted(() => ({
-  hostMock: { propertyInspector: vi.fn(), noteRead: vi.fn(), typeDefine: vi.fn(), vaultGeneration: vi.fn() },
+  hostMock: { propertyInspector: vi.fn(), noteRead: vi.fn(), typeDefine: vi.fn(), typeMatchCounts: vi.fn(), vaultGeneration: vi.fn() },
 }));
 vi.mock("../../host", () => ({
   host: hostMock,
   errorText: (error: unknown) => (error && typeof error === "object" && "message" in error ? String(error.message) : String(error)),
 }));
 
+import type { TypeMatch } from "../../host";
 import { commands, commandsForCurrentWorkspace } from "../../commands";
 import { setState, state } from "../../state/vault";
 import { DefineTypeDialog } from "./DefineTypeDialog";
@@ -36,6 +37,7 @@ beforeEach(() => {
   hostMock.propertyInspector.mockReset().mockResolvedValue(inspector(own));
   hostMock.vaultGeneration.mockReset().mockReturnValue(1);
   hostMock.noteRead.mockReset().mockResolvedValue({ text: "" });
+  hostMock.typeMatchCounts.mockReset().mockImplementation(async (rules: unknown[]) => rules.map(() => 1));
   hostMock.typeDefine.mockReset().mockResolvedValue(".notes-app/schemas/item.schema.json");
   root = document.createElement("div");
   document.body.append(root);
@@ -128,6 +130,42 @@ describe("Make a type from a note", () => {
     expect(dialog().hasAttribute("open")).toBe(false);
     expect(defineTypeRequest()).toBeNull();
     expect(state.notice).toContain("item");
+  });
+
+  /** Counts as the host would: by property value, or by folder. */
+  const notes = (counts: Record<string, number>) => hostMock.typeMatchCounts.mockImplementation(async (rules: TypeMatch[]) =>
+    rules.map((rule) => counts[rule.kind === "folder" ? rule.value : `${rule.value.key}=${rule.value.value}`] ?? 0));
+  const count = () => root.querySelector('[role="status"]')!.textContent;
+
+  it("says how many notes the rule takes, as it is changed", async () => {
+    notes({ "group=Bravo": 1, "group=Delta": 4, Items: 7 });
+    await open();
+    expect(count()).toBe("1 note matches now.");
+    expect(description(root.querySelector("fieldset")!)).toBe("1 note matches now.");
+    type(get("Value"), "Delta");
+    await flush();
+    expect(count()).toBe("4 notes match now. All of them get this type.");
+    type(get("Value"), "Echo");
+    await flush();
+    expect(count()).toBe("No note matches now.");
+    get("Notes in a folder").click();
+    await flush();
+    expect(count()).toBe("7 notes match now. All of them get this type.");
+    hostMock.typeMatchCounts.mockRejectedValueOnce({ code: "invalid_query", message: "Name a folder inside the vault." });
+    type(get("Folder"), "Items//");
+    await flush();
+    expect(count()).toBe("");
+  });
+
+  it.each([
+    ["a property only this note has", { "group=Bravo": 6, "owner=[[Alpha]]": 1, Items: 1 }, "owner"],
+    ["the folder, when it holds only this note", { "group=Bravo": 6, "owner=[[Alpha]]": 2, Items: 1 }, null],
+    ["the first property, when every rule takes others", { "group=Bravo": 6, "owner=[[Alpha]]": 2, Items: 3 }, "group"],
+  ])("starts from %s", async (_name, counts, key) => {
+    notes(counts);
+    await open();
+    expect(get("Notes in a folder").checked).toBe(key === null);
+    expect(get<HTMLSelectElement>("Property")?.value ?? null).toBe(key);
   });
 
   it("fills in the value when another property is chosen", async () => {

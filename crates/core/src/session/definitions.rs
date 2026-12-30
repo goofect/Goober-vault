@@ -225,6 +225,22 @@ fn with_sorted_keys(value: Value) -> Value {
 }
 
 impl VaultSession {
+    /// How many notes a new type with each of these rules would take now. Read-only.
+    pub fn type_match_counts(&self, rules: &[TypeMatch]) -> Result<Vec<u32>> {
+        let _published = self.shared.published.read().unwrap();
+        let reader = self.shared.reader.lock().unwrap();
+        rules
+            .iter()
+            .map(|rule| {
+                let property = match rule {
+                    TypeMatch::Property { key, .. } => Some(key.as_str()),
+                    TypeMatch::Folder(_) => None,
+                };
+                reader.notes_matching(&selector(rule)?, property)
+            })
+            .collect()
+    }
+
     /// Writes a new type to `.notes-app/schemas/<id>.schema.json` and returns that path.
     /// An existing type is never replaced; editing one means editing its file.
     pub fn define_type(&self, draft: &TypeDraft) -> Result<String> {

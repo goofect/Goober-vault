@@ -9115,6 +9115,52 @@ fn a_defined_type_matches_the_note_it_came_from() {
 }
 
 #[test]
+fn a_type_rule_counts_the_notes_that_the_type_then_takes() {
+    let dir = typed_vault();
+    let mut paths = vec!["Items/Alpha.md"];
+    for (path, text) in [
+        ("Items/Deep/Bravo.md", "---\nGroup: \" Bravo \"\n---\n"),
+        ("Charlie.md", "group:: Bravo\n"),
+        ("Delta.md", "---\ngroup: [Bravo]\n---\n"),
+        (
+            "Items2.md",
+            "A block's own value is not the note's. [group:: Bravo] ^one\n",
+        ),
+        ("Echo.md", "---\ngroup: bravo\n---\n"),
+    ] {
+        fs::create_dir_all(dir.path().join(path).parent().unwrap()).unwrap();
+        fs::write(dir.path().join(path), text).unwrap();
+        paths.push(path);
+    }
+    let (_idx, session, _events) = open(&dir);
+    session.wait_for_index_barrier().unwrap();
+    let rules = [by_group(), TypeMatch::Folder("Items/".into())];
+    let counts = session.type_match_counts(&rules).unwrap();
+
+    for (index, (id, rule)) in ["item", "filed"].into_iter().zip(rules).enumerate() {
+        session.define_type(&item_type(id, rule)).unwrap();
+        session.wait_for_index_barrier().unwrap();
+        let taken = paths
+            .iter()
+            .filter(|path| {
+                let ids = session.note_schema_ids(path).unwrap();
+                ids.iter().any(|matched| matched == id)
+            })
+            .count();
+        assert_eq!(counts[index] as usize, taken, "{id}");
+        assert!(taken >= 2, "{id}");
+    }
+
+    let nowhere = TypeMatch::Folder("Items2".into());
+    assert_eq!(session.type_match_counts(&[nowhere]).unwrap(), [0]);
+    assert!(
+        session
+            .type_match_counts(&[TypeMatch::Folder("..".into())])
+            .is_err()
+    );
+}
+
+#[test]
 fn a_defined_type_writes_each_field_in_order() {
     let dir = typed_vault();
     let (_idx, session, _events) = open(&dir);
