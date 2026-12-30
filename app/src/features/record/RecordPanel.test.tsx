@@ -266,6 +266,21 @@ describe("RecordPanel", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  it("lets the keyboard stop on each part that scrolls by itself along the bottom, and only there", async () => {
+    hostMock.propertyInspector.mockResolvedValue({ ...inspectorData, diagnostics: [{ message: "Relation 'part' contains a cycle." }] });
+    hostMock.noteOverlay.mockResolvedValue({
+      entity_id: "id-entry", status: "active", redirects_out: [], redirects_in: [], inferred: [], inferred_truncated: false, assertions: [],
+      labels: [{ label: "Alpha", lang: "", kind: "alt", scope_note: null, origin: "catalog" }],
+    });
+    const stops = () => [...root.querySelectorAll(".overlay-sections, .property-inspector-diagnostics")].map((part) => part.getAttribute("tabindex"));
+    await card(undefined, "strip");
+    expect(stops()).toEqual(["0", "0"]);
+    dispose!();
+    root.remove();
+    await card(undefined, "below");
+    expect(stops()).toEqual([null, null]);
+  });
+
   it("says when a note has no properties, and still offers to add one", async () => {
     hostMock.propertyInspector.mockResolvedValue({ ...inspectorData, fields: [] });
     const { button } = await card();

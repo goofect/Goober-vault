@@ -23,3 +23,22 @@ describe("property control edges", () => {
     }
   });
 });
+
+describe("the strip along the bottom of a note", () => {
+  const styles = readFileSync("src/features/record/record.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const strip = '.note-properties[data-place="strip"]';
+  const body = (selector) => [...styles.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .find(([, names]) => names.split(",\n").some((name) => name.trim() === selector))?.[2] ?? "";
+
+  it("leaves the text most of the note, and scrolls what does not fit", () => {
+    expect(Number(body(strip).match(/max-height: (\d+)%/)?.[1])).toBeLessThan(50);
+    // A line may get lower than what is in it, and each part of the inspector is a line of its own.
+    expect(body(strip)).toContain("grid-auto-rows: minmax(0, auto)");
+    expect(body(`${strip} > .property-inspector`)).toContain("display: contents");
+    for (const parts of [`${strip} > :not(.property-inspector, .note-properties-tools)`, `${strip} > .property-inspector > *`]) {
+      expect(body(parts)).toMatch(/max-height: 100%; overflow: auto/);
+    }
+    // Scrolling the strip itself would cut off the list of choices that opens above it.
+    expect(body(strip)).not.toContain("overflow");
+  });
+});

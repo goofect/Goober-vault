@@ -146,6 +146,7 @@ export function RecordPanel(props: { path?: string; target?: PropertyTarget; pla
                 path={notePath()}
                 line={inNote() ? null : cursorLine()}
                 compact={inNote()}
+                scrolls={props.place === "strip"}
                 target={props.target}
                 indexVersion={state.indexVersion}
                 onDefineRelation={state.readOnly ? undefined : openDefineRelation}
@@ -194,7 +195,7 @@ export function RecordPanel(props: { path?: string; target?: PropertyTarget; pla
               />
         )}
       </Show>
-      <Show when={path()}>{(notePath) => <OverlaySections path={notePath()} />}</Show>
+      <Show when={path()}>{(notePath) => <OverlaySections path={notePath()} scrolls={props.place === "strip"} />}</Show>
     </section>
   );
 }
