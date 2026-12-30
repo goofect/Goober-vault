@@ -11,7 +11,7 @@ import { setInsertViewOpen } from "./features/views/insertViewState";
 import { extensionCommandIds, extensionCommands, refreshExtensions } from "./features/extensions/registry";
 import { editorSessionFor } from "./features/editor/registry";
 import { liveBlockEnd } from "./features/rules/noteRuleStyles";
-import { pickAndOpenFolder, setState, state } from "./state/vault";
+import { createAndOpenFolder, pickAndOpenFolder, setState, state } from "./state/vault";
 import { toggleDensity, toggleLightDark } from "./state/appearance";
 import { toggleGuard, type Guard } from "./state/guards";
 import { togglePaused } from "./features/theme/backdropMotion";
@@ -246,6 +246,7 @@ export const commands: Command[] = [
   { id: "tab.move_right", title: "Move this tab right", keys: "Mod+Shift+PageDown", run: () => shiftTab(1) },
   { id: "tab.move_left", title: "Move this tab left", keys: "Mod+Shift+PageUp", run: () => shiftTab(-1) },
   { id: "open-folder", title: "Open folder", keys: "Mod+O", run: () => void pickAndOpenFolder() },
+  { id: "create-folder", title: "Create folder and open it", run: () => void createAndOpenFolder() },
   { id: "search", title: "Search the folder", keys: "Mod+Shift+F", run: showSearch },
   { id: "focus-files", title: "Go to files", keys: "Mod+Shift+E", run: () => focus(".tree") },
   { id: "focus-note", title: "Focus the open note", keys: "Mod+Shift+N", run: () => focus(".cm-content") },
