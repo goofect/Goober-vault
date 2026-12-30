@@ -653,7 +653,7 @@ describe("PropertyInspector empty slots", () => {
     expect(picker.value).toBe("Alpha");
   });
 
-  it("does not let choices from separate link slots start overlapping writes", async () => {
+  it("makes a choice in one link slot wait for the write of another", async () => {
     host.propertyInspector.mockResolvedValue({
       ...snapshot,
       properties: [],
@@ -677,14 +677,14 @@ describe("PropertyInspector empty slots", () => {
     const groupOption = group.closest(".property-inspector-link-picker")!.querySelector<HTMLButtonElement>('[role="option"]')!;
     ownerOption.click();
     expect(applyMarkdownPatch).toHaveBeenCalledTimes(1);
-    expect(group.disabled).toBe(true);
+    expect(group.disabled).toBe(false);
     groupOption.click();
     expect(applyMarkdownPatch).toHaveBeenCalledTimes(1);
 
     resolvePatch(true);
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(owner.value).toBe("owner");
-    expect(group.value).toBe("");
+    expect(applyMarkdownPatch).toHaveBeenCalledTimes(2);
+    expect([owner.value, group.value]).toEqual(["owner", "group"]);
   });
 
   it("restores the saved link after a revision-checked replacement conflicts", async () => {
