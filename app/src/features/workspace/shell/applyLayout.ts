@@ -23,6 +23,8 @@ export function followActiveLayout(deps: {
   showAreas: (areas: { docks: DockAreaProjection[]; floating: FloatingProjection[] }) => void;
   clearAreas: () => void;
   shapeOf: (raw: unknown) => Applied["shape"] & {};
+  /** Changes when the layout has to be drawn again though its file did not change. */
+  redrawn: Accessor<unknown>;
 }) {
   const { api, applied, shellDimensions, workspaceSized, setMainAreaVisible, showAreas, clearAreas, shapeOf } = deps;
   const { activeTabsByLayout, splitWeightsByLayout, dockSizesByLayout } = deps.saved;
@@ -34,6 +36,7 @@ export function followActiveLayout(deps: {
     const selectedId = state.activeLayoutId;
     const registry = state.layoutRegistry;
     const dimensions = shellDimensions();
+    deps.redrawn();
     if (!dock || !workspaceSized() || dimensions.width <= 0 || dimensions.height <= 0) return;
     // Wait for the saved sidebar width, fold state and active layout, so the docks open once at
     // their saved size instead of at the default size and then jumping. The read settles on

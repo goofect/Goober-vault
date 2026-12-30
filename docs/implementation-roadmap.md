@@ -2426,9 +2426,9 @@ A command for the left, the right and the bottom MUST fold the dock on that side
 
 #### REQ-WRK-54: A right click on a space offers its actions
 
-A right click on the tabs, the buttons or the background of a space MUST offer to fill the window with it, to fold it, and, in a vault that can be written, to style it. A right click on a text field, the editor, selected text, a link, a picture or anything with a menu of its own MUST be left to it. The editor's own menu beside a line MUST offer Paste and Select all with extracting the block.
+A right click on the tabs, the buttons or the background of a space MUST offer to fill the window with it, to fold it, and, in a vault that can be written, to style it. While a panel of the layout is closed, the same menu and a command MUST offer to reopen it where the layout has it, without a change to the layout file. A right click on a text field, the editor, selected text, a link, a picture or anything with a menu of its own MUST be left to it. The editor's own menu beside a line MUST offer Paste and Select all with extracting the block.
 
-- **Done when:** "remembers the strip on this device, and opens it when its name is chosen" in `Workspace.test.tsx` and "offers Paste and Select all, and pastes the clipboard at the caret" in `commands.test.ts` pass.
+- **Done when:** "remembers the strip on this device, and opens it when its name is chosen" and "offers it only once a panel is closed, by command and by right click, and draws the layout again" in `Workspace.test.tsx`, "brings a closed panel back when its name on the strip is chosen" in `DockArea.test.tsx` and "offers Paste and Select all, and pastes the clipboard at the caret" in `commands.test.ts` pass.
 - **Approval:** approved
 - **Basis:** INV-SYNC-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#layouts)
