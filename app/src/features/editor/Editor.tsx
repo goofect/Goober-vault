@@ -561,6 +561,17 @@ export function Editor(props: EditorProps) {
     }
   }
 
+  /** A click on the blank page under the text goes on writing at its end. */
+  function writeBelow(ev: MouseEvent & { currentTarget: HTMLElement; target: Element }) {
+    const page = ev.currentTarget;
+    if (!view || ev.button !== 0 || (ev.target !== page && !ev.target.matches(".backlinks, .backlinks-title"))) return;
+    const onScrollbar = ev.clientX >= page.getBoundingClientRect().left + page.clientLeft + page.clientWidth;
+    if (onScrollbar || ev.clientY < surface.getBoundingClientRect().bottom) return;
+    ev.preventDefault();
+    view.focus();
+    view.dispatch({ selection: { anchor: view.state.doc.length }, scrollIntoView: true });
+  }
+
   return (
     <div
       class="editor"
@@ -691,7 +702,7 @@ export function Editor(props: EditorProps) {
       </Show>
 
       <div class="editor-panes">
-        <div class="editor-scroll">
+        <div class="editor-scroll" onMouseDown={writeBelow}>
           <input
             ref={title}
             class="editor-title"
