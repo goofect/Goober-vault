@@ -19,6 +19,7 @@ import { VIEW_BLOCK_SCOPE_ID } from "../theme/scope";
 import { renderMath } from "./math";
 import { readFrontMatter } from "./properties";
 import { cleaned, openingAttributes, requestClean, type Sanitize } from "./sanitize";
+import { textIndents } from "./textIndent";
 import { splitRelation } from "./typedLink";
 
 // ---------------------------------------------------------------------------------------
@@ -545,8 +546,8 @@ function buildDecorationSets(
     out.push(range);
     if (deco === hide || deco.spec.widget) atomic.push(range);
   };
-  const addLine = (pos: number, cls: string, attributes?: Record<string, string>) => {
-    if (kind !== "multiline") out.push(Decoration.line({ class: cls, attributes }).range(doc.lineAt(pos).from));
+  const addLine = (pos: number, cls: string) => {
+    if (kind !== "multiline") out.push(Decoration.line({ class: cls }).range(doc.lineAt(pos).from));
   };
   /** End of the spaces after `pos` on its line. */
   const spacesAfter = (pos: number) => {
@@ -786,8 +787,7 @@ function buildDecorationSets(
     add(start, start + callout[0].length, hasTitle ? hide : Decoration.replace({ widget: new TextWidget(type, "cm-lp-callout-label") }));
   }
 
-  /** List items get a hanging indent, so wrapped lines line up with the text after the
-   *  marker. Bullets draw as dots, numbers stay as typed. */
+  /** Bullets draw as dots, numbers stay as typed. textIndent.ts indents the line. */
   function listMark(node: SyntaxNode) {
     const item = node.parent;
     if (!item) return;
@@ -796,13 +796,6 @@ function buildDecorationSets(
     const task = item.getChild("Task");
     const marker = task && task.from <= line.to ? task.getChild("TaskMarker") : null;
     const markEnd = spacesAfter(node.to);
-
-    const lead = line.text.slice(0, node.from - line.from);
-    if (/^[ \t]*$/.test(lead)) {
-      const cols = [...lead].reduce((n, ch) => n + (ch === "\t" ? 4 : 1), 0);
-      addLine(line.from, "cm-lp-list", { style: `--lp-indent: ${cols}` });
-      if (cols > 0) add(line.from, node.from, Decoration.mark({ class: "cm-lp-indent", attributes: { style: `--lp-indent: ${cols}` } }));
-    }
 
     if (ordered) {
       add(node.from, markEnd, markClass("cm-lp-number"));
@@ -814,6 +807,7 @@ function buildDecorationSets(
   }
 
   inlineHtml(htmlTags);
+  if (kind === "all" || kind === "inline") out.push(...textIndents(doc, tree, ranges, fm));
 
   /** Inline HTML tag pairs on one line (`<kbd>`, `<sup>`, `<span style="…">`…): the text
    *  between them is drawn inside that element, with its attributes as the Rust sanitiser
@@ -1018,7 +1012,7 @@ export function syntaxSpans(state: EditorState, spans: readonly Span[]): Span[] 
       to,
       enter(ref) {
         if (ref.node.parent?.name === "Document") {
-          out.push({ from: ref.from, to: ref.to });
+          out.push({ from: doc.lineAt(ref.from).from, to: ref.to }); // with the spaces before it
           found = true;
           return false;
         }

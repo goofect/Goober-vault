@@ -279,6 +279,8 @@
   --line-inset: calc(var(--lp-indent) * var(--lp-col) + var(--lp-marker));
   text-indent: calc(-1 * (var(--lp-indent) * var(--lp-col) + var(--lp-marker)));
 }
+/* Text indented with spaces hangs the same way, with no marker to leave room for. */
+.editor .cm-lp-indented { --line-inset: calc(var(--lp-indent) * var(--lp-col)); text-indent: calc(-1 * var(--line-inset)); }
 .editor .cm-lp-indent { @apply inline-block overflow-hidden align-bottom; width: calc(var(--lp-indent) * var(--lp-col)); text-indent: 0; }
 .editor .cm-lp-bullet { @apply inline-block text-fg-muted; width: var(--lp-marker); text-indent: 0; }
 .editor .cm-lp-number { @apply inline-block text-fg-muted; min-width: var(--lp-marker); text-indent: 0; font-variant-numeric: tabular-nums; }
@@ -417,7 +419,7 @@
 .editor .cm-lp-facet-yaml:is(:hover, :focus-visible) { @apply text-fg underline; }
 
 /* Images: as large as the text column at most, never stretched. */
-.cm-lp-image { @apply inline-block align-bottom; }
+.cm-lp-image { @apply inline-block align-bottom; text-indent: 0; }
 .cm-lp-image img { @apply block max-w-full h-auto; }
 .cm-lp-image-problem { @apply text-fg-muted; }
 
