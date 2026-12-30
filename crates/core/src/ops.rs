@@ -1,5 +1,5 @@
 //! File operations: create, rename or move (rewriting the links that point at what moved),
-//! and delete to the vault's `.trash` folder.
+//! delete to the vault's `.trash` folder, and bring back from it.
 //!
 //! A rename touches several files, so it is planned in full first: which notes link to
 //! what moves, and each one's text before and after. The plan is written to a journal
@@ -368,9 +368,185 @@ pub fn trash(vault: &Vault, path: &str, claimed: impl Fn(&str) -> bool) -> Resul
     let name = free_name(&bin, &entry.name, |name| claimed(&format!(".trash/{name}")));
     let from = root.join(&entry.path);
     let to = bin.join(&name);
-    rename_no_replace(&from, &to).map_err(io_err(&from))?;
+    write_origin(root, &name, &entry.path);
+    if let Err(source) = rename_no_replace(&from, &to) {
+        remove_origin(root, &name);
+        return Err(io_err(&from)(source));
+    }
     sync_dir(&bin);
     Ok(format!(".trash/{name}"))
+}
+
+/// Where each thing in `.trash` was, in one file per thing, so that two synced devices never
+/// write the same file. What is in the trash is only ever read from `.trash` itself.
+const TRASH_ORIGINS: &str = ".notes-app/trash";
+
+#[derive(Serialize, Deserialize)]
+struct TrashOrigin {
+    from: String,
+    trashed_ms: u64,
+}
+
+/// One thing in the vault's `.trash` folder (REQ-STO-30).
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+pub struct TrashEntry {
+    /// Its name in `.trash`, which may have a number added.
+    pub name: String,
+    pub kind: EntryKind,
+    /// The path it had in the vault. None when something else put it in the trash.
+    pub from: Option<String>,
+    #[ts(type = "number | null")]
+    pub trashed_ms: Option<u64>,
+}
+
+/// The place of a trash entry's origin file, unless that is behind a link.
+fn origin_path(root: &Path, name: &str) -> Option<std::path::PathBuf> {
+    let path = format!("{TRASH_ORIGINS}/{name}.json");
+    check_no_linked_folder(root, &path).ok()?;
+    Some(root.join(path))
+}
+
+/// Failing to write it is no reason to refuse a delete: the entry is then restored to the top.
+fn write_origin(root: &Path, name: &str, from: &str) {
+    let origin = TrashOrigin {
+        from: from.to_string(),
+        trashed_ms: u64::try_from(nanos() / 1_000_000).unwrap_or_default(),
+    };
+    remove_origin(root, name);
+    if let (Some(path), Ok(json)) = (origin_path(root, name), serde_json::to_vec(&origin)) {
+        let _ = fs::create_dir_all(root.join(TRASH_ORIGINS));
+        let _ = write_new(&path, &json);
+    }
+}
+
+fn remove_origin(root: &Path, name: &str) {
+    if let Some(path) = origin_path(root, name) {
+        let _ = fs::remove_file(path);
+    }
+}
+
+/// Where a trash entry was. The file may come from another device, so a path that does not stay
+/// among the vault's own visible files is not believed.
+fn read_origin(root: &Path, name: &str) -> Option<TrashOrigin> {
+    let bytes = crate::platform::read_local(&origin_path(root, name)?).ok()?;
+    let origin: TrashOrigin = serde_json::from_slice(&bytes).ok()?;
+    let inside = !origin.from.is_empty()
+        && !origin.from.contains('\\')
+        && origin
+            .from
+            .split('/')
+            .all(|part| !part.is_empty() && !part.starts_with('.'))
+        && Path::new(&origin.from)
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)));
+    inside.then_some(origin)
+}
+
+/// What a trash entry is, or an error when `.trash` has no such file or folder of its own.
+fn trashed_kind(root: &Path, name: &str) -> Result<EntryKind> {
+    let path = format!(".trash/{name}");
+    if name.is_empty() || name.starts_with('.') || name.contains(['/', '\\']) {
+        return Err(invalid(&path, "not something in the trash"));
+    }
+    check_no_linked_folder(root, &path)?;
+    let abs = root.join(&path);
+    let kind = fs::symlink_metadata(&abs)
+        .map_err(io_err(&abs))?
+        .file_type();
+    if kind.is_dir() {
+        Ok(EntryKind::Folder)
+    } else if !kind.is_file() {
+        Err(invalid(&path, "not a file or folder"))
+    } else if is_note(Path::new(name)) {
+        Ok(EntryKind::Note)
+    } else {
+        Ok(EntryKind::Attachment)
+    }
+}
+
+/// What is in the vault's `.trash` folder, the last deleted first. Hidden files, links and names
+/// that are not UTF-8 are left out, as they are from the vault's own list.
+pub fn trash_list(root: &Path) -> Result<Vec<TrashEntry>> {
+    let bin = root.join(".trash");
+    check_no_linked_folder(root, ".trash")?;
+    let read = match fs::read_dir(&bin) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        read => read.map_err(io_err(&bin))?,
+    };
+    let mut entries = Vec::new();
+    for entry in read {
+        let Ok(name) = entry.map_err(io_err(&bin))?.file_name().into_string() else {
+            continue;
+        };
+        let Ok(kind) = trashed_kind(root, &name) else {
+            continue;
+        };
+        let origin = read_origin(root, &name);
+        entries.push(TrashEntry {
+            kind,
+            trashed_ms: origin.as_ref().map(|origin| origin.trashed_ms),
+            from: origin.map(|origin| origin.from),
+            name,
+        });
+    }
+    entries.sort_by(|a, b| {
+        (b.trashed_ms.cmp(&a.trashed_ms)).then_with(|| name_fold(&a.name).cmp(&name_fold(&b.name)))
+    });
+    Ok(entries)
+}
+
+/// The notes a trash entry holds, itself included, as paths from the vault's top.
+pub(crate) fn trashed_notes(root: &Path, name: &str) -> Result<Vec<String>> {
+    let mut notes = Vec::new();
+    let mut paths = vec![(format!(".trash/{name}"), trashed_kind(root, name)?)];
+    while let Some((path, kind)) = paths.pop() {
+        if kind == EntryKind::Note {
+            notes.push(path);
+        } else if kind == EntryKind::Folder {
+            let abs = root.join(&path);
+            for entry in fs::read_dir(&abs).map_err(io_err(&abs))?.flatten() {
+                let (Ok(name), Ok(kind)) = (entry.file_name().into_string(), entry.file_type())
+                else {
+                    continue;
+                };
+                let path = format!("{path}/{name}");
+                if kind.is_dir() {
+                    paths.push((path, EntryKind::Folder));
+                } else if kind.is_file() && is_note(Path::new(&name)) {
+                    notes.push(path);
+                }
+            }
+        }
+    }
+    Ok(notes)
+}
+
+/// Moves something out of `.trash` to where it was, making its folder again if that is gone. A
+/// name that is taken, or `claimed` by the catalog, gets a number, and nothing is replaced. It
+/// goes to the top of the vault when its place is not known or can no longer hold it. Returns
+/// its path.
+pub fn restore(root: &Path, name: &str, claimed: impl Fn(&str) -> bool) -> Result<String> {
+    trashed_kind(root, name)?;
+    let from = read_origin(root, name).map_or_else(|| name.to_string(), |origin| origin.from);
+    let (folder, file) = from.rsplit_once('/').unwrap_or(("", &from));
+    let usable = check_no_linked_folder(root, folder).is_ok()
+        && fs::create_dir_all(root.join(folder)).is_ok();
+    let inside = |name: &str| {
+        if usable && !folder.is_empty() {
+            format!("{folder}/{name}")
+        } else {
+            name.to_string()
+        }
+    };
+    let dir = root.join(if usable { folder } else { "" });
+    let to = inside(&free_name(&dir, file, |name| claimed(&inside(name))));
+    let bin = root.join(".trash");
+    let abs = bin.join(name);
+    rename_no_replace(&abs, &root.join(&to)).map_err(io_err(&abs))?;
+    remove_origin(root, name);
+    sync_dir(&dir);
+    sync_dir(&bin);
+    Ok(to)
 }
 
 /// Where a moved entry's link should now point: the bare name when that name is unique

@@ -70,7 +70,7 @@
   :root[data-materials~="lines-ruled"] :where(.editor .cm-lp-table-widget :is(th, td), .workspace-board-column) { border: var(--border-width) solid var(--border-subtle); }
   :root[data-materials~="lines-ruled"] :where(.query-table-header-cell, .query-table-cell) { border-right: var(--border-width) solid var(--border-subtle); }
 
-  /* A line under the chosen tab and side view in place of the filled pill. */
+  /* A line under the chosen tab, side view and note in place of the filled pill. */
   :root[data-materials~="chosen-mark-underline"] :where(.workspace-theme) {
     --dv-activegroup-visiblepanel-tab-background-color: transparent;
     --dv-inactivegroup-visiblepanel-tab-background-color: transparent;
@@ -78,6 +78,7 @@
   :root[data-materials~="chosen-mark-underline"] :where(.sidebar-view, .workspace-theme .dv-tabs-container .dv-tab) { border-bottom: 2px solid transparent; border-radius: 0; }
   :root[data-materials~="chosen-mark-underline"] :where(.sidebar-view[aria-selected="true"], .workspace-theme .dv-tabs-container .dv-tab.dv-active-tab) { border-bottom-color: var(--ornament); }
   :root[data-materials~="chosen-mark-underline"] :where(.sidebar-view[aria-selected="true"], .tree-row[aria-current="page"]) { background: transparent; }
+  :root[data-materials~="chosen-mark-underline"] :where(.tree-row[aria-current="page"]) { box-shadow: inset 0 -2px var(--ornament); }
 
   /* A link in the text's color with a thick mark under it, in place of the accent. */
   :root[data-materials~="link-style-text"] :where(.editor .cm-lp-link) { color: inherit; text-decoration-color: var(--ornament); text-decoration-thickness: 2px; }

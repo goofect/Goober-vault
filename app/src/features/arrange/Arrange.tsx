@@ -133,7 +133,7 @@ export function Arrange() {
     release?.();
     // Back to where the person was. The button that opened this view is drawn again after it closes.
     queueMicrotask(() => {
-      const button = document.querySelector<HTMLElement>("[data-arrange-button]");
+      const button = document.querySelector<HTMLElement>("[data-arrange-button], [data-settings-button]");
       if (opener instanceof HTMLElement && opener.isConnected && opener !== document.body) opener.focus();
       else button?.focus();
     });

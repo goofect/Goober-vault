@@ -38,7 +38,8 @@
     ],
     "macOS": {
       "signingIdentity": "-",
-      "hardenedRuntime": false
+      "hardenedRuntime": false,
+      "dmg": { "background": "icons/dmg-background.png" }
     }
   }
 }

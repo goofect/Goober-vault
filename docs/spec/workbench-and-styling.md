@@ -4,11 +4,11 @@ How the `WRK` rules of [the rulebook](../implementation-roadmap.md#wrk-workbench
 
 ## Layouts
 
-`.notes-app/layouts/<id>.json` declares panes, splits, tabs, and docks over the panel kinds `editor`, `file_tree`, `record`, `list`, `table`, `board`, `tree`, `diagnostics`, `canvas`, `search`, `tags`, `outline`, `links`, `relations`, `buttons`, `heading`, `text`, `picture`, `line`, and `ornament` (`REQ-WRK-03`).
+`.notes-app/layouts/<id>.json` declares panes, splits, tabs, and docks over the panel kinds `editor`, `file_tree`, `record`, `list`, `table`, `board`, `tree`, `diagnostics`, `canvas`, `search`, `tags`, `outline`, `links`, `relations`, `trash`, `buttons`, `heading`, `text`, `picture`, `line`, and `ornament` (`REQ-WRK-03`).
 
 | Panel | Carries |
 | --- | --- |
-| `file_tree`, `diagnostics`, `search`, `tags`, `outline`, `links`, `relations` | Neither `source` nor `scope` |
+| `file_tree`, `diagnostics`, `search`, `tags`, `outline`, `links`, `relations`, `trash` | Neither `source` nor `scope` |
 | `buttons`, `heading` | `items` or `text`, and no source |
 | `editor`, `record` | Neither; they follow a session |
 | `list`, `table`, `board`, `tree` | `source`; a following `tree` defaults to `{ "focus": true }` |
@@ -28,7 +28,7 @@ For screen readers, the workspace's centre is the page's one main landmark and h
 
 A list that cannot be read, such as the tags or the notes in "Go to note", says why instead of looking empty. The Problems panel announces loading only before a list's first reply.
 
-**Lists that stand alone.** `file_tree` is the whole sidebar: the folder's name with buttons for a new note (left out of a read-only folder) and the command palette, then search, files, tags and outline. A layout may also give `search`, `tags`, `outline` or `links` a panel of its own (`REQ-WRK-27`). The sidebar then leaves that list out, and the open note leaves "Linked from" out while a `links` panel is on screen. Closing the panel puts it back. Search results show in the `search` panel, or else in the sidebar, or else in the `tags` panel. `outline` and `links` follow the same note as a following panel. "Search the folder", "Show tags" and "Show outline" bring the list's own panel forward when there is one.
+**Lists that stand alone.** `file_tree` is the whole sidebar: the folder's name with buttons for a new note (left out of a read-only folder) and the command palette, then search, files, tags and outline. `items`, written as in a `buttons` panel, names other buttons for that place, and `[]` leaves none (`REQ-WRK-32`). An `items` that is not a list is reported as `layout_button_invalid`, and the app's own two are shown. A layout may also give `search`, `tags`, `outline` or `links` a panel of its own (`REQ-WRK-27`). The sidebar then leaves that list out, and the open note leaves "Linked from" out while a `links` panel is on screen. Closing the panel puts it back. Search results show in the `search` panel, or else in the sidebar, or else in the `tags` panel. `outline` and `links` follow the same note as a following panel. "Search the folder", "Show tags" and "Show outline" bring the list's own panel forward when there is one.
 
 **Buttons and headings.** Two small pieces hold no notes (`REQ-WRK-32`):
 
@@ -94,7 +94,7 @@ When a narrower window would leave the middle under 360 pixels, or under 230 pix
 
 ## Arrange
 
-Arrange shows the window as a plan and lets you draw the layout (`REQ-WRK-26`). It opens from "Arrange" in the status bar or the command `layout.arrange`, and takes the workbench's place until "Done".
+Arrange shows the window as a plan and lets you draw the layout (`REQ-WRK-26`). It opens from "Arrange" in [Settings](#settings) or in a status bar that lists it, or the command `layout.arrange`, and takes the workbench's place until "Done".
 
 | Do this | And this happens |
 | --- | --- |
@@ -104,6 +104,8 @@ Arrange shows the window as a plan and lets you draw the layout (`REQ-WRK-26`). 
 | Drag a line | Only the spaces that touch it change size. Pushed all the way over, it removes a space |
 | Drag a name onto another space | The two swap |
 | Click a space | Choose its panels (an icon each) and saved views, divide it into 2, 3 or 4, swap it or remove it. What can be done to it is at the top of the panel |
+| Change the buttons in the panel of a space with "Files" | They show beside the folder's name (`REQ-WRK-32`) |
+| Choose "Edit theme" in the layout's menu | Arrange closes and the theme editor opens (`REQ-WRK-55`) |
 | Choose a small page in a note's space | The note's properties go where the page shows them (`REQ-WRK-41`) |
 | Choose "Float over the window" in a space's panel | What the space holds lies over the window where the space was, and a neighbor takes the room (`REQ-WRK-43`) |
 | Choose "Float a piece" | A new empty piece appears in the middle, or a step aside from a piece already there |
@@ -146,15 +148,27 @@ A layout may carry `status` (`REQ-WRK-45`):
 "status": { "place": "top", "items": ["notes", { "command": "new-note", "label": "Add" }, "layout"] }
 ```
 
-`place` is `bottom` (the usual), `top` or `hidden`. `items` names what shows, in order: `notes`, `layout`, `arrange`, `position`, and buttons written as in a `buttons` panel. Without `items` the first four show. A value that cannot be used is reported as `layout_status_invalid`.
+`place` is `bottom` (the usual), `top` or `hidden`. `items` names what shows, in order: `notes`, `layout`, `arrange`, `position`, and buttons written as in a `buttons` panel. Without `items` the note count and line and column show; the layout list and Arrange are in [Settings](#settings). A value that cannot be used is reported as `layout_status_invalid`.
 
 Right-click the bar to hide or show an item, move the one under the pointer, move the bar, hide it, or reset it. The command "Status bar…" opens the same menu, and keys can name the `status.*` commands, which the palette does not list. Errors, problem counts, unsaved notes and other warnings are not items: they always show, and a hidden bar returns while there is one.
 
 The first change made on the built-in layout saves it as a layout file and switches to it. A read-only folder writes nothing.
 
+## Settings
+
+The gear at the end of the status bar, `Cmd`/`Ctrl`+`,` or the command `settings.open` opens one window with three tabs (`REQ-WRK-67`):
+
+| Tab | Holds |
+| --- | --- |
+| Layout | The layout list, Arrange, and "Edit as JSON" |
+| Appearance | Theme, "Edit theme", light or dark, compact, icon names, the live background, free-form CSS and its two guards |
+| Status bar | The place, which items show, and reset |
+
+It keeps no setting of its own: each control does what its command does, and writes where that command writes. A hidden status bar has no gear, so the key and the command remain.
+
 ## A layout as a whole design
 
-A layout says where things are. It may also say what they look like and how much of the frame shows, so that two layouts can be two unrelated designs. The "Design" list in the status bar goes between them.
+A layout says where things are. It may also say what they look like and how much of the frame shows, so that two layouts can be two unrelated designs. The layout list in [Settings](#settings) goes between them.
 
 Copying a layout in Arrange copies the theme it names, with its stylesheet, and the space looks it uses, under new names, so that changing the copy leaves the first as it was (`REQ-WRK-46`). Choosing a theme while the layout names one changes the layout's theme (`REQ-WRK-52`).
 
@@ -274,7 +288,7 @@ Rule: REQ-WRK-38.
 
 Rule: REQ-WRK-39.
 
-- **No folder open.** The "Open folder" button, and under it the command palette with its key.
+- **No folder open.** The "Open folder" and "Create folder" buttons, and under them the command palette with its key. "Create folder" asks for a name and place, then makes the folder and opens it. A name that is taken is refused. The same action is the command `create-folder`, so a layout can put it on a button.
 - **No note open.** "New note", "Go to note", and the command palette, each with its key.
 
 ## Constructors
@@ -317,6 +331,11 @@ Three things change how the app looks, from broad to narrow:
    | `--font-text`, `--font-ui`, `--font-heading`, `--font-code` | A CSS family list |
    | `--text-size` | Up to 14 px |
    | `--radius`, `--border-width` | 0 to 48 px; 0 to 8 px |
+   | `--radius-small` | 0 to 48 px, for rows, tabs and fields. Half of `--radius` when left out |
+   | `--row-height`, `--bar-height` | 22 to 44 px, a row in a list; 32 to 72 px, the bars at the top. Compact density makes both smaller |
+   | `--lines` | `ruled` for lines around the window, under the top bars, and in tables and boards; or `none` |
+   | `--chosen-mark` | `fill`, or `underline` for a line under the chosen tab, side view and note |
+   | `--link-style` | `accent`, or `text` for links in the text's color with a thick line under them |
    | `--space-unit` | 3 to 6 px, the step every gap is a multiple of |
    | `--frame-gap`, `--pane-gap` | 0 to 48 px around the window; 0 to 32 px between spaces |
    | `--shadow-size`, `--shadow-style` | 0 to 32 px; `soft` or `hard` (a solid offset) |
@@ -389,10 +408,10 @@ A space the theme paints with its own gradient keeps that paint. A page from the
 
 The look built into the app is plain (`REQ-WRK-33`): neutral surfaces, an indigo accent, the device's own typefaces, rounded corners, no mark and no glow. It is what shows where a theme sets nothing.
 
-- **Lines.** No margin (`--frame-gap`) or line goes around the window or under the top bars, and a faint line (`--border-subtle`) sets the side columns and the status bar apart. Cards and popups have round corners (`--radius`), rows, tabs and fields smaller ones (`--radius-small`), and only what floats has a shadow (`--shadow`). The side columns are on `--surface-elevated` and popups on `--surface-overlay`. The folder's name, the note's path, and the head of a properties panel share one height, `--bar-height`. The open note, the chosen side view and the open tab sit on a filled pill and are bold.
+- **Lines.** No margin (`--frame-gap`) or line goes around the window or under the top bars, and a faint line (`--border-subtle`) sets the side columns and the status bar apart. Cards and popups have round corners (`--radius`), rows, tabs and fields smaller ones (`--radius-small`), and only what floats has a shadow (`--shadow`). The side columns are on `--surface-elevated` and popups on `--surface-overlay`. The folder's name, the note's path, and the head of a properties panel share one height, `--bar-height`. The open note, the chosen side view and the open tab sit on a filled pill and are bold. A button, field, list or tick box that nothing else styles takes the theme's line, corners, colors and accent, so the system does not draw its own.
 - **Typefaces.** IBM Plex Mono and Poppins ship with the app under the SIL Open Font License 1.1, for a theme or a look to name; the license texts are in `font-licenses.txt` beside the app's page. The built-in look uses the device's own typefaces.
 - **The mark.** A theme draws one with `--ornament-shape`. `--ornament` is for shapes and lines and never for text, since it need not reach 4.5:1. The open note is bold, with the mark, where there is one, in place of its icon. A link in a note is in the accent with a faint line under it, and one that names no file has a dashed line (except in a table cell). Tables have rules between rows only.
-- **Changing it.** A theme that sets `--color-accent` moves the mark along with it, and one that sets `--font-text` moves the headings along with the text, as does a look with its own typeface. A look with its own colors draws the mark in a color near its own text.
+- **Changing it.** A theme can put back the lines (`--lines`), mark what is chosen with a line in place of the pill (`--chosen-mark`), draw links in the text's color (`--link-style`), and set the heights and small corners, in its file or in "Edit theme". A theme that sets `--color-accent` moves the mark along with it, and one that sets `--font-text` moves the headings along with the text, as does a look with its own typeface. A look with its own colors draws the mark in a color near its own text.
 
 ### A look for one note
 
@@ -400,7 +419,7 @@ Rule: REQ-WRK-30.
 
 "Style this note" is in the palette, in the note's menu in the file tree, and beside the note's path. It opens a panel with its own place in the window's frame, so every change is seen on the note itself. On a narrow window the panel is a sheet at the bottom. A value is drawn while it is dragged, and written when it is let go. Undo and Redo go through up to 50 changes, until the app closes.
 
-- **Icons.** The panel is made of icon buttons (`REQ-WRK-35`): what is styled, then the controls, then what can be done with the look. One control is open at a time. A button's name shows when the pointer rests on it or it has the focus, a dot marks a control the look sets, and the two color buttons show their color.
+- **Icons.** The panel is made of icon buttons (`REQ-WRK-35`): what is styled, then the controls, then what can be done with the look. One control is open at a time. A button's name shows when the pointer rests on it or it has the focus, a dot marks a control the look sets, and the two color buttons show their color. The panel takes its colors and corners from the theme, like a dock, so it is light in a light window and dark in a dark one.
 - **What a look is.** A named set of values in [the looks file](#where-looks-are-kept). The first change to a note without a look makes one named after the note. Its name is a style tag, so it has at most 32 lowercase letters, digits, and hyphens.
 - **Who has it.** The catalog event `note.look` holds the note's ID and the look's name, or no name when the look is taken away. The newest event of a note counts, and a checkpoint keeps only that one. A note with a look counts as one that holds something a person would miss, so moving it outside the app asks which note it is now.
 - **Several notes.** Another note can be given the same look, and the panel says how many notes a change reaches. "Copy to a new look" makes one that only this note has. "Delete this look" takes it from every note and out of the file, and Undo brings it back.

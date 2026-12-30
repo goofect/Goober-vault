@@ -1,0 +1,17 @@
+{
+  "description": "How a table's rows split into cells. `rows` holds the Markdown of every cell the table has, header first, with `\\|` read as a bar; a row's missing cells are empty and its extra cells are left out. The core's parser and the editor's own splitting are both tested against it.",
+  "cases": [
+    { "name": "bars at both ends", "markdown": "| a | b |\n| - | - |\n| 1 | 2 |", "rows": [["a", "b"], ["1", "2"]] },
+    { "name": "no bars at the ends", "markdown": "a | b\n--- | ---\n1 | 2", "rows": [["a", "b"], ["1", "2"]] },
+    { "name": "one column", "markdown": "| a |\n| - |\n| 1 |\n2\n| |", "rows": [["a"], ["1"], ["2"], [""]] },
+    { "name": "no padding, and an empty cell", "markdown": "|a|b|\n|:-|-:|\n||2|\n|1||", "rows": [["a", "b"], ["", "2"], ["1", ""]] },
+    { "name": "uneven rows", "markdown": "| a | b |\n| - | - |\n| 1 |\n| 1 | 2 | 3 |\n| 1 | ", "rows": [["a", "b"], ["1", ""], ["1", "2"], ["1", ""]] },
+    { "name": "an escaped bar is text", "markdown": "| a \\| b |\n| --- |\n| 1 \\|\\| 2 |", "rows": [["a | b"], ["1 || 2"]] },
+    { "name": "an escaped backslash does not escape the bar", "markdown": "| a | b |\n| - | - |\n| 1\\\\| 2 |\n| 1\\\\\\| 2 | 3 |", "rows": [["a", "b"], ["1\\\\", "2"], ["1\\\\| 2", "3"]] },
+    { "name": "a backslash at the end of a cell", "markdown": "| a | b |\n| - | - |\n| 1\\ | 2 |\n| 1\\| 2 |", "rows": [["a", "b"], ["1\\", "2"], ["1| 2", ""]] },
+    { "name": "bars in code and links need the backslash too", "markdown": "| a | b |\n| - | - |\n| `1 \\| 2` | [[Alpha\\|x]] |\n| `1 | 2` |", "rows": [["a", "b"], ["`1 | 2`", "[[Alpha|x]]"], ["`1", "2`"]] },
+    { "name": "in a quote", "markdown": "> | a | b |\n> | - | - |\n> | 1 | 2 |", "rows": [["a", "b"], ["1", "2"]] },
+    { "name": "in a list", "markdown": "- | a | b |\n  | - | - |\n  | 1 | 2 |", "rows": [["a", "b"], ["1", "2"]] },
+    { "name": "wide characters", "markdown": "| 見出し | 😀 |\n| - | - |\n| é | 👩‍👩‍👧 x |", "rows": [["見出し", "😀"], ["é", "👩‍👩‍👧 x"]] }
+  ]
+}

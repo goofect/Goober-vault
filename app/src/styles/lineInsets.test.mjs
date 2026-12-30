@@ -11,7 +11,7 @@ describe("line insets", () => {
     expect(extensions).toContain('".cm-line": { paddingInline: "var(--line-inset, 0) 0" }');
   });
 
-  it.each(["quote", "callout", "list", "codeblock"])("insets a %s line", (kind) => {
+  it.each(["quote", "callout", "list", "indented", "codeblock"])("insets a %s line", (kind) => {
     const rules = [...css.matchAll(new RegExp(`\\.editor \\.cm-lp-${kind} \\{([^}]*)\\}`, "g"))].map((match) => match[1]).join();
     expect(rules).toContain("--line-inset:");
     expect(rules).not.toContain("padding-left");

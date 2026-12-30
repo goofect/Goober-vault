@@ -9,6 +9,7 @@ const host = vi.hoisted(() => ({
   themeActive: vi.fn(),
   freeFormCssLoad: vi.fn(),
   pickFolder: vi.fn(),
+  createFolder: vi.fn(),
   indexLocationSet: vi.fn(),
   askCopyOrMove: vi.fn(),
   askYesNo: vi.fn(),
@@ -61,6 +62,16 @@ describe("opening a vault", () => {
     await openFolder("/vaults/Bravo");
     expect(dialogs.defineTypeRequest()).toBeNull();
     expect(dialogs.defineRelationRequest()).toBeNull();
+  });
+
+  it("opens the folder it creates, and says why when it cannot", async () => {
+    const { createAndOpenFolder, state } = await load();
+    host.vaultOpen.mockResolvedValue(opened);
+    host.createFolder.mockResolvedValueOnce("/vaults/Alpha").mockRejectedValueOnce(new Error("Alpha was not created"));
+    await createAndOpenFolder();
+    expect(host.vaultOpen).toHaveBeenCalledWith("/vaults/Alpha", { duplicate: undefined });
+    await createAndOpenFolder();
+    expect(state.error).toBe("Alpha was not created");
   });
 
   it("offers a local folder when the default cannot be used, remembers it, and retries", async () => {

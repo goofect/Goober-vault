@@ -1,0 +1,50 @@
+/* Editing a table in place (REQ-EDT-23). How a table looks when nobody is editing it is in
+   editor.css; this loads with the editor, because the first screen's CSS is at its size limit. */
+@layer editor {
+  .editor .cm-lp-table-frame { display: flex; }
+  .editor .cm-lp-table-editing { background: var(--code-bg); }
+
+  /* The text box lies over an unseen copy of its text, which gives the cell its size. */
+  .editor .cm-lp-table-box { display: grid; min-width: 4ch; }
+  .editor .cm-lp-table-box::after { content: attr(data-text) " "; visibility: hidden; }
+  .editor .cm-lp-table-box > textarea,
+  .editor .cm-lp-table-box::after { grid-area: 1 / 1; white-space: pre-wrap; overflow-wrap: inherit; word-break: inherit; }
+  .editor .cm-lp-table-box > textarea {
+    width: 100%;
+    min-width: 0;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    resize: none;
+    color: inherit;
+    background: transparent;
+    border: 0;
+    outline: none; /* the cell's own shade says where the typing goes */
+    font: inherit;
+    letter-spacing: inherit;
+    text-align: inherit;
+  }
+
+  /* Their room is always there, so nothing moves when they show. */
+  .editor .cm-lp-table-add {
+    flex: none;
+    width: calc(6 * var(--space));
+    height: calc(6 * var(--space));
+    padding: 0;
+    color: var(--text-secondary);
+    background: transparent;
+    border: 0;
+    border-radius: var(--radius-small);
+    font-family: var(--font-ui);
+    line-height: 1;
+    cursor: pointer;
+  }
+  .editor .cm-lp-table-add-row { display: block; margin-inline-start: calc(2 * var(--space)); }
+  @media (any-hover: hover) {
+    .editor .cm-lp-table-add { opacity: 0; transition: opacity var(--motion-fast); }
+    .editor .cm-lp-table-wrap:is(:hover, :focus-within) .cm-lp-table-add { opacity: 1; }
+    .editor .cm-lp-table-add:hover { color: var(--text-primary); background: var(--surface-hover); }
+  }
+  .editor [aria-readonly="true"] .cm-lp-table-add { visibility: hidden; }
+}

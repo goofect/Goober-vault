@@ -138,7 +138,7 @@ use notes_core::{
     EntryKind, IncompleteBlockMove, LinkSuggestion, LinkTarget, NoteAnchors, NoteBlocks,
     NoteIdentityReview, NoteSource, NoteState, OutgoingLink, PropertyKey, QueryPage, QueryRequest,
     QuerySubscription, RenameReport, RenderedNote, Revision, SaveOutcome, SessionStorage, TagCount,
-    TreeEntry, VaultEvent, VaultInfo, VaultSession,
+    TrashEntry, TreeEntry, VaultEvent, VaultInfo, VaultSession,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -675,6 +675,7 @@ pub fn run(started: Instant) {
             commands::files::note_create,
             commands::files::attachment_save,
             picked::pick_folder,
+            picked::create_folder,
             picked::pick_file,
             commands::files::vault_import,
             commands::files::vault_export_obsidian,
@@ -687,6 +688,8 @@ pub fn run(started: Instant) {
             commands::files::path_rename,
             commands::files::rename_undo,
             commands::files::path_trash,
+            commands::files::trash_list,
+            commands::files::trash_restore,
             commands::lookup::note_anchors,
             commands::lookup::note_blocks,
             commands::definitions::relation_definition,

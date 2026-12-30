@@ -67,6 +67,26 @@ pub(super) fn setting(name: &str, value: &Value) -> Result<Option<String>, Theme
     Ok(Some(css))
 }
 
+/// How the frame is drawn where the plain look has its own way: heights, small corners, lines and
+/// marks. The page reads the words as they are (themeMaterials.css). None when `name` is not one.
+pub(super) fn frame(name: &str, value: &Value) -> Result<Option<String>, ThemeError> {
+    let height = |minimum, maximum| {
+        flat_pixels(name, value, minimum, maximum)
+            .map(|height| format!("calc({height}px * var(--density-scale))"))
+    };
+    let word = |words: &[&str]| flat_word(name, value, words).map(String::from);
+    let css = match name {
+        "--radius-small" => format!("{}px", flat_pixels(name, value, 0.0, super::MAX_RADIUS_PX)?),
+        "--row-height" => height(22.0, 44.0)?,
+        "--bar-height" => height(32.0, 72.0)?,
+        "--lines" => word(&["none", "ruled"])?,
+        "--chosen-mark" => word(&["fill", "underline"])?,
+        "--link-style" => word(&["accent", "text"])?,
+        _ => return Ok(None),
+    };
+    Ok(Some(css))
+}
+
 /// A part's text that may be hard to read. The theme still applies.
 pub(super) fn warnings(colors: &BTreeMap<String, ThemeColor>, dark: bool) -> Vec<String> {
     let mut palette = base_palette(dark);

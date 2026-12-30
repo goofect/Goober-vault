@@ -129,6 +129,18 @@
         }
       ]
     },
+    "buttons": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "label": { "type": "string", "pattern": "\\S" },
+          "command": { "type": "string", "pattern": "\\S" },
+          "layout": { "type": "string", "pattern": "\\S" }
+        },
+        "oneOf": [{ "required": ["command"] }, { "required": ["layout"] }]
+      }
+    },
     "panel": {
       "type": "object",
       "properties": {
@@ -137,8 +149,10 @@
       },
       "oneOf": [
         {
-          "properties": { "kind": { "enum": ["file_tree", "diagnostics", "search", "tags", "outline", "links"] } },
+          "properties": { "kind": { "enum": ["file_tree", "diagnostics", "search", "tags", "outline", "links", "trash"] } },
           "required": ["kind"],
+          "if": { "properties": { "kind": { "const": "file_tree" } } },
+          "then": { "properties": { "items": { "$ref": "#/$defs/buttons" } } },
           "not": { "anyOf": [{ "required": ["source"] }, { "required": ["scope"] }, { "required": ["follow_focus"] }, { "required": ["target"] }, { "required": ["view"] }] }
         },
         {
@@ -178,18 +192,7 @@
         {
           "properties": {
             "kind": { "const": "buttons" },
-            "items": {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "label": { "type": "string", "pattern": "\\S" },
-                  "command": { "type": "string", "pattern": "\\S" },
-                  "layout": { "type": "string", "pattern": "\\S" }
-                },
-                "oneOf": [{ "required": ["command"] }, { "required": ["layout"] }]
-              }
-            }
+            "items": { "$ref": "#/$defs/buttons" }
           },
           "required": ["kind"]
         },

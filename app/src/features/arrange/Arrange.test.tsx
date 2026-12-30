@@ -438,6 +438,17 @@ describe("Arrange", () => {
     expect(JSON.stringify(json("alpha"))).toContain('"items":[]');
   });
 
+  it("changes the buttons beside the folder's name, starting from the app's own", async () => {
+    await open("alpha");
+    [...root.querySelectorAll<HTMLElement>(".arrange-name")].find((each) => each.textContent === "Files")!.click();
+    await settle();
+    expect(root.querySelector(".arrange-buttons legend")!.textContent).toBe("Buttons beside the folder's name");
+    expect(files.get("alpha")).not.toContain('"items"');
+    button("Take out button 2").click();
+    await settle();
+    expect(JSON.stringify(json("alpha"))).toContain('{"kind":"file_tree","items":[{"command":"new-note"}]}');
+  });
+
   it("chooses where a note keeps its properties", async () => {
     await open("alpha");
     const note = [...root.querySelectorAll<HTMLElement>(".arrange-name")].find((each) => each.textContent === "Note")!;

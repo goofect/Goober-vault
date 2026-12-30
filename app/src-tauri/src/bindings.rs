@@ -81,8 +81,8 @@ use notes_core::{
     OutgoingLink, OverlayConcept, PortableEdit, PropertyKey, RelationDefinition, RelationDraft,
     RelationRename, RelationSchema, RelationSchemas, RenameLine, RenameReport, RenderedNote,
     Revision, SaveOutcome, SchemaOutcome, SchemaResolution, SchemaSeverity, SchemaState,
-    SchemaStatus, SchemaStatusDiagnostic, SchemeOption, SkippedBlockReferrer, TagCount, TreeEntry,
-    TypeDraft, TypeField, TypeMatch, VaultEvent, VaultInfo,
+    SchemaStatus, SchemaStatusDiagnostic, SchemeOption, SkippedBlockReferrer, TagCount, TrashEntry,
+    TreeEntry, TypeDraft, TypeField, TypeMatch, VaultEvent, VaultInfo,
 };
 use notes_core::{NoteFolders, PageOp};
 use notes_library::citation::RefTarget;
@@ -356,6 +356,7 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         LivePage,
         SkippedBlockReferrer,
         TagCount,
+        TrashEntry,
         ThemeDiagnostic,
         ThemeDiagnosticKind,
         ThemeDiagnosticSeverity,

@@ -18,6 +18,7 @@ export { default as RenameIcon } from "lucide-solid/icons/pencil";
 export { default as SearchIcon } from "lucide-solid/icons/search";
 export { default as TagIcon } from "lucide-solid/icons/hash";
 export { default as TrashIcon } from "lucide-solid/icons/trash";
+export { default as SettingsIcon } from "lucide-solid/icons/settings";
 export { default as UndoIcon } from "lucide-solid/icons/undo-2";
 export { default as VaultIcon } from "lucide-solid/icons/chevrons-up-down";
 export { default as FillIcon } from "lucide-solid/icons/maximize-2";

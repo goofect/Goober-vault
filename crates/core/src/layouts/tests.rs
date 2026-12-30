@@ -310,7 +310,13 @@ fn layouts_schema_accepts_pinned_tree_targets_and_rejects_invalid_bindings() {
         "predicate": "owner"
     }))));
 
+    assert!(validator.is_valid(&layout(json!({
+        "kind": "file_tree",
+        "items": [{ "command": "new-note" }]
+    }))));
+
     for panel in [
+        json!({ "kind": "file_tree", "items": "new-note" }),
         json!({
             "kind": "tree",
             "source": { "view": "saved" },
@@ -402,7 +408,7 @@ fn sidebar_lists_are_panel_kinds_that_need_nothing_chosen() {
         "format": 2,
         "id": "main",
         "root": { "tabs": [
-            { "kind": "search" }, { "kind": "tags" }, { "kind": "outline" }, { "kind": "links" }, { "kind": "relations" },
+            { "kind": "search" }, { "kind": "tags" }, { "kind": "outline" }, { "kind": "links" }, { "kind": "relations" }, { "kind": "trash" },
             { "kind": "tags", "source": { "tag": "Alpha" } }
         ] }
     }));
@@ -411,10 +417,10 @@ fn sidebar_lists_are_panel_kinds_that_need_nothing_chosen() {
     };
     let kinds: Vec<_> = panels.iter().map(LayoutPanelEntry::kind).collect();
     assert_eq!(
-        kinds[..5],
-        ["search", "tags", "outline", "links", "relations"]
+        kinds[..6],
+        ["search", "tags", "outline", "links", "relations", "trash"]
     );
-    assert!(matches!(&panels[5], LayoutPanelEntry::Placeholder { .. }));
+    assert!(matches!(&panels[6], LayoutPanelEntry::Placeholder { .. }));
     assert_eq!(document.diagnostics.len(), 1);
 }
 
@@ -643,6 +649,44 @@ fn buttons_and_a_heading_are_panels_and_a_bad_button_is_reported() {
             "layout_button_invalid",
             "layout_button_invalid",
             "layout_panel_binding_invalid"
+        ]
+    );
+}
+
+#[test]
+fn the_buttons_beside_the_folder_name_come_from_the_layout() {
+    let document = parse(json!({
+        "format": 2,
+        "id": "main",
+        "root": { "tabs": [
+            { "kind": "file_tree", "items": [{ "command": "new-note" }, { "label": "Nothing" }] },
+            { "kind": "file_tree", "items": [] },
+            { "kind": "file_tree", "items": "new-note" },
+            { "kind": "file_tree" }
+        ] }
+    }));
+    let LayoutNode::Tabs { panels, .. } = document.spec.root else {
+        panic!("root should be tabs");
+    };
+    // A list that cannot be read leaves the app's own buttons, and the files stay.
+    let read: Vec<_> = panels
+        .iter()
+        .map(|panel| match panel {
+            LayoutPanelEntry::FileTree { items, .. } => items.as_ref().map(Vec::len),
+            _ => panic!("every panel should be a file tree"),
+        })
+        .collect();
+    assert_eq!(read, [Some(1), Some(0), None, None]);
+    let found: Vec<_> = document
+        .diagnostics
+        .iter()
+        .map(|each| (each.path.rsplit('/').next().unwrap(), each.code.as_str()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("1", "layout_button_invalid"),
+            ("items", "layout_button_invalid")
         ]
     );
 }

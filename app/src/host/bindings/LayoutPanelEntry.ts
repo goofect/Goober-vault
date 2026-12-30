@@ -7,7 +7,11 @@ import type { LayoutPictureFit } from "./LayoutPictureFit";
 import type { NotePropertiesPlace } from "./NotePropertiesPlace";
 import type { SavedViewTree } from "./SavedViewTree";
 
-export type LayoutPanelEntry = { "kind": "file_tree", id: string, name: string, raw: unknown, } | { "kind": "diagnostics", id: string, name: string, raw: unknown, } | { "kind": "search", id: string, name: string, raw: unknown, } | { "kind": "tags", id: string, name: string, raw: unknown, } | { "kind": "outline", id: string, name: string, raw: unknown, } | { "kind": "links", id: string, name: string, raw: unknown, } | { "kind": "relations", id: string, name: string, raw: unknown, } | { "kind": "buttons", id: string, name: string, items: Array<LayoutButton>, raw: unknown, } | { "kind": "heading", id: string, name: string, text: string, raw: unknown, } | { "kind": "text", id: string, name: string, text: string, raw: unknown, } | { "kind": "picture", id: string, name: string, image: string, fit?: LayoutPictureFit, raw: unknown, } | { "kind": "line", id: string, name: string, line?: LayoutLine, raw: unknown, } | { "kind": "ornament", id: string, name: string, ornament: LayoutOrnament,
+export type LayoutPanelEntry = { "kind": "file_tree", id: string, name: string,
+/**
+ * The buttons beside the folder's name. Absent means the app's own (REQ-WRK-32).
+ */
+items?: Array<LayoutButton>, raw: unknown, } | { "kind": "diagnostics", id: string, name: string, raw: unknown, } | { "kind": "search", id: string, name: string, raw: unknown, } | { "kind": "tags", id: string, name: string, raw: unknown, } | { "kind": "outline", id: string, name: string, raw: unknown, } | { "kind": "links", id: string, name: string, raw: unknown, } | { "kind": "relations", id: string, name: string, raw: unknown, } | { "kind": "trash", id: string, name: string, raw: unknown, } | { "kind": "buttons", id: string, name: string, items: Array<LayoutButton>, raw: unknown, } | { "kind": "heading", id: string, name: string, text: string, raw: unknown, } | { "kind": "text", id: string, name: string, text: string, raw: unknown, } | { "kind": "picture", id: string, name: string, image: string, fit?: LayoutPictureFit, raw: unknown, } | { "kind": "line", id: string, name: string, line?: LayoutLine, raw: unknown, } | { "kind": "ornament", id: string, name: string, ornament: LayoutOrnament,
 /**
  * `#rrggbb`.
  */

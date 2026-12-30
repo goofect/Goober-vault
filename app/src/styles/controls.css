@@ -1,0 +1,18 @@
+/* What a control looks like when nothing else styles it, so no system draws its own. This is the
+   lowest layer: any other rule wins. */
+:root { accent-color: var(--accent); }
+button,
+input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"])),
+select,
+textarea {
+  border: var(--border-width) solid var(--border-control);
+  border-radius: var(--radius-small);
+  padding: calc(var(--space) / 2) calc(2 * var(--space));
+  color: var(--text-primary);
+  font: inherit;
+}
+button { background: transparent; }
+input, select, textarea { background: var(--surface-base); }
+input[type="search"] { appearance: none; }
+button:where(:hover:not(:disabled)) { background: var(--surface-hover); }
+button:disabled { opacity: var(--disabled-opacity); }
