@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const host = vi.hoisted(() => ({ vaultSnapshot: vi.fn(), pathTrash: vi.fn() }));
 vi.mock("../../host", () => ({ host, errorText: (e: unknown) => String(e) }));
@@ -32,6 +32,12 @@ afterEach(() => {
   dispose?.();
   dispose = undefined;
   document.body.replaceChildren();
+});
+// Closing a tab looks for a place for the keyboard every 25 ms, and stops once something has it.
+// A look after the last test would find no document.
+afterAll(async () => {
+  document.body.appendChild(document.createElement("button")).focus();
+  await new Promise((resolve) => setTimeout(resolve, 50));
 });
 
 async function strip() {

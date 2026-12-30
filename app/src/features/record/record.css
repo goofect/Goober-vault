@@ -142,7 +142,7 @@
   .property-inspector-transition { @apply grid gap-1; }
   .property-inspector-transition > [role="status"] { @apply text-label text-fg-muted; }
   .property-inspector-transition-action { @apply justify-self-start px-2 bg-transparent border rounded-sm text-fg cursor-pointer; min-height: var(--property-height); border-color: var(--border-control); }
-  .property-inspector-transition-action:disabled { @apply text-fg-muted cursor-not-allowed; }
+  .property-inspector-transition-action:disabled { @apply text-fg-muted cursor-not-allowed; opacity: 1; }
   .property-inspector-transition-input > span { @apply truncate text-fg-muted; line-height: var(--property-height); }
 
   .property-inspector-muted,
@@ -166,7 +166,7 @@
   .overlay-sections li { @apply flex flex-wrap items-baseline gap-2 text-label; overflow-wrap: anywhere; }
   .overlay-sections li > details { @apply basis-full; }
   .overlay-group { @apply grid gap-1; }
-  .overlay-link { @apply max-w-full cursor-pointer bg-transparent p-0 text-left text-accent underline; overflow-wrap: anywhere; }
+  .overlay-link { @apply max-w-full cursor-pointer border-0 bg-transparent p-0 text-left text-accent underline; overflow-wrap: anywhere; }
   .overlay-kind,
   .overlay-muted { @apply text-fg-muted; }
   .overlay-badge { @apply rounded-full border border-line px-2 text-label text-fg-muted; }
