@@ -471,6 +471,15 @@ A file whose permissions do not allow this user to change it, or whose read-only
 - **Done when:** `a_read_only_note_opens_read_only_and_refuses_every_write`, `a_rename_leaves_links_in_a_read_only_note_and_lists_it`, `a_block_move_or_extract_from_a_read_only_note_writes_nothing`, `a_migration_skips_a_read_only_note`, `a_note_this_user_cannot_write_is_refused_although_others_can` pass.
 - **Approval:** approved
 
+#### REQ-STO-30: Deleted files can be brought back
+
+The app MUST list what is in the vault's `.trash` folder, whoever put it there, and MUST be able to move each thing back to the folder and name it had, making the folder again if it is gone. Restoring MUST NOT replace a file: a taken name gets a number. A thing whose place is not known, or can no longer hold it, MUST go to the top of the vault, and the app MUST say where it went. App values and block identities MUST come back with a note. Right after a delete the app MUST offer to undo it. The list MUST be a panel kind that a layout can hold, and a command MUST open it without one. A read-only vault MUST only list.
+
+- **Done when:** `restore_puts_things_back_where_they_were`, `restore_never_replaces_a_file`, `restore_goes_to_the_top_when_the_old_place_is_unknown_or_unusable`, `restore_does_not_believe_a_place_outside_the_vault`, `restoring_brings_app_values_back_with_the_note` and `TrashPanel.test.tsx` pass, and a note is deleted and brought back in the running app.
+- **Approval:** provisional
+- **Basis:** INV-SAFE-01, INV-OPEN-01
+- **Detail:** [Storage and sync](spec/storage-and-sync.md#the-trash)
+
 ### IDN: Identity and catalog
 
 #### REQ-IDN-01: A vault keeps its identity when moved
@@ -1913,9 +1922,9 @@ Live Preview MUST change only what is drawn, never the document.
 
 #### REQ-EDT-15: Hidden text is atomic
 
-Replaced ranges MUST be registered with `EditorView.atomicRanges`, on `@codemirror/view` 6.28.5 or later.
+Replaced ranges MUST be registered with `EditorView.atomicRanges`, on `@codemirror/view` 6.28.5 or later. While a note's properties are hidden, the cursor, a selection made by hand and a person's edits MUST stay out of them.
 
-- **Done when:** `livePreview.views.test.ts` passes.
+- **Done when:** `livePreview.views.test.ts` and `frontMatterGuard.test.ts` pass.
 - **Approval:** approved
 - **Detail:** [Editor and inspector](spec/editor-and-inspector.md#live-preview)
 
@@ -1930,9 +1939,9 @@ A clean note MUST reload an outside change directly, and a dirty one MUST offer 
 
 #### REQ-EDT-17: Undo covers both stores
 
-Undo MUST step through text edits and app value changes in the order done, and undoing a first write MUST remove the value, not unset it.
+Undo MUST step through text edits and app value changes in the order done, and undoing a first write MUST remove the value, not unset it. A recently open note opened again MUST get back its undo steps, selection and scroll position. The steps MUST be dropped when its text changed meanwhile.
 
-- **Done when:** `session.undo.test.ts` passes.
+- **Done when:** `session.undo.test.ts` and "undoes what was typed before another note was opened, and keeps the cursor" in `Editor.test.tsx` pass.
 - **Approval:** approved
 - **Basis:** INV-SAFE-01
 - **Detail:** [Editor and inspector](spec/editor-and-inspector.md#reload-and-undo)
@@ -1975,6 +1984,24 @@ Wrapped lines of text that starts with spaces or tabs MUST start where its first
 - **Approval:** provisional
 - **Basis:** INV-PORT-01, INV-PARSE-01
 - **Detail:** [Editor and inspector](spec/editor-and-inspector.md#indented-text)
+
+#### REQ-EDT-23: Tables are edited in place
+
+A click on a cell of a drawn table MUST open that cell for typing where it is, and the table and its other cells MUST stay drawn. Typing MUST write only that cell's text, a bar as `\|`, and every other byte of the note MUST stay as written, except a bar the row needs to stay the same row. What is typed MUST be in the note's text at once, except that a composition is written when it ends. It MUST never be written to a cell that has moved or gone. Rows and columns MUST be added and removed by mouse and by keyboard, each as one step to undo. A note that cannot be edited MUST offer none of this. The cell's box MUST be an ordinary text field inside the table's widget, and no more text may be replaced by widgets than before (`REQ-EDT-18`).
+
+- **Done when:** `tableEdit.test.ts`, `tableWidget.test.ts` and `comrak_splits_table_rows_as_the_editor_does` pass, and a cell is edited in the running app.
+- **Approval:** provisional
+- **Basis:** INV-PORT-01, INV-SAFE-01
+- **Detail:** [Editor and inspector](spec/editor-and-inspector.md#tables)
+
+#### REQ-EDT-24: Typing keys leave Markdown other apps read the same
+
+The key that starts bold or italic text MUST also end it, leaving no stray marks. Tab MUST put a list item under the one above it and Shift+Tab MUST bring it back, with the indent and numbers that standard Markdown needs to nest it. Enter on an empty item MUST leave one level of the list and add no gap.
+
+- **Done when:** `listKeys.test.ts` and "steps over the closing mark after typing, and leaves no stars behind" pass.
+- **Approval:** provisional
+- **Basis:** INV-PORT-01
+- **Detail:** [Editor and inspector](spec/editor-and-inspector.md#keys-for-formatting-and-tasks)
 
 ### WRK: Workbench and styling
 
@@ -2182,7 +2209,7 @@ Interface text MUST say "relation", "type", and "property", and MUST NOT say "pr
 
 The app MUST let you build a whole layout by drawing on the window: divide it anywhere with no grid, fill each space with panels or saved views, and move, swap, or rub out what is there. Each change MUST save itself as one layout edit under `REQ-WRK-08` and MUST be undoable, also after Arrange is closed and opened again while the app runs, unless the file has changed since. A change made outside Arrange MUST NOT be overwritten. Arrange MUST be able to name a panel's tab and set whether it follows the open note. Everything drawing does MUST also have a way that needs no dragging. The way out of Arrange, and what a panel can do, MUST be on screen at every window size the app allows.
 
-- **Done when:** `Arrange.test.tsx` (with "keeps what a space can do above what it can hold" and "says on the help line what is picked" and "names a tab and says whether it follows the open note"), `arrangeTree.test.ts`, and `drawing.test.ts` pass, as do `arranging_moves_panels_with_their_ids_and_keeps_unknown_members`, `an_arrangement_that_copies_or_invents_a_part_changes_nothing`, and `an_arrangement_of_a_file_that_changed_is_a_conflict`.
+- **Done when:** `Arrange.test.tsx` (with "keeps what a space can do above what it can hold" and "says on the help line what is picked" and "names a tab and says whether it follows the open note" and "keeps the layouts in one row, whatever the field for CSS names looks like"), `arrangeTree.test.ts`, and `drawing.test.ts` pass, as do `arranging_moves_panels_with_their_ids_and_keeps_unknown_members`, `an_arrangement_that_copies_or_invents_a_part_changes_nothing`, and `an_arrangement_of_a_file_that_changed_is_a_conflict`.
 - **Approval:** approved
 - **Basis:** INV-OPEN-01, INV-SAFE-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#arrange)
@@ -2242,9 +2269,9 @@ A layout MUST be able to hold a row of buttons (`buttons`) and a line of text (`
 
 #### REQ-WRK-33: A plain look is built in, and shipped typefaces are not fetched
 
-The look built into the app MUST be plain: neutral surfaces, one accent, the device's own typefaces, and no marks or glow. It MUST exist in light and dark with the contrast of `REQ-WRK-13`. The typefaces the app ships for themes and looks to name MUST ship with their licenses and MUST NOT be fetched. A mark that color alone would carry MUST have a shape or a weight as well. A theme, a look, or the vault's own CSS MUST be able to replace all of it, and a typeface chosen for a note or for all notes MUST reach the headings too.
+The look built into the app MUST be plain: neutral surfaces, one accent, the device's own typefaces, and no marks or glow. It MUST exist in light and dark with the contrast of `REQ-WRK-13`, and text selected in a note MUST keep that contrast. The typefaces the app ships for themes and looks to name MUST ship with their licenses and MUST NOT be fetched. A mark that color alone would carry MUST have a shape or a weight as well. A theme, a look, or the vault's own CSS MUST be able to replace all of it, and a typeface chosen for a note or for all notes MUST reach the headings too.
 
-- **Done when:** `tokens.test.mjs`, `contrast_reference_matches_the_shipped_light_and_dark_tokens`, `a_font_only_theme_uses_the_readable_shipped_base_palette`, and "carries the tags of rules and the note's own look, and says when the look sets colors or a typeface" in `Editor.test.tsx` pass.
+- **Done when:** `tokens.test.mjs`, "takes its color from the theme, with the keyboard in the note or elsewhere" in `selection.test.ts`, `contrast_reference_matches_the_shipped_light_and_dark_tokens`, `a_font_only_theme_uses_the_readable_shipped_base_palette`, and "carries the tags of rules and the note's own look, and says when the look sets colors or a typeface" in `Editor.test.tsx` pass.
 - **Approval:** approved
 - **Basis:** INV-OPEN-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#the-built-in-look)
@@ -2301,9 +2328,9 @@ With no folder open, and in a note pane with no note, the app MUST offer the nex
 
 #### REQ-WRK-40: Icon names can be shown
 
-A command MUST turn on and off the name written beside each picture button. It MUST be a switch of this device that starts off.
+A command MUST turn on and off the name written beside each picture button. A shown name MUST NOT cover another control or its text. It MUST be a switch of this device that starts off.
 
-- **Done when:** `iconNames.test.ts` passes.
+- **Done when:** `iconNames.test.ts` and "let a shown icon name set the width of its button" in `tokens.test.mjs` pass.
 - **Approval:** approved
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#names-for-picture-buttons)
 

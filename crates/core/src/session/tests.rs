@@ -2235,6 +2235,60 @@ fn trashing_releases_the_path_so_a_new_note_inherits_nothing() {
 }
 
 #[test]
+fn restoring_brings_app_values_back_with_the_note() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join("group")).unwrap();
+    fs::write(dir.path().join("Alpha.md"), "Entry.\n").unwrap();
+    fs::write(dir.path().join("group/item.md"), "Item.\n").unwrap();
+    let (_index_dir, session, _events) = open(&dir);
+    let value = |entity: &str| session.app_property(entity, "status").unwrap().value;
+    let ready = Value::String("ready".into());
+    let analysis = crate::markdown::analyze("Entry.\n");
+    let fingerprints = crate::metadata::block_fingerprints("Alpha.md", "Entry.\n", &analysis);
+    let block = session
+        .shared
+        .catalog
+        .mint_identity(&fingerprints[0])
+        .unwrap();
+    for entity in ["Alpha.md", "group/item.md", block.as_str()] {
+        session
+            .set_app_property(entity, "status", ready.clone(), &[])
+            .unwrap();
+    }
+    let shown_block = |path: &str| {
+        let reader = session.shared.reader.lock().unwrap();
+        reader.blocks(path).unwrap().blocks[0]
+            .block
+            .block_id
+            .clone()
+    };
+
+    session.trash("Alpha.md").unwrap();
+    session.trash("group").unwrap();
+    session.wait_for_index_barrier().unwrap();
+    assert_eq!(session.trash_list().unwrap().len(), 2);
+    assert_eq!(session.restore("Alpha.md").unwrap(), "Alpha.md");
+    assert_eq!(session.restore("group").unwrap(), "group");
+    session.wait_for_index_barrier().unwrap();
+    assert_eq!(value("Alpha.md"), Some(ready.clone()));
+    assert_eq!(value("group/item.md"), Some(ready.clone()));
+    assert_eq!(shown_block("Alpha.md"), block);
+
+    // A new note took the place, with values of its own: both keep theirs.
+    session.trash("Alpha.md").unwrap();
+    session.create_note("Alpha.md", "Other.\n").unwrap();
+    session.wait_for_index_barrier().unwrap();
+    let open_value = Value::String("open".into());
+    session
+        .set_app_property("Alpha.md", "status", open_value.clone(), &[])
+        .unwrap();
+    assert_eq!(session.restore("Alpha.md").unwrap(), "Alpha 2.md");
+    session.wait_for_index_barrier().unwrap();
+    assert_eq!(value("Alpha.md"), Some(open_value));
+    assert_eq!(value("Alpha 2.md"), Some(ready));
+}
+
+#[test]
 fn link_rewrites_from_rename_and_undo_keep_referrer_block_identities() {
     let dir = tempfile::tempdir().unwrap();
     let text = "About [[Alpha]].\n";
@@ -7685,6 +7739,7 @@ fn a_read_only_vault_has_an_in_memory_index_and_writes_nothing() {
             session.create_folder("Folder").err(),
             session.rename("entry.md", "renamed.md").err(),
             session.trash("entry.md").err(),
+            session.restore("entry.md").err(),
         ];
         for error in refused {
             assert_eq!(error.expect("refused").code(), "read_only");

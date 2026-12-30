@@ -36,6 +36,17 @@ describe("toggleMark", () => {
     expect(run(bold, "a |")).toBe("a **|**");
     expect(run(bold, "a **|**")).toBe("a |");
   });
+  it("steps over the closing mark after typing, and leaves no stars behind", () => {
+    expect(run(bold, "a **word|**")).toBe("a **word**|");
+    expect(run(bold, "a **word |** b")).toBe("a **word **| b");
+    expect(run(italic, "* a *word|*")).toBe("* a *word*|");
+    expect(run(italic, "***word|***")).toBe("***word*|**");
+    expect(run(bold, "***word*|**")).toBe("***word***|");
+  });
+  it("still opens new marks before marked text", () => {
+    expect(run(bold, "|**word**")).toBe("**|****word**");
+    expect(run(bold, "**a** |**word**")).toBe("**a** **|****word**");
+  });
   it("changes nothing in a read-only note", () => {
     expect(run(bold, "|word|", true)).toBe("|word|");
   });

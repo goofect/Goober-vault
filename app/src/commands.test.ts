@@ -677,6 +677,22 @@ describe("block context menu", () => {
     uninstall();
   });
 
+  it("shows a table cell's actions, and gives the focus back before running one", async () => {
+    const uninstall = installKeys();
+    const { ContextMenu } = await import("./features/file-tree/ContextMenu");
+    const { render } = await import("solid-js/web");
+    const host = document.createElement("div");
+    const box = document.createElement("textarea");
+    document.body.append(host, box);
+    const dispose = render(() => ContextMenu(), host);
+    const run = vi.fn(() => expect(document.activeElement).toBe(box));
+    window.dispatchEvent(new CustomEvent("editor:cell-menu", { detail: { x: 1, y: 2, items: [{ label: "Delete row", run }], returnTo: box } }));
+    host.querySelector<HTMLButtonElement>("[role='menuitem']")!.click();
+    expect(run).toHaveBeenCalledOnce();
+    dispose();
+    uninstall();
+  });
+
   it("says when the clipboard has no text to paste, and leaves the note as it is", async () => {
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { readText: vi.fn(async () => "") } });
     const uninstall = installKeys();

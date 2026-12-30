@@ -4,8 +4,9 @@
 // nothing is revealed: the note reads fully formatted.
 //
 // Only decorations: the document is never changed to draw the preview, so what is saved
-// is exactly what was typed. Exceptions are things a person clicks on purpose: a task
-// checkbox (`[ ]` <-> `[x]`) and the properties panel (blocks.ts).
+// is exactly what was typed. Exceptions are things a person edits on purpose: a task
+// checkbox (`[ ]` <-> `[x]`), the properties panel (blocks.ts) and a table's cells
+// (tableWidget.ts).
 //
 // This file draws inline syntax and per-line styling. Blocks that replace whole lines
 // (properties, tables, math blocks) are in blocks.ts.
