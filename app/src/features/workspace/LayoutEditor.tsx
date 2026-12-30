@@ -23,7 +23,7 @@ import {
 type LayoutEditRequest = { layoutId?: unknown };
 
 const PANEL_KINDS = [
-  "editor", "file_tree", "record", "list", "table", "board", "tree", "diagnostics", "canvas", "search", "tags", "outline", "links", "relations", "buttons", "heading",
+  "editor", "file_tree", "record", "list", "table", "board", "tree", "diagnostics", "canvas", "search", "tags", "outline", "links", "relations", "trash", "buttons", "heading",
 ] as const;
 const VIEW_PANEL_KINDS = new Set(["list", "table", "board", "tree"]);
 

@@ -1,7 +1,8 @@
 // Live preview blocks that replace whole lines: the properties panel (front matter),
 // tables, $$math$$ blocks and fenced `view` blocks (REQ-VUE-11). They show their Markdown while the cursor is in them
 // (tables and math: in or right against them; properties: on a YAML line, which the
-// panel's "Edit as YAML" gives), and are drawn otherwise.
+// panel's "Edit as YAML" gives), and are drawn otherwise. A click or an arrow key on a drawn table
+// edits a cell in place instead of putting the cursor in its Markdown (tableWidget.ts, REQ-EDT-23).
 //
 // Block decorations that cover line breaks must come from a state field, not a view
 // plugin, which is why these are separate from livePreview.ts.
@@ -9,7 +10,6 @@
 import { syntaxTree } from "@codemirror/language";
 import { type EditorState, type Extension, type Range, StateEffect, StateField, type Transaction } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, WidgetType } from "@codemirror/view";
-import { renderInline } from "./inlineRender";
 import {
   compositionEnded,
   composing,
@@ -28,6 +28,9 @@ import {
 import { requestClean } from "./sanitize";
 import { renderMath } from "./math";
 import { type FrontMatter, plainLinks, readFrontMatter } from "./properties";
+import { activeCell, tableAt, treeThrough } from "./tableEdit";
+import { tableEditing, TableWidget } from "./tableWidget";
+import { editAt, el } from "./widgetDom";
 import { VIEW_BLOCK_SCOPE_ID } from "../theme/scope";
 
 type Block =
@@ -50,7 +53,8 @@ function findBlocks(state: EditorState, coreViewBlocks: CoreViewBlocks | null, i
   const blocks: Block[] = [];
   const fm = readFrontMatter(doc);
   if (fm) blocks.push({ kind: "properties", from: 0, to: fm.end, fm, firstLineEnd: doc.line(1).to });
-  syntaxTree(state).iterate({
+  const cell = state.field(activeCell, false);
+  (cell ? treeThrough(state, cell.from) : syntaxTree(state)).iterate({
     enter(n) {
       if (n.name === "Table" || n.name === "MathBlock") {
         if (!fm || n.from > fm.end) {
@@ -99,11 +103,13 @@ function decorate(state: EditorState, blocks: Block[]): DecorationSet {
       continue;
     }
     const source = doc.sliceString(b.from, b.to);
+    const table = b.kind === "table" ? tableAt(state, b.from) : null;
+    if (b.kind === "table" && !table) continue;
     const widget =
       b.kind === "properties"
         ? new PropertiesWidget(b.fm, source)
-        : b.kind === "table"
-          ? new TableWidget(source)
+        : table
+          ? new TableWidget(state, table, source)
           : b.kind === "html"
             ? new HtmlBlockWidget(source)
             : b.kind === "view"
@@ -266,25 +272,12 @@ const blockField = StateField.define<BlockFieldState>({
 });
 
 export function blockPreview(): Extension {
-  return blockField;
+  return [tableEditing(), blockField];
 }
 
 /** The block decorations in effect; for tests. */
 export function blockDecorations(state: EditorState): DecorationSet {
   return state.field(blockField).deco;
-}
-
-/** Moves the cursor to `pos` and focuses the editor, which reveals the source there. */
-function editAt(view: EditorView, pos: number) {
-  view.dispatch({ selection: { anchor: pos }, scrollIntoView: true });
-  view.focus();
-}
-
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
-  const e = document.createElement(tag);
-  if (cls) e.className = cls;
-  if (text !== undefined) e.textContent = text;
-  return e;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -321,101 +314,6 @@ class PropertiesWidget extends WidgetType {
     yaml.addEventListener("click", () => editAt(view, this.fm.properties[0]?.from ?? this.fm.insertAt));
     box.append(yaml);
     return box;
-  }
-}
-
-// ---------------------------------------------------------------------------------------
-// Tables
-
-interface Cell { text: string; offset: number }
-
-/** Cells of one table row, with each cell's offset from the table's start. */
-function cellsOf(line: string, lineOffset: number): Cell[] {
-  const cells: Cell[] = [];
-  let start = 0;
-  let i = 0;
-  const lead = /^\s*(?:>\s?)*\s*/.exec(line)![0].length;
-  i = lead;
-  if (line[i] === "|") i++;
-  start = i;
-  for (; i <= line.length; i++) {
-    if (i === line.length || (line[i] === "|" && line[i - 1] !== "\\")) {
-      const raw = line.slice(start, i);
-      if (i < line.length || raw.trim() !== "") {
-        const trimmed = raw.trim();
-        cells.push({ text: trimmed.replace(/\\\|/g, "|"), offset: lineOffset + start + (raw.length - raw.trimStart().length) });
-      }
-      start = i + 1;
-    }
-  }
-  return cells;
-}
-
-class TableWidget extends WidgetType {
-  constructor(readonly source: string) { super(); }
-  get text() { return `⟦table⟧`; }
-  eq(other: TableWidget) { return other.source === this.source; }
-  ignoreEvent() { return true; }
-
-  toDOM(view: EditorView) {
-    const lines = this.source.split(/\r\n|\r|\n/);
-    let offset = 0;
-    const rows = lines.map((l) => {
-      const cells = cellsOf(l, offset);
-      offset += l.length + 1;
-      return cells;
-    });
-    const align = (rows[1] ?? []).map((c) => {
-      const t = c.text.replace(/\s/g, "");
-      return t.startsWith(":") && t.endsWith(":") ? "center" : t.endsWith(":") ? "right" : "left";
-    });
-
-    const wrap = el("div", "cm-lp-table-wrap");
-    const table = el("table", "cm-lp-table-widget");
-    const fill = (row: HTMLTableRowElement, cells: Cell[], tag: "th" | "td") => {
-      const width = Math.max(align.length, cells.length);
-      for (let k = 0; k < width; k++) {
-        const cell = el(tag);
-        const c = cells[k];
-        if (c) {
-          renderInline(cell, c.text);
-          cell.dataset.offset = String(c.offset);
-        }
-        cell.style.textAlign = align[k] ?? "left";
-        row.append(cell);
-      }
-    };
-    const head = el("thead");
-    const hr = el("tr");
-    fill(hr, rows[0] ?? [], "th");
-    head.append(hr);
-    const body = el("tbody");
-    for (const cells of rows.slice(2)) {
-      const tr = el("tr");
-      fill(tr, cells, "td");
-      body.append(tr);
-    }
-    table.append(head, body);
-    wrap.append(table);
-
-    wrap.addEventListener("mousedown", (e) => {
-      e.preventDefault();
-      const target = e.target as HTMLElement;
-      const link = target.closest<HTMLElement>("[data-link]");
-      if (link) {
-        view.state.facet(previewHooks).followLink?.(link.dataset.link!);
-        return;
-      }
-      const tag = target.closest(".cm-lp-tag");
-      const { openTag } = view.state.facet(previewHooks);
-      if (tag && openTag) {
-        openTag(tag.textContent!);
-        return;
-      }
-      const cell = target.closest<HTMLElement>("[data-offset]");
-      editAt(view, view.posAtDOM(wrap) + (cell ? Number(cell.dataset.offset) : 0));
-    });
-    return wrap;
   }
 }
 

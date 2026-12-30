@@ -541,6 +541,12 @@ pub enum LayoutPanelEntry {
         #[ts(type = "unknown")]
         raw: Value,
     },
+    Trash {
+        id: String,
+        name: String,
+        #[ts(type = "unknown")]
+        raw: Value,
+    },
     /// A row of buttons that run commands or go to a layout.
     Buttons {
         id: String,
@@ -713,6 +719,7 @@ impl LayoutPanelEntry {
             Self::Outline { .. } => "outline",
             Self::Links { .. } => "links",
             Self::Relations { .. } => "relations",
+            Self::Trash { .. } => "trash",
             Self::Buttons { .. } => "buttons",
             Self::Heading { .. } => "heading",
             Self::Text { .. } => "text",
@@ -739,6 +746,7 @@ impl LayoutPanelEntry {
             | Self::Outline { id, .. }
             | Self::Links { id, .. }
             | Self::Relations { id, .. }
+            | Self::Trash { id, .. }
             | Self::Buttons { id, .. }
             | Self::Heading { id, .. }
             | Self::Text { id, .. }
@@ -765,6 +773,7 @@ impl LayoutPanelEntry {
             | Self::Outline { name, .. }
             | Self::Links { name, .. }
             | Self::Relations { name, .. }
+            | Self::Trash { name, .. }
             | Self::Buttons { name, .. }
             | Self::Heading { name, .. }
             | Self::Text { name, .. }
@@ -791,6 +800,7 @@ impl LayoutPanelEntry {
             | Self::Outline { raw, .. }
             | Self::Links { raw, .. }
             | Self::Relations { raw, .. }
+            | Self::Trash { raw, .. }
             | Self::Buttons { raw, .. }
             | Self::Heading { raw, .. }
             | Self::Text { raw, .. }
@@ -840,6 +850,7 @@ impl LayoutPanelEntry {
             | Self::Outline { name, .. }
             | Self::Links { name, .. }
             | Self::Relations { name, .. }
+            | Self::Trash { name, .. }
             | Self::Buttons { name, .. }
             | Self::Heading { name, .. }
             | Self::Text { name, .. }

@@ -38,6 +38,7 @@ window.addEventListener("relations:open", (event) => {
   const name = (event as CustomEvent<{ name?: string } | null>).detail?.name;
   void import("../relations").then((m) => m.openRelations(name));
 });
+window.addEventListener("trash:open", () => void import("../trash").then((m) => m.showTrash()));
 
 /** A layout's text, and the same without what only changes how it is drawn or where a floating
  *  piece is. */

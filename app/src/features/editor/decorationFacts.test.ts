@@ -121,7 +121,7 @@ describe("table cells follow the same tag and link rules as the rest of the note
 describe("a click on a tag in a table cell", () => {
   const doc = "| a |\n| - |\n| #one |";
 
-  /** Presses the mouse on the drawn tag; returns the tags opened and where the cursor went. */
+  /** Presses the mouse on the drawn tag; returns the tags opened and the Markdown in the cell's box. */
   function press(open: boolean) {
     const opened: string[] = [];
     let state = EditorState.create({
@@ -137,16 +137,16 @@ describe("a click on a tag in a table cell", () => {
     state = state.update({}).state;
     const view = new EditorView({ state, parent: document.body });
     view.dom.querySelector(".cm-lp-table-widget .cm-lp-tag")!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
-    const head = view.state.selection.main.head;
+    const editing = view.dom.querySelector("textarea")?.value;
     view.destroy();
-    return { opened, head };
+    return { opened, editing };
   }
 
   it("opens the tag, as a tag elsewhere in the note does", () => {
-    expect(press(true)).toEqual({ opened: ["#one"], head: 0 });
+    expect(press(true)).toEqual({ opened: ["#one"], editing: undefined });
   });
 
-  it("moves to the cell's source where tags cannot be opened", () => {
-    expect(press(false)).toEqual({ opened: [], head: doc.indexOf("#one") });
+  it("edits the cell where tags cannot be opened", () => {
+    expect(press(false)).toEqual({ opened: [], editing: "#one" });
   });
 });
