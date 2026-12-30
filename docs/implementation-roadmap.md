@@ -1922,9 +1922,9 @@ Live Preview MUST change only what is drawn, never the document.
 
 #### REQ-EDT-15: Hidden text is atomic
 
-Replaced ranges MUST be registered with `EditorView.atomicRanges`, on `@codemirror/view` 6.28.5 or later.
+Replaced ranges MUST be registered with `EditorView.atomicRanges`, on `@codemirror/view` 6.28.5 or later. While a note's properties are hidden, the cursor, a selection made by hand and a person's edits MUST stay out of them.
 
-- **Done when:** `livePreview.views.test.ts` passes.
+- **Done when:** `livePreview.views.test.ts` and `frontMatterGuard.test.ts` pass.
 - **Approval:** approved
 - **Detail:** [Editor and inspector](spec/editor-and-inspector.md#live-preview)
 
