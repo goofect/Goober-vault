@@ -42,7 +42,7 @@ A list row shows the note's name, its folder when it is in one, and the view's f
 
 ## Linking notes
 
-Under each note that links here the list shows the first linking line, started near the link when the line is long, with the link's name marked (`REQ-VUE-27`). A line is read only when its row is on screen. A note that cannot be read keeps its name and line numbers.
+Under each note that links here the list shows the first linking line, started near the link when the line is long, with the link's name marked (`REQ-VUE-27`). A line is read only when its row is on screen. A note that cannot be read keeps its name and line numbers. With no linking notes only the words "No notes link here" show, and a click on the blank page around them puts the cursor at the end of the note's text.
 
 ## Notes linked to
 

@@ -9,10 +9,10 @@ import { combined, directAt, localValue, sourceLabel, targetId, textValue } from
 import type { Inspector } from "./types";
 import type { Writes } from "./writes";
 
-export function ValueDiagnostics(componentProps: { diagnostics: PaneDiagnostic[] }) {
+export function ValueDiagnostics(componentProps: { diagnostics: PaneDiagnostic[]; scrolls?: boolean }) {
   return (
       <Show when={componentProps.diagnostics.length > 0}>
-        <ul class="property-inspector-diagnostics" aria-label="Property value diagnostics">
+        <ul class="property-inspector-diagnostics" aria-label="Property value diagnostics" tabIndex={componentProps.scrolls ? 0 : undefined}>
           <For each={componentProps.diagnostics}>{({ key, diagnostic }) => (
             <li data-severity={diagnostic.severity ?? "unknown"}>
               <span class="property-inspector-severity">{diagnosticSeverityLabel(diagnostic.severity)}</span>
@@ -141,10 +141,10 @@ export function RuleWarnings(componentProps: { failures: { key: string; diagnost
   );
 }
 
-export function NoteDiagnostics(componentProps: { snapshot: PropertyInspectorData }) {
+export function NoteDiagnostics(componentProps: { snapshot: PropertyInspectorData; scrolls?: boolean }) {
   return (
       <Show when={componentProps.snapshot.diagnostics.length > 0}>
-        <ul class="property-inspector-diagnostics" aria-label="Property diagnostics">
+        <ul class="property-inspector-diagnostics" aria-label="Property diagnostics" tabIndex={componentProps.scrolls ? 0 : undefined}>
           <For each={componentProps.snapshot.diagnostics}>{(diagnostic) => <li>{diagnostic.message}</li>}</For>
         </ul>
       </Show>

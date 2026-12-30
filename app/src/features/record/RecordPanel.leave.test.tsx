@@ -31,6 +31,7 @@ describe("RecordPanel when the person leaves the note", () => {
       registryKey: "Alpha entry.md",
       setNoteIdentityRegistrar: () => {},
       keepDraftsIn: () => {},
+      keepHistoryIn: () => {},
       path: () => "entry.md",
       baseRevision: revision,
       text: "entry",

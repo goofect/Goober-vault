@@ -73,8 +73,9 @@ function groupByPredicate(edges: OverlayInferredEdge[]): [string, OverlayInferre
 }
 
 /** Labels, redirects, inferred relations and qualifiers of one note, inside the record
- *  panel. Read-only: every declaration is edited in its own file. */
-export function OverlaySections(props: { path: string }) {
+ *  panel. Read-only: every declaration is edited in its own file. With `scrolls` it is a box
+ *  that scrolls by itself, so the keyboard can stop on it even where it holds only words. */
+export function OverlaySections(props: { path: string; scrolls?: boolean }) {
   const [overlay, setOverlay] = createSignal<NoteOverlay | null>(null);
   let request = 0;
 
@@ -93,7 +94,7 @@ export function OverlaySections(props: { path: string }) {
 
   return (
     <Show when={overlayHasContent(overlay())}>
-      <section class="overlay-sections" aria-label="Note enrichment" data-status={overlay()!.status}>
+      <section class="overlay-sections" aria-label="Note enrichment" data-status={overlay()!.status} tabIndex={props.scrolls ? 0 : undefined}>
         <Show when={overlay()!.status !== "active" || overlay()!.redirects_out.length > 0 || overlay()!.redirects_in.length > 0}>
           <section aria-label="Status and redirects">
             <h3>Status <span class="overlay-badge" data-status={overlay()!.status}>{overlay()!.status}</span></h3>

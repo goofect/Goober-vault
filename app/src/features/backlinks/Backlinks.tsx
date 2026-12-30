@@ -130,6 +130,7 @@ export function Backlinks(props: { path: string }) {
       </Show>
       <div
         class="backlinks-scroll"
+        hidden={!!shown() && !bySource().length}
         ref={scroller}
         role="tree"
         aria-label="Backlink sources"
