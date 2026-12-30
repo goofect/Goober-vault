@@ -189,7 +189,7 @@ export function Workspace() {
       <Show when={shownCanvas()} keyed>
         {(canvas) => (
           <Suspense>
-            <CanvasDialog viewId={canvas.viewId} name={canvas.name} />
+            <CanvasDialog viewId={canvas.viewId} name={canvas.name} kind={canvas.kind} />
           </Suspense>
         )}
       </Show>

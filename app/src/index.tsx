@@ -9,6 +9,7 @@ import { guardFileDrops } from "./features/editor/imageInsert";
 import { loadSplitCheck } from "./features/editor/splitCheck";
 import { loadActiveTheme } from "./features/theme/apply";
 import { refreshThemes } from "./features/theme/themeChoice";
+import { refreshViews } from "./features/views/viewList";
 import { handleLooksEvent, refreshLooks } from "./features/looks/looks";
 import { handleFoldersEvent, refreshFolders } from "./features/folders/noteFolders";
 import { restoreAppearance } from "./state/appearance";
@@ -33,6 +34,7 @@ setVaultLifecycle({
       loadCatalog(),
       loadActiveTheme(true),
       refreshThemes(),
+      refreshViews(),
       refreshLooks(true),
       refreshFolders(true),
       import("./features/theme/freeFormCss").then((css) => css.loadFreeFormCss(true)),

@@ -281,6 +281,7 @@ Rule: REQ-WRK-38.
 - **Matching.** In order: the title starts with the text; each typed word starts a word of the title ("sho pro"); the first letters ("sp"); the text is anywhere in the title or id.
 - **Used last.** The last eight commands run from the palette are kept on this device and come first among equals.
 - **Icons.** `features/commands/commandIcons.ts` holds the icon of each command that has one. A menu or button for the same action uses the same icon.
+- **Views and layouts.** "Open view: <name>" (`view.open.<id>`) shows a saved view over the window, for the open note, and choosing an entry opens it and closes the view. "Use layout: <name>" (`layout.use.<id>`) goes to a layout, and "Use the built-in layout" (`layout.use_builtin`) goes back. The layout commands are left out while Arrange is open, which has its own list. Keys may name them all.
 
 ### Where to start
 

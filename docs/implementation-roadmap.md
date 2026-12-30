@@ -2285,10 +2285,11 @@ While the vault's CSS is applied, the app MUST keep an outline on what has the k
 
 #### REQ-WRK-38: The palette finds a command from a few letters
 
-The command palette MUST match typed text against the start of a command's words and their first letters, not only a run of its title, MUST list the better match first and, among equals, the command used last on this device, and MUST show a command's icon where the command has one.
+The command palette MUST match typed text against the start of a command's words and their first letters, not only a run of its title, MUST list the better match first and, among equals, the command used last on this device, and MUST show a command's icon where the command has one. It MUST list one command for each saved view and each layout of the folder, by the name its file gives, that opens the view or goes to the layout without a change to any file.
 
-- **Done when:** `rank.test.ts` and `CommandPalette.test.tsx` pass.
+- **Done when:** `rank.test.ts`, `CommandPalette.test.tsx`, "lists each by the name in its file, and runs it" in `commands.test.ts` and "draws the rows for the open note, and opens the one that is clicked in place of the dialog" in `CanvasDialog.test.tsx` pass.
 - **Approval:** approved
+- **Basis:** INV-OPEN-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#finding-a-command)
 
 #### REQ-WRK-39: An empty window says what to do next
