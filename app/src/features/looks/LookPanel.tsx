@@ -443,7 +443,6 @@ export function LookPanel(props: { styled: Styled }) {
             <IconButton tip="Delete this look" icon={TrashIcon} disabled={!look() || Boolean(look()!.by_hand) || state.readOnly} press={() => void deleteLook(styled(), name()!)} />
             <IconButton tip="Close" icon={CloseIcon} press={closeLookPanel} />
           </div>
-          <div class="look-foot"><Curl width={76} stroke={2.6} /></div>
         </div>
       </section>
       <For each={rings()}>
