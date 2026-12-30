@@ -47,11 +47,41 @@ Markdown gives the spaces at the start of a paragraph's lines no meaning, and pe
 - **Wrapped lines** start under the first word of their line. This holds for paragraphs, for text under a list item or a task, and for footnotes. Headings, quotes, code, tables, math and HTML are drawn as before.
 - **Roman numerals.** `i.`, `ii.` and `iii.` are plain text in Markdown, so nothing keeps their spaces even. One that is one to three spaces short of the numeral before it is drawn in line with that one. One further in, or four or more short, is drawn where it is, so nesting shows. A heading or a numbered line (`2.`, `3.1)`) starts a new outline. Upper and lower case are separate outlines. The lines do not become a list: Enter does not continue them, and the index sees plain text.
 
+## Tables
+
+A table is drawn with its cells formatted, and is edited where it is drawn (`REQ-EDT-23`). A click on a cell opens it as a text box that holds the cell's Markdown. A click on a link or a tag in a cell still follows the link or opens the tag. While a cell is open, the table is not turned into text.
+
+| Key in a cell | What it does |
+| --- | --- |
+| Tab, Shift+Tab | The next or previous cell. Tab in the last cell adds a row |
+| Enter, Down | The cell below. From the last row, the line after the table |
+| Up | The cell above. From the header, the line before the table |
+| Left, Right | At the start or end of the text, the previous or next cell |
+| Escape | The line after the table, or the one before it when there is none |
+| Shift+F10, the Menu key | The cell's menu, as a right click opens |
+
+In a cell of several lines, Up and Down leave it only from the start or end of its text. An arrow key that would go from the text into a table goes into its first cell, or into its last row from below. There is no other line in a note that is only a table, so Escape shows its Markdown there.
+
+The menu inserts a row above or below and a column left or right, deletes the row or the column, and has "Edit as Markdown", which puts the cursor in the table's text. The header row and the last column cannot be deleted, since a table needs both. While text is selected in the box, a right click opens the system's menu, which can copy it. A "+" for a row and one for a column show while the pointer or the focus is in the table. The "+" for a row goes before a `^block-id` written right under the table, because that line reads as a row.
+
+What is written:
+
+- Only the cell's own text changes. Padding, alignment, the other cells, and the quote marks or indentation before a row stay as they are. Tables are never lined up again.
+- A bar is written `\|`, in code and links too, and `\|` is shown as a bar. A bar typed after a backslash is escaped by it already, so the box then shows the bar alone. A cell that ends in a backslash gets a space before its closing bar.
+- A pasted line break becomes a space, because a row is one line.
+- A row with too few cells gets the missing ones when one of them gets text. Cells past the header's last column are shown and kept, though other Markdown tools leave them out.
+- A row with no bar at its start gets one when its first cell becomes empty or starts with anything but a letter or a number, which could read as a list or a quote. An empty cell gets a closing bar where the row would lose it.
+- A new row or column is empty. A column is added to each row that reaches it.
+
+Every input goes to the note's text at once, so saving, drafts, sync and undo treat it as typing. An input method's text is written when the composition ends. The box follows its cell through changes made elsewhere: it shows the new text, and closes without writing when the cell is gone. Mod+Z in the box undoes in the note.
+
+Rows split into cells as Comrak splits them, held by `spec/table-cells.json`, which both parsers are tested against. The box is an ordinary text field inside the widget that already replaced the table, as the inputs of a `view` block are. No other text is replaced, so `REQ-EDT-18` still stands. Suggestions for `[[` and `#`, and the keys for bold and italic, do not work in a cell; "Edit as Markdown" has them.
+
 ## Keys for formatting and tasks
 
-In the text, Cmd or Ctrl with B makes the selection bold or plain again, and with I italic; with nothing selected the marks appear around the cursor, and the same key after typing steps over the closing one (`REQ-EDT-23`). Cmd or Ctrl with L completes or reopens the task on each selected line, by the same rule as clicking its box. A read-only note is not changed.
+In the text, Cmd or Ctrl with B makes the selection bold or plain again, and with I italic; with nothing selected the marks appear around the cursor, and the same key after typing steps over the closing one (`REQ-EDT-24`). Cmd or Ctrl with L completes or reopens the task on each selected line, by the same rule as clicking its box. A read-only note is not changed.
 
-In a list, Tab puts an item under the one above it, in line with the items already there or with that item's text, so `2. b` goes in by three spaces and becomes `1. b`. What is under the item goes with it, and the numbers after it count on. Shift+Tab takes the item out again, and the items below it in its list go under it. An item with nothing above it to go under stays. Outside a list, Tab indents by two spaces. Enter on an empty item leaves one level (`REQ-EDT-23`).
+In a list, Tab puts an item under the one above it, in line with the items already there or with that item's text, so `2. b` goes in by three spaces and becomes `1. b`. What is under the item goes with it, and the numbers after it count on. Shift+Tab takes the item out again, and the items below it in its list go under it. An item with nothing above it to go under stays. Outside a list, Tab indents by two spaces. Enter on an empty item leaves one level (`REQ-EDT-24`).
 
 ## A kept draft
 
