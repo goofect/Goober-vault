@@ -471,6 +471,15 @@ A file whose permissions do not allow this user to change it, or whose read-only
 - **Done when:** `a_read_only_note_opens_read_only_and_refuses_every_write`, `a_rename_leaves_links_in_a_read_only_note_and_lists_it`, `a_block_move_or_extract_from_a_read_only_note_writes_nothing`, `a_migration_skips_a_read_only_note`, `a_note_this_user_cannot_write_is_refused_although_others_can` pass.
 - **Approval:** approved
 
+#### REQ-STO-30: Deleted files can be brought back
+
+The app MUST list what is in the vault's `.trash` folder, whoever put it there, and MUST be able to move each thing back to the folder and name it had, making the folder again if it is gone. Restoring MUST NOT replace a file: a taken name gets a number. A thing whose place is not known, or can no longer hold it, MUST go to the top of the vault, and the app MUST say where it went. App values and block identities MUST come back with a note. Right after a delete the app MUST offer to undo it. The list MUST be a panel kind that a layout can hold, and a command MUST open it without one. A read-only vault MUST only list.
+
+- **Done when:** `restore_puts_things_back_where_they_were`, `restore_never_replaces_a_file`, `restore_goes_to_the_top_when_the_old_place_is_unknown_or_unusable`, `restore_does_not_believe_a_place_outside_the_vault`, `restoring_brings_app_values_back_with_the_note` and `TrashPanel.test.tsx` pass, and a note is deleted and brought back in the running app.
+- **Approval:** provisional
+- **Basis:** INV-SAFE-01, INV-OPEN-01
+- **Detail:** [Storage and sync](spec/storage-and-sync.md#the-trash)
+
 ### IDN: Identity and catalog
 
 #### REQ-IDN-01: A vault keeps its identity when moved
@@ -1913,9 +1922,9 @@ Live Preview MUST change only what is drawn, never the document.
 
 #### REQ-EDT-15: Hidden text is atomic
 
-Replaced ranges MUST be registered with `EditorView.atomicRanges`, on `@codemirror/view` 6.28.5 or later.
+Replaced ranges MUST be registered with `EditorView.atomicRanges`, on `@codemirror/view` 6.28.5 or later. While a note's properties are hidden, the cursor, a selection made by hand and a person's edits MUST stay out of them.
 
-- **Done when:** `livePreview.views.test.ts` passes.
+- **Done when:** `livePreview.views.test.ts` and `frontMatterGuard.test.ts` pass.
 - **Approval:** approved
 - **Detail:** [Editor and inspector](spec/editor-and-inspector.md#live-preview)
 
@@ -1975,6 +1984,24 @@ Wrapped lines of text that starts with spaces or tabs MUST start where its first
 - **Approval:** provisional
 - **Basis:** INV-PORT-01, INV-PARSE-01
 - **Detail:** [Editor and inspector](spec/editor-and-inspector.md#indented-text)
+
+#### REQ-EDT-23: Tables are edited in place
+
+A click on a cell of a drawn table MUST open that cell for typing where it is, and the table and its other cells MUST stay drawn. Typing MUST write only that cell's text, a bar as `\|`, and every other byte of the note MUST stay as written, except a bar the row needs to stay the same row. What is typed MUST be in the note's text at once, except that a composition is written when it ends. It MUST never be written to a cell that has moved or gone. Rows and columns MUST be added and removed by mouse and by keyboard, each as one step to undo. A note that cannot be edited MUST offer none of this. The cell's box MUST be an ordinary text field inside the table's widget, and no more text may be replaced by widgets than before (`REQ-EDT-18`).
+
+- **Done when:** `tableEdit.test.ts`, `tableWidget.test.ts` and `comrak_splits_table_rows_as_the_editor_does` pass, and a cell is edited in the running app.
+- **Approval:** provisional
+- **Basis:** INV-PORT-01, INV-SAFE-01
+- **Detail:** [Editor and inspector](spec/editor-and-inspector.md#tables)
+
+#### REQ-EDT-24: Typing keys leave Markdown other apps read the same
+
+The key that starts bold or italic text MUST also end it, leaving no stray marks. Tab MUST put a list item under the one above it and Shift+Tab MUST bring it back, with the indent and numbers that standard Markdown needs to nest it. Enter on an empty item MUST leave one level of the list and add no gap.
+
+- **Done when:** `listKeys.test.ts` and "steps over the closing mark after typing, and leaves no stars behind" pass.
+- **Approval:** provisional
+- **Basis:** INV-PORT-01
+- **Detail:** [Editor and inspector](spec/editor-and-inspector.md#keys-for-formatting-and-tasks)
 
 ### WRK: Workbench and styling
 

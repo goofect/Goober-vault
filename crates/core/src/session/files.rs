@@ -1,4 +1,4 @@
-//! Creating, renaming, trashing and reconciling files.
+//! Creating, renaming, trashing, restoring and reconciling files.
 
 use super::*;
 
@@ -209,6 +209,69 @@ impl VaultSession {
         crate::write_token::issue_absent(&self.shared.root.join(path));
         if let Ok(bytes) = crate::platform::read_local(&self.shared.root.join(&to)) {
             crate::write_token::issue_bytes(&self.shared.root.join(&to), &bytes);
+        }
+        self.enqueue(Job::Saved);
+        identity_result?;
+        Ok(to)
+    }
+
+    /// What is in the vault's `.trash` folder, the last deleted first.
+    pub fn trash_list(&self) -> Result<Vec<ops::TrashEntry>> {
+        ops::trash_list(&self.shared.root)
+    }
+
+    /// Moves something from the vault's `.trash` folder back to where it was, or beside what
+    /// is there now. Catalog identities come back with it. Returns its path.
+    pub fn restore(&self, name: &str) -> Result<String> {
+        self.writable()?;
+        let _save = self.shared.save_lock.lock().unwrap();
+        let notes = ops::trashed_notes(&self.shared.root, name)?;
+        let snapshots = notes
+            .iter()
+            .filter_map(|path| {
+                let source = read_local_text(&self.shared.root.join(path))?;
+                let catalog = &self.shared.catalog;
+                let snapshot = crate::metadata::snapshot_block_identities(catalog, path, &source);
+                Some((path.clone(), snapshot))
+            })
+            .collect();
+        self.shared.catalog.refresh()?;
+        // Two identities cannot share a path. Without one of its own, what comes back may take
+        // up the one that is waiting there.
+        let (own, others) = self
+            .shared
+            .catalog
+            .note_identity_records()
+            .into_iter()
+            .filter(|identity| !identity.orphaned)
+            .partition::<Vec<_>, _>(|identity| notes.contains(&identity.path));
+        let to = ops::restore(&self.shared.root, name, |path| {
+            let below = format!("{path}/");
+            !own.is_empty()
+                && others
+                    .iter()
+                    .any(|identity| identity.path == path || identity.path.starts_with(&below))
+        })?;
+        let trashed = format!(".trash/{name}");
+        let moved = notes
+            .into_iter()
+            .map(|path| {
+                let to = format!("{to}{}", &path[trashed.len()..]);
+                (path, to)
+            })
+            .collect::<Vec<_>>();
+        let identity_result = preserve_moved_note_ids(
+            &self.shared.root,
+            &self.shared.catalog,
+            snapshots,
+            &moved,
+            &[],
+        );
+        for (_, path) in &moved {
+            let path = self.shared.root.join(path);
+            if let Ok(bytes) = crate::platform::read_local(&path) {
+                crate::write_token::issue_bytes(&path, &bytes);
+            }
         }
         self.enqueue(Job::Saved);
         identity_result?;
