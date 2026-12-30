@@ -16,6 +16,7 @@ vi.mock("../catalog/CatalogStatus", () => ({ CatalogStatus: () => null }));
 import { ContextMenu } from "../file-tree/ContextMenu";
 import { setState, state } from "../../state/vault";
 import { StatusBar } from "./StatusBar";
+import { closeSettings, settingsOpen } from "../settings/settingsState";
 
 const layout = (status?: LayoutStatus, id = "alpha") => ({
   spec: { format: 2, id, name: "Alpha", docks: [], root: { node_type: "tabs", id: "root", panels: [] }, ...(status ? { status } : {}) },
@@ -57,7 +58,14 @@ describe("the status bar", () => {
   it("shows the app's own items when the layout says nothing", () => {
     mount();
     expect(bar().dataset.place).toBe("bottom");
-    expect(text()).toEqual(["2 notes", expect.stringContaining("Layout"), "Arrange", ""]);
+    expect(text()).toEqual(["2 notes", ""]);
+  });
+
+  it("has a button for Settings", () => {
+    mount();
+    bar().querySelector<HTMLButtonElement>("button[aria-label=Settings]")!.click();
+    expect(settingsOpen()).toBe(true);
+    closeSettings();
   });
 
   it("shows what the layout names, in that order, with its buttons", () => {
@@ -79,7 +87,7 @@ describe("the status bar", () => {
     rightClick(bar());
     choose("Note count");
     await vi.waitFor(() => expect(text()).not.toContain("2 notes"));
-    expect(sent()).toEqual({ place: "bottom", items: ["layout", "arrange", "position"] });
+    expect(sent()).toEqual({ place: "bottom", items: ["position"] });
     rightClick(bar());
     choose("Note count");
     await vi.waitFor(() => expect(text()[0]).toBe("2 notes"));

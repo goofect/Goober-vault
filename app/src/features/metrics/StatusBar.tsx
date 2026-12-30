@@ -3,7 +3,8 @@ import { cursorPosition } from "../editor/cursor";
 import { parkedPaths } from "../editor/registry";
 import { unknownCommandDiagnostics } from "../../commands";
 import { currentThemeWarnings } from "../theme/apply";
-import { UndoIcon } from "../icons";
+import { SettingsIcon, UndoIcon } from "../icons";
+import { openSettings } from "../settings/settingsState";
 import { lastRename, undoRename } from "../file-tree/actions";
 import { backupAndRecreateVaultIdentity, chooseDataFolder, openUnsaved, refreshMetrics, refreshReadOnly, setState, state } from "../../state/vault";
 import type { Diagnostic, KeymapDiagnostic, LayoutDiagnostic, LayoutRegistry } from "../../host";
@@ -246,6 +247,9 @@ export function StatusBar() {
           </ul>
         </details>
       </Show>
+      <button class="link-button" data-settings-button aria-label="Settings" onClick={openSettings}>
+        <SettingsIcon aria-hidden="true" />
+      </button>
     </footer>
   );
 }

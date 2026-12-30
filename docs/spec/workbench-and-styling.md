@@ -94,7 +94,7 @@ When a narrower window would leave the middle under 360 pixels, or under 230 pix
 
 ## Arrange
 
-Arrange shows the window as a plan and lets you draw the layout (`REQ-WRK-26`). It opens from "Arrange" in the status bar or the command `layout.arrange`, and takes the workbench's place until "Done".
+Arrange shows the window as a plan and lets you draw the layout (`REQ-WRK-26`). It opens from "Arrange" in [Settings](#settings) or in a status bar that lists it, or the command `layout.arrange`, and takes the workbench's place until "Done".
 
 | Do this | And this happens |
 | --- | --- |
@@ -146,11 +146,23 @@ A layout may carry `status` (`REQ-WRK-45`):
 "status": { "place": "top", "items": ["notes", { "command": "new-note", "label": "Add" }, "layout"] }
 ```
 
-`place` is `bottom` (the usual), `top` or `hidden`. `items` names what shows, in order: `notes`, `layout`, `arrange`, `position`, and buttons written as in a `buttons` panel. Without `items` the first four show. A value that cannot be used is reported as `layout_status_invalid`.
+`place` is `bottom` (the usual), `top` or `hidden`. `items` names what shows, in order: `notes`, `layout`, `arrange`, `position`, and buttons written as in a `buttons` panel. Without `items` the note count and line and column show; the layout list and Arrange are in [Settings](#settings). A value that cannot be used is reported as `layout_status_invalid`.
 
 Right-click the bar to hide or show an item, move the one under the pointer, move the bar, hide it, or reset it. The command "Status bar…" opens the same menu, and keys can name the `status.*` commands, which the palette does not list. Errors, problem counts, unsaved notes and other warnings are not items: they always show, and a hidden bar returns while there is one.
 
 The first change made on the built-in layout saves it as a layout file and switches to it. A read-only folder writes nothing.
+
+## Settings
+
+The gear at the end of the status bar, `Cmd`/`Ctrl`+`,` or the command `settings.open` opens one window with three tabs (`REQ-WRK-67`):
+
+| Tab | Holds |
+| --- | --- |
+| Layout | The layout list, Arrange, and "Edit as JSON" |
+| Appearance | Theme, "Edit theme", light or dark, compact, icon names, the live background, free-form CSS and its two guards |
+| Status bar | The place, which items show, and reset |
+
+It keeps no setting of its own: each control does what its command does, and writes where that command writes. A hidden status bar has no gear, so the key and the command remain.
 
 ## A layout as a whole design
 
