@@ -128,7 +128,7 @@ function BoardColumn(props: {
   const virtual = createVirtualizer({
     get count() { return props.column.rows.length; },
     getScrollElement: () => scroller,
-    estimateSize: () => Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--row-height")) * 4,
+    estimateSize: () => (Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--row-height")) || 28) * 4,
     overscan: 8,
     getItemKey: (index) => props.column.rows[index]?.entity_id ?? index,
     rangeExtractor: (range) => {

@@ -2133,7 +2133,7 @@ fn a_theme_sets_heights_small_corners_lines_and_marks() {
         themes(&[("alpha.tokens.json", &file)], Some("alpha"))
     };
     let load = read(
-        r#""--row-height":"26px","--bar-height":"36px","--lines":"ruled",
+        r#""--row-height":"26px","--bar-height":"52px","--lines":"ruled",
            "--chosen-mark":"underline","--link-style":"text""#,
     );
     let variable = |name: &str| load.css_variables.get(name).map(String::as_str);
@@ -2143,7 +2143,7 @@ fn a_theme_sets_heights_small_corners_lines_and_marks() {
     );
     assert_eq!(
         variable("--bar-height"),
-        Some("calc(36px * var(--density-scale))")
+        Some("calc(52px * var(--density-scale))")
     );
     assert_eq!(variable("--lines"), Some("ruled"));
     assert_eq!(variable("--chosen-mark"), Some("underline"));
@@ -2163,6 +2163,7 @@ fn a_theme_sets_heights_small_corners_lines_and_marks() {
     for wrong in [
         r#""--row-height":"21px""#,
         r#""--row-height":"45px""#,
+        r#""--bar-height":"39px""#,
         r#""--bar-height":"73px""#,
         r#""--radius-small":"49px""#,
         r#""--lines":"thick""#,

@@ -78,7 +78,7 @@ pub(super) fn frame(name: &str, value: &Value) -> Result<Option<String>, ThemeEr
     let css = match name {
         "--radius-small" => format!("{}px", flat_pixels(name, value, 0.0, super::MAX_RADIUS_PX)?),
         "--row-height" => height(22.0, 44.0)?,
-        "--bar-height" => height(32.0, 72.0)?,
+        "--bar-height" => height(40.0, 72.0)?,
         "--lines" => word(&["none", "ruled"])?,
         "--chosen-mark" => word(&["fill", "underline"])?,
         "--link-style" => word(&["accent", "text"])?,

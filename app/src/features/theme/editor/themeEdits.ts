@@ -34,7 +34,7 @@ export const SIZES: readonly SizeToken[] = [
   { token: "--radius", tip: "Corners", unit: "px", min: 0, max: 48, step: 1, shows: "--radius" },
   { token: "--radius-small", tip: "Corners of rows, tabs and fields", unit: "px", min: 0, max: 48, step: 1, shows: "--radius-small" },
   { token: "--row-height", tip: "Row height", unit: "px", min: 22, max: 44, step: 1, shows: "--row-height" },
-  { token: "--bar-height", tip: "Height of the top bars", unit: "px", min: 32, max: 72, step: 1, shows: "--bar-height" },
+  { token: "--bar-height", tip: "Height of the top bars", unit: "px", min: 40, max: 72, step: 1, shows: "--bar-height" },
   { token: "--control-radius", tip: "Corners of controls", unit: "px", min: 0, max: 40, step: 1, shows: "--control-radius" },
   { token: "--border-width", tip: "Line width", unit: "px", min: 0, max: 8, step: 1, shows: "--border-width" },
   { token: "--space-unit", tip: "Spacing", unit: "px", min: 3, max: 6, step: 0.5, shows: "--space" },

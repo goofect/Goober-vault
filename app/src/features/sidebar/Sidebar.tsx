@@ -60,7 +60,7 @@ export function Sidebar(props: { buttons?: readonly LayoutButton[] }) {
   markPanelOnScreen("file_tree");
   return (
     <nav class="sidebar" data-part="sidebar" aria-label={state.info?.name ?? "Folder"} hidden={sidebarHidden() || !state.info}>
-      <header class="sidebar-head">
+      <header class="sidebar-head" data-own-buttons={props.buttons ? "" : undefined}>
         <button class="vault-switch" title={`${state.info?.name ? `${state.info.name}\n` : ""}Open another folder (${keyLabel("Mod+O")})`} onClick={() => void pickAndOpenFolder()}>
           <span class="vault-switch-name">{state.info?.name ?? "Open folder"}</span>
           <VaultIcon aria-hidden="true" />

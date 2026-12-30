@@ -332,7 +332,7 @@ Three things change how the app looks, from broad to narrow:
    | `--text-size` | Up to 14 px |
    | `--radius`, `--border-width` | 0 to 48 px; 0 to 8 px |
    | `--radius-small` | 0 to 48 px, for rows, tabs and fields. Half of `--radius` when left out |
-   | `--row-height`, `--bar-height` | 22 to 44 px, a row in a list; 32 to 72 px, the bars at the top. Compact density makes both smaller |
+   | `--row-height`, `--bar-height` | 22 to 44 px, a row in a list; 40 to 72 px, the bars at the top. Compact density makes both smaller |
    | `--lines` | `ruled` for lines around the window, under the top bars, and in tables and boards; or `none` |
    | `--chosen-mark` | `fill`, or `underline` for a line under the chosen tab, side view and note |
    | `--link-style` | `accent`, or `text` for links in the text's color with a thick line under them |
