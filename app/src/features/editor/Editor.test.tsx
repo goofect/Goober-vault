@@ -40,6 +40,8 @@ import { showPropertiesOf } from "./shownProperties";
 import type { NotePropertiesPlace } from "../../host";
 import { setState } from "../../state/vault";
 
+Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList; // jsdom has no layout
+
 let dispose: (() => void) | undefined;
 afterEach(() => {
   dispose?.();
@@ -53,7 +55,7 @@ async function open(
   path: string | (() => string),
   text: string,
   indexVersion: () => number = () => 1,
-  actions: Pick<EditorProps, "onFollowLink" | "onInstantiate" | "onRename" | "properties" | "propertiesPlace"> = {},
+  actions: Pick<EditorProps, "onFollowLink" | "onInstantiate" | "onRename" | "footer" | "properties" | "propertiesPlace"> = {},
 ) {
   const saved: SourceEdit[][][] = [];
   const at = typeof path === "string" ? () => path : path;
@@ -230,8 +232,6 @@ describe("Editor constructor triggers", () => {
 
   it("does not follow a link for a click past the end of its line", async () => {
     const onFollowLink = vi.fn();
-    // CodeMirror's own mouse selection measures text, which jsdom cannot.
-    Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
     const { view } = await open("Alpha.md", "See [[Missing|the link]]", () => 1, { onFollowLink });
     await vi.waitFor(() => expect(document.querySelector(".cm-lp-link")).not.toBeNull());
     // Right of the text, the pointer is on the line itself and the nearest position is its end,
@@ -241,6 +241,29 @@ describe("Editor constructor triggers", () => {
     view.contentDOM.querySelector(".cm-line")!.dispatchEvent(event);
 
     expect(onFollowLink).not.toHaveBeenCalled();
+  });
+
+  it("puts the cursor at the end of the text on a click below it, but not beside it", async () => {
+    const { view } = await open("Alpha.md", "First\nLast", () => 1, {
+      footer: <section class="backlinks"><h2 class="backlinks-title">No notes link here</h2><button>Retry</button></section>,
+    });
+    const page = document.querySelector<HTMLElement>(".editor-scroll")!;
+    page.getBoundingClientRect = () => new DOMRect(0, 0, 800, 600);
+    Object.defineProperty(page, "clientWidth", { value: 780 });
+    document.querySelector(".editor-surface")!.getBoundingClientRect = () => new DOMRect(100, 50, 600, 50);
+    const press = (on: Element, clientX: number, clientY: number) => {
+      view.contentDOM.blur();
+      view.dispatch({ selection: { anchor: 0 } });
+      const event = new MouseEvent("mousedown", { button: 0, clientX, clientY, bubbles: true, cancelable: true });
+      on.dispatchEvent(event);
+      return view.hasFocus && event.defaultPrevented && view.state.selection.main.head === view.state.doc.length;
+    };
+
+    expect(press(page, 300, 400)).toBe(true);
+    expect(press(document.querySelector(".backlinks-title")!, 300, 200)).toBe(true);
+    expect(press(page, 50, 60)).toBe(false); // beside the text
+    expect(press(page, 790, 400)).toBe(false); // on the scrollbar
+    expect(press(document.querySelector(".backlinks button")!, 300, 220)).toBe(false);
   });
 
   it("opens /instantiate for the named schema and removes the command only after creation", async () => {
@@ -318,6 +341,32 @@ describe("Editor view blocks", () => {
     await vi.waitFor(() => expect(host.liveEdit).toHaveBeenCalled());
     await Promise.resolve();
     expect(widget()).toBe(before);
+  });
+});
+
+describe("Editor tables (REQ-EDT-23)", () => {
+  it("saves what is typed in a cell, and undoes it through the note's session", async () => {
+    const source = "| a | b |\r\n| - | - |\r\n| 1 |  2|\r\n";
+    const { view, saved } = await open("Entry.md", source);
+    const cell = await vi.waitFor(() => view.dom.querySelectorAll<HTMLElement>("td")[1]!);
+    cell.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    const box = view.dom.querySelector("textarea")!;
+    const type = (value: string) => {
+      box.value = value;
+      box.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText" }));
+    };
+    const press = (key: string) => box.dispatchEvent(new KeyboardEvent("keydown", { key, ctrlKey: true, bubbles: true, cancelable: true }));
+
+    type("2|");
+    press("s");
+    await vi.waitFor(() => expect(saved).toHaveLength(1));
+    const at = view.state.doc.toString().indexOf("2");
+    expect(saved[0]!.flat()).toEqual([{ from: at + 1, to: at + 1, insert: "\\|" }]);
+
+    press("z");
+    expect(view.state.doc.toString()).toBe(source.replace(/\r/g, ""));
+    expect(view.dom.querySelector("textarea")).toBe(box);
+    expect(box.value).toBe("2");
   });
 });
 
@@ -569,5 +618,68 @@ describe("A stored draft", () => {
     answer("typed before the crash");
     await vi.waitFor(() => expect(view.state.doc.toString()).toBe("typed before the crash"));
     expect(view.state.readOnly).toBe(false);
+  });
+});
+
+describe("Coming back to a note (REQ-EDT-17)", () => {
+  async function twoNotes() {
+    const files: Record<string, string> = { "Alpha.md": "one\ntwo\nthree\nfour", "Beta.md": "beta" };
+    const revision = (path: string) => ({ size: 1, mtime_ms: 1, hash: files[path]! });
+    const apply = (text: string, batches: SourceEdit[][]) => batches.reduce((now, edits) =>
+      [...edits].sort((a, b) => b.from - a.from).reduce((t, e) => t.slice(0, e.from) + e.insert + t.slice(e.to), now), text);
+    const backend: EditorBackend = {
+      read: async (path) => ({ path, text: files[path]!, revision: revision(path), note_entity_id: `id of ${path}`, lossy: false, vault_read_only: false }),
+      save: async (path, text) => (files[path] = text, { outcome: "saved", revision: revision(path) }),
+      saveEdits: async (path, batches) => (files[path] = apply(files[path]!, batches), { outcome: "saved", revision: revision(path) }),
+      applyEdits: async (source, batches) => apply(source, batches),
+      check: async () => ({ state: "unchanged" }),
+    };
+    const vaultKey = crypto.randomUUID();
+    const [at, setAt] = createSignal<{ path: string; line: number | null }>({ path: "Alpha.md", line: null });
+    const root = document.createElement("div");
+    document.body.append(root);
+    dispose = render(() => <Editor path={at().path} line={at().line} backend={backend} vaultKey={vaultKey} scope="/two-notes" indexVersion={1} />, root);
+    const view = EditorView.findFromDOM(root.querySelector<HTMLElement>(".cm-content")!)!;
+    const show = async (path: string, line: number | null = null) => {
+      setAt({ path, line });
+      await vi.waitFor(() => expect(view.state.doc.toString()).toBe(files[path]));
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    };
+    await show("Alpha.md");
+    const undo = () => view.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true }));
+    return { files, view, show, undo };
+  }
+
+  it("undoes what was typed before another note was opened, and keeps the cursor", async () => {
+    const { files, view, show, undo } = await twoNotes();
+    view.dispatch({ changes: { from: 3, insert: " more" }, selection: { anchor: 8 }, userEvent: "input.type" });
+    await show("Beta.md");
+    await vi.waitFor(() => expect(files["Alpha.md"]).toBe("one more\ntwo\nthree\nfour"));
+    undo(); // nothing of Beta's to undo, and Alpha's steps stay with Alpha
+    expect(view.state.doc.toString()).toBe("beta");
+    await show("Alpha.md");
+    expect(view.state.selection.main.head).toBe(8);
+    undo();
+    expect(view.state.doc.toString()).toBe("one\ntwo\nthree\nfour");
+  });
+
+  it("goes to the line asked for instead of the place it was left", async () => {
+    const { view, show } = await twoNotes();
+    view.dispatch({ selection: { anchor: 6 } });
+    await show("Beta.md");
+    await show("Alpha.md", 3);
+    expect(view.state.selection.main.head).toBe(8);
+  });
+
+  it("keeps the cursor inside a note that became shorter on disk, with nothing to undo", async () => {
+    const { files, view, show, undo } = await twoNotes();
+    view.dispatch({ changes: { from: 18, insert: "!" }, selection: { anchor: 19 }, userEvent: "input.type" });
+    await show("Beta.md");
+    await vi.waitFor(() => expect(files["Alpha.md"]).toMatch(/!$/));
+    files["Alpha.md"] = "new";
+    await show("Alpha.md");
+    undo();
+    expect(view.state.doc.toString()).toBe("new");
+    expect(view.state.selection.main.head).toBe(3);
   });
 });

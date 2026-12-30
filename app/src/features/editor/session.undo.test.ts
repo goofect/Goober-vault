@@ -6,7 +6,7 @@ import type {
   SaveOutcome, SourceEdit,
 } from "../../host/types";
 import type { AppValueBackend, EditorBackend } from "./contract";
-import { EditorSession, editorTextOf, type AppPart, type EditorBuffer } from "./session";
+import { EditorSession, editorTextOf, type AppPart, type EditorBuffer, type KeptHistory } from "./session";
 
 const rev = (hash: string): Revision => ({ size: hash.length, mtime_ms: 1, hash });
 
@@ -84,6 +84,8 @@ class FakeCatalog implements AppValueBackend {
 class FakeDisk implements EditorBackend {
   text = "Entry.";
   hash = "h0";
+  entity: string | null = null;
+  readOnly = false;
   private n = 0;
   app = new FakeCatalog(this);
   write(text: string) {
@@ -91,7 +93,7 @@ class FakeDisk implements EditorBackend {
     this.hash = `w${++this.n}`;
   }
   async read(path: string): Promise<NoteSource> {
-    return { path, text: this.text, revision: rev(this.hash), note_entity_id: null, lossy: false, vault_read_only: false };
+    return { path, text: this.text, revision: rev(this.hash), note_entity_id: this.entity, lossy: false, vault_read_only: this.readOnly };
   }
   async save(_path: string, text: string, base: Revision): Promise<SaveOutcome> {
     if (base.hash !== this.hash) return { outcome: "conflict", disk: rev(this.hash) };
@@ -315,5 +317,76 @@ describe("undo across stores (D98)", () => {
     expect(session.undo()).toBe(false);
     await settle();
     expect(catalog.state("Note.md", "field_status").value).toBe("done");
+  });
+});
+
+describe("undo after the note was closed and opened again", () => {
+  async function reopenable() {
+    const disk = new FakeDisk();
+    disk.entity = "note-1";
+    const kept = new Map<string, KeptHistory>();
+    const open = async () => {
+      let session!: EditorSession;
+      const buffer = new FakeBuffer(() => session);
+      session = new EditorSession("vault-a", "Note.md", disk, 1000);
+      session.keepHistoryIn({
+        put: (path, history) => void kept.set(path, history),
+        take: (path) => { const history = kept.get(path); kept.delete(path); return history; },
+      });
+      session.attachBuffer(buffer);
+      await session.load();
+      return { session, buffer };
+    };
+    return { disk, open };
+  }
+
+  it("steps back through text and app values in the order done, and saves the result", async () => {
+    const { disk, open } = await reopenable();
+    const first = await open();
+    first.buffer.type(" typed");
+    await inspectorAppEdit(disk.app, first.session, { field_status: "done" });
+    expect(await first.session.close()).toBeNull();
+    expect(disk.text).toBe("Entry. typed");
+
+    const { session, buffer } = await open();
+    session.undo();
+    await settle();
+    expect(disk.app.state("Note.md", "field_status").present).toBe(false);
+    session.undo();
+    expect(buffer.text).toBe("Entry.");
+    await session.save();
+    expect(disk.text).toBe("Entry.");
+    session.redo();
+    expect(buffer.text).toBe("Entry. typed");
+  });
+
+  it("leaves an app value alone that was changed while the note was closed", async () => {
+    const { disk, open } = await reopenable();
+    const first = await open();
+    await inspectorAppEdit(disk.app, first.session, { field_status: "done" });
+    await first.session.close();
+    disk.app.external("Note.md", "field_status", "newer");
+    const { session } = await open();
+    session.undo();
+    await settle();
+    expect(disk.app.state("Note.md", "field_status").value).toBe("newer");
+  });
+
+  it.each<[string, (disk: FakeDisk) => void]>([
+    ["the file changed", (disk) => disk.write("Newer text.")],
+    ["another note has its path", (disk) => { disk.entity = "note-2"; }],
+    ["the vault became read-only", (disk) => { disk.readOnly = true; }],
+  ])("has nothing to undo when %s meanwhile", async (_why, change) => {
+    const { disk, open } = await reopenable();
+    const first = await open();
+    first.buffer.type(" typed");
+    await first.session.close();
+    change(disk);
+    const text = disk.text;
+    const { session, buffer } = await open();
+    expect(session.undo()).toBe(false);
+    expect(buffer.text).toBe(text);
+    await session.close();
+    expect(disk.text).toBe(text);
   });
 });

@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("../../host", () => ({ host: {} })); // the registry is tested against a fake store
 
-const { acquireSession, applyCliPatch, dispatchToEditors, editorSessionFor, flushEditors, focusEditorForNote, loadDrafts, park, parkedPaths, registerEditorFocus, takeParked, trackClosing, useDraftStore, registerFlush, useActiveVault } =
+const { acquireSession, applyCliPatch, dispatchToEditors, editorSessionFor, flushEditors, focusEditorForNote, loadDrafts, park, parkedPaths, registerEditorFocus, takeParked, keepPlace, KEPT_NOTES, placeIn, trackClosing, useDraftStore, registerFlush, useActiveVault } =
   await import("./registry");
 import type { DraftStore } from "./contract";
 import type { DraftSink } from "./draftKeeper";
@@ -44,6 +44,7 @@ function fakeSession(vaultKey: string, path: string, unsaved: string | null) {
     save: async () => {},
     unsavedText: () => unsaved,
     keepDraftsIn() {},
+    keepHistoryIn() {},
     draftStored() {},
   } as unknown as EditorSession;
 }
@@ -201,6 +202,17 @@ describe("drafts", () => {
     expect(ready).toBe(true);
     second.release();
   });
+});
+
+it("keeps the place of a bounded number of notes, dropping the one left longest ago", () => {
+  const place = { anchor: 1, head: 1, top: 0, margin: 0 };
+  for (let i = 0; i <= KEPT_NOTES; i++) {
+    keepPlace("vault-a", `${i}.md`, place);
+    keepPlace("vault-a", "0.md", place);
+  }
+  expect(placeIn("vault-a", "0.md")).toEqual(place);
+  expect(placeIn("vault-a", "1.md")).toBeUndefined();
+  expect(placeIn("vault-b", "0.md")).toBeUndefined();
 });
 
 describe("text that must not be lost at quit or vault switch", () => {

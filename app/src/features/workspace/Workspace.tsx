@@ -38,6 +38,7 @@ window.addEventListener("relations:open", (event) => {
   const name = (event as CustomEvent<{ name?: string } | null>).detail?.name;
   void import("../relations").then((m) => m.openRelations(name));
 });
+window.addEventListener("trash:open", () => void import("../trash").then((m) => m.showTrash()));
 
 /** A layout's text, and the same without what only changes how it is drawn or where a floating
  *  piece is. */
@@ -98,6 +99,11 @@ export function Workspace() {
   const applied: Applied = { key: FALLBACK_LAYOUT_KEY, hash: null, shape: null, projection: null, fallback: null };
   const timing: Timing = { sizesSettleAt: 0 };
   const fallbackProtected = () => state.activeLayoutId === null || applied.key === FALLBACK_LAYOUT_KEY;
+  const [redrawn, setRedrawn] = createSignal(0);
+  const redraw = () => {
+    applied.hash = null;
+    setRedrawn((times) => times + 1);
+  };
   const shellElement = () => shell;
   const spaces = createSpaces({
     shell: shellElement, saved, areaApis, setAreaApis, dockAreas, floatingPieces,
@@ -113,11 +119,11 @@ export function Workspace() {
   });
   saved.persist(clearAreas);
   followActiveLayout({
-    api, saved, panels, applied, writes, shellDimensions, workspaceSized, setMainAreaVisible, showAreas, clearAreas, shapeOf,
+    api, saved, panels, applied, writes, shellDimensions, workspaceSized, setMainAreaVisible, showAreas, clearAreas, shapeOf, redrawn,
   });
   const commands = createSpaceCommands({
     shell: shellElement, root: () => root, saved, spaces, docks, applied, timing, areaApis, declaredDockAreas, dockAreas,
-    floatingPieces, setProblemsShown,
+    floatingPieces, setProblemsShown, redraw,
   });
   onMount(() => mountRootDock(shell, root, {
     saved, spaces, docks, moves, writes, commands, panels, applied, fallbackProtected, setApi,

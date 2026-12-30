@@ -137,7 +137,7 @@
       },
       "oneOf": [
         {
-          "properties": { "kind": { "enum": ["file_tree", "diagnostics", "search", "tags", "outline", "links"] } },
+          "properties": { "kind": { "enum": ["file_tree", "diagnostics", "search", "tags", "outline", "links", "trash"] } },
           "required": ["kind"],
           "not": { "anyOf": [{ "required": ["source"] }, { "required": ["scope"] }, { "required": ["follow_focus"] }, { "required": ["target"] }, { "required": ["view"] }] }
         },

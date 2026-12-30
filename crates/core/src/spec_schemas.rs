@@ -458,6 +458,7 @@ fn layouts_schema_accepts_unbound_builtin_panels_and_rejects_dead_bindings() {
                     { "kind": "line", "line": { "width": 2, "style": "double" } },
                     { "kind": "ornament", "ornament": "burst", "color": "#336699" },
                     { "kind": "links" },
+                    { "kind": "trash" },
                     { "kind": "buttons", "items": [{ "label": "Add", "command": "new-note" }, { "layout": "alpha" }] },
                     { "kind": "heading", "text": "Alpha" },
                     { "kind": "editor", "properties": "strip" },
