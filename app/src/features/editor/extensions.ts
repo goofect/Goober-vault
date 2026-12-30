@@ -110,10 +110,11 @@ const semanticEditorTheme = EditorView.theme({
   // Set here, unlayered, because CodeMirror's own padding is: a class names its inset instead.
   ".cm-line": { paddingInline: "var(--line-inset, 0) 0" },
   ".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--text-primary)" },
-  ".cm-selectionBackground, &.cm-focused .cm-selectionBackground": {
-    backgroundColor: "var(--selection)",
+  // The long selector is CodeMirror's own for a focused editor: a shorter one loses to its pale lavender.
+  ".cm-selectionBackground, &.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground": {
+    backgroundColor: "var(--text-selection)",
   },
-  ".cm-content ::selection": { backgroundColor: "var(--selection)" },
+  ".cm-content ::selection": { backgroundColor: "var(--text-selection)" },
   ".cm-selectionMatch, .cm-searchMatch": { backgroundColor: "var(--selection)" },
   ".cm-panels": {
     backgroundColor: "var(--surface-elevated)",

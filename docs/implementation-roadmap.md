@@ -2269,9 +2269,9 @@ A layout MUST be able to hold a row of buttons (`buttons`) and a line of text (`
 
 #### REQ-WRK-33: A plain look is built in, and shipped typefaces are not fetched
 
-The look built into the app MUST be plain: neutral surfaces, one accent, the device's own typefaces, and no marks or glow. It MUST exist in light and dark with the contrast of `REQ-WRK-13`. The typefaces the app ships for themes and looks to name MUST ship with their licenses and MUST NOT be fetched. A mark that color alone would carry MUST have a shape or a weight as well. A theme, a look, or the vault's own CSS MUST be able to replace all of it, and a typeface chosen for a note or for all notes MUST reach the headings too.
+The look built into the app MUST be plain: neutral surfaces, one accent, the device's own typefaces, and no marks or glow. It MUST exist in light and dark with the contrast of `REQ-WRK-13`, and text selected in a note MUST keep that contrast. The typefaces the app ships for themes and looks to name MUST ship with their licenses and MUST NOT be fetched. A mark that color alone would carry MUST have a shape or a weight as well. A theme, a look, or the vault's own CSS MUST be able to replace all of it, and a typeface chosen for a note or for all notes MUST reach the headings too.
 
-- **Done when:** `tokens.test.mjs`, `contrast_reference_matches_the_shipped_light_and_dark_tokens`, `a_font_only_theme_uses_the_readable_shipped_base_palette`, and "carries the tags of rules and the note's own look, and says when the look sets colors or a typeface" in `Editor.test.tsx` pass.
+- **Done when:** `tokens.test.mjs`, "takes its color from the theme, with the keyboard in the note or elsewhere" in `selection.test.ts`, `contrast_reference_matches_the_shipped_light_and_dark_tokens`, `a_font_only_theme_uses_the_readable_shipped_base_palette`, and "carries the tags of rules and the note's own look, and says when the look sets colors or a typeface" in `Editor.test.tsx` pass.
 - **Approval:** approved
 - **Basis:** INV-OPEN-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#the-built-in-look)

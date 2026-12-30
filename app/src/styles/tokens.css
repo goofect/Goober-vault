@@ -34,6 +34,7 @@
   --danger-bg: #fbe3e6;
   --danger-contrast: #1f1f23;
   --selection: rgb(20 20 35 / 0.065);
+  --text-selection: color-mix(in srgb, var(--accent) 16%, transparent); /* selected text in a note; more would take quiet text below 4.5:1 */
   --mark: rgb(250 204 21 / 0.4);   /* ==highlight== */
   --code-bg: #f2f2f4;
   --tag-surface: var(--code-bg);  /* one value of several: a tag in a list of values */

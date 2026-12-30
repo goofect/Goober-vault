@@ -211,6 +211,7 @@ describe("default theme contrast (WCAG 2.1 AA)", () => {
 
   const light = read("./tokens.css").match(/:root\s*\{([^}]*)\}/s)[1];
   const dark = read("./tokens-dark.css").match(/:root\[data-theme="dark"\]\s*\{([^}]*)\}/s)[1];
+  const selectionShare = Number(light.match(/--text-selection:\s*color-mix\(in srgb, var\(--accent\) (\d+)%, transparent\)/)?.[1]) / 100;
   const themes = { light: [hexes(light), alphaOf(light)], dark: [{ ...hexes(light), ...hexes(dark) }, alphaOf(dark)] };
 
   for (const [name, [t, alpha]] of Object.entries(themes)) {
@@ -234,6 +235,14 @@ describe("default theme contrast (WCAG 2.1 AA)", () => {
       expect(ratio(t["accent-contrast"], t["accent"]), "badge and primary button text").toBeGreaterThanOrEqual(4.5);
       expect(ratio(t["danger"], t["danger-bg"]), "danger text on its tint").toBeGreaterThanOrEqual(4.5);
       expect(ratio(t["danger-contrast"], t["danger-bg"]), "banner text").toBeGreaterThanOrEqual(4.5);
+    });
+
+    it(`keeps selected text in a note at 4.5:1 or more in the ${name} theme`, () => {
+      const selected = over(t["accent"], selectionShare, t["surface-base"]);
+      for (const text of ["text-primary", "text-secondary", "accent", "danger"]) {
+        expect(ratio(t[text], selected), `${text} on ${selected}`).toBeGreaterThanOrEqual(4.5);
+      }
+      expect(selected, "a selection that shows").not.toBe(t["surface-base"]);
     });
   }
 });
