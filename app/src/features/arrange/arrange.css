@@ -155,8 +155,8 @@
   .arrange-rect label { display: grid; grid-template-columns: 4em minmax(0, 1fr); align-items: center; gap: var(--space); color: var(--text-secondary); font-size: var(--label-size); }
   .arrange-rect input { box-sizing: border-box; width: 100%; min-width: 0; min-height: 30px; padding: 0 var(--space); border: 1px solid var(--border-control); border-radius: var(--radius); background: transparent; color: var(--text-primary); font: inherit; font-size: inherit; appearance: textfield; }
   .arrange-rect input::-webkit-inner-spin-button { display: none; }
-  .arrange-names { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center; gap: var(--space); color: var(--text-secondary); font-size: var(--label-size); }
-  .arrange-names input { box-sizing: border-box; width: 100%; min-width: 0; min-height: 30px; padding: 0 var(--space); border: 1px solid var(--border-control); border-radius: var(--radius); background: transparent; color: var(--text-primary); font: inherit; font-size: inherit; }
+  .arrange-css-names { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center; gap: var(--space); color: var(--text-secondary); font-size: var(--label-size); }
+  .arrange-css-names input { box-sizing: border-box; width: 100%; min-width: 0; min-height: 30px; padding: 0 var(--space); border: 1px solid var(--border-control); border-radius: var(--radius); background: transparent; color: var(--text-primary); font: inherit; font-size: inherit; }
   .arrange-rect input:disabled { opacity: 0.5; }
 
   .arrange-places { display: flex; gap: var(--space); }

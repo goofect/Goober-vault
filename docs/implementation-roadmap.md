@@ -2209,7 +2209,7 @@ Interface text MUST say "relation", "type", and "property", and MUST NOT say "pr
 
 The app MUST let you build a whole layout by drawing on the window: divide it anywhere with no grid, fill each space with panels or saved views, and move, swap, or rub out what is there. Each change MUST save itself as one layout edit under `REQ-WRK-08` and MUST be undoable, also after Arrange is closed and opened again while the app runs, unless the file has changed since. A change made outside Arrange MUST NOT be overwritten. Arrange MUST be able to name a panel's tab and set whether it follows the open note. Everything drawing does MUST also have a way that needs no dragging. The way out of Arrange, and what a panel can do, MUST be on screen at every window size the app allows.
 
-- **Done when:** `Arrange.test.tsx` (with "keeps what a space can do above what it can hold" and "says on the help line what is picked" and "names a tab and says whether it follows the open note"), `arrangeTree.test.ts`, and `drawing.test.ts` pass, as do `arranging_moves_panels_with_their_ids_and_keeps_unknown_members`, `an_arrangement_that_copies_or_invents_a_part_changes_nothing`, and `an_arrangement_of_a_file_that_changed_is_a_conflict`.
+- **Done when:** `Arrange.test.tsx` (with "keeps what a space can do above what it can hold" and "says on the help line what is picked" and "names a tab and says whether it follows the open note" and "keeps the layouts in one row, whatever the field for CSS names looks like"), `arrangeTree.test.ts`, and `drawing.test.ts` pass, as do `arranging_moves_panels_with_their_ids_and_keeps_unknown_members`, `an_arrangement_that_copies_or_invents_a_part_changes_nothing`, and `an_arrangement_of_a_file_that_changed_is_a_conflict`.
 - **Approval:** approved
 - **Basis:** INV-OPEN-01, INV-SAFE-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#arrange)
@@ -2328,9 +2328,9 @@ With no folder open, and in a note pane with no note, the app MUST offer the nex
 
 #### REQ-WRK-40: Icon names can be shown
 
-A command MUST turn on and off the name written beside each picture button. It MUST be a switch of this device that starts off.
+A command MUST turn on and off the name written beside each picture button. A shown name MUST NOT cover another control or its text. It MUST be a switch of this device that starts off.
 
-- **Done when:** `iconNames.test.ts` passes.
+- **Done when:** `iconNames.test.ts` and "let a shown icon name set the width of its button" in `tokens.test.mjs` pass.
 - **Approval:** approved
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#names-for-picture-buttons)
 

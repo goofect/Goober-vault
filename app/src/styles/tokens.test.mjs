@@ -291,6 +291,12 @@ describe("component styles", () => {
     expect(card.line).toContain("height: calc(var(--workspace-board-card-height) - var(--space));");
   });
 
+  it("let a shown icon name set the width of its button", () => {
+    // Buttons with a fixed width are in the shell and editor layers, and any later layer wins over them.
+    const css = read("../features/icons/tooltip.css");
+    expect(css.slice(0, css.indexOf("[data-icon-names]")).match(/@layer ([\w-]+)/g).at(-1)).toBe("@layer theme-parts");
+  });
+
   it("take their high layers from the layer tokens", () => {
     expect(sheets.filter(({ line }) => /z-index:\s*\d{2,}/.test(line) && !/property-inspector/.test(line))).toEqual([]);
   });
