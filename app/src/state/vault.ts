@@ -114,6 +114,15 @@ export async function pickAndOpenFolder() {
   if (path) await openFolder(path);
 }
 
+export async function createAndOpenFolder() {
+  try {
+    const path = await host.createFolder();
+    if (path) await openFolder(path);
+  } catch (e) {
+    setState("error", errorText(e));
+  }
+}
+
 const errorCode = (e: unknown) => (e && typeof e === "object" && "code" in e ? String(e.code) : null);
 
 /** The folder picker for an unusable data folder is offered once per session (D66). A

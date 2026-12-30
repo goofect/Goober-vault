@@ -11,6 +11,8 @@ export const shellApi = {
     // Rust opens the dialog, so it knows which paths the person chose.
     return invoke<string | null>("pick_folder", { title });
   },
+  /** Asks for a name and place, makes that folder, and returns its path. */
+  createFolder: () => invoke<string | null>("create_folder"),
   /** Opens a web or mail address with the system's default app. The capability file
    *  refuses every other scheme. */
   openExternal: (url: string) => openUrl(url),

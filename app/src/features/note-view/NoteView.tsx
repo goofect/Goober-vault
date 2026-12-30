@@ -3,7 +3,7 @@ import { host, type NotePropertiesPlace } from "../../host";
 import { Editor, type EmbedContent, hostBackend, type ImageSource, type Suggestions } from "../editor";
 import { conceptsApi } from "../../host/api/concepts";
 import { openNewConcept } from "../definitions/dialogState";
-import { followLink, notePathChanged, pickAndOpenFolder, runSearch, setState, state } from "../../state/vault";
+import { createAndOpenFolder, followLink, notePathChanged, pickAndOpenFolder, runSearch, setState, state } from "../../state/vault";
 import { openConstructorCreation } from "../constructors/actions";
 import { renameFromTitle, titleFocus } from "../file-tree/actions";
 import { Backlinks } from "../backlinks/Backlinks";
@@ -128,9 +128,12 @@ export function NoteView(props: { path?: string; properties?: NotePropertiesPlac
           <div class="welcome">
             <FolderOpenIcon aria-hidden="true" />
             <h1 class="welcome-title">No folder open</h1>
-            <p class="welcome-text">Open a folder of Markdown notes, such as an Obsidian vault. Notes stay as files in that folder.</p>
+            <p class="welcome-text">Open a folder of Markdown notes, such as an Obsidian vault, or create a new one. Notes stay as files in that folder.</p>
             <button class="button" data-kind="primary" onClick={() => void pickAndOpenFolder()}>
               Open folder…
+            </button>
+            <button class="button" onClick={() => void createAndOpenFolder()}>
+              Create folder…
             </button>
             <StartActions commands={["palette.open"]} />
           </div>

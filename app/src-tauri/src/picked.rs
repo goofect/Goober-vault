@@ -21,6 +21,18 @@ impl Picked {
         Some(text)
     }
 
+    /// Makes the folder named in a save dialog. A name that is taken is refused, not replaced.
+    fn make(&self, picked: Option<FilePath>) -> HostResult<Option<String>> {
+        let Some(path) = picked.and_then(|p| p.into_path().ok()) else {
+            return Ok(None);
+        };
+        std::fs::create_dir(&path).map_err(|e| HostError {
+            code: "invalid_input",
+            message: format!("{} was not created: {e}", path.display()),
+        })?;
+        Ok(self.keep(Some(path.into())))
+    }
+
     /// Refuses a path the person did not pick.
     pub(crate) fn require(&self, path: &str) -> HostResult<()> {
         if self.0.lock().unwrap().contains(Path::new(path)) {
@@ -60,6 +72,15 @@ pub(crate) async fn pick_folder(
 }
 
 #[tauri::command]
+pub(crate) async fn create_folder(
+    app: AppHandle,
+    picked: State<'_, Picked>,
+) -> HostResult<Option<String>> {
+    let dialog = app.dialog().file().set_title("Create folder");
+    picked.make(dialog.blocking_save_file())
+}
+
+#[tauri::command]
 pub(crate) async fn pick_file(
     title: String,
     extensions: Vec<String>,
@@ -74,6 +95,18 @@ pub(crate) async fn pick_file(
 #[cfg(test)]
 mod tests {
     use super::Picked;
+
+    #[test]
+    fn makes_a_new_folder_and_refuses_a_taken_name() {
+        let picked = Picked::default();
+        let parent = tempfile::tempdir().unwrap();
+        let path = parent.path().join("Alpha");
+        assert!(picked.make(Some(path.clone().into())).unwrap().is_some());
+        assert!(path.is_dir());
+        assert!(picked.require(path.to_str().unwrap()).is_ok());
+        assert!(picked.make(Some(path.into())).is_err());
+        assert!(picked.make(None).unwrap().is_none());
+    }
 
     #[test]
     fn only_a_picked_path_or_a_new_name_inside_it_is_taken() {

@@ -2293,9 +2293,9 @@ The command palette MUST match typed text against the start of a command's words
 
 #### REQ-WRK-39: An empty window says what to do next
 
-With no folder open, and in a note pane with no note, the app MUST offer the next commands as buttons with the keys in effect for them, taken from the command registry, and MUST NOT offer a command that writes in a read-only folder.
+With no folder open, and in a note pane with no note, the app MUST offer the next commands as buttons with the keys in effect for them, taken from the command registry, and MUST NOT offer a command that writes in a read-only folder. With no folder open it MUST also offer to create a new folder and open it, and MUST NOT replace anything that already has that name.
 
-- **Done when:** `StartActions.test.tsx` passes.
+- **Done when:** `StartActions.test.tsx`, `NoteView.landmarks.test.tsx`, and `makes_a_new_folder_and_refuses_a_taken_name` pass.
 - **Approval:** approved
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#where-to-start)
 

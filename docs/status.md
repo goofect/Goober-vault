@@ -299,7 +299,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-WRK-36 | verified | `regions.test.ts`, `ContextMenu.test.tsx` (CI). F6 and the file tree menu tried in the real app on Linux. Not tried with a screen reader |
 | REQ-WRK-37 | verified | `freeFormProtection.test.mjs`, `guards.test.ts` (CI). The focus guard was tried in the real app on Linux against a file that removes every outline. The motion guard was not tried with the system setting on |
 | REQ-WRK-38 | verified | `rank.test.ts`, `CommandPalette.test.tsx` (CI). Tried in the real app on Linux |
-| REQ-WRK-39 | verified | `StartActions.test.tsx` (CI). Tried in the real app on Linux |
+| REQ-WRK-39 | verified | `StartActions.test.tsx`, `NoteView.landmarks.test.tsx`, `makes_a_new_folder_and_refuses_a_taken_name` (CI). Tried in the real app on Linux, including creating a folder |
 | REQ-WRK-40 | verified | `iconNames.test.ts` (CI). Tried in the real app on Linux |
 | REQ-WRK-41 | verified | "puts them where the layout says, and opens the card for hidden ones when asked" in `Editor.test.tsx`, `RecordPanel.test.tsx`, "chooses where a note keeps its properties" in `Arrange.test.tsx`, "tells a note's panel where the properties go, and says nothing of it otherwise" in `layoutProjection.test.ts`, `a_note_says_where_its_properties_go_and_an_unknown_place_is_reported` (CI). Tried in the real app on Linux, light and dark |
 | REQ-WRK-42 | verified | `noteHistory.test.tsx` (CI). Arrows and keys tried in the real app on Linux, where the web view does not pass the side buttons on |
