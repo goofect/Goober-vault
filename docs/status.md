@@ -121,7 +121,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | ID | State | Evidence |
 | --- | --- | --- |
 | REQ-PRP-01 | verified | `AddPropertyForm.test.tsx`, the "adding any property" tests in `PropertyInspector.test.tsx` (CI) |
-| REQ-PRP-02 | verified | `a_defined_type_matches_the_note_it_came_from`, `defining_a_type_never_replaces_a_file`, `type_ids_are_safe_file_names`, `DefineTypeDialog.test.tsx`, `vault.test.ts`, `generation.test.ts` (CI) |
+| REQ-PRP-02 | verified | `a_defined_type_matches_the_note_it_came_from`, `a_type_rule_counts_the_notes_that_the_type_then_takes`, `defining_a_type_never_replaces_a_file`, `type_ids_are_safe_file_names`, `DefineTypeDialog.test.tsx`, `vault.test.ts`, `generation.test.ts` (CI) |
 | REQ-PRP-03 | verified | `extracts_typed_values_and_flags_duplicate_scope_keys`, `inline_span_brackets_are_balanced`, `code_creates_no_properties` (CI) |
 | REQ-PRP-04 | verified | `heading_property_paragraph_attachment_obeys_blank_and_block_boundaries` (CI) |
 | REQ-PRP-05 | verified | `extracts_typed_values_and_flags_duplicate_scope_keys`, `a_store_conflict_belongs_to_the_scope_that_holds_it` (CI) |

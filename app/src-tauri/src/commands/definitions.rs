@@ -4,7 +4,7 @@ use notes_core::mapping::Coverage;
 use notes_core::migrate::MigrationReport;
 use notes_core::{
     ConceptCard, ConceptCheck, ConceptQuery, NewConcept, RelationDefinition, RelationDraft,
-    RelationRename, RelationSchemas, TypeDraft,
+    RelationRename, RelationSchemas, TypeDraft, TypeMatch,
 };
 
 use crate::*;
@@ -109,6 +109,15 @@ pub(crate) async fn type_define(
     require_current_generation(active.generation, generation)?;
     let session = active.session;
     Ok(spawn_blocking(move || session.define_type(&draft)).await??)
+}
+
+#[tauri::command]
+pub(crate) async fn type_match_counts(
+    rules: Vec<TypeMatch>,
+    state: State<'_, AppState>,
+) -> HostResult<Vec<u32>> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.type_match_counts(&rules)).await??)
 }
 
 #[tauri::command]

@@ -11,6 +11,7 @@ import type {
   RelationRename,
   RelationSchemas,
   TypeDraft,
+  TypeMatch,
 } from "../types";
 
 export const definitionsApi = {
@@ -40,6 +41,8 @@ export const definitionsApi = {
     invoke<MigrationReport>("relation_rename", { reviewed, generation: openedIn }),
   /** Writes a new type file and returns its path. An existing type is never replaced.
    *  Refused if another folder was opened since `openedIn`. */
+  /** How many notes each rule takes now, by the same matching as a saved type. */
+  typeMatchCounts: (rules: TypeMatch[]) => read<number[]>("type_match_counts", { rules }),
   typeDefine: (draft: TypeDraft, openedIn: number) =>
     invoke<string>("type_define", { draft, generation: openedIn }),
 };

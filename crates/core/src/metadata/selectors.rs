@@ -85,6 +85,13 @@ pub(super) fn selector_matches(
     }
 }
 
+/// Whether a note matches one entry of a schema's `match` list, read as the registry reads it.
+pub(crate) fn note_matches(selector: &Value, path: &str, properties: &[ExtractedProperty]) -> bool {
+    parse_match_selectors(&serde_json::json!([selector]))
+        .iter()
+        .any(|selector| selector_matches(selector, Some(path), properties, &[]))
+}
+
 pub(super) fn selector_class(selector: &MatchSelector) -> u8 {
     match selector {
         MatchSelector::Property { .. } => 0,
