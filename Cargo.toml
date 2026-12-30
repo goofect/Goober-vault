@@ -12,7 +12,9 @@ publish = false
 notes-core = { path = "crates/core" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.156"
-ts-rs = "12.0.1"
+# `deny_unknown_fields` and `serialize_with` do not change a TypeScript type (a field with the latter
+# names its type with `#[ts(type = …)]`), so ts-rs need not warn that it skips them.
+ts-rs = { version = "12.0.1", features = ["no-serde-warnings"] }
 thiserror = "2.0.21"
 # The bundled SQLite must meet the version rule (D45); members add only the features they need.
 rusqlite = { version = "0.44.0", features = ["bundled"] }

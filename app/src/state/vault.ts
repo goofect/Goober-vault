@@ -11,7 +11,8 @@ import { deliverQueryDelta } from "../features/rules";
 import { loadActiveTheme } from "../features/theme/apply";
 import { isReferenceLink, openReference } from "../features/library/state";
 import { splitRelation } from "../features/editor/typedLink";
-import { setDefineRelationRequest, setDefineTypeRequest } from "../features/definitions/dialogState";
+import { setConceptCardRequest, setDefineRelationRequest, setDefineTypeRequest } from "../features/definitions/dialogState";
+import { refreshThemes } from "../features/theme/themeChoice";
 
 const LAST_FOLDER = "notes.lastFolder"; // a preference only; the vault holds all content
 
@@ -333,7 +334,7 @@ export async function handleVaultEvent(event: VaultEvent) {
     // The vault's own stylesheet lives in the themes folder too.
     await Promise.all([
       loadActiveTheme(),
-      import("../features/theme/themeChoice").then((themes) => themes.refreshThemes()),
+      refreshThemes(),
       import("../features/theme/freeFormCss").then((css) => css.loadFreeFormCss()),
     ]);
     return;
@@ -428,10 +429,7 @@ export const isRelativeLink = (target: string) => /(^|\/)\.{1,2}\//.test(target.
 
 /** Opens the card of the declared concept a `scheme:id` link names. False when none is. */
 async function showConcept(link: string): Promise<boolean> {
-  const [{ conceptsApi }, { setConceptCardRequest }] = await Promise.all([
-    import("../host/api/concepts"),
-    import("../features/definitions/dialogState"),
-  ]);
+  const { conceptsApi } = await import("../host/api/concepts");
   // A link that names no concept is followed as any other link.
   const card = await conceptsApi.card(link).catch(() => null);
   if (card) setConceptCardRequest(card);

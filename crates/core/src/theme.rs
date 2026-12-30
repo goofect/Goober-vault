@@ -611,9 +611,6 @@ fn windows_declaration_file(path: &Path) -> Result<File, String> {
                 .read(true)
                 .open(path)
                 .map_err(|_| "The declaration file could not be read.")?;
-            let followed_metadata = followed_file
-                .metadata()
-                .map_err(|_| "The declaration file could not be read.")?;
             let mut guarded_id = FileIdInfo {
                 volume_serial_number: 0,
                 file_id: [0; 16],

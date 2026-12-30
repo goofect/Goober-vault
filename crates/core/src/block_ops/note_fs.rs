@@ -1,6 +1,8 @@
 //! Opening and creating notes through their parent folder, never through a link.
 
-use std::fs::{self, File, OpenOptions};
+#[cfg(unix)]
+use std::fs::OpenOptions;
+use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -316,6 +318,8 @@ pub(super) fn link_note_if_absent(
     let path = root.join(note);
     #[cfg(unix)]
     let _ = temporary_file;
+    #[cfg(windows)]
+    let _ = temporary_name; // Windows moves the open file; it needs no name.
     #[cfg(unix)]
     let result = link_note_at_unix(parent, note, temporary_name);
     #[cfg(windows)]

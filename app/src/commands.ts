@@ -16,6 +16,7 @@ import { toggleDensity, toggleLightDark } from "./state/appearance";
 import { toggleGuard, type Guard } from "./state/guards";
 import { togglePaused } from "./features/theme/backdropMotion";
 import { toggleIconNames } from "./state/iconNames";
+import { statusMenu } from "./features/metrics/StatusBar";
 import { errorText, host, type KeymapDiagnostic, type ZoomChange } from "./host";
 import { viewAt } from "./features/editor/viewAt";
 import { openMenu } from "./features/file-tree/ContextMenu";
@@ -71,7 +72,7 @@ function openStatusMenu() {
   // Beside the bar, wherever it is; at the bottom when it is hidden.
   const bar = document.querySelector('[data-part="statusbar"]')?.getBoundingClientRect();
   const y = bar?.height ? (bar.top < window.innerHeight / 2 ? bar.bottom : bar.top) : window.innerHeight - 16;
-  void import("./features/metrics/StatusBar").then((m) => openMenu(16, y, m.statusMenu(-1)));
+  openMenu(16, y, statusMenu(-1));
 }
 
 /** The list's own panel when the layout has one, or else its tab in the sidebar. */
