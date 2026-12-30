@@ -105,7 +105,7 @@ async function drive(application, label) {
     const welcome = "Open a folder of Markdown notes";
     await until(
       "the start screen or the last folder",
-      "return document.body?.innerText.includes(arguments[0]) || (document.querySelector('.app')?.getAttribute('aria-busy') !== 'true' && !!document.querySelector('.tree-row[title=\"Alpha.md\"]'))",
+      "return document.body?.innerText.includes(arguments[0]) || (document.querySelector('[data-part=workbench]')?.getAttribute('aria-busy') !== 'true' && !!document.querySelector('.tree-row[title=\"Alpha.md\"]'))",
       welcome,
     );
     await script("localStorage.clear(); location.reload()");
@@ -115,7 +115,7 @@ async function drive(application, label) {
     // The tree fills while the folder is still opening, and a click made then is undone.
     await until(
       "the folder to finish opening",
-      "return document.querySelector('.app').getAttribute('aria-busy') !== 'true' && !!document.querySelector('.tree-row[title=\"Alpha.md\"]')",
+      "return document.querySelector('[data-part=workbench]').getAttribute('aria-busy') !== 'true' && !!document.querySelector('.tree-row[title=\"Alpha.md\"]')",
     );
     await script("document.querySelector('.tree-row[title=\"Alpha.md\"]').click()");
     await until("the note's text in the editor", "return document.querySelector('.cm-content')?.textContent.includes(arguments[0])", BODY);
