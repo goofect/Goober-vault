@@ -53,6 +53,7 @@ describe("theme token contract", () => {
     const order = "@layer reset, tokens, shell, editor, plugin, theme-parts, theme-css, user-override, looks;";
     expect(index.indexOf(order)).toBeGreaterThanOrEqual(0);
     expect(index.indexOf(order)).toBeLessThan(index.indexOf('@reference "tailwindcss";'));
+    expect(index).toContain('@import "./controls.css" layer(reset);');
     expect(index).toContain('@import "./tokens.css" layer(tokens);');
     expect(index).toContain('@import "./tokens-dark.css" layer(tokens);');
     expect(index).toContain('@import "./components.css" layer(shell);');
