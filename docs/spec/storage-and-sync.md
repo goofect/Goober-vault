@@ -25,6 +25,7 @@ How the `STO` rules of [the rulebook](../implementation-roadmap.md#sto-storage-a
     keymap.json                             key chords & `when` clauses
     migrations/*.json                       declared bulk refactors (W5)
     contexts/*.json                         deterministic context slice specs (W5)
+    trash/<name>.json                       where a thing in .trash was, and when it was deleted
     extensions/<id>/manifest.json           WASM extensions (ABI v1, W4)
     themes/*.tokens.json                    theme token definitions (W2a)
     themes/bindings.json                    active theme bindings (W2a)
@@ -69,6 +70,18 @@ The target is `rusqlite 0.44.0` with `libsqlite3-sys 0.41.0`, which bundles SQLi
 `3.55.0` adds `SQLITE_LIMIT_CTES`. Watch lockfiles for `links = "sqlite3"` version blockers (`sqlx-sqlite 0.9.0`, `matrix-sdk-sqlite 0.19.1`, `sqlcipher-src`), and for silent transitive downgrades. `ALTER TABLE` in `3.53.0` and later adds and removes `NOT NULL` and `CHECK`, but column type changes, `UNIQUE` and foreign keys still need a table rebuild.
 
 The legacy decision D45 accepted `3.51.3` and later `3.51` releases as well as `3.53.0` and later. The higher floor of INV-IDX-02 replaced it.
+
+## The trash
+
+Rules: REQ-STO-27 and REQ-STO-30. Code: `ops.rs`; Host API `path_trash`, `trash_list`, `trash_restore`.
+
+- Deleting moves a file or folder to `<vault>/.trash/`, as Obsidian's own trash folder does. A name that is taken there gets a number. Open notes are saved first, so the last words typed go with them.
+- `.notes-app/trash/<name in .trash>.json` holds `{ "from": "group/Alpha.md", "trashed_ms": 1798588800000 }`. There is one file per thing, so two synced devices never write the same one, and it goes when the thing is restored. It only remembers the place. What is listed is what `.trash` holds.
+- The path in that file may come from another device. One that is absolute, hidden or steps out of the vault is not used.
+- A thing with no such file, because another app deleted it, has no known place. It is listed all the same and restored to the top of the vault, as is one whose folder is now a file or a link.
+- Restoring makes the old folder again when it is gone. A taken name gets a number (`Alpha 2.md`). Links are not rewritten either way, so links to a note work again once it is back under its name.
+- "Undo move to trash" shows in the status bar after a delete, until something else is deleted or it is restored, and opens the note again if it was open. "Show trash" in the command palette and in the file tree's menu lists everything: it brings the layout's `trash` panel forward, or opens the list in a sheet when there is none.
+- Nothing empties the trash or deletes from it.
 
 ## Rebuilding the index
 

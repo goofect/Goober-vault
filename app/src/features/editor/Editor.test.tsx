@@ -321,6 +321,32 @@ describe("Editor view blocks", () => {
   });
 });
 
+describe("Editor tables (REQ-EDT-23)", () => {
+  it("saves what is typed in a cell, and undoes it through the note's session", async () => {
+    const source = "| a | b |\r\n| - | - |\r\n| 1 |  2|\r\n";
+    const { view, saved } = await open("Entry.md", source);
+    const cell = await vi.waitFor(() => view.dom.querySelectorAll<HTMLElement>("td")[1]!);
+    cell.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    const box = view.dom.querySelector("textarea")!;
+    const type = (value: string) => {
+      box.value = value;
+      box.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText" }));
+    };
+    const press = (key: string) => box.dispatchEvent(new KeyboardEvent("keydown", { key, ctrlKey: true, bubbles: true, cancelable: true }));
+
+    type("2|");
+    press("s");
+    await vi.waitFor(() => expect(saved).toHaveLength(1));
+    const at = view.state.doc.toString().indexOf("2");
+    expect(saved[0]!.flat()).toEqual([{ from: at + 1, to: at + 1, insert: "\\|" }]);
+
+    press("z");
+    expect(view.state.doc.toString()).toBe(source.replace(/\r/g, ""));
+    expect(view.dom.querySelector("textarea")).toBe(box);
+    expect(box.value).toBe("2");
+  });
+});
+
 describe("Editor keymap schemas", () => {
   it("exposes every matching schema and refreshes its set on index updates", async () => {
     const [indexVersion, setIndexVersion] = createSignal(1);

@@ -68,6 +68,8 @@ export type SessionTransactionOrigin = "editor" | "inspector" | "task" | "merge"
 export const sessionChange = Annotation.define<{ source: string; origin: SessionTransactionOrigin }>();
 /** A peer view must not send a session transaction back to its owner. */
 export const fromSession = Annotation.define<boolean>();
+/** Marks transactions that load text from disk, so they are not counted as edits. */
+export const fromDisk = Annotation.define<boolean>();
 
 export const AUTOSAVE_MS = 1500;
 export const AUTOSAVE_MAX_MS = 5000;

@@ -279,6 +279,7 @@ export type * from "./ThemeDocument";
 export type * from "./ThemeList";
 export type * from "./ThemeLoad";
 export type * from "./TransferItem";
+export type * from "./TrashEntry";
 export type * from "./TreeEntry";
 export type * from "./TypeDraft";
 export type * from "./TypeField";

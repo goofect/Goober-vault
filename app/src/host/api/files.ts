@@ -1,7 +1,7 @@
-// Creating, importing, exporting, backing up, renaming and trashing files.
+// Creating, importing, exporting, backing up, renaming, trashing and restoring files.
 
 import { invoke } from "@tauri-apps/api/core";
-import type { BackupOptions, BackupReport, DraftRestoreOutcome, ImportReport, RenameReport } from "../types";
+import type { BackupOptions, BackupReport, DraftRestoreOutcome, ImportReport, RenameReport, TrashEntry } from "../types";
 
 export const filesApi = {
   /** Creates a note (".md" is added if missing); never replaces a file. Returns its path. */
@@ -27,4 +27,8 @@ export const filesApi = {
   renameUndo: () => invoke<RenameReport>("rename_undo"),
   /** Moves to the vault's .trash folder. Returns the new path. */
   pathTrash: (path: string) => invoke<string>("path_trash", { path }),
+  /** What the .trash folder holds, the last deleted first. */
+  trashList: () => invoke<TrashEntry[]>("trash_list"),
+  /** Brings back what .trash holds under this name; never replaces a file. Returns its path. */
+  trashRestore: (name: string) => invoke<string>("trash_restore", { name }),
 };
