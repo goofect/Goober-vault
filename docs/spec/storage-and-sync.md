@@ -80,7 +80,7 @@ Rules: REQ-STO-27 and REQ-STO-30. Code: `ops.rs`; Host API `path_trash`, `trash_
 - The path in that file may come from another device. One that is absolute, hidden or steps out of the vault is not used.
 - A thing with no such file, because another app deleted it, has no known place. It is listed all the same and restored to the top of the vault, as is one whose folder is now a file or a link.
 - Restoring makes the old folder again when it is gone. A taken name gets a number (`Alpha 2.md`). Links are not rewritten either way, so links to a note work again once it is back under its name.
-- "Undo move to trash" shows in the status bar after a delete, until something else is deleted or the folder is closed, and opens the note again if it was open. "Show trash" in the command palette and in the file tree's menu lists everything: it brings the layout's `trash` panel forward, or opens the list in a sheet when there is none.
+- "Undo move to trash" shows in the status bar after a delete, until something else is deleted or it is restored, and opens the note again if it was open. "Show trash" in the command palette and in the file tree's menu lists everything: it brings the layout's `trash` panel forward, or opens the list in a sheet when there is none.
 - Nothing empties the trash or deletes from it.
 
 ## Rebuilding the index
