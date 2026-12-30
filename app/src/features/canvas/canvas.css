@@ -23,6 +23,13 @@
     gap: var(--space);
   }
 
+  [data-dialog="canvas"] > .view-block-body {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+  }
+
   /* The toolbar has a row of its own, so it never covers a card. */
   .spatial-canvas-stage {
     position: relative;

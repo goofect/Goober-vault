@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const hostMock = vi.hoisted(() => ({ freeFormCssSetEnabled: vi.fn(), windowZoom: vi.fn(), noteBlocks: vi.fn(), blockMakePortable: vi.fn() }));
+const hostMock = vi.hoisted(() => ({ freeFormCssSetEnabled: vi.fn(), windowZoom: vi.fn(), noteBlocks: vi.fn(), blockMakePortable: vi.fn(), savedViewsList: vi.fn() }));
 const registryMock = vi.hoisted(() => ({ editorSessionFor: vi.fn() }));
 vi.mock("./features/editor/registry", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./features/editor/registry")>()),
@@ -17,6 +17,8 @@ import { EditorState } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType } from "@codemirror/view";
 import { commandListed, commands, commandsForCurrentWorkspace, installKeys, keyLabelsForCommand, unknownCommandDiagnostics } from "./commands";
 import type { LayoutDocument } from "./host";
+import { setShownCanvas, shownCanvas } from "./features/canvas/shownCanvas";
+import { refreshViews } from "./features/views/viewList";
 import { onAppearanceChange } from "./state/appearance";
 import { setState, state } from "./state/vault";
 
@@ -800,6 +802,33 @@ describe("the command list", () => {
     }
     setState("current", "Alpha.md");
     expect(listed()).toContain("note.copy_id");
+  });
+});
+
+describe("saved views and layouts in the palette (REQ-WRK-38)", () => {
+  const layout = (id: string, name: string | null) => ({ spec: { id, name, docks: [] } }) as unknown as LayoutDocument;
+  const titles = () => commandsForCurrentWorkspace().map((command) => command.title).filter((title) => /^(Open view|Use layout|Use the built-in layout)/.test(title));
+  const run = (title: string) => commandsForCurrentWorkspace().find((command) => command.title === title)!.run();
+
+  afterEach(() => setState({ layoutRegistry: null, activeLayoutId: null, keymapFile: null }));
+
+  it("lists each by the name in its file, and runs it", async () => {
+    hostMock.savedViewsList.mockResolvedValue({ views: [{ id: "entries", name: "All entries", kind: "table" }], diagnostics: [] });
+    await refreshViews();
+    setState({ layoutRegistry: { layouts: [layout("alpha", "Alpha"), layout("beta", null)], diagnostics: [] }, activeLayoutId: null });
+    expect(titles()).toEqual(["Open view: All entries", "Use layout: Alpha", "Use layout: beta"]);
+
+    run("Open view: All entries");
+    expect(shownCanvas()).toEqual({ viewId: "entries", name: "All entries", kind: "table" });
+    setShownCanvas(null);
+    run("Use layout: Alpha");
+    expect(state.activeLayoutId).toBe("alpha");
+    run("Use the built-in layout");
+    expect(state.activeLayoutId).toBeNull();
+    expect(titles()).not.toContain("Use the built-in layout");
+
+    setState("keymapFile", { bindings: ["view.open.entries", "layout.use.alpha", "layout.use_builtin", "layout.use.gone"].map((command) => ({ chord: "Mod+1", command, when: null })) } as never);
+    expect(unknownCommandDiagnostics()).toHaveLength(1);
   });
 });
 
