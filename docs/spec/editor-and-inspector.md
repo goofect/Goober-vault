@@ -49,7 +49,9 @@ Markdown gives the spaces at the start of a paragraph's lines no meaning, and pe
 
 ## Keys for formatting and tasks
 
-In the text, Cmd or Ctrl with B makes the selection bold or plain again, and with I italic; with nothing selected the marks appear around the cursor. Cmd or Ctrl with L completes or reopens the task on each selected line, by the same rule as clicking its box. A read-only note is not changed.
+In the text, Cmd or Ctrl with B makes the selection bold or plain again, and with I italic; with nothing selected the marks appear around the cursor, and the same key after typing steps over the closing one (`REQ-EDT-23`). Cmd or Ctrl with L completes or reopens the task on each selected line, by the same rule as clicking its box. A read-only note is not changed.
+
+In a list, Tab puts an item under the one above it, in line with the items already there or with that item's text, so `2. b` goes in by three spaces and becomes `1. b`. What is under the item goes with it, and the numbers after it count on. Shift+Tab takes the item out again, and the items below it in its list go under it. An item with nothing above it to go under stays. Outside a list, Tab indents by two spaces. Enter on an empty item leaves one level (`REQ-EDT-23`).
 
 ## A kept draft
 

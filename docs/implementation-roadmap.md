@@ -1976,6 +1976,15 @@ Wrapped lines of text that starts with spaces or tabs MUST start where its first
 - **Basis:** INV-PORT-01, INV-PARSE-01
 - **Detail:** [Editor and inspector](spec/editor-and-inspector.md#indented-text)
 
+#### REQ-EDT-23: Typing keys leave Markdown other apps read the same
+
+The key that starts bold or italic text MUST also end it, leaving no stray marks. Tab MUST put a list item under the one above it and Shift+Tab MUST bring it back, with the indent and numbers that standard Markdown needs to nest it. Enter on an empty item MUST leave one level of the list and add no gap.
+
+- **Done when:** `listKeys.test.ts` and "steps over the closing mark after typing, and leaves no stars behind" pass.
+- **Approval:** provisional
+- **Basis:** INV-PORT-01
+- **Detail:** [Editor and inspector](spec/editor-and-inspector.md#keys-for-formatting-and-tasks)
+
 ### WRK: Workbench and styling
 
 #### REQ-WRK-01: Jump to a note from the keyboard
