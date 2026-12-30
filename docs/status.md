@@ -249,7 +249,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-EDT-12 | verified | "mirrors a block of the same note and stops only when that block recurs" in `mirror.integration.test.ts` (CI) |
 | REQ-EDT-13 | verified | `mounts a mirror as it nears the viewport, without it taking focus` in `mirror.integration.test.ts` |
 | REQ-EDT-14 | verified | `livePreview.test.ts` (CI) |
-| REQ-EDT-15 | verified | `livePreview.views.test.ts` (CI) |
+| REQ-EDT-15 | verified | `livePreview.views.test.ts`, `frontMatterGuard.test.ts` (CI) |
 | REQ-EDT-16 | verified | `threeWay.test.ts`, `an_external_edit_pauses_writing_until_the_compare_is_resolved`; the clean-note reload is covered in `session.test.ts` |
 | REQ-EDT-17 | verified | `session.undo.test.ts` (CI) |
 | REQ-EDT-18 | waiting | No recorded pass on physical devices |

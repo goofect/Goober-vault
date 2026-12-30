@@ -3,7 +3,7 @@ import { defaultKeymap, indentWithTab } from "@codemirror/commands";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { codeFolding, foldKeymap, syntaxHighlighting, syntaxTree } from "@codemirror/language";
 import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
-import { Annotation, Compartment, EditorState, Transaction, type EditorSelection, type Extension } from "@codemirror/state";
+import { Compartment, EditorState, Transaction, type EditorSelection, type Extension } from "@codemirror/state";
 import { drawSelection, EditorView, highlightSpecialChars, keymap } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
 import { tagHighlighter, tags as t } from "@lezer/highlight";
@@ -14,14 +14,13 @@ import type { Sanitize } from "./sanitize";
 import { type EmbedContent, type ImageSource, livePreview, type PreviewHooks, previewHooks, revealingSelection, touches } from "./livePreview";
 import { obsidianMarkdown } from "./markdownSyntax";
 import type { SourceEdit } from "../../host/types";
-import { fromSession } from "./session";
+import { fromDisk, fromSession } from "./session";
+import { frontMatterGuard } from "./frontMatterGuard";
 import { linkSpanAt } from "./linkTarget";
 import { linkHoverPreview } from "./linkHoverPreview";
 import { imageInsert, type ImageInsertHooks } from "./imageInsert";
 export { linkAt } from "./linkTarget";
-
-/** Marks transactions that load text from disk, so they are not counted as edits. */
-export const fromDisk = Annotation.define<boolean>();
+export { fromDisk };
 
 export const readOnly = new Compartment();
 
@@ -324,6 +323,7 @@ export function noteEditorExtensions(hooks: EditorHooks): Extension[] {
     linkHoverPreview,
     imageInsert(hooks.images),
     blockPreview(),
+    frontMatterGuard(),
     hooks.suggest ? suggestions(hooks.suggest) : [],
     search({ top: true }),
     highlightSelectionMatches(),
