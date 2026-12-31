@@ -69,9 +69,9 @@ use schema_parse::*;
 pub(crate) use schema_parse::{glob_match, validate_property_placement};
 #[allow(unused_imports)]
 use schema_registry::*;
-pub(crate) use selectors::shape_constraint;
 #[allow(unused_imports)]
 use selectors::*;
+pub(crate) use selectors::{note_matches, shape_constraint};
 pub(crate) use source_edits::migration_key_yaml_string;
 #[allow(unused_imports)]
 use source_edits::*;

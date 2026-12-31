@@ -174,6 +174,23 @@ describe("RecordPanel", () => {
     expect([...root.querySelectorAll(".property-inspector-list .property-inspector-key")].map((key) => key.textContent)).toEqual(["status", "group", "owner"]);
   });
 
+  it("keeps a value open for the keyboard while the note is written, and holds an edit made then", async () => {
+    const value = { key: "status", value_type: "text", value: "open", source_block_id: null, origin: "frontmatter", inheritance_depth: 0, conflicted: false, diagnostics: [] };
+    hostMock.propertyInspector.mockResolvedValue({ ...inspectorData, properties: [value] });
+    const [status, setStatus] = createSignal({ kind: "saving" });
+    session.status = status;
+    await mount();
+    const box = root.querySelector<HTMLInputElement>('[aria-label="status"]')!;
+    expect(box.disabled).toBe(false);
+    box.value = "done";
+    box.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(hostMock.propertyPatchPreview).not.toHaveBeenCalled();
+
+    setStatus({ kind: "clean" });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(session.applySessionEditsIfCurrent).toHaveBeenCalledTimes(1);
+  });
+
   it("tells the note when its properties are on screen beside it", async () => {
     let seen!: (entries: { isIntersecting: boolean }[]) => void;
     vi.stubGlobal("IntersectionObserver", class { constructor(report: typeof seen) { seen = report; } observe() {} disconnect() {} });
@@ -264,6 +281,21 @@ describe("RecordPanel", () => {
     expect(button("Close properties")).toBeNull();
     button("Add a property").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("lets the keyboard stop on each part that scrolls by itself along the bottom, and only there", async () => {
+    hostMock.propertyInspector.mockResolvedValue({ ...inspectorData, diagnostics: [{ message: "Relation 'part' contains a cycle." }] });
+    hostMock.noteOverlay.mockResolvedValue({
+      entity_id: "id-entry", status: "active", redirects_out: [], redirects_in: [], inferred: [], inferred_truncated: false, assertions: [],
+      labels: [{ label: "Alpha", lang: "", kind: "alt", scope_note: null, origin: "catalog" }],
+    });
+    const stops = () => [...root.querySelectorAll(".overlay-sections, .property-inspector-diagnostics")].map((part) => part.getAttribute("tabindex"));
+    await card(undefined, "strip");
+    expect(stops()).toEqual(["0", "0"]);
+    dispose!();
+    root.remove();
+    await card(undefined, "below");
+    expect(stops()).toEqual([null, null]);
   });
 
   it("says when a note has no properties, and still offers to add one", async () => {

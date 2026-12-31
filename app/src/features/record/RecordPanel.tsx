@@ -17,7 +17,7 @@ import { CloseIcon, CodeIcon, PlusIcon } from "../icons";
 import "./record.css";
 
 function unavailableForEdit(kind: string | undefined): boolean {
-  return kind === undefined || kind === "loading" || kind === "saving" || kind === "read_only"
+  return kind === undefined || kind === "loading" || kind === "read_only"
     || kind === "conflict" || kind === "error";
 }
 
@@ -146,6 +146,7 @@ export function RecordPanel(props: { path?: string; target?: PropertyTarget; pla
                 path={notePath()}
                 line={inNote() ? null : cursorLine()}
                 compact={inNote()}
+                scrolls={props.place === "strip"}
                 target={props.target}
                 indexVersion={state.indexVersion}
                 onDefineRelation={state.readOnly ? undefined : openDefineRelation}
@@ -155,6 +156,12 @@ export function RecordPanel(props: { path?: string; target?: PropertyTarget; pla
                 disabled={() => {
                   const active = session();
                   return state.readOnly || !active || unavailableForEdit(active.status().kind);
+                }}
+                saving={() => session()?.status().kind === "saving"}
+                behind={(shown) => {
+                  const active = session();
+                  active?.status(); // The revision is not a signal; the state changes with it.
+                  return !!active?.baseRevision && active.baseRevision.hash !== shown.hash;
                 }}
                 applyMarkdownPatch={async (
                   target: PropertyTarget,
@@ -194,7 +201,7 @@ export function RecordPanel(props: { path?: string; target?: PropertyTarget; pla
               />
         )}
       </Show>
-      <Show when={path()}>{(notePath) => <OverlaySections path={notePath()} />}</Show>
+      <Show when={path()}>{(notePath) => <OverlaySections path={notePath()} scrolls={props.place === "strip"} />}</Show>
     </section>
   );
 }

@@ -73,9 +73,11 @@ export function NoteLinkPicker(props: NoteLinkPickerProps) {
 
   async function save(link: string) {
     if (props.disabled || choosing()) return;
+    setChoosing(true);
+    // A suggestion may have the focus, and the list goes.
+    if (picker.contains(document.activeElement)) document.getElementById(props.inputId)?.focus();
     setSelected(link);
     setQuery(null);
-    setChoosing(true);
     try {
       if (await props.onChoose(link) === false) setSelected(null);
     } finally {
@@ -97,7 +99,7 @@ export function NoteLinkPicker(props: NoteLinkPickerProps) {
         data-empty-slot={props.openOnEmpty ? "true" : undefined}
         value={query() ?? plainLinks(selected() ?? props.value)}
         title={plainLinks(props.value) === props.value ? undefined : props.value}
-        disabled={props.disabled || choosing()}
+        disabled={props.disabled}
         onFocus={() => {
           if (props.openOnEmpty && query() === null && props.value === "") setQuery("");
         }}
@@ -128,7 +130,7 @@ export function NoteLinkPicker(props: NoteLinkPickerProps) {
                 type="button"
                 role="option"
                 tabIndex={-1}
-                disabled={props.disabled || choosing()}
+                disabled={props.disabled}
                 aria-selected="false"
                 onMouseDown={(event) => event.preventDefault()}
                 onBlur={leave}

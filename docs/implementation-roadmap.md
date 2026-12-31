@@ -957,9 +957,9 @@ A person MUST be able to add a property of any name from the inspector and MUST 
 
 #### REQ-PRP-02: Make a type from a note
 
-A person MUST be able to make a type from a note without editing JSON. Making one MUST NOT replace a file or reuse an existing type's ID, and the ID MUST match `^[a-z0-9][a-z0-9-]{0,63}$`. A read-only vault MUST NOT offer it. The dialog MUST write only into the folder it was opened in, and opening a folder MUST close it.
+A person MUST be able to make a type from a note without editing JSON. Making one MUST NOT replace a file or reuse an existing type's ID, and the ID MUST match `^[a-z0-9][a-z0-9-]{0,63}$`. A read-only vault MUST NOT offer it. Before saving, the dialog MUST say how many notes the chosen rule matches now, by the same matching as a saved type, and it MUST start from a rule that matches this note alone when there is one. The dialog MUST write only into the folder it was opened in, and opening a folder MUST close it.
 
-- **Done when:** `a_defined_type_matches_the_note_it_came_from`, `defining_a_type_never_replaces_a_file`, `type_ids_are_safe_file_names`, `DefineTypeDialog.test.tsx`, and the definition dialog tests in `vault.test.ts` and `generation.test.ts` pass.
+- **Done when:** `a_defined_type_matches_the_note_it_came_from`, `a_type_rule_counts_the_notes_that_the_type_then_takes`, `defining_a_type_never_replaces_a_file`, `type_ids_are_safe_file_names`, `DefineTypeDialog.test.tsx`, and the definition dialog tests in `vault.test.ts` and `generation.test.ts` pass.
 - **Approval:** approved
 - **Basis:** INV-OPEN-01
 - **Detail:** [Properties and schemas](spec/properties-and-schemas.md#making-a-type)
@@ -1828,9 +1828,9 @@ Raw HTML shown in the app MUST pass the sanitizer, which removes active content.
 
 #### REQ-EDT-04: The inspector leads with what is set here
 
-The inspector MUST show a scope's own properties first, group more than five inherited or computed ones, and keep unused optional fields behind "Add property". Without any layout, a button over the note MUST open the inspector for that note, and the text MUST NOT move or change width for it. While a `record` panel beside the note shows it, the note MUST NOT show the same properties a second time.
+The inspector MUST show a scope's own properties first, group more than five inherited or computed ones, and keep unused optional fields behind "Add property". Without any layout, a button over the note MUST open the inspector for that note, and the text MUST NOT move or change width for it. While a `record` panel beside the note shows it, the note MUST NOT show the same properties a second time. Saving a value MUST leave the keyboard focus where the person put it, and an edit made meanwhile MUST wait for the one before it.
 
-- **Done when:** `PropertyInspector.test.tsx`, `RecordPanel.test.tsx`, and "shows them in a card behind a button, and leaves them to a panel beside the note" in `Editor.test.tsx` pass.
+- **Done when:** `PropertyInspector.test.tsx`, `PropertyInspector.focus.test.tsx`, `RecordPanel.test.tsx`, and "shows them in a card behind a button, and leaves them to a panel beside the note" in `Editor.test.tsx` pass.
 - **Approval:** approved
 - **Detail:** [Editor and inspector](spec/editor-and-inspector.md#the-inspector)
 
@@ -2312,10 +2312,11 @@ While the vault's CSS is applied, the app MUST keep an outline on what has the k
 
 #### REQ-WRK-38: The palette finds a command from a few letters
 
-The command palette MUST match typed text against the start of a command's words and their first letters, not only a run of its title, MUST list the better match first and, among equals, the command used last on this device, and MUST show a command's icon where the command has one.
+The command palette MUST match typed text against the start of a command's words and their first letters, not only a run of its title, MUST list the better match first and, among equals, the command used last on this device, and MUST show a command's icon where the command has one. It MUST list one command for each saved view and each layout of the folder, by the name its file gives, that opens the view or goes to the layout without a change to any file.
 
-- **Done when:** `rank.test.ts` and `CommandPalette.test.tsx` pass.
+- **Done when:** `rank.test.ts`, `CommandPalette.test.tsx`, "lists each by the name in its file, and runs it" in `commands.test.ts` and "draws the rows for the open note, and opens the one that is clicked in place of the dialog" in `CanvasDialog.test.tsx` pass.
 - **Approval:** approved
+- **Basis:** INV-OPEN-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#finding-a-command)
 
 #### REQ-WRK-39: An empty window says what to do next
@@ -2336,9 +2337,9 @@ A command MUST turn on and off the name written beside each picture button. A sh
 
 #### REQ-WRK-41: A layout says where a note keeps its properties
 
-An `editor` panel MUST be able to say where its notes show their properties: in a card behind a button, above the text, below the text, in a strip along the bottom, or not at all. Arrange MUST offer these without editing JSON. In every place the values MUST be changed as in the inspector (`REQ-EDT-04`). A note whose properties are not shown MUST still open them when the command asks. A place that is not one of these MUST be reported, and the card is used.
+An `editor` panel MUST be able to say where its notes show their properties: in a card behind a button, above the text, below the text, in a strip along the bottom, or not at all. Arrange MUST offer these without editing JSON. In every place the values MUST be changed as in the inspector (`REQ-EDT-04`). A note whose properties are not shown MUST still open them when the command asks. The strip MUST leave the text most of the note, whatever else it has to show, and every part of it MUST be reachable with the keyboard. A place that is not one of these MUST be reported, and the card is used.
 
-- **Done when:** "puts them where the layout says, and opens the card for hidden ones when asked" in `Editor.test.tsx`, "chooses where a note keeps its properties" in `Arrange.test.tsx`, "tells a note's panel where the properties go, and says nothing of it otherwise" in `layoutProjection.test.ts`, and `a_note_says_where_its_properties_go_and_an_unknown_place_is_reported` pass.
+- **Done when:** "puts them where the layout says, and opens the card for hidden ones when asked" in `Editor.test.tsx`, "chooses where a note keeps its properties" in `Arrange.test.tsx`, "tells a note's panel where the properties go, and says nothing of it otherwise" in `layoutProjection.test.ts`, "leaves the text most of the note, and scrolls what does not fit" in `record.styles.test.mjs`, "lets the keyboard stop on each part that scrolls by itself along the bottom, and only there" in `RecordPanel.test.tsx`, and `a_note_says_where_its_properties_go_and_an_unknown_place_is_reported` pass.
 - **Approval:** approved
 - **Basis:** INV-OPEN-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#layouts)
@@ -2453,9 +2454,9 @@ A command for the left, the right and the bottom MUST fold the dock on that side
 
 #### REQ-WRK-54: A right click on a space offers its actions
 
-A right click on the tabs, the buttons or the background of a space MUST offer to fill the window with it, to fold it, and, in a vault that can be written, to style it. A right click on a text field, the editor, selected text, a link, a picture or anything with a menu of its own MUST be left to it. The editor's own menu beside a line MUST offer Paste and Select all with extracting the block.
+A right click on the tabs, the buttons or the background of a space MUST offer to fill the window with it, to fold it, and, in a vault that can be written, to style it. While a panel of the layout is closed, the same menu and a command MUST offer to reopen it where the layout has it, without a change to the layout file. A right click on a text field, the editor, selected text, a link, a picture or anything with a menu of its own MUST be left to it. The editor's own menu beside a line MUST offer Paste and Select all with extracting the block.
 
-- **Done when:** "remembers the strip on this device, and opens it when its name is chosen" in `Workspace.test.tsx` and "offers Paste and Select all, and pastes the clipboard at the caret" in `commands.test.ts` pass.
+- **Done when:** "remembers the strip on this device, and opens it when its name is chosen" and "offers it only once a panel is closed, by command and by right click, and draws the layout again" in `Workspace.test.tsx`, "brings a closed panel back when its name on the strip is chosen" in `DockArea.test.tsx` and "offers Paste and Select all, and pastes the clipboard at the caret" in `commands.test.ts` pass.
 - **Approval:** approved
 - **Basis:** INV-SYNC-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#layouts)

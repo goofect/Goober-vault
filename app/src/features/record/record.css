@@ -213,21 +213,25 @@
   .note-properties :is(.property-inspector-new:not([open]), .property-inspector-new > summary) { display: none; }
   @media (any-hover: hover) { .note-properties-tools button:hover { @apply text-fg; background: var(--selection); } }
 
-  /* A strip along the note's bottom: one line of boxes that scrolls sideways. What is opened in it takes a line of its
-     own above them. The boxes are not positioned, so that a list of choices opens above the strip instead of inside it. */
-  .note-properties[data-place="strip"] { @apply relative flex flex-none items-center border-t border-line; flex-wrap: wrap; padding-inline-end: calc(3 * var(--space)); --cell: 9rem; --cell-list: 14rem; }
-  .note-properties[data-place="strip"] > :not(.note-properties-tools) { flex: 1 1 100%; }
-  .note-properties[data-place="strip"] > .property-inspector { @apply static flex items-center gap-0; order: 1; flex: 1 1 var(--cell); flex-wrap: wrap; min-width: 0; }
-  .note-properties[data-place="strip"] > .note-properties-tools { order: 2; flex: none; margin: 0; }
-  .note-properties[data-place="strip"] .property-inspector > * { flex: 1 0 100%; order: -1; box-sizing: border-box; max-width: 100%; max-height: 30vh; overflow: auto; padding-inline: var(--cell-inset); }
-  .note-properties[data-place="strip"] .property-inspector > .property-inspector-list { flex: 1 1 var(--cell); order: 0; min-width: 0; flex-wrap: nowrap; margin: 0; padding: 0; border: 0; scrollbar-width: thin; }
-  .note-properties[data-place="strip"] .property-inspector > .property-inspector-inherited:not([open]) { flex: none; order: 1; }
-  .note-properties[data-place="strip"] .property-inspector > .property-inspector-none { flex: 1 1 var(--cell); order: 0; padding-block: calc(2 * var(--space)); }
+  /* A strip along the note's bottom: one line of boxes that scrolls sideways. Whatever else there is takes lines of its
+     own above them. The text keeps most of the note: past its share the lines get lower and scroll, the tall ones first.
+     The strip itself does not scroll, and the boxes are not positioned, so that a list of choices opens above it. */
+  .note-properties[data-place="strip"] { @apply relative grid flex-none items-center border-t border-line; grid-template-columns: minmax(0, 1fr) auto auto; grid-auto-rows: minmax(0, auto); max-height: 40%; padding-inline-end: calc(3 * var(--space)); --cell: 9rem; --cell-list: 14rem; }
+  .note-properties[data-place="strip"] > .property-inspector { display: contents; }
+  .note-properties[data-place="strip"] > .note-properties-tools { order: 2; grid-column: 3; margin: 0; }
+  .note-properties[data-place="strip"] > :not(.property-inspector, .note-properties-tools),
+  .note-properties[data-place="strip"] > .property-inspector > * { grid-column: 1 / -1; order: -1; box-sizing: border-box; min-width: 0; margin: 0; max-height: 100%; overflow: auto; padding-inline: var(--cell-inset); }
+  .note-properties[data-place="strip"] > .overlay-sections { padding-bottom: calc(3 * var(--space)); border-bottom: 1px solid var(--line); }
+  .note-properties[data-place="strip"] :is(.overlay-sections, .property-inspector-diagnostics):focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+  .note-properties[data-place="strip"] .property-inspector > .property-inspector-list { grid-column: 1; order: 0; flex-wrap: nowrap; padding: 0; border: 0; scrollbar-width: thin; }
+  .note-properties[data-place="strip"] .property-inspector > .property-inspector-inherited:not([open]) { grid-column: 2; order: 1; }
+  .note-properties[data-place="strip"] .property-inspector > .property-inspector-none { grid-column: 1; order: 0; padding-block: calc(2 * var(--space)); }
   .note-properties[data-place="strip"] .property-inspector-list > .property-inspector-row { position: static; flex: 0 0 auto; width: max-content; min-width: var(--cell); max-width: 22rem; box-shadow: 1px 0 var(--line); }
   .note-properties[data-place="strip"] .property-inspector-row:has(.property-inspector-link-picker) { min-width: var(--cell-list); }
   .note-properties[data-place="strip"] .property-inspector-list .property-inspector-list-editor { position: static; flex-wrap: nowrap; }
   .note-properties[data-place="strip"] .property-inspector-list .property-inspector-link-picker { position: static; }
-  .note-properties[data-place="strip"] .property-inspector-list .property-inspector-link-options { inset: auto auto 100%; width: 14rem; }
+  /* At the start of the strip: over its own box, the list would go off the note as the boxes scroll. */
+  .note-properties[data-place="strip"] .property-inspector-list .property-inspector-link-options { inset: auto auto 100% 0; width: min(18rem, 100%); }
   .note-properties[data-place="strip"] .property-inspector-list > .property-inspector-row > .property-inspector-key { grid-area: 1 / 1; }
   .note-properties[data-place="strip"] .property-inspector-define { position: static; grid-area: 1 / 1; justify-self: end; margin-inline-end: var(--space); min-height: 0; line-height: 1.2; }
   .note-properties[data-place="strip"] .property-inspector > :is(.property-inspector-diagnostics, .property-inspector-message, .property-inspector-new, .property-inspector-transitions) { padding-block: calc(1.5 * var(--space)); }

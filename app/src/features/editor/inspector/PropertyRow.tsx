@@ -1,4 +1,4 @@
-import { onCleanup, Show, type Setter } from "solid-js";
+import { onCleanup, onMount, Show } from "solid-js";
 import { plainLinks } from "../properties";
 import { DefineButton } from "./DefineButton";
 import type { FieldControls } from "./fieldControls";
@@ -13,12 +13,11 @@ export function PropertyRow(componentProps: {
   inspector: Inspector;
   writes: Writes;
   controls: FieldControls;
-  setListDraftValues: Setter<Record<string, string>>;
 }) {
   const { props, busy } = componentProps.inspector;
   const { transferField } = componentProps.writes;
-  const { control } = componentProps.controls;
-  const { id, setListDraftValues } = componentProps;
+  const { control, place } = componentProps.controls;
+  const { id } = componentProps;
   let last = componentProps.rows.get(id)!;
   const row = () => (last = componentProps.rows.get(id) ?? last);
   const value = () => row().value;
@@ -27,8 +26,11 @@ export function PropertyRow(componentProps: {
   onCleanup(() => {
     // A focused field fires change and blur as it is removed; neither may save.
     for (const type of ["change", "blur"]) element.addEventListener(type, (event) => event.stopPropagation(), true);
-    setListDraftValues((values) => Object.fromEntries(Object.entries(values).filter(([key]) => !key.startsWith(`${field.key}:`))));
+    const next = [...componentProps.rows.values()].find((other) => other.field.key === field.key);
+    const item = (from: DirectInspectorRow | undefined, index: number) => JSON.stringify((from?.value?.value as unknown[] | undefined)?.[index]);
+    place.letGo(element, field.key, (index) => item(last, index) === item(next, index));
   });
+  onMount(() => place.takeUp(element, field.key));
   const body = readonly
     ? <span class="property-inspector-value" title={textValue(value()?.value)}>{plainLinks(textValue(value()?.value))}</span>
     : control(field, value, slot);

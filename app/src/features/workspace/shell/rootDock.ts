@@ -48,7 +48,7 @@ export function mountRootDock(shell: HTMLDivElement, root: HTMLDivElement, deps:
   const { isDockFolded, setDockFolded } = deps.docks;
   const { createComponentFor } = deps.moves;
   const { cancelLayoutWrite, scheduleLayoutWrite } = deps.writes;
-  const { showProblems, onShowPanel, onFill, onFold, onSide } = deps.commands;
+  const { showProblems, onShowPanel, onPanelsClosed, onReopen, onFill, onFold, onSide } = deps.commands;
   const { activePanelsByGroup, activePanelRevisionsByGroup, nextActivePanelRevision, rememberActivePanels } = deps.panels;
 
   const detachTransitionRoot = attachWorkspaceTransitionRoot(shell);
@@ -81,6 +81,8 @@ export function mountRootDock(shell: HTMLDivElement, root: HTMLDivElement, deps:
   window.addEventListener("workspace:forget-sizes", onForgetSizes);
   window.addEventListener("problems:show", showProblems);
   window.addEventListener("panel:show", onShowPanel);
+  window.addEventListener("panel:closed", onPanelsClosed);
+  window.addEventListener("panel:reopen", onReopen);
   window.addEventListener("workspace:fill", onFill);
   window.addEventListener("workspace:fold", onFold);
   window.addEventListener("workspace:side", onSide);
@@ -242,6 +244,8 @@ export function mountRootDock(shell: HTMLDivElement, root: HTMLDivElement, deps:
     window.removeEventListener("workspace:forget-sizes", onForgetSizes);
     window.removeEventListener("problems:show", showProblems);
     window.removeEventListener("panel:show", onShowPanel);
+    window.removeEventListener("panel:closed", onPanelsClosed);
+    window.removeEventListener("panel:reopen", onReopen);
     window.removeEventListener("workspace:fill", onFill);
     window.removeEventListener("workspace:fold", onFold);
     window.removeEventListener("workspace:side", onSide);

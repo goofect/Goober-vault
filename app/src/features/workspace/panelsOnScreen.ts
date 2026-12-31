@@ -18,6 +18,12 @@ export function markPanelOnScreen(kind: StandalonePanel) {
   onCleanup(() => add(kind, -1));
 }
 
+/** Whether a panel the layout declares has been closed. */
+export const panelsClosed = () => !window.dispatchEvent(new CustomEvent("panel:closed", { cancelable: true }));
+
+/** Puts every closed panel back where the layout has it. */
+export const reopenPanels = () => void window.dispatchEvent(new CustomEvent("panel:reopen"));
+
 /** Asks the workbench to bring a panel forward. False when there is none to bring. */
 export function bringPanelForward(kind: StandalonePanel): boolean {
   return !window.dispatchEvent(new CustomEvent("panel:show", { cancelable: true, detail: { kind } }));

@@ -5,6 +5,7 @@ import { plainLinks } from "../properties";
 import { isCalendarDate, propertyValue } from "../AddPropertyForm";
 import { controlGap, isDateTime, listItemControlSpec, listItemMatches, propertyLinkInputId, severalLines, textValue, undeclaredItemSpec, type ListItemControlSpec } from "./model";
 import { NoteLinkPicker } from "./NoteLinkPicker";
+import { createKeepPlace } from "./keepPlace";
 import type { Inspector } from "./types";
 import type { Writes } from "./writes";
 
@@ -29,9 +30,11 @@ const incomplete = (input: HTMLInputElement | HTMLSelectElement) => input.validi
 
 /** The control for each value type, for a property that is set, empty, or a list. */
 export function createFieldControls(inspector: Inspector, writes: Writes, drafts: ControlDrafts) {
-  const { props, data, busy, setMessage } = inspector;
+  const { props, data, setMessage } = inspector;
   const { writeField, writeListItem, removeListItem } = writes;
   const { slotDrafts, setSlotDrafts, addingListItems, setAddingListItems, listDraftValues, setListDraftValues } = drafts;
+
+  const place = createKeepPlace(setListDraftValues);
 
   const notSaved = (key: string, why: string) => setMessage(`${key} was not saved: ${why}`);
   const notANumber = (key: string, raw: string) => notSaved(key, `“${raw}” is not a number.`);
@@ -42,26 +45,32 @@ export function createFieldControls(inspector: Inspector, writes: Writes, drafts
     target: PropertyTarget,
   ) {
     const raw = input.value;
-    if (field.value_type === "list" || props.disabled() || busy()) return;
+    if (field.value_type === "list" || props.disabled()) return;
     if (incomplete(input)) return void notSaved(field.key, "the date is not complete.");
     if (raw === "") return;
     const next = field.value_type === "number" ? numberIn(raw) : raw;
     if (next === undefined) return void notANumber(field.key, raw);
-    void writeField(field, undefined, next, target);
+    place.commitOnce(input, () => writeField(field, undefined, next, target));
   }
 
   function slotControl(field: PropertyInspectorData["fields"][number], target: PropertyTarget) {
     if (field.value_type === "list") return listSlotControl(field, target);
-    const disabled = () => props.disabled() || busy();
+    const disabled = () => props.disabled();
     const draft = () => slotDrafts()[field.key] ?? "";
     const setDraft = (raw: string) => setSlotDrafts((drafts) => ({ ...drafts, [field.key]: raw }));
-    const leave = (event: FocusEvent & { currentTarget: HTMLInputElement | HTMLSelectElement }) => {
+    const leave = (event: { currentTarget: HTMLInputElement | HTMLSelectElement }) => {
       commitSlot(field, event.currentTarget, target);
     };
-    const enter = (event: KeyboardEvent & { currentTarget: HTMLInputElement | HTMLSelectElement }) => {
+    const chosen = (event: { currentTarget: HTMLSelectElement }) => {
+      const select = event.currentTarget;
+      const next = field.value_type === "boolean" && !field.enum_values.length ? select.value === "true" : field.enum_values[Number(select.value)];
+      if (select.value !== "" && next !== undefined) place.commitOnce(select, () => writeField(field, undefined, next, target));
+    };
+    /** Enter saves and keeps the focus where it is. */
+    const enter = <T extends HTMLElement>(save: (event: { currentTarget: T }) => void) => (event: KeyboardEvent & { currentTarget: T }) => {
       if (event.key === "Enter") {
         event.preventDefault();
-        event.currentTarget.blur();
+        save(event);
       }
     };
     if (field.value_type === "link" || field.relation_cardinality === "one") {
@@ -88,13 +97,8 @@ export function createFieldControls(inspector: Inspector, writes: Writes, drafts
           value={draft()}
           disabled={disabled()}
           onChange={(event) => setDraft(event.currentTarget.value)}
-          onBlur={(event) => {
-            const index = Number(event.currentTarget.value);
-            if (event.currentTarget.value !== "" && Number.isInteger(index) && field.enum_values[index] !== undefined) {
-              void writeField(field, undefined, field.enum_values[index], target);
-            }
-          }}
-          onKeyDown={enter}
+          onBlur={chosen}
+          onKeyDown={enter(chosen)}
         >
           <option value="">Choose…</option>
           <For each={field.enum_values}>{(option, index) => <option value={String(index())}>{textValue(option)}</option>}</For>
@@ -110,12 +114,8 @@ export function createFieldControls(inspector: Inspector, writes: Writes, drafts
           value={draft()}
           disabled={disabled()}
           onChange={(event) => setDraft(event.currentTarget.value)}
-          onBlur={(event) => {
-            if (event.currentTarget.value !== "") {
-              void writeField(field, undefined, event.currentTarget.value === "true", target);
-            }
-          }}
-          onKeyDown={enter}
+          onBlur={chosen}
+          onKeyDown={enter(chosen)}
         >
           <option value="">Choose…</option>
           <option value="true">True</option>
@@ -138,7 +138,7 @@ export function createFieldControls(inspector: Inspector, writes: Writes, drafts
         disabled={disabled()}
         onInput={(event) => setDraft(event.currentTarget.value)}
         onBlur={leave}
-        onKeyDown={enter}
+        onKeyDown={enter(leave)}
       />
     );
   }
@@ -154,16 +154,24 @@ export function createFieldControls(inspector: Inspector, writes: Writes, drafts
     onDraftSaved?: () => void,
   ) {
     const label = `${field.key}${draftKeyPrefix ? " transition input" : ""} item ${index + 1}`;
-    const disabled = () => props.disabled() || busy() || field.storage === "app" && data()?.properties.find((property) => property.key === field.key)?.conflicted === true;
-    const valueKey = draftKeyPrefix ?? `${field.key}:${index}`;
+    const disabled = () => props.disabled() || field.storage === "app" && data()?.properties.find((property) => property.key === field.key)?.conflicted === true;
+    const valueKey = draftKeyPrefix ?? `${field.key}:${draft ? "new" : index}`;
     const finishDraft = (saved: boolean) => {
       if (!saved && !draft) setListDraftValues(({ [valueKey]: _refused, ...values }) => values);
       if (!saved || !draft) return;
-      if (onDraftSaved) onDraftSaved();
-      else setAddingListItems((values) => ({ ...values, [field.key]: false }));
+      if (onDraftSaved) return onDraftSaved();
+      // The box for the new item goes, unless the next one is being typed there. The button that opens another takes its focus.
+      const box = document.activeElement;
+      if (box?.hasAttribute("data-empty-slot") && box.getAttribute("aria-label")?.startsWith(`${field.key} item `)) {
+        if (place.unsentItem(box)) return;
+        box.closest(".property-inspector-list-editor")?.querySelector<HTMLElement>(".property-inspector-add-item")?.focus();
+      }
+      setListDraftValues(({ [valueKey]: _saved, ...values }) => values);
+      setAddingListItems((values) => ({ ...values, [field.key]: false }));
     };
     const currentText = () => listDraftValues()[valueKey] ?? (draft ? "" : textValue(item));
     const input = (event: InputEvent & { currentTarget: HTMLInputElement }) => {
+      place.typing(event.currentTarget, valueKey);
       setListDraftValues((values) => ({ ...values, [valueKey]: event.currentTarget.value }));
     };
     const numeric = spec.kind === "number" || spec.kind === "integer";
@@ -183,12 +191,16 @@ export function createFieldControls(inspector: Inspector, writes: Writes, drafts
         return;
       }
       if (!draft && JSON.stringify(next) === JSON.stringify(item)) return;
-      void commit(next).then(finishDraft);
+      place.commitOnce(box, () => commit(next).then((saved) => {
+        finishDraft(saved);
+        return saved;
+      }));
     };
     const enter = (event: KeyboardEvent & { currentTarget: HTMLInputElement }) => {
       if (event.key === "Enter") {
         event.preventDefault();
-        event.currentTarget.blur();
+        if (draftKeyPrefix) event.currentTarget.blur();
+        else commitTyped(event.currentTarget);
       }
     };
 
@@ -341,26 +353,26 @@ export function createFieldControls(inspector: Inspector, writes: Writes, drafts
               item,
               index(),
               false,
-              (next) => writeListItem(field, index(), next, target, typedSpec),
+              (next) => writeListItem(field, index(), next, target, typedSpec, items),
             )}
             <button
               class="property-inspector-remove-item"
               type="button"
               aria-label={`Remove ${field.key} item ${index() + 1}`}
-              disabled={props.disabled() || busy()}
-              onClick={() => void removeListItem(field, index(), target)}
+              disabled={props.disabled()}
+              onClick={() => void removeListItem(field, index(), target, items)}
             ><CloseIcon aria-hidden="true" /></button>
           </div>
         )}</For>
         <Show when={addingListItems()[field.key]}>
           {listItemControl(field, typedSpec, null, items.length, true, async (next) =>
-            value ? writeListItem(field, items.length, next, target, typedSpec)
+            value ? writeListItem(field, items.length, next, target, typedSpec, items)
               : writeField(field, undefined, [next], target))}
         </Show>
         <button
           class="property-inspector-add-item"
           type="button"
-          disabled={props.disabled() || busy()}
+          disabled={props.disabled()}
           aria-label={`Add to ${field.key}`}
           title={`Add to ${field.key}`}
           onClick={({ currentTarget: button }) => {
@@ -378,7 +390,7 @@ export function createFieldControls(inspector: Inspector, writes: Writes, drafts
     if (!snapshot) return null;
     if (slot) return slotControl(field, snapshot.target);
     const current = createMemo(() => value()?.value ?? null);
-    const disabled = () => props.disabled() || busy() || field.storage === "app" && value()?.conflicted === true;
+    const disabled = () => props.disabled() || field.storage === "app" && value()?.conflicted === true;
     const change = (next: unknown) => writeField(field, value(), next, snapshot.target);
     /** A refused write must not leave the control showing what was not saved. */
     const save = (next: unknown, restore: () => void) => void change(next).then((saved) => { if (!saved) restore(); });
@@ -494,6 +506,9 @@ export function createFieldControls(inspector: Inspector, writes: Writes, drafts
       return <input class="property-inspector-control" type="checkbox" aria-label={label} checked={current() === true} disabled={disabled()} onChange={({ currentTarget: box }) => save(box.checked, () => { box.checked = current() === true; })} />;
     }
 
+    // What is being typed stays when the value saved before it is read back.
+    let typing: HTMLInputElement | undefined;
+    const shown = createMemo((before: string) => typing && typing === document.activeElement ? before : textValue(current()), "");
     // A date control given a value it cannot hold shows none, so the value is shown as text.
     const type = gap !== null ? "text" : field.value_type === "date" ? "date" : field.value_type === "datetime" ? "datetime-local" : "text";
     return marked(
@@ -503,11 +518,13 @@ export function createFieldControls(inspector: Inspector, writes: Writes, drafts
         inputMode={field.value_type === "number" ? "decimal" : undefined}
         aria-label={label}
         aria-invalid={gap ? "true" : undefined}
-        value={textValue(current())}
+        value={shown()}
         min={field.minimum ?? undefined}
         max={field.maximum ?? undefined}
         disabled={disabled()}
+        onInput={(event) => { typing = event.currentTarget; }}
         onChange={({ currentTarget: input }) => {
+          typing = undefined;
           const restore = () => { input.value = textValue(current()); };
           if (incomplete(input)) return void notSaved(field.key, "the date is not complete.");
           // Text typed where a date control could not be used must still be of the type.
@@ -531,7 +548,7 @@ export function createFieldControls(inspector: Inspector, writes: Writes, drafts
     );
   }
 
-  return { control, listItemControl };
+  return { control, listItemControl, place };
 }
 
 export type FieldControls = ReturnType<typeof createFieldControls>;

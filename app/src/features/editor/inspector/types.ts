@@ -8,13 +8,20 @@ export interface Props {
   line: number | null;
   target?: PropertyTarget;
   indexVersion: number;
+  /** The values cannot be changed. A save under way does not count: a control keeps the focus through it. */
   disabled: () => boolean;
+  /** The note is being written: an edit made now waits for it. */
+  saving?: () => boolean;
+  /** The note was written and these rows still show it as it was at `shown`: an edit waits for the new ones. */
+  behind?: (shown: PropertyInspectorData["revision"]) => boolean;
   onDiagnostics?: (diagnostics: PaneDiagnostic[]) => void;
   onEditInSource?: () => void;
   /** The keys in the order the note holds them. Rows that no type declares follow it. */
   keyOrder?: () => string[];
   /** In a note: what comes from elsewhere starts folded. */
   compact?: boolean;
+  /** Each part scrolls by itself, so one that holds only words is a stop for the Tab key. */
+  scrolls?: boolean;
   /** Opens "Define a relation"; absent where definitions cannot be written. */
   onDefineRelation?: (name: string) => void;
   applyMarkdownPatch: (

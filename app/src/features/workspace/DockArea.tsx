@@ -8,6 +8,7 @@ import { runWorkspaceTransition, skipWorkspaceTransition } from "./workspaceTran
 import { frameTask } from "./frameTask";
 import { installSplitKeyboardResize } from "./splitKeyboardResize";
 import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, ChevronUpIcon, FileIcon, FilesIcon, FolderIcon, FolderOpenIcon, ImageIcon, NewFolderIcon, NewNoteIcon, NoteIcon, SearchIcon, TagIcon, TrashIcon } from "../icons";
+import { reopenPanels } from "./panelsOnScreen";
 import { nameTabs } from "./tabHooks";
 
 const theme: DockviewTheme = { name: "workspace", className: "workspace-theme", gap: 0, dndTabIndicator: "line" };
@@ -330,7 +331,12 @@ export function DockArea(props: DockAreaProps) {
 
   const focusPanel = (panelId: string, event: MouseEvent) => {
     const selectedPanel = api()?.getPanel(panelId);
-    if (!selectedPanel) return;
+    if (!selectedPanel) {
+      // The strip still names a panel that was closed.
+      if (props.folded) props.onFoldChange(props.dock.id, false);
+      reopenPanels();
+      return;
+    }
     const groupId = selectedPanel.group.id;
     const revision = nextActivePanelRevision(groupId);
     const activatePanel = () => {
