@@ -2,8 +2,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 // @ts-expect-error Vitest provides Node's built-in filesystem module at test runtime.
 import { readFileSync } from "node:fs";
+import { createRoot } from "solid-js";
 import { render } from "solid-js/web";
 import { host, type ThemeLoad } from "../../host";
+import { onAppearanceChange } from "../../state/appearance";
 import { applyTheme, applyThemeForGeneration, dressOf, loadActiveTheme } from "./apply";
 import { ThemeDiagnostics } from "./ThemeDiagnostics";
 import "../../styles/tokens.css";
@@ -58,6 +60,19 @@ describe("active theme application", () => {
 
     applyTheme(theme("paper", { "--accent": "#2b5b84" }));
     expect(document.documentElement.dataset.themeParts).toBeUndefined();
+  });
+
+  it("flags the words a theme chooses, and has the long lists measure their rows again", () => {
+    const measure = vi.fn();
+    const stop = createRoot((dispose) => { onAppearanceChange(measure); return dispose; });
+    applyTheme(theme("paper", { "--lines": "ruled", "--chosen-mark": "underline", "--row-height": "26px" }));
+    expect(document.documentElement.dataset.materials?.split(" ").sort()).toEqual(["chosen-mark-underline", "lines-ruled"]);
+    expect(measure).toHaveBeenCalledTimes(1);
+
+    applyTheme(null);
+    expect(document.documentElement.dataset.materials).toBeUndefined();
+    expect(measure).toHaveBeenCalledTimes(2);
+    stop();
   });
 
   it("gives a theme's light and dark colors each to their own appearance", () => {

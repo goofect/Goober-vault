@@ -90,6 +90,17 @@ describe("declared layout projection", () => {
     expect(params.match(/"properties"/g)?.length).toBe(1);
   });
 
+  it("gives the file tree the buttons its layout names, and none otherwise", () => {
+    const files = { kind: "file_tree", id: "files", name: "Files", raw: {} } as LayoutPanelEntry;
+    const items = (entry: LayoutPanelEntry) => {
+      const projected = projectLayoutToDockview(layoutDocument({ node_type: "tabs", id: "root", panels: [entry] }), 1000, 600);
+      if (!projected.ok) throw new Error("The layout was not projected.");
+      return projected.layout.panels.files!.params?.items;
+    };
+    expect(items({ ...files, items: [{ command: "new-note" }] } as LayoutPanelEntry)).toEqual([{ command: "new-note" }]);
+    expect(items(files)).toBeUndefined();
+  });
+
   it("hashes kind-specific panel bindings deterministically for device-local settings", () => {
     const first = panelStateHash("table", { folder: "/", tag: "Alpha" }, false, null, null);
     expect(first).toMatch(/^[0-9a-f]{16}$/);

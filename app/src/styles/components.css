@@ -133,7 +133,12 @@
     @apply flex flex-1 min-w-0 items-center gap-2 px-2 bg-transparent font-semibold text-left border-0 rounded-md cursor-pointer;
     height: var(--row-height);
   }
+  /* The layout's own buttons may be many, so they go on below and leave the folder's name room. */
+  .sidebar-head[data-own-buttons] { @apply flex-wrap; }
+  .sidebar-head[data-own-buttons] > .vault-switch { min-width: calc(16 * var(--space)); }
   .vault-switch-name { @apply flex-1 truncate; unicode-bidi: plaintext; }
+  /* A button the layout words itself. */
+  .sidebar-head > button:not(.vault-switch, .icon-button) { @apply px-2 border-0 rounded-sm text-base cursor-pointer; min-height: var(--control-size); }
   .vault-switch::before { content: ""; display: var(--ornament-lead); flex: none; width: calc(5 * var(--space)); height: calc(5 * var(--space)); background: var(--ornament-mark); clip-path: var(--burst); }
   .vault-switch .lucide { @apply text-fg-muted; }
   @media (any-hover: hover) { .vault-switch:hover { background: var(--selection); } }

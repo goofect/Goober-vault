@@ -2262,7 +2262,7 @@ A person MUST be able to choose a look for one space of a layout without writing
 
 A layout MUST be able to hold a row of buttons (`buttons`) and a line of text (`heading`). A button MUST run one command from the registry or go to one layout, and MUST say so when that command or layout does not exist. Which buttons there are and what they say MUST come only from the layout file. Pressing one MUST NOT take the focus from what the command acts on. While Arrange is open a button MUST NOT be pressable. Arrange MUST offer both without editing JSON, and a space drawn too thin to stretch MUST keep its size, so that a thin strip can hold them.
 
-- **Done when:** `ButtonsPanel.test.tsx` (with "cannot be pressed while Arrange is open"), "puts a heading and buttons in a space, and says what they do", "keeps the size of a space drawn too thin to stretch", and `buttons_and_a_heading_are_panels_and_a_bad_button_is_reported` pass.
+- **Done when:** `ButtonsPanel.test.tsx` (with "cannot be pressed while Arrange is open"), "puts a heading and buttons in a space, and says what they do", "keeps the size of a space drawn too thin to stretch", "changes the buttons beside the folder's name, starting from the app's own", "shows the buttons the layout names in their place, and no new note in a read-only folder", `buttons_and_a_heading_are_panels_and_a_bad_button_is_reported`, and `the_buttons_beside_the_folder_name_come_from_the_layout` pass.
 - **Approval:** approved
 - **Basis:** INV-OPEN-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#layouts)
@@ -2271,7 +2271,7 @@ A layout MUST be able to hold a row of buttons (`buttons`) and a line of text (`
 
 The look built into the app MUST be plain: neutral surfaces, one accent, the device's own typefaces, and no marks or glow. It MUST exist in light and dark with the contrast of `REQ-WRK-13`, and text selected in a note MUST keep that contrast. The typefaces the app ships for themes and looks to name MUST ship with their licenses and MUST NOT be fetched. A mark that color alone would carry MUST have a shape or a weight as well. A theme, a look, or the vault's own CSS MUST be able to replace all of it, and a typeface chosen for a note or for all notes MUST reach the headings too.
 
-- **Done when:** `tokens.test.mjs`, "takes its color from the theme, with the keyboard in the note or elsewhere" in `selection.test.ts`, `contrast_reference_matches_the_shipped_light_and_dark_tokens`, `a_font_only_theme_uses_the_readable_shipped_base_palette`, and "carries the tags of rules and the note's own look, and says when the look sets colors or a typeface" in `Editor.test.tsx` pass.
+- **Done when:** `tokens.test.mjs`, "takes its color from the theme, with the keyboard in the note or elsewhere" in `selection.test.ts`, `contrast_reference_matches_the_shipped_light_and_dark_tokens`, `a_font_only_theme_uses_the_readable_shipped_base_palette`, `a_theme_sets_heights_small_corners_lines_and_marks`, "flags the words a theme chooses, and has the long lists measure their rows again" in `apply.test.ts`, and "carries the tags of rules and the note's own look, and says when the look sets colors or a typeface" in `Editor.test.tsx` pass.
 - **Approval:** approved
 - **Basis:** INV-OPEN-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#the-built-in-look)

@@ -5,6 +5,7 @@ import { For, Match, Switch } from "solid-js";
 import { commandsForCurrentWorkspace } from "../../commands";
 import type { LayoutButton, LayoutLine, NotePropertiesPlace } from "../../host";
 import { state } from "../../state/vault";
+import { SIDEBAR_BUTTONS } from "../sidebar/sidebarState";
 import type { Item } from "./arrangeTree";
 import { ORNAMENTS } from "./contents";
 import { ColorField } from "../looks/ColorField";
@@ -59,6 +60,9 @@ export function PieceEditor(props: { item: Item; change: (panel: Panel) => void 
       </Match>
       <Match when={props.item.panel.kind === "ornament"}>
         <OrnamentOptions panel={props.item.panel} change={props.change} />
+      </Match>
+      <Match when={props.item.panel.kind === "file_tree"}>
+        <ButtonList item={props.item} change={props.change} legend="Buttons beside the folder's name" unset={SIDEBAR_BUTTONS} />
       </Match>
       <Match when={props.item.panel.kind === "buttons"}>
         <ButtonList item={props.item} change={props.change} />
@@ -170,8 +174,9 @@ function PropertiesPlace(props: { item: Item; change: (panel: Panel) => void }) 
   );
 }
 
-function ButtonList(props: { item: Item; change: (panel: Panel) => void }) {
-  const items = () => (Array.isArray(props.item.panel.items) ? props.item.panel.items : []) as Array<LayoutButton & Panel>;
+function ButtonList(props: { item: Item; change: (panel: Panel) => void; legend?: string; unset?: readonly LayoutButton[] }) {
+  // `unset` is what is shown while the panel names no buttons of its own.
+  const items = () => (Array.isArray(props.item.panel.items) ? props.item.panel.items : props.unset ?? []) as Array<LayoutButton & Panel>;
   const write = (next: readonly Panel[]) => props.change({ ...props.item.panel, items: next });
   const put = (index: number, by: (button: Panel) => Panel) => write(items().map((each, at) => at === index ? by(each) : each));
   const commands = () => [...commandsForCurrentWorkspace()].sort((left, right) => left.title.localeCompare(right.title));
@@ -184,7 +189,7 @@ function ButtonList(props: { item: Item; change: (panel: Panel) => void }) {
   });
   return (
     <fieldset class="arrange-buttons">
-      <legend>Buttons</legend>
+      <legend>{props.legend ?? "Buttons"}</legend>
       {/* By place, so that typing in one row does not make the row anew. */}
       <For each={items().map((_, index) => index)}>
         {(index) => {

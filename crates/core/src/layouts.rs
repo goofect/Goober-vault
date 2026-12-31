@@ -502,6 +502,10 @@ pub enum LayoutPanelEntry {
     FileTree {
         id: String,
         name: String,
+        /// The buttons beside the folder's name. Absent means the app's own (REQ-WRK-32).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        items: Option<Vec<LayoutButton>>,
         #[ts(type = "unknown")]
         raw: Value,
     },

@@ -28,7 +28,7 @@ For screen readers, the workspace's centre is the page's one main landmark and h
 
 A list that cannot be read, such as the tags or the notes in "Go to note", says why instead of looking empty. The Problems panel announces loading only before a list's first reply.
 
-**Lists that stand alone.** `file_tree` is the whole sidebar: the folder's name with buttons for a new note (left out of a read-only folder) and the command palette, then search, files, tags and outline. A layout may also give `search`, `tags`, `outline` or `links` a panel of its own (`REQ-WRK-27`). The sidebar then leaves that list out, and the open note leaves "Linked from" out while a `links` panel is on screen. Closing the panel puts it back. Search results show in the `search` panel, or else in the sidebar, or else in the `tags` panel. `outline` and `links` follow the same note as a following panel. "Search the folder", "Show tags" and "Show outline" bring the list's own panel forward when there is one.
+**Lists that stand alone.** `file_tree` is the whole sidebar: the folder's name with buttons for a new note (left out of a read-only folder) and the command palette, then search, files, tags and outline. `items`, written as in a `buttons` panel, names other buttons for that place, and `[]` leaves none (`REQ-WRK-32`). An `items` that is not a list is reported as `layout_button_invalid`, and the app's own two are shown. A layout may also give `search`, `tags`, `outline` or `links` a panel of its own (`REQ-WRK-27`). The sidebar then leaves that list out, and the open note leaves "Linked from" out while a `links` panel is on screen. Closing the panel puts it back. Search results show in the `search` panel, or else in the sidebar, or else in the `tags` panel. `outline` and `links` follow the same note as a following panel. "Search the folder", "Show tags" and "Show outline" bring the list's own panel forward when there is one.
 
 **Buttons and headings.** Two small pieces hold no notes (`REQ-WRK-32`):
 
@@ -104,6 +104,8 @@ Arrange shows the window as a plan and lets you draw the layout (`REQ-WRK-26`). 
 | Drag a line | Only the spaces that touch it change size. Pushed all the way over, it removes a space |
 | Drag a name onto another space | The two swap |
 | Click a space | Choose its panels (an icon each) and saved views, divide it into 2, 3 or 4, swap it or remove it. What can be done to it is at the top of the panel |
+| Change the buttons in the panel of a space with "Files" | They show beside the folder's name (`REQ-WRK-32`) |
+| Choose "Edit theme" in the layout's menu | Arrange closes and the theme editor opens (`REQ-WRK-55`) |
 | Choose a small page in a note's space | The note's properties go where the page shows them (`REQ-WRK-41`) |
 | Choose "Float over the window" in a space's panel | What the space holds lies over the window where the space was, and a neighbor takes the room (`REQ-WRK-43`) |
 | Choose "Float a piece" | A new empty piece appears in the middle, or a step aside from a piece already there |
@@ -330,6 +332,11 @@ Three things change how the app looks, from broad to narrow:
    | `--font-text`, `--font-ui`, `--font-heading`, `--font-code` | A CSS family list |
    | `--text-size` | Up to 14 px |
    | `--radius`, `--border-width` | 0 to 48 px; 0 to 8 px |
+   | `--radius-small` | 0 to 48 px, for rows, tabs and fields. Half of `--radius` when left out |
+   | `--row-height`, `--bar-height` | 22 to 44 px, a row in a list; 40 to 72 px, the bars at the top. Compact density makes both smaller |
+   | `--lines` | `ruled` for lines around the window, under the top bars, and in tables and boards; or `none` |
+   | `--chosen-mark` | `fill`, or `underline` for a line under the chosen tab, side view and note |
+   | `--link-style` | `accent`, or `text` for links in the text's color with a thick line under them |
    | `--space-unit` | 3 to 6 px, the step every gap is a multiple of |
    | `--frame-gap`, `--pane-gap` | 0 to 48 px around the window; 0 to 32 px between spaces |
    | `--shadow-size`, `--shadow-style` | 0 to 32 px; `soft` or `hard` (a solid offset) |
@@ -405,7 +412,7 @@ The look built into the app is plain (`REQ-WRK-33`): neutral surfaces, an indigo
 - **Lines.** No margin (`--frame-gap`) or line goes around the window or under the top bars, and a faint line (`--border-subtle`) sets the side columns and the status bar apart. Cards and popups have round corners (`--radius`), rows, tabs and fields smaller ones (`--radius-small`), and only what floats has a shadow (`--shadow`). The side columns are on `--surface-elevated` and popups on `--surface-overlay`. The folder's name, the note's path, and the head of a properties panel share one height, `--bar-height`. The open note, the chosen side view and the open tab sit on a filled pill and are bold. A button, field, list or tick box that nothing else styles takes the theme's line, corners, colors and accent, so the system does not draw its own.
 - **Typefaces.** IBM Plex Mono and Poppins ship with the app under the SIL Open Font License 1.1, for a theme or a look to name; the license texts are in `font-licenses.txt` beside the app's page. The built-in look uses the device's own typefaces.
 - **The mark.** A theme draws one with `--ornament-shape`. `--ornament` is for shapes and lines and never for text, since it need not reach 4.5:1. The open note is bold, with the mark, where there is one, in place of its icon. A link in a note is in the accent with a faint line under it, and one that names no file has a dashed line (except in a table cell). Tables have rules between rows only.
-- **Changing it.** A theme that sets `--color-accent` moves the mark along with it, and one that sets `--font-text` moves the headings along with the text, as does a look with its own typeface. A look with its own colors draws the mark in a color near its own text.
+- **Changing it.** A theme can put back the lines (`--lines`), mark what is chosen with a line in place of the pill (`--chosen-mark`), draw links in the text's color (`--link-style`), and set the heights and small corners, in its file or in "Edit theme". A theme that sets `--color-accent` moves the mark along with it, and one that sets `--font-text` moves the headings along with the text, as does a look with its own typeface. A look with its own colors draws the mark in a color near its own text.
 
 ### A look for one note
 

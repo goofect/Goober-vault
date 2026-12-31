@@ -85,6 +85,21 @@ describe("sidebar view tabs", () => {
     setState("readOnly", false);
   });
 
+  it("shows the buttons the layout names in their place, and no new note in a read-only folder", () => {
+    setState({ info: { name: "Vault", root: "/v", note_count: 0, scan_ms: 0 } as never, entries: [] });
+    const names = () => [...root.querySelectorAll(".sidebar-head > button:not(.vault-switch)")]
+      .map((button) => button.getAttribute("aria-label") ?? button.textContent);
+    mount(() => <Sidebar buttons={[{ command: "palette.open" }, { command: "new-note", label: "Add" }, { command: "toggle-sidebar", label: "Hide" }]} />);
+    expect(names()).toEqual(["Open command palette", "Add", "Hide"]);
+    setState("readOnly", true);
+    expect(names()).toEqual(["Open command palette", "Hide"]);
+    setState("readOnly", false);
+    dispose!();
+    root.remove();
+    mount(() => <Sidebar buttons={[]} />);
+    expect(names()).toEqual([]);
+  });
+
   it("ties each tab to one panel named by the chosen tab (REQ-EDT-02)", () => {
     setState({ info: { name: "Vault", root: "/v", note_count: 0, scan_ms: 0 } as never, sidebarView: "files", entries: [], current: null });
     mount(() => <Sidebar />);

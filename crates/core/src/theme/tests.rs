@@ -2127,6 +2127,54 @@ fn a_theme_says_how_each_part_of_the_window_looks() {
 }
 
 #[test]
+fn a_theme_sets_heights_small_corners_lines_and_marks() {
+    let read = |tokens: &str| {
+        let file = format!(r#"{{"id":"alpha","name":"Alpha","tokens":{{{tokens}}}}}"#);
+        themes(&[("alpha.tokens.json", &file)], Some("alpha"))
+    };
+    let load = read(
+        r#""--row-height":"26px","--bar-height":"52px","--lines":"ruled",
+           "--chosen-mark":"underline","--link-style":"text""#,
+    );
+    let variable = |name: &str| load.css_variables.get(name).map(String::as_str);
+    assert_eq!(
+        variable("--row-height"),
+        Some("calc(26px * var(--density-scale))")
+    );
+    assert_eq!(
+        variable("--bar-height"),
+        Some("calc(52px * var(--density-scale))")
+    );
+    assert_eq!(variable("--lines"), Some("ruled"));
+    assert_eq!(variable("--chosen-mark"), Some("underline"));
+    assert_eq!(variable("--link-style"), Some("text"));
+    // Small corners are half the others, until the theme says.
+    for (tokens, small) in [
+        (r#""--radius":"8px""#, "4px"),
+        (r#""--radius":"8px","--radius-small":"1px""#, "1px"),
+        (r#""--radius-small":"1px","--radius":"8px""#, "1px"),
+    ] {
+        assert_eq!(
+            read(tokens).css_variables["--radius-small"],
+            small,
+            "{tokens}"
+        );
+    }
+    for wrong in [
+        r#""--row-height":"21px""#,
+        r#""--row-height":"45px""#,
+        r#""--bar-height":"39px""#,
+        r#""--bar-height":"73px""#,
+        r#""--radius-small":"49px""#,
+        r#""--lines":"thick""#,
+        r#""--chosen-mark":"none""#,
+        r#""--link-style":"red""#,
+    ] {
+        assert_eq!(read(wrong).theme_id, None, "{wrong}");
+    }
+}
+
+#[test]
 fn a_theme_names_a_background_file_and_how_much_shows() {
     let document = |media: &str, show: &str| super::ThemeDocument {
         id: "alpha".into(),

@@ -11,6 +11,7 @@ import {
   type Direction, type Float, type Item, type PlacedLine, type PlacedSpace, type Rect, type Space, type Tree, type Edge,
 } from "./arrangeTree";
 import { styleThis } from "../looks/looks";
+import { openThemeEditor } from "../theme/editorOpen";
 import { closeArrange, editLayoutJson } from "./arrangeState";
 import { createArrangeSession } from "./arrangeSession";
 import { labelOf, titleOf, type Choice } from "./contents";
@@ -1003,6 +1004,7 @@ export function Arrange() {
             rename={(name) => void session.rename(name)}
             duplicate={() => { setOpen(null); void session.duplicate(); }}
             editJson={() => void session.flush().then(() => editLayoutJson(session.editingId()))}
+            editTheme={() => void session.flush().then(() => { closeArrange(); openThemeEditor(); })}
             remove={() => { setOpen(null); void session.removeLayout(); }}
           />
         </Show>

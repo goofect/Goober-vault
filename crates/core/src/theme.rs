@@ -759,7 +759,9 @@ fn parse_flat_theme(
             "--radius" => {
                 let radius = flat_pixels(name, value, 0.0, MAX_RADIUS_PX)?;
                 shared.insert(name.clone(), format!("{radius}px"));
-                shared.insert("--radius-small".into(), format!("{}px", radius / 2.0));
+                shared
+                    .entry("--radius-small".into())
+                    .or_insert_with(|| format!("{}px", radius / 2.0));
             }
             "--border-width" => {
                 let width = flat_pixels(name, value, 0.0, MAX_BORDER_WIDTH_PX)?;
@@ -853,7 +855,10 @@ fn parse_flat_theme(
                     shared.insert("--ornament-clip".into(), "none".into());
                 }
             }
-            _ => match parts::setting(name, value)?.or(backdrop::setting(name, value)?) {
+            _ => match parts::frame(name, value)?
+                .or(parts::setting(name, value)?)
+                .or(backdrop::setting(name, value)?)
+            {
                 Some(css) => {
                     shared.insert(name.clone(), css);
                 }
