@@ -8265,6 +8265,13 @@ fn obsidian_canvas_imports_as_a_new_view_and_exports_without_replacing_a_file() 
     let second = session.import_canvas("Item map", text).unwrap();
     assert_eq!(first.view.id, "item-map");
     assert_eq!(second.view.id, "item-map-2", "a taken ID is never replaced");
+    for (name, id) in [
+        ("Open entries / Alpha", "open-entries-alpha"),
+        ("··", "canvas"),
+    ] {
+        let named = session.import_canvas(name, text).unwrap();
+        assert_eq!(named.view.id, id, "named as a view saved from a block is");
+    }
     assert_eq!(first.view.kind, crate::views::SavedViewKind::Graph);
     assert_eq!(first.view.canvas.edges.len(), 1);
     let identity = session
