@@ -1,16 +1,6 @@
-//! Effective properties, the inspector, app values and property patches.
+//! The inspector, app values and property patches.
 
 use crate::*;
-
-#[tauri::command]
-pub(crate) async fn property_effective(
-    block_id: String,
-    today: String,
-    state: State<'_, AppState>,
-) -> HostResult<Vec<EffectiveProperty>> {
-    let session = state.session()?;
-    Ok(spawn_blocking(move || session.effective_properties(&block_id, &today)).await??)
-}
 
 #[tauri::command]
 pub(crate) async fn property_inspector(
@@ -22,15 +12,6 @@ pub(crate) async fn property_inspector(
 ) -> HostResult<PropertyInspector> {
     let session = state.session()?;
     Ok(spawn_blocking(move || session.property_inspector(&path, line, target, &today)).await??)
-}
-
-#[tauri::command]
-pub(crate) async fn rule_failure_summaries(
-    today: String,
-    state: State<'_, AppState>,
-) -> HostResult<Vec<notes_core::derivations::RuleFailureSummary>> {
-    let session = state.session()?;
-    Ok(spawn_blocking(move || session.rule_failure_summaries(&today)).await??)
 }
 
 #[tauri::command]
@@ -96,19 +77,6 @@ pub(crate) async fn property_app_resolve(
 }
 
 #[tauri::command]
-pub(crate) async fn property_patch(
-    path: String,
-    base: Revision,
-    target: PropertyTarget,
-    key: String,
-    patch: PropertyPatch,
-    state: State<'_, AppState>,
-) -> HostResult<SaveOutcome> {
-    let session = state.session()?;
-    Ok(spawn_blocking(move || session.patch_property(&path, &base, target, &key, patch)).await??)
-}
-
-#[tauri::command]
 pub(crate) async fn property_patch_preview(
     path: String,
     base: Revision,
@@ -169,17 +137,6 @@ pub(crate) async fn property_move(
 }
 
 #[tauri::command]
-pub(crate) async fn task_toggle(
-    path: String,
-    base: Revision,
-    block_id: String,
-    state: State<'_, AppState>,
-) -> HostResult<SaveOutcome> {
-    let session = state.session()?;
-    Ok(spawn_blocking(move || session.toggle_task(&path, &base, &block_id)).await??)
-}
-
-#[tauri::command]
 pub(crate) async fn property_notes(
     key: String,
     value: Option<String>,
@@ -193,14 +150,4 @@ pub(crate) async fn property_notes(
 pub(crate) async fn property_keys(state: State<'_, AppState>) -> HostResult<Vec<PropertyKey>> {
     let session = state.session()?;
     Ok(spawn_blocking(move || session.property_keys()).await??)
-}
-
-#[tauri::command]
-pub(crate) async fn property_values(
-    key: String,
-    limit: usize,
-    state: State<'_, AppState>,
-) -> HostResult<Vec<String>> {
-    let session = state.session()?;
-    Ok(spawn_blocking(move || session.property_values(&key, limit.min(500))).await??)
 }
