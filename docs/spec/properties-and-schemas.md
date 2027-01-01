@@ -16,7 +16,15 @@ A paragraph made only of `key:: value` lines right after a heading, with no blan
 
 ## Making a type
 
-"Make a type from this note" writes `.notes-app/schemas/<id>.schema.json` with the note's own properties in order, each optional unless ticked as required. The type matches notes where a text property has a value, or notes in a folder. Under the rule the dialog says how many notes match it now, counting this one. It starts from the first text property whose value only this note has, then from the folder if this note is alone in it, and only then from the first text property. Editing a type afterwards means editing its file. The dialog writes with the vault generation it opened in, so the host refuses a save made after another folder opened; opening a folder also closes it. An error is read as the description of the field at fault, or of Save when no field is, and a choice that is unavailable says why. See `REQ-PRP-02`.
+"Make a type from this note" writes `.notes-app/schemas/<id>.schema.json` with the note's own properties in order, each optional unless ticked as required. The type matches notes where a text property has a value, or notes in a folder. Under the rule the dialog says how many notes match it now, counting this one. It starts from the first text property whose value only this note has, then from the folder if this note is alone in it, and only then from the first text property. A type is changed afterwards in [the Schemas section](#the-schemas-section). The dialog writes with the vault generation it opened in, so the host refuses a save made after another folder opened; opening a folder also closes it. An error is read as the description of the field at fault, or of Save when no field is, and a choice that is unavailable says why. See `REQ-PRP-02`.
+
+## The Schemas section
+
+"Schemas" in [Settings](workbench-and-styling.md#settings), or the command "Show schemas", lists every `.json` file in `.notes-app/schemas/` with how many notes it describes now. A file with a problem has a mark, also one that is not JSON. Choosing one opens it, and "New schema" starts an empty one.
+
+The form shows which notes the schema is for, its properties in the order a note shows them, what a new note from it starts with, and under "More" its title, the schemas it extends, and whether it describes notes or blocks. A rule with another test than "is", such as `in` or `all`, is shown as written. Everything else, such as `shapes` and `transitions`, is under "The file itself", which holds the whole text. The form and the text are one draft, so a change in either shows in the other, and members the form does not know stay. The form writes the file with two spaces of indent; line endings stay.
+
+A save is refused when the text is not one JSON object, repeats a member, declares an ID that another file has, or changed on disk since it was read. A new file is named after its ID and never replaces one. Deleting moves the file to `.notes-app/schemas/.deleted/`, says which other declaration files still name it, and changes no note. See `REQ-PRP-24`.
 
 ## Inheritance
 

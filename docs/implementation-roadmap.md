@@ -1137,6 +1137,14 @@ A rule that does not compile MUST be reported once on its file, rules in a depen
 - **Approval:** approved
 - **Detail:** [Properties and schemas](spec/properties-and-schemas.md#computed-properties)
 
+#### REQ-PRP-24: Schemas are seen and changed in the app
+
+Settings MUST list every schema file with how many notes it describes, also one the app cannot read, and MUST let the person add, change and delete one. A save MUST keep the order of the properties and every member the form does not show, and MUST NOT replace a file that changed since it was read. A schema the app could not use MUST be refused. Neither a save nor a delete may change a note, and a deleted file MUST be kept.
+
+- **Done when:** `a_schema_file_is_added_changed_and_listed_as_it_was_written`, `a_schema_the_app_could_not_use_is_refused_and_an_unusable_file_is_listed`, `deleting_a_schema_keeps_the_notes_and_the_file`, `SchemasPanel.test.tsx` pass.
+- **Approval:** approved
+- **Detail:** [Properties and schemas](spec/properties-and-schemas.md#the-schemas-section)
+
 ### ONT: Ontology and relations
 
 #### REQ-ONT-01: Typed links work without setup
@@ -2566,9 +2574,9 @@ A theme MUST be able to name one picture or video of the person's own, kept in `
 - **Basis:** INV-OPEN-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#live-background)
 
-#### REQ-WRK-67: Layout, appearance, the status bar and relations are in one window
+#### REQ-WRK-67: Layout, appearance, the status bar, relations and schemas are in one window
 
-The app MUST offer one Settings window that holds the layout choice, Arrange and the layout file, this device's appearance and theme, where the status bar sits and what it shows, and the folder's relations (`REQ-ONT-41`). It MUST open from the status bar, a key and a command. It MUST NOT keep settings of its own, and MUST NOT name a layout, theme or panel that no file declares.
+The app MUST offer one Settings window that holds the layout choice, Arrange and the layout file, this device's appearance and theme, where the status bar sits and what it shows, and the folder's relations (`REQ-ONT-41`) and schemas (`REQ-PRP-24`). It MUST open from the status bar, a key and a command. It MUST NOT keep settings of its own, and MUST NOT name a layout, theme or panel that no file declares.
 
 - **Done when:** `Settings.test.tsx` and `statusSetting.test.tsx` pass.
 - **Approval:** approved
