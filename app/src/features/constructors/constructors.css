@@ -16,48 +16,6 @@
   outline-offset: calc(var(--space) / 2);
 }
 
-.constructor-picker-options {
-  position: relative;
-  max-height: min(50vh, calc(8 * var(--row-height)));
-  overflow: auto;
-  border: var(--border-width) solid var(--border-subtle);
-  border-radius: var(--radius-small);
-  background: var(--surface-base);
-}
-
-.constructor-picker-options:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: calc(var(--space) / 2);
-}
-
-.constructor-picker-option {
-  position: absolute;
-  inset-inline-start: 0;
-  top: 0;
-  box-sizing: border-box;
-  display: flex;
-  min-height: var(--row-height);
-  align-items: center;
-  padding: 0 calc(2 * var(--space));
-  width: 100%;
-  color: var(--text-primary);
-  cursor: pointer;
-}
-
-.constructor-picker-option > span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.constructor-picker-option[aria-selected="true"] { background: var(--selection); font-weight: 600; }
-.constructor-picker-option[data-active="true"] {
-  outline: var(--border-width) solid var(--accent);
-  outline-offset: calc(-1 * var(--border-width));
-}
-.constructor-picker-canvas { position: relative; width: 100%; }
-
 .constructor-picker-error { color: var(--danger); }
 
 .constructor-picker-actions {
