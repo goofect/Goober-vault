@@ -1,6 +1,7 @@
 /* Settings: tabs down the left, one panel beside them. Loaded with the window. */
 @layer components {
-  .settings { height: min(32rem, calc(100vh - 4rem)); max-height: none; }
+  /* One size for every section, so that the window holds still: room for a relation's form. */
+  .settings { width: min(52rem, calc(100vw - 2rem)); height: min(40rem, calc(100vh - 4rem)); max-height: none; }
   .settings[open] {
     display: grid;
     grid-template: auto 1fr auto / minmax(8rem, max-content) 1fr;
@@ -28,5 +29,8 @@
   .settings-group legend { padding: 0; color: var(--text-secondary); }
   .settings-row { display: flex; flex-wrap: wrap; gap: calc(2 * var(--space)); margin: calc(2 * var(--space)) 0; }
   .settings-hint { margin: 0; color: var(--text-secondary); }
+  /* Relations scroll by themselves. */
+  .settings-panel:has(.relations-panel) { display: flex; flex-direction: column; overflow: hidden; }
+  .settings-panel .relations-panel { flex: 1; min-height: 0; padding-inline: 0; }
   .settings-done { grid-column: 1 / -1; display: flex; justify-content: flex-end; margin-top: calc(3 * var(--space)); }
 }
