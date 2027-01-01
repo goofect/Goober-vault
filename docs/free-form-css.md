@@ -1,8 +1,8 @@
 # From visual tools to free-form CSS
 
-Status: binding companion spec. The roadmap names it (D156): the CSS file and the style maker are step `W2c`. The layout maker, step `W1b`, has been replaced by Arrange. If it disagrees with the roadmap, the roadmap wins and this file is what gets reported as wrong. Agents edit the roadmap only when the task is to update it.
+Status: binding companion spec. The roadmap names it (D156): the CSS file and the style maker are step `W2c`. The layout maker, step `W1b`, has been replaced by the Layout editor. If it disagrees with the roadmap, the roadmap wins and this file is what gets reported as wrong. Agents edit the roadmap only when the task is to update it.
 
-**What is built today** (the `WRK` rows in [status.md](status.md)): Arrange, the theme editor with its settings for spaces, tabs, the status bar and menus, looks for notes and spaces, the core functions that read and write marked blocks, and all of Part B except pictures and fonts from `.notes-app/themes/free-form/`. Those pass the filter, but nothing serves them to the page yet, so use a `data:` URL or an installed font. Not built: a style maker sheet of its own, Show CSS, Edit as CSS, and Hand to the style maker. The text about those is the design, not what the app does now.
+**What is built today** (the `WRK` rows in [status.md](status.md)): the Layout editor, the theme editor with its settings for spaces, tabs, the status bar and menus, looks for notes and spaces, the core functions that read and write marked blocks, and all of Part B except pictures and fonts from `.notes-app/themes/free-form/`. Those pass the filter, but nothing serves them to the page yet, so use a `data:` URL or an installed font. Not built: a style maker sheet of its own, Show CSS, Edit as CSS, and Hand to the style maker. The text about those is the design, not what the app does now.
 
 ## 1. Scope
 
@@ -14,7 +14,7 @@ Every styling tool reads and writes ordinary files, so there are no modes. Not i
 | ----- | ----- | ----- |
 | Theme picker | Nothing: the choice is this device's. "Use this theme for this folder" writes `.notes-app/themes/bindings.json` | No |
 | Edit theme | The theme's `.tokens.json` | No |
-| Arrange | `.notes-app/layouts/<id>.json` | No: the layout reader validates every write |
+| The Layout editor | `.notes-app/layouts/<id>.json` | No: the layout reader validates every write |
 | Style this note or space | `.notes-app/looks.json` | No: only values that cannot hide anything (`REQ-WRK-59`) |
 | Free-form CSS, by hand | `.notes-app/themes/free-form.css` | Guarded (sections 8 and 13) |
 
@@ -30,13 +30,13 @@ Which notes look different is decided by visual rules (`W3`) or by a note's look
 
 ## 4. Layouts
 
-Layouts are made and changed with [Arrange](spec/workbench-and-styling.md#arrange), or as text through its "Edit as JSON". Arrange replaced the layout maker sheet, which did the same work from an outline.
+Layouts are made and changed with [the Layout editor](spec/workbench-and-styling.md#layout-editor), or as text through its "Edit as JSON". The Layout editor replaced the layout maker sheet, which did the same work from an outline.
 
 **How it writes.**
 
 * It uses the layout reader's own code to check a layout before writing. A result the reader rejects is never written, and the reader's diagnostic is shown in plain words.
 * It keeps keys it does not know, keeps the key order of what it does not touch, and writes two-space indentation with a final newline. A change that alters nothing leaves the file byte-identical.
-* Panel IDs are synthesized from the tree path (D124), so moving a panel would change its ID and lose its saved column and sort overrides (D100). Before it moves or regroups a panel, Arrange writes the panel's current ID explicitly into the layout file, so those overrides survive.
+* Panel IDs are synthesized from the tree path (D124), so moving a panel would change its ID and lose its saved column and sort overrides (D100). Before it moves or regroups a panel, the Layout editor writes the panel's current ID explicitly into the layout file, so those overrides survive.
 * If the layout file does not parse, it shows the diagnostic and writes nothing.
 * Deleting a layout moves its file to `.notes-app/layouts/.deleted/` and does not remove it.
 
@@ -207,7 +207,7 @@ These attributes are the supported way to select app parts. The build provides t
 | `data-dialog` | Which dialog: `palette`, `constructor`, `definition`, `migration` |
 | `data-side`, `data-folded`, `data-floating` | A dock's side (`left`, `right`, `top`, `bottom`), a closed dock, and a space that floats |
 | `data-layer` | The window's four layers (`REQ-WRK-62`): `backdrop` (behind everything, for you to paint; it holds only the theme's [live background](spec/workbench-and-styling.md#live-background), as `[data-part="backdrop-media"]`), `shell` (the frame of spaces and the status bar), `panel` (each space, floating ones too), `overlay` (floating pieces together, menus, tooltips, dialogs, the palette, the style and theme panels, the library) |
-| `data-hook` | The names you gave a space, a dock or a floating piece, in Arrange under "CSS names" or in the layout file as `"hooks": ["alpha"]` (`REQ-WRK-64`). Select with `[data-hook~="alpha"]` |
+| `data-hook` | The names you gave a space, a dock or a floating piece, in the Layout editor under "CSS names" or in the layout file as `"hooks": ["alpha"]` (`REQ-WRK-64`). Select with `[data-hook~="alpha"]` |
 | `data-layout` | The id of the layout in use, on the workbench. Absent for the built-in one |
 | `data-panel-kind` | The closed panel kinds: `editor`, `file_tree`, `record`, `list`, `table`, `board`, `tree`, `diagnostics`, `canvas`, `search`, `tags`, `outline`, `links`, `trash`, `buttons`, `heading`, `text`, `picture`, `line`, `ornament` (D31) |
 | `data-active-theme` | The active theme's id, on `:root`. Absent for the built-in look |

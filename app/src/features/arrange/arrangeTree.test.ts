@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   aside,
-  arrangeEdit, carve, changeSpace, cut, divide, isSplit, join, keepAsDrawn, LEAST, newItem, place, readTree, rebase, remove, settle, slide, space, spacesOf, styleLine, toggleKeep, trade,
-  resized, type Split, type Tree,
+  arrangeEdit, carve, changeSpace, cut, divide, isSplit, join, keepAsDrawn, LEAST, mirrored, moveTo, newItem, onlyWith, place, readTree, rebase, remove, settle, slide, space, spacesOf, styleLine, toggleKeep, trade,
+  resized, withoutTakenSides, type Split, type Tree,
 } from "./arrangeTree";
 import { applyArrange } from "./testLayout";
 
@@ -60,10 +60,46 @@ describe("writing a layout", () => {
     const sent = trade(cut(tree, dock.id, "column", 500, H), list.id, editor.id);
     const { edit, places } = arrangeEdit(sent, W, H);
     const file = applyArrange(FILE, edit);
-    const later = changeSpace(sent, list.id, (part) => ({ ...part, items: [...part.items, newItem({ kind: "record" })] }));
+    // What a space holds keeps its number when it is traded to another place.
+    const later = changeSpace(sent, editor.id, (part) => ({ ...part, items: [...part.items, newItem({ kind: "record" })] }));
     const next = applyArrange(file, arrangeEdit(rebase(later, places, sent), W, H).edit);
     expect(kinds(readTree(next, "alpha", W, H))).toEqual([["file_tree"], [], ["editor", "record"], ["list"]]);
     expect(sizes(readTree(next, "alpha", W, H))).toEqual(sizes(sent));
+  });
+
+  it("moves a space beside another and along a side, and a side of the window stays one", () => {
+    const tree = read();
+    const [dock, list, editor] = spacesOf(tree);
+    const width = place(tree, W, H).spaces[0].w;
+    const right = moveTo(tree, dock.id, null, "right", W, H);
+    expect(kinds(right).at(-1)).toEqual(["file_tree"]);
+    expect(place(right, W, H).spaces.at(-1)).toMatchObject({ x: W - width, w: width, h: H });
+    const file = applyArrange(FILE, arrangeEdit(right, W, H).edit);
+    expect(Object.keys(file.docks as object).sort()).toEqual(["bottom", "right"]);
+    expect(kinds(readTree(file, "alpha", W, H))).toEqual(kinds(right));
+    // Beside another space it is an ordinary one.
+    const inside = moveTo(tree, dock.id, editor.id, "bottom", W, H);
+    expect(Object.keys(applyArrange(FILE, arrangeEdit(inside, W, H).edit).docks as object)).toEqual(["bottom"]);
+    expect(moveTo(tree, list.id, list.id, "left", W, H)).toBe(tree);
+  });
+
+  it("leaves what the file has at the other side, and does not show, as it was", () => {
+    const file = { ...FILE, docks: { ...FILE.docks, right: { hidden: true, tabs: [] } } };
+    const tree = readTree(file, "alpha", W, H);
+    const moved = withoutTakenSides(moveTo(tree, spacesOf(tree)[0].id, null, "right", W, H), file);
+    const next = applyArrange(file, arrangeEdit(moved, W, H).edit);
+    expect((next.docks as Record<string, unknown>).right).toEqual({ hidden: true, tabs: [] });
+    expect(kinds(readTree(next, "alpha", W, H)).at(-1)).toEqual(["file_tree"]);
+  });
+
+  it("turns a layout the other way round and back, and keeps only some of its spaces", () => {
+    const tree = read();
+    expect(kinds(mirrored(tree))).toEqual([...kinds(tree)].reverse());
+    expect(mirrored(mirrored(tree))).toEqual(tree);
+    const only = onlyWith(tree, (part) => part.items.some((item) => item.panel.kind === "editor"))!;
+    expect(place(only, W, H).spaces).toHaveLength(1);
+    expect(onlyWith(only, () => true)).toBeNull();
+    expect(onlyWith(tree, () => false)).toBeNull();
   });
 
   it("keeps what a panel was given during the save", () => {

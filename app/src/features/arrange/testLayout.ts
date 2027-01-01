@@ -34,7 +34,7 @@ export function applyArrange(file: Json, edit: LayoutEdit): Json {
   };
   const old = (file.docks ?? {}) as Record<string, Json>;
   const docks = Object.fromEntries(Object.entries(old).filter(([, dock]) => dock.hidden === true));
-  for (const dock of edit.docks) docks[dock.side] = withLine(withKeep({ ...old[dock.side], size: dock.size, tabs: tabs(dock.panels) }, dock.keep), dock.line);
+  for (const dock of edit.docks) docks[dock.side] = withLine(withKeep({ ...old[dock.from ?? dock.side], size: dock.size, tabs: tabs(dock.panels) }, dock.keep), dock.line);
   const root = node(edit.root);
   const floating = (edit.floating ?? []).map(({ from, panels, look, place: { bare, ...place } }) => {
     const { bare: _before, group: _group, locked: _locked, hidden: _hidden, keep: _keep, size: _size, ...kept } = from ? once(from as Path) : {} as Json;

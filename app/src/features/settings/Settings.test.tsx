@@ -72,9 +72,9 @@ describe("settings", () => {
     expect(button("RDF coverage")).toBeDefined();
   });
 
-  it("closes itself before Arrange opens", () => {
+  it("closes itself before the Layout editor opens", () => {
     expect(root.querySelector("select")!.textContent).toContain("Alpha");
-    button("Arrange").click();
+    button("Layout editor").click();
     expect(arrangeOpen()).toBe(true);
     expect(settingsOpen()).toBe(false);
   });
@@ -82,7 +82,7 @@ describe("settings", () => {
   it("offers no other layout while one is being arranged", () => {
     toggleArrange();
     expect(root.querySelector("select")).toBeNull();
-    expect(button("Arrange")).toBeUndefined();
+    expect(button("Layout editor")).toBeUndefined();
   });
 
   it("goes back to the theme in use when a choice is refused", async () => {

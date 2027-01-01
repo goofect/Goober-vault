@@ -1,43 +1,71 @@
-// Arrange: the window as a plan. Draw lines to divide it, click a space to fill it (REQ-WRK-26).
-// It stands in for the workbench while open, and every change saves itself. Loaded on demand.
+// The Layout editor: the window itself, with its spaces a little apart. Click one for the few things
+// to do with it, drag it somewhere else, add a piece, or draw lines to divide it (REQ-WRK-26).
+// It stands over the workbench while open, and every change saves itself. Loaded on demand.
 
-import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { host, type LayoutLine, type LayoutOrnament, type SavedViewSpec } from "../../host";
 import { composing } from "../../ime";
 import { state } from "../../state/vault";
+import { fallbackSpaceId } from "../workspace/fallbackLayout";
 import { LinePiece, OrnamentPiece, PicturePiece } from "../workspace/Pieces";
 import {
-  aside, changeSpace, divide, findSpace, findSplit, isSplit, join, LEAST, LEAST_STRETCHING, EDGES, newFloat, newItem, place, placeFrom, rectOf, resized, remove, settle, slide, space, styleLine, toggleKeep, trade,
-  type Direction, type Float, type Item, type PlacedLine, type PlacedSpace, type Rect, type Space, type Tree, type Edge,
+  aside, changeSpace, cut, divide, findSpace, findSplit, isSplit, join, LEAST, LEAST_STRETCHING, EDGES, moveTo, newFloat, newItem, place, placeFrom,
+  putBeside, rectOf, resized, remove, settle, slide, space, spacesOf, styleLine, toggleKeep, trade,
+  type Direction, type Float, type Item, type PlacedLine, type PlacedSpace, type Rect, type Space, type Tree, type Edge, type WindowSide,
 } from "./arrangeTree";
 import { styleThis } from "../looks/looks";
 import { openThemeEditor } from "../theme/editorOpen";
-import { closeArrange, editLayoutJson } from "./arrangeState";
+import { closeArrange, editLayoutJson, LAYOUT_EDITOR } from "./arrangeState";
 import { createArrangeSession } from "./arrangeSession";
-import { labelOf, titleOf, type Choice } from "./contents";
+import { dropTarget, isEmpty, SIDES } from "./dropTarget";
+import { followPointer } from "./followPointer";
+import { sizesBeside } from "./sizesBeside";
+import { labelOf, titleOf, type Piece } from "./contents";
 import { draw, newLines, snapped, type Drawn } from "./drawing";
-import { align, boundsOf, copied, copies, flagged, group, heldStill, placed as putAt, reorder, setCopied, spaceOut, tidy, ungroup, unitOf, unitsOf, type Align, type Order } from "./groups";
-import { CheckIcon, FloatIcon, LockIcon, PiecesIcon, PlusIcon, RedoIcon, StartOverIcon, UndoIcon } from "../icons";
-import { IconButton } from "../icons/IconButton";
-import { FloatPanel, LayoutMenu, LinePanel, PieceList, SpacePanel } from "./panels";
+import { EditorBar } from "./EditorBar";
+import { AddTray } from "./Gallery";
+import { flagged, tidy, unitOf } from "./groups";
+import { createPieces } from "./pieces";
+import {
+  BringToFrontIcon, DuplicateIcon, EvenOutIcon, GroupIcon, LockIcon, MoreIcon, MoveIcon, StackedIcon,
+  StyleIcon, SwapIcon, TrashIcon, UngroupIcon, UnlockIcon, SideBySideIcon,
+} from "../icons";
+import { looksOf, LooksTray } from "./LooksTray";
+import { FloatPanel, LayoutOptions, LinePanel, PieceList, SpacePanel, ToolsPanel } from "./panels";
+import { PickBar } from "./PickBar";
 import { PickedTools } from "./PickedTools";
+import { createPictures, Picture, scrollPicture } from "./Picture";
 import type { Point } from "./stroke";
 import "./arrange.css";
 
 const PANEL_WIDTH = 300;
 /** A line pushed this close to the end of a space removes that space. */
 const REMOVE_WITHIN = 26;
+/** A lifted space is no bigger than this, so that it does not hide where it could go. */
+const CARD = 440;
+/** How wide a space for a new piece is. */
+const NEW_SPACE = 280;
 
 type Drag =
   | ({ kind: "draw"; points: readonly Point[] } & Drawn)
-  | { kind: "swap"; id: number; to: number | null; x: number; y: number }
+  /** A space that is lifted. `by` is how far the card is from the place it would take. */
+  | { kind: "move"; id: number; tree: Tree; at: Point; grip: Point; w: number; h: number; says: string }
+  /** A piece from the gallery, on its way to a space of its own or to lie over the window. */
+  | { kind: "place"; piece: Piece; id: number; tree: Tree | null; over: Rect | null; at: Point; says: string }
   | { kind: "line"; id: number; tree: Tree; gone: number | null }
   | { kind: "float"; rects: ReadonlyMap<number, Rect> };
 
-type Open = { kind: "space"; id: number } | { kind: "line"; id: number } | { kind: "float"; id: number } | { kind: "layout" } | { kind: "list" } | null;
+type Open =
+  | { kind: "space" | "line" | "float"; id: number; more?: boolean }
+  | { kind: "move"; id: number }
+  | { kind: "add"; into?: number; all?: boolean }
+  | { kind: "looks"; all?: boolean }
+  | { kind: "several" }
+  | { kind: "list" }
+  | null;
 
-/** A piece that is new, before anything has moved it, in pixels of the workbench. */
-const NEW_PIECE = { width: 240, height: 160 };
+/** The size of a piece over the window that has no size of its own yet. */
+const NEW_PIECE = { width: 260, height: 220 };
 
 const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(high, value));
 const px = (value: number) => `${value}px`;
@@ -50,43 +78,39 @@ export function Arrange() {
   const [drag, setDrag] = createSignal<Drag | null>(null);
   const [open, setOpen] = createSignal<Open>(null);
   const [swapFrom, setSwapFrom] = createSignal<number | null>(null);
-  // Start over takes a second press, since it takes everything off the window at once.
-  const [startingOver, setStartingOver] = createSignal(false);
-  let disarm: ReturnType<typeof setTimeout> | undefined;
-  onCleanup(() => clearTimeout(disarm));
-  const startOver = () => {
-    setOpen(null);
-    clearTimeout(disarm);
-    if (!startingOver()) {
-      setStartingOver(true);
-      disarm = setTimeout(() => setStartingOver(false), 6000);
-      return;
-    }
-    setStartingOver(false);
-    session.changePlan({ tree: space(), floats: [] }, "The window is one empty space again.");
-  };
-  const [picked, setPicked] = createSignal<ReadonlySet<number>>(new Set());
+  const [drawing, setDrawing] = createSignal(false);
+  /** The look being tried, while the tray of looks is open, and the layout it was made from. */
+  const [tried, setTried] = createSignal("");
+  const [untried, setUntried] = createSignal<Tree>(space());
   const [views, setViews] = createSignal<readonly SavedViewSpec[]>([]);
   const session = createArrangeSession(size);
   let byKey = false;
-  let release: (() => void) | undefined;
 
   const tree = () => {
     const held = drag();
-    return held?.kind === "line" ? held.tree : session.tree();
+    return (held?.kind === "line" || held?.kind === "move" || held?.kind === "place" ? held.tree : null) ?? session.tree();
   };
   const placed = createMemo(() => place(settle(tree(), size().w, size().h), size().w, size().h));
   const spaces = createMemo(() => new Map(placed().spaces.map((part) => [part.space.id, part])));
   const lines = createMemo(() => new Map(placed().lines.map((line) => [line.split.id, line])));
   const alone = () => placed().spaces.length === 1;
   const blank = () => session.ready() && !session.problem() && alone() && placed().spaces[0].space.items.length === 0 && !placed().spaces[0].space.unknown && session.floats().length === 0;
+  /** An empty window has nothing to move, so a line can be drawn on it at once. */
+  const draws = () => drawing() || blank();
   const settled = () => settle(session.tree(), size().w, size().h);
   const titleAt = (id: number) => {
     const found = findSpace(session.tree(), id);
     return found ? titleOf(found) : "";
   };
-  const spaceOf = (choice: Open) => choice?.kind === "space" ? spaces().get(choice.id) : undefined;
-  const lineOf = (choice: Open) => choice?.kind === "line" ? lines().get(choice.id) : undefined;
+  const openOf = (kind: "space" | "line" | "float" | "move") => {
+    const shown = open();
+    return shown?.kind === kind ? shown : undefined;
+  };
+  const openSpace = () => { const shown = openOf("space") ?? openOf("move"); return shown && spaces().get(shown.id); };
+  const openLine = () => { const shown = openOf("line"); return shown && lines().get(shown.id); };
+  const openFloat = () => { const shown = openOf("float"); return shown && floatOf(shown.id); };
+  const more = () => { const shown = open(); return shown !== null && "more" in shown && shown.more === true; };
+  const showMore = () => setOpen((shown) => shown && "id" in shown && shown.kind !== "move" ? { ...shown, more: !shown.more } : shown);
 
   onMount(() => {
     const measure = () => {
@@ -114,13 +138,16 @@ export function Arrange() {
       event.preventDefault();
       event.stopPropagation();
     } else if (event.key === "Escape") {
-      if (!drag() && !open() && swapFrom() === null && !held().size) return;
+      if (!drag() && !open() && swapFrom() === null && !held().size && !drawing()) return;
       event.preventDefault();
       event.stopPropagation();
-      release?.();
+      const dragged = drag() !== null;
+      release();
       setSwapFrom(null);
+      if (dragged) return;
       if (open()) shut();
-      else pick([]);
+      else if (held().size) pick([]);
+      else setDrawing(false);
     }
   };
   // A panel or a tool that closes takes the focus with it, and the page is left holding it.
@@ -130,7 +157,7 @@ export function Arrange() {
     onCleanup(() => window.removeEventListener("keydown", loose));
   });
   onCleanup(() => {
-    release?.();
+    release();
     // Back to where the person was. The button that opened this view is drawn again after it closes.
     queueMicrotask(() => {
       const button = document.querySelector<HTMLElement>("[data-arrange-button], [data-settings-button]");
@@ -140,51 +167,13 @@ export function Arrange() {
   });
   createEffect(on(() => state.vaultKey, closeArrange, { defer: true }));
 
-  const point = (event: PointerEvent): Point => {
-    const box = board.getBoundingClientRect();
-    return [event.clientX - box.left, event.clientY - box.top];
-  };
-
-  /** Follows the pointer until it lets go. */
-  const hold = (event: PointerEvent, least: number, move: (at: Point, event: PointerEvent) => void, drop: () => void, tap: () => void) => {
-    if (event.button !== 0 || !session.canEdit()) return;
-    event.stopPropagation();
-    release?.();
-    const from = point(event);
-    let moved = false;
-    const onMove = (next: PointerEvent) => {
-      const at = point(next);
-      if (!moved && Math.hypot(at[0] - from[0], at[1] - from[1]) < least) return;
-      moved = true;
-      move(at, next);
-    };
-    const end = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", cancel);
-      release = undefined;
-    };
-    const onUp = () => {
-      end();
-      if (moved) drop();
-      else tap();
-      setDrag(null);
-    };
-    const cancel = () => {
-      end();
-      setDrag(null);
-    };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", cancel);
-    release = cancel;
-  };
+  const { point, hold, cancel: release } = followPointer(() => board, () => session.canEdit(), () => setDrag(null));
 
   const shut = () => {
     const was = open();
     setOpen(null);
     if (!byKey || !was) return;
-    const target = was.kind === "layout" ? "[data-layout-current]" : was.kind === "list" ? "[data-pieces-button]" : was.kind === "line" ? `[data-line="${was.id}"]` : was.kind === "float" ? `[data-float-name="${was.id}"]` : `[data-name="${was.id}"]`;
+    const target = was.kind === "add" ? "[data-add-button]" : was.kind === "looks" ? "[data-looks-button]" : was.kind === "list" ? "[data-pieces-button]" : was.kind === "several" ? ".arrange-float[data-chosen] .arrange-name" : was.kind === "line" ? `[data-line="${was.id}"]` : was.kind === "float" ? `[data-float-name="${was.id}"]` : `[data-name="${was.id}"]`;
     queueMicrotask(() => (section.querySelector<HTMLElement>(target) ?? section).focus({ preventScroll: true }));
   };
 
@@ -201,7 +190,18 @@ export function Arrange() {
       return;
     }
     session.setSaid("");
-    setOpen({ kind: "space", id });
+    const part = findSpace(session.tree(), id);
+    setOpen(part && !part.items.length && !part.unknown ? { kind: "add", into: id } : { kind: "space", id });
+  };
+
+  const targetAt = (at: Point, own: number | null) => dropTarget(at, own, place(settled(), size().w, size().h).spaces, size());
+  const whereIs = (target: { beside: number | null; side: WindowSide }) => {
+    const words = SIDES.find(({ side }) => side === target.side)!;
+    return target.beside === null ? words.whole : `${words.beside} ${titleAt(target.beside)}`;
+  };
+  const moveSpace = (id: number, side: WindowSide) => {
+    const said = `${titleAt(id)} is now ${whereIs({ beside: null, side })}.`;
+    session.change(moveTo(settled(), id, null, side, size().w, size().h), said);
   };
   const removeSpace = (id: number) => {
     const said = `${titleAt(id)} removed.`;
@@ -219,29 +219,50 @@ export function Arrange() {
     session.change(joined.tree, joinedMessage(joined.gone, joined.into));
   };
 
+  /** Lifts a space and shows the window as it would be with the space put down here. */
+  const startMove = (event: PointerEvent, part: PlacedSpace, tap: () => void) => {
+    const { id } = part.space;
+    const { w, h } = size();
+    const base = settled();
+    const from = point(event);
+    const grip: Point = [from[0] - part.x, from[1] - part.y];
+    let next = base;
+    let said = "";
+    hold(event, 8, (at) => {
+      const target = alone() ? null : targetAt(at, id);
+      let says = alone() ? "This is the only space, so there is nowhere else to put it." : "Drag it to a side of the window, or beside or onto another piece.";
+      next = base;
+      if (target && "side" in target) {
+        next = moveTo(base, id, target.beside, target.side, w, h);
+        says = `Let go to put it ${whereIs(target)}.`;
+        said = `${titleAt(id)} is now ${whereIs(target)}.`;
+      } else if (target) {
+        const { onto } = target;
+        const into = findSpace(base, onto);
+        const traded = trade(base, id, onto);
+        next = into && isEmpty(into) ? remove(traded, onto) : traded;
+        says = into && isEmpty(into) ? "Let go to put it here." : `Let go to swap ${titleAt(id)} and ${titleAt(onto)}.`;
+        said = into && isEmpty(into) ? "" : `Swapped ${titleAt(id)} and ${titleAt(onto)}.`;
+      }
+      setDrag({ kind: "move", id, tree: settle(next, w, h), at, grip, w: part.w, h: part.h, says });
+    }, () => { if (next !== base) session.change(next, said); }, tap);
+  };
+
   const startDraw = (event: PointerEvent, part: PlacedSpace) => {
     byKey = false;
-    setPicked(new Set<number>());
+    pick([]);
     const wasOpen = open();
     setOpen(null);
-    const onName = event.target instanceof Element && event.target.closest("[data-name]") !== null;
     const tap = () => {
-      if (wasOpen?.kind === "space" && wasOpen.id === part.space.id) return;
+      if (wasOpen && "id" in wasOpen && wasOpen.kind === "space" && wasOpen.id === part.space.id) return;
       choose(part.space.id);
     };
     if (swapFrom() !== null) {
       hold(event, 8, () => undefined, () => undefined, tap);
       return;
     }
-    if (onName && !alone() && (part.space.items.length > 0 || part.space.unknown)) {
-      let to: number | null = null;
-      hold(event, 8, (at) => {
-        const over = placed().spaces.find(({ x, y, w, h }) => at[0] >= x && at[0] < x + w && at[1] >= y && at[1] < y + h);
-        to = over && over.space.id !== part.space.id ? over.space.id : null;
-        setDrag({ kind: "swap", id: part.space.id, to, x: at[0], y: at[1] });
-      }, () => {
-        if (to !== null) swap(part.space.id, to);
-      }, tap);
+    if (!draws()) {
+      startMove(event, part, tap);
       return;
     }
     if (part.space.unknown) {
@@ -262,14 +283,14 @@ export function Arrange() {
     }, () => {
       if (!drawn.next) return;
       const joined = drawn.rub?.joined;
-      session.change(drawn.next, joined ? joinedMessage(joined.gone, joined.into) : drawn.box ? "" : "Divided. Click a space to choose what goes in it.");
-      if (drawn.box) setOpen({ kind: "space", id: drawn.box.id });
+      session.change(drawn.next, joined ? joinedMessage(joined.gone, joined.into) : drawn.box ? "" : "Divided. Click the empty space to choose what goes in it.");
+      if (drawn.box) setOpen({ kind: "add", into: drawn.box.id });
     }, tap);
   };
 
   const startLine = (event: PointerEvent, line: PlacedLine) => {
     byKey = false;
-    setPicked(new Set<number>());
+    pick([]);
     setOpen(null);
     const base = settled();
     const node = findSplit(base, line.split.id);
@@ -312,23 +333,25 @@ export function Arrange() {
     }
   };
 
-  const toggled = (items: readonly Item[], choice: Choice, held: number | null) =>
-    held === null ? [...items, newItem(choice.panel)] : items.filter((item) => item.uid !== held);
   // Written whole, so it no longer comes from the file.
   const rewritten = (items: readonly Item[], uid: number, panel: Record<string, unknown>) =>
     items.map((item) => item.uid === uid ? { uid, panel } : item);
-  const toggle = (id: number, choice: Choice, held: number | null) =>
-    session.change(changeSpace(settled(), id, (part) => ({ ...part, items: toggled(part.items, choice, held) })));
-  const rewrite = (id: number, uid: number, panel: Record<string, unknown>) =>
-    session.change(changeSpace(settled(), id, (part) => ({ ...part, items: rewritten(part.items, uid, panel) })));
+  /** Changes what a space or a floating piece holds. */
+  const changeItems = (id: number, by: (items: readonly Item[]) => readonly Item[], said = "") => {
+    if (floatOf(id)) changeFloat(id, (piece) => ({ ...piece, items: by(piece.items) }), said);
+    else session.change(changeSpace(settled(), id, (part) => ({ ...part, items: by(part.items) })), said);
+  };
+  const contentsOf = (id: number) => ({
+    rewrite: (uid: number, panel: Record<string, unknown>) => changeItems(id, (items) => rewritten(items, uid, panel)),
+    takeOut: (uid: number) => changeItems(id, (items) => items.filter((item) => item.uid !== uid)),
+    add: () => setOpen({ kind: "add", into: id, all: true }),
+  });
 
-  // Floating pieces are kept in pixels of the workbench. The plan shows them at its own scale.
-  const bounds = () => ({ w: size().w / session.scale().x, h: size().h / session.scale().y });
-  const floatIds = createMemo(() => session.floats().map((piece) => piece.id));
-  /** The pieces the plan draws. A hidden one is found in the list of pieces. */
-  const shownIds = createMemo(() => session.floats().filter((piece) => !piece.place.hidden).map((piece) => piece.id));
-  const still = createMemo(() => heldStill(session.floats()));
-  const floatOf = (id: number) => session.floats().find((piece) => piece.id === id);
+  const {
+    bounds, floatIds, shownIds, still, floatOf, nameOfFloat, changeFloat, held, units, pick, togglePick, meant, movable, removeFloats, movedBy, moveFloats,
+    arranged, pickedPieces, tools, allLocked, allHidden, canGroup, canUngroup, pieceKey,
+  // The list of pieces stays open, since these actions are used from it.
+  } = createPieces(session, size, () => { if (open()?.kind !== "list") setOpen(null); });
   const rectFor = (piece: Float) => {
     const held = drag();
     return (held?.kind === "float" ? held.rects.get(piece.id) : undefined) ?? rectOf(piece.place, bounds().w, bounds().h);
@@ -337,114 +360,72 @@ export function Arrange() {
     const { x, y } = session.scale();
     return { x: rect.left * x, y: rect.top * y, w: rect.width * x, h: rect.height * y };
   };
-  const nameOfFloat = (piece: Float) => piece.items.length ? piece.items.map(labelOf).join(" + ") : "Empty piece";
-  /** A piece that is only a picture, a line or a shape shows as itself. */
-  const drawn = (piece: Float) => {
-    const [item, more] = piece.items;
-    if (!item || more) return null;
-    const { kind, image, fit, line, ornament, color } = item.panel;
-    if (kind === "line") return <LinePiece line={line as LayoutLine | undefined} />;
-    if (kind === "ornament") return <OrnamentPiece ornament={ornament as LayoutOrnament} color={color as string | undefined} />;
-    if (kind === "picture" && image) return <PicturePiece image={String(image)} cover={fit === "cover"} />;
-    return null;
+  /** A new piece over the window, at this place or in the middle. */
+  const addOver = (piece: Piece, at?: Rect) => {
+    const { w, h } = bounds();
+    const { width, height } = piece.size ?? NEW_PIECE;
+    const middle = { width, height, left: Math.round((w - width) / 2), top: Math.round((h - height) / 2) };
+    const rect = at ?? aside(middle, session.floats().map(rectFor), w, h);
+    const made = newFloat([newItem(piece.panel)], placeFrom(rect, w, h, piece.size !== undefined));
+    pick([made.id]);
+    session.changePlan({ floats: [...session.floats(), made] }, `${piece.label} lies over the window. Drag it anywhere.`);
+    setOpen({ kind: "float", id: made.id });
   };
-  const changeFloat = (id: number, by: (piece: Float) => Float, said = "", later = false) =>
-    session.changePlan({ floats: session.floats().map((piece) => piece.id === id ? by(piece) : piece) }, said, later);
-  /** What is picked and still there. Undo and a change of layout leave numbers that name nothing. */
-  const held = createMemo(() => new Set(session.floats().filter((piece) => picked().has(piece.id)).map((piece) => piece.id)));
-  const units = createMemo(() => unitsOf(session.floats(), held()));
-  /** What was said about the last change is over once something else is picked. */
-  const pick = (ids: Iterable<number>) => { session.setSaid(""); setPicked(new Set(ids)); };
-  /** Adds a piece and its group to what is picked, or takes them out. */
-  const togglePick = (id: number) => {
-    const unit = unitOf(session.floats(), id);
-    const next = new Set(held());
-    const had = next.has(id);
-    for (const each of unit) { if (had) next.delete(each); else next.add(each); }
-    pick(next);
-  };
-  /** The pieces an action on `id` is about: all that is picked if it is one of them, or else its group. */
-  const meant = (id: number) => held().has(id) ? [...held()] : unitOf(session.floats(), id);
-  /** Which of these can be moved, sized or removed: not the locked ones, nor any that is not shown. */
-  const movable = (ids: Iterable<number>) => [...ids].filter((id) => !still().has(id) && floatOf(id)?.place.hidden !== true);
-  /** Closes what is open over the window, but leaves the list of pieces, which these actions are used from. */
-  const closePanel = () => { if (open()?.kind !== "list") setOpen(null); };
-  const removeFloats = (ids: readonly number[]) => {
-    const gone = session.floats().filter((piece) => ids.includes(piece.id) && !still().has(piece.id));
-    if (!gone.length) {
-      if (ids.some((id) => still().has(id))) session.setSaid("It is locked. Unlock it first.");
-      return;
+  /** Adds a piece where it was asked for, or else where there is room for it. */
+  const addPiece = (piece: Piece) => {
+    const shown = open();
+    const asked = shown?.kind === "add" ? shown.into : undefined;
+    const empty = spacesOf(session.tree()).find(isEmpty);
+    const into = asked ?? empty?.id;
+    if (into !== undefined) {
+      changeItems(into, (items) => [...items, newItem(piece.panel)], `${piece.label} added.`);
+      setOpen({ kind: floatOf(into) ? "float" : "space", id: into });
+    } else if (piece.size) addOver(piece);
+    else {
+      const made = space([newItem(piece.panel)]);
+      session.change(putBeside(settled(), made, NEW_SPACE, null, "right", size().w, size().h), `${piece.label} added on the right.`);
+      setOpen({ kind: "space", id: made.id });
     }
-    closePanel();
-    session.changePlan(
-      { floats: tidy(session.floats().filter((piece) => !gone.includes(piece))) },
-      gone.length === 1 ? `${nameOfFloat(gone[0])} removed.` : `${gone.length} pieces removed.`,
-    );
   };
-  /** Moves pieces together by so much, none of them past a side. */
-  const movedBy = (ids: readonly number[], dx: number, dy: number) => {
-    const { w, h } = bounds();
-    const rects = ids.map((id) => rectOf(floatOf(id)!.place, w, h));
-    const box = boundsOf(rects);
-    const [x, y] = [clamp(dx, -box.left, w - box.left - box.width), clamp(dy, -box.top, h - box.top - box.height)];
-    return new Map(ids.map((id, at) => [id, { ...rects[at], left: rects[at].left + x, top: rects[at].top + y }]));
-  };
-  const moveFloats = (rects: ReadonlyMap<number, Rect>, later = false) =>
-    session.changePlan({ floats: putAt(session.floats(), rects, bounds()) }, "", later);
-  const arranged = (floats: Float[], said = "") => {
-    closePanel();
-    session.changePlan({ floats }, said);
-  };
-  const addCopies = (source: readonly Float[]) => {
-    if (!source.length || !session.canEdit()) return;
-    const made = copies(session.floats(), source, bounds());
-    pick(made.map((piece) => piece.id));
-    arranged([...session.floats(), ...made], made.length === 1 ? "A copy lies over it." : `${made.length} copies.`);
-  };
-  const pickedPieces = () => session.floats().filter((piece) => held().has(piece.id));
-  const tools = {
-    align: (how: Align) => arranged(align(session.floats(), new Set(movable(held())), bounds(), how)),
-    spaceOut: (along: "across" | "down") => arranged(spaceOut(session.floats(), new Set(movable(held())), bounds(), along)),
-    lock: () => arranged(flagged(session.floats(), held(), "locked", !allLocked()), allLocked() ? "Unlocked." : "Locked. It stays where it is."),
-    hide: () => arranged(flagged(session.floats(), held(), "hidden", !allHidden()), allHidden() ? "Shown." : "Hidden. The list of pieces brings it back."),
-    group: () => arranged(group(session.floats(), held()), "Grouped. They move as one."),
-    ungroup: () => arranged(ungroup(session.floats(), held()), "Ungrouped."),
-    order: (to: Order) => arranged(reorder(session.floats(), held(), to)),
-    duplicate: () => addCopies(pickedPieces()),
-    remove: () => removeFloats([...held()]),
-  };
-  const allLocked = () => pickedPieces().every((piece) => piece.place.locked === true);
-  const allHidden = () => pickedPieces().every((piece) => piece.place.hidden === true);
-  const canGroup = () => units().length > 1;
-  const canUngroup = () => pickedPieces().some((piece) => piece.place.group !== undefined);
-  /** The keys for pieces: true where one was used. */
-  const pieceKey = (event: KeyboardEvent) => {
-    if (!session.canEdit()) return false;
-    const mod = event.metaKey || event.ctrlKey;
-    const key = event.key.toLowerCase();
-    const any = held().size > 0;
-    if (mod && key === "a" && shownIds().length) { closePanel(); pick(shownIds()); }
-    else if (mod && event.shiftKey && key === "l" && any) tools.lock();
-    else if (mod && event.shiftKey && key === "h" && any) tools.hide();
-    else if (mod && key === "v" && copied().length) addCopies(copied());
-    else if (mod && key === "c" && any) setCopied(pickedPieces());
-    else if (mod && key === "x" && any) { setCopied(pickedPieces()); tools.remove(); }
-    else if (mod && key === "d" && any) tools.duplicate();
-    else if (mod && key === "g" && event.shiftKey && canUngroup()) tools.ungroup();
-    else if (mod && key === "g" && canGroup()) tools.group();
-    else if (event.key === "]" && any) tools.order(mod ? "forward" : "front");
-    else if (event.key === "[" && any) tools.order(mod ? "backward" : "back");
-    else return false;
-    return true;
-  };
-  const addFloat = () => {
-    const { w, h } = bounds();
-    const middle = { ...NEW_PIECE, left: Math.round((w - NEW_PIECE.width) / 2), top: Math.round((h - NEW_PIECE.height) / 2) };
-    const piece = newFloat([], placeFrom(aside(middle, session.floats().map(rectFor), w, h), w, h, false));
-    pick([piece.id]);
-    session.changePlan({ floats: [...session.floats(), piece] });
+  /** Takes a piece from the gallery to where it is dropped. Words and drawings lie over the window
+   *  unless they are put at a side of something. */
+  const startPlace = (event: PointerEvent, piece: Piece) => {
+    const made = space([newItem(piece.panel)]);
+    const { w, h } = size();
+    const base = settled();
+    const was = open();
     byKey = false;
-    if (session.canEdit()) setOpen({ kind: "float", id: piece.id });
+    let tree: Tree | null = null;
+    let over: Rect | null = null;
+    let onto: number | null = null;
+    hold(event, 8, (at) => {
+      if (open()) setOpen(null);
+      const inside = at[0] >= 0 && at[1] >= 0 && at[0] <= w && at[1] <= h;
+      const target = inside ? targetAt(at, null) : null;
+      [tree, over, onto] = [null, null, null];
+      let says = "Drop it on the window.";
+      if (target && "side" in target) {
+        const row = target.side === "left" || target.side === "right";
+        tree = putBeside(base, made, row ? NEW_SPACE : piece.size?.height ?? 200, target.beside, target.side, w, h);
+        says = `Let go to put it ${whereIs(target)}.`;
+      } else if (target) {
+        const into = findSpace(base, target.onto);
+        if (into && !into.unknown && (isEmpty(into) || !piece.size)) {
+          onto = into.id;
+          says = isEmpty(into) ? "Let go to put it here." : `Let go to add it to ${titleOf(into)} as a tab.`;
+        } else {
+          const { x, y } = session.scale();
+          const { width, height } = piece.size ?? NEW_PIECE;
+          over = { left: Math.round(at[0] / x - width / 2), top: Math.round(at[1] / y - height / 2), width, height };
+          says = "Let go to lay it over the window.";
+        }
+      }
+      setDrag({ kind: "place", piece, id: onto ?? made.id, tree, over, at, says });
+    }, () => {
+      if (onto !== null) { const into = onto; changeItems(into, (items) => [...items, newItem(piece.panel)], `${piece.label} added.`); setOpen({ kind: "space", id: into }); }
+      else if (tree) { session.change(tree, `${piece.label} added.`); setOpen({ kind: "space", id: made.id }); }
+      else if (over) addOver(piece, over);
+    }, () => { setOpen(was); addPiece(piece); });
   };
   /** Lifts what a space holds over the window, where the space was. Its neighbour takes the room. */
   const lift = (id: number) => {
@@ -568,6 +549,7 @@ export function Arrange() {
   const styleSpaceOf = async (id: number) => {
     setOpen(null);
     await session.flush();
+    await session.ensureFile();
     const from = (findSpace(session.tree(), id) ?? floatOf(id))?.from;
     const layout = session.editingId();
     if (!from || layout === null || session.problem()) return;
@@ -591,21 +573,24 @@ export function Arrange() {
       ? "Push the line all the way over to remove a space. Hold Shift for halves, thirds and other lines."
       : `Let go to remove ${titleAt(held.gone)}.`;
     if (held?.kind === "float") return "Let go to leave it here.";
-    if (held?.kind === "swap") return held.to === null
-      ? "Drop it on another space to swap them."
-      : `Let go to swap ${titleAt(held.id)} and ${titleAt(held.to)}.`;
+    if (held?.kind === "move" || held?.kind === "place") return held.says;
     const from = swapFrom();
-    if (from !== null) return `Click the space to swap with ${titleAt(from)}.`;
+    if (from !== null) return `Click what to swap with ${titleAt(from)}.`;
     if (session.said()) return session.said();
     if (state.readOnly) return "This folder is read-only here, so its layouts can't be changed.";
     if (blank()) return "Your window is one empty space.";
     const picked = pickedPieces().length;
     if (picked && allLocked()) return picked === 1 ? "This piece is locked. Unlock it to move or size it." : "These pieces are locked. Unlock them to move or size them.";
-    if (picked > 1) return `${picked} pieces picked. Drag one to move them all, or use the buttons above. Escape lets them go.`;
-    if (picked === 1 || open()?.kind === "float") return "Drag the piece anywhere, or pull a side or corner. Arrow keys move it, and with Alt they size it.";
-    return placed().spaces.some(({ space: part }) => part.items.length === 0 && !part.unknown)
-      ? "Click a space to fill it. An empty one is left out when you are done."
-      : "Draw a line, a corner or a box. Scribble over a line to rub it out. Drag a name onto another space to swap them.";
+    if (picked > 1) return `${picked} pieces picked. Drag one to move them all.`;
+    if (picked === 1) return "Drag the piece anywhere, or pull a side or corner.";
+    const shown = open();
+    // The actions beside what is picked say enough.
+    if (shown && ["space", "line", "list", "several"].includes(shown.kind)) return "";
+    if (shown?.kind === "add" && !shown.all) return "Click a piece, or drag it where you want it.";
+    if (shown?.kind === "looks") return "Click one to try it. Yours now brings yours back.";
+    if (shown?.kind === "move") return `Where should ${titleAt(shown.id)} go?`;
+    if (drawing()) return "Draw a line to split a space, or a box to make one. Scribble over a line to rub it out.";
+    return "Click anything to change it, or drag it somewhere else.";
   };
 
   const drawnLines = createMemo(() => {
@@ -621,19 +606,7 @@ export function Arrange() {
       return [{ text: `${w} by ${h}`, x: x + w / 2, y: y + h / 2, shift: "-50% -50%" }];
     }
     const line = held?.kind === "line" && held.gone === null ? lines().get(held.id) : held?.kind === "draw" ? drawnLines()[0] : undefined;
-    if (!line) return [];
-    const row = line.split.dir === "row";
-    const middle = line.length / 2;
-    const beside = (offset: number) => placed().spaces.find(({ x, y, w, h }) => {
-      const [px_, py] = row ? [line.x + offset, line.y + middle] : [line.x + middle, line.y + offset];
-      return px_ >= x && px_ < x + w && py >= y && py < y + h;
-    });
-    const near = held?.kind === "line" ? (row ? beside(-1)?.w : beside(-1)?.h) ?? line.a : line.a;
-    const far = held?.kind === "line" ? (row ? beside(1)?.w : beside(1)?.h) ?? line.b : line.b;
-    const text = (value: number) => `${value} (${Math.round(100 * value / (row ? size().w : size().h))}%)`;
-    return row
-      ? [{ text: text(near), x: line.x - 12, y: line.y + middle, shift: "-100% -50%" }, { text: text(far), x: line.x + 12, y: line.y + middle, shift: "0 -50%" }]
-      : [{ text: text(near), x: line.x + middle, y: line.y - 10, shift: "-50% -100%" }, { text: text(far), x: line.x + middle, y: line.y + 10, shift: "-50% 0" }];
+    return line ? sizesBeside(line, held?.kind === "line" ? placed().spaces : [], size()) : [];
   });
   /** Nothing snaps, but a line at the very same place as the one in hand lights up. */
   const level = (line: PlacedLine) => {
@@ -643,110 +616,137 @@ export function Arrange() {
     return inHand.split.dir === "row" ? inHand.x === line.x : inHand.y === line.y;
   };
 
-  const nameSize = (part: PlacedSpace) => {
-    if (part.space.items.length === 0) return 15;
-    const title = titleOf(part.space);
-    const longest = Math.max(4, ...title.split(" ").map((word) => word.length));
-    return Math.round(clamp(Math.min((part.w - 40) / (longest * 0.62), (part.h - 20) / (title.split(" + ").length * 1.6), title.length > 14 ? 34 : 48), 13, 48));
-  };
   const panelPlace = (x: number, y: number, height: number) => {
     const top = clamp(y, 8, Math.max(8, size().h - height - 8));
     return { left: px(clamp(x, 8, Math.max(8, size().w - PANEL_WIDTH - 8))), top: px(top), "max-height": px(size().h - top - 8) };
   };
+  /** Beside what is picked: inside the top of a space, and over a piece or under it. */
+  const barPlace = (x: number, y: number) => ({ left: px(clamp(x, Math.min(200, size().w / 2), Math.max(size().w - 200, size().w / 2))), top: px(clamp(y, 8, Math.max(8, size().h - 64))) });
+  const spaceBar = (part: PlacedSpace) => barPlace(part.x + part.w / 2, part.y + 14);
+  const floatBar = (piece: Float) => {
+    const box = onPlan(rectFor(piece));
+    return barPlace(box.x + box.w / 2, box.y >= 76 ? box.y - 70 : box.y + box.h + 14);
+  };
+  const several = () => pickedPieces().map((piece) => onPlan(rectFor(piece)));
+  const severalBar = () => {
+    const boxes = several();
+    const top = Math.min(...boxes.map((box) => box.y));
+    const left = Math.min(...boxes.map((box) => box.x));
+    const right = Math.max(...boxes.map((box) => box.x + box.w));
+    return barPlace((left + right) / 2, top >= 76 ? top - 70 : Math.max(...boxes.map((box) => box.y + box.h)) + 14);
+  };
+  /** A panel beside a piece, so that what is changed stays in sight. */
+  const floatPanel = (piece: Float) => {
+    const box = onPlan(rectFor(piece));
+    return panelPlace(box.x + box.w + 12 + PANEL_WIDTH > size().w ? box.x - PANEL_WIDTH - 12 : box.x + box.w + 12, box.y, 440);
+  };
+  /** A panel under its bar. */
+  const underBar = (bar: { left: string; top: string }, height: number) =>
+    panelPlace(Number.parseFloat(bar.left) - PANEL_WIDTH / 2, Number.parseFloat(bar.top) + 70, Math.min(height, size().h - Number.parseFloat(bar.top) - 86));
   const openByKey = (id: number) => {
     byKey = true;
     if (session.canEdit()) choose(id);
+  };
+
+  // What the window shows, copied into the spaces here. The built-in layout names its spaces its own way.
+  const pictures = createPictures(() => {
+    const layout = session.editingId();
+    return session.ready() && !drag() ? [...spacesOf(session.tree()), ...session.floats()].flatMap(({ id, from, items }) =>
+      from && items.length ? [{ id, spaceId: layout === null ? fallbackSpaceId(from) : `${layout}:/${from.join("/")}` }] : []) : [];
+  });
+
+  // The spaces stand in the page in the order they are read, so that Tab goes the way the eye does.
+  // Moving one in the page would stop it on its way to its new place, so that waits until it is there.
+  const [arrived, setArrived] = createSignal(0);
+  const motion = () => Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--motion-slow")) || 0;
+  let sorted = 0;
+  const order = createMemo<readonly number[]>((before) => {
+    const now = [...spaces().keys()];
+    const asRead = arrived() !== sorted || (drag() === null && motion() === 0);
+    sorted = arrived();
+    return asRead ? now : [...before.filter((id) => now.includes(id)), ...now.filter((id) => !before.includes(id))];
+  }, []);
+  createEffect(() => {
+    spaces();
+    if (drag() !== null) return;
+    const later = setTimeout(() => { setArrived((count) => count + 1); pictures().forEach(scrollPicture); }, motion() + 60);
+    onCleanup(() => clearTimeout(later));
+  });
+
+  const attempt = async (key: string) => {
+    if (tried() === key) return;
+    // Each look is made from the layout as it was, so the one being tried is taken back first.
+    if (tried()) await session.undo();
+    setTried(key);
+    const look = looksOf(size().w, size().h).find((each) => each.key === key);
+    const next = look?.make(settled());
+    if (next) session.change(next, `${look!.label}. Choose Yours now to go back.`);
+  };
+  const toggleTray = (kind: "add" | "looks") => {
+    byKey = false;
+    setSwapFrom(null);
+    setDrawing(false);
+    pick([]);
+    setTried("");
+    setUntried(settled());
+    setOpen(open()?.kind === kind ? null : { kind });
+  };
+  const back = (by: () => Promise<void>) => { setOpen(null); setTried(""); void by(); };
+  const tray = (kind: "add" | "looks") => { const shown = open(); return shown?.kind === kind ? shown : undefined; };
+  const addTitle = () => {
+    const shown = open();
+    const into = shown?.kind === "add" ? shown.into : undefined;
+    if (into === undefined) return "Add";
+    const piece = floatOf(into);
+    const part = findSpace(session.tree(), into);
+    return piece ? `Add to ${nameOfFloat(piece)}` : part && !isEmpty(part) ? `Add to ${titleOf(part)}` : "What goes here?";
+  };
+  const emptyAsked = () => {
+    const shown = open();
+    const part = shown?.kind === "add" && shown.into !== undefined ? findSpace(session.tree(), shown.into) : null;
+    return part && isEmpty(part) && !alone() ? part.id : null;
   };
 
   return (
     <section
       ref={section}
       class="arrange"
-      aria-label="Arrange the layout"
+      aria-label={LAYOUT_EDITOR}
       tabIndex={-1}
       onKeyDown={keys}
     >
-      <header class="arrange-bar">
-        <div class="arrange-names" role="group" aria-label="Layouts">
-          <Show when={session.editingId() === null}>
-            <button type="button" aria-pressed="true" data-layout-current>Built-in</button>
-          </Show>
-          <For each={session.layouts()}>
-            {(layout) => {
-              const isCurrent = () => layout.spec.id === session.editingId();
-              return (
-                <button
-                  type="button"
-                  aria-pressed={isCurrent()}
-                  aria-haspopup={isCurrent() ? "dialog" : undefined}
-                  aria-expanded={isCurrent() ? open()?.kind === "layout" : undefined}
-                  data-layout-current={isCurrent() ? "" : undefined}
-                  title={isCurrent() ? "Name, duplicate, delete" : undefined}
-                  onClick={(event) => {
-                    byKey = event.detail === 0;
-                    setSwapFrom(null);
-                    if (!isCurrent()) {
-                      setOpen(null);
-                      void session.goTo(layout.spec.id);
-                    } else setOpen(open()?.kind === "layout" ? null : { kind: "layout" });
-                  }}
-                >
-                  {layout.spec.name || layout.spec.id}
-                </button>
-              );
-            }}
-          </For>
-          <IconButton label="New layout" icon={PlusIcon} disabled={state.readOnly} press={() => { setOpen(null); void session.add(); }} />
-        </div>
-        {/* In the bar, where they cover no piece. Their place is kept while there is a piece to pick,
-            so that in a narrow window, where it is a row of its own, picking one does not move the plan. */}
-        <Show when={floatIds().length > 0 && session.canEdit()}>
-          <div class="arrange-picked">
-            <Show when={held().size > 0}>
-              <PickedTools units={units().length} canGroup={canGroup()} canUngroup={canUngroup()} locked={allLocked()} hidden={allHidden()} {...tools} />
-            </Show>
-          </div>
-        </Show>
-        <div class="arrange-main">
-          <Show when={floatIds().length > 0}>
-            <IconButton
-              label="List of pieces"
-              icon={PiecesIcon}
-              data-pieces-button=""
-              pressed={open()?.kind === "list"}
-              press={() => { setSwapFrom(null); setOpen(open()?.kind === "list" ? null : { kind: "list" }); }}
-            />
-          </Show>
-          <IconButton label="Float a piece" icon={FloatIcon} disabled={!session.canEdit()} press={() => { setSwapFrom(null); setOpen(null); addFloat(); }} />
-          <IconButton label="Undo" icon={UndoIcon} disabled={!session.canUndo()} press={() => { setOpen(null); void session.undo(); }} />
-          <IconButton label="Redo" icon={RedoIcon} disabled={!session.canRedo()} press={() => { setOpen(null); void session.redo(); }} />
-          <IconButton
-            label="Start over"
-            icon={StartOverIcon}
-            disabled={!session.canEdit() || blank()}
-            press={startOver}
-          />
-          <IconButton label="Done" icon={CheckIcon} class="arrange-done" press={closeArrange} />
-        </div>
-      </header>
-
-      <div ref={board} class="arrange-board" data-drawing={drag()?.kind === "draw" ? "" : undefined}>
+      <div ref={board} class="arrange-board" data-mode={draws() ? "draw" : "move"} data-drag={drag()?.kind} data-busy={tray("add") || tray("looks") ? "" : undefined}>
         <Show when={session.problem()}>
           <p class="arrange-problem" role="alert">{session.problem()}</p>
         </Show>
         <Show when={session.ready() && !session.problem()}>
-          <For each={[...spaces().keys()]}>
+          <For each={order()}>
             {(id) => {
               const part = createMemo<PlacedSpace>((last) => spaces().get(id) ?? last!);
               const holding = () => part().space.items.length > 0 || part().space.unknown === true;
               const chosen = () => {
                 const held = drag();
                 const shown = open();
-                return (shown?.kind === "space" && shown.id === id) || swapFrom() === id || (held?.kind === "swap" && (held.id === id || held.to === id));
+                if (held) return held.kind === "place" && held.id === id;
+                return openSpace()?.space.id === id || swapFrom() === id || (shown?.kind === "add" && shown.into === id);
               };
               const going = () => {
                 const held = drag();
                 return held?.kind === "line" && held.gone === id;
+              };
+              /** Where the card is while this space is in the hand: its frame is the place it would take. */
+              const lifted = () => {
+                const held = drag();
+                return held?.kind === "move" && held.id === id ? held : null;
+              };
+              const card = (): JSX.CSSProperties | undefined => {
+                const held = lifted();
+                return held ? {
+                  width: px(held.w),
+                  height: px(held.h),
+                  transform: `translate(${held.at[0] - held.grip[0] - part().x}px, ${held.at[1] - held.grip[1] - part().y}px) rotate(1.5deg) scale(${Math.min(1, CARD / held.w, CARD / held.h)})`,
+                  "transform-origin": `${held.grip[0]}px ${held.grip[1]}px`,
+                } : undefined;
               };
               return (
                 <div
@@ -755,27 +755,32 @@ export function Arrange() {
                   data-full={holding() ? "" : undefined}
                   data-chosen={chosen() ? "" : undefined}
                   data-going={going() ? "" : undefined}
+                  data-lifted={lifted() ? "" : undefined}
                   style={{ left: px(part().x), top: px(part().y), width: px(part().w), height: px(part().h) }}
                   onPointerDown={(event) => startDraw(event, part())}
                 >
-                  <Show when={!blank()}>
-                    <button
-                      type="button"
-                      class="arrange-name"
-                      data-name={id}
-                      style={{ "font-size": px(nameSize(part())) }}
-                      aria-label={`${titleOf(part().space)}, ${part().w} by ${part().h}. Press Enter to change it, or Delete to remove it.`}
-                      onClick={(event) => { if (event.detail === 0) openByKey(id); }}
-                      onKeyDown={(event) => {
-                        if ((event.key !== "Delete" && event.key !== "Backspace") || !session.canEdit()) return;
-                        event.preventDefault();
-                        removeSpace(id);
-                        section.focus({ preventScroll: true });
-                      }}
-                    >
-                      {holding() ? titleOf(part().space) : "Choose"}
-                    </button>
-                  </Show>
+                  <div class="arrange-pane" style={card()}>
+                    <Picture of={pictures().get(id)} />
+                    <Show when={!blank()}>
+                      <button
+                        type="button"
+                        class="arrange-name"
+                        data-name={id}
+                        data-pictured={pictures().has(id) ? "" : undefined}
+                        data-narrow={part().w < 120 ? "" : undefined}
+                        aria-label={`${titleOf(part().space)}, ${part().w} by ${part().h}. Press Enter to change it, or Delete to remove it.`}
+                        onClick={(event) => { if (event.detail === 0) openByKey(id); }}
+                        onKeyDown={(event) => {
+                          if ((event.key !== "Delete" && event.key !== "Backspace") || !session.canEdit()) return;
+                          event.preventDefault();
+                          removeSpace(id);
+                          section.focus({ preventScroll: true });
+                        }}
+                      >
+                        <span>{holding() ? titleOf(part().space) : "Choose"}</span>
+                      </button>
+                    </Show>
+                  </div>
                 </div>
               );
             }}
@@ -791,8 +796,7 @@ export function Arrange() {
               };
               const inHand = () => {
                 const held = drag();
-                const shown = open();
-                return (held?.kind === "line" && held.id === id) || (shown?.kind === "line" && shown.id === id);
+                return (held?.kind === "line" && held.id === id) || openOf("line")?.id === id;
               };
               return (
                 <div
@@ -829,24 +833,22 @@ export function Arrange() {
             {(id) => {
               const piece = createMemo<Float>((last) => floatOf(id) ?? last!);
               const box = () => onPlan(rectFor(piece()));
-              const chosen = () => {
-                const shown = open();
-                return held().has(id) || (shown?.kind === "float" && shown.id === id);
-              };
               return (
                 <div
                   class="arrange-float"
                   data-float={id}
                   data-bare={piece().place.bare ? "" : undefined}
                   data-locked={still().has(id) ? "" : undefined}
-                  data-chosen={chosen() ? "" : undefined}
+                  data-chosen={held().has(id) || openOf("float")?.id === id ? "" : undefined}
                   style={{ left: px(box().x), top: px(box().y), width: px(box().w), height: px(box().h) }}
                   onPointerDown={(event) => startFloat(event, id)}
                 >
+                  <Picture of={pictures().get(id)} />
                   <button
                     type="button"
                     class="arrange-name"
                     data-float-name={id}
+                    data-pictured={pictures().has(id) ? "" : undefined}
                     aria-label={`${nameOfFloat(piece())}, floating, ${piece().place.width} by ${piece().place.height}. Press Enter to change it, arrow keys to move it, or Delete to remove it.`}
                     onClick={(event) => {
                       if (event.detail !== 0 || !session.canEdit()) return;
@@ -858,7 +860,7 @@ export function Arrange() {
                     }}
                     onKeyDown={(event) => floatKey(event, id)}
                   >
-                    <Show when={drawn(piece())} fallback={nameOfFloat(piece())}>{(shown) => shown()}</Show>
+                    <span><Show when={!pictures().has(id) && drawn(piece())} fallback={nameOfFloat(piece())}>{(shown) => shown()}</Show></span>
                   </button>
                   <Show when={!still().has(id)} fallback={<span class="arrange-lock" aria-hidden="true"><LockIcon class="icon" /></span>}>
                     <For each={EDGES}>{(edge) => <span class="arrange-edge" data-edge={edge} aria-hidden="true" onPointerDown={(event) => startFloat(event, id, edge)} />}</For>
@@ -871,7 +873,7 @@ export function Arrange() {
           <Show when={blank() && !drag() && !open()}>
             <div class="arrange-first">
               <h2>Draw a line to start</h2>
-              <p>Drag down or across to divide the window, or draw a box where you want a space. It doesn't have to be neat. Then click a space to choose what goes there.</p>
+              <p>Drag down or across to divide the window, or press Add and pick a piece. It doesn't have to be neat.</p>
             </div>
           </Show>
           <For each={drawnLines()}>
@@ -900,67 +902,129 @@ export function Arrange() {
           <For each={tags()}>
             {(tag) => <span class="arrange-tag" aria-hidden="true" style={{ left: px(tag.x), top: px(tag.y), translate: tag.shift }}>{tag.text}</span>}
           </For>
-          <Show when={(() => { const held = drag(); return held?.kind === "swap" ? held : null; })()}>
-            {(held) => <span class="arrange-ghost" aria-hidden="true" style={{ left: px(held().x), top: px(held().y) }}>{titleAt(held().id)}</span>}
-          </Show>
-
-          <Show when={spaceOf(open())}>
-            {(part) => (
-              <SpacePanel
-                space={part().space}
-                views={views()}
-                alone={alone()}
-                byKey={byKey}
-                style={panelPlace(part().x + part().w / 2 - PANEL_WIDTH / 2, part().y + part().h / 2 - 230, 460)}
-                toggle={(choice, held) => toggle(part().space.id, choice, held)}
-                rewrite={(uid, panel) => rewrite(part().space.id, uid, panel)}
-                divide={(dir, count) => parts(part().space.id, dir, count)}
-                keepable={[
-                  ...(part().w < size().w && part().w >= LEAST_STRETCHING ? ["width"] as const : []),
-                  ...(part().h < size().h && part().h >= LEAST_STRETCHING ? ["height"] as const : []),
-                ]}
-                keep={(axis) => keep(part().space.id, axis)}
-                look={session.editingId() !== null && part().space.items.length > 0 ? () => void styleSpaceOf(part().space.id) : undefined}
-                names={naming(part().space.id)}
-                float={part().space.items.length > 0 && !part().space.unknown ? () => lift(part().space.id) : undefined}
-                swap={() => { setSwapFrom(part().space.id); setOpen(null); }}
-                remove={() => removeSpace(part().space.id)}
-              />
+          <Show when={(() => { const held = drag(); return held?.kind === "place" ? held : null; })()}>
+            {(held) => (
+              <>
+                <Show when={held().over}>
+                  {(rect) => {
+                    const box = () => onPlan(rect());
+                    return <div class="arrange-slot" style={{ left: px(box().x), top: px(box().y), width: px(box().w), height: px(box().h) }} />;
+                  }}
+                </Show>
+                <span class="arrange-ghost" aria-hidden="true" style={{ left: px(held().at[0]), top: px(held().at[1]) }}>{held().piece.label}</span>
+              </>
             )}
           </Show>
-          <Show when={(() => { const shown = open(); return shown?.kind === "float" ? floatOf(shown.id) : undefined; })()} keyed={false}>
-            {(piece) => {
-              const box = () => onPlan(rectFor(piece()));
+
+          <Show when={session.canEdit() && !drag() && openSpace()}>
+            {(part) => {
+              const { id } = part().space;
+              const bar = () => spaceBar(part());
+              const half = (dir: Direction) => cut(settled(), id, dir, (dir === "row" ? part().w : part().h) * 0.6, dir === "row" ? part().w : part().h);
+              const split = (dir: Direction) => {
+                session.change(half(dir), "Divided. Click the empty space to choose what goes in it.");
+                const made = spacesOf(session.tree()).find(isEmpty);
+                setOpen(made ? { kind: "add", into: made.id } : null);
+              };
               return (
-                <FloatPanel
-                  title={nameOfFloat(piece())}
-                  items={piece().items}
-                  views={views()}
-                  bare={piece().place.bare ?? false}
-                  rect={rectFor(piece())}
-                  locked={still().has(piece().id)}
-                  setRect={(edge, value) => {
-                    const { w, h } = bounds();
-                    const rect = rectFor(piece());
-                    const next = edge === "left" ? { ...rect, left: clamp(value, 0, w - rect.width) }
-                      : edge === "top" ? { ...rect, top: clamp(value, 0, h - rect.height) }
-                      : edge === "width" ? resized(rect, "e", value - rect.width, 0, w, h)
-                      : resized(rect, "s", 0, value - rect.height, w, h);
-                    moveFloats(new Map([[piece().id, next]]));
-                  }}
-                  byKey={byKey}
-                  style={panelPlace(box().x + box().w + 12 + PANEL_WIDTH > size().w ? box().x - PANEL_WIDTH - 12 : box().x + box().w + 12, box().y, 720)}
-                  toggle={(choice, held) => changeFloat(piece().id, (each) => ({ ...each, items: toggled(each.items, choice, held) }))}
-                  rewrite={(uid, panel) => changeFloat(piece().id, (each) => ({ ...each, items: rewritten(each.items, uid, panel) }))}
-                  frame={(bare) => changeFloat(piece().id, (each) => ({ ...each, place: { ...each.place, bare } }))}
-                  look={session.editingId() !== null && piece().items.length > 0 ? () => void styleSpaceOf(piece().id) : undefined}
-                  names={naming(piece().id)}
-                  putBack={!still().has(piece().id) && under(piece()) ? () => putBack(piece().id) : undefined}
-                  raise={floatIds().at(-1) !== piece().id ? () => raise(piece().id) : undefined}
-                  remove={() => removeFloats([piece().id])}
-                />
+                <>
+                  <Show when={open()?.kind === "space"} fallback={
+                    <PickBar label={`Move ${titleOf(part().space)}`} byKey={byKey} style={bar()} actions={SIDES.map(({ side, label, whole, icon }) => ({
+                      label, icon, tip: `Put it ${whole}`, press: () => { moveSpace(id, side); setOpen({ kind: "space", id }); },
+                    }))} />
+                  }>
+                    <PickBar label={titleOf(part().space)} byKey={byKey && !more()} style={bar()} actions={[
+                      !alone() && { label: "Move", icon: MoveIcon, press: () => setOpen({ kind: "move", id }) },
+                      !alone() && { label: "Swap", icon: SwapIcon, tip: "Swap with another space", press: () => { setSwapFrom(id); setOpen(null); } },
+                      holds(part().space) && { label: "Look", icon: StyleIcon, tip: "Text, color and border", press: () => void styleSpaceOf(id) },
+                      { label: "Remove", icon: TrashIcon, tip: "Remove this space", danger: true, press: () => removeSpace(id) },
+                      { label: "More", icon: MoreIcon, pressed: more(), press: () => { byKey = true; showMore(); } },
+                    ]} />
+                    <Show when={!more() && !part().space.unknown && part().w >= 4 * LEAST}>
+                      <button type="button" class="arrange-split" aria-label="Add a space on the right" data-tip="Add a space on the right" style={{ left: px(part().x + part().w - 24), top: px(part().y + part().h / 2) }} onPointerDown={(event) => event.stopPropagation()} onClick={() => split("row")}><SideBySideIcon aria-hidden="true" /></button>
+                    </Show>
+                    <Show when={!more() && !part().space.unknown && part().h >= 4 * LEAST && part().w >= 2 * LEAST}>
+                      <button type="button" class="arrange-split" aria-label="Add a space below" data-tip="Add a space below" style={{ left: px(part().x + part().w / 2), top: px(part().y + part().h - 24) }} onPointerDown={(event) => event.stopPropagation()} onClick={() => split("column")}><StackedIcon aria-hidden="true" /></button>
+                    </Show>
+                  </Show>
+                  <Show when={more()}>
+                    <SpacePanel
+                      space={part().space}
+                      items={part().space.items}
+                      byKey={byKey}
+                      style={underBar(bar(), 520)}
+                      {...contentsOf(id)}
+                      divide={(dir, count) => parts(id, dir, count)}
+                      keepable={[
+                        ...(part().w < size().w && part().w >= LEAST_STRETCHING ? ["width"] as const : []),
+                        ...(part().h < size().h && part().h >= LEAST_STRETCHING ? ["height"] as const : []),
+                      ]}
+                      keep={(axis) => keep(id, axis)}
+                      names={naming(id)}
+                      float={holds(part().space) ? () => lift(id) : undefined}
+                    />
+                  </Show>
+                </>
               );
             }}
+          </Show>
+          <Show when={session.canEdit() && !drag() && openFloat()}>
+            {(piece) => {
+              const { id } = piece();
+              const bar = () => floatBar(piece());
+              return (
+                <>
+                  <PickBar label={nameOfFloat(piece())} byKey={byKey && !more()} style={bar()} actions={[
+                    holds(piece()) && { label: "Look", icon: StyleIcon, tip: "Text, color and border", press: () => void styleSpaceOf(id) },
+                    floatIds().at(-1) !== id && { label: "To front", icon: BringToFrontIcon, tip: "Bring to the front", press: () => raise(id) },
+                    { label: "Duplicate", icon: DuplicateIcon, press: () => { pick([id]); tools.duplicate(); } },
+                    { label: "Remove", icon: TrashIcon, tip: "Remove this piece", danger: true, press: () => removeFloats([id]) },
+                    { label: "More", icon: MoreIcon, pressed: more(), press: () => { byKey = true; showMore(); } },
+                  ]} />
+                  <Show when={more()}>
+                    <FloatPanel
+                      title={nameOfFloat(piece())}
+                      items={piece().items}
+                      bare={piece().place.bare ?? false}
+                      rect={rectFor(piece())}
+                      locked={still().has(id)}
+                      setRect={(edge, value) => {
+                        const { w, h } = bounds();
+                        const rect = rectFor(piece());
+                        const next = edge === "left" ? { ...rect, left: clamp(value, 0, w - rect.width) }
+                          : edge === "top" ? { ...rect, top: clamp(value, 0, h - rect.height) }
+                          : edge === "width" ? resized(rect, "e", value - rect.width, 0, w, h)
+                          : resized(rect, "s", 0, value - rect.height, w, h);
+                        moveFloats(new Map([[id, next]]));
+                      }}
+                      byKey={byKey}
+                      style={floatPanel(piece())}
+                      {...contentsOf(id)}
+                      frame={(bare) => changeFloat(id, (each) => ({ ...each, place: { ...each.place, bare } }))}
+                      names={naming(id)}
+                      putBack={!still().has(id) && under(piece()) ? () => putBack(id) : undefined}
+                    >
+                      <PickedTools units={1} canGroup={false} canUngroup={canUngroup()} locked={allLocked()} hidden={allHidden()} {...tools} />
+                    </FloatPanel>
+                  </Show>
+                </>
+              );
+            }}
+          </Show>
+          <Show when={session.canEdit() && !drag() && held().size > 1 && (!open() || open()?.kind === "several") && several().length > 1}>
+            <PickBar label={`${held().size} pieces`} byKey={false} style={severalBar()} actions={[
+              canGroup() && { label: "Group", icon: GroupIcon, press: tools.group },
+              !canGroup() && canUngroup() && { label: "Ungroup", icon: UngroupIcon, press: tools.ungroup },
+              { label: "Duplicate", icon: DuplicateIcon, press: tools.duplicate },
+              { label: allLocked() ? "Unlock" : "Lock", icon: allLocked() ? UnlockIcon : LockIcon, press: tools.lock },
+              { label: "Remove", icon: TrashIcon, danger: true, press: tools.remove },
+              { label: "More", icon: MoreIcon, pressed: open()?.kind === "several", press: () => setOpen(open()?.kind === "several" ? null : { kind: "several" }) },
+            ]} />
+            <Show when={open()?.kind === "several"}>
+              <ToolsPanel byKey={byKey} style={underBar(severalBar(), 300)}>
+                <PickedTools units={units().length} canGroup={canGroup()} canUngroup={canUngroup()} locked={allLocked()} hidden={allHidden()} {...tools} />
+              </ToolsPanel>
+            </Show>
           </Show>
           <Show when={open()?.kind === "list"}>
             <PieceList
@@ -974,50 +1038,110 @@ export function Arrange() {
               hide={(id) => arranged(flagged(session.floats(), new Set([id]), "hidden", !floatOf(id)?.place.hidden))}
               canEdit={session.canEdit()}
               byKey={byKey}
-              style={panelPlace(size().w - PANEL_WIDTH - 8, 8, 460)}
+              style={panelPlace(size().w / 2 - PANEL_WIDTH / 2, size().h - 320, 300)}
             />
           </Show>
-          <Show when={lineOf(open())}>
-            {(line) => (
-              <LinePanel
-                byKey={byKey}
-                style={line().split.dir === "row"
-                  ? panelPlace(line().x + 14, line().y + line().length / 2 - 130, 420)
-                  : panelPlace(line().x + line().length / 2 - PANEL_WIDTH / 2, line().y + 14, 420)}
-                close={shut}
-                line={line().split.line ?? {}}
-                preview={(change) => setLineInHand({ id: line().split.id, change })}
-                change={(change) => changeLine(line().split.id, change)}
-                evenOut={() => evenOut(line().split.id)}
-                rubOut={() => rubOut(line().split.id)}
-              />
-            )}
+          <Show when={session.canEdit() && !drag() && openLine()}>
+            {(line) => {
+              const { id } = line().split;
+              const bar = () => line().split.dir === "row"
+                ? barPlace(line().x, line().y + line().length / 2 - 28)
+                : barPlace(line().x + line().length / 2, line().y + 14);
+              return (
+                <>
+                  <PickBar label="This line" byKey={byKey && !more()} style={bar()} actions={[
+                    { label: "Even out", icon: EvenOutIcon, tip: "Even out both sides", press: () => evenOut(id) },
+                    { label: "Look", icon: StyleIcon, tip: "Thickness, style and color", pressed: more(), press: () => { byKey = true; showMore(); } },
+                    { label: "Rub out", icon: TrashIcon, danger: true, press: () => rubOut(id) },
+                  ]} />
+                  <Show when={more()}>
+                    <LinePanel
+                      byKey={byKey}
+                      style={underBar(bar(), 420)}
+                      line={line().split.line ?? {}}
+                      preview={(change) => setLineInHand({ id, change })}
+                      change={(change) => changeLine(id, change)}
+                    />
+                  </Show>
+                </>
+              );
+            }}
           </Show>
         </Show>
-        <Show when={open()?.kind === "layout" && session.editingId() !== null}>
-          <LayoutMenu
-            name={session.nameOf(session.editingId())}
-            byKey={byKey}
-            style={panelPlace(8, 8, 200)}
-            readOnly={state.readOnly}
-            close={shut}
-            rename={(name) => void session.rename(name)}
-            duplicate={() => { setOpen(null); void session.duplicate(); }}
-            editJson={() => void session.flush().then(() => editLayoutJson(session.editingId()))}
-            editTheme={() => void session.flush().then(() => { closeArrange(); openThemeEditor(); })}
-            remove={() => { setOpen(null); void session.removeLayout(); }}
-          />
-        </Show>
       </div>
-      <p class="arrange-hint">
-        <span role="status">{startingOver() ? "Press Start over again to remove every space, side and floating piece." : hint()}</span>
-        <Show when={session.deleted()}>
-          <button type="button" class="link-button" onClick={() => void session.bringBack()}>Bring it back</button>
-        </Show>
-      </p>
+
+      <Show when={!drag() && tray("add")}>
+        {(shown) => (
+          <AddTray
+            title={addTitle()}
+            views={views()}
+            all={shown().all ?? false}
+            showAll={(all) => setOpen({ ...shown(), all })}
+            add={addPiece}
+            hold={startPlace}
+            remove={emptyAsked() === null ? undefined : () => removeSpace(emptyAsked()!)}
+          />
+        )}
+      </Show>
+      <Show when={tray("looks")}>
+        {(shown) => (
+          <LooksTray
+            tree={untried()}
+            w={size().w}
+            h={size().h}
+            looks={session.canEdit() ? looksOf(size().w, size().h) : []}
+            tried={tried()}
+            attempt={(key) => void attempt(key)}
+            all={shown().all ?? false}
+            showAll={(all) => setOpen({ kind: "looks", all })}
+            layouts={session.layouts()}
+            editingId={session.editingId()}
+            readOnly={state.readOnly}
+            goTo={(id) => { if (id !== session.editingId()) void session.goTo(id).then(() => { setTried(""); setUntried(settled()); }); }}
+            add={() => { setOpen(null); void session.add(); }}
+          >
+            <LayoutOptions
+              name={session.editingId() === null ? null : session.nameOf(session.editingId())}
+              readOnly={!session.canEdit()}
+              rename={(name) => void session.rename(name)}
+              duplicate={() => { setOpen(null); void session.duplicate(); }}
+              startEmpty={() => { setOpen(null); session.changePlan({ tree: space(), floats: [] }, "The window is one empty space again. Undo brings everything back."); }}
+              editJson={() => void session.flush().then(() => editLayoutJson(session.editingId()))}
+              editTheme={() => void session.flush().then(() => { closeArrange(); openThemeEditor(); })}
+              remove={() => { setOpen(null); void session.removeLayout(); }}
+            />
+          </LooksTray>
+        )}
+      </Show>
+
+      <EditorBar
+        hint={hint()}
+        quiet={tray("add") !== undefined || tray("looks") !== undefined}
+        bringBack={session.deleted() ? () => void session.bringBack() : undefined}
+        canEdit={session.canEdit()}
+        tray={tray("add") ? "add" : tray("looks") ? "looks" : null}
+        toggleTray={toggleTray}
+        drawing={draws()}
+        draw={() => { setOpen(null); setSwapFrom(null); pick([]); setDrawing(!drawing()); }}
+        list={floatIds().length > 0 ? { open: open()?.kind === "list", toggle: () => { setSwapFrom(null); setOpen(open()?.kind === "list" ? null : { kind: "list" }); } } : undefined}
+        undo={session.canUndo() ? () => back(session.undo) : undefined}
+        redo={session.canRedo() ? () => back(session.redo) : undefined}
+        putBack={session.canPutBack() ? () => back(session.putBack) : undefined}
+      />
     </section>
   );
 }
+
+/** A piece that is only a picture, a line or a shape shows as itself before the window has it. */
+function drawn({ items: [item, more] }: Float) {
+  if (!item || more) return null;
+  const { kind, image, fit, line, ornament, color } = item.panel;
+  if (kind === "line") return <LinePiece line={line as LayoutLine | undefined} />;
+  if (kind === "ornament") return <OrnamentPiece ornament={ornament as LayoutOrnament} color={color as string | undefined} />;
+  return kind === "picture" && image ? <PicturePiece image={String(image)} cover={fit === "cover"} /> : null;
+}
+
+const holds = (what: { items: readonly Item[] }) => what.items.length > 0;
 
 function joinedMessage(gone: Space, into: Space): string {
   if (gone.items.length === 0 || into.items.length === 0) return "Rubbed out.";

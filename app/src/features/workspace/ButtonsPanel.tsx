@@ -4,7 +4,7 @@
 import { For, Show } from "solid-js";
 import { commandListed, commandsForCurrentWorkspace } from "../../commands";
 import type { LayoutButton } from "../../host";
-import { arrangeOpen } from "../arrange/arrangeState";
+import { arrangeOpen, LAYOUT_EDITOR } from "../arrange/arrangeState";
 import { setState, state } from "../../state/vault";
 import { IconButton } from "../icons/IconButton";
 import { LAYOUT_ICONS } from "./layoutIcons";
@@ -13,7 +13,7 @@ import { openLayoutMenu } from "./layoutMenu";
 export function ButtonsPanel(props: { items: readonly LayoutButton[] }) {
   return (
     <div data-part="buttons" role="toolbar" aria-label="Layout buttons">
-      <For each={props.items} fallback={<p class="empty">No buttons yet. Add them in Arrange.</p>}>
+      <For each={props.items} fallback={<p class="empty">No buttons yet. Add them in the {LAYOUT_EDITOR}.</p>}>
         {(item) => <LayoutButtonView item={item} />}
       </For>
     </div>

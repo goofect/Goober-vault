@@ -6,6 +6,10 @@ import type { LayoutLine } from "./LayoutLine";
 
 export type LayoutArrangedDock = { side: LayoutDockSide,
 /**
+ * The side the file has it at, when this moves it to another.
+ */
+from?: LayoutDockSide,
+/**
  * The share of the window's width (left, right) or height (bottom).
  */
 size: number, panels: Array<LayoutArrangedPanel>, keep?: LayoutKeep,

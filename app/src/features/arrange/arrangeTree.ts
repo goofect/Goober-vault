@@ -112,7 +112,8 @@ const partOf = (tree: Tree): Part => isSplit(tree)
   ? { dir: tree.dir, children: [partOf(tree.a), partOf(tree.b)], shares: [tree.sa, tree.sb] }
   : { keep: tree.keep };
 
-const fills = (tree: Tree, w: number, h: number): boolean => !isSplit(tree) || (tree.dir === "row"
+/** Whole pixels that add up. Shares read from a file can add up and still not be whole. */
+const fills = (tree: Tree, w: number, h: number): boolean => !isSplit(tree) || (!Number.isInteger(tree.sa) ? false : tree.dir === "row"
   ? tree.sa + tree.sb === w && fills(tree.a, tree.sa, h) && fills(tree.b, tree.sb, h)
   : tree.sa + tree.sb === h && fills(tree.a, w, tree.sa) && fills(tree.b, w, tree.sb));
 
@@ -260,15 +261,79 @@ export function trade(tree: Tree, first: number, second: number): Tree {
   const a = findSpace(tree, first);
   const b = findSpace(tree, second);
   if (!a || !b || a === b) return tree;
-  if (!a.unknown && !b.unknown) {
-    return changeSpace(changeSpace(tree, first, (node) => ({ ...node, items: b.items })), second, (node) => ({ ...node, items: a.items }));
-  }
-  // A node this version does not understand moves whole, and cannot be a dock.
-  const whole = (from: Space, id: number): Space => {
-    const { dock: _dock, ...rest } = from;
-    return { ...rest, id };
+  // Each keeps its number, so that what shows it goes where it goes. A node this version does not
+  // understand moves whole, and cannot be a dock.
+  const put = (at: Space, what: Space): Space => {
+    if (!a.unknown && !b.unknown) return { ...at, id: what.id, items: what.items };
+    const { dock: _dock, ...whole } = what;
+    return whole;
   };
-  return changeSpace(changeSpace(tree, first, () => whole(b, first)), second, () => whole(a, second));
+  const visit = (node: Tree): Tree => isSplit(node) ? { ...node, a: visit(node.a), b: visit(node.b) }
+    : node === a ? put(a, b) : node === b ? put(b, a) : node;
+  return visit(tree);
+}
+
+export type WindowSide = "left" | "right" | "top" | "bottom";
+
+/** Puts a new space beside another one, or along a whole side of the window when `beside` is null.
+ *  It gets `size` where that leaves the rest as much. */
+export function putBeside(tree: Tree, part: Space, size: number, beside: number | null, side: WindowSide, w: number, h: number): Tree {
+  const base = settle(tree, w, h);
+  const dir: Direction = side === "left" || side === "right" ? "row" : "column";
+  const target = beside === null ? { space: base, w, h } : place(base, w, h).spaces.find(({ space: each }) => each.id === beside);
+  if (!target) return tree;
+  const total = dir === "row" ? target.w : target.h;
+  if (total < 2 * LEAST) return tree;
+  const own = clamp(Math.round(size), LEAST, Math.floor(total / 2));
+  return replace(base, target.space.id, (node) => side === "left" || side === "top"
+    ? split(dir, part, node, own, total - own)
+    : split(dir, node, part, total - own, own));
+}
+
+/** Moves a space beside another one, or along a whole side of the window. Its neighbour takes the
+ *  room it leaves, and it keeps its size. A side of the window stays one wherever it is put, so that
+ *  the commands that show and hide the sides still find it. */
+export function moveTo(tree: Tree, id: number, beside: number | null, side: WindowSide, w: number, h: number): Tree {
+  const was = place(tree, w, h).spaces.find((part) => part.space.id === id);
+  if (!was || beside === id || !isSplit(tree)) return tree;
+  const rest = settle(remove(tree, id), w, h);
+  const { dock, ...part } = was.space;
+  const row = side === "left" || side === "right";
+  const stays = dock !== undefined && beside === null && side !== "top" && !spacesOf(rest).some((each) => each.dock === side);
+  // One that was as wide or as high as the window has no size of its own that way.
+  const size = row ? (was.w === w ? w / 3 : was.w) : (was.h === h ? h / 3 : was.h);
+  const next = putBeside(rest, stays ? { ...part, dock: side } : part, size, beside, side, w, h);
+  return next === rest ? tree : next;
+}
+
+/** The same spaces the other way round: what was on the left is on the right. */
+export function mirrored(tree: Tree): Tree {
+  if (!isSplit(tree)) {
+    return tree.dock === "left" ? { ...tree, dock: "right" } : tree.dock === "right" ? { ...tree, dock: "left" } : tree;
+  }
+  const [a, b] = [mirrored(tree.a), mirrored(tree.b)];
+  return tree.dir === "row" ? { ...tree, a: b, b: a, sa: tree.sb, sb: tree.sa } : { ...tree, a, b };
+}
+
+/** Only the spaces for which `stays` holds. Null when that is none of them, or all. */
+export function onlyWith(tree: Tree, stays: (part: Space) => boolean): Tree | null {
+  const parts = spacesOf(tree);
+  const gone = parts.filter((part) => !stays(part));
+  if (!gone.length || gone.length === parts.length) return null;
+  return gone.reduce((next, part) => remove(next, part.id), tree);
+}
+
+/** Leaves a side of the window where it is an ordinary space if the file already has something there
+ *  that the app does not show, since that stays as it was written. */
+export function withoutTakenSides(tree: Tree, raw: unknown): Tree {
+  const docks = object(object(raw)?.docks);
+  const taken = (side: DockSide) => {
+    if (docks?.[side] === undefined) return false;
+    const dock = object(docks[side]);
+    return !dock || !Array.isArray(dock.tabs) || dock.hidden === true;
+  };
+  return spacesOf(tree).filter((part) => part.dock && taken(part.dock)).reduce<Tree>((next, { id }) =>
+    changeSpace(next, id, ({ dock: _dock, ...part }) => part), tree);
 }
 
 export interface Box { l: number; r: number; t: number; b: number }
@@ -534,7 +599,8 @@ export function arrangeEdit(tree: Tree, w: number, h: number, scale: Scale = SAM
     if (!taken || share < 0.02 || share > 0.9) continue;
     const path: Path = ["docks", side];
     places.set(taken.dock.id, path);
-    docks.push({ side, size: share, panels: panelsOf(taken.dock.items, path), ...keepOf(taken.dock), ...(taken.line ? { line: taken.line } : {}) });
+    const moved = taken.dock.from?.[0] === "docks" && taken.dock.from[1] !== side ? { from: taken.dock.from[1] as DockSide } : {};
+    docks.push({ side, ...moved, size: share, panels: panelsOf(taken.dock.items, path), ...keepOf(taken.dock), ...(taken.line ? { line: taken.line } : {}) });
     rest = taken.rest;
   }
   const write = (node: Tree, path: Path): LayoutArrangement => {

@@ -1,9 +1,10 @@
 // What a space can hold: the panel kinds that need nothing chosen, and the saved views of the folder.
-// Labels are for the kinds the app supplies (REQ-WRK-03); names come from the person's own files.
+// Names are for the kinds the app supplies (REQ-WRK-03); the rest come from the person's own files.
 
 import type { LayoutOrnament, SavedViewSpec } from "../../host";
 import type { Item, Space } from "./arrangeTree";
 
+/** The word on each kind's tab, as the core names it (REQ-WRK-05). */
 export const LABELS: Readonly<Record<string, string>> = {
   editor: "Note",
   file_tree: "Files",
@@ -43,26 +44,74 @@ export interface Choice {
   panel: Record<string, unknown>;
 }
 
-export const PANEL_CHOICES: readonly Choice[] = [
-  { key: "editor", label: LABELS.editor, panel: { kind: "editor" } },
-  { key: "file_tree", label: LABELS.file_tree, panel: { kind: "file_tree" } },
-  { key: "record", label: LABELS.record, panel: { kind: "record", follow_focus: true } },
-  ...["search", "tags", "outline", "links", "relations", "trash"].map((kind) => ({ key: kind, label: LABELS[kind], panel: { kind } })),
-  { key: "diagnostics", label: LABELS.diagnostics, panel: { kind: "diagnostics" } },
-  { key: "buttons", label: LABELS.buttons, panel: { kind: "buttons", items: [] } },
-  { key: "heading", label: LABELS.heading, panel: { kind: "heading", text: "Heading" } },
-  { key: "text", label: LABELS.text, panel: { kind: "text", text: "Text" } },
-  { key: "picture", label: LABELS.picture, panel: { kind: "picture", image: "" } },
-  { key: "line", label: LABELS.line, panel: { kind: "line" } },
-  { key: "ornament", label: LABELS.ornament, panel: { kind: "ornament", ornament: "burst" } },
+export type PieceGroup = "Typography" | "Buttons" | "Fields" | "Navigation" | "Collections" | "Data display" | "Layout" | "Media" | "Your views";
+
+/** One piece in the gallery. `label` is its standard name, one word like the component libraries use,
+ *  and `LABELS` holds the plain word that also finds it. */
+export interface Piece extends Choice {
+  group: PieceGroup;
+  /** Shown before "More pieces". */
+  common?: boolean;
+  /** Words or a drawing: added over the window at this size, and not as a space of its own. */
+  size?: { width: number; height: number };
+}
+
+/** Every kind the app supplies, by the name it has in the Layout editor. Files keep the kind they name. */
+const NAMES: Readonly<Record<string, string>> = {
+  editor: "NoteEditor",
+  file_tree: "FileTree",
+  record: "PropertyForm",
+  search: "SearchList",
+  tags: "TagGroup",
+  outline: "OutlineTree",
+  links: "LinkList",
+  relations: "RelationList",
+  trash: "TrashList",
+  buttons: "ButtonGroup",
+  heading: "Heading",
+  text: "Text",
+  picture: "Image",
+  line: "Separator",
+  ornament: "Shape",
+  diagnostics: "ProblemList",
+  list: "ListView",
+  table: "Table",
+  board: "Board",
+  tree: "TreeView",
+  canvas: "GraphView",
+};
+
+const piece = (kind: string, group: PieceGroup, more: Partial<Piece> & { members?: Record<string, unknown> } = {}): Piece => {
+  const { members, ...rest } = more;
+  return { key: kind, label: NAMES[kind]!, group, panel: { kind, ...members }, ...rest };
+};
+
+export const PIECES: readonly Piece[] = [
+  piece("heading", "Typography", { common: true, members: { text: "Heading" }, size: { width: 320, height: 72 } }),
+  piece("text", "Typography", { common: true, members: { text: "Text" }, size: { width: 280, height: 120 } }),
+  piece("buttons", "Buttons", { common: true, members: { items: [{ command: "new-note" }] }, size: { width: 280, height: 56 } }),
+  piece("record", "Fields", { members: { follow_focus: true } }),
+  piece("file_tree", "Navigation"),
+  piece("outline", "Navigation", { common: true }),
+  piece("search", "Navigation", { common: true }),
+  piece("tags", "Collections"),
+  piece("links", "Collections"),
+  piece("relations", "Collections"),
+  piece("diagnostics", "Collections"),
+  piece("trash", "Collections"),
+  piece("editor", "Data display"),
+  piece("line", "Layout", { size: { width: 320, height: 20 } }),
+  piece("picture", "Media", { common: true, members: { image: "" }, size: { width: 280, height: 200 } }),
+  piece("ornament", "Media", { members: { ornament: "burst" }, size: { width: 120, height: 120 } }),
 ];
 
-export function viewChoices(views: readonly SavedViewSpec[]): Choice[] {
+export function viewChoices(views: readonly SavedViewSpec[]): Piece[] {
   return views.map((view) => {
     const label = view.name || view.id;
     return {
       key: `view:${view.id}`,
       label,
+      group: "Your views",
       panel: view.kind === "graph"
         ? { kind: "canvas", name: label, view: view.id }
         : { kind: view.kind, name: label, source: { view: view.id } },
@@ -79,10 +128,13 @@ export function choiceOf(panel: Readonly<Record<string, unknown>>): string | nul
     const viewId = source !== null && typeof source === "object" ? (source as Record<string, unknown>).view : undefined;
     return typeof viewId === "string" ? `view:${viewId}` : null;
   }
-  return PANEL_CHOICES.some((choice) => choice.key === kind) ? String(kind) : null;
+  return PIECES.some((choice) => choice.key === kind) ? String(kind) : null;
 }
 
-/** What a panel is called on the plan: its own name, or else what it shows. */
+/** What a panel's tab says while its file gives it no name, as the core writes it. */
+export const tabWord = (kind: unknown): string => (typeof kind === "string" && LABELS[kind]) || "";
+
+/** What a panel is called in the editor: its own name, or else what it shows. */
 export function labelOf(item: Item): string {
   const { name, kind, text, image, ornament } = item.panel;
   if (typeof name === "string" && name.trim()) return name.trim();
@@ -92,8 +144,8 @@ export function labelOf(item: Item): string {
     return line.length > 24 ? `${line.slice(0, 23)}…` : line;
   }
   if (kind === "picture" && typeof image === "string" && image) return image.slice(image.lastIndexOf("/") + 1);
-  if (kind === "ornament") return ORNAMENTS.find((each) => each.ornament === ornament)?.label ?? LABELS.ornament;
-  return (typeof kind === "string" && LABELS[kind]) || "Unavailable panel";
+  if (kind === "ornament") return ORNAMENTS.find((each) => each.ornament === ornament)?.label ?? NAMES.ornament!;
+  return (typeof kind === "string" && NAMES[kind]) || "Unavailable panel";
 }
 
 export function titleOf(space: Space): string {

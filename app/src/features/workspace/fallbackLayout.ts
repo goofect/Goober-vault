@@ -37,6 +37,10 @@ function node(raw: Raw, id: string): LayoutNode {
   };
 }
 
+/** The ID that the space at this path of the file has in the window. */
+export const fallbackSpaceId = (path: readonly (string | number)[]): string =>
+  [path[0] === "docks" ? "fallback" : "fallback-main", ...path.slice(1).filter((part) => part !== "children"), "tabs"].join("-");
+
 const panelOf = (kind: string) => {
   const find = (raw: Raw): Record<string, unknown> | undefined =>
     "tabs" in raw ? raw.tabs.find((panel) => panel.kind === kind) : raw.children.map(find).find(Boolean);

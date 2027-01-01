@@ -8,7 +8,7 @@ import { openSettings } from "../settings/settingsState";
 import { lastRename, lastTrashed, undoRename, undoTrash } from "../file-tree/actions";
 import { backupAndRecreateVaultIdentity, chooseDataFolder, openUnsaved, refreshMetrics, refreshReadOnly, setState, state } from "../../state/vault";
 import type { Diagnostic, KeymapDiagnostic, LayoutDiagnostic, LayoutRegistry } from "../../host";
-import { arrangeOpen, toggleArrange } from "../arrange/arrangeState";
+import { arrangeOpen, LAYOUT_EDITOR, toggleArrange } from "../arrange/arrangeState";
 import { ActiveLayoutSelect } from "../workspace/ActiveLayoutSelect";
 import { dressOf } from "../theme/apply";
 import { LayoutButtonView } from "../workspace/ButtonsPanel";
@@ -132,7 +132,7 @@ function StatusPart(props: { part: LayoutStatusPart }) {
         />
       </Match>
       <Match when={props.part === "arrange" && state.vaultKey && state.workspaceStateLoadedFor === state.vaultKey && !state.readOnly && !arrangeOpen()}>
-        <button class="link-button" data-arrange-button onClick={toggleArrange}>Arrange</button>
+        <button class="link-button" data-arrange-button onClick={toggleArrange}>{LAYOUT_EDITOR}</button>
       </Match>
       <Match when={props.part === "position" && (state.current ? cursorPosition() : null)}>
         {(c) => <span>Line {(c() as { line: number; column: number }).line}, column {(c() as { line: number; column: number }).column}</span>}

@@ -7,7 +7,7 @@ import { setState, state } from "../../state/vault";
 import { deviceDockSizes, deviceKeptSizes, deviceSplitWeights, forgetDeviceSizes, workbenchSize } from "../workspace/deviceSplitWeights";
 import { FALLBACK_LAYOUT_KEY, fallbackLayoutRaw } from "../workspace/fallbackLayout";
 import { dropHistory, keepHistory, leaveOnEmpty, leftOnEmpty, recallHistory, type Entry } from "./arrangeHistory";
-import { arrangeEdit, keepAsDrawn, readFloats, readTree, rebase, rebaseFloats, space, type Float, type Path, type Tree } from "./arrangeTree";
+import { arrangeEdit, keepAsDrawn, readFloats, readTree, rebase, rebaseFloats, space, withoutTakenSides, type Float, type Path, type Tree } from "./arrangeTree";
 
 const HISTORY_LIMIT = 80;
 /** Arrow keys repeat faster than a file should be written. */
@@ -56,6 +56,10 @@ export function createArrangeSession(size: Accessor<{ w: number; h: number }>) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   /** The layout as first shown, when this device's sizes differ from the file's. */
   let asFound: Plan | null = null;
+  /** What was open when the editor opened, for "Put it back". The built-in layout has no text. */
+  const [opened, setOpened] = createSignal<{ id: string | null; text: string | null } | null>(null);
+  /** The file that the first change to the built-in layout made. */
+  let made: string | null = null;
 
   const current = () => state.vaultKey === vaultKey;
   /** Kept after Arrange closes, for as long as the file stays as this leaves it. */
@@ -104,6 +108,7 @@ export function createArrangeSession(size: Accessor<{ w: number; h: number }>) {
         show(read.text, id, true);
       }
       setProblem(documentOf(id)?.read_only ? "A newer version of the app made this layout, so it can't be changed here." : "");
+      if (!opened()) setOpened({ id, text: base()?.text ?? null });
       setReady(true);
       setSaid(note);
     } catch (error: unknown) {
@@ -169,6 +174,7 @@ export function createArrangeSession(size: Accessor<{ w: number; h: number }>) {
     if (editingId() === null) {
       const { root, docks } = object(fallbackLayoutRaw());
       await create({ root, docks });
+      made = editingId();
     }
     const found = asFound;
     asFound = null;
@@ -215,12 +221,16 @@ export function createArrangeSession(size: Accessor<{ w: number; h: number }>) {
     return running;
   };
 
+  const rawNow = (): unknown => {
+    const text = base()?.text;
+    return text ? JSON.parse(text) : fallbackLayoutRaw();
+  };
   const changePlan = (next: Partial<Plan>, message = "", later = false) => {
     const now = plan();
     if (!canEdit() || ((next.tree ?? now.tree) === now.tree && (next.floats ?? now.floats) === now.floats)) return;
     dirty = true;
     setPlan({
-      tree: next.tree && next.tree !== now.tree ? keepAsDrawn(next.tree, size().w, size().h) : now.tree,
+      tree: next.tree && next.tree !== now.tree ? keepAsDrawn(withoutTakenSides(next.tree, rawNow()), size().w, size().h) : now.tree,
       floats: next.floats ?? now.floats,
     });
     setSaid(message);
@@ -232,23 +242,29 @@ export function createArrangeSession(size: Accessor<{ w: number; h: number }>) {
 
   const change = (next: Tree, message = "", later = false) => changePlan({ tree: next }, message, later);
 
+  /** Puts a whole text back as the file. True when it was written. */
+  const putText = async (text: string) => {
+    const id = editingId();
+    const from = base();
+    if (id === null || !from) return false;
+    const document = await host.layoutRestoreText({ id, text, expected_hash: from.hash });
+    if (!current() || editingId() !== id) return false;
+    setBase({ text, hash: document.hash });
+    show(text, id, false);
+    adopt(document);
+    return true;
+  };
+
   const stepOnce = async (direction: "undo" | "redo") => {
     await flush();
     const stack = direction === "undo" ? undoStack() : redoStack();
     const entry = stack.at(-1);
-    const id = editingId();
-    const from = base();
-    if (!entry || id === null || !from || !canEdit()) return;
-    const text = direction === "undo" ? entry.before : entry.after;
+    if (!entry || !canEdit()) return;
     try {
-      const document = await host.layoutRestoreText({ id, text, expected_hash: from.hash });
-      if (!current() || editingId() !== id) return;
-      setBase({ text, hash: document.hash });
-      show(text, id, false);
+      if (!await putText(direction === "undo" ? entry.before : entry.after)) return;
       (direction === "undo" ? setUndoStack : setRedoStack)(stack.slice(0, -1));
       (direction === "undo" ? setRedoStack : setUndoStack)((other) => [...other, entry]);
       remember();
-      adopt(document);
       setSaid(direction === "undo" ? "Undone." : "Redone.");
     } catch (error: unknown) {
       await load(errorText(error));
@@ -323,7 +339,7 @@ export function createArrangeSession(size: Accessor<{ w: number; h: number }>) {
     const node_path = at();
     if (node_path && canEdit()) await editOnce({ op: "set_hooks", node_path, hooks }, true);
   });
-  const removeLayout = () => files(async () => {
+  const deleteThis = async (next: string | null | undefined, said: (name: string) => string) => {
     const id = editingId();
     const from = base();
     if (id === null || !from) return;
@@ -331,18 +347,46 @@ export function createArrangeSession(size: Accessor<{ w: number; h: number }>) {
     const { deleted_as: deletedAs } = await host.layoutDelete({ id, expected_hash: from.hash });
     dropHistory(vaultKey, id);
     const left = layouts().filter((layout) => layout.spec.id !== id);
-    const next = left[0]?.spec.id ?? null;
     if (state.activeLayoutId === id) setState("activeLayoutId", null);
     if (state.layoutRegistry) setState("layoutRegistry", { ...state.layoutRegistry, layouts: left });
-    await goTo(next, `${name} deleted.`);
+    await goTo(next === undefined ? left[0]?.spec.id ?? null : next, said(name));
     setDeleted({ id, name, deletedAs });
-  });
+  };
+  const removeLayout = () => files(() => deleteThis(undefined, (name) => `${name} deleted.`));
   const bringBack = () => files(async () => {
     const gone = deleted();
     if (!gone) return;
     adopt(await host.layoutUndelete({ id: gone.id, deleted_as: gone.deletedAs }));
     setDeleted(null);
     await goTo(gone.id, `${gone.name} is back.`);
+  });
+
+  const canPutBack = () => {
+    const first = opened();
+    if (!first || !canEdit() || (first.id !== null && !documentOf(first.id))) return false;
+    return editingId() !== first.id || (first.text !== null && base()?.text !== first.text);
+  };
+  /** The window as it was when the editor opened. Undo then goes back to what it replaced. */
+  const putBack = () => files(async () => {
+    const first = opened();
+    if (!first || !canPutBack()) return;
+    const back = "Back to how it was when you opened this.";
+    // The file made for the changes goes with them. "Bring it back" keeps it.
+    if (first.id === null && editingId() === made) return deleteThis(null, () => back);
+    if (editingId() !== first.id) await goTo(first.id, back);
+    const before = base()?.text;
+    if (first.text === null || before === undefined || before === first.text) return;
+    if (!await putText(first.text)) return;
+    setUndoStack((stack) => [...stack, { before, after: first.text! }].slice(-HISTORY_LIMIT));
+    setRedoStack([]);
+    remember();
+    setSaid(back);
+  });
+  /** A layout with a file, which a look needs. The built-in one gets its copy. */
+  const ensureFile = () => files(async () => {
+    if (editingId() !== null) return;
+    dirty = true;
+    await flush();
   });
 
   // The first read waits until the window has been measured.
@@ -355,7 +399,7 @@ export function createArrangeSession(size: Accessor<{ w: number; h: number }>) {
     if (hash && from && hash !== from.hash && !running && !dirty) {
       setUndoStack([]);
       setRedoStack([]);
-      void load("This layout changed outside Arrange, so it was read again.");
+      void load("This layout changed somewhere else, so it was read again.");
     }
   }, { defer: true }));
   onCleanup(() => void flush());
@@ -364,7 +408,7 @@ export function createArrangeSession(size: Accessor<{ w: number; h: number }>) {
     editingId, tree, floats: () => plan().floats, ready, said, setSaid, problem, canEdit, deleted, layouts, nameOf, scale, changePlan,
     canUndo: () => undoStack().length > 0,
     canRedo: () => redoStack().length > 0,
-    change, flush, undo: () => step("undo"), redo: () => step("redo"),
+    canPutBack, putBack, ensureFile, change, flush, undo: () => step("undo"), redo: () => step("redo"),
     goTo, add, duplicate, rename, removeLayout, bringBack, namesAt, setNames,
   };
 }
