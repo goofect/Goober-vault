@@ -22,11 +22,11 @@ use notes_core::layouts::{
     LayoutArrangement, LayoutButton, LayoutChild, LayoutCopyRequest, LayoutDeleteRequest,
     LayoutDeleteResult, LayoutDiagnostic, LayoutDirection, LayoutDocument, LayoutDraftEditRequest,
     LayoutDraftEditResult, LayoutEdit, LayoutFloating, LayoutFloatingPlace, LayoutLine,
-    LayoutLineStyle, LayoutMakerEditRequest, LayoutMakerEditResult, LayoutNode, LayoutOrnament,
-    LayoutPanelEntry, LayoutPanelTarget, LayoutPathSegment, LayoutPictureFit, LayoutRegistry,
-    LayoutRestoreTextRequest, LayoutSaveRequest, LayoutSaveTextRequest, LayoutSpec, LayoutStatus,
-    LayoutStatusItem, LayoutStatusPart, LayoutStatusPlace, LayoutTextRead, LayoutTreeNodeKind,
-    LayoutUndeleteRequest,
+    LayoutLineStyle, LayoutMakerEditRequest, LayoutMakerEditResult, LayoutMenuList, LayoutNode,
+    LayoutOrnament, LayoutPanelEntry, LayoutPanelTarget, LayoutPathSegment, LayoutPictureFit,
+    LayoutRegistry, LayoutRestoreTextRequest, LayoutSaveRequest, LayoutSaveTextRequest, LayoutSpec,
+    LayoutStatus, LayoutStatusItem, LayoutStatusPart, LayoutStatusPlace, LayoutTextRead,
+    LayoutTreeNodeKind, LayoutUndeleteRequest,
 };
 use notes_core::live::{LiveBlock, LivePage, LiveParse};
 use notes_core::looks::{LookChange, LookTarget, LookValue, NoteLook, NoteLooks};
@@ -259,6 +259,7 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         LayoutTreeNodeKind,
         LayoutNode,
         LayoutButton,
+        LayoutMenuList,
         LayoutStatus,
         LayoutStatusItem,
         LayoutStatusPart,

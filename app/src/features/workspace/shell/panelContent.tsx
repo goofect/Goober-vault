@@ -43,7 +43,7 @@ function targetNoteId(target: unknown): string | null {
 /** A note or record panel pinned to one note: the catalog ID is resolved to its current
  *  path. Focus-following panels render NoteView and RecordPanel directly, which follow
  *  the focused note themselves. */
-function PinnedNotePanel(props: { target: unknown; kind: "note" | "record"; properties?: NotePropertiesPlace }) {
+function PinnedNotePanel(props: { target: unknown; kind: "note" | "record"; properties?: NotePropertiesPlace; menu?: readonly LayoutButton[] }) {
   const [reference, setReference] = createSignal<{ path: string | null; reason: "pinned" | "invalid" }>({
     path: null,
     reason: "invalid",
@@ -85,7 +85,7 @@ function PinnedNotePanel(props: { target: unknown; kind: "note" | "record"; prop
       </p>
     }>
       {(path) => props.kind === "note"
-        ? <NoteView path={path()} properties={props.properties} />
+        ? <NoteView path={path()} properties={props.properties} menu={props.menu} />
       : <RecordPanel path={path()} target={recordTarget(props.target)} />}
     </Show>
   );
@@ -125,12 +125,13 @@ export function panelContent(
         return document && !document.read_only && panelId !== PROBLEMS_PANEL ? layoutMoveTargets(document, panelId) : [];
       };
       const content = () => {
-        if (name === FILE_TREE_COMPONENT) return <Sidebar buttons={params?.items as LayoutButton[] | undefined} />;
+        if (name === FILE_TREE_COMPONENT) return <Sidebar buttons={params?.items as LayoutButton[] | undefined} menu={params?.menu as LayoutButton[] | undefined} />;
         if (name === NOTE_COMPONENT) {
           const properties = params?.properties as NotePropertiesPlace | undefined;
+          const menu = params?.menu as LayoutButton[] | undefined;
           return !followsFocusedNote(params) && targetNoteId(params?.target)
-            ? <PinnedNotePanel target={params?.target} kind="note" properties={properties} />
-            : <NoteView properties={properties} />;
+            ? <PinnedNotePanel target={params?.target} kind="note" properties={properties} menu={menu} />
+            : <NoteView properties={properties} menu={menu} />;
         }
         if (name === RECORD_COMPONENT) {
           if (followsFocusedNote(params)) return <RecordPanel />;

@@ -62,6 +62,8 @@ export interface EditorProps {
   footer?: JSX.Element;
   /** Shown at the start of the bar over the note (back and forward). */
   leading?: JSX.Element;
+  /** Shown after the bar's own buttons (the note's menu). */
+  trailing?: JSX.Element;
   /** The note's properties, drawn for one place. A panel beside the note takes their place. */
   properties?: (place: ShownPlace, close: () => void) => JSX.Element;
   /** Where the layout puts them. Without a word from it, in a card that a button opens. */
@@ -678,6 +680,7 @@ export function Editor(props: EditorProps) {
             <StyleIcon aria-hidden="true" />
           </button>
         </Show>
+        {props.trailing}
         <Show when={session()?.historyNotice()}>
           {(notice) => <span class="editor-notice" role="status">{notice()}</span>}
         </Show>

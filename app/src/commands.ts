@@ -261,7 +261,7 @@ export const commands: Command[] = [
   { id: "panel.reopen", title: "Reopen closed panels", run: reopenPanels },
   { id: "show-tags", title: "Show tags", run: () => showSidebarView("tags") },
   { id: "show-outline", title: "Show outline", run: () => showSidebarView("outline") },
-  { id: "settings.open", title: "Settings", keys: "Mod+,", run: openSettings },
+  { id: "settings.open", title: "Settings", keys: "Mod+,", run: () => openSettings() },
   { id: "toggle-theme", title: "Switch light and dark", keys: "Mod+Shift+H", run: toggleLightDark },
   // Not under `theme.`, which is where the themes to choose from are listed.
   { id: "edit-theme", title: "Edit theme", run: openThemeEditor },

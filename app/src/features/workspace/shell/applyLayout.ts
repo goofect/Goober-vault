@@ -6,7 +6,7 @@ import { FALLBACK_LAYOUT_KEY, fallbackLayoutDocument } from "../fallbackLayout";
 import { projectLayoutAreas, type DockAreaProjection, type FloatingProjection } from "../layoutProjection";
 import type { ActivePanels } from "./activePanels";
 import type { Applied } from "./applied";
-import { fallbackDockSize, NOTE_PANEL } from "./constants";
+import { fallbackDockSize } from "./constants";
 import type { LayoutWrites } from "./layoutWrites";
 import type { SavedState } from "./savedState";
 
@@ -60,8 +60,10 @@ export function followActiveLayout(deps: {
         return;
       }
       try {
-        if (applied.fallback && (applied.key !== FALLBACK_LAYOUT_KEY || !dock.getPanel(NOTE_PANEL))) {
-          dock.fromJSON(applied.fallback, { reuseExistingPanels: false });
+        const main = projection.main!;
+        if (applied.key !== FALLBACK_LAYOUT_KEY || !Object.keys(main.panels).every((id) => dock.getPanel(id))) {
+          // The note mounted before the layout was known is kept, with what is open in it.
+          dock.fromJSON(main, { reuseExistingPanels: applied.key === FALLBACK_LAYOUT_KEY });
         }
         rememberActivePanels(dock);
         applied.key = FALLBACK_LAYOUT_KEY;
@@ -82,7 +84,7 @@ export function followActiveLayout(deps: {
       applied.projection = null;
       setMainAreaVisible(true);
       clearAreas();
-      setState("notice", "The selected layout is no longer available. The code fallback is active.");
+      setState("notice", "The selected layout is no longer available. The built-in layout is in use.");
       setState("activeLayoutId", null);
       return;
     }

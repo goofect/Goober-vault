@@ -8,6 +8,7 @@ vi.mock("../../host", async (importOriginal) => ({
   host: { ...(await importOriginal<typeof import("../../host")>()).host, ...hostMock },
 }));
 
+import defaultLayout from "./defaultLayout.json";
 import type { LayoutDocument } from "../../host";
 import { setState, state } from "../../state/vault";
 import { LayoutEditor } from "./LayoutEditor";
@@ -252,10 +253,7 @@ describe("layout JSON editor", () => {
     expect(root.querySelector("h2")?.textContent).toContain("Create layout from fallback");
     const textarea = root.querySelector<HTMLTextAreaElement>("textarea")!;
     const fallbackDraft = JSON.parse(textarea.value);
-    expect(fallbackDraft.root).toEqual({ tabs: [{ kind: "editor" }] });
-    expect(fallbackDraft.docks).toEqual({
-      left: { tabs: [{ kind: "file_tree" }] },
-    });
+    expect(fallbackDraft).toMatchObject({ root: defaultLayout.root, docks: defaultLayout.docks });
     expect(hostMock.layoutSaveText).not.toHaveBeenCalled();
 
     const id = root.querySelector<HTMLInputElement>("input[aria-label='Layout ID']")!;

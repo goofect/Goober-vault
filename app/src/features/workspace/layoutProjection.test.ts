@@ -632,7 +632,8 @@ describe("layouts with a lone tab group", () => {
 
     try {
       const fallback: LayoutDocument = { ...fallbackLayoutDocument(0.2), read_only: false, raw: fallbackLayoutRaw() };
-      const areas = projectLayoutAreas(fallback, 1280, 800);
+      // Wide enough that its strip needs no kept width: real Dockview draws no space under 100.
+      const areas = projectLayoutAreas(fallback, 4000, 800);
       if (!areas.ok || !areas.main) throw new Error("The fallback layout did not project.");
       const all = [{ id: "root", layout: areas.main }, ...areas.docks.map((area) => ({ id: area.dock.id, layout: area.layout }))];
       expect(all.map((area) => area.id)).toEqual(["root", "left"]);
