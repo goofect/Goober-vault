@@ -510,56 +510,18 @@ fn saved_view_directory(root: &Path, create: bool) -> Result<PathBuf> {
     Ok(canonical)
 }
 
-fn write_new_layout(path: &Path, directory: &Path, id: &str, bytes: &[u8]) -> Result<()> {
-    write_new_file(path, directory, &format!("layout '{id}'"), bytes)
-}
-
-/// Creates a settings file that must not exist yet: written beside its place, then linked
-/// into it, so another writer's file is never replaced. `what` names it in errors.
-fn write_new_file(path: &Path, directory: &Path, what: &str, bytes: &[u8]) -> Result<()> {
-    let temporary = directory.join(format!(
-        ".new.{}.{}.tmp",
-        std::process::id(),
-        uuid::Uuid::new_v4()
-    ));
-    let result = (|| -> Result<()> {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary)
-            .map_err(|source| Error::Io {
-                path: temporary.clone(),
+/// Creates a settings file that must not exist yet. `what` names it in errors.
+fn write_new_file(path: &Path, what: &str, bytes: &[u8]) -> Result<()> {
+    crate::write_token::write_new_atomic(path, bytes).map_err(|source| {
+        if source.kind() == std::io::ErrorKind::AlreadyExists {
+            Error::StalePlan(format!("{what} was created by another writer"))
+        } else {
+            Error::Io {
+                path: path.to_path_buf(),
                 source,
-            })?;
-        file.write_all(bytes).map_err(|source| Error::Io {
-            path: temporary.clone(),
-            source,
-        })?;
-        file.sync_all().map_err(|source| Error::Io {
-            path: temporary.clone(),
-            source,
-        })?;
-        fs::hard_link(&temporary, path).map_err(|source| {
-            if source.kind() == std::io::ErrorKind::AlreadyExists {
-                Error::StalePlan(format!("{what} was created by another writer"))
-            } else {
-                Error::Io {
-                    path: path.to_path_buf(),
-                    source,
-                }
             }
-        })?;
-        #[cfg(unix)]
-        fs::File::open(directory)
-            .and_then(|directory| directory.sync_all())
-            .map_err(|source| Error::Io {
-                path: directory.to_path_buf(),
-                source,
-            })?;
-        Ok(())
-    })();
-    let _ = fs::remove_file(&temporary);
-    result
+        }
+    })
 }
 
 fn saved_view_hash(bytes: &[u8]) -> String {

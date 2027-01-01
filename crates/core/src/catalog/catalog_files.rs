@@ -1,4 +1,4 @@
-//! Catalog folders and files: atomic writes, device state and the counter lock.
+//! Catalog folders and files: device state and the counter lock.
 
 use super::*;
 
@@ -59,80 +59,6 @@ pub(crate) fn ensure_vault_dir(root: &Path, relative: &Path) -> Result<PathBuf> 
     Ok(current)
 }
 
-#[cfg(test)]
-thread_local! {
-    /// Stops the next catalog write halfway, as a crash or a full disk would.
-    pub(super) static TRUNCATE_NEXT_WRITE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-pub(super) fn write_synced(file: &mut fs::File, bytes: &[u8]) -> io::Result<()> {
-    #[cfg(test)]
-    if TRUNCATE_NEXT_WRITE.replace(false) {
-        file.write_all(&bytes[..bytes.len() / 2])?;
-        return Err(io::Error::other("injected partial write"));
-    }
-    file.write_all(bytes)?;
-    file.sync_all()
-}
-
-/// Creates `path` complete or not at all, and never replaces an existing file.
-pub(crate) fn write_new_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    crate::write_token::issue_bytes(path, bytes);
-    let parent = path
-        .parent()
-        .ok_or_else(|| io::Error::other("path has no parent directory"))?;
-    let tmp = parent.join(format!(
-        ".{}.{}.tmp",
-        path.file_name().unwrap_or_default().to_string_lossy(),
-        uuid::Uuid::new_v4()
-    ));
-    let result = (|| {
-        let mut file = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
-        write_synced(&mut file, bytes)?;
-        // A hard link publishes the complete file atomically and refuses to replace a
-        // simultaneous creator.
-        match fs::hard_link(&tmp, path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Err(error),
-            // A filesystem without hard links: check, then rename.
-            Err(_) if path.exists() => return Err(io::ErrorKind::AlreadyExists.into()),
-            Err(_) => fs::rename(&tmp, path)?,
-        }
-        #[cfg(unix)]
-        fs::File::open(parent)?.sync_all()?;
-        Ok(())
-    })();
-    // Already gone if it was renamed into place.
-    let _ = fs::remove_file(&tmp);
-    result
-}
-
-pub(crate) fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    crate::write_token::issue_bytes(path, bytes);
-    let parent = path
-        .parent()
-        .ok_or_else(|| io::Error::other("path has no parent directory"))?;
-    fs::create_dir_all(parent)?;
-    let tmp = parent.join(format!(
-        ".{}.{}.tmp",
-        path.file_name().unwrap_or_default().to_string_lossy(),
-        uuid::Uuid::new_v4()
-    ));
-    let result = (|| {
-        let mut f = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
-        f.write_all(bytes)?;
-        f.sync_all()?;
-        fs::rename(&tmp, path)?;
-        #[cfg(unix)]
-        fs::File::open(parent)?.sync_all()?;
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(tmp);
-    }
-    result
-}
-
 /// Creates a complete initial device state without exposing a partial file.
 pub(super) fn ensure_device_state(path: &Path) -> io::Result<()> {
     let parent = path
@@ -150,26 +76,10 @@ pub(super) fn ensure_device_state(path: &Path) -> io::Result<()> {
         last_sequence: 0,
     };
     let bytes = serde_json::to_vec(&state).map_err(io::Error::other)?;
-    let tmp = parent.join(format!(
-        ".{}.{}.tmp",
-        path.file_name().unwrap_or_default().to_string_lossy(),
-        uuid::Uuid::new_v4()
-    ));
-    let result = (|| {
-        let mut file = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
-        file.write_all(&bytes)?;
-        file.sync_all()?;
-        match fs::hard_link(&tmp, path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Ok(()),
-            Err(error) => return Err(error),
-        }
-        #[cfg(unix)]
-        fs::File::open(parent)?.sync_all()?;
-        Ok(())
-    })();
-    let _ = fs::remove_file(&tmp);
-    result
+    match write_new_atomic(path, &bytes) {
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+        result => result,
+    }
 }
 
 pub(super) fn counter_path_matches(path: &Path, locked: &fs::File) -> io::Result<bool> {

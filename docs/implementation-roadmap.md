@@ -335,7 +335,7 @@ Every write to a note MUST check the revision it was read at. Advisory locks are
 
 Writes the app makes MUST carry a write token, so the watcher tells them apart from external edits.
 
-- **Done when:** `token_matches_only_the_issued_bytes`, `deletion_token_matches_only_an_absent_path`, `app_saves_are_reported_as_saves_not_external_changes` pass.
+- **Done when:** `token_matches_only_the_issued_bytes`, `deletion_token_matches_only_an_absent_path`, `app_saves_are_reported_as_saves_not_external_changes`, `a_settings_file_the_app_creates_is_not_reported_as_an_outside_change` pass.
 - **Approval:** approved
 
 #### REQ-STO-13: Eviction is not deletion

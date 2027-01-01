@@ -4,9 +4,9 @@
 //! The paths a vault was seen at are kept in `<app-data>/vaults.json`, as hints only.
 
 use std::collections::BTreeMap;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use crate::write_token::{replace_file, write_new_atomic};
 use crate::{Error, Result};
 
 /// The identity file, inside `.notes-app/`.
@@ -134,7 +134,7 @@ pub(crate) fn backup_and_recreate(root: &Path) -> Result<(String, Option<PathBuf
     };
 
     let id = new_id();
-    write_file(&path, &document(&id), false).map_err(|source| Error::Io {
+    write_new_identity(root, &id).map_err(|source| Error::Io {
         path: path.clone(),
         source,
     })?;
@@ -186,32 +186,11 @@ pub(crate) fn should_open_read_only(error: &Error, root: &Path) -> bool {
     }
 }
 
-/// Writes `bytes` to `path` through a temporary file. With `replace` false an existing
-/// file is never replaced, even one that appears meanwhile.
-fn write_file(path: &Path, bytes: &[u8], replace: bool) -> std::io::Result<()> {
-    let dir = path.parent().expect("identity path has a parent");
-    std::fs::create_dir_all(dir)?;
-    let temporary = dir.join(format!(".{}.{}.tmp", VAULT_FILE, uuid::Uuid::new_v4()));
-    let written = (|| {
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        if replace {
-            return std::fs::rename(&temporary, path);
-        }
-        match std::fs::hard_link(&temporary, path) {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Err(error),
-            // A filesystem without hard links: check, then rename.
-            Err(_) if path.exists() => Err(std::io::ErrorKind::AlreadyExists.into()),
-            Err(_) => std::fs::rename(&temporary, path),
-        }
-    })();
-    let _ = std::fs::remove_file(&temporary);
-    written
+/// Writes the identity file of a vault that has none.
+fn write_new_identity(root: &Path, id: &str) -> std::io::Result<()> {
+    let path = identity_path(root);
+    std::fs::create_dir_all(path.parent().expect("identity path has a parent"))?;
+    write_new_atomic(&path, &document(id))
 }
 
 /// Reads the vault ID, minting one on first writable open. Invalid or unwritable
@@ -222,7 +201,7 @@ pub(crate) fn read_or_mint(root: &Path) -> Result<Identity> {
         return Ok(Identity { key: id });
     }
     let id = new_id();
-    match write_file(&identity_path(root), &document(&id), false) {
+    match write_new_identity(root, &id) {
         Ok(()) => Ok(Identity { key: id }),
         // Another writer (or a sync) put one there first: use it. If the path is blocked
         // by something that is not a vault identity (for example `.notes-app` is a file),
@@ -323,7 +302,7 @@ pub(crate) fn resolve(
         (Some(_), Some(DuplicateChoice::Move)) => {}
         (Some(_), Some(DuplicateChoice::Copy)) => {
             let id = new_id();
-            write_file(&identity_path(root), &document(&id), true).map_err(|source| Error::Io {
+            replace_file(&identity_path(root), &document(&id)).map_err(|source| Error::Io {
                 path: identity_path(root),
                 source,
             })?;

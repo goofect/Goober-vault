@@ -439,12 +439,12 @@ impl VaultSession {
         bytes.extend_from_slice(format!("{line}{ending}").as_bytes());
         parse_concepts_file(scheme, &bytes).map_err(Error::UnsafePatch)?;
 
-        let concepts = crate::layouts::ensure_app_directory(&self.shared.root, Some("concepts"))?;
+        crate::layouts::ensure_app_directory(&self.shared.root, Some("concepts"))?;
         let made = match title {
             Some(title) => Some(self.write_scheme(scheme, title)?),
             None => None,
         };
-        let written = self.write_concepts(&path, &concepts, &bytes, hash.as_deref());
+        let written = self.write_concepts(&path, &bytes, hash.as_deref());
         if written.is_err()
             && let Some(made) = made
         {
@@ -460,19 +460,13 @@ impl VaultSession {
         let directory = crate::layouts::ensure_app_directory(&self.shared.root, Some("schemes"))?;
         let path = directory.join(format!("{id}.json"));
         let text = format!("{}\n", serde_json::json!({"title": title}));
-        write_new_file(&path, &directory, "the scheme", text.as_bytes())?;
+        write_new_file(&path, "the scheme", text.as_bytes())?;
         Ok(path)
     }
 
-    fn write_concepts(
-        &self,
-        path: &Path,
-        directory: &Path,
-        bytes: &[u8],
-        hash: Option<&str>,
-    ) -> Result<()> {
+    fn write_concepts(&self, path: &Path, bytes: &[u8], hash: Option<&str>) -> Result<()> {
         let Some(hash) = hash else {
-            return write_new_file(path, directory, "the concepts", bytes);
+            return write_new_file(path, "the concepts", bytes);
         };
         if crate::note::write_atomic(path, bytes, hash)
             .map_err(|source| crate::note::write_error(path, source))?
