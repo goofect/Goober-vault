@@ -42,7 +42,7 @@ export function mountRootDock(shell: HTMLDivElement, root: HTMLDivElement, deps:
   setShellDimensions: Setter<{ width: number; height: number }>;
   setWorkspaceSized: Setter<boolean>;
 }) {
-  const { applied, fallbackProtected, setApi, shellDimensions, setShellDimensions, setWorkspaceSized } = deps;
+  const { fallbackProtected, setApi, shellDimensions, setShellDimensions, setWorkspaceSized } = deps;
   const { recordActiveTab, persisted, setSplitWeightsByLayout, setDockSizesByLayout, setFoldedSpacesByLayout, setKeptSizesByLayout } = deps.saved;
   const { areaSizes, registerAreaApi } = deps.spaces;
   const { isDockFolded, setDockFolded } = deps.docks;
@@ -101,7 +101,6 @@ export function mountRootDock(shell: HTMLDivElement, root: HTMLDivElement, deps:
     params: { followFocus: false },
   });
   rememberActivePanels(dock);
-  applied.fallback = dock.toJSON();
 
   let initialized = false;
   let appliedWidth = -1;
@@ -126,7 +125,6 @@ export function mountRootDock(shell: HTMLDivElement, root: HTMLDivElement, deps:
     (areaSizes.get("root") ?? dock).layout(width, height);
     if (initialized) return;
     initialized = true;
-    applied.fallback = dock.toJSON();
     setWorkspaceSized(true);
   };
   // The callback only schedules: laying out the dock inside it resizes what it observes.

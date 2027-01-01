@@ -1,0 +1,100 @@
+{
+  "format": 2,
+  "id": "",
+  "root": {
+    "type": "row",
+    "weights": [19, 1],
+    "children": [
+      {
+        "tabs": [
+          {
+            "kind": "editor",
+            "menu": [
+              { "command": "note.properties" },
+              { "command": "inspector.fill_properties" },
+              { "command": "note.folders" },
+              { "command": "note.page.add", "line": true },
+              { "command": "note.page.break" },
+              { "command": "view.insert" },
+              { "command": "block.extract_to_note", "line": true },
+              { "command": "block.make_portable" },
+              { "command": "type.define", "line": true },
+              { "command": "note.copy_id" },
+              { "command": "note.copy_uri" },
+              { "command": "tab.close", "line": true },
+              { "command": "tab.reopen" },
+              { "command": "trash" }
+            ]
+          }
+        ]
+      },
+      {
+        "tabs": [
+          {
+            "kind": "buttons",
+            "items": [
+              { "icon": "go-to-note", "command": "note.open" },
+              { "icon": "commands", "command": "palette.open" },
+              { "icon": "views", "label": "Saved views", "menu": [{ "list": "views" }] },
+              {
+                "icon": "library",
+                "label": "Encyclopedias",
+                "menu": [
+                  { "command": "library.search" },
+                  { "command": "library.reference" },
+                  { "command": "library.reader" },
+                  { "command": "library.manage", "line": true }
+                ]
+              },
+              { "icon": "problems", "command": "show-problems" },
+              { "icon": "trash", "command": "show-trash" },
+              {
+                "icon": "layout",
+                "label": "Layout",
+                "menu": [
+                  { "list": "layouts" },
+                  { "command": "layout.arrange", "line": true },
+                  { "command": "edit-theme" },
+                  { "command": "toggle-sidebar", "line": true },
+                  { "command": "side.right" },
+                  { "command": "side.bottom" },
+                  { "command": "layout.note_bar" },
+                  { "command": "panel.reopen" },
+                  { "command": "zoom-in", "line": true },
+                  { "command": "zoom-out" },
+                  { "command": "zoom-reset" }
+                ]
+              }
+            ]
+          }
+        ],
+        "keep": { "width": 44 }
+      }
+    ]
+  },
+  "docks": {
+    "left": {
+      "tabs": [
+        {
+          "kind": "file_tree",
+          "items": [{ "icon": "new-note", "command": "new-note" }],
+          "menu": [
+            { "command": "open-folder" },
+            { "command": "create-folder" },
+            { "command": "new-folder", "line": true },
+            { "command": "constructor.choose" },
+            { "command": "import-vault", "line": true },
+            { "command": "canvas.import" },
+            { "command": "export-obsidian" },
+            { "command": "backup-workspace", "line": true },
+            { "command": "backup-workspace-drafts" },
+            { "command": "restore-drafts" },
+            { "command": "migration.run" },
+            { "list": "extensions", "line": true },
+            { "command": "settings.open", "line": true }
+          ]
+        }
+      ]
+    }
+  }
+}

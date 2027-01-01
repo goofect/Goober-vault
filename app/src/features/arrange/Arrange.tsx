@@ -669,7 +669,7 @@ export function Arrange() {
       <header class="arrange-bar">
         <div class="arrange-names" role="group" aria-label="Layouts">
           <Show when={session.editingId() === null}>
-            <button type="button" aria-pressed="true" data-layout-current>Fallback</button>
+            <button type="button" aria-pressed="true" data-layout-current>Built-in</button>
           </Show>
           <For each={session.layouts()}>
             {(layout) => {

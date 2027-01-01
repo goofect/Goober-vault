@@ -4,7 +4,7 @@
 import type { LayoutOrnament, SavedViewSpec } from "../../host";
 import type { Item, Space } from "./arrangeTree";
 
-const LABELS: Readonly<Record<string, string>> = {
+export const LABELS: Readonly<Record<string, string>> = {
   editor: "Note",
   file_tree: "Files",
   record: "Properties",

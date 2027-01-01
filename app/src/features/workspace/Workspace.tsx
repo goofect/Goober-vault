@@ -1,6 +1,8 @@
 import type { DockviewApi } from "dockview";
 import { batch, createEffect, createSignal, For, lazy, on, onMount, Show, Suspense } from "solid-js";
 import { shownCanvas } from "../canvas/shownCanvas";
+import { showRelation } from "../relations/state";
+import { openSettings } from "../settings/settingsState";
 import "../../styles/fonts-more.css";
 import "../../styles/layers.css";
 import "../../styles/workspace.css";
@@ -12,6 +14,7 @@ import { FALLBACK_LAYOUT_KEY } from "./fallbackLayout";
 import { filledSpace } from "./filledSpace";
 import { FloatingPieces } from "./FloatingPieces";
 import { activeLayout } from "./layoutSetting";
+import { bringPanelForward } from "./panelsOnScreen";
 import type { DockAreaProjection, FloatingProjection } from "./layoutProjection";
 import { PROBLEMS_DOCK } from "./problemsDock";
 import { createActivePanels } from "./shell/activePanels";
@@ -34,9 +37,11 @@ export { lineHeightsMove } from "../theme/heightCheck";
 // `migration.run` only dispatches this event: the migration sheet and its client load from
 // here on first use, so they add nothing to the entry bundle.
 window.addEventListener("migrations:open", () => void import("../migrations").then((m) => m.openMigrations()));
+// The layout's Relations panel when it has one, or else the same panel in Settings.
 window.addEventListener("relations:open", (event) => {
   const name = (event as CustomEvent<{ name?: string } | null>).detail?.name;
-  void import("../relations").then((m) => m.openRelations(name));
+  if (name) showRelation(name);
+  if (!bringPanelForward("relations")) openSettings("Relations");
 });
 window.addEventListener("trash:open", () => void import("../trash").then((m) => m.showTrash()));
 
@@ -96,7 +101,7 @@ export function Workspace() {
     [FALLBACK_LAYOUT_KEY]: docks.fallbackDockTrackSizes(),
   }));
   const panels = createActivePanels();
-  const applied: Applied = { key: FALLBACK_LAYOUT_KEY, hash: null, shape: null, projection: null, fallback: null };
+  const applied: Applied = { key: FALLBACK_LAYOUT_KEY, hash: null, shape: null, projection: null };
   const timing: Timing = { sizesSettleAt: 0 };
   const fallbackProtected = () => state.activeLayoutId === null || applied.key === FALLBACK_LAYOUT_KEY;
   const [redrawn, setRedrawn] = createSignal(0);

@@ -1,15 +1,6 @@
-//! Rendering, live editor sessions, view blocks, reading and saving notes.
+//! Live editor sessions, view blocks, reading and saving notes.
 
 use crate::*;
-
-#[tauri::command]
-pub(crate) async fn note_render(
-    path: String,
-    state: State<'_, AppState>,
-) -> HostResult<RenderedNote> {
-    let session = state.session()?;
-    Ok(spawn_blocking(move || session.render_note(&path)).await??)
-}
 
 /// Opens or restarts the live parse for an editor session (REQ-EDT-10). `source` is the
 /// session's exact text when it is not the file on disk.

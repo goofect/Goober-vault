@@ -56,8 +56,3 @@
 .relation-actions button { cursor: pointer; }
 .relation-actions button:disabled { cursor: not-allowed; opacity: 0.6; }
 .relation-actions .relation-danger { border-color: var(--danger); color: var(--danger); }
-
-[data-dialog="relations"] { width: min(36rem, 92vw); height: 85vh; }
-[data-dialog="relations"][open] { display: flex; flex-direction: column; }
-.relations-head { display: flex; align-items: center; justify-content: space-between; }
-.relations-head h2 { margin: 0; }

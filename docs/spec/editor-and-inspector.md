@@ -107,7 +107,7 @@ The editor reaches the host only through `EditorBackend` (`app/src/features/edit
 - An outside change reloads a clean buffer silently. A dirty one conflicts: use the disk version, keep mine and overwrite, or compare. An embed shows the same conflict, with a button that opens the note.
 - Events for the note that arrive during a save wait for it, and one whose hash is the new base is ignored. `note_check` runs when the window regains focus.
 - Closing the window or quitting waits up to 15 s for every editor to flush. A failure cancels the close.
-- Edits to the text come only from deliberate actions. HTML is drawn only after the Rust sanitiser (`notes_core::sanitize_html`) has cleaned it. `![[note]]` embeds use `note_render`.
+- Edits to the text come only from deliberate actions. HTML is drawn only after the Rust sanitiser (`notes_core::sanitize_html`) has cleaned it. `![[note]]` embeds use `embed_load`.
 
 ## Reload and undo
 

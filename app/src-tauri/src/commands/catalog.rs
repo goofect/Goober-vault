@@ -21,15 +21,6 @@ pub(crate) async fn block_identity_relink(
 }
 
 #[tauri::command]
-pub(crate) async fn block_identity_dismiss(
-    block_id: String,
-    state: State<'_, AppState>,
-) -> HostResult<()> {
-    let session = state.session()?;
-    Ok(spawn_blocking(move || session.dismiss_identity_review(&block_id)).await??)
-}
-
-#[tauri::command]
 pub(crate) async fn identity_links(
     state: State<'_, AppState>,
 ) -> HostResult<Vec<notes_core::catalog::IdentityLink>> {

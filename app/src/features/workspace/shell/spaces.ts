@@ -7,10 +7,14 @@ import { themeParts } from "../../theme/apply";
 import type { Keep } from "../fitSizes";
 import type { DockAreaProjection, FloatingProjection } from "../layoutProjection";
 import { withoutProblems } from "../problemsDock";
+import { fallbackLayoutDocument } from "../fallbackLayout";
 import { dressSpaces } from "../spaceDress";
 import { SpaceSizes } from "../spaceSizes";
 import { STRIP_HEIGHT } from "./constants";
 import type { SavedState } from "./savedState";
+
+/** Only its spaces matter here, so the size of its dock does not. */
+const BUILT_IN = fallbackLayoutDocument(0);
 
 /** The spaces on screen: their strips and kept sizes, their looks, and each area's dock. */
 export function createSpaces(deps: {
@@ -28,7 +32,7 @@ export function createSpaces(deps: {
   const areaSizes = new Map<string, SpaceSizes>();
   /** The width or height each space of the active layout keeps: this device's own, or the file's. */
   const keptSizes = createMemo<Record<string, Keep>>(() => {
-    const document = state.layoutRegistry?.layouts.find((layout) => layout.spec.id === state.activeLayoutId);
+    const document = state.activeLayoutId === null ? BUILT_IN : state.layoutRegistry?.layouts.find((layout) => layout.spec.id === state.activeLayoutId);
     const keeps: Record<string, Keep> = {};
     if (!document) return keeps;
     const own = keptSizesByLayout()[document.spec.id] ?? {};

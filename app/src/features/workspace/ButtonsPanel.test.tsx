@@ -5,6 +5,7 @@ import { commands } from "../../commands";
 import type { LayoutDocument } from "../../host";
 import { setState, state } from "../../state/vault";
 import { closeArrange, toggleArrange } from "../arrange/arrangeState";
+import { ContextMenu } from "../file-tree/ContextMenu";
 import { ButtonsPanel } from "./ButtonsPanel";
 
 let root: HTMLElement;
@@ -32,6 +33,49 @@ describe("buttons in a layout", () => {
     expect(gone.disabled).toBe(true);
     expect(gone.title).toBe('There is no command "gone" here.');
     expect(away.title).toBe('There is no layout "gone".');
+  });
+
+  it("shows a picture, and says in words what it is", () => {
+    root = document.createElement("div");
+    document.body.append(root);
+    dispose = render(() => <ButtonsPanel items={[{ command: "toggle-density", icon: "sparkle" }, { command: "toggle-density", icon: "gone" }]} />, root);
+    const [pictured, worded] = root.querySelectorAll("button");
+    expect(pictured.textContent).toBe("");
+    expect(pictured.querySelector("svg")).not.toBeNull();
+    expect(pictured.getAttribute("aria-label")).toBe(commands.find(({ id }) => id === "toggle-density")!.title);
+    // A picture this version does not know leaves the words.
+    expect(worded.textContent).not.toBe("");
+  });
+
+  it("opens its menu, where a command that cannot run now is seen and not used", async () => {
+    const command = commands.find(({ id }) => id === "toggle-density")!;
+    const run = vi.spyOn(command, "run").mockClear().mockImplementation(() => {});
+    setState({ info: null, activeLayoutId: null, layoutRegistry: { layouts: [{ spec: { id: "alpha", name: "Alpha", docks: [] } } as unknown as LayoutDocument], diagnostics: [] } });
+    root = document.createElement("div");
+    document.body.append(root);
+    dispose = render(() => <><ButtonsPanel items={[{ label: "More", menu: [
+      { command: "toggle-density", label: "Closer" }, { command: "note.copy_id", line: true }, { list: "layouts" },
+    ] }]} /><ContextMenu /></>, root);
+    root.querySelector("button")!.click();
+    const entries = () => [...root.querySelectorAll<HTMLElement>("[data-part=menu-item]")];
+    await vi.waitFor(() => expect(entries().map((each) => each.textContent)).toEqual(["Closer", "Copy note ID", "Built-in", "Alpha"]));
+    expect(root.querySelectorAll("[data-part=menu-separator]")).toHaveLength(1);
+    expect(entries()[1].getAttribute("aria-disabled")).toBe("true");
+    expect(entries()[2].getAttribute("aria-checked")).toBe("true");
+    entries()[0].click();
+    expect(run).toHaveBeenCalledOnce();
+    root.querySelector("button")!.click();
+    await vi.waitFor(() => expect(entries()).toHaveLength(4));
+    // A second press closes it.
+    const button = root.querySelector("button")!;
+    button.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    button.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(entries()).toHaveLength(0);
+    button.click();
+    await vi.waitFor(() => expect(entries()).toHaveLength(4));
+    entries()[3].click();
+    expect(state.activeLayoutId).toBe("alpha");
   });
 
   it("cannot be pressed while Arrange is open", () => {
