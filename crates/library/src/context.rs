@@ -4,8 +4,8 @@
 //! the ones the index sees. Only the interop keys `aliases` and `tags` are read from
 //! front matter (INV-OPEN-01).
 
+use notes_core::index::{frontmatter_aliases, frontmatter_tags};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use ts_rs::TS;
 
 use crate::normalize::fold;
@@ -38,23 +38,6 @@ pub struct SuggestContext {
     pub focus_text: String,
     /// Names of the notes this note links to (one hop).
     pub linked: Vec<String>,
-}
-
-fn strings(value: Option<&Value>) -> Vec<String> {
-    match value {
-        Some(Value::String(text)) => text
-            .split(',')
-            .map(|item| item.trim().trim_start_matches('#').to_string())
-            .filter(|item| !item.is_empty())
-            .collect(),
-        Some(Value::Array(items)) => items
-            .iter()
-            .filter_map(Value::as_str)
-            .map(|item| item.trim().trim_start_matches('#').to_string())
-            .filter(|item| !item.is_empty())
-            .collect(),
-        _ => Vec::new(),
-    }
 }
 
 fn cap(text: &str) -> String {
@@ -95,7 +78,7 @@ pub fn note_context(
         .frontmatter
         .as_ref()
         .and_then(|front| front.value.as_ref());
-    let mut tags = strings(front.and_then(|value| value.get("tags")));
+    let mut tags = frontmatter_tags(front);
     tags.extend(analysis.tags.iter().map(|tag| tag.name.clone()));
     let mut seen = std::collections::HashSet::new();
     tags.retain(|tag| seen.insert(fold(tag)));
@@ -174,7 +157,7 @@ pub fn note_context(
 
     SuggestContext {
         title: paths::stem(path).to_string(),
-        aliases: strings(front.and_then(|value| value.get("aliases"))),
+        aliases: frontmatter_aliases(front),
         tags,
         heading_path,
         focus_text,
@@ -204,6 +187,18 @@ mod tests {
         assert_eq!(context.heading_path, ["Part one", "Detail"]);
         assert!(context.focus_text.contains("Deep text on gamma"));
         assert!(!context.focus_text.contains("Other text"));
+    }
+
+    #[test]
+    fn tags_and_aliases_are_read_as_the_index_reads_them() {
+        let context = |front: &str| {
+            let note = format!("---\n{front}\n---\n");
+            note_context("Alpha.md", &note, ContextMode::WholeNote, None, None)
+        };
+        assert_eq!(context("aliases: Entry, First").aliases, ["Entry, First"]);
+        assert_eq!(context("aliases: 2024").aliases, ["2024"]);
+        assert_eq!(context("tags: item topic").tags, ["item", "topic"]);
+        assert_eq!(context("Tags: [item]").tags, ["item"]);
     }
 
     #[test]
