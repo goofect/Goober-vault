@@ -269,8 +269,9 @@ pub fn live_index_schema() -> &'static str {
     sqlite_setup::SCHEMA
 }
 
-/// Bump when the schema changes; an index with another version is rebuilt.
-const SCHEMA_VERSION: i64 = 53;
+/// Bump when the schema changes, or what a note's text puts in it does; an index with another
+/// version is rebuilt.
+const SCHEMA_VERSION: i64 = 54;
 /// A line this short that is in several places is not offered as moved
 /// (`docs/contracts/defaults.toml`).
 pub(crate) const SHORT_LINE_CHARS: usize = 20;
