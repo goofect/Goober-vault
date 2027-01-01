@@ -575,18 +575,28 @@ export function arrangeEdit(tree: Tree, w: number, h: number, scale: Scale = SAM
   return { edit: { op: "arrange", root, docks, ...(floating.length ? { floating } : {}) }, places };
 }
 
+/** Where the save put each panel it wrote. One that was rewritten since is not in the file yet. */
+const savedItems = (items: readonly Item[], places: Places, saved: readonly Item[]): Item[] => {
+  const panels = new Map(saved.map((item) => [item.uid, item.panel]));
+  return items.map(({ uid, panel }) => {
+    const from = panels.get(uid) === panel ? places.get(uid) : undefined;
+    return from ? { uid, from, panel } : { uid, panel };
+  });
+};
+
 /** After a save, points the floating pieces at the file as it is now. */
-export const rebaseFloats = (floats: readonly Float[], places: Places): Float[] => floats.map((piece) => {
+export const rebaseFloats = (floats: readonly Float[], places: Places, saved: readonly Float[]): Float[] => floats.map((piece) => {
   const at = <T extends { from?: Path }>(node: T, id: number): T => {
     const { from: _from, ...rest } = node;
     const path = places.get(id);
     return (path ? { ...rest, from: path } : rest) as T;
   };
-  return { ...at(piece, piece.id), items: piece.items.map((item) => at(item, item.uid)) };
+  return { ...at(piece, piece.id), items: savedItems(piece.items, places, saved.flatMap((each) => each.items)) };
 });
 
 /** After a save, points a tree at the file as it is now. The tree may have been edited since. */
 export function rebase(tree: Tree, places: Places, saved: Tree): Tree {
+  const held = spacesOf(saved).flatMap((part) => part.items);
   const dockIds = new Set(spacesOf(saved).filter((part) => part.dock && places.get(part.id)?.[0] === "docks").map((part) => part.id));
   const at = <T extends { from?: Path }>(node: T, id: number): T => {
     const { from: _from, ...rest } = node;
@@ -599,7 +609,7 @@ export function rebase(tree: Tree, places: Places, saved: Tree): Tree {
     return {
       ...rest,
       ...(dock && dockIds.has(node.id) ? { dock } : {}),
-      items: node.items.map((item) => at(item, item.uid)),
+      items: savedItems(node.items, places, held),
     };
   };
   return visit(tree);
