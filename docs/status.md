@@ -377,7 +377,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-LIB-06 | verified | `a_reference_link_counts_as_neither_a_backlink_nor_a_relation_degree` |
 | REQ-LIB-07 | verified | `excerpts_quote_and_credit` (CI) |
 | REQ-LIB-08 | verified | "drops an answer that a newer question overtook" in `library.test.tsx` (CI) |
-| REQ-LIB-09 | verified | `notes_citing_a_work_are_listed_apart_from_note_links`; `library.test.tsx` |
+| REQ-LIB-09 | verified | `notes_citing_a_work_are_listed_apart_from_note_links`, `a_library_link_is_a_citation_in_any_case_and_with_a_bare_percent`; `library.test.tsx` |
 | REQ-LIB-10 | waiting | Deferred |
 | REQ-LIB-11 | built | `a_zim_work_is_read_in_place`, `corrupt_bytes_are_errors_never_panics`, `a_missing_zim_is_unavailable_and_keeps_its_index`; the comparison with downloaded ZIM files has not run |
 | REQ-LIB-12 | built | `each_page_becomes_an_article_the_reader_opens`, `a_drawing_becomes_a_picture_in_its_place_with_its_labels_as_the_alternative_text`, `an_existing_file_is_never_overwritten`, `what_cannot_be_converted_is_refused_and_nothing_is_written`; no converted file has been opened in Kiwix |

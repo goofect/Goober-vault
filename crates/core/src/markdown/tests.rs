@@ -454,3 +454,14 @@ fn percent_escapes_round_trip_and_a_bad_one_is_refused_or_kept() {
         assert_eq!(percent_decode(bad), bad);
     }
 }
+
+#[test]
+fn a_library_link_is_a_citation_in_any_case_and_with_a_bare_percent() {
+    let note = "[Alpha](Ref:work/alpha) and [Beta](<ref:work/100% of%20beta>)\n";
+    let cited: Vec<_> = analyze(note)
+        .citations
+        .into_iter()
+        .map(|citation| citation.article_id)
+        .collect();
+    assert_eq!(cited, ["alpha", "100% of beta"]);
+}

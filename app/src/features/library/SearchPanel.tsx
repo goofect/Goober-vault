@@ -6,7 +6,6 @@ import { libraryApi } from "../../host/api/library";
 import { errorText } from "../../host";
 import type { LibraryHit, WorkInfo } from "../../host";
 import { openReference } from "./state";
-import { refHref } from "./refs";
 import { REASON_LABELS } from "./ReferencePanel";
 
 const DEBOUNCE_MS = 200;
@@ -98,7 +97,7 @@ export function SearchPanel() {
         <For each={hits()}>
           {(hit) => (
             <li class="library-hit">
-              <button type="button" class="library-hit-open" onClick={() => openReference(refHref(hit.work_id, hit.article_id))}>
+              <button type="button" class="library-hit-open" onClick={() => openReference(hit)}>
                 <span class="library-hit-title">{hit.title}</span>
                 <span class="library-work">{hit.work_name}</span>
               </button>
