@@ -296,7 +296,7 @@ different fingerprints and deleting one section never hands its identity to the 
 A save, property edit or task toggle is committed by the file write. If recording the
 identities afterwards fails (for example a local catalog gap pauses new events), the
 save still reports `saved`; the failure arrives as an `index_failed` event and the block
-is reviewed by the next reconciliation. `block_identity_dismiss` drops a review the person
+is reviewed by the next reconciliation. `block_identity_dismiss_review` drops a review the person
 does not want to act on.
 
 The Host API exposes `vault_import` (read-only source, collision-safe copy and per-file

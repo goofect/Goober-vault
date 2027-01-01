@@ -34,7 +34,6 @@ export const blocksApi = {
   }),
   blockMoveCommit: (moveId: string) => invoke<BlockMoveReport>("block_move_commit", { moveId }),
   blockMovesIncomplete: () => read<IncompleteBlockMove[]>("block_moves_incomplete"),
-  blockMoveResume: (moveId: string) => invoke<BlockMoveReport>("block_move_resume", { moveId }),
   /** `confirmed` maps each changed note the person accepted to the hash it was shown with. */
   blockMoveFinish: (moveId: string, confirmed: Record<string, string>) =>
     invoke<BlockMoveFinish>("block_move_finish", { moveId, confirmed }),
