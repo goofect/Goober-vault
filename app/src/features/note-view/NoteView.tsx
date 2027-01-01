@@ -1,5 +1,5 @@
 import { Show } from "solid-js";
-import { host, type NotePropertiesPlace } from "../../host";
+import { host, type LayoutButton, type NotePropertiesPlace } from "../../host";
 import { Editor, type EmbedContent, hostBackend, type ImageSource, type Suggestions } from "../editor";
 import { conceptsApi } from "../../host/api/concepts";
 import { openNewConcept } from "../definitions/dialogState";
@@ -15,6 +15,7 @@ import { openBeside } from "../tabs/tabState";
 import { FolderOpenIcon } from "../icons";
 import { pagesFor } from "../folders/noteFolders";
 import { StartActions } from "../start/StartActions";
+import { NoteMenu } from "./NoteMenu";
 import { previewBadge, statusBadge } from "./badges";
 
 /** Markdown link destinations may be percent-encoded; wikilinks are not. */
@@ -116,7 +117,7 @@ const suggest: Suggestions = {
 };
 
 /** The open note, in live preview. There is no source mode and no separate reading view. */
-export function NoteView(props: { path?: string; properties?: NotePropertiesPlace } = {}) {
+export function NoteView(props: { path?: string; properties?: NotePropertiesPlace; menu?: readonly LayoutButton[] } = {}) {
   return (
     <div class="note-pane">
       <Show when={!props.path && state.info}>
@@ -135,7 +136,7 @@ export function NoteView(props: { path?: string; properties?: NotePropertiesPlac
             <button class="button" onClick={() => void createAndOpenFolder()}>
               Create folder…
             </button>
-            <StartActions commands={["palette.open"]} />
+            <StartActions commands={["import-vault", "palette.open"]} />
           </div>
         }
       >
@@ -153,6 +154,7 @@ export function NoteView(props: { path?: string; properties?: NotePropertiesPlac
               <Editor
                 path={path()}
                 leading={props.path ? undefined : <NoteNav />}
+                trailing={<NoteMenu path={path()} entries={props.menu} />}
                 scope={info().root}
                 vaultKey={state.vaultKey ?? ""}
                 indexVersion={state.indexVersion}

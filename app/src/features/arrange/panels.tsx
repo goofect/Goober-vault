@@ -61,6 +61,7 @@ const CHOICE_ICONS: Readonly<Record<string, Component>> = {
   outline: OutlineIcon,
   links: LinkIcon,
   relations: RelationsIcon,
+  trash: TrashIcon,
   diagnostics: AlertIcon,
   buttons: ButtonsIcon,
   heading: HeadingIcon,

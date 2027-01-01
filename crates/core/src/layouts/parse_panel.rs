@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use super::arrange::{parse_layout_line, valid_line_color};
 use super::{
-    LayoutButton, LayoutDiagnostic, LayoutNode, LayoutOrnament, LayoutPanelEntry,
+    LayoutButton, LayoutDiagnostic, LayoutMenuList, LayoutNode, LayoutOrnament, LayoutPanelEntry,
     LayoutPanelTarget, LayoutPictureFit, LayoutStatus, LayoutStatusItem, LayoutStatusPart,
     LayoutStatusPlace, NotePropertiesPlace,
 };
@@ -144,23 +144,13 @@ pub(super) fn parse_panel(
             {
                 return binding_invalid();
             }
-            // A list that cannot be used must not take the files away with it.
-            let items = match object.get("items") {
-                None => None,
-                Some(Value::Array(items)) => Some(read_buttons(items, path, diagnostics)),
-                Some(_) => {
-                    diagnostics.push(LayoutDiagnostic {
-                        path: format!("{path}/items"),
-                        code: "layout_button_invalid".into(),
-                        message: "The buttons must be a list. The app's own are shown.".into(),
-                    });
-                    None
-                }
-            };
+            let items = own_buttons(object.get("items"), path, "items", diagnostics);
+            let menu = own_buttons(object.get("menu"), path, "menu", diagnostics);
             LayoutPanelEntry::FileTree {
                 id,
                 name,
                 items,
+                menu,
                 raw,
             }
         }
@@ -185,7 +175,7 @@ pub(super) fn parse_panel(
         "buttons" => {
             let items = match object.get("items") {
                 None => Vec::new(),
-                Some(Value::Array(items)) => read_buttons(items, path, diagnostics),
+                Some(Value::Array(items)) => read_buttons(items, path, "items", diagnostics),
                 Some(_) => return binding_invalid(),
             };
             LayoutPanelEntry::Buttons {
@@ -295,12 +285,14 @@ pub(super) fn parse_panel(
                         }
                         place
                     });
+                    let menu = own_buttons(object.get("menu"), path, "menu", diagnostics);
                     LayoutPanelEntry::Editor {
                         id,
                         name,
                         follow_focus,
                         target,
                         properties,
+                        menu,
                         raw,
                     }
                 }
@@ -559,7 +551,7 @@ pub(super) fn parse_status(
                     Some(item) => items.push(item),
                     None => report(
                         format!("/status/items/{index}"),
-                        "An item is notes, layout, arrange or position, each once, or a button with a command or a layout. This one is left out.",
+                        "An item is notes, layout, arrange or position, each once, or a button with a command, a layout or a menu. This one is left out.",
                     ),
                 }
             }
@@ -576,19 +568,46 @@ pub(super) fn parse_status(
     Some(LayoutStatus { place, items })
 }
 
+/// Buttons or a menu that the app has its own of. A list that cannot be used must not take the
+/// panel away with it, so the app's own are shown.
+fn own_buttons(
+    value: Option<&Value>,
+    path: &str,
+    member: &str,
+    diagnostics: &mut Vec<LayoutDiagnostic>,
+) -> Option<Vec<LayoutButton>> {
+    match value? {
+        Value::Array(items) => Some(read_buttons(items, path, member, diagnostics)),
+        _ => {
+            diagnostics.push(LayoutDiagnostic {
+                path: format!("{path}/{member}"),
+                code: "layout_button_invalid".into(),
+                message: "The buttons must be a list. The app's own are shown.".into(),
+            });
+            None
+        }
+    }
+}
+
 fn read_buttons(
     items: &[Value],
     path: &str,
+    member: &str,
     diagnostics: &mut Vec<LayoutDiagnostic>,
 ) -> Vec<LayoutButton> {
     let mut buttons = Vec::with_capacity(items.len());
     for (index, item) in items.iter().enumerate() {
-        match read_button(item) {
+        let read = if member == "menu" {
+            read_entry(item)
+        } else {
+            read_button(item)
+        };
+        match read {
             Some(button) => buttons.push(button),
             None => diagnostics.push(LayoutDiagnostic {
-                path: format!("{path}/items/{index}"),
+                path: format!("{path}/{member}/{index}"),
                 code: "layout_button_invalid".into(),
-                message: "A button needs either a command or a layout, and its label must be text. This one is left out."
+                message: "A button needs one of a command, a layout and a menu, and an entry of a menu one of a command, a layout and a list. Its label and icon must be text. This one is left out."
                     .into(),
             }),
         }
@@ -596,7 +615,16 @@ fn read_buttons(
     buttons
 }
 
+/// One button. An entry that cannot be used makes its whole menu one that cannot.
 pub(super) fn read_button(item: &Value) -> Option<LayoutButton> {
+    read_either(item).filter(|button| button.list.is_none() && button.line.is_none())
+}
+
+fn read_entry(item: &Value) -> Option<LayoutButton> {
+    read_either(item).filter(|entry| entry.menu.is_none())
+}
+
+fn read_either(item: &Value) -> Option<LayoutButton> {
     let item = item.as_object()?;
     let text = |key: &str| match item.get(key) {
         None => Some(None),
@@ -607,8 +635,30 @@ pub(super) fn read_button(item: &Value) -> Option<LayoutButton> {
         label: text("label")?,
         command: text("command")?,
         layout: text("layout")?,
+        menu: match item.get("menu") {
+            None => None,
+            Some(Value::Array(entries)) => {
+                Some(entries.iter().map(read_entry).collect::<Option<_>>()?)
+            }
+            Some(_) => return None,
+        },
+        list: match item.get("list") {
+            None => None,
+            Some(list) => Some(LayoutMenuList::deserialize(list).ok()?),
+        },
+        icon: text("icon")?,
+        line: match item.get("line") {
+            None => None,
+            Some(line) => Some(line.as_bool()?),
+        },
     };
-    (button.command.is_some() != button.layout.is_some()).then_some(button)
+    let does = [
+        button.command.is_some(),
+        button.layout.is_some(),
+        button.menu.is_some(),
+        button.list.is_some(),
+    ];
+    (does.into_iter().filter(|each| *each).count() == 1).then_some(button)
 }
 
 pub(super) fn panel_label(kind: &str) -> Option<&'static str> {
