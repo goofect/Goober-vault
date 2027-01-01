@@ -519,21 +519,7 @@ pub(super) fn sweep_block_move_inner(
     move_id: &str,
     save_lock: Option<&Mutex<()>>,
 ) -> Result<BlockMoveReport> {
-    validate_journal_dir(vault.root(), journal_dir)?;
-    if Uuid::parse_str(move_id).is_err() {
-        return Err(Error::Catalog("block move ID is invalid".into()));
-    }
-    let path = journal_path(journal_dir, move_id);
-    let bytes = fs::read(&path).map_err(|error| io_error(&path, error))?;
-    let mut journal: MoveJournal = serde_json::from_slice(&bytes).map_err(|error| Error::Io {
-        path: path.clone(),
-        source: io::Error::other(error),
-    })?;
-    if journal.version != JOURNAL_VERSION || journal.move_id != move_id {
-        return Err(Error::Catalog(
-            "block move journal version or ID is invalid".into(),
-        ));
-    }
+    let mut journal = load_journal(vault.root(), journal_dir, move_id)?;
     if !journal.sweep_pending
         || !journal.source_removed
         || journal.referrers.iter().any(|edit| !edit.done)

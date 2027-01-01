@@ -828,7 +828,7 @@ A block move MUST be journaled, and after an interruption MUST offer Finish and 
 
 `block.extract_to_note` MUST create the note through a constructor, keep the `block_id`s of the whole extracted subtree, repair anchor and heading links, and replace the source with `![[New Title]]`.
 
-- **Done when:** `extract_heading_to_new_note_shifts_headings_heals_links_and_keeps_block_ids`, `extracting_a_heading_makes_a_note_beside_the_source_and_leaves_an_embed` pass.
+- **Done when:** `extract_heading_to_new_note_shifts_headings_heals_links_and_keeps_block_ids`, `an_extraction_into_a_template_that_has_the_anchor_is_refused`, `extracting_a_heading_makes_a_note_beside_the_source_and_leaves_an_embed` pass.
 - **Approval:** approved
 - **Detail:** [Patching and moves](spec/patching-and-moves.md#block-moves)
 
