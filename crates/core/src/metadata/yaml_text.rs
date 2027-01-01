@@ -101,27 +101,6 @@ pub(crate) fn line_table(source: &str) -> Vec<(usize, usize, usize)> {
     lines
 }
 
-pub(crate) fn frontmatter_bounds(
-    source: &str,
-    lines: &[(usize, usize, usize)],
-) -> Option<(usize, usize)> {
-    let first = *lines.first()?;
-    let mut first_text = source.get(first.0..first.1)?;
-    if let Some(rest) = first_text.strip_prefix('\u{feff}') {
-        first_text = rest;
-    }
-    if first_text.trim() != "---" {
-        return None;
-    }
-    for &(start, end, _) in lines.iter().skip(1) {
-        if source.get(start..end)?.trim() == "---" {
-            let yaml_start = lines.first().map(|line| line.2).unwrap_or(start);
-            return Some((yaml_start, start));
-        }
-    }
-    None
-}
-
 /// Index of the last line that belongs to the front matter key at `index`.
 /// Continuation lines are blank, indented, or `- ` items of a block list written
 /// at the key's own indent. Trailing blank lines are not part of the value.

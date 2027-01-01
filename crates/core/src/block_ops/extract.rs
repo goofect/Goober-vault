@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use crate::catalog::Catalog;
 use crate::index::{ExtractScopePreview, IndexReader};
-use crate::markdown::{Analysis, Block, analyze};
+use crate::markdown::{Analysis, Block, analyze, front_matter};
 use crate::source_offset::SourceOffsetMap;
 use crate::vault::Vault;
 use crate::{Error, Result};
@@ -160,25 +160,6 @@ pub(super) fn extracted_fragment(
     Ok((fragment, start))
 }
 
-/// Byte offset just after a leading `---` front matter block, including its closing line.
-pub(super) fn skeleton_front_matter_end(skeleton: &str) -> Option<usize> {
-    let lines = line_table(skeleton);
-    let first = lines.first()?;
-    let first_text = skeleton.get(first.0..first.1)?;
-    if first_text.trim_start_matches('\u{feff}').trim() != "---" {
-        return None;
-    }
-    lines
-        .iter()
-        .skip(1)
-        .find(|(start, end, _)| {
-            skeleton
-                .get(*start..*end)
-                .is_some_and(|line| line.trim() == "---")
-        })
-        .map(|(_, _, after)| *after)
-}
-
 pub(super) fn title_skeleton_with_anchor(
     skeleton: &str,
     title: &str,
@@ -213,8 +194,8 @@ pub(super) fn title_skeleton_with_anchor(
         }
         // The title heading goes after any front matter the skeleton carries, so properties
         // from the constructor or a carry-over stay at the top of the note.
-        let (head, body) = match skeleton_front_matter_end(skeleton) {
-            Some(end) => skeleton.split_at(end),
+        let (head, body) = match front_matter(skeleton) {
+            Some((_, end)) => skeleton.split_at(end),
             None => skeleton
                 .strip_prefix('\u{feff}')
                 .map_or(("", skeleton), |body| ("\u{feff}", body)),
