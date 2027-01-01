@@ -142,7 +142,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-PRP-20 | verified | `derived_values_follow_authored_inherited_default_clear_and_conflict_precedence`, `authored_and_app_values_override_formulas_on_current_and_linked_notes` (CI) |
 | REQ-PRP-21 | verified | `derivation_rules_are_read_only_ordered_and_conflicting_rules_are_disabled_per_key` (CI) |
 | REQ-PRP-22 | verified | `null_schema_formulas_leave_seed_defaults_on_current_and_linked_notes`, `disagreeing_schema_formulas_and_rules_conflict_on_current_and_linked_notes` (CI) |
-| REQ-PRP-23 | verified | `rule_compile_errors_are_reported_once_on_the_rule_file_with_a_line`, `disables_only_rules_in_a_dependency_cycle`, `derivation_failures_are_note_warnings_and_summarized_once_per_note` (CI) |
+| REQ-PRP-23 | verified | `rule_compile_errors_are_reported_once_on_the_rule_file_with_a_line`, `a_problem_names_its_own_rule_after_a_byte_order_mark_or_a_comment`, `disables_only_rules_in_a_dependency_cycle`, `derivation_failures_are_note_warnings_and_summarized_once_per_note` (CI) |
 
 ## ONT: Ontology and relations
 

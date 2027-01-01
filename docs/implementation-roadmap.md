@@ -1135,7 +1135,7 @@ A computed null MUST yield nothing, and a schema formula and a rule that give di
 
 A rule that does not compile MUST be reported once on its file, rules in a dependency cycle MUST be disabled without disabling others, and a rule that fails on one note MUST give null and a warning there.
 
-- **Done when:** `rule_compile_errors_are_reported_once_on_the_rule_file_with_a_line`, `disables_only_rules_in_a_dependency_cycle`, `derivation_failures_are_note_warnings_and_summarized_once_per_note` pass.
+- **Done when:** `rule_compile_errors_are_reported_once_on_the_rule_file_with_a_line`, `a_problem_names_its_own_rule_after_a_byte_order_mark_or_a_comment`, `disables_only_rules_in_a_dependency_cycle`, `derivation_failures_are_note_warnings_and_summarized_once_per_note` pass.
 - **Approval:** approved
 - **Detail:** [Properties and schemas](spec/properties-and-schemas.md#computed-properties)
 
