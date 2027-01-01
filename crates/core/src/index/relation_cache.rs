@@ -29,33 +29,35 @@ pub(super) fn stored_value(
         })
 }
 
-pub(super) fn effective_property_values_for_block(
-    conn: &Connection,
+/// Whether one of a relation's `promote` scopes takes in a block that holds `properties` and
+/// lies under `headings`.
+pub(super) fn promotes_links(
+    definition: &crate::predicates::PredicateDefinition,
     block_id: &str,
-) -> rusqlite::Result<BTreeMap<String, FormulaValue>> {
-    let mut values = BTreeMap::new();
-    let mut stmt = conn.prepare_cached(
-        "SELECT key,value_type,value_text,COALESCE(value_num,value_int),value_json,has_conflict
-           FROM effective_properties WHERE scope_id=?1",
-    )?;
-    let rows = stmt.query_map([block_id], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, Option<String>>(2)?,
-            get_number(row, 3)?,
-            row.get::<_, Option<String>>(4)?,
-            row.get::<_, bool>(5)?,
-        ))
-    })?;
-    for row in rows {
-        let (key, value_type, text, number, json, conflicted) = row?;
-        if !conflicted {
-            let value = stored_value(&value_type, text, number, json).unwrap_or(Value::Null);
-            values.insert(key, FormulaValue::from_json(&value));
+    properties: &BTreeMap<String, FormulaValue>,
+    headings: &[String],
+    today: &str,
+) -> bool {
+    definition.promote.iter().any(|selector| match selector {
+        crate::predicates::PromotionSelector::Where { expression } => {
+            let mut engine = FormulaEngine::default();
+            engine.insert("promotion_scope", expression).is_ok()
+                && engine
+                    .evaluate(
+                        "promotion_scope",
+                        &FormulaData {
+                            entity_id: block_id.to_string(),
+                            properties: properties.clone(),
+                            today: today.to_string(),
+                            ..FormulaData::default()
+                        },
+                    )
+                    .is_ok_and(|result| result.value == FormulaValue::Bool(true))
         }
-    }
-    Ok(values)
+        crate::predicates::PromotionSelector::Heading { heading } => headings
+            .iter()
+            .any(|candidate| candidate.eq_ignore_ascii_case(heading)),
+    })
 }
 
 /// Notes within `max_depth` hops of `seeds` over one predicate, following edges both ways.
@@ -400,6 +402,7 @@ pub(super) fn refresh_relation_caches(
             .filter(|(_, definition)| !definition.promote.is_empty())
             .collect::<Vec<_>>();
         let today = local_today();
+        let reader = IndexReader::borrowed(tx);
         let mut pending = Vec::new();
         let source_filter = if full_rebuild {
             String::new()
@@ -435,52 +438,21 @@ pub(super) fn refresh_relation_caches(
             .collect::<rusqlite::Result<Vec<_>>>()?
         };
         for (_, file_id, target_text, block_id, start, end, heading_path) in link_rows {
-            let mut properties = effective_property_values_for_block(tx, &block_id)?;
-            {
-                let mut stmt = tx.prepare_cached(
-                    "SELECT key,default_json FROM field_rules
-                     WHERE file_id=?1 AND default_json IS NOT NULL",
-                )?;
-                let defaults = stmt
-                    .query_map([&file_id], |row| {
-                        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-                    })?
-                    .collect::<rusqlite::Result<Vec<_>>>()?;
-                for (key, value) in defaults {
-                    if !properties.contains_key(&key)
-                        && let Ok(value) = serde_json::from_str::<Value>(&value)
-                    {
-                        properties.insert(key, FormulaValue::from_json(&value));
-                    }
-                }
-            }
+            let properties = formula_properties(&reader.effective_properties(&block_id)?);
             let enclosing_headings = heading_path
                 .as_deref()
                 .into_iter()
                 .flat_map(|path| path.split('#'))
+                .map(str::to_string)
                 .collect::<Vec<_>>();
             for (predicate, definition) in &declarations {
-                let matches_scope = definition.promote.iter().any(|selector| match selector {
-                    crate::predicates::PromotionSelector::Where { expression } => {
-                        let mut engine = FormulaEngine::default();
-                        engine.insert("promotion_scope", expression).is_ok()
-                            && engine
-                                .evaluate(
-                                    "promotion_scope",
-                                    &FormulaData {
-                                        entity_id: block_id.clone(),
-                                        properties: properties.clone(),
-                                        today: today.clone(),
-                                        ..FormulaData::default()
-                                    },
-                                )
-                                .is_ok_and(|result| result.value == FormulaValue::Bool(true))
-                    }
-                    crate::predicates::PromotionSelector::Heading { heading } => enclosing_headings
-                        .iter()
-                        .any(|candidate| candidate.eq_ignore_ascii_case(heading.as_str())),
-                });
-                if !matches_scope {
+                if !promotes_links(
+                    definition,
+                    &block_id,
+                    &properties,
+                    &enclosing_headings,
+                    &today,
+                ) {
                     continue;
                 }
                 let target_path = vault

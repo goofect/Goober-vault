@@ -154,7 +154,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-ONT-04 | verified | `declared_predicates_build_inverse_closure_and_non_blocking_diagnostics`, `reads_predicate_options_and_caps_transitive_depth` (CI) |
 | REQ-ONT-05 | verified | `invalid_predicate_documents_are_diagnostics_not_load_failures`, `bad_declarations_are_reported_and_never_stop_indexing`, `a_malformed_rule_is_reported_and_the_other_rules_still_apply` (CI) |
 | REQ-ONT-06 | verified | `declared_predicates_build_inverse_closure_and_non_blocking_diagnostics`, `property_link_suggestions_use_the_range_and_field_ranking` (CI) |
-| REQ-ONT-07 | verified | `promoted_links_respect_heading_scopes_and_skip_embeds_and_code` (CI) |
+| REQ-ONT-07 | verified | `promoted_links_respect_heading_scopes_and_skip_embeds_and_code`, `a_promotion_scope_uses_a_default_only_where_nothing_is_written` (CI) |
 | REQ-ONT-08 | verified | `relational_collections_and_nearest_use_declared_predicates_and_schema_binding`, `unavailable_formula_names_are_reported_once_and_evaluate_silently` (CI) |
 | REQ-ONT-09 | verified | `ambiguous_bare_links_and_duplicate_aliases_are_diagnostics`, "uses a collision label while keeping alias insertion intact" in `completion.test.ts` (CI) |
 | REQ-ONT-10 | verified | `schema_disambiguation_ranks_only_completion_candidates`, `alias_suggestion_labels_use_each_candidates_ordered_link_keys`, `a_shared_alias_label_shows_a_number_as_the_note_writes_it` (CI) |

@@ -2390,6 +2390,44 @@ fn promoted_links_respect_heading_scopes_and_skip_embeds_and_code() {
 }
 
 #[test]
+fn a_promotion_scope_uses_a_default_only_where_nothing_is_written() {
+    let dir = audit_vault(&[
+        (
+            ".notes-app/schemas/fixture.schema.json",
+            r#"{"$id":"fixture","x-notes":{"match":[{"folder":"**"}]},"properties":{
+                  "Status":{"type":"string","default":"open"}}}"#,
+        ),
+        (
+            ".notes-app/predicates.json",
+            r#"{"scoped":{"promote":[{"where":"property(\"Status\") == \"open\""}]}}"#,
+        ),
+        ("Target.md", "Target.\n"),
+        ("Alpha.md", "Nothing is written, [[Target]].\n"),
+        (
+            "Bravo.md",
+            "In another letter case [status:: done], [[Target]].\n",
+        ),
+        (
+            "Charlie.md",
+            "Two values [Status:: done] [Status:: later], [[Target]].\n",
+        ),
+    ]);
+    let vault = Vault::open(dir.path()).unwrap();
+    let (_index_dir, mut index) = index_for(&dir);
+    index.sync(&vault).unwrap();
+    let sources = index
+        .conn
+        .prepare("SELECT source_path FROM cached_promoted_edges ORDER BY source_path")
+        .unwrap()
+        .query_map([], |row| row.get::<_, String>(0))
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+    assert_eq!(sources, ["Alpha.md"]);
+    assert_promoted_edges_cache_matches_oracle(&index, &vault);
+}
+
+#[test]
 fn block_referrers_include_percent_encoded_markdown_fragments() {
     let dir = sample();
     fs::write(dir.path().join("Source.md"), "Source block ^block-a\n").unwrap();
@@ -2850,6 +2888,8 @@ fn oracle_promoted_edges(index: &Index, vault: &Vault) -> BTreeSet<PromotedEdge>
     let mut expected = BTreeSet::new();
     for (source, file_id, target_text, block_id, start, end, heading_path) in links {
         let mut properties = BTreeMap::new();
+        // A default fills in only for a key that nothing is written for, conflicted or not.
+        let mut written = BTreeSet::new();
         {
             let mut stmt = index
                 .conn
@@ -2873,6 +2913,7 @@ fn oracle_promoted_edges(index: &Index, vault: &Vault) -> BTreeSet<PromotedEdge>
                 .collect::<rusqlite::Result<Vec<_>>>()
                 .unwrap();
             for (key, value_type, text, number, json, conflicted) in rows {
+                written.insert(key.to_lowercase());
                 if !conflicted {
                     let value = property_value(&value_type, text, number, json);
                     properties.insert(key, FormulaValue::from_json(&value));
@@ -2895,7 +2936,7 @@ fn oracle_promoted_edges(index: &Index, vault: &Vault) -> BTreeSet<PromotedEdge>
                 .collect::<rusqlite::Result<Vec<_>>>()
                 .unwrap();
             for (key, json) in defaults {
-                if !properties.contains_key(&key)
+                if !written.contains(&key.to_lowercase())
                     && let Ok(value) = serde_json::from_str::<Value>(&json)
                 {
                     properties.insert(key, FormulaValue::from_json(&value));

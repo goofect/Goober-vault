@@ -1197,7 +1197,7 @@ A predicate's `domain` and `range` list schema IDs, an end MUST match at least o
 
 A predicate MAY declare `promote` scope selectors, and matching links MUST then become virtual typed edges without altering Markdown.
 
-- **Done when:** `promoted_links_respect_heading_scopes_and_skip_embeds_and_code` passes.
+- **Done when:** `promoted_links_respect_heading_scopes_and_skip_embeds_and_code`, `a_promotion_scope_uses_a_default_only_where_nothing_is_written` pass.
 - **Approval:** approved
 - **Basis:** INV-PORT-01
 - **Detail:** [Ontology and relations](spec/ontology-and-relations.md#promoted-links)
