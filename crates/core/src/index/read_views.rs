@@ -94,6 +94,15 @@ where
         Ok(ids)
     }
 
+    /// How many indexed notes each schema describes.
+    pub(crate) fn schema_usage(&self) -> Result<std::collections::HashMap<String, u32>> {
+        let mut statement = self.conn.prepare_cached(
+            "SELECT schema_id, COUNT(DISTINCT file_id) FROM schema_matches GROUP BY schema_id",
+        )?;
+        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// How many indexed notes one `match` entry of a schema takes. `property` is the property it
     /// reads, if it reads one: a note without it cannot match.
     pub fn notes_matching(&self, selector: &Value, property: Option<&str>) -> Result<u32> {

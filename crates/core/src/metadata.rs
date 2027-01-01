@@ -66,7 +66,7 @@ pub(crate) use portable_anchors::{
 };
 #[allow(unused_imports)]
 use schema_parse::*;
-pub(crate) use schema_parse::{glob_match, validate_property_placement};
+pub(crate) use schema_parse::{declared_schema_id, glob_match, validate_property_placement};
 #[allow(unused_imports)]
 use schema_registry::*;
 #[allow(unused_imports)]

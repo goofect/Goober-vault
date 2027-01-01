@@ -33,6 +33,11 @@ pub(super) fn parse_schema(bytes: &[u8], path: &Path) -> Result<SchemaDocument> 
     Ok(document)
 }
 
+/// The ID a schema file declares. An error says why the registry would leave the file out.
+pub(crate) fn declared_schema_id(bytes: &[u8], path: &Path) -> Result<String> {
+    Ok(parse_schema(bytes, path)?.id)
+}
+
 impl<'de> Deserialize<'de> for OrderedPropertyNames {
     fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
     where

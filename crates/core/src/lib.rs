@@ -99,7 +99,8 @@ pub use session::{
     ConceptCard, ConceptCheck, ConceptLabel, ConceptMapping, ConceptQuery, ConceptTerm, EventSink,
     ExistingConcept, LinkTarget, NewConcept, NoteFolders, NoteIdentityReview, NoteState,
     RelationDefinition, RelationDraft, RelationRename, RelationSchema, RelationSchemas, RenameLine,
-    SchemeOption, SessionStorage, TypeDraft, TypeField, TypeMatch, VaultEvent, VaultSession,
+    SchemaFile, SchemeOption, SessionStorage, TypeDraft, TypeField, TypeMatch, VaultEvent,
+    VaultSession,
 };
 pub use source_offset::{LineTerminator, OffsetMapError, SourceEdit, SourceOffsetMap};
 pub use vault::{
