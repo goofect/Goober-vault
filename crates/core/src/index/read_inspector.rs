@@ -944,21 +944,12 @@ where
         let Some((value_type, text, number, json, _)) = rows.into_iter().next() else {
             return Ok(None);
         };
-        let value_type = PropertyType::parse(&value_type)
-            .ok_or_else(|| Error::Formula(format!("unknown property type {value_type}")))?;
-        let value = match value_type {
-            PropertyType::Number => number.map(Value::from),
-            PropertyType::Boolean => text
-                .as_deref()
-                .and_then(|value| value.parse::<bool>().ok())
-                .map(Value::Bool),
-            PropertyType::List | PropertyType::Link => json
-                .as_deref()
-                .and_then(|value| serde_json::from_str(value).ok())
-                .or_else(|| text.map(Value::String)),
-            _ => text.map(Value::String),
-        };
-        Ok(value)
+        if PropertyType::parse(&value_type).is_none() {
+            return Err(Error::Formula(format!(
+                "unknown property type {value_type}"
+            )));
+        }
+        Ok(stored_value(&value_type, text, number, json))
     }
 }
 

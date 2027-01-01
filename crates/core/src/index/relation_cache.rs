@@ -6,30 +6,27 @@ pub(crate) fn local_today() -> String {
     chrono::Local::now().date_naive().to_string()
 }
 
-pub(super) fn relation_property_value(
+/// The value a property row holds, whatever column it is in. A cleared app value is the JSON
+/// it is stored as, so it is never the text `!unset`.
+pub(super) fn stored_value(
     value_type: &str,
     text: Option<String>,
+    number: Option<serde_json::Number>,
     json: Option<String>,
 ) -> Option<Value> {
-    match PropertyType::parse(value_type)? {
-        PropertyType::List | PropertyType::Link | PropertyType::Enum => json
-            .as_deref()
-            .and_then(|value| serde_json::from_str(value).ok())
-            .or_else(|| text.map(Value::String)),
-        PropertyType::Number => text
-            .as_deref()
-            .and_then(|value| value.parse::<f64>().ok())
-            .and_then(serde_json::Number::from_f64)
-            .map(Value::Number),
-        PropertyType::Boolean => text
-            .as_deref()
-            .and_then(|value| value.parse::<bool>().ok())
-            .map(Value::Bool),
-        PropertyType::Text if text.is_none() => json
-            .as_deref()
-            .and_then(|value| serde_json::from_str(value).ok()),
-        _ => text.map(Value::String),
-    }
+    let value_type = PropertyType::parse(value_type)?;
+    json.and_then(|json| serde_json::from_str(&json).ok())
+        .or_else(|| match value_type {
+            // The index keeps a small whole number as a float: `3` is written `3`, not `3.0`.
+            PropertyType::Number => number.map(|number| match number.as_f64() {
+                Some(float) if float.fract() == 0.0 && float.abs() < 9_007_199_254_740_992.0 => {
+                    Value::from(float as i64)
+                }
+                _ => Value::Number(number),
+            }),
+            PropertyType::Boolean => text?.parse().ok().map(Value::Bool),
+            _ => text.map(Value::String),
+        })
 }
 
 pub(super) fn effective_property_values_for_block(
@@ -54,11 +51,7 @@ pub(super) fn effective_property_values_for_block(
     for row in rows {
         let (key, value_type, text, number, json, conflicted) = row?;
         if !conflicted {
-            let value = match PropertyType::parse(&value_type) {
-                Some(PropertyType::Number) => number.map(Value::from),
-                _ => relation_property_value(&value_type, text, json),
-            }
-            .unwrap_or(Value::Null);
+            let value = stored_value(&value_type, text, number, json).unwrap_or(Value::Null);
             values.insert(key, FormulaValue::from_json(&value));
         }
     }
@@ -351,7 +344,7 @@ pub(super) fn refresh_relation_caches(
         for (_, key, block_id, value_type, text, json, byte_start, byte_end, file_id, origin) in
             rows
         {
-            let Some(value) = relation_property_value(&value_type, text, json) else {
+            let Some(value) = stored_value(&value_type, text, None, json) else {
                 continue;
             };
             // A declared relation may name its targets without brackets. An undeclared list
@@ -712,12 +705,7 @@ pub(super) fn refresh_link_diagnostics(tx: &Transaction<'_>, vault: &Vault) -> R
         })?;
         for row in rows {
             let (file_id, key, value_type, text, number, json) = row?;
-            let value = if value_type == "number" {
-                number.map(Value::Number)
-            } else {
-                relation_property_value(&value_type, text, json)
-            };
-            if let Some(value) = value {
+            if let Some(value) = stored_value(&value_type, text, number, json) {
                 file_values.insert((file_id, key.to_lowercase()), value);
             }
         }

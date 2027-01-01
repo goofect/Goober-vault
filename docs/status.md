@@ -157,7 +157,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-ONT-07 | verified | `promoted_links_respect_heading_scopes_and_skip_embeds_and_code` (CI) |
 | REQ-ONT-08 | verified | `relational_collections_and_nearest_use_declared_predicates_and_schema_binding`, `unavailable_formula_names_are_reported_once_and_evaluate_silently` (CI) |
 | REQ-ONT-09 | verified | `ambiguous_bare_links_and_duplicate_aliases_are_diagnostics`, "uses a collision label while keeping alias insertion intact" in `completion.test.ts` (CI) |
-| REQ-ONT-10 | verified | `schema_disambiguation_ranks_only_completion_candidates`, `alias_suggestion_labels_use_each_candidates_ordered_link_keys` (CI) |
+| REQ-ONT-10 | verified | `schema_disambiguation_ranks_only_completion_candidates`, `alias_suggestion_labels_use_each_candidates_ordered_link_keys`, `a_shared_alias_label_shows_a_number_as_the_note_writes_it` (CI) |
 | REQ-ONT-11 | verified | `link_metrics_exclude_self_edges_and_inferred_rows`, `in_degree_distinct_and_in_edge_count_exclude_self_edges_and_count_occurrences`, `inferred_edges_never_count_in_link_metrics`, `in_degree_is_not_a_formula_name` (CI) |
 | REQ-ONT-12 | verified | `effective_properties_report_the_structural_axis_and_defer_declared_axes` (CI) |
 | REQ-ONT-13 | verified | `relational_collections_and_nearest_use_declared_predicates_and_schema_binding`, `nearest_skips_conflicted_file_roots_and_ignores_block_values` (CI) |
@@ -175,7 +175,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-ONT-25 | waiting | The indexer side is tested; the gate has not been passed |
 | REQ-ONT-26 | verified | `inferred_rows_carry_a_trace_and_are_not_stored_edges`, `the_oracle_derives_symmetric_inverse_and_transitive_edges_without_duplicating_stored_ones` (CI) |
 | REQ-ONT-27 | verified | `a_sub_property_hierarchy_cycle_terminates_and_never_infers_the_predicate_itself`, `property_chain_points_to_derive_edge` (CI) |
-| REQ-ONT-28 | verified | `chain_steps_read_a_caret_as_backward`, `derive_edge_rules_load_in_file_order_and_a_bad_rule_skips_only_itself`, `a_when_guard_lets_a_derive_edge_fire_only_for_sources_it_accepts`, `a_when_guard_must_compile_and_read_only_the_source_notes_properties` (CI) |
+| REQ-ONT-28 | verified | `chain_steps_read_a_caret_as_backward`, `derive_edge_rules_load_in_file_order_and_a_bad_rule_skips_only_itself`, `a_when_guard_lets_a_derive_edge_fire_only_for_sources_it_accepts`, `a_when_guard_must_compile_and_read_only_the_source_notes_properties`, `a_when_guard_reads_number_properties` (CI) |
 | REQ-ONT-29 | verified | `a_breach_of_the_row_limit_yields_nothing_not_a_partial_result` (CI) |
 | REQ-ONT-30 | verified | `an_irreflexive_predicate_flags_a_note_that_relates_to_itself`, `an_asymmetric_predicate_flags_both_directions_of_a_pair`, `a_cycle_warns_by_default_errors_on_request_and_is_silent_when_ignored`, `disjoint_predicates_flag_the_same_pair_in_the_same_direction_once_per_edge` (CI) |
 | REQ-ONT-31 | verified | `qualifier_origin_decides_whether_an_edge_id_is_allowed`, `catalog_qualifiers_survive_an_edge_rebuild_and_markdown_ones_do_not` (CI) |

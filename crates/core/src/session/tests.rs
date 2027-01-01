@@ -1845,6 +1845,41 @@ fn general_property_move_changes_note_scope_and_storage_safely() {
 }
 
 #[test]
+fn a_number_from_a_declared_list_of_values_can_be_moved() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
+    fs::write(
+        dir.path().join(".notes-app/schemas/fixture.schema.json"),
+        r#"{"$id":"fixture","x-notes":{"match":[{"folder":"**"}]},"properties":{"level":{"enum":[1,2]}}}"#,
+    )
+    .unwrap();
+    fs::write(dir.path().join("Alpha.md"), "---\nlevel: 1\n---\nEntry.\n").unwrap();
+    let (_index_dir, session, _events) = open(&dir);
+    let block = session.blocks("Alpha.md").unwrap().blocks[0].block.clone();
+    let revision = session.vault().read_note("Alpha.md").unwrap().revision;
+    let outcome = session.move_property_value(crate::metadata::PropertyMoveRequest {
+        source_path: "Alpha.md".into(),
+        source_revision: revision.clone(),
+        source_target: PropertyTarget::File,
+        source_storage: crate::metadata::PropertyStorage::Markdown,
+        source_app_revision: None,
+        destination_path: "Alpha.md".into(),
+        destination_revision: revision,
+        destination_target: PropertyTarget::Block(block.block_id),
+        destination_storage: crate::metadata::PropertyStorage::Markdown,
+        destination_app_revision: None,
+        key: "level".into(),
+    });
+    assert!(
+        matches!(
+            outcome,
+            Ok(crate::metadata::PropertyMoveOutcome::Saved { .. })
+        ),
+        "{outcome:?}"
+    );
+}
+
+#[test]
 fn app_property_move_changes_scope_without_touching_markdown() {
     let dir = tempfile::tempdir().unwrap();
     let original = "Entry.\n";

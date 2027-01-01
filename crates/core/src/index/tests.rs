@@ -4667,6 +4667,30 @@ fn alias_suggestion_labels_use_each_candidates_ordered_link_keys() {
 }
 
 #[test]
+fn a_shared_alias_label_shows_a_number_as_the_note_writes_it() {
+    let dir = audit_vault(&[
+        (
+            ".notes-app/schemas/fixture.schema.json",
+            r#"{"$id":"fixture","x-notes":{"match":[{"folder":"**"}]},"properties":{
+                  "link":{"type":"string","x-notes":{"kind":"link","disambiguate_by":["rank"]}}}}"#,
+        ),
+        ("Alpha.md", "---\nrank: 3\naliases: [Shared]\n---\n"),
+        ("Bravo.md", "---\nrank: 4.5\naliases: [Shared]\n---\n"),
+    ]);
+    let (_index_dir, mut index) = index_for(&dir);
+    index.sync(&Vault::open(dir.path()).unwrap()).unwrap();
+    let labels = index
+        .reader()
+        .unwrap()
+        .suggest_links("Shared", 10)
+        .unwrap()
+        .iter()
+        .map(|suggestion| serde_json::to_value(suggestion).unwrap()["label"].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(labels, ["Alpha — rank: 3", "Bravo — rank: 4.5"]);
+}
+
+#[test]
 fn ambiguous_bare_links_and_duplicate_aliases_are_diagnostics() {
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();

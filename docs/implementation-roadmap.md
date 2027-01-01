@@ -1222,7 +1222,7 @@ A bare `[[Alias]]` MUST NOT resolve through a frontmatter alias. Completion MUST
 
 `disambiguate_by`, declared on link-type fields, MUST change only completion ranking, labels, and suggestions, never what a link resolves to.
 
-- **Done when:** `schema_disambiguation_ranks_only_completion_candidates`, `alias_suggestion_labels_use_each_candidates_ordered_link_keys` pass.
+- **Done when:** `schema_disambiguation_ranks_only_completion_candidates`, `alias_suggestion_labels_use_each_candidates_ordered_link_keys`, `a_shared_alias_label_shows_a_number_as_the_note_writes_it` pass.
 - **Approval:** approved
 - **Detail:** [Ontology and relations](spec/ontology-and-relations.md#aliases-and-homonyms)
 
@@ -1371,7 +1371,7 @@ Inferred edges MUST come from stored edges only, carry a trace, never repeat a s
 
 A `[[derive_edge]]` rule MUST add inferred edges along its chain, only for sources that pass its `when` guard.
 
-- **Done when:** `chain_steps_read_a_caret_as_backward`, `derive_edge_rules_load_in_file_order_and_a_bad_rule_skips_only_itself`, `a_when_guard_lets_a_derive_edge_fire_only_for_sources_it_accepts`, `a_when_guard_must_compile_and_read_only_the_source_notes_properties` pass.
+- **Done when:** `chain_steps_read_a_caret_as_backward`, `derive_edge_rules_load_in_file_order_and_a_bad_rule_skips_only_itself`, `a_when_guard_lets_a_derive_edge_fire_only_for_sources_it_accepts`, `a_when_guard_must_compile_and_read_only_the_source_notes_properties`, `a_when_guard_reads_number_properties` pass.
 - **Approval:** provisional
 - **Detail:** [Ontology and relations](spec/ontology-and-relations.md#inferred-edges)
 
