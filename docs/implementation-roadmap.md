@@ -2125,7 +2125,7 @@ Styling MUST NOT change a Live Preview line height between cursor states.
 
 `[[style]]` rules MUST set only `--rule-*` tokens from a closed list, and an invalid value MUST be reported.
 
-- **Done when:** `style_shapes_targets_keys_and_values_are_closed_and_typed`, `values_must_be_valid_css_for_their_property` pass.
+- **Done when:** `style_shapes_targets_keys_and_values_are_closed_and_typed`, `values_must_be_valid_css_for_their_property`, `a_value_left_open_is_refused` pass.
 - **Approval:** approved
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#look)
 
