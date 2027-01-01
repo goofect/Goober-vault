@@ -203,7 +203,7 @@ pub(crate) fn write_new_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 /// Replaces `path`, or creates it and its folder: always the whole file, old or new.
-pub(crate) fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }

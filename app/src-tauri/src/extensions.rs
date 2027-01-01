@@ -188,9 +188,7 @@ impl Extensions {
             set.remove(id);
         }
         let bytes = serde_json::to_vec(&set).map_err(|error| invalid(error.to_string()))?;
-        let next = path.with_extension("json.tmp");
-        fs::write(&next, bytes)
-            .and_then(|()| fs::rename(&next, &path))
+        notes_core::replace_file(&path, &bytes)
             .map_err(|error| invalid(format!("The enabled list could not be saved: {error}")))
     }
 

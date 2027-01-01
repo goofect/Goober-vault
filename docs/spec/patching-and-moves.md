@@ -12,7 +12,7 @@ Code: `crates/core/src/note.rs`, run by `VaultSession` in `session.rs`; Host API
 - Outside edits are input: the worker reconciles by hash, indexes the new revision and emits `file_changed`. The app never rewrites the file.
 - A rename is journaled in the per-user vault folder (`journal/rename.json`). Each rewrite is a revision-checked save, a changed note is skipped and reported, an interrupted rename rolls forward at the next open, and `rename_undo` reverses the last one (`ops.rs`).
 - A block move waits for the index before looking up `[[Source#^id]]` referrers, and sweeps for remaining links afterwards. A referrer written by another process at that moment can keep pointing at the old note.
-- Creating never overwrites. A new note or settings file is written whole beside its place, then put there only if the name is still free, also on a disk without hard links (`write_token.rs`). `path_trash` moves to the vault's `.trash/`, and `trash_restore` moves back ([The trash](storage-and-sync.md#the-trash)).
+- Creating never overwrites. A new note or settings file is written whole beside its place, then put there only if the name is still free, also on a disk without hard links (`write_token.rs`). The app's own small files, journals included, are replaced by the same code: written whole, flushed to disk, then swapped in. `path_trash` moves to the vault's `.trash/`, and `trash_restore` moves back ([The trash](storage-and-sync.md#the-trash)).
 
 ## Offsets
 

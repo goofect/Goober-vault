@@ -252,15 +252,8 @@ fn load_registry(data_dir: &Path) -> Registry {
 
 fn save_registry(data_dir: &Path, registry: &Registry) -> Result<()> {
     let path = data_dir.join(REGISTRY_FILE);
-    let temporary = data_dir.join(format!(".{REGISTRY_FILE}.{}.tmp", uuid::Uuid::new_v4()));
     let bytes = serde_json::to_vec_pretty(registry).expect("a path map serializes");
-    std::fs::write(&temporary, bytes)
-        .and_then(|()| std::fs::rename(&temporary, &path))
-        .map_err(|source| {
-            let _ = std::fs::remove_file(&temporary);
-            Error::Io { path, source }
-        })?;
-    Ok(())
+    replace_file(&path, &bytes).map_err(|source| Error::Io { path, source })
 }
 
 /// True when `path` is another existing folder that holds the vault with this ID.
