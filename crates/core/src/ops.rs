@@ -12,7 +12,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
-use std::io::{self, Write};
+use std::io;
 use std::ops::Range;
 use std::path::{Component, Path};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -25,7 +25,7 @@ use crate::link_source::{link_parts, note_property_links, property_links};
 use crate::markdown::{LinkKind, link_name, link_spans};
 use crate::note::write_atomic;
 use crate::vault::{EntryKind, TreeEntry, Vault, is_note, name_fold, same_entry};
-use crate::write_token::{rename_no_replace, write_new_atomic};
+use crate::write_token::{rename_no_replace, replace_file, write_new_atomic};
 use crate::{Error, Result};
 
 /// What a rename did. Paths are vault-relative, after the move.
@@ -610,22 +610,12 @@ fn rename_edit(text: &str, wiki: bool, target: &str, name: &str) -> Option<(Rang
 }
 
 fn journal_write(dir: &Path, file: &str, journal: &Journal) -> Result<()> {
-    fs::create_dir_all(dir).map_err(io_err(dir))?;
     let path = dir.join(file);
-    let tmp = dir.join(format!(".{file}.{}.tmp", nanos()));
     let bytes = serde_json::to_vec_pretty(journal).map_err(|e| Error::Io {
         path: path.clone(),
         source: io::Error::other(e),
     })?;
-    (|| {
-        let mut f = File::create(&tmp)?;
-        f.write_all(&bytes)?;
-        f.sync_all()?;
-        fs::rename(&tmp, &path)
-    })()
-    .map_err(io_err(&path))?;
-    sync_dir(dir);
-    Ok(())
+    replace_file(&path, &bytes).map_err(io_err(&path))
 }
 
 fn journal_read(dir: &Path, file: &str) -> Option<Journal> {
