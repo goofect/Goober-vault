@@ -23,10 +23,12 @@ mod nesting;
 #[cfg(test)]
 pub(crate) use nesting::MAX_RENDER_NESTING;
 mod pages;
+mod percent;
 mod relation;
 pub use pages::{
     PAGE_NAME_MAX_CHARS, PageBreak, PageOp, edit_pages, same_page_name, valid_page_name,
 };
+pub use percent::{percent_decode, percent_decode_strict, percent_encode};
 pub use relation::split_relation;
 
 fn options() -> Options<'static> {
@@ -1006,33 +1008,6 @@ pub fn analyze(source: &str) -> Analysis {
         }
     }
     a
-}
-
-/// Decodes `%XX` escapes in a Markdown link URL, so `My%20note.md` names `My note.md`.
-/// Invalid escapes and non-UTF-8 results are left as written.
-pub fn percent_decode(s: &str) -> String {
-    if !s.contains('%') {
-        return s.to_string();
-    }
-    let bytes = s.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%'
-            && i + 2 < bytes.len()
-            && let (Some(h), Some(l)) = (
-                (bytes[i + 1] as char).to_digit(16),
-                bytes.get(i + 2).and_then(|b| (*b as char).to_digit(16)),
-            )
-        {
-            out.push((h * 16 + l) as u8);
-            i += 3;
-            continue;
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8(out).unwrap_or_else(|_| s.to_string())
 }
 
 /// The name a link target resolves by: Markdown URLs are percent-decoded.

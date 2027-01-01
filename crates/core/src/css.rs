@@ -665,7 +665,7 @@ fn allowed_address(address: &str, address_type: AddressType) -> bool {
     }
 
     let path = address.split(['?', '#']).next().unwrap_or_default();
-    let Some(path) = percent_decode(path) else {
+    let Some(path) = crate::markdown::percent_decode_strict(path) else {
         return false;
     };
     if path.is_empty() || path.starts_with('/') || path.starts_with('\\') || path.contains('\\') {
@@ -729,33 +729,6 @@ fn is_font_media_type(media_type: &str) -> bool {
         ]
         .iter()
         .any(|candidate| media_type.eq_ignore_ascii_case(candidate))
-}
-
-fn percent_decode(value: &str) -> Option<String> {
-    let bytes = value.as_bytes();
-    let mut decoded = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'%' {
-            let high = *bytes.get(index + 1)?;
-            let low = *bytes.get(index + 2)?;
-            decoded.push((hex(high)? << 4) | hex(low)?);
-            index += 3;
-        } else {
-            decoded.push(bytes[index]);
-            index += 1;
-        }
-    }
-    String::from_utf8(decoded).ok()
-}
-
-fn hex(value: u8) -> Option<u8> {
-    match value {
-        b'0'..=b'9' => Some(value - b'0'),
-        b'a'..=b'f' => Some(value - b'a' + 10),
-        b'A'..=b'F' => Some(value - b'A' + 10),
-        _ => None,
-    }
 }
 
 #[cfg(test)]

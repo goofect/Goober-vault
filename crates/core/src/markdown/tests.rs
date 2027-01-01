@@ -440,3 +440,17 @@ fn a_note_nested_past_the_limit_is_shown_as_text() {
     assert!(started.elapsed().as_secs() < 2);
     assert!(!render_markdown("> > a\n").html.contains("shown as text"));
 }
+
+#[test]
+fn percent_escapes_round_trip_and_a_bad_one_is_refused_or_kept() {
+    for value in ["topics/alpha", "a b(c)", "Ἄλφα/β", "100%"] {
+        let encoded = percent_encode(value);
+        assert!(!encoded.contains([' ', '(', ')']));
+        assert_eq!(percent_decode_strict(&encoded).as_deref(), Some(value));
+        assert_eq!(percent_decode(&encoded), value);
+    }
+    for bad in ["%zz", "%+1", "%4", "%FF"] {
+        assert_eq!(percent_decode_strict(bad), None);
+        assert_eq!(percent_decode(bad), bad);
+    }
+}

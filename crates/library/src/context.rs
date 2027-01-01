@@ -5,6 +5,7 @@
 //! front matter (INV-OPEN-01).
 
 use notes_core::index::{frontmatter_aliases, frontmatter_tags};
+use notes_core::markdown::link_name;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -101,7 +102,7 @@ pub fn note_context(
                 .unwrap_or_default()
                 .trim()
         };
-        let name = paths::stem(&name.replace("%20", " ")).to_string();
+        let name = paths::stem(&link_name(name, link.kind)).to_string();
         if !name.is_empty() && seen.insert(fold(&name)) {
             linked.push(name);
         }
@@ -199,6 +200,13 @@ mod tests {
         assert_eq!(context("aliases: 2024").aliases, ["2024"]);
         assert_eq!(context("tags: item topic").tags, ["item", "topic"]);
         assert_eq!(context("Tags: [item]").tags, ["item"]);
+    }
+
+    #[test]
+    fn a_linked_name_is_read_without_its_url_escapes() {
+        let note = "[x](Group/Entr%C3%A9e%20one.md) and [[Beta]]\n";
+        let context = note_context("Alpha.md", note, ContextMode::WholeNote, None, None);
+        assert_eq!(context.linked, ["Entrée one", "Beta"]);
     }
 
     #[test]
