@@ -55,7 +55,7 @@ pub fn load_rdf_maps(root: &Path) -> Result<BTreeMap<String, String>> {
             source,
         })?;
         let Ok(serde_json::Value::Object(file)) =
-            serde_json::from_slice::<serde_json::Value>(&bytes)
+            serde_json::from_slice::<serde_json::Value>(super::without_bom(&bytes))
         else {
             continue;
         };

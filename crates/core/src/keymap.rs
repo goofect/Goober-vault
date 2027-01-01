@@ -12,6 +12,8 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
 
+use crate::source_offset::without_bom;
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, TS)]
 pub struct KeymapFile {
     pub bindings: Vec<KeymapBinding>,
@@ -113,7 +115,7 @@ impl KeymapFile {
     /// Parses an ordered keymap array. Invalid entries are diagnostics and do not
     /// prevent valid neighboring bindings from being returned.
     pub fn parse(bytes: &[u8]) -> Self {
-        let parsed = match serde_json::from_slice::<OrderedBindings>(bytes) {
+        let parsed = match serde_json::from_slice::<OrderedBindings>(without_bom(bytes)) {
             Ok(parsed) => parsed,
             Err(error) => {
                 return Self {

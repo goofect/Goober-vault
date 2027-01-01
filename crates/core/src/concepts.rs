@@ -16,6 +16,8 @@ use serde_json::Value;
 use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
 
+use crate::source_offset::without_bom;
+
 /// Largest accepted concepts file.
 pub const MAX_CONCEPTS_FILE_BYTES: u64 = 16 * 1024 * 1024;
 /// Most concepts one file may declare.
@@ -273,7 +275,7 @@ impl ConceptRegistry {
     }
 
     fn read_scheme(&mut self, id: &str, path: &str, bytes: &[u8]) {
-        let value = match serde_json::from_slice::<Value>(bytes) {
+        let value = match serde_json::from_slice::<Value>(without_bom(bytes)) {
             Ok(Value::Object(map)) => map,
             Ok(_) => {
                 self.problem(
@@ -314,7 +316,7 @@ impl ConceptRegistry {
     }
 
     fn read_concepts(&mut self, scheme_id: &str, path: &str, bytes: &[u8]) {
-        let Ok(text) = std::str::from_utf8(bytes) else {
+        let Ok(text) = std::str::from_utf8(without_bom(bytes)) else {
             self.problem(
                 "concepts_not_utf8",
                 path,

@@ -8084,7 +8084,7 @@ fn canvas_moves_save_coordinates_and_keep_the_rest_of_the_view() {
     let path = dir.path().join(".notes-app/views/spatial.json");
     fs::write(
         &path,
-        "{\n  \"id\": \"spatial\",\n  \"name\": \"Spatial\",\n  \"kind\": \"graph\",\n  \"source\": \"notes\",\n  \"nodes\": [\n    { \"id\": \"text\", \"type\": \"text\", \"text\": \"Item\", \"x\": 0, \"y\": 0, \"width\": 10, \"height\": 10 },\n    { \"id\": \"note\", \"type\": \"file\", \"file\": \"Alpha.md\", \"canonical_id\": \"note-alpha\", \"x\": 5, \"y\": 5, \"width\": 20, \"height\": 30 }\n  ]\n}\n",
+        "\u{feff}{\n  \"id\": \"spatial\",\n  \"name\": \"Spatial\",\n  \"kind\": \"graph\",\n  \"source\": \"notes\",\n  \"nodes\": [\n    { \"id\": \"text\", \"type\": \"text\", \"text\": \"Item\", \"x\": 0, \"y\": 0, \"width\": 10, \"height\": 10 },\n    { \"id\": \"note\", \"type\": \"file\", \"file\": \"Alpha.md\", \"canonical_id\": \"note-alpha\", \"x\": 5, \"y\": 5, \"width\": 20, \"height\": 30 }\n  ]\n}\n",
     )
     .unwrap();
     let (_index_dir, session, _events) = open(&dir);
@@ -8935,6 +8935,111 @@ fn answering_no_removes_what_an_earlier_yes_wrote() {
 
     let value: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
     assert_eq!(value, serde_json::json!({"linked": {}}));
+}
+
+/// Every settings file a person can write by hand, saved twice: as it is, and with the byte
+/// order mark that some Windows editors put before the text.
+#[test]
+fn settings_files_with_a_byte_order_mark_are_read_like_those_without_one() {
+    let read = |mark: &str| {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join(".notes-app");
+        for (file, text) in [
+            ("collab.json", r#"{ "folders": ["Shared"] }"#),
+            ("concepts/topic.ndjson", r#"{ "id": "alpha" }"#),
+            (
+                "contexts/near.json",
+                r#"{ "id": "near", "name": "Near", "hops": [], "include": { "fields": [], "blocks": ["heading"] }, "max_chars": 1000, "format": "markdown" }"#,
+            ),
+            (
+                "keymap.json",
+                r#"[{ "key": "Mod-k", "command": "search", "when": "panel:editor" }]"#,
+            ),
+            ("mapping.json", r#"{ "base": "https://example.org/" }"#),
+            ("predicates.json", r#"{ "linked": { "symmetric": true } }"#),
+            (
+                "schemas/other-name.schema.json",
+                r#"{ "$id": "item", "type": "object", "properties": {} }"#,
+            ),
+            (
+                "schemes/topic.json",
+                r#"{ "title": "Topic", "rdf_map": { "linked": "https://example.org/linked" } }"#,
+            ),
+            ("sync.json", r#"{ "sync_roots": ["/alpha"] }"#),
+            (
+                "tasks.json",
+                r#"[{ "char": "!", "label": "Urgent", "counts": "open" }]"#,
+            ),
+            (
+                "views/alpha.json",
+                r#"{ "id": "alpha", "name": "Alpha", "kind": "list", "source": { "schema": "item" }, "fields": [] }"#,
+            ),
+        ] {
+            let path = app.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, format!("{mark}{text}\n")).unwrap();
+        }
+        fs::write(dir.path().join("Alpha.md"), "# Alpha\n").unwrap();
+
+        let relations = crate::predicates::PredicateRegistry::load(dir.path()).unwrap();
+        // The hash is of the file as it is, so adding or dropping the mark is a change.
+        assert_eq!(
+            relations.content_hash,
+            blake3::hash(&fs::read(app.join("predicates.json")).unwrap())
+                .to_hex()
+                .to_string()
+        );
+        let concepts = crate::concepts::ConceptRegistry::load(dir.path());
+        let views = crate::views::SavedViewRegistry::load(dir.path());
+        let keymap = crate::keymap::KeymapFile::load(dir.path());
+        let mapping = crate::mapping::Mapping::load(dir.path()).unwrap();
+        let tasks = crate::metadata::TaskStatusMap::load(dir.path());
+        let (_idx, session, _events) = open(&dir);
+        session.wait_for_index_barrier().unwrap();
+        let context = session.compile_context(&crate::context::ContextRequest {
+            context_id: "near".into(),
+            note_path: "Alpha.md".into(),
+        });
+        [
+            format!("{:?}", crate::collab::CollabConfig::load(dir.path())),
+            format!("{:?} {:?}", concepts.schemes, concepts.concepts),
+            format!("{:?}", context.map(|packet| packet.text)),
+            format!("{:?}", keymap.bindings),
+            format!("{mapping:?}"),
+            format!("{:?}", relations.definitions),
+            format!(
+                "{:?}",
+                session
+                    .schema_status()
+                    .unwrap()
+                    .iter()
+                    .map(|status| (&status.schema_id, status.state))
+                    .collect::<Vec<_>>()
+            ),
+            format!("{:?}", crate::storage::SyncSettings::load(&app).sync_roots),
+            format!("{:?}", tasks.diagnostics()),
+            format!("{:?} {:?}", views.views, views.diagnostics),
+        ]
+    };
+    assert_eq!(read("\u{feff}"), read(""));
+}
+
+#[test]
+fn editing_a_relation_keeps_the_byte_order_mark() {
+    let (dir, file) = relation_vault(Some("\u{feff}{ \"other\": {} }"));
+    let (_idx, session, _events) = open(&dir);
+    let read = session.relation_definition("linked").unwrap();
+    session
+        .define_relation(
+            "linked",
+            &inverse_draft("linked_from"),
+            read.file_hash.as_deref(),
+        )
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        "\u{feff}{\n  \"linked\": {\n    \"inverse\": \"linked_from\"\n  },\n  \"other\": {}\n}\n"
+    );
 }
 
 #[test]

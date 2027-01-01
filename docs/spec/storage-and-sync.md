@@ -49,6 +49,8 @@ How the `STO` rules of [the rulebook](../implementation-roadmap.md#sto-storage-a
     workspace-state.json                    active layout, tabs, geometry, zoom, col/sort overrides
 ```
 
+A declaration file under `.notes-app/`, or `sync.json`, that starts with a byte order mark, as some Windows editors write it, is read like the same file without one (`settings_files_with_a_byte_order_mark_are_read_like_those_without_one`). Its content hash covers the mark.
+
 ## Where the databases live
 
 Rules: REQ-STO-01, REQ-STO-02 and REQ-STO-09.

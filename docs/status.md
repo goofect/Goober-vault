@@ -149,7 +149,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | ID | State | Evidence |
 | --- | --- | --- |
 | REQ-ONT-01 | verified | `undeclared_typed_links_are_relations_in_a_plain_vault`, `what_points_at_a_note_never_joins_the_value_it_writes` |
-| REQ-ONT-02 | verified | `defining_a_relation_keeps_other_entries_and_unknown_keys`, `a_hand_edit_made_meanwhile_is_kept`, `an_unreadable_definition_file_is_left_alone` (CI) |
+| REQ-ONT-02 | verified | `defining_a_relation_keeps_other_entries_and_unknown_keys`, `editing_a_relation_keeps_the_byte_order_mark`, `a_hand_edit_made_meanwhile_is_kept`, `an_unreadable_definition_file_is_left_alone` (CI) |
 | REQ-ONT-03 | verified | `DefineRelationDialog.test.tsx`, the "defining a relation" tests in `PropertyInspector.test.tsx`, `vault.test.ts`, `generation.test.ts` (CI) |
 | REQ-ONT-04 | verified | `declared_predicates_build_inverse_closure_and_non_blocking_diagnostics`, `reads_predicate_options_and_caps_transitive_depth` (CI) |
 | REQ-ONT-05 | verified | `invalid_predicate_documents_are_diagnostics_not_load_failures`, `bad_declarations_are_reported_and_never_stop_indexing`, `a_malformed_rule_is_reported_and_the_other_rules_still_apply` (CI) |

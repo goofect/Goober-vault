@@ -323,7 +323,7 @@ fn read_spec(vault: &Vault, id: &str) -> Result<(MigrationSpec, String)> {
 }
 
 fn parse_spec(id: &str, bytes: &[u8]) -> Result<(MigrationSpec, String)> {
-    let json = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    let json = crate::source_offset::without_bom(bytes);
     let spec: MigrationSpec = serde_json::from_slice(json)
         .map_err(|error| Error::Catalog(format!("invalid migration spec '{id}': {error}")))?;
     if spec.id != id || spec.steps.is_empty() {
@@ -464,7 +464,7 @@ fn safe_schema_files(root: &Path) -> Result<Vec<SchemaFile>> {
         let relative = format!("{relative_dir}/{name}");
         let (bytes, revision) = read_app_file(root, &relative, Some(MAX_MIGRATION_CONFIG_BYTES))?
             .ok_or_else(|| Error::FileUnavailable(relative.clone()))?;
-        let json = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
+        let json = crate::source_offset::without_bom(&bytes);
         let value = serde_json::from_slice(json).map_err(|error| {
             Error::Catalog(format!("invalid schema file '{relative}': {error}"))
         })?;
@@ -1553,7 +1553,7 @@ fn config_changes(root: &Path, spec: &MigrationSpec) -> Result<ConfigChangePlan>
     let predicates = read_app_file(root, predicates_path, Some(MAX_MIGRATION_CONFIG_BYTES))?;
     let mut predicate_doc = predicates
         .map(|(bytes, revision)| {
-            let json = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
+            let json = crate::source_offset::without_bom(&bytes);
             let value = serde_json::from_slice::<Value>(json)
                 .map_err(|error| Error::Catalog(format!("invalid relation file: {error}")))?;
             Ok::<_, Error>((value, bytes, revision, false))

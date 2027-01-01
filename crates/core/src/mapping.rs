@@ -11,6 +11,7 @@ use serde_json::Value;
 
 use crate::correspondences::{Correspondence, Correspondences};
 use crate::predicates::PredicateRegistry;
+use crate::source_offset::without_bom;
 use crate::{Error, Result};
 
 mod coverage;
@@ -110,8 +111,8 @@ impl Mapping {
     }
 
     fn parse(bytes: &[u8]) -> std::result::Result<Self, String> {
-        let value: Value =
-            serde_json::from_slice(bytes).map_err(|error| format!("invalid JSON ({error})"))?;
+        let value: Value = serde_json::from_slice(without_bom(bytes))
+            .map_err(|error| format!("invalid JSON ({error})"))?;
         let file = value.as_object().ok_or("it must hold an object")?;
         let text = |value: &Value, what: &str| {
             value

@@ -15,6 +15,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use ts_rs::TS;
 
+use crate::source_offset::without_bom;
+
 pub(crate) mod backdrop;
 mod edit;
 mod parts;
@@ -253,7 +255,7 @@ pub fn list_themes(theme_directory: &Path) -> Vec<ThemeChoice> {
         .filter_map(|id| {
             let path = theme_directory.join(format!("{id}.tokens.json"));
             let bytes = read_json_bytes(&path, MAX_THEME_BYTES).ok()??;
-            let document = serde_json::from_slice::<Value>(json_payload(&bytes)).ok()?;
+            let document = serde_json::from_slice::<Value>(without_bom(&bytes)).ok()?;
             parse_theme(&document, &id).ok()?;
             let name = document.get("name")?.as_str()?.to_string();
             Some(ThemeChoice { id, name })
@@ -302,7 +304,7 @@ pub fn load_theme(theme_directory: &Path, active_theme_override: Option<&str>) -
                 return fallback(diagnostics);
             }
             Ok(Some(bytes)) => {
-                let binding = serde_json::from_slice::<ThemeBindings>(json_payload(&bytes));
+                let binding = serde_json::from_slice::<ThemeBindings>(without_bom(&bytes));
                 match binding {
                     Ok(binding) if valid_theme_id(&binding.default) => binding.default,
                     Ok(_) | Err(_) => {
@@ -352,7 +354,7 @@ pub fn load_theme(theme_directory: &Path, active_theme_override: Option<&str>) -
         }
     };
 
-    let parsed = serde_json::from_slice::<Value>(json_payload(&bytes)).map_err(|error| {
+    let parsed = serde_json::from_slice::<Value>(without_bom(&bytes)).map_err(|error| {
         ThemeError::invalid(format!("The theme file is not valid JSON: {error}."))
     });
     let (window_material, unknown_window_material) = parsed
@@ -645,10 +647,6 @@ fn windows_declaration_file(path: &Path) -> Result<File, String> {
             Ok(followed_file)
         }
     }
-}
-
-fn json_payload(bytes: &[u8]) -> &[u8] {
-    bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes)
 }
 
 fn theme_directory_problem(path: &Path) -> Option<String> {
