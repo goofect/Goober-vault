@@ -66,6 +66,16 @@ describe("writing a layout", () => {
     expect(sizes(readTree(next, "alpha", W, H))).toEqual(sizes(sent));
   });
 
+  it("keeps what a panel was given during the save", () => {
+    const sent = read();
+    const { edit, places } = arrangeEdit(sent, W, H);
+    const file = applyArrange(FILE, edit);
+    const [dock] = spacesOf(sent);
+    const later = changeSpace(sent, dock.id, (part) => ({ ...part, items: part.items.map(({ uid, panel }) => ({ uid, panel: { ...panel, title: "Mine" } })) }));
+    const next = applyArrange(file, arrangeEdit(rebase(later, places, sent), W, H).edit);
+    expect(JSON.stringify(next)).toContain('"title":"Mine"');
+  });
+
   it("moves a node it does not know as it is", () => {
     const file = { ...FILE, docks: {}, root: { type: "row", children: [{ type: "later", value: 1 }, { tabs: [] }] } };
     const tree = read(file);

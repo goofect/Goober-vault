@@ -14,7 +14,7 @@ The default 1,000-slot pooling allocator trades resident memory against a large 
 
 ## The notes CLI
 
-Subcommands are `tree`, `search`, `render`, `index`, `validate`, `query`, `patch`, `migrate`, `transfer`, `catalog`, `doctor`, `context`, `graph-export`, `mapping-coverage`, `note-id`, and `ref`. Exit codes are `REQ-EXT-06`. A draft in the app blocks `patch` with `note_has_unsaved_draft` (`REQ-EXT-07`), and two patches from one revision give one winner (`REQ-EXT-08`).
+Subcommands are `tree`, `search`, `render`, `index`, `validate`, `query`, `patch`, `migrate`, `transfer`, `catalog`, `doctor`, `context`, `graph-export`, `mapping-coverage`, `note-id`, `css` ([free-form CSS](../free-form-css.md#19-cli)), and `ref`. Exit codes are `REQ-EXT-06`. A draft in the app blocks `patch` with `note_has_unsaved_draft` (`REQ-EXT-07`), and two patches from one revision give one winner (`REQ-EXT-08`).
 
 ## Migrations
 

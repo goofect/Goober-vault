@@ -37,12 +37,19 @@ interface Open {
   items: MenuItem[];
   /** Where focus goes back to when the menu closes. */
   returnTo: HTMLElement | null;
+  /** The menu ends at `x` instead of starting there. */
+  ends: boolean;
 }
 
 const [menu, setMenu] = createSignal<Open | null>(null);
+/** What the press that just closed a menu was on, until that press is over. */
+let dismissedOn: Node | null = null;
 
-export function openMenu(x: number, y: number, items: MenuItem[], returnTo: HTMLElement | null = null) {
-  if (items.length) setMenu({ x, y, items, returnTo });
+/** Whether the press now under way closed a menu by landing on `element`. */
+export const justDismissedOn = (element: HTMLElement) => dismissedOn !== null && element.contains(dismissedOn);
+
+export function openMenu(x: number, y: number, items: MenuItem[], returnTo: HTMLElement | null = null, ends = false) {
+  if (items.length) setMenu({ x, y, items, returnTo, ends });
 }
 
 /** Opens a menu on right click, Shift+F10 or the Menu key, for any element. `items` is asked each
@@ -89,11 +96,15 @@ export function ContextMenu() {
         let el!: HTMLDivElement;
         onMount(() => {
           // Kept on screen by its real size, which checks and separators change.
-          el.style.left = `${Math.max(4, Math.min(m().x, window.innerWidth - el.offsetWidth - 4))}px`;
+          const left = m().ends ? m().x - el.offsetWidth : m().x;
+          el.style.left = `${Math.max(4, Math.min(left, window.innerWidth - el.offsetWidth - 4))}px`;
           el.style.top = `${Math.max(4, Math.min(m().y, window.innerHeight - el.offsetHeight - 4))}px`;
           el.querySelector<HTMLElement>("button")?.focus();
           const away = (e: MouseEvent) => {
-            if (!el.contains(e.target as Node)) close(false);
+            if (el.contains(e.target as Node)) return;
+            dismissedOn = e.target as Node;
+            window.addEventListener("click", () => { dismissedOn = null; }, { once: true });
+            close(false);
           };
           const leave = () => close(false);
           window.addEventListener("mousedown", away, true);

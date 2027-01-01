@@ -1,13 +1,12 @@
-// Rendering, live editor sessions, view blocks, reading and saving notes.
+// Live editor sessions, view blocks, reading and saving notes.
 
 import { invoke } from "@tauri-apps/api/core";
 import { read, localToday } from "../transport";
-import type { LiveParse, NoteSource, NoteState, Rendered, Revision, SaveOutcome, SavedViewDocument, SourceEdit, ViewBlockResult } from "../types";
+import type { LiveParse, NoteSource, NoteState, Revision, SaveOutcome, SavedViewDocument, SourceEdit, ViewBlockResult } from "../types";
 import type { ViewBlockRunInput, ViewBlockSaveInput } from "../index";
 
 export const editorApi = {
   blockIdentityPath: (blockId: string) => read<string | null>("block_identity_path", { blockId }),
-  noteRender: (path: string) => read<Rendered>("note_render", { path }),
   noteRead: (path: string) => read<NoteSource>("note_read", { path }),
   noteCheck: (path: string, base: Revision) => read<NoteState>("note_check", { path, base }),
   noteSave: (path: string, text: string, base: Revision) =>

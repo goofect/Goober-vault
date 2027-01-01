@@ -1,16 +1,7 @@
-//! Typed queries, workspace state, saved views, layouts and the keymap.
+//! Live queries, workspace state, saved views, layouts and the keymap.
 
 use crate::picked::Picked;
 use crate::*;
-
-#[tauri::command]
-pub(crate) async fn typed_query(
-    request: QueryRequest,
-    state: State<'_, AppState>,
-) -> HostResult<QueryPage> {
-    let session = state.session()?;
-    Ok(spawn_blocking(move || session.query(&request)).await??)
-}
 
 #[tauri::command]
 pub(crate) async fn query_subscribe(

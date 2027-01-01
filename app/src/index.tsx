@@ -1,3 +1,5 @@
+// First, so its @layer line sets the order before any part's own style sheet can.
+import "./styles/index.css";
 import { render } from "solid-js/web";
 import { App } from "./App";
 import { installKeys, keyLabelsForCommand, runCommand } from "./commands";
@@ -17,7 +19,6 @@ import { applyGuards } from "./state/guards";
 import { applyIconNames } from "./state/iconNames";
 import { setVaultLifecycle } from "./state/lifecycle";
 import { handleVaultEvent, reopenLastFolder, setState, state } from "./state/vault";
-import "./styles/index.css";
 
 // Switching folders: editors finish saving first; afterwards, text kept from conflicts in
 // earlier sessions is loaded and listed under "Not saved"; what the catalog already knows

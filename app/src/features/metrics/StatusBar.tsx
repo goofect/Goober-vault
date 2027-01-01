@@ -254,7 +254,7 @@ export function StatusBar() {
         </details>
       </Show>
       <Show when={statusPlace() !== "hidden"}>
-        <button class="link-button" data-settings-button aria-label="Settings" onClick={openSettings}>
+        <button class="link-button" data-settings-button aria-label="Settings" onClick={() => openSettings()}>
           <SettingsIcon aria-hidden="true" />
         </button>
       </Show>

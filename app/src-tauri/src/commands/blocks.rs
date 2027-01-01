@@ -153,17 +153,6 @@ pub(crate) async fn block_moves_incomplete(
     Ok(spawn_blocking(move || session.incomplete_block_moves()).await??)
 }
 
-#[tauri::command]
-pub(crate) async fn block_move_resume(
-    move_id: String,
-    state: State<'_, AppState>,
-) -> HostResult<BlockMoveReport> {
-    on_unfinished_move(state.session()?, move_id, |session, id| {
-        session.resume_block_move(id)
-    })
-    .await
-}
-
 /// Runs `act` on an unfinished block move; any other ID is `unknown_move`.
 pub(crate) async fn on_unfinished_move<T: Send + 'static>(
     session: Arc<VaultSession>,

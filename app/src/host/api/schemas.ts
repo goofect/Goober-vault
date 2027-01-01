@@ -1,11 +1,10 @@
-// Schema status, adoption and constructors.
+// Schema adoption and constructors.
 
 import { invoke } from "@tauri-apps/api/core";
 import { read } from "../transport";
-import type { ConstructorSelection, SchemaOutcome, SchemaStatus } from "../types";
+import type { ConstructorSelection, SchemaOutcome } from "../types";
 
 export const schemasApi = {
-  schemaStatus: () => read<SchemaStatus[]>("schema_status"),
   constructorSelection: (schemaHints: string[]) => read<ConstructorSelection>(
     "constructor_selection",
     { schemaHints },

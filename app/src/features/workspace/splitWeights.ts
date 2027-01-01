@@ -1,25 +1,3 @@
-/** Converts relative child weights to pixel sizes for a Dockview split. */
-export function splitSizes(weights: readonly number[], availableSize: number): number[] {
-  if (!Number.isFinite(availableSize) || availableSize < 0) {
-    throw new RangeError("The available split size must be a finite non-negative number.");
-  }
-  const normalized = normalizeWeights(weights);
-
-  let assigned = 0;
-  let lastPositive = -1;
-  for (let index = 0; index < weights.length; index++) {
-    if (weights[index] > 0) lastPositive = index;
-  }
-
-  return normalized.map((weight, index) => {
-    if (weight === 0) return 0;
-    if (index === lastPositive) return availableSize - assigned;
-    const size = weight * availableSize;
-    assigned += size;
-    return size;
-  });
-}
-
 /** Returns normalized weights without changing their order or mutating the input. */
 export function normalizeWeights(weights: readonly number[]): number[] {
   if (weights.length < 2) throw new RangeError("A split needs at least two child weights.");

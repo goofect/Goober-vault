@@ -112,7 +112,7 @@ Everything below describes the file itself. Part A depends on it, and it stands 
 
 * When the app is running, it looks at the switch again each time its window gets focus, so a change made by `notes css` shows then.
 * An unreadable file or an unknown `version` gives `css.state_invalid` and the CSS stays off.
-* Turn it on or off from the command palette, the `notes css` commands (section 19), or by editing this file.
+* Turn it on or off from the command palette, [Settings](spec/workbench-and-styling.md#settings), the `notes css` commands (section 19), or by editing this file.
 
 ## 12. Load pipeline
 
@@ -183,7 +183,7 @@ A platform result counts only for the OS and webview combinations actually teste
 
 Five independent ways back, so one failing does not strand the user:
 
-1. **Command palette.** "Turn off free-form CSS" is always listed, and the palette is protected (section 13).
+1. **Command palette.** "Free-form CSS: on or off" is listed while a folder is open, and the palette is protected (section 13).
 2. **Safe start.** `notes-app --safe` applies no CSS file and changes no CSS state on disk.
 3. **CLI.** Works when the UI is unusable (section 19).
 4. **The shortcut.** Ctrl or Cmd, Alt, Shift and Backspace, while your CSS is on the page, opens a panel that turns it off ([below](#the-protected-panel)). Enter confirms.
@@ -204,12 +204,12 @@ These attributes are the supported way to select app parts. The build provides t
 | Attribute | Values |
 | ----- | ----- |
 | `data-part` | The frame: `workbench`, `shell` (where the spaces are), `main`, `dock`, `space`, `pane`, `pane-shell`, `pane-tools`, `pane-body`, `floating-layer`, `tab`, `statusbar`. What it holds: `titlebar`, `sidebar`, `editor`, `notetabs`, `notenav`, `pagetabs` (the pages of a note), `start` (the buttons on an empty screen). Over it: `palette`, `palette-options`, `palette-option`, `menu`, `menu-item`, `tooltip` (the name of a picture button) |
-| `data-dialog` | Which dialog: `palette`, `constructor`, `definition`, `migration` |
+| `data-dialog` | Which dialog: `palette`, `constructor`, `definition`, `migration`, `canvas`, `folders` |
 | `data-side`, `data-folded`, `data-floating` | A dock's side (`left`, `right`, `top`, `bottom`), a closed dock, and a space that floats |
 | `data-layer` | The window's four layers (`REQ-WRK-62`): `backdrop` (behind everything, for you to paint; it holds only the theme's [live background](spec/workbench-and-styling.md#live-background), as `[data-part="backdrop-media"]`), `shell` (the frame of spaces and the status bar), `panel` (each space, floating ones too), `overlay` (floating pieces together, menus, tooltips, dialogs, the palette, the style and theme panels, the library) |
 | `data-hook` | The names you gave a space, a dock or a floating piece, in Arrange under "CSS names" or in the layout file as `"hooks": ["alpha"]` (`REQ-WRK-64`). Select with `[data-hook~="alpha"]` |
 | `data-layout` | The id of the layout in use, on the workbench. Absent for the built-in one |
-| `data-panel-kind` | The closed panel kinds: `editor`, `file_tree`, `record`, `list`, `table`, `board`, `tree`, `diagnostics`, `canvas`, `search`, `tags`, `outline`, `links`, `trash`, `buttons`, `heading`, `text`, `picture`, `line`, `ornament` (D31) |
+| `data-panel-kind` | The closed panel kinds: `editor`, `file_tree`, `record`, `list`, `table`, `board`, `tree`, `diagnostics`, `canvas`, `search`, `tags`, `outline`, `links`, `relations`, `trash`, `buttons`, `heading`, `text`, `picture`, `line`, `ornament` (D31) |
 | `data-active-theme` | The active theme's id, on `:root`. Absent for the built-in look |
 | `data-theme` | `light` or `dark`, on `:root`, once a person has chosen one. Absent while the app follows the system |
 | `data-density` | `compact`, on `:root`. Absent for the normal density |

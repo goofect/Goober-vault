@@ -291,6 +291,7 @@ function panelId(context: ProjectionContext, panel: LayoutPanelEntry, path: stri
       ...( "target" in panel && panel.target ? { target: panel.target } : {}),
       ...( "view" in panel ? { view: panel.view } : {}),
       ...( "items" in panel && panel.items ? { items: panel.items.map((item) => ({ ...item })) } : {}),
+      ...( "menu" in panel && panel.menu ? { menu: panel.menu } : {}),
       ...( "text" in panel ? { text: panel.text } : {}),
       ...( "image" in panel ? { image: panel.image } : {}),
       ...( "fit" in panel && panel.fit ? { fit: panel.fit } : {}),
