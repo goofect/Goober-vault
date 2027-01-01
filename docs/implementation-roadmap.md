@@ -1855,7 +1855,7 @@ Array fields MUST show one control per item, typed from the schema's `items`, an
 
 An empty link slot MUST offer the same suggestions and labels as `[[` completion, limited to the predicate's range, and write through the patch path.
 
-- **Done when:** `PropertyInspector.slots.test.tsx` passes.
+- **Done when:** `PropertyInspector.slots.test.tsx` and `a_link_field_with_a_range_finds_the_same_notes_as_the_editor` pass.
 - **Approval:** approved
 - **Basis:** INV-SAFE-01
 - **Detail:** [Editor and inspector](spec/editor-and-inspector.md#the-inspector)

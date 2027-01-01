@@ -242,7 +242,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-EDT-04 | verified | `PropertyInspector.test.tsx`, `PropertyInspector.focus.test.tsx`, `RecordPanel.test.tsx`, "shows them in a card behind a button, and leaves them to a panel beside the note" in `Editor.test.tsx` (CI). Tried in the real app on Linux, light and dark |
 | REQ-EDT-05 | verified | `PropertyInspector.slots.test.tsx` (CI) |
 | REQ-EDT-06 | verified | `PropertyInspector.list-items.test.tsx` (CI) |
-| REQ-EDT-07 | verified | `PropertyInspector.slots.test.tsx` (CI) |
+| REQ-EDT-07 | verified | `PropertyInspector.slots.test.tsx`, `a_link_field_with_a_range_finds_the_same_notes_as_the_editor` (CI) |
 | REQ-EDT-08 | verified | `PropertyInspector.slots.test.tsx` (CI) |
 | REQ-EDT-09 | verified | `mirror.integration.test.ts` (CI) |
 | REQ-EDT-10 | verified | `liveSync.test.ts` (CI) |

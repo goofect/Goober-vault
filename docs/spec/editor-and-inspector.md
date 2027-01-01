@@ -12,7 +12,7 @@ The `record` panel follows the active note or block.
 - More than five inherited or computed properties collapse into a muted group. Optional fields that nothing asserts stay behind "Add property" (`REQ-EDT-04`).
 - A `required` or `x-notes.prompt: true` field with no value is an empty slot. It is reachable by Tab, writes nothing, and does not take focus when the note opens (`REQ-EDT-05`).
 - Array controls follow the schema's `items`: `type`, `enum`, `format`, `minimum`, `maximum`, `x-notes.widget`, and `x-notes.kind`. A list that no type describes gets text, link, number, or yes-or-no controls when all its items are of that one kind, and is read-only when they are mixed (`REQ-EDT-06`).
-- A link slot's picker ranks and labels like `[[` completion and stays inside the predicate's `range` (`REQ-EDT-07`).
+- A link slot's picker ranks and labels like `[[` completion and stays inside the predicate's `range`. It finds a note by the same words: each in its name, its folders, or one of its labels (`REQ-EDT-07`).
 - A muted default has "Set value". A field with no default has no such action (`REQ-EDT-08`).
 - A failed load says why. The message goes when a later load succeeds.
 - A box saves when it is left. Clicking another note leaves it, and the edit still goes to the note it was typed for.

@@ -4333,6 +4333,39 @@ fn link_suggestions_match_each_word_in_the_name_or_its_folder() {
 }
 
 #[test]
+fn a_link_field_with_a_range_finds_the_same_notes_as_the_editor() {
+    let schema = r#"{
+      "$id":"entry",
+      "x-notes":{"match":[{"property":"kind","equals":"entry"}]},
+      "properties":{"kind":{"type":"string"}}
+    }"#;
+    let (_v, _i, index) = indexed(&[
+        (".notes-app/schemas/entry.schema.json", schema),
+        ("Current.md", ""),
+        ("Group/Alpha entry.md", "---\nkind: entry\n---\n"),
+        ("Group/Alpha entry draft.md", ""),
+    ]);
+    index
+        .conn
+        .execute(
+            "INSERT INTO concept_labels(entity_id, label, lang, kind, origin)
+             SELECT file_id, 'Nickname', '', 'alt', 'catalog' FROM files WHERE title='Alpha entry'",
+            [],
+        )
+        .unwrap();
+    let reader = index.reader().unwrap();
+    for typed in ["ent alp", "group entry", "nick"] {
+        let in_editor = reader.suggest_links(typed, 10).unwrap();
+        assert_eq!(in_editor[0].path, "Group/Alpha entry.md", "{typed}");
+        let in_field = reader
+            .suggest_links_in_range("Current.md", "none", typed, 10, &["entry".into()])
+            .unwrap();
+        let in_field: Vec<_> = in_field.iter().map(|note| &note.path).collect();
+        assert_eq!(in_field, ["Group/Alpha entry.md"], "typed: {typed}");
+    }
+}
+
+#[test]
 fn link_suggestions_use_names_and_aliases() {
     let (_v, _i, idx) = indexed(&[
         (
