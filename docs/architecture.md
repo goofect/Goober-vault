@@ -45,7 +45,7 @@ Five rules explain most decisions:
 | `app/src-tauri/` | The Host API (Tauri commands and events). | core, ext, library |
 | `app/src/` | The renderer. The only frontend package is `app/`. | the Host API |
 | `app/wasm/comrak/` | Comrak compiled to WASM, to check block slices in the editor. | - |
-| `spec/` | `obsidian-syntax.json` (what counts as a link, tag, block ID), JSON Schemas of every declared file, their fixtures. | - |
+| `spec/` | `obsidian-syntax.json` (what counts as a link, tag, block ID), `table-cells.json` (how a table row splits into cells), JSON Schemas of every declared file, their fixtures. | - |
 | `fixtures/` | Test data, including `fixtures/extensions/`. | - |
 | `tools/` | Checks and build scripts (Node). | - |
 | `app/spikes/` | Throwaway experiments. Not part of the app. | - |
@@ -141,6 +141,7 @@ something with a lower module, move it down rather than import up.
 | `features/definitions`, `relations`, `constructors`, `migrations`, `extract` | Dialogs that declare or change types, relations and notes |
 | `features/catalog`, `conflicts`, `problems`, `rules`, `metrics` | Identity reviews, conflicts, diagnostics, rule styles, status bar |
 | `features/library` | Library manager, Reference panel, reader |
+| `features/settings` | The Settings window |
 | `features/extensions`, `icons`, `states`, `start` | Extension commands, icons, empty states, first screen |
 
 Tests sit beside their file (`*.test.ts(x)`, Vitest).
@@ -166,7 +167,8 @@ Special cases:
 
 | Adding | Also touch |
 | --- | --- |
-| A panel kind | `core/src/layouts/`, `features/workspace/layoutProjection.ts`, `LayoutEditor.tsx`, `shell/panelContent.tsx` |
+| A panel kind | `core/src/layouts/`, `spec/schemas/layouts.schema.json`, `core/src/style_maker.rs`, `features/workspace/layoutProjection.ts`, `LayoutEditor.tsx`, `shell/panelContent.tsx`, `features/arrange/contents.ts`, the `data-panel-kind` row of [free-form-css.md](free-form-css.md#18-hooks-contract) |
+| A command | A place in `features/workspace/defaultLayout.json`, or an entry in `places.test.ts` that says where else it shows (`REQ-WRK-68`) |
 | A declared file format | A schema in `spec/schemas/`, fixtures in `spec/fixtures/` |
 | Markdown syntax | `spec/obsidian-syntax.json` (`spec/table-cells.json` for table rows): core and editor are both tested against it |
 | An index column or table | `docs/contracts/schema.sql`; `cache_*` tables need an oracle |
@@ -197,8 +199,8 @@ Behaviour and limits: [the library spec](encyclopedia-library.md).
 ## Vault open and index
 
 1. The host opens a `VaultSession` on a blocking thread and places the index under the
-   app's local data directory, outside the chosen vault. A BLAKE3 hash of the canonical
-   vault path gives each vault its own SQLite file.
+   app's local data directory, outside the chosen vault. The ID in `.notes-app/vault.json`
+   gives each vault its own folder there, `vaults/<vault_id>/`.
 2. `Vault::open` walks the folder and records paths and metadata only. It skips hidden
    files by policy, does not follow symlinks, and records unreadable entries, special
    files, and names the Host API cannot address as diagnostics.
@@ -254,9 +256,9 @@ raw YAML text plus a JSON tree when parsing succeeds, preserving nested values a
 
 Lookups read derived tables, never note bodies:
 
-- `tags`: body `#tags` (with their line) and front matter `tags`/`tag`, with a lower-case
+- `tags`: body `#tags` (with their line) and front matter `tags`, with a lower-case
   key, since tags compare case-insensitively. A tag query includes nested tags.
-- `aliases`: front matter `aliases`/`alias`, used with `files.title_key` for link
+- `aliases`: front matter `aliases`, used with `files.title_key` for link
   suggestions.
 - Headings and primary block IDs come from `blocks`; front matter queries use SQLite's
   JSON functions on `frontmatter_json`.
@@ -327,7 +329,7 @@ its hash.
 Specified in [the rulebook](implementation-roadmap.md), and built.
 
 - **Extensions (W4, D123, D128).** Built in `crates/ext` (see the package boundary
-  above); the host forwards `extension.invoke` and the enable list. An extension is a
+  above); the host runs it (`extensions.rs`) and keeps the enable list. An extension is a
   core WASM module with no WASI whose only import is `notes_host.request`. Each
   invocation gets a fresh `Store` with fuel, memory and wall-clock limits. Extensions
   never write to disk or SQLite: patches they propose go through the revision-checked
@@ -338,7 +340,7 @@ Specified in [the rulebook](implementation-roadmap.md), and built.
   (D104). The derived tables above (`tags`, `aliases`, `blocks`) are not caches.
 - **Context slices (W5, D127).** `notes context <context-id> <note-path>` prints a bounded,
   read-only text packet about a note and its neighbors, built by the core. The Host API
-  request is `context.compile`. It does not write anything, and the same input gives the
+  request is `context_compile`. It does not write anything, and the same input gives the
   same bytes.
 
 ## Real-time collaboration (W7)
