@@ -2653,7 +2653,7 @@ Concurrent patches from one revision MUST give one save and one conflict, withou
 
 A migration MUST apply only the reviewed plan and record its spec hash and outcome, so it runs once across devices.
 
-- **Done when:** `migrations_from_the_app_apply_only_the_reviewed_plan`, `concurrent_apply_processes_record_one_migration_result` pass.
+- **Done when:** `migrations_from_the_app_apply_only_the_reviewed_plan`, `concurrent_apply_processes_record_one_migration_result`, `a_value_changed_on_one_device_and_cleared_on_another_is_reported_by_every_step` pass.
 - **Approval:** approved
 - **Basis:** INV-SAFE-01
 - **Detail:** [Extensions and cli](spec/extensions-and-cli.md#migrations)
