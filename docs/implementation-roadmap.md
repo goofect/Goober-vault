@@ -994,7 +994,7 @@ Two values for one key in one scope MUST be a conflict with no effective value, 
 
 `!unset` in YAML, or `unset: true` in the catalog, MUST stop inheritance for a key. An empty or null value MUST NOT, and removing an app value MUST let inheritance resume.
 
-- **Done when:** `seed_defaults_are_lowest_precedence_and_empty_or_null_are_not_unset`, `catalog_unset_stops_inheritance_and_remove_resumes_it_in_views_and_cache` pass.
+- **Done when:** `seed_defaults_are_lowest_precedence_and_empty_or_null_are_not_unset`, `catalog_unset_stops_inheritance_and_remove_resumes_it_in_views_and_cache`, `a_cleared_app_value_reads_as_no_value_on_a_note_and_in_its_blocks` pass.
 - **Approval:** approved
 - **Detail:** [Properties and schemas](spec/properties-and-schemas.md#inheritance)
 
@@ -1011,7 +1011,7 @@ When a property uses `union`, `intersect`, `min`, or `max`, and any contributing
 
 A property MUST merge across scopes by its `x-notes.merge` mode: `override` (the default), `union`, `intersect`, `min`, or `max`. `!unset` MUST end the walk.
 
-- **Done when:** `merge_strategies_and_unset_resolve_structural_scopes_without_mutation`, `effective_merge_views_cache_and_resolver_match_d103` pass.
+- **Done when:** `merge_strategies_and_unset_resolve_structural_scopes_without_mutation`, `effective_merge_views_cache_and_resolver_match_d103`, `a_field_without_a_type_reads_the_same_on_a_note_and_in_its_blocks` pass.
 - **Approval:** approved
 - **Detail:** [Properties and schemas](spec/properties-and-schemas.md#inheritance)
 
@@ -1531,7 +1531,7 @@ Formulas and filters MUST stay within 4,096 bytes, 128 syntax nodes, depth 16, 4
 
 The UI and CLI MUST send typed specs and IDs, never SQL or formula text to execute.
 
-- **Done when:** `query_run_rejects_sql_and_runs_a_typed_view_spec`, `saved_views_filter_sort_group_and_page_without_sending_query_text_from_host`, `expressions_compile_with_stage_3_grammar_and_never_sql` pass.
+- **Done when:** `query_run_rejects_sql_and_runs_a_typed_view_spec`, `saved_views_filter_sort_group_and_page_without_sending_query_text_from_host`, `expressions_compile_with_stage_3_grammar_and_never_sql`, `a_board_keeps_equal_numbers_in_one_column_wherever_they_come_from` pass.
 - **Approval:** approved
 - **Basis:** INV-CORE-01
 - **Detail:** [Queries and views](spec/queries-and-views.md#expressions)

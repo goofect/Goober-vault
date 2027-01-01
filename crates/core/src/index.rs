@@ -617,12 +617,15 @@ struct BorrowedConnection<'a>(&'a Connection);
 type BlockFields =
     HashMap<String, std::collections::BTreeMap<String, crate::metadata::FieldSchema>>;
 
+/// The stored JSON of each property, by block, lowercase key and origin.
+type PropertyJson = HashMap<(Option<String>, String, String), Option<String>>;
+
 struct IndexedPropertyData {
     blocks: BlockFields,
     parents: HashMap<String, Option<String>>,
     properties: Vec<ExtractedProperty>,
     schema: ResolvedSchema,
-    property_json: HashMap<(Option<String>, String, String), Option<String>>,
+    property_json: PropertyJson,
 }
 
 pub struct IndexReader<C = OwnedConnection> {
