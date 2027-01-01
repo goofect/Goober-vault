@@ -524,15 +524,9 @@ pub fn remember_index_location(app_data: &Path, location: &Path) -> crate::Resul
         "index_location".into(),
         serde_json::Value::String(location.to_string_lossy().into_owned()),
     );
-    std::fs::create_dir_all(app_data).map_err(io)?;
     let text = serde_json::to_vec_pretty(&serde_json::Value::Object(document))
         .map_err(|error| crate::Error::Transfer(error.to_string()))?;
-    let temporary = app_data.join(format!(".sync.json.{}.tmp", uuid::Uuid::new_v4()));
-    std::fs::write(&temporary, text).map_err(io)?;
-    std::fs::rename(&temporary, &path).map_err(|error| {
-        let _ = std::fs::remove_file(&temporary);
-        io(error)
-    })
+    crate::write_token::replace_file(&path, &text).map_err(io)
 }
 
 /// Checks that a folder can hold the index and the draft store: it can be created and
