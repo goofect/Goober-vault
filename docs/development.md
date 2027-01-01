@@ -37,8 +37,8 @@ Run Rust commands from the repo root, and JavaScript commands from `app/`.
 `app/src-tauri/tauri.conf.json`).
 
 The `notes` CLI also has `validate`, `query`, `patch`, `migrate`, `context`,
-`graph-export`, `index`, `transfer`, `catalog`, `ref` (the Encyclopedia Library) and
-`doctor`; run `cargo run -p notes-cli -- --help`.
+`graph-export`, `mapping-coverage`, `note-id`, `index`, `transfer`, `catalog`, `css`,
+`ref` (the Encyclopedia Library) and `doctor`; run `cargo run -p notes-cli -- --help`.
 
 SQLite must meet the roadmap's version rule (INV-IDX-02): 3.54.1 or later. 3.54.0, every 3.52
 release and anything older are refused. Check the rule before changing the bundled SQLite.
@@ -57,13 +57,13 @@ text only. The test compiles it with the `wat` crate at run time, so no `.wasm` 
 committed. Add a case by adding its folder and its catalog row in the same commit. The test
 fails if a folder is missing from the catalog, a listed case has no folder, or a code
 differs. `cargo test --workspace` runs it. The rules are the `EXT` rules in the rulebook;
-the manifest format is in [Extensions and CLI](spec/extensions-and-cli.md).
+the manifest format is `spec/schemas/extensions.schema.json`.
 
 ## Agent tools (`tools/`)
 
 | What | Command |
 | --- | --- |
-| Run every check, print one line | `node tools/work.mjs check [--quick] [--budget] [--only <step>]`; the full output is in `target/check.txt`, and CI prints a failed step's output in the job log |
+| Run every check, print one line | `node tools/work.mjs check [--quick] [--budget] [--only <step>] [--changed <ref>]`; the full output is in `target/check.txt`, and CI prints a failed step's output in the job log |
 | What a change touched, without the diff | `node tools/work.mjs digest [--staged \| <commit>]` |
 | Read one function or type, not the file | `python tools/symbols.py outline <file>` or `python tools/symbols.py read <name> [file]` |
 

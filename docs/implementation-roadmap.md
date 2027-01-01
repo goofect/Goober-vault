@@ -230,16 +230,14 @@ Add a requirement directly under its topic heading.
 | `IDN` | Identity and catalog | [`docs/spec/identity-and-catalog.md`](spec/identity-and-catalog.md) |
 | `RET` | Device retirement | [`docs/spec/device-retirement.md`](spec/device-retirement.md) |
 | `PAT` | Patching and moves | [`docs/spec/patching-and-moves.md`](spec/patching-and-moves.md) |
-| `PRP` | Properties and schemas | `docs/spec/properties-and-schemas.md` |
-| `ONT` | Ontology and relations | `docs/spec/ontology-and-relations.md` |
-| `VUE` | Queries and views | `docs/spec/queries-and-views.md` |
-| `EDT` | Editor and inspector | `docs/spec/editor-and-inspector.md` |
-| `WRK` | Workbench and styling | `docs/spec/workbench-and-styling.md` |
-| `EXT` | Extensions and CLI | `docs/spec/extensions-and-cli.md` |
-| `COL` | Canvas and collaboration | `docs/spec/canvas-and-collaboration.md` |
+| `PRP` | Properties and schemas | [`docs/spec/properties-and-schemas.md`](spec/properties-and-schemas.md) |
+| `ONT` | Ontology and relations | [`docs/spec/ontology-and-relations.md`](spec/ontology-and-relations.md) |
+| `VUE` | Queries and views | [`docs/spec/queries-and-views.md`](spec/queries-and-views.md) |
+| `EDT` | Editor and inspector | [`docs/spec/editor-and-inspector.md`](spec/editor-and-inspector.md) |
+| `WRK` | Workbench and styling | [`docs/spec/workbench-and-styling.md`](spec/workbench-and-styling.md) |
+| `EXT` | Extensions and CLI | [`docs/spec/extensions-and-cli.md`](spec/extensions-and-cli.md) |
+| `COL` | Canvas and collaboration | [`docs/spec/canvas-and-collaboration.md`](spec/canvas-and-collaboration.md) |
 | `LIB` | Encyclopedia Library | [`docs/encyclopedia-library.md`](encyclopedia-library.md) |
-
-A topic spec that does not exist yet is written when its topic moves. Until then, the [living spec](spec/README.md) files and the text below hold the detail.
 
 ### STO: Storage and sync
 

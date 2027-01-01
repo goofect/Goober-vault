@@ -6,7 +6,11 @@ first time.
 
 ## Get an installer
 
-**From GitHub Actions (no tools needed).** Open the repository's Actions tab, pick the
+**From the Releases page (no tools needed).** Open the repository's Releases page, pick the newest
+release (test versions are marked Pre-release), and download the file for your system from its
+Assets.
+
+**From GitHub Actions, for a version that is not released.** Open the repository's Actions tab, pick the
 `release` workflow, choose Run workflow, and download the `notes-<platform>` artifact
 when it finishes. Pushing a tag such as `v0.1.0` also attaches the installers to a draft
 GitHub release. Either way, every check in `checks.yml` must already have passed on that commit
@@ -36,7 +40,7 @@ sudo apt-get install build-essential curl file libayatana-appindicator3-dev \
 | macOS | `.dmg` | Drag to Applications and open it. When macOS refuses, open System Settings, Privacy & Security, and choose Open Anyway. Before macOS 15, right-click the app and choose Open instead. |
 | Linux | `.deb`, `.rpm` or `.AppImage` | `sudo apt install ./Notes_*.deb`, or `chmod +x Notes_*.AppImage` and run it. |
 
-On first launch, choose a folder that holds your Markdown notes. The app keeps its own
+On first launch, open a folder that holds your Markdown notes, or create a new one. The app keeps its own
 state in `.notes-app/` inside that folder and never edits other files unless you edit them.
 Try it on a copy of a vault first.
 
