@@ -30,43 +30,6 @@ use super::{
     MoveJournal, MovedChild, NoteRewrite,
 };
 
-pub(super) fn heading_level(source: &str, block: &Block) -> Result<usize> {
-    let lines = line_table(source);
-    let line = lines
-        .get(block.line_start.saturating_sub(1) as usize)
-        .ok_or_else(|| Error::UnsafePatch("heading start is outside the source".into()))?;
-    let text = source
-        .get(line.0..line.1)
-        .ok_or_else(|| Error::UnsafePatch("heading line is outside the source".into()))?;
-    let trimmed = text
-        .strip_prefix('\u{feff}')
-        .unwrap_or(text)
-        .trim_start_matches(' ');
-    let atx = trimmed.bytes().take_while(|byte| *byte == b'#').count();
-    if (1..=6).contains(&atx)
-        && trimmed
-            .as_bytes()
-            .get(atx)
-            .is_none_or(|byte| byte.is_ascii_whitespace())
-    {
-        return Ok(atx);
-    }
-    let underline = lines
-        .get(block.line_end.saturating_sub(1) as usize)
-        .and_then(|line| source.get(line.0..line.1))
-        .unwrap_or("")
-        .trim();
-    if !underline.is_empty() && underline.bytes().all(|byte| byte == b'=') {
-        Ok(1)
-    } else if !underline.is_empty() && underline.bytes().all(|byte| byte == b'-') {
-        Ok(2)
-    } else {
-        Err(Error::UnsafePatch(
-            "could not determine the selected heading level".into(),
-        ))
-    }
-}
-
 pub(super) fn extracted_subtree_span(
     source: &str,
     analysis: &Analysis,
@@ -107,7 +70,9 @@ pub(super) fn extracted_fragment(
             0,
         ));
     }
-    let source_level = heading_level(source, root)?;
+    let source_level = root.heading_level.map(usize::from).ok_or_else(|| {
+        Error::UnsafePatch("could not determine the selected heading level".into())
+    })?;
     let Some(first) = nested
         .first()
         .and_then(|ordinal| analysis.blocks.get(*ordinal))
