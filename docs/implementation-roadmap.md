@@ -230,16 +230,14 @@ Add a requirement directly under its topic heading.
 | `IDN` | Identity and catalog | [`docs/spec/identity-and-catalog.md`](spec/identity-and-catalog.md) |
 | `RET` | Device retirement | [`docs/spec/device-retirement.md`](spec/device-retirement.md) |
 | `PAT` | Patching and moves | [`docs/spec/patching-and-moves.md`](spec/patching-and-moves.md) |
-| `PRP` | Properties and schemas | `docs/spec/properties-and-schemas.md` |
-| `ONT` | Ontology and relations | `docs/spec/ontology-and-relations.md` |
-| `VUE` | Queries and views | `docs/spec/queries-and-views.md` |
-| `EDT` | Editor and inspector | `docs/spec/editor-and-inspector.md` |
-| `WRK` | Workbench and styling | `docs/spec/workbench-and-styling.md` |
-| `EXT` | Extensions and CLI | `docs/spec/extensions-and-cli.md` |
-| `COL` | Canvas and collaboration | `docs/spec/canvas-and-collaboration.md` |
+| `PRP` | Properties and schemas | [`docs/spec/properties-and-schemas.md`](spec/properties-and-schemas.md) |
+| `ONT` | Ontology and relations | [`docs/spec/ontology-and-relations.md`](spec/ontology-and-relations.md) |
+| `VUE` | Queries and views | [`docs/spec/queries-and-views.md`](spec/queries-and-views.md) |
+| `EDT` | Editor and inspector | [`docs/spec/editor-and-inspector.md`](spec/editor-and-inspector.md) |
+| `WRK` | Workbench and styling | [`docs/spec/workbench-and-styling.md`](spec/workbench-and-styling.md) |
+| `EXT` | Extensions and CLI | [`docs/spec/extensions-and-cli.md`](spec/extensions-and-cli.md) |
+| `COL` | Canvas and collaboration | [`docs/spec/canvas-and-collaboration.md`](spec/canvas-and-collaboration.md) |
 | `LIB` | Encyclopedia Library | [`docs/encyclopedia-library.md`](encyclopedia-library.md) |
-
-A topic spec that does not exist yet is written when its topic moves. Until then, the [living spec](spec/README.md) files and the text below hold the detail.
 
 ### STO: Storage and sync
 
@@ -2260,9 +2258,9 @@ A person MUST be able to choose a look for one space of a layout without writing
 
 #### REQ-WRK-32: A layout can hold buttons and headings
 
-A layout MUST be able to hold a row of buttons (`buttons`) and a line of text (`heading`). A button MUST run one command from the registry or go to one layout, and MUST say so when that command or layout does not exist. Which buttons there are and what they say MUST come only from the layout file. Pressing one MUST NOT take the focus from what the command acts on. While Arrange is open a button MUST NOT be pressable. Arrange MUST offer both without editing JSON, and a space drawn too thin to stretch MUST keep its size, so that a thin strip can hold them.
+A layout MUST be able to hold a row of buttons (`buttons`) and a line of text (`heading`). A button MUST run one command from the registry, go to one layout or open one menu, and MUST say so when that command or layout does not exist. It MAY show a picture in place of its words, which then stay as its name. A menu MUST hold only commands, layouts and the app's lists of saved views, layouts and extension commands, and MUST show an entry that cannot be used now as one that cannot. A layout MUST be able to say what the menus on the folder's name and over a note hold. Which buttons there are and what they say MUST come only from the layout file. Pressing one MUST NOT take the focus from what the command acts on. While Arrange is open a button MUST NOT be pressable. Arrange MUST offer both without editing JSON, and a space drawn too thin to stretch MUST keep its size, so that a thin strip can hold them.
 
-- **Done when:** `ButtonsPanel.test.tsx` (with "cannot be pressed while Arrange is open"), "puts a heading and buttons in a space, and says what they do", "keeps the size of a space drawn too thin to stretch", "changes the buttons beside the folder's name, starting from the app's own", "shows the buttons the layout names in their place, and no new note in a read-only folder", `buttons_and_a_heading_are_panels_and_a_bad_button_is_reported`, and `the_buttons_beside_the_folder_name_come_from_the_layout` pass.
+- **Done when:** `ButtonsPanel.test.tsx` (with "cannot be pressed while Arrange is open"), "puts a heading and buttons in a space, and says what they do", "keeps the size of a space drawn too thin to stretch", "changes the buttons beside the folder's name, starting from the app's own", "changes the menu over a note, starting from the app's own", "gives a button a picture or a menu of its own", `NoteMenu.test.tsx`, `a_button_can_open_a_menu_and_a_menu_can_hold_a_list`, "shows the buttons the layout names in their place, and no new note in a read-only folder", `buttons_and_a_heading_are_panels_and_a_bad_button_is_reported`, and `the_buttons_beside_the_folder_name_come_from_the_layout` pass.
 - **Approval:** approved
 - **Basis:** INV-OPEN-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#layouts)
@@ -2568,14 +2566,23 @@ A theme MUST be able to name one picture or video of the person's own, kept in `
 - **Basis:** INV-OPEN-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#live-background)
 
-#### REQ-WRK-67: Layout, appearance and the status bar are in one window
+#### REQ-WRK-67: Layout, appearance, the status bar and relations are in one window
 
-The app MUST offer one Settings window that holds the layout choice, Arrange and the layout file, this device's appearance and theme, and where the status bar sits and what it shows. It MUST open from the status bar, a key and a command. It MUST NOT keep settings of its own, and MUST NOT name a layout, theme or panel that no file declares.
+The app MUST offer one Settings window that holds the layout choice, Arrange and the layout file, this device's appearance and theme, where the status bar sits and what it shows, and the folder's relations (`REQ-ONT-41`). It MUST open from the status bar, a key and a command. It MUST NOT keep settings of its own, and MUST NOT name a layout, theme or panel that no file declares.
 
 - **Done when:** `Settings.test.tsx` and `statusSetting.test.tsx` pass.
 - **Approval:** approved
 - **Basis:** INV-OPEN-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#settings)
+
+#### REQ-WRK-68: Every feature has a place in the built-in layout
+
+Each command MUST be reachable by pointing at something the built-in layout shows: a button, a menu, a panel, the status bar or Settings. Only a command that moves the keyboard's focus MAY be left out. The built-in layout MUST itself be a layout file, which Arrange can show, make and change in every part.
+
+- **Done when:** `places.test.ts`, `the_default_layout_of_the_app_is_a_layout_file_like_any_other`, and "restores the fallback layout into real Dockview and reads it back" pass.
+- **Approval:** provisional
+- **Basis:** INV-OPEN-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#the-built-in-layout)
 
 ### EXT: Extensions and CLI
 

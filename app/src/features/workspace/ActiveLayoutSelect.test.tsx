@@ -63,7 +63,7 @@ describe("ActiveLayoutSelect", () => {
     const select = root.querySelector<HTMLSelectElement>("select")!;
     expect(select.getAttribute("aria-label")).toBe("Layout");
     expect(select.value).toBe("");
-    expect([...select.options].map((option) => option.textContent)).toEqual(["Fallback", "Alpha", "bravo"]);
+    expect([...select.options].map((option) => option.textContent)).toEqual(["Built-in", "Alpha", "bravo"]);
 
     select.value = "alpha";
     select.dispatchEvent(new Event("change", { bubbles: true }));
@@ -78,7 +78,7 @@ describe("ActiveLayoutSelect", () => {
     ), root);
 
     const select = root.querySelector<HTMLSelectElement>("select")!;
-    expect([...select.options].map((option) => option.textContent)).toEqual(["Fallback"]);
+    expect([...select.options].map((option) => option.textContent)).toEqual(["Built-in"]);
     expect(select.value).toBe("");
     expect(root.querySelector('[role="status"]')).toBeNull();
   });

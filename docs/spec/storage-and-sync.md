@@ -15,26 +15,34 @@ How the `STO` rules of [the rulebook](../implementation-roadmap.md#sto-storage-a
     schemas/.versions/<hash>.json           immutable schema version blobs
     predicates.json                         relation algebra, qualifiers, promotion, cycle policies
     tasks.json                              declared task statuses (open | complete | excluded)
-    catalog/<device-id>/<evt-or-seg>.ndjson 1 file/event in sync folders; segments only post-spike
+    mapping.json                            optional RDF terms for types, properties & relations
+    mappings/*.sssom.tsv                    optional concept mappings (SSSOM)
+    collab.json                             folders shared for co-editing (W7)
+    catalog/<device-id>/<seq>-<event>.json  1 file/event in sync folders
+    catalog/<device-id>/<first-seq>.ndjson  segments, outside sync folders only
     catalog/<device-id>/checkpoint-<clock-hash>.json
     materializations/                       W7 single-writer lease markers
     yrs/                                    W7 append-only Yrs CRDT update logs
     rules/*.toml                            [[derive]], [[derive_edge]], and [[style]] rules
     views/*.json                            saved views & canvas layouts (with optional lens)
     layouts/*.json                          declared panel trees & docks
+    layouts.json                            the layout this folder opens in
+    looks.json                              looks of notes and spaces
+    backgrounds/                            pictures & videos a theme puts behind the window
     keymap.json                             key chords & `when` clauses
     migrations/*.json                       declared bulk refactors (W5)
     contexts/*.json                         deterministic context slice specs (W5)
     trash/<name>.json                       where a thing in .trash was, and when it was deleted
     extensions/<id>/manifest.json           WASM extensions (ABI v1, W4)
     themes/*.tokens.json                    theme token definitions (W2a)
+    themes/<id>.css                         optional stylesheet of one theme, off per device (W2c)
     themes/bindings.json                    active theme bindings (W2a)
     themes/free-form.css                    optional user stylesheet, off per device (W2c)
 
 <per-user app data>/                        (local, non-roaming, never synced, never in vault)
   sync.json                                 sync roots, conflict-copy patterns, chosen data folder
   vaults.json                               vault_id -> last known path hints only
-  contexts-cache/                           locally cached JSON-LD 1.1 @context files (no remote fetch)
+  contexts-cache/                           reserved for JSON-LD 1.1 @context files; not used yet
   library/                                  W8 Encyclopedia Library & its indexes
   vocab/<pack_id>/                          read-only external vocabulary packs (MSC, MeSH, GO, WD, LCSH)
   vaults/<vault_id>/
@@ -43,8 +51,12 @@ How the `STO` rules of [the rulebook](../implementation-roadmap.md#sto-storage-a
     device.json                             device_id, last_sequence (+ counter lock)
     device.marker                           shows when device state was restored from a copy
     unbound-identities.json                 identity records waiting to be bound
+    emptied-notes.json                      notes found empty that held text before
     journal/                                block move, extraction, and rename journals
+    migration-journals/                     journals of migrations being applied
     extensions-enabled.json                 device-local enabled extension IDs
+    free-form-css.json                      whether custom CSS is on (W2c)
+    free-form-css-boot.json                 the boot guard's record of the last start (W2c)
     dismissed-reviews.json                  dismissed orphan/relink reviews
     workspace-state.json                    active layout, tabs, geometry, zoom, col/sort overrides
 ```

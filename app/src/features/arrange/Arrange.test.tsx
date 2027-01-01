@@ -17,6 +17,7 @@ vi.mock("../../host", async (importOriginal) => ({
   host: { ...(await importOriginal<typeof import("../../host")>()).host, ...hostMock },
 }));
 
+import { NOTE_MENU } from "../workspace/fallbackLayout";
 import type { LayoutDocument, LayoutEdit } from "../../host";
 import { setState, state } from "../../state/vault";
 import { publishDeviceDockSizes, publishDeviceSplitWeights } from "../workspace/deviceSplitWeights";
@@ -257,16 +258,16 @@ describe("Arrange", () => {
     files.clear();
     setState("layoutRegistry", { layouts: [], diagnostics: [] });
     await open(null);
-    expect(names()).toEqual(["Files", "Note"]);
+    expect(names()).toEqual(["Files", "Note", "Buttons"]);
     expect(hostMock.layoutSaveText).not.toHaveBeenCalled();
     await stroke(spaceAt(1), [[400, 500], [900, 500]]);
     expect([...files.keys()]).toEqual(["layout-1"]);
     expect(state.activeLayoutId).toBe("layout-1");
     expect(Object.keys(json("layout-1").docks)).toEqual(["left"]);
-    expect(json("layout-1").root.type).toBe("column");
+    expect(json("layout-1").root.children[0].type).toBe("column");
     button("Undo").click();
     await settle();
-    expect(names()).toEqual(["Files", "Note"]);
+    expect(names()).toEqual(["Files", "Note", "Buttons"]);
   });
 
   it("makes a new layout as one empty space, used once it shows something", async () => {
@@ -376,7 +377,7 @@ describe("Arrange", () => {
     button("Delete this layout").click();
     await settle();
     expect(state.activeLayoutId).toBeNull();
-    expect(names()).toEqual(["Files", "Note"]);
+    expect(names()).toEqual(["Files", "Note", "Buttons"]);
     button("Bring it back").click();
     await settle();
     expect(state.activeLayoutId).toBe("alpha");
@@ -446,7 +447,46 @@ describe("Arrange", () => {
     expect(files.get("alpha")).not.toContain('"items"');
     button("Take out button 2").click();
     await settle();
-    expect(JSON.stringify(json("alpha"))).toContain('{"kind":"file_tree","items":[{"command":"new-note"}]}');
+    expect(JSON.stringify(json("alpha"))).toContain('{"kind":"file_tree","items":[{"icon":"new-note","command":"new-note"}]}');
+  });
+
+  it("changes the menu over a note, starting from the app's own", async () => {
+    await open("alpha");
+    [...root.querySelectorAll<HTMLElement>(".arrange-name")].find((each) => each.textContent === "Note")!.click();
+    await settle();
+    const menu = () => JSON.parse(files.get("alpha")!.match(/"menu":\s*(\[[^\]]*\])/)![1]) as { command?: string; list?: string; line?: boolean }[];
+    button("Take out entry 1").click();
+    await settle();
+    expect(menu()).toEqual(NOTE_MENU.slice(1));
+    button("Move entry 2 up").click();
+    await settle();
+    expect(menu()[0]).toEqual(NOTE_MENU[2]);
+    const first = root.querySelector<HTMLElement>(".arrange-menu [aria-label='Entry 1']")!;
+    const what = first.querySelector("select")!;
+    what.value = "list:views";
+    what.dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+    root.querySelector<HTMLInputElement>(".arrange-menu [aria-label='Entry 1'] input[type=checkbox]")!.click();
+    await settle();
+    expect(menu()[0]).toEqual({ list: "views", line: true });
+  });
+
+  it("gives a button a picture or a menu of its own", async () => {
+    await open("alpha");
+    [...root.querySelectorAll<HTMLElement>(".arrange-name")].find((each) => each.textContent === "Files")!.click();
+    await settle();
+    const choose = async (label: string, value: string) => {
+      const select = root.querySelector<HTMLSelectElement>(`.arrange-buttons [aria-label='Button 1'] [aria-label='${label}']`)!;
+      select.value = value;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+      await settle();
+    };
+    await choose("Picture", "more");
+    await choose("What it does", "menu:");
+    root.querySelector<HTMLButtonElement>("[aria-label='Button 1'] .arrange-menu .arrange-buttons > button")!.click();
+    await settle();
+    const text = JSON.stringify(json("alpha"));
+    expect(text).toContain('{"icon":"more","menu":[{"command":"new-note"}]}');
   });
 
   it("chooses where a note keeps its properties", async () => {
@@ -767,10 +807,12 @@ describe("Arrange", () => {
       expect(at(action)).toBeGreaterThanOrEqual(0);
       expect(at(action)).toBeLessThan(at("Note"));
     }
+    // A menu is folded until it is asked for, so it pushes nothing else out of sight.
+    expect(root.querySelector<HTMLDetailsElement>(".arrange-menu")!.open).toBe(false);
     // One icon each, not a column of words.
     expect(button("Problems").textContent).toBe("");
     for (const kind of ["Search", "Links", "Relations", "Problems"]) expect(button(kind).querySelector("svg"), kind).not.toBeNull();
-    expect(root.querySelector(".arrange-panel input[type='checkbox']")).toBeNull();
+    expect(root.querySelector(".arrange-panel :not(.arrange-check) > input[type='checkbox'], .arrange-panel > .arrange-check")).toBeNull();
   });
 
   it("puts each new piece a step aside from the ones already there", async () => {

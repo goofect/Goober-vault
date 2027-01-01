@@ -1,15 +1,12 @@
-// Typed queries, workspace state, saved views, layouts, the keymap and the theme.
+// Live queries, workspace state, saved views, layouts, the keymap and the theme.
 
 import { invoke } from "@tauri-apps/api/core";
 import { read, generation, localToday } from "../transport";
-import type { KeymapFile, LayoutCopyRequest, LayoutDeleteRequest, LayoutDeleteResult, LayoutDocument, LayoutDraftEditRequest, LayoutDraftEditResult, LayoutMakerEditRequest, LayoutMakerEditResult, LayoutRestoreTextRequest, LayoutTextRead, LayoutUndeleteRequest, LayoutPanelViewRequest, LayoutPanelViewSaveRequest, LayoutRegistry, LayoutSaveRequest, LayoutSaveTextRequest, QueryPage, QueryRequest, QuerySubscription, SavedViewDocument, SavedViewRegistry, SavedViewRequest, SavedViewResult, SavedViewWriteBack, SavedViewWriteBackOutcome } from "../types";
+import type { KeymapFile, LayoutCopyRequest, LayoutDeleteRequest, LayoutDeleteResult, LayoutDocument, LayoutDraftEditRequest, LayoutDraftEditResult, LayoutMakerEditRequest, LayoutMakerEditResult, LayoutRestoreTextRequest, LayoutTextRead, LayoutUndeleteRequest, LayoutPanelViewRequest, LayoutPanelViewSaveRequest, LayoutRegistry, LayoutSaveRequest, LayoutSaveTextRequest, QueryRequest, QuerySubscription, SavedViewDocument, SavedViewRegistry, SavedViewRequest, SavedViewResult, SavedViewWriteBack, SavedViewWriteBackOutcome } from "../types";
 
 export const viewsApi = {
-  /** Typed property filters and schema formula IDs. The local date supplies today(). */
-  typedQuery: (request: Omit<QueryRequest, "today">) => read<QueryPage>("typed_query", {
-    request: { ...request, today: localToday() },
-  }),
-  /** Starts live updates delivered as `query_updated` VaultEvents. */
+  /** Runs typed property filters and schema formula IDs, with live updates delivered as
+   *  `query_updated` VaultEvents. The local date supplies today(). */
   querySubscribe: (request: Omit<QueryRequest, "today">) => invoke<QuerySubscription>("query_subscribe", {
     request: { ...request, today: localToday() },
   }),

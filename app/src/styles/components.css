@@ -255,13 +255,19 @@
     background: var(--surface-overlay);
     box-shadow: var(--shadow);
     min-width: 220px;
+    max-width: calc(100vw - 8px);
+    max-height: calc(100vh - 8px);
+    overflow: auto;
   }
   [data-part="menu-item"] {
+    flex: none;
     @apply flex items-center gap-2 px-2 bg-transparent text-left border-0 rounded-sm cursor-default;
     height: var(--row-height);
   }
   [data-part="menu-item"] .lucide { @apply text-fg-muted; }
-  [data-part="menu-label"] { @apply flex-1; }
+  /* Once one item has a picture, the names of the others keep in line with it. */
+  [data-part="menu"]:has(.lucide) [data-part="menu-item"]:not(:has(.lucide))::before { content: ""; flex: none; width: var(--icon-size); }
+  [data-part="menu-label"] { @apply flex-1 truncate; }
   [data-part="menu-keys"] { @apply pl-6 text-label text-fg-muted; }
   [data-part="menu-item"][aria-disabled="true"] { opacity: var(--disabled-opacity, 0.4); }
   [data-part="menu-item"][data-danger] { @apply text-danger; }

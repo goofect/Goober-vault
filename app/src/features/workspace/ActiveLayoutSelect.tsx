@@ -62,7 +62,7 @@ export function ActiveLayoutSelect(props: {
             else runWorkspaceTransition(update);
           }}
         >
-          <option value="">Fallback</option>
+          <option value="">Built-in</option>
           <For each={props.layouts}>
             {(layout) => <option value={layout.spec.id}>{layout.spec.name || layout.spec.id}</option>}
           </For>

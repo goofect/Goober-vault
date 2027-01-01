@@ -24,11 +24,11 @@ The `diagnostics` panel is the Problems panel. **All** lists vault diagnostics, 
 
 For screen readers, the workspace's centre is the page's one main landmark and holds its level-one heading, the folder's name. A note pane is a named group, not a landmark, because there can be several.
 
-`id` and `name` are optional. `id` defaults to `<layout-id>:<tree-path>:<kind>` and `name` to a word for the kind, such as "Note", "Files", "Properties" or "Problems" (`REQ-WRK-05`). `follow_focus: true` tracks the last focused editor (`REQ-WRK-06`): an editor pinned to another note counts, until another note is opened or that editor closes. Without a usable layout the app opens its fallback of file tree and editor (`REQ-WRK-04`). A button over the note opens its properties there (`REQ-EDT-04`). Each change from the app is one layout edit, and resizing outside Arrange stays on the device (`REQ-WRK-08`, `REQ-WRK-09`).
+`id` and `name` are optional. `id` defaults to `<layout-id>:<tree-path>:<kind>` and `name` to a word for the kind, such as "Note", "Files", "Properties" or "Problems" (`REQ-WRK-05`). `follow_focus: true` tracks the last focused editor (`REQ-WRK-06`): an editor pinned to another note counts, until another note is opened or that editor closes. Without a usable layout the app opens its [built-in layout](#the-built-in-layout) (`REQ-WRK-04`). A button over the note opens its properties there (`REQ-EDT-04`). Each change from the app is one layout edit, and resizing outside Arrange stays on the device (`REQ-WRK-08`, `REQ-WRK-09`).
 
 A list that cannot be read, such as the tags or the notes in "Go to note", says why instead of looking empty. The Problems panel announces loading only before a list's first reply.
 
-**Lists that stand alone.** `file_tree` is the whole sidebar: the folder's name with buttons for a new note (left out of a read-only folder) and the command palette, then search, files, tags and outline. `items`, written as in a `buttons` panel, names other buttons for that place, and `[]` leaves none (`REQ-WRK-32`). An `items` that is not a list is reported as `layout_button_invalid`, and the app's own two are shown. A layout may also give `search`, `tags`, `outline` or `links` a panel of its own (`REQ-WRK-27`). The sidebar then leaves that list out, and the open note leaves "Linked from" out while a `links` panel is on screen. Closing the panel puts it back. Search results show in the `search` panel, or else in the sidebar, or else in the `tags` panel. `outline` and `links` follow the same note as a following panel. "Search the folder", "Show tags" and "Show outline" bring the list's own panel forward when there is one.
+**Lists that stand alone.** `file_tree` is the whole sidebar: the folder's name, which opens a menu for the folder, with buttons for a new note (left out of a read-only folder) and the command palette, then search, files, tags and outline. `items`, written as in a `buttons` panel, names other buttons for that place, and `[]` leaves none (`REQ-WRK-32`). `menu`, written as in a button, names what the folder's menu holds, and with `[]` the name opens another folder instead. An `items` or a `menu` that is not a list is reported as `layout_button_invalid`, and the app's own is shown. A layout may also give `search`, `tags`, `outline` or `links` a panel of its own (`REQ-WRK-27`). The sidebar then leaves that list out, and the open note leaves "Linked from" out while a `links` panel is on screen. Closing the panel puts it back. Search results show in the `search` panel, or else in the sidebar, or else in the `tags` panel. `outline` and `links` follow the same note as a following panel. "Search the folder", "Show tags" and "Show outline" bring the list's own panel forward when there is one.
 
 **Buttons and headings.** Two small pieces hold no notes (`REQ-WRK-32`):
 
@@ -37,7 +37,19 @@ A list that cannot be read, such as the tags or the notes in "Go to note", says 
 { "kind": "heading", "text": "Alpha" }
 ```
 
-A button has either a `command`, by its ID in the command registry, or a `layout`, by its ID. Without a `label` it shows the name of what it does. One whose command or layout is not there is shown but cannot be pressed, and says why. While Arrange is open none can be pressed, on the status bar as elsewhere. An item with neither, or with both, is left out and reported as `layout_button_invalid`. Alone in a space, neither piece shows a tab. In Arrange, choose "Buttons" or "Heading" in a space's panel and fill them in there.
+A button has one of a `command`, by its ID in the command registry, a `layout`, by its ID, and a `menu`. Without a `label` it shows the name of what it does. One whose command or layout is not there is shown but cannot be pressed, and says why. While Arrange is open none can be pressed, on the status bar as elsewhere. An item with none of them, or with more than one, is left out and reported as `layout_button_invalid`. Alone in a space, neither piece shows a tab. In Arrange, choose "Buttons" or "Heading" in a space's panel and fill them in there.
+
+An `icon` shows a picture in place of the words, which are then its name on hover and for a screen reader: `go-to-note`, `search`, `commands`, `views`, `library`, `problems`, `trash`, `layout`, `settings`, `more`, `plus`, `new-note`, `new-folder`, `note`, `files`, `folder`, `tags`, `outline`, `links`, `relations`, `properties`, `style`, `sidebar`, `light`, `backup`, `import`, `export` or `sparkle`. A name this version does not know leaves the words. A space that holds only pictures starts at its top, so a narrow one is a strip of icons.
+
+```json
+{ "kind": "buttons", "items": [{ "icon": "layout", "label": "Layout", "menu": [
+  { "list": "layouts" }, { "command": "layout.arrange", "line": true }
+] }] }
+```
+
+An entry of a `menu` has a `command`, a `layout` or a `list`, and may have a `label`. `line: true` draws a line above it. A `list` stands for what there is now: `views` for the saved views, `layouts` for the built-in layout and the folder's own, `extensions` for the commands extensions add. A menu opens no other menu. An entry that cannot be used now is shown dimmed. A bad entry makes the button that holds it invalid.
+
+An `editor` panel may carry a `menu` too: what the last button of the bar over its notes opens. Whatever is chosen there is done to that note. `[]` leaves the button out.
 
 **Words, pictures, lines and ornaments.** Four more pieces hold nothing to work in (`REQ-WRK-44`):
 
@@ -105,6 +117,7 @@ Arrange shows the window as a plan and lets you draw the layout (`REQ-WRK-26`). 
 | Drag a name onto another space | The two swap |
 | Click a space | Choose its panels (an icon each) and saved views, divide it into 2, 3 or 4, swap it or remove it. What can be done to it is at the top of the panel |
 | Change the buttons in the panel of a space with "Files" | They show beside the folder's name (`REQ-WRK-32`) |
+| Open "Menu on the folder's name" or "Menu over the note" in a space's panel | What that menu holds, which can be changed, moved up, parted by lines and taken out (`REQ-WRK-32`) |
 | Choose "Edit theme" in the layout's menu | Arrange closes and the theme editor opens (`REQ-WRK-55`) |
 | Choose a small page in a note's space | The note's properties go where the page shows them (`REQ-WRK-41`) |
 | Choose "Float over the window" in a space's panel | What the space holds lies over the window where the space was, and a neighbor takes the room (`REQ-WRK-43`) |
@@ -138,7 +151,7 @@ With the keyboard, Tab reaches every name and line. Enter opens what a click ope
 
 **Docks.** A dock shows as a space at its edge and stays a dock while that space is whole. Once divided or moved from the edge it is an ordinary space. A hidden dock is not shown and not changed.
 
-**Layouts.** The names along the top switch between layouts. "New" makes one that is a single empty space. A new or emptied layout is used once it holds a panel, and an empty space is left out of the workbench. The first change made on the fallback creates a layout file.
+**Layouts.** The names along the top switch between layouts. "New" makes one that is a single empty space. A new or emptied layout is used once it holds a panel, and an empty space is left out of the workbench. The first change made on the built-in layout creates a layout file.
 
 ## Status bar
 
@@ -154,17 +167,34 @@ Right-click the bar to hide or show an item, move the one under the pointer, mov
 
 The first change made on the built-in layout saves it as a layout file and switches to it. A read-only folder writes nothing.
 
+## The built-in layout
+
+The app opens with the layout in `app/src/features/workspace/defaultLayout.json`. It is an ordinary layout file that ships with the app: Arrange shows every part of it and can make or change each one, and nothing in it is drawn by code of its own (`REQ-WRK-68`). Each command has a place in it, or in what its panels show by themselves:
+
+| Place | Holds | Why there |
+| --- | --- | --- |
+| The menu on the folder's name | Open, create, import, export, back up, migrate, what extensions add, Settings | What is done to the whole folder is on the folder |
+| The bar over a note | Back, forward, properties, style | What is used all the time stays in sight |
+| The last button of that bar | The rest of what is done to one note | A second level, one step from the note |
+| A strip of icons beside the note | Go to a note, the command palette, saved views, encyclopedias, Problems, the trash, and the Layout menu | Ways to other parts of the app, in one fixed column |
+| The Layout menu | The layouts, Arrange, "Edit theme", the sides, zoom | What changes the window itself |
+| The corner of a space and a row's own menu | Fill, fold, style; rename, move, trash | Commands beside what they act on |
+| Settings | What is set once, and relations | One window for choices that last |
+
+The commands that only move the keyboard's focus have no button, because a click does the same.
+
 ## Settings
 
-The gear at the end of the status bar, `Cmd`/`Ctrl`+`,` or the command `settings.open` opens one window with three tabs (`REQ-WRK-67`):
+The gear at the end of the status bar, `Cmd`/`Ctrl`+`,` or the command `settings.open` opens one window with four tabs (`REQ-WRK-67`):
 
 | Tab | Holds |
 | --- | --- |
-| Layout | The layout list, Arrange, and "Edit as JSON" |
-| Appearance | Theme, "Edit theme", light or dark, compact, icon names, the live background, free-form CSS and its two guards |
+| Layout | The layout list, Arrange, "Edit as JSON", and "Open this folder in this layout" |
+| Appearance | Theme, "Edit theme", "Use this theme for this folder", light or dark, compact, icon names, the live background, free-form CSS and its two guards |
 | Status bar | The place, which items show, and reset |
+| Relations | [The Relations panel](ontology-and-relations.md#the-relations-panel), and "RDF coverage" |
 
-It keeps no setting of its own: each control does what its command does, and writes where that command writes. A hidden status bar has no gear, so the key and the command remain.
+It keeps no setting of its own: each control does what its command does, and writes where that command writes. A hidden status bar has no gear, so the folder's menu, the key and the command remain.
 
 ## A layout as a whole design
 
@@ -289,7 +319,7 @@ Rule: REQ-WRK-38.
 
 Rule: REQ-WRK-39.
 
-- **No folder open.** The "Open folder" and "Create folder" buttons, and under them the command palette with its key. "Create folder" asks for a name and place, then makes the folder and opens it. A name that is taken is refused. The same action is the command `create-folder`, so a layout can put it on a button.
+- **No folder open.** The "Open folder" and "Create folder" buttons, and under them "Import a vault into a new folder" and the command palette with its key. "Create folder" asks for a name and place, then makes the folder and opens it. A name that is taken is refused. The same action is the command `create-folder`, so a layout can put it on a button.
 - **No note open.** "New note", "Go to note", and the command palette, each with its key.
 
 ## Constructors

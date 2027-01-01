@@ -271,17 +271,6 @@ pub(crate) async fn embed_load(
 }
 
 #[tauri::command]
-pub(crate) async fn tree_list(state: State<'_, AppState>) -> HostResult<Vec<TreeEntry>> {
-    let session = state.session()?;
-    Ok(spawn_blocking(move || session.entries()).await?)
-}
-
-#[tauri::command]
-pub(crate) async fn vault_info(state: State<'_, AppState>) -> HostResult<VaultInfo> {
-    Ok(state.session()?.info())
-}
-
-#[tauri::command]
 pub(crate) async fn vault_diagnostics(state: State<'_, AppState>) -> HostResult<Vec<Diagnostic>> {
     let session = state.session()?;
     Ok(spawn_blocking(move || session.diagnostics()).await?)

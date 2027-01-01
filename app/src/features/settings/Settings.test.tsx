@@ -3,7 +3,7 @@ import { render } from "solid-js/web";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LayoutDocument } from "../../host";
 
-const host = vi.hoisted(() => ({ layoutReadText: vi.fn(), layoutMakerEdit: vi.fn(), themeList: vi.fn() }));
+const host = vi.hoisted(() => ({ vaultGeneration: vi.fn(() => 1), relationSchemas: vi.fn(), layoutReadText: vi.fn(), layoutMakerEdit: vi.fn(), themeList: vi.fn() }));
 vi.mock("../../host", async (original) => ({ ...(await original<typeof import("../../host")>()), host }));
 
 import { arrangeOpen, closeArrange, toggleArrange } from "../arrange/arrangeState";
@@ -53,12 +53,23 @@ const field = <T extends HTMLElement = HTMLInputElement>(name: string) =>
 const sent = () => (host.layoutMakerEdit.mock.calls.at(-1)![0] as { edit: unknown }).edit;
 
 describe("settings", () => {
-  it("has a tab for layout, appearance and the status bar, moved between with the arrow keys", () => {
-    expect([...root.querySelectorAll("[role=tab]")].map((each) => each.textContent)).toEqual(["Layout", "Appearance", "Status bar"]);
+  it("has a tab for layout, appearance, the status bar and relations, moved between with the arrow keys", () => {
+    expect([...root.querySelectorAll("[role=tab]")].map((each) => each.textContent)).toEqual(["Layout", "Appearance", "Status bar", "Relations"]);
     expect(tab("Layout").getAttribute("aria-selected")).toBe("true");
     tab("Layout").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
     expect(tab("Appearance").getAttribute("aria-selected")).toBe("true");
     expect(document.activeElement).toBe(tab("Appearance"));
+  });
+
+  it("lists the folder's relations, and opens there when a relation is asked for", async () => {
+    host.relationSchemas.mockResolvedValue({
+      relations: [{ name: "part_of", declared: true, entry: "{}", uses: 2, notes: 1, referenced_by: [], files: [], problems: [] }],
+      schema_ids: [], file_hash: "h", unreadable: null,
+    });
+    openSettings("Relations");
+    expect(tab("Relations").getAttribute("aria-selected")).toBe("true");
+    await vi.waitFor(() => expect(root.querySelector(".relation-list")?.textContent).toContain("part_of"), 4000);
+    expect(button("RDF coverage")).toBeDefined();
   });
 
   it("closes itself before Arrange opens", () => {
