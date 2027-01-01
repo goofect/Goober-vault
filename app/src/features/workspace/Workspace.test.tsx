@@ -82,7 +82,10 @@ function makeDock() {
   };
   const group: any = { id: "fallback-group", api: groupApi, activePanel: undefined, get width() { return fileWidth; } };
   const api = {
-    fromJSON: vi.fn(),
+    fromJSON: vi.fn((layout: SerializedDockview) => {
+      panels.clear();
+      for (const panel of Object.values(layout.panels)) panels.set(panel.id, { ...panel, group, api: { setActive: vi.fn() } });
+    }),
     clear: vi.fn(),
     toJSON: vi.fn(() => ({
       grid: {
@@ -179,6 +182,8 @@ function mount(width: number, height: number) {
   root = document.createElement("div");
   document.body.append(root);
   dispose = render(() => <Workspace />, root);
+  // The built-in layout is drawn at once. What comes after it is what these tests look at.
+  dock.api.fromJSON.mockClear();
 }
 
 function projectedDockPanel(side: string, panelId: string) {
@@ -652,8 +657,7 @@ describe("fallback workspace", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(state.activeLayoutId).toBeNull();
-    expect(dock.api.fromJSON).toHaveBeenCalledTimes(1);
-    expect(dock.api.fromJSON.mock.calls[0]?.[0].panels["fallback-note"]?.contentComponent).toBe("note");
+    expect(dock.api.fromJSON.mock.calls.at(-1)?.[0].panels["fallback-note"]?.contentComponent).toBe("note");
   });
 
   it("keeps the workspace on the page while one panel waits for a reply", () => {
@@ -996,7 +1000,7 @@ describe("fallback workspace", () => {
     setState("activeLayoutId", null);
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(dock.api.fromJSON).toHaveBeenCalledTimes(3);
-    expect(dock.api.fromJSON.mock.calls[2][0].panels).toEqual({});
+    expect(dock.api.fromJSON.mock.calls[2][0].panels["fallback-note"]?.contentComponent).toBe("note");
   });
 
   it("opens in the layout the folder names, however late this device's saved state arrives", async () => {
@@ -1045,7 +1049,7 @@ describe("fallback workspace", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(dock.api.fromJSON).toHaveBeenCalledTimes(2);
-    expect(dock.api.fromJSON.mock.calls[1][0].panels).toEqual({});
+    expect(dock.api.fromJSON.mock.calls[1][0].panels["fallback-note"]?.contentComponent).toBe("note");
     expect(state.activeLayoutId).toBeNull();
     expect(state.notice).toContain("no longer available");
     expect(hostMock.layoutSave).not.toHaveBeenCalled();
@@ -1464,12 +1468,14 @@ describe("fallback workspace", () => {
 
     expect(state.activeLayoutId).toBe(document.spec.id);
     expect(state.workspaceStateLoadedFor).toBe("Alpha");
-    expect(dock.api.fromJSON).not.toHaveBeenCalled();
+    // Until then the built-in layout stands in.
+    expect(dock.api.fromJSON).toHaveBeenCalledTimes(1);
+    expect(dock.api.fromJSON.mock.calls[0][0].panels["fallback-note"].title).toBe("Note");
 
     setState("layoutRegistry", { layouts: [document], diagnostics: [] });
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(dock.api.fromJSON).toHaveBeenCalledTimes(1);
-    expect(dock.api.fromJSON.mock.calls[0][0].panels["panel-note"].title).toBe("Alpha");
+    expect(dock.api.fromJSON).toHaveBeenCalledTimes(2);
+    expect(dock.api.fromJSON.mock.calls[1][0].panels["panel-note"].title).toBe("Alpha");
   });
 
   it("selects the sole declared layout when there is no stored choice", async () => {
@@ -2088,7 +2094,7 @@ describe("fallback workspace", () => {
       init(options?: { params?: Record<string, unknown> }): void;
       dispose(): void;
     };
-    const params = (dock.api.fromJSON.mock.calls[0][0] as SerializedDockview).panels["panel-table"].params as Record<string, unknown>;
+    const params = (dock.api.fromJSON.mock.calls.at(-1)[0] as SerializedDockview).panels["panel-table"].params as Record<string, unknown>;
     const panel = createComponent({ name: "table" });
     root.append(panel.element);
     panel.init({ params });
@@ -2135,7 +2141,7 @@ describe("fallback workspace", () => {
     mount(1000, 600);
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    const serialized = dock.api.fromJSON.mock.calls[0]?.[0] as SerializedDockview;
+    const serialized = dock.api.fromJSON.mock.calls.at(-1)?.[0] as SerializedDockview;
     expect(serialized.panels["panel-canvas"]?.contentComponent).toBe("canvas");
     const createComponent = dock.componentFactory as (input: { name: string }) => {
       element: HTMLElement;
