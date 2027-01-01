@@ -6,8 +6,6 @@ export type Applied = {
   hash: string | null;
   shape: { whole: string; plain: string } | null;
   projection: SerializedDockview | null;
-  /** The code fallback's arrangement, kept to return to. */
-  fallback: SerializedDockview | null;
 };
 
 /** Until when resizes are the spaces returning to their places, not somebody resizing them. */

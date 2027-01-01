@@ -1,8 +1,8 @@
-// One window for the layout, this device's appearance and the status bar (REQ-WRK-67). It holds
-// no setting of its own: each control calls what the matching command calls.
+// One window for the layout, this device's appearance, the status bar and the folder's relations
+// (REQ-WRK-67). It holds no setting of its own: each control calls what the matching command calls.
 
-import { createResource, createSignal, For, onMount, Show, type JSX } from "solid-js";
-import { commands } from "../../commands";
+import { createResource, createSignal, For, lazy, onMount, Show, Suspense, type JSX } from "solid-js";
+import { commands, commandsForCurrentWorkspace } from "../../commands";
 import { showsDark, toggleDensity, toggleLightDark } from "../../state/appearance";
 import { guardOn, toggleGuard } from "../../state/guards";
 import { iconNamesShown, toggleIconNames } from "../../state/iconNames";
@@ -15,11 +15,10 @@ import { chooseTheme, refreshThemes, themeList } from "../theme/themeChoice";
 import { ActiveLayoutSelect } from "../workspace/ActiveLayoutSelect";
 import { activeLayout } from "../workspace/layoutSetting";
 import type { LayoutStatusPlace } from "../../host";
-import { closeSettings } from "./settingsState";
+import { closeSettings, SECTIONS, type Section, setSettingsSection, settingsSection } from "./settingsState";
 import "./settings.css";
 
-const TABS = ["Layout", "Appearance", "Status bar"] as const;
-type Tab = (typeof TABS)[number];
+const RelationsPanel = lazy(() => import("../relations/RelationsPanel"));
 
 const capital = (words: string) => words.charAt(0).toUpperCase() + words.slice(1);
 
@@ -44,7 +43,7 @@ function Check(props: { label: string; checked: boolean; disabled?: boolean; cha
 
 export function Settings() {
   let dialog!: HTMLDialogElement;
-  const [tab, setTab] = createSignal<Tab>("Layout");
+  const section = () => settingsSection() ?? SECTIONS[0];
   // Some of this device's switches are only in storage, so a change reads them again.
   const [flips, setFlips] = createSignal(0);
   const read = (value: () => boolean) => (flips(), value());
@@ -70,15 +69,22 @@ export function Settings() {
     const by = ["ArrowDown", "ArrowRight"].includes(event.key) ? 1 : ["ArrowUp", "ArrowLeft"].includes(event.key) ? -1 : 0;
     if (!by) return;
     event.preventDefault();
-    const next = TABS[(TABS.indexOf(tab()) + by + TABS.length) % TABS.length]!;
-    setTab(next);
-    event.currentTarget.querySelectorAll<HTMLButtonElement>("[role=tab]")[TABS.indexOf(next)]!.focus();
+    const next = SECTIONS[(SECTIONS.indexOf(section()) + by + SECTIONS.length) % SECTIONS.length]!;
+    setSettingsSection(next);
+    event.currentTarget.querySelectorAll<HTMLButtonElement>("[role=tab]")[SECTIONS.indexOf(next)]!.focus();
   };
 
   const themeInUse = () => activeLayout()?.spec.theme ?? themeList().chosen ?? "";
   const canWrite = () => Boolean(state.vaultKey) && !state.readOnly && state.workspaceStateLoadedFor === state.vaultKey;
 
-  const panels: Record<Tab, () => JSX.Element> = {
+  /** A button for a command that is only there when it would change something. */
+  const ifOffered = (id: string) => (
+    <Show when={commandsForCurrentWorkspace().find((command) => command.id === id)}>
+      {(command) => <button class="button" onClick={() => command().run()}>{command().title}</button>}
+    </Show>
+  );
+
+  const panels: Record<Section, () => JSX.Element> = {
     Layout: () => (
       <Show
         when={state.vaultKey && !arrangeOpen()}
@@ -97,6 +103,7 @@ export function Settings() {
         <div class="settings-row">
           <button class="button" disabled={!canWrite()} onClick={() => leave(toggleArrange)}>Arrange</button>
           <button class="button" onClick={() => leave(() => editLayoutJson())}>Edit as JSON</button>
+          {ifOffered("layout.folder_default")}
         </div>
       </Show>
     ),
@@ -114,6 +121,7 @@ export function Settings() {
         </label>
         <div class="settings-row">
           <button class="button" onClick={() => leave(openThemeEditor)}>Edit theme</button>
+          {ifOffered("theme.folder_default")}
         </div>
         <Check label="Dark" checked={showsDark()} change={toggleLightDark} />
         <Check label="Compact" checked={read(() => document.documentElement.dataset.density === "compact")} change={() => flip(toggleDensity)} />
@@ -164,30 +172,39 @@ export function Settings() {
         </div>
       </Show>
     ),
+    Relations: () => (
+      <Show when={state.info} fallback={<p class="settings-hint">Open a folder to see its relations.</p>}>
+        <p class="settings-hint">What a link can mean, such as "part of". Kept in this folder, in .notes-app/predicates.json.</p>
+        <Suspense><RelationsPanel /></Suspense>
+        <div class="settings-row">
+          <button class="button" onClick={() => leave(commands.find((command) => command.id === "mapping.coverage")!.run)}>RDF coverage</button>
+        </div>
+      </Show>
+    ),
   };
 
   return (
     <dialog ref={dialog} class="settings" data-dialog data-layer="overlay" aria-labelledby="settings-title" onClose={closeSettings}>
       <h2 id="settings-title">Settings</h2>
       <div class="settings-tabs" role="tablist" aria-orientation="vertical" aria-label="Settings" onKeyDown={move}>
-        <For each={TABS}>
+        <For each={SECTIONS}>
           {(name) => (
             <button
               type="button"
               role="tab"
-              id={`settings-tab-${TABS.indexOf(name)}`}
-              aria-selected={tab() === name}
+              id={`settings-tab-${SECTIONS.indexOf(name)}`}
+              aria-selected={section() === name}
               aria-controls="settings-panel"
-              tabindex={tab() === name ? 0 : -1}
-              onClick={() => setTab(name)}
+              tabindex={section() === name ? 0 : -1}
+              onClick={() => setSettingsSection(name)}
             >
               {name}
             </button>
           )}
         </For>
       </div>
-      <div id="settings-panel" class="settings-panel" role="tabpanel" aria-labelledby={`settings-tab-${TABS.indexOf(tab())}`}>
-        {panels[tab()]()}
+      <div id="settings-panel" class="settings-panel" role="tabpanel" aria-labelledby={`settings-tab-${SECTIONS.indexOf(section())}`}>
+        {panels[section()]()}
       </div>
       <div class="settings-done">
         <button class="button" data-kind="primary" onClick={() => leave()}>Done</button>

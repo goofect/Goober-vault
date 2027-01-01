@@ -2,7 +2,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { read, adopt, generation, localToday } from "../transport";
-import type { Diagnostic, EmbedLoad, NoteIdentityReview, NoteName, OpenedVault, TreeEntry, VaultInfo, VaultSnapshot, WorkspaceConflict, WorkspaceProblem } from "../types";
+import type { Diagnostic, EmbedLoad, NoteIdentityReview, NoteName, OpenedVault, VaultInfo, VaultSnapshot, WorkspaceConflict, WorkspaceProblem } from "../types";
 
 export const vaultApi = {
   /** Remembers a local folder for this device's index and drafts (D66). */
@@ -29,8 +29,6 @@ export const vaultApi = {
   },
   /** Tree, totals and diagnostics, read together from one vault session. */
   vaultSnapshot: () => read<VaultSnapshot>("vault_snapshot"),
-  treeList: () => read<TreeEntry[]>("tree_list"),
-  vaultInfo: () => read<VaultInfo>("vault_info"),
   diagnostics: () => read<Diagnostic[]>("vault_diagnostics"),
   workspaceProblems: () => read<WorkspaceProblem[]>("workspace_problems", { today: localToday() }),
   workspaceConflicts: () => read<WorkspaceConflict[]>("workspace_conflicts"),

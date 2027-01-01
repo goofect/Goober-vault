@@ -1,12 +1,6 @@
-//! Schema status and adoption.
+//! Schema adoption.
 
 use crate::*;
-
-#[tauri::command]
-pub(crate) async fn schema_status(state: State<'_, AppState>) -> HostResult<Vec<SchemaStatus>> {
-    let session = state.session()?;
-    Ok(spawn_blocking(move || session.schema_status()).await??)
-}
 
 #[tauri::command]
 pub(crate) async fn schema_adopt_active(

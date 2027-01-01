@@ -223,9 +223,6 @@
 .editor-title-error { @apply mb-4 text-danger; margin-top: calc(-2 * var(--space)); }
 .editor-title::placeholder { @apply text-fg-muted; }
 .editor-title:focus-visible { outline: var(--focus-ring); outline-offset: calc(var(--space) / 2); }
-.editor-compare { @apply flex flex-col flex-1 min-w-0 min-h-0 border-l border-line bg-bg-raised; }
-.editor-compare-title { @apply px-4 py-2 text-fg-muted; }
-.editor-compare-text { @apply flex-1 m-0 px-4 pb-8 overflow-auto font-code text-base whitespace-pre-wrap; }
 
 /* Markdown syntax (classes from extensions.ts) */
 .editor .tok-heading { @apply font-semibold; }
@@ -387,7 +384,6 @@
 .editor .cm-lp-html-br { @apply text-fg-muted; }
 .editor .cm-lp-html-source { @apply font-code; }
 .editor .cm-lp-html-block { @apply py-1 cursor-text whitespace-normal; text-indent: 0; }
-.editor .cm-lp-html-pending { @apply m-0 font-code text-fg-muted whitespace-pre-wrap; }
 .editor .cm-lp-html-block :is(h1, h2, h3, h4, h5, h6) { @apply font-semibold mt-2; }
 .editor .cm-lp-html-block :is(p, ul, ol, pre, blockquote, table, details) { @apply my-1; }
 .editor .cm-lp-html-block ul { @apply list-disc pl-6; }

@@ -68,7 +68,7 @@ export function createArrangeSession(size: Accessor<{ w: number; h: number }>) {
   const documentOf = (id: string | null) => layouts().find((layout) => layout.spec.id === id);
   const nameOf = (id: string | null) => {
     const document = documentOf(id);
-    return document ? document.spec.name || document.spec.id : "Fallback";
+    return document ? document.spec.name || document.spec.id : "Built-in";
   };
   const canEdit = () => ready() && !state.readOnly && problem() === "";
 
@@ -186,7 +186,7 @@ export function createArrangeSession(size: Accessor<{ w: number; h: number }>) {
     if (!current() || editingId() !== id) return;
     setBase({ text: result.text, hash: result.document.hash });
     if (!result.changed) return remember();
-    setPlan((now) => ({ tree: rebase(now.tree, places, sent.tree), floats: rebaseFloats(now.floats, places) }));
+    setPlan((now) => ({ tree: rebase(now.tree, places, sent.tree), floats: rebaseFloats(now.floats, places, sent.floats) }));
     if (undoable) {
       setUndoStack((stack) => [...stack, { before: result.previous_text, after: result.text }].slice(-HISTORY_LIMIT));
       setRedoStack([]);

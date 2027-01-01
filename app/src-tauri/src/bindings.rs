@@ -9,7 +9,6 @@ use notes_core::catalog::{
 use notes_core::collab::{CollabState, CollabSync};
 use notes_core::constructors::ConstructorSelection;
 use notes_core::context::{ContextFormat, ContextPacket, ContextRequest};
-use notes_core::derivations::RuleFailureSummary;
 use notes_core::formula::{FormulaDiagnostic, FormulaResult, FormulaSeverity, FormulaValue};
 use notes_core::free_form::FreeFormCssLoad;
 use notes_core::graph::{
@@ -22,11 +21,11 @@ use notes_core::layouts::{
     LayoutArrangement, LayoutButton, LayoutChild, LayoutCopyRequest, LayoutDeleteRequest,
     LayoutDeleteResult, LayoutDiagnostic, LayoutDirection, LayoutDocument, LayoutDraftEditRequest,
     LayoutDraftEditResult, LayoutEdit, LayoutFloating, LayoutFloatingPlace, LayoutLine,
-    LayoutLineStyle, LayoutMakerEditRequest, LayoutMakerEditResult, LayoutNode, LayoutOrnament,
-    LayoutPanelEntry, LayoutPanelTarget, LayoutPathSegment, LayoutPictureFit, LayoutRegistry,
-    LayoutRestoreTextRequest, LayoutSaveRequest, LayoutSaveTextRequest, LayoutSpec, LayoutStatus,
-    LayoutStatusItem, LayoutStatusPart, LayoutStatusPlace, LayoutTextRead, LayoutTreeNodeKind,
-    LayoutUndeleteRequest,
+    LayoutLineStyle, LayoutMakerEditRequest, LayoutMakerEditResult, LayoutMenuList, LayoutNode,
+    LayoutOrnament, LayoutPanelEntry, LayoutPanelTarget, LayoutPathSegment, LayoutPictureFit,
+    LayoutRegistry, LayoutRestoreTextRequest, LayoutSaveRequest, LayoutSaveTextRequest, LayoutSpec,
+    LayoutStatus, LayoutStatusItem, LayoutStatusPart, LayoutStatusPlace, LayoutTextRead,
+    LayoutTreeNodeKind, LayoutUndeleteRequest,
 };
 use notes_core::live::{LiveBlock, LivePage, LiveParse};
 use notes_core::looks::{LookChange, LookTarget, LookValue, NoteLook, NoteLooks};
@@ -78,11 +77,11 @@ use notes_core::{
     ExtractInheritedValue, ExtractLostPromotedEdge, HeadingAnchor, Hit, HitKind,
     IncompleteBlockMove, IndexedBlock, InferredEdges, LinkSuggestion, LinkTarget, NewConcept,
     NoteAnchors, NoteBadge, NoteBlocks, NoteIdentityReview, NoteOverlay, NoteSource, NoteState,
-    OutgoingLink, OverlayConcept, PortableEdit, PropertyKey, RelationDefinition, RelationDraft,
-    RelationRename, RelationSchema, RelationSchemas, RenameLine, RenameReport, RenderedNote,
-    Revision, SaveOutcome, SchemaOutcome, SchemaResolution, SchemaSeverity, SchemaState,
-    SchemaStatus, SchemaStatusDiagnostic, SchemeOption, SkippedBlockReferrer, TagCount, TrashEntry,
-    TreeEntry, TypeDraft, TypeField, TypeMatch, VaultEvent, VaultInfo,
+    OutgoingLink, PortableEdit, PropertyKey, RelationDefinition, RelationDraft, RelationRename,
+    RelationSchema, RelationSchemas, RenameLine, RenameReport, RenderedNote, Revision, SaveOutcome,
+    SchemaOutcome, SchemaResolution, SchemaSeverity, SchemaState, SchemaStatus,
+    SchemaStatusDiagnostic, SchemeOption, SkippedBlockReferrer, TagCount, TrashEntry, TreeEntry,
+    TypeDraft, TypeField, TypeMatch, VaultEvent, VaultInfo,
 };
 use notes_core::{NoteFolders, PageOp};
 use notes_library::citation::RefTarget;
@@ -146,7 +145,6 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         InferredEdges,
         NoteBadge,
         NoteOverlay,
-        OverlayConcept,
         RelationDefinition,
         RelationDraft,
         RelationSchema,
@@ -259,6 +257,7 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         LayoutTreeNodeKind,
         LayoutNode,
         LayoutButton,
+        LayoutMenuList,
         LayoutStatus,
         LayoutStatusItem,
         LayoutStatusPart,
@@ -308,7 +307,6 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         RuleStyleDescriptor,
         RuleStyleTokens,
         RuleTarget,
-        RuleFailureSummary,
         SaveOutcome,
         SavedViewConnect,
         SavedViewDiagnostic,

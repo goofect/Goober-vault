@@ -121,3 +121,5 @@ export { default as ChevronLeftIcon } from "lucide-solid/icons/chevron-left";
 export { default as ChevronRightIcon } from "lucide-solid/icons/chevron-right";
 export { default as ChevronUpIcon } from "lucide-solid/icons/chevron-up";
 export { default as ChevronDownIcon } from "lucide-solid/icons/chevron-down";
+export { default as LibraryIcon } from "lucide-solid/icons/library";
+export { default as MoreIcon } from "lucide-solid/icons/ellipsis";

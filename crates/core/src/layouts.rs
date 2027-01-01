@@ -506,6 +506,10 @@ pub enum LayoutPanelEntry {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         items: Option<Vec<LayoutButton>>,
+        /// The menu on the folder's name. Absent means the app's own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        menu: Option<Vec<LayoutButton>>,
         #[ts(type = "unknown")]
         raw: Value,
     },
@@ -617,6 +621,10 @@ pub enum LayoutPanelEntry {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         properties: Option<NotePropertiesPlace>,
+        /// The menu at the end of the bar over the note. Absent means the app's own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        menu: Option<Vec<LayoutButton>>,
         #[ts(type = "unknown")]
         raw: Value,
     },
@@ -688,8 +696,21 @@ pub enum LayoutPanelEntry {
     },
 }
 
-/// One button of a `buttons` panel. It holds a command ID or a layout ID, never both. Whether
-/// either exists is for the UI to say, since only it knows every command.
+/// What a menu can list that no layout file can name ahead: it is there or not in each folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum LayoutMenuList {
+    /// The saved views.
+    Views,
+    /// The layouts, with the built-in one.
+    Layouts,
+    /// What installed extensions add.
+    Extensions,
+}
+
+/// One button, or one entry of a button's menu. It holds exactly one of a command ID, a layout
+/// ID, a menu and a list. A menu is only for a button and a list only for an entry, so menus do
+/// not nest. Whether what it names exists is for the UI to say, since only it knows every command.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct LayoutButton {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -701,6 +722,21 @@ pub struct LayoutButton {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub layout: Option<String>,
+    /// What pressing the button offers, in order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub menu: Option<Vec<LayoutButton>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub list: Option<LayoutMenuList>,
+    /// The name of one of the app's pictures. The UI shows the words for a name it does not know.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub icon: Option<String>,
+    /// Draws a line above this entry of a menu.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub line: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
