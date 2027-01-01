@@ -2100,7 +2100,7 @@ Resizing a pane in the workbench MUST change device-local sizes, not the layout 
 
 New-note constructors MUST come only from declared schema recipes and MUST NOT overwrite an existing file.
 
-- **Done when:** `schema_files_contribute_only_declared_constructor_recipes`, `constructor_creation_keeps_two_racing_actions_from_overwriting_each_other` pass.
+- **Done when:** `schema_files_contribute_only_declared_constructor_recipes`, `constructor_creation_keeps_two_racing_actions_from_overwriting_each_other`, `a_new_note_gets_the_same_file_name_however_its_accents_were_typed` pass.
 - **Approval:** approved
 - **Basis:** INV-OPEN-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#constructors)
