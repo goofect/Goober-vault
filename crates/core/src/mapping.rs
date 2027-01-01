@@ -91,9 +91,10 @@ impl Mapping {
         };
         match load_rdf_maps(root) {
             Ok(terms) => mapping.scheme_terms = terms,
-            Err(Error::Catalog(reason)) => mapping
-                .diagnostics
-                .push(format!("A scheme's rdf_map is skipped: {reason}.")),
+            Err(Error::Catalog(reason)) => mapping.diagnostics.push(format!(
+                "A scheme's rdf_map is skipped: {}.",
+                reason.trim_end_matches('.')
+            )),
             Err(error) => return Err(error),
         }
         Ok(mapping)
@@ -1012,9 +1013,11 @@ fn is_iri(text: &str) -> bool {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
         && !rest.is_empty()
-        && !text
-            .chars()
-            .any(|c| c <= ' ' || matches!(c, '<' | '>' | '"' | '{' | '}' | '|' | '^' | '`' | '\\'))
+        && !text.chars().any(|c| {
+            c <= ' '
+                || c.is_whitespace()
+                || matches!(c, '<' | '>' | '"' | '{' | '}' | '|' | '^' | '`' | '\\')
+        })
 }
 
 fn is_language(tag: &str) -> bool {

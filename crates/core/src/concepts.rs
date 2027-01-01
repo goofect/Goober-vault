@@ -560,7 +560,7 @@ fn valid_scheme_id(id: &str) -> bool {
     !id.trim().is_empty() && !id.contains(':')
 }
 
-fn read_limited(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
+pub(crate) fn read_limited(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
     let length = fs::metadata(path)
         .map_err(|error| format!("Could not read {}: {error}", path.display()))?
         .len();
@@ -575,7 +575,7 @@ fn read_limited(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
 
 /// `(stem, absolute path, vault-relative path)` of each regular file in
 /// `.notes-app/<dir>/` with the extension, in name order. A missing folder is empty.
-fn declaration_files(
+pub(crate) fn declaration_files(
     base: &Path,
     shown: &str,
     dir: &str,
