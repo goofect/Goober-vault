@@ -53,8 +53,8 @@ const field = <T extends HTMLElement = HTMLInputElement>(name: string) =>
 const sent = () => (host.layoutMakerEdit.mock.calls.at(-1)![0] as { edit: unknown }).edit;
 
 describe("settings", () => {
-  it("has a tab for layout, appearance, the status bar and relations, moved between with the arrow keys", () => {
-    expect([...root.querySelectorAll("[role=tab]")].map((each) => each.textContent)).toEqual(["Layout", "Appearance", "Status bar", "Relations"]);
+  it("has a tab for layout, appearance, the status bar, relations and schemas, moved between with the arrow keys", () => {
+    expect([...root.querySelectorAll("[role=tab]")].map((each) => each.textContent)).toEqual(["Layout", "Appearance", "Status bar", "Relations", "Schemas"]);
     expect(tab("Layout").getAttribute("aria-selected")).toBe("true");
     tab("Layout").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
     expect(tab("Appearance").getAttribute("aria-selected")).toBe("true");

@@ -1,5 +1,5 @@
 // One window for the layout, this device's appearance, the status bar and the folder's relations
-// (REQ-WRK-67). It holds no setting of its own: each control calls what the matching command calls.
+// and schemas (REQ-WRK-67). It holds no setting of its own: each control calls what the matching command calls.
 
 import { createResource, createSignal, For, lazy, onMount, Show, Suspense, type JSX } from "solid-js";
 import { commands, commandsForCurrentWorkspace } from "../../commands";
@@ -19,6 +19,7 @@ import { closeSettings, SECTIONS, type Section, setSettingsSection, settingsSect
 import "./settings.css";
 
 const RelationsPanel = lazy(() => import("../relations/RelationsPanel"));
+const SchemasPanel = lazy(() => import("../schemas/SchemasPanel"));
 
 const capital = (words: string) => words.charAt(0).toUpperCase() + words.slice(1);
 
@@ -179,6 +180,12 @@ export function Settings() {
         <div class="settings-row">
           <button class="button" onClick={() => leave(commands.find((command) => command.id === "mapping.coverage")!.run)}>RDF coverage</button>
         </div>
+      </Show>
+    ),
+    Schemas: () => (
+      <Show when={state.info} fallback={<p class="settings-hint">Open a folder to see its schemas.</p>}>
+        <p class="settings-hint">What a kind of note holds, such as its properties. Kept in this folder, in .notes-app/schemas.</p>
+        <Suspense><SchemasPanel /></Suspense>
       </Show>
     ),
   };
