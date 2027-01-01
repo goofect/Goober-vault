@@ -69,10 +69,11 @@ describe("sidebar view tabs", () => {
     }
   });
 
-  it("names the folder switcher's key as this platform writes it", () => {
+  it("opens the folder's menu from its name", () => {
     setState({ info: { name: "Vault", root: "/v", note_count: 0, scan_ms: 0 } as never, entries: [] });
     mount(() => <Sidebar />);
-    expect(root.querySelector(".vault-switch")!.getAttribute("title")).toBe("Vault\nOpen another folder (Ctrl+O)");
+    expect(root.querySelector(".vault-switch")!.getAttribute("title")).toBe("Vault\nThis folder's menu");
+    expect(root.querySelector(".vault-switch")!.getAttribute("aria-haspopup")).toBe("menu");
   });
 
   it("offers a new note and the command palette beside the folder's name", () => {

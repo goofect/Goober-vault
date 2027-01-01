@@ -140,7 +140,8 @@ export function closeTrashed(trashed: string) {
 /** After a tab closes, puts focus in the note now shown, or on the first thing to do. */
 function keepKeyboard(path: string | null, tries = 20) {
   setTimeout(() => {
-    if (document.activeElement !== document.body) return;
+    // The page may be gone by now: a test that closes a tab can end first.
+    if (typeof document === "undefined" || document.activeElement !== document.body) return;
     if (path === null) document.querySelector<HTMLElement>(".start-empty button")?.focus();
     else if (state.vaultKey) focusEditorForNote(state.vaultKey, path);
     if (document.activeElement === document.body && tries > 0) keepKeyboard(path, tries - 1);

@@ -692,6 +692,53 @@ fn the_buttons_beside_the_folder_name_come_from_the_layout() {
 }
 
 #[test]
+fn a_button_can_open_a_menu_and_a_menu_can_hold_a_list() {
+    let document = parse(json!({
+        "format": 2,
+        "id": "main",
+        "root": { "tabs": [
+            { "kind": "buttons", "items": [
+                { "icon": "layout", "label": "Layout", "menu": [{ "list": "layouts" }, { "command": "zoom-in", "line": true }] },
+                { "menu": [{ "menu": [] }] },
+                { "list": "views" },
+                { "menu": [{ "list": "recipes" }] }
+            ] },
+            { "kind": "editor", "menu": [{ "command": "trash" }, { "menu": [] }] },
+            { "kind": "file_tree", "menu": [{ "list": "extensions" }] }
+        ] }
+    }));
+    let LayoutNode::Tabs { panels, .. } = document.spec.root else {
+        panic!("root should be tabs");
+    };
+    let LayoutPanelEntry::Buttons { items, .. } = &panels[0] else {
+        panic!("buttons should be read");
+    };
+    // A button opens a menu, but a menu opens no other, and a list stands only in a menu.
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].icon.as_deref(), Some("layout"));
+    let menu = items[0].menu.as_ref().unwrap();
+    assert_eq!(menu[0].list, Some(LayoutMenuList::Layouts));
+    assert_eq!(menu[1].line, Some(true));
+    assert!(
+        matches!(&panels[1], LayoutPanelEntry::Editor { menu: Some(menu), .. } if menu.len() == 1)
+    );
+    assert!(
+        matches!(&panels[2], LayoutPanelEntry::FileTree { menu: Some(menu), .. } if menu.len() == 1)
+    );
+    assert_eq!(document.diagnostics.len(), 4);
+}
+
+#[test]
+fn the_default_layout_of_the_app_is_a_layout_file_like_any_other() {
+    let mut raw: Value = serde_json::from_str(include_str!(
+        "../../../../app/src/features/workspace/defaultLayout.json"
+    ))
+    .unwrap();
+    raw["id"] = json!("main");
+    assert_eq!(parse(raw).diagnostics, []);
+}
+
+#[test]
 fn optional_panel_defaults_and_kind_specific_bindings_are_stable() {
     let raw = json!({
         "format": 2,

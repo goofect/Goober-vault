@@ -3,7 +3,7 @@
 // rewrites notes, is previewed first (REQ-ONT-42).
 
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
-import { createStore, reconcile } from "solid-js/store";
+import { reconcile } from "solid-js/store";
 import { host, type RelationSchema, type RelationSchemas } from "../../host";
 import { state } from "../../state/vault";
 import { CHANGED_MESSAGE, dialogError, errorCode } from "../definitions/dialogText";
@@ -13,11 +13,8 @@ import { PanelNotice } from "../states/PanelNotice";
 import { parseEntry, type Entry } from "./entry";
 import { RelationFields } from "./RelationFields";
 import { RenameRelation } from "./RenameRelation";
-import { relationToShow, showRelation } from "./state";
+import { drafts, keepDraftsFor, relationToShow, setDrafts, showRelation } from "./state";
 import "./relations.css";
-
-/** Changes not yet saved, and the declaration they started from. */
-type Draft = { base: string; entry: Entry };
 
 /** What the form starts from. A name that is only another relation's inverse starts as that
  *  inverse, so declaring it does not cut the two apart. */
@@ -38,7 +35,6 @@ function summary(relation: RelationSchema): string {
 
 export default function RelationsPanel() {
   const [list, setList] = createSignal<RelationSchemas | null>(null);
-  const [drafts, setDrafts] = createStore<Record<string, Draft | undefined>>({});
   const [selected, setSelected] = createSignal<string | null>(null);
   const [added, setAdded] = createSignal("");
   const [error, setError] = createSignal("");
@@ -91,7 +87,7 @@ export default function RelationsPanel() {
       folder = key;
       version += 1;
       setList(null);
-      setDrafts(reconcile({}));
+      keepDraftsFor(key);
       open(null);
     }
     if (ready) void load();

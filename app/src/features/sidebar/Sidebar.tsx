@@ -8,6 +8,8 @@ import { SearchField, SearchResults } from "../search/Search";
 import { CommandsIcon, FilesIcon, NewNoteIcon, OutlineIcon, TagIcon, VaultIcon } from "../icons";
 import { IconButton } from "../icons/IconButton";
 import { LayoutButtonView } from "../workspace/ButtonsPanel";
+import { FOLDER_MENU } from "../workspace/fallbackLayout";
+import { openLayoutMenu } from "../workspace/layoutMenu";
 import { markPanelOnScreen, panelOnScreen } from "../workspace/panelsOnScreen";
 import { Outline } from "./Outline";
 import { SIDEBAR_BUTTONS, sidebarHidden } from "./sidebarState";
@@ -43,7 +45,7 @@ const PICTURES: Readonly<Record<string, { label: string; icon: typeof NewNoteIco
 };
 
 function HeadButton(props: { item: LayoutButton }) {
-  const picture = () => (props.item.label === undefined ? PICTURES[props.item.command ?? ""] : undefined);
+  const picture = () => (props.item.label === undefined && props.item.icon === undefined ? PICTURES[props.item.command ?? ""] : undefined);
   // A read-only folder takes no new note, however the button is worded.
   return (
     <Show when={!(state.readOnly && props.item.command === "new-note")}>
@@ -54,14 +56,21 @@ function HeadButton(props: { item: LayoutButton }) {
   );
 }
 
-/** The folder's name (click to open another), the search field, and files, tags or outline. */
-export function Sidebar(props: { buttons?: readonly LayoutButton[] }) {
+/** The folder's name with the folder's own menu, the search field, and files, tags or outline. */
+export function Sidebar(props: { buttons?: readonly LayoutButton[]; menu?: readonly LayoutButton[] }) {
   const id = createUniqueId();
   markPanelOnScreen("file_tree");
+  /** What the name offers. A layout that leaves the menu empty keeps the name for opening another folder. */
+  const menu = () => props.menu ?? FOLDER_MENU;
   return (
     <nav class="sidebar" data-part="sidebar" aria-label={state.info?.name ?? "Folder"} hidden={sidebarHidden() || !state.info}>
       <header class="sidebar-head" data-own-buttons={props.buttons ? "" : undefined}>
-        <button class="vault-switch" title={`${state.info?.name ? `${state.info.name}\n` : ""}Open another folder (${keyLabel("Mod+O")})`} onClick={() => void pickAndOpenFolder()}>
+        <button
+          class="vault-switch"
+          title={menu().length ? `${state.info?.name}\nThis folder's menu` : `${state.info?.name}\nOpen another folder (${keyLabel("Mod+O")})`}
+          aria-haspopup={menu().length ? "menu" : undefined}
+          onClick={(event) => { if (menu().length) void openLayoutMenu(event.currentTarget, menu()); else void pickAndOpenFolder(); }}
+        >
           <span class="vault-switch-name">{state.info?.name ?? "Open folder"}</span>
           <VaultIcon aria-hidden="true" />
         </button>

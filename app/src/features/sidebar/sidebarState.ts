@@ -5,7 +5,7 @@ import { createSignal } from "solid-js";
 import { runWorkspaceTransition } from "../workspace/workspaceTransition";
 
 /** The buttons beside the folder's name where the layout does not name its own (REQ-WRK-32). */
-export const SIDEBAR_BUTTONS = [{ command: "new-note" }, { command: "palette.open" }] as const;
+export const SIDEBAR_BUTTONS = [{ icon: "new-note", command: "new-note" }, { icon: "commands", command: "palette.open" }] as const;
 
 export const SIDEBAR_MIN_WIDTH = 180;
 export const SIDEBAR_MAX_WIDTH = 640;

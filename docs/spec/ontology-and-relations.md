@@ -88,7 +88,7 @@ Counts look at what is written under that name, not at inverse or inferred rows.
 
 ## The Relations panel
 
-The `relations` panel kind, or "Show relations", which opens the layout's panel and otherwise a sheet (`REQ-ONT-41`). It lists every name that is declared, written in a note, or named as another relation's inverse, with how often it is written. Choosing one opens its declaration; "New relation" starts an empty one. The panel writes the whole entry, so keys it has no field for stay. A save that would add a diagnostic is refused, as is one made after the file changed.
+The `relations` panel kind, or "Show relations", which opens the layout's panel and otherwise the same panel under "Relations" in [Settings](workbench-and-styling.md#settings) (`REQ-ONT-41`). It lists every name that is declared, written in a note, or named as another relation's inverse, with how often it is written. Choosing one opens its declaration; "New relation" starts an empty one. The panel writes the whole entry, so keys it has no field for stay. A save that would add a diagnostic is refused, as is one made after the file changed.
 
 Delete removes the entry and every mention of it in other relations (`extends`, `disjoint_with`, `sub_property_of`, `inverse`, `replaced_by`, `qualifiers.<key>.relation`). A relation whose successor is deleted stays `deprecated`. Before it deletes, the panel names those relations and the files under `.notes-app/` (`rules`, `schemas`, `views`, `contexts`, `layouts`, `mapping.json`) that quote the name. Those files and the notes are not changed, so a note keeps linking and stating the relation, now undeclared.
 

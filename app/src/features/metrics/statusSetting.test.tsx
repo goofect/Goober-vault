@@ -13,6 +13,7 @@ vi.mock("../../host", async (original) => ({ ...(await original<typeof import(".
 
 vi.mock("../catalog/CatalogStatus", () => ({ CatalogStatus: () => null }));
 
+import defaultLayout from "../workspace/defaultLayout.json";
 import { ContextMenu } from "../file-tree/ContextMenu";
 import { setState, state } from "../../state/vault";
 import { StatusBar } from "./StatusBar";
@@ -112,7 +113,7 @@ describe("the status bar", () => {
     const { placeStatus } = await import("./statusSetting");
     await placeStatus("top");
     const saved = JSON.parse((host.layoutSaveText.mock.calls[0]![0] as { raw_json: string }).raw_json);
-    expect(saved).toMatchObject({ id: "layout-1", status: { place: "top" }, root: { tabs: [{ kind: "editor" }] } });
+    expect(saved).toMatchObject({ id: "layout-1", status: { place: "top" }, root: defaultLayout.root });
     expect(state.activeLayoutId).toBe("layout-1");
   });
 

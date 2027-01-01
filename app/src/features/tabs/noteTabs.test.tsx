@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const host = vi.hoisted(() => ({ vaultSnapshot: vi.fn(), pathTrash: vi.fn() }));
 vi.mock("../../host", () => ({ host, errorText: (e: unknown) => String(e) }));
@@ -32,12 +32,6 @@ afterEach(() => {
   dispose?.();
   dispose = undefined;
   document.body.replaceChildren();
-});
-// Closing a tab looks for a place for the keyboard every 25 ms, and stops once something has it.
-// A look after the last test would find no document.
-afterAll(async () => {
-  document.body.appendChild(document.createElement("button")).focus();
-  await new Promise((resolve) => setTimeout(resolve, 50));
 });
 
 async function strip() {
@@ -112,6 +106,20 @@ describe("note tabs", () => {
     app.closeTab();
     app.closeTab();
     expect(app.state.current).toBeNull();
+  });
+
+  it("does nothing more for the keyboard once the page is gone", async () => {
+    const app = await load();
+    await app.openNote("Alpha.md");
+    vi.useFakeTimers();
+    try {
+      app.closeTab();
+      vi.stubGlobal("document", undefined);
+      expect(() => vi.advanceTimersByTime(25)).not.toThrow();
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
   });
 
   it("moves between tabs and moves a tab along", async () => {

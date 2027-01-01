@@ -22,7 +22,7 @@ vi.mock("../../host", async (original) => ({
 
 import { setState } from "../../state/vault";
 import RelationsPanel from "./RelationsPanel";
-import { showRelation } from "./state";
+import { keepDraftsFor, showRelation } from "./state";
 
 const listed: RelationSchemas = {
   relations: [
@@ -78,6 +78,7 @@ afterEach(() => {
   dispose?.();
   dispose = undefined;
   root.remove();
+  keepDraftsFor(null);
   setState({ info: null, readOnly: false });
 });
 

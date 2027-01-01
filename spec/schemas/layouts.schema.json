@@ -135,10 +135,28 @@
         "type": "object",
         "properties": {
           "label": { "type": "string", "pattern": "\\S" },
+          "icon": { "type": "string", "pattern": "\\S" },
           "command": { "type": "string", "pattern": "\\S" },
-          "layout": { "type": "string", "pattern": "\\S" }
+          "layout": { "type": "string", "pattern": "\\S" },
+          "menu": { "$ref": "#/$defs/menu" }
         },
-        "oneOf": [{ "required": ["command"] }, { "required": ["layout"] }]
+        "oneOf": [{ "required": ["command"] }, { "required": ["layout"] }, { "required": ["menu"] }],
+        "not": { "required": ["list"] }
+      }
+    },
+    "menu": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "label": { "type": "string", "pattern": "\\S" },
+          "line": { "type": "boolean" },
+          "command": { "type": "string", "pattern": "\\S" },
+          "layout": { "type": "string", "pattern": "\\S" },
+          "list": { "enum": ["views", "layouts", "extensions"] }
+        },
+        "oneOf": [{ "required": ["command"] }, { "required": ["layout"] }, { "required": ["list"] }],
+        "not": { "required": ["menu"] }
       }
     },
     "panel": {
@@ -149,10 +167,10 @@
       },
       "oneOf": [
         {
-          "properties": { "kind": { "enum": ["file_tree", "diagnostics", "search", "tags", "outline", "links", "trash"] } },
+          "properties": { "kind": { "enum": ["file_tree", "diagnostics", "search", "tags", "outline", "links", "relations", "trash"] } },
           "required": ["kind"],
           "if": { "properties": { "kind": { "const": "file_tree" } } },
-          "then": { "properties": { "items": { "$ref": "#/$defs/buttons" } } },
+          "then": { "properties": { "items": { "$ref": "#/$defs/buttons" }, "menu": { "$ref": "#/$defs/menu" } } },
           "not": { "anyOf": [{ "required": ["source"] }, { "required": ["scope"] }, { "required": ["follow_focus"] }, { "required": ["target"] }, { "required": ["view"] }] }
         },
         {
@@ -210,7 +228,7 @@
           "not": { "anyOf": [{ "required": ["source"] }, { "required": ["scope"] }, { "required": ["view"] }] },
           "allOf": [{
             "if": { "properties": { "kind": { "const": "editor" } } },
-            "then": { "properties": { "properties": { "enum": ["card", "above", "below", "strip", "hidden"] } } }
+            "then": { "properties": { "properties": { "enum": ["card", "above", "below", "strip", "hidden"] }, "menu": { "$ref": "#/$defs/menu" } } }
           }, {
             "if": { "required": ["target"] },
             "then": { "not": { "properties": { "follow_focus": { "const": true } }, "required": ["follow_focus"] }
