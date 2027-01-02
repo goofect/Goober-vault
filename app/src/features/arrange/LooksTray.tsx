@@ -6,7 +6,7 @@ import { createMemo, For, Show, type JSX } from "solid-js";
 import type { LayoutDocument } from "../../host";
 import { showsDark, toggleLightDark } from "../../state/appearance";
 import { PlusIcon } from "../icons";
-import { isSplit, mirrored, newItem, onlyWith, place, putBeside, readTree, settle, space, spacesOf, type Tree } from "./arrangeTree";
+import { addOnRight, isSplit, mirrored, newItem, onlyWith, place, readTree, settle, space, spacesOf, type Tree } from "./arrangeTree";
 
 const THUMB = { w: 120, h: 76 };
 
@@ -39,7 +39,7 @@ export const looksOf = (w: number, h: number): readonly Look[] => [
   {
     key: "outline",
     label: "With outline",
-    make: (tree) => holds(tree, "outline") ? null : putBeside(tree, space([newItem({ kind: "outline" })]), 260, null, "right", w, h),
+    make: (tree) => holds(tree, "outline") ? null : addOnRight(tree, space([newItem({ kind: "outline" })]), 260, w, h),
   },
 ];
 const mirroring = (tree: Tree): boolean => isSplit(tree) && (tree.dir === "row" || mirroring(tree.a) || mirroring(tree.b));

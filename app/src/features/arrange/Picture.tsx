@@ -10,6 +10,9 @@ const windowOf = () => {
   return shell?.closest(".arrange") ? null : shell;
 };
 
+/** A space that opens anew is empty at first, so a picture waits until nothing has changed for a while. */
+const QUIET = 160;
+
 /** A picture of each space asked for, by its number in the editor. They are taken again whenever the
  *  window changes, and the last one is kept while the window has none, such as before a save. */
 export function createPictures(wanted: () => readonly { id: number; spaceId: string }[]) {
@@ -29,7 +32,7 @@ export function createPictures(wanted: () => readonly { id: number; spaceId: str
     let soon: ReturnType<typeof setTimeout> | undefined;
     const observer = new MutationObserver(() => {
       clearTimeout(soon);
-      soon = setTimeout(take, 60);
+      soon = setTimeout(take, QUIET);
     });
     observer.observe(shell, { childList: true, subtree: true, characterData: true });
     onCleanup(() => { observer.disconnect(); clearTimeout(soon); });

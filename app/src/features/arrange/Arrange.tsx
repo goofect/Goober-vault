@@ -9,7 +9,7 @@ import { state } from "../../state/vault";
 import { fallbackSpaceId } from "../workspace/fallbackLayout";
 import { LinePiece, OrnamentPiece, PicturePiece } from "../workspace/Pieces";
 import {
-  aside, changeSpace, cut, divide, findSpace, findSplit, isSplit, join, LEAST, LEAST_STRETCHING, EDGES, moveTo, newFloat, newItem, place, placeFrom,
+  addOnRight, aside, changeSpace, cut, divide, findSpace, findSplit, isSplit, join, LEAST, LEAST_STRETCHING, EDGES, moveTo, newFloat, newItem, place, placeFrom,
   putBeside, rectOf, resized, remove, settle, slide, space, spacesOf, styleLine, toggleKeep, trade,
   type Direction, type Float, type Item, type PlacedLine, type PlacedSpace, type Rect, type Space, type Tree, type Edge, type WindowSide,
 } from "./arrangeTree";
@@ -383,7 +383,7 @@ export function Arrange() {
     } else if (piece.size) addOver(piece);
     else {
       const made = space([newItem(piece.panel)]);
-      session.change(putBeside(settled(), made, NEW_SPACE, null, "right", size().w, size().h), `${piece.label} added on the right.`);
+      session.change(addOnRight(settled(), made, NEW_SPACE, size().w, size().h), `${piece.label} added on the right.`);
       setOpen({ kind: "space", id: made.id });
     }
   };

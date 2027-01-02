@@ -290,6 +290,16 @@ export function putBeside(tree: Tree, part: Space, size: number, beside: number 
     : split(dir, node, part, total - own, own));
 }
 
+/** Puts a new space at the right of the window, inside the sides of it, which stay at their edges. */
+export function addOnRight(tree: Tree, part: Space, size: number, w: number, h: number): Tree {
+  const base = settle(tree, w, h);
+  if (isSplit(base) && base.dir === "row") {
+    if (!isSplit(base.a) && base.a.dock === "left") return { ...base, b: addOnRight(base.b, part, size, base.sb, h) };
+    if (!isSplit(base.b) && base.b.dock === "right") return { ...base, a: addOnRight(base.a, part, size, base.sa, h) };
+  }
+  return putBeside(base, part, size, null, "right", w, h);
+}
+
 /** Moves a space beside another one, or along a whole side of the window. Its neighbour takes the
  *  room it leaves, and it keeps its size. A side of the window stays one wherever it is put, so that
  *  the commands that show and hide the sides still find it. */

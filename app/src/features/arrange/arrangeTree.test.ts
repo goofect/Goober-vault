@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  aside,
+  addOnRight, aside,
   arrangeEdit, carve, changeSpace, cut, divide, isSplit, join, keepAsDrawn, LEAST, mirrored, moveTo, newItem, onlyWith, place, readTree, rebase, remove, settle, slide, space, spacesOf, styleLine, toggleKeep, trade,
   resized, withoutTakenSides, type Split, type Tree,
 } from "./arrangeTree";
@@ -81,6 +81,14 @@ describe("writing a layout", () => {
     const inside = moveTo(tree, dock.id, editor.id, "bottom", W, H);
     expect(Object.keys(applyArrange(FILE, arrangeEdit(inside, W, H).edit).docks as object)).toEqual(["bottom"]);
     expect(moveTo(tree, list.id, list.id, "left", W, H)).toBe(tree);
+  });
+
+  it("adds a space on the right, inside a side of the window that is there", () => {
+    const tree = mirrored(read());
+    const next = addOnRight(tree, space([newItem({ kind: "outline" })]), 200, W, H);
+    expect(kinds(next)).toEqual([["editor"], ["list"], ["outline"], ["file_tree"]]);
+    expect(place(next, W, H).spaces[2].w).toBe(200);
+    expect(Object.keys(applyArrange(FILE, arrangeEdit(next, W, H).edit).docks as object)).toContain("right");
   });
 
   it("leaves what the file has at the other side, and does not show, as it was", () => {
