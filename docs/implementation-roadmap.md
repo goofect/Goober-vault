@@ -1853,7 +1853,7 @@ Array fields MUST show one control per item, typed from the schema's `items`, an
 
 An empty link slot MUST offer the same suggestions and labels as `[[` completion, limited to the predicate's range, and write through the patch path.
 
-- **Done when:** `PropertyInspector.slots.test.tsx` passes.
+- **Done when:** `PropertyInspector.slots.test.tsx` and `a_link_field_with_a_range_finds_the_same_notes_as_the_editor` pass.
 - **Approval:** approved
 - **Basis:** INV-SAFE-01
 - **Detail:** [Editor and inspector](spec/editor-and-inspector.md#the-inspector)
@@ -2098,7 +2098,7 @@ Resizing a pane in the workbench MUST change device-local sizes, not the layout 
 
 New-note constructors MUST come only from declared schema recipes and MUST NOT overwrite an existing file.
 
-- **Done when:** `schema_files_contribute_only_declared_constructor_recipes`, `constructor_creation_keeps_two_racing_actions_from_overwriting_each_other` pass.
+- **Done when:** `schema_files_contribute_only_declared_constructor_recipes`, `constructor_creation_keeps_two_racing_actions_from_overwriting_each_other`, `a_new_note_gets_the_same_file_name_however_its_accents_were_typed` pass.
 - **Approval:** approved
 - **Basis:** INV-OPEN-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#constructors)
@@ -2859,7 +2859,7 @@ Suggestions MUST run off the UI thread and discard answers for an older context.
 
 Citations SHOULD be indexed apart from note links, so a vault can list the notes that cite a work.
 
-- **Done when:** `notes_citing_a_work_are_listed_apart_from_note_links` lists the notes citing one work and shows a citation adds no note link, and the reader lists them under an article (`app/src/features/library/library.test.tsx`).
+- **Done when:** `notes_citing_a_work_are_listed_apart_from_note_links` lists the notes citing one work and shows a citation adds no note link, `a_library_link_is_a_citation_in_any_case_and_with_a_bare_percent` passes, and the reader lists them under an article (`app/src/features/library/library.test.tsx`).
 - **Approval:** approved
 - **Detail:** [Encyclopedia library](encyclopedia-library.md#8-integration-with-the-vault)
 

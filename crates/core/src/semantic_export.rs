@@ -9,8 +9,8 @@ use crate::index::{ExportEdge, SkosFinding};
 use crate::predicates::PredicateRegistry;
 use crate::{Error, Result};
 
-use crate::mapping::percent_encode;
 pub use crate::mapping::{DEFAULT_BASE, SKOS, load_rdf_maps};
+use crate::markdown::percent_encode;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GraphFormat {

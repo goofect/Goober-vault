@@ -242,7 +242,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-EDT-04 | verified | `PropertyInspector.test.tsx`, `PropertyInspector.focus.test.tsx`, `RecordPanel.test.tsx`, "shows them in a card behind a button, and leaves them to a panel beside the note" in `Editor.test.tsx` (CI). Tried in the real app on Linux, light and dark |
 | REQ-EDT-05 | verified | `PropertyInspector.slots.test.tsx` (CI) |
 | REQ-EDT-06 | verified | `PropertyInspector.list-items.test.tsx` (CI) |
-| REQ-EDT-07 | verified | `PropertyInspector.slots.test.tsx` (CI) |
+| REQ-EDT-07 | verified | `PropertyInspector.slots.test.tsx`, `a_link_field_with_a_range_finds_the_same_notes_as_the_editor` (CI) |
 | REQ-EDT-08 | verified | `PropertyInspector.slots.test.tsx` (CI) |
 | REQ-EDT-09 | verified | `mirror.integration.test.ts` (CI) |
 | REQ-EDT-10 | verified | `liveSync.test.ts` (CI) |
@@ -276,7 +276,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-WRK-09 | verified | "stores resized split weights in device-local workspace state" in `Workspace.test.tsx` (CI) |
 | REQ-WRK-10 | verified | `commands.test.ts` (CI) |
 | REQ-WRK-11 | verified | `keymapWhen.test.ts` (CI) |
-| REQ-WRK-12 | verified | `schema_files_contribute_only_declared_constructor_recipes`, `constructor_creation_keeps_two_racing_actions_from_overwriting_each_other` (CI) |
+| REQ-WRK-12 | verified | `schema_files_contribute_only_declared_constructor_recipes`, `constructor_creation_keeps_two_racing_actions_from_overwriting_each_other`, `a_new_note_gets_the_same_file_name_however_its_accents_were_typed` (CI) |
 | REQ-WRK-13 | verified | `invalid_theme_files_never_apply_partial_tokens`, `shipped_base_palette_passes_every_contrast_pair`, `unrepairable_text_foreground_falls_back_without_partial_tokens`, `each_part_of_a_theme_is_checked_against_its_own_appearance`, `a_theme_sets_typefaces_ornament_and_shapes_within_bounds`, `a_theme_value_cannot_name_a_file_or_an_address`, `text_over_a_hard_to_read_paint_is_reported_and_not_refused` (CI) |
 | REQ-WRK-14 | verified | `lineBoxes.test.ts`, `text_size_above_the_fixed_line_height_boundary_falls_back_with_a_diagnostic` |
 | REQ-WRK-15 | verified | `style_shapes_targets_keys_and_values_are_closed_and_typed`, `values_must_be_valid_css_for_their_property` (CI) |
@@ -378,7 +378,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-LIB-06 | verified | `a_reference_link_counts_as_neither_a_backlink_nor_a_relation_degree` |
 | REQ-LIB-07 | verified | `excerpts_quote_and_credit` (CI) |
 | REQ-LIB-08 | verified | "drops an answer that a newer question overtook" in `library.test.tsx` (CI) |
-| REQ-LIB-09 | verified | `notes_citing_a_work_are_listed_apart_from_note_links`; `library.test.tsx` |
+| REQ-LIB-09 | verified | `notes_citing_a_work_are_listed_apart_from_note_links`, `a_library_link_is_a_citation_in_any_case_and_with_a_bare_percent`; `library.test.tsx` |
 | REQ-LIB-10 | waiting | Deferred |
 | REQ-LIB-11 | built | `a_zim_work_is_read_in_place`, `corrupt_bytes_are_errors_never_panics`, `a_missing_zim_is_unavailable_and_keeps_its_index`; the comparison with downloaded ZIM files has not run |
 | REQ-LIB-12 | built | `each_page_becomes_an_article_the_reader_opens`, `a_drawing_becomes_a_picture_in_its_place_with_its_labels_as_the_alternative_text`, `an_existing_file_is_never_overwritten`, `what_cannot_be_converted_is_refused_and_nothing_is_written`; no converted file has been opened in Kiwix |

@@ -378,19 +378,6 @@ impl VaultSession {
             .or(caption);
         view.fields = drawn.fields;
         view.name = caption.clone().unwrap_or_else(|| "View".into());
-        for id in crate::view_block::generated_view_ids(caption.as_deref()) {
-            view.id = id;
-            match self.save_saved_view(crate::views::SavedViewSaveRequest {
-                view: view.clone(),
-                expected_hash: None,
-            }) {
-                Err(Error::StalePlan(_)) => continue,
-                result => return result.map_err(Into::into),
-            }
-        }
-        Err(Error::StalePlan(
-            "every generated ID for this view is taken; give the block a different name".into(),
-        )
-        .into())
+        Ok(self.save_new_view(view, caption.as_deref(), "view")?)
     }
 }
