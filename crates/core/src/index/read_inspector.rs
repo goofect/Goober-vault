@@ -146,13 +146,48 @@ where
             parents.insert(id, parent);
         }
         drop(stmt);
+        let (properties, property_json) = self.indexed_properties(file_id, false)?;
+        let blocks = self
+            .conn
+            .prepare_cached("SELECT block_id,fields_json FROM block_field_rules WHERE file_id=?1")?
+            .query_map([&file_id], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?
+            .map(|row| {
+                let (block_id, json) = row?;
+                let fields = serde_json::from_str(&json)
+                    .map_err(|error| Error::Catalog(error.to_string()))?;
+                Ok((block_id, fields))
+            })
+            .collect::<Result<_>>()?;
 
+        Ok(IndexedPropertyData {
+            blocks,
+            parents,
+            properties,
+            schema: self.indexed_schema(file_id)?,
+            property_json,
+        })
+    }
+
+    /// The stored property rows of a note, or only those of the note's own scope, and the raw
+    /// JSON each was stored with.
+    pub(super) fn indexed_properties(
+        &self,
+        file_id: &str,
+        note_scope_only: bool,
+    ) -> Result<(Vec<ExtractedProperty>, PropertyJson)> {
+        let scope = if note_scope_only {
+            "AND scope_id=file_id"
+        } else {
+            ""
+        };
         let mut properties = Vec::new();
-        let mut stmt = self.conn.prepare_cached(
+        let mut stmt = self.conn.prepare_cached(&format!(
             "SELECT NULLIF(scope_id,file_id),key,origin,value_type,value_text,COALESCE(value_num,value_int),value_json,
                     byte_start,byte_end,conflict
-             FROM properties WHERE file_id=?1 ORDER BY prop_id",
-        )?;
+             FROM properties WHERE file_id=?1 {scope} ORDER BY prop_id",
+        ))?;
         let mut property_json = HashMap::new();
         let rows = stmt.query_map([&file_id], |row| {
             Ok((
@@ -172,7 +207,6 @@ where
             let (block_id, key, origin, kind, text, number, json, start, end, conflicted) = row?;
             let json_source = (block_id.clone(), key.to_lowercase(), origin.clone());
             let raw_json = json.clone();
-            let catalog_unset = origin == "catalog" && json.as_deref() == Some(r#"{"unset":true}"#);
             let origin = match origin.as_str() {
                 "frontmatter" => PropertyOrigin::Frontmatter,
                 "line" => PropertyOrigin::Line,
@@ -183,24 +217,7 @@ where
             };
             let value_type = PropertyType::parse(&kind)
                 .ok_or_else(|| Error::Catalog(format!("unknown indexed property type '{kind}'")))?;
-            let value = if catalog_unset {
-                json.as_deref()
-                    .and_then(|value| serde_json::from_str(value).ok())
-            } else {
-                match value_type {
-                    PropertyType::Number => number.map(Value::from),
-                    PropertyType::Boolean => text
-                        .as_deref()
-                        .and_then(|value| value.parse::<bool>().ok())
-                        .map(Value::Bool),
-                    PropertyType::List | PropertyType::Link | PropertyType::Enum => json
-                        .as_deref()
-                        .and_then(|value| serde_json::from_str(value).ok())
-                        .or_else(|| text.map(Value::String)),
-                    _ => text.map(Value::String),
-                }
-            }
-            .unwrap_or(Value::Null);
+            let value = stored_value(&kind, text, number, json).unwrap_or(Value::Null);
             let span = start
                 .zip(end)
                 .map(|(start, end)| crate::metadata::ByteSpan { start, end });
@@ -217,8 +234,11 @@ where
             });
             property_json.insert(json_source, raw_json);
         }
-        drop(stmt);
+        Ok((properties, property_json))
+    }
 
+    /// The field rules a note's schemas give it.
+    pub(super) fn indexed_schema(&self, file_id: &str) -> Result<ResolvedSchema> {
         let mut schema = ResolvedSchema::default();
         let mut stmt = self.conn.prepare_cached(
             "SELECT key,value_type,object_value,items_json,relation_cardinality,merge_mode,storage,schema_id,default_json,placement,
@@ -320,27 +340,7 @@ where
                 schema.field_sources.insert(key, source);
             }
         }
-        let blocks = self
-            .conn
-            .prepare_cached("SELECT block_id,fields_json FROM block_field_rules WHERE file_id=?1")?
-            .query_map([&file_id], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })?
-            .map(|row| {
-                let (block_id, json) = row?;
-                let fields = serde_json::from_str(&json)
-                    .map_err(|error| Error::Catalog(error.to_string()))?;
-                Ok((block_id, fields))
-            })
-            .collect::<Result<_>>()?;
-
-        Ok(IndexedPropertyData {
-            blocks,
-            parents,
-            properties,
-            schema,
-            property_json,
-        })
+        Ok(schema)
     }
 
     /// The schema fields and effective values for one selected note scope. With no explicit
@@ -944,21 +944,12 @@ where
         let Some((value_type, text, number, json, _)) = rows.into_iter().next() else {
             return Ok(None);
         };
-        let value_type = PropertyType::parse(&value_type)
-            .ok_or_else(|| Error::Formula(format!("unknown property type {value_type}")))?;
-        let value = match value_type {
-            PropertyType::Number => number.map(Value::from),
-            PropertyType::Boolean => text
-                .as_deref()
-                .and_then(|value| value.parse::<bool>().ok())
-                .map(Value::Bool),
-            PropertyType::List | PropertyType::Link => json
-                .as_deref()
-                .and_then(|value| serde_json::from_str(value).ok())
-                .or_else(|| text.map(Value::String)),
-            _ => text.map(Value::String),
-        };
-        Ok(value)
+        if PropertyType::parse(&value_type).is_none() {
+            return Err(Error::Formula(format!(
+                "unknown property type {value_type}"
+            )));
+        }
+        Ok(stored_value(&value_type, text, number, json))
     }
 }
 

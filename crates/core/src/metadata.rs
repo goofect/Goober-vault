@@ -17,7 +17,7 @@ use crate::constructors::{ConstructorDefinition, ConstructorSelection, construct
 pub(crate) use crate::fingerprint::block_fingerprints;
 pub(crate) use crate::fingerprint::portable_anchor;
 use crate::formula::{FormulaData, FormulaEngine, FormulaValue};
-use crate::markdown::{Analysis, AnchorStatus, Block, analyze};
+use crate::markdown::{Analysis, AnchorStatus, Block, analyze, front_matter};
 use crate::note::{Revision, SaveOutcome};
 use crate::source_offset::{LineTerminator, SourceEdit, SourceOffsetMap, without_bom};
 pub use crate::value_type::PropertyType;
@@ -77,9 +77,9 @@ pub(crate) use source_edits::migration_key_yaml_string;
 use source_edits::*;
 #[allow(unused_imports)]
 use task_statuses::*;
+pub(crate) use yaml_text::line_table;
 #[allow(unused_imports)]
 use yaml_text::*;
-pub(crate) use yaml_text::{frontmatter_bounds, line_table};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]

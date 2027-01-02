@@ -10,6 +10,7 @@ use std::path::Path;
 use serde_json::Value;
 
 use crate::correspondences::{Correspondence, Correspondences};
+use crate::markdown::percent_encode;
 use crate::predicates::PredicateRegistry;
 use crate::source_offset::without_bom;
 use crate::{Error, Result};
@@ -17,7 +18,6 @@ use crate::{Error, Result};
 mod coverage;
 mod vocabulary;
 pub use coverage::{Coverage, CoverageGroup, CoverageItem, coverage};
-pub(crate) use vocabulary::percent_encode;
 pub use vocabulary::{DEFAULT_BASE, SKOS, load_rdf_maps};
 
 pub const MAPPING_PATH: &str = ".notes-app/mapping.json";

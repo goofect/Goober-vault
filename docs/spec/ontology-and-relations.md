@@ -110,7 +110,7 @@ A name that is in use is refused when the old name is declared, since that would
 
 ## Promoted links
 
-A predicate with `promote` scope selectors turns ordinary wiki links inside matching scopes into virtual edges. Embeds and code are skipped (`REQ-ONT-07`).
+A predicate with `promote` scope selectors turns ordinary wiki links inside matching scopes into virtual edges. Embeds and code are skipped (`REQ-ONT-07`). A `where` selector reads the block's effective properties, the same when indexing and when an extraction lists the relations it would lose: a schema default counts only when nothing is written for the key in any letter case, and two values in conflict count as none.
 
 ## Aliases and homonyms
 

@@ -289,12 +289,7 @@ impl VaultSession {
         if fs::symlink_metadata(&path).is_ok() {
             return Err(taken());
         }
-        write_new_file(
-            &path,
-            &directory,
-            &format!("the type '{}'", draft.id),
-            &bytes,
-        )?;
+        write_new_file(&path, &format!("the type '{}'", draft.id), &bytes)?;
         // The watcher ignores the app's own writes, so ask for the new type to be read.
         self.enqueue(Job::Reconcile);
         Ok(format!(".notes-app/schemas/{name}"))
@@ -412,8 +407,8 @@ impl VaultSession {
 
         match file.hash.as_deref() {
             None => {
-                let directory = crate::layouts::ensure_app_directory(&self.shared.root, None)?;
-                write_new_file(path, &directory, "the relation definitions", &bytes)?;
+                crate::layouts::ensure_app_directory(&self.shared.root, None)?;
+                write_new_file(path, "the relation definitions", &bytes)?;
             }
             Some(hash) => {
                 if crate::note::write_atomic(path, &bytes, hash)

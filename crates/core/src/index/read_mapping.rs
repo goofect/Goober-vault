@@ -3,32 +3,6 @@
 use super::*;
 use crate::mapping::{GraphFacts, NoteFacts, QualifierFacts, StatementFacts, Target};
 
-/// The value a property row holds, whatever column it is in.
-fn stored_value(
-    value_type: &str,
-    text: Option<String>,
-    number: Option<serde_json::Number>,
-    json: Option<String>,
-) -> Value {
-    let parsed = json.and_then(|json| serde_json::from_str::<Value>(&json).ok());
-    match (value_type, parsed, number) {
-        // The index keeps a small whole number as a float: `3` is written `3`, not `3.0`.
-        ("number", _, Some(number)) => match number.as_f64() {
-            Some(float) if float.fract() == 0.0 && float.abs() < 9_007_199_254_740_992.0 => {
-                Value::from(float as i64)
-            }
-            _ => Value::Number(number),
-        },
-        ("boolean", ..) => match text.as_deref() {
-            Some("true" | "1") => Value::Bool(true),
-            Some("false" | "0") => Value::Bool(false),
-            _ => Value::Null,
-        },
-        (_, Some(value), _) => value,
-        (_, None, _) => text.map(Value::String).unwrap_or(Value::Null),
-    }
-}
-
 impl<C> IndexReader<C>
 where
     C: Deref<Target = Connection>,
@@ -80,7 +54,7 @@ where
                 ))
             })? {
                 let (file_id, key, value_type, text, number, json) = row?;
-                let value = stored_value(&value_type, text, number, json);
+                let value = stored_value(&value_type, text, number, json).unwrap_or(Value::Null);
                 if let Some(note) = notes.get_mut(&file_id) {
                     note.properties.push((key, value_type, value));
                 }
@@ -137,7 +111,7 @@ where
                 let (edge_id, key, value_type, text, number, entity) = row?;
                 // A list is stored as its JSON text.
                 let json = (value_type == "list").then(|| text.clone()).flatten();
-                let value = stored_value(&value_type, text, number, json);
+                let value = stored_value(&value_type, text, number, json).unwrap_or(Value::Null);
                 qualifiers.entry(edge_id).or_default().push(QualifierFacts {
                     key,
                     value_type,

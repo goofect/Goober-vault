@@ -12,7 +12,7 @@ Code: `crates/core/src/note.rs`, run by `VaultSession` in `session.rs`; Host API
 - Outside edits are input: the worker reconciles by hash, indexes the new revision and emits `file_changed`. The app never rewrites the file.
 - A rename is journaled in the per-user vault folder (`journal/rename.json`). Each rewrite is a revision-checked save, a changed note is skipped and reported, an interrupted rename rolls forward at the next open, and `rename_undo` reverses the last one (`ops.rs`).
 - A block move waits for the index before looking up `[[Source#^id]]` referrers, and sweeps for remaining links afterwards. A referrer written by another process at that moment can keep pointing at the old note.
-- Creating never overwrites. `path_trash` moves to the vault's `.trash/`, and `trash_restore` moves back ([The trash](storage-and-sync.md#the-trash)).
+- Creating never overwrites. A new note or settings file is written whole beside its place, then put there only if the name is still free, also on a disk without hard links (`write_token.rs`). The app's own small files, journals included, are replaced by the same code: written whole, flushed to disk, then swapped in. `path_trash` moves to the vault's `.trash/`, and `trash_restore` moves back ([The trash](storage-and-sync.md#the-trash)).
 
 ## Offsets
 
@@ -64,13 +64,15 @@ The rename waits for the index, then takes the save lock, and waits again if a s
 
 Rule: REQ-PAT-10.
 
-A template is expanded by replacing `{{slug}}`, `{{title}}` and `{{property}}` with their values, once, as plain text. A value that itself looks like a placeholder is not expanded again.
+A template is expanded by replacing `{{slug}}`, `{{title}}` and `{{property}}` with their values, once, as plain text. A value that itself looks like a placeholder is not expanded again. The slug is the title made as a concept's suggested ID is, without its length limit: lower case, each run of other characters as one hyphen, and the same slug whether an accent was typed composed or apart.
 
 ## Parser notes
 
 Comrak builds a whole tree at once (`typed_arena` and `RefCell`), so it is not incremental. `try_parse_document` checks for cancellation every 256 steps. Versions are in the rulebook's dependency baseline.
 
 Comrak does not close front matter on the line right after the opening one, so the two fences of an empty block reach it as blank lines of the same length. Offsets are unchanged.
+
+Front matter ends where comrak ends it, for properties, patches, links and pages alike: each fence is a line of exactly `---`. An indented `---` inside a text value is part of that value, and a fence with a space after it is not a fence, so such a block is body text (`REQ-PAT-15`, `REQ-PAT-16`).
 
 ## YAML writer spike
 

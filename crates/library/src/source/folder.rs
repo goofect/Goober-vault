@@ -7,7 +7,7 @@
 use std::fs::File;
 use std::path::{Path, PathBuf};
 
-use serde_json::Value;
+use notes_core::index::{frontmatter_aliases, frontmatter_tags};
 
 use super::{
     ImportedArticle, MAX_ENTRIES, MAX_ENTRY_BYTES, OutgoingLink, RawDocument, Source, SourceEntry,
@@ -82,25 +82,6 @@ fn is_markdown(key: &str) -> bool {
     matches!(paths::extension(key).as_deref(), Some("md" | "markdown"))
 }
 
-fn strings(value: Option<&Value>) -> Vec<String> {
-    match value {
-        Some(Value::String(text)) => text
-            .split(',')
-            .map(str::trim)
-            .filter(|item| !item.is_empty())
-            .map(str::to_string)
-            .collect(),
-        Some(Value::Array(items)) => items
-            .iter()
-            .filter_map(Value::as_str)
-            .map(str::trim)
-            .filter(|item| !item.is_empty())
-            .map(str::to_string)
-            .collect(),
-        _ => Vec::new(),
-    }
-}
-
 fn markdown_article(text: &str, key: &str) -> ImportedArticle {
     let analysis = notes_core::analyze(text);
     let rendered = notes_core::render_markdown(text);
@@ -118,8 +99,8 @@ fn markdown_article(text: &str, key: &str) -> ImportedArticle {
         .frontmatter
         .as_ref()
         .and_then(|front| front.value.as_ref());
-    article.aliases = strings(front.and_then(|value| value.get("aliases")));
-    let mut categories = strings(front.and_then(|value| value.get("tags")));
+    article.aliases = frontmatter_aliases(front);
+    let mut categories = frontmatter_tags(front);
     categories.extend(analysis.tags.iter().map(|tag| tag.name.clone()));
     categories.sort();
     categories.dedup();
@@ -258,6 +239,12 @@ impl Source for FolderSource {
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn a_tag_in_the_properties_and_in_the_text_is_one_category() {
+        let article = markdown_article("---\nTags: \"#item, topic\"\n---\nText #item\n", "a.md");
+        assert_eq!(article.categories, ["item", "topic"]);
+    }
 
     #[test]
     fn an_unreadable_folder_fails_the_listing_instead_of_dropping_its_articles() {

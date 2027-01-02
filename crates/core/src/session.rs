@@ -138,78 +138,15 @@ fn load_dismissed_reviews(path: &Path) -> Result<BTreeSet<DismissedReview>> {
         .collect())
 }
 
-#[cfg(windows)]
-fn replace_file(source: &Path, destination: &Path) -> std::io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
-
-    const MOVEFILE_REPLACE_EXISTING: u32 = 1;
-    const MOVEFILE_WRITE_THROUGH: u32 = 8;
-
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn MoveFileExW(source: *const u16, destination: *const u16, flags: u32) -> i32;
-    }
-
-    let source = source
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect::<Vec<_>>();
-    let destination = destination
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect::<Vec<_>>();
-    // Windows rename does not replace an existing destination.
-    if unsafe {
-        MoveFileExW(
-            source.as_ptr(),
-            destination.as_ptr(),
-            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-        )
-    } == 0
-    {
-        Err(std::io::Error::last_os_error())
-    } else {
-        Ok(())
-    }
-}
-
-#[cfg(not(windows))]
-fn replace_file(source: &Path, destination: &Path) -> std::io::Result<()> {
-    fs::rename(source, destination)
-}
-
 fn write_dismissed_reviews(path: &Path, reviews: &BTreeSet<DismissedReview>) -> Result<()> {
-    let parent = path
-        .parent()
-        .ok_or_else(|| Error::Catalog("dismissal file has no parent directory".into()))?;
     let bytes = serde_json::to_vec_pretty(&DismissedReviewsFile {
         reviews: reviews.iter().cloned().collect(),
     })
     .map_err(|error| Error::Catalog(error.to_string()))?;
-    let temporary = parent.join(format!(".dismissed-reviews-{}.tmp", uuid::Uuid::new_v4()));
-    let result = (|| -> std::io::Result<()> {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary)?;
-        file.write_all(&bytes)?;
-        file.sync_all()?;
-        drop(file);
-        replace_file(&temporary, path)?;
-        #[cfg(unix)]
-        fs::File::open(parent)?.sync_all()?;
-        Ok(())
-    })();
-    if let Err(source) = result {
-        let _ = fs::remove_file(&temporary);
-        return Err(Error::Io {
-            path: path.to_path_buf(),
-            source,
-        });
-    }
-    Ok(())
+    crate::write_token::replace_file(path, &bytes).map_err(|source| Error::Io {
+        path: path.to_path_buf(),
+        source,
+    })
 }
 
 fn persist_dismissed_review(
@@ -510,56 +447,18 @@ fn saved_view_directory(root: &Path, create: bool) -> Result<PathBuf> {
     Ok(canonical)
 }
 
-fn write_new_layout(path: &Path, directory: &Path, id: &str, bytes: &[u8]) -> Result<()> {
-    write_new_file(path, directory, &format!("layout '{id}'"), bytes)
-}
-
-/// Creates a settings file that must not exist yet: written beside its place, then linked
-/// into it, so another writer's file is never replaced. `what` names it in errors.
-fn write_new_file(path: &Path, directory: &Path, what: &str, bytes: &[u8]) -> Result<()> {
-    let temporary = directory.join(format!(
-        ".new.{}.{}.tmp",
-        std::process::id(),
-        uuid::Uuid::new_v4()
-    ));
-    let result = (|| -> Result<()> {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary)
-            .map_err(|source| Error::Io {
-                path: temporary.clone(),
+/// Creates a settings file that must not exist yet. `what` names it in errors.
+fn write_new_file(path: &Path, what: &str, bytes: &[u8]) -> Result<()> {
+    crate::write_token::write_new_atomic(path, bytes).map_err(|source| {
+        if source.kind() == std::io::ErrorKind::AlreadyExists {
+            Error::StalePlan(format!("{what} was created by another writer"))
+        } else {
+            Error::Io {
+                path: path.to_path_buf(),
                 source,
-            })?;
-        file.write_all(bytes).map_err(|source| Error::Io {
-            path: temporary.clone(),
-            source,
-        })?;
-        file.sync_all().map_err(|source| Error::Io {
-            path: temporary.clone(),
-            source,
-        })?;
-        fs::hard_link(&temporary, path).map_err(|source| {
-            if source.kind() == std::io::ErrorKind::AlreadyExists {
-                Error::StalePlan(format!("{what} was created by another writer"))
-            } else {
-                Error::Io {
-                    path: path.to_path_buf(),
-                    source,
-                }
             }
-        })?;
-        #[cfg(unix)]
-        fs::File::open(directory)
-            .and_then(|directory| directory.sync_all())
-            .map_err(|source| Error::Io {
-                path: directory.to_path_buf(),
-                source,
-            })?;
-        Ok(())
-    })();
-    let _ = fs::remove_file(&temporary);
-    result
+        }
+    })
 }
 
 fn saved_view_hash(bytes: &[u8]) -> String {

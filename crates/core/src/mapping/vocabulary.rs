@@ -13,18 +13,6 @@ pub const SKOS: &str = "http://www.w3.org/2004/02/skos/core#";
 /// The IRI base for notes and predicates when the caller gives none.
 pub const DEFAULT_BASE: &str = "urn:notes:";
 
-pub(crate) fn percent_encode(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~' | b'/') {
-            out.push(byte as char);
-        } else {
-            out.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    out
-}
-
 /// Reads the optional `rdf_map` of every `.notes-app/schemes/*.json`: an object from predicate
 /// name to an absolute IRI, where a `skos:` prefix stands for the SKOS namespace. Files are
 /// read in name order. A predicate mapped to two different IRIs is refused rather than

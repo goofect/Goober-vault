@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -1994,26 +1994,12 @@ fn ensure_journal(path: &Path, initial: Option<&MigrationJournal>) -> Result<()>
         if bytes.len() as u64 > MAX_MIGRATION_JOURNAL_BYTES {
             return Err(Error::Catalog("migration journal exceeds 512 MiB".into()));
         }
-        let temporary = dir.join(format!(
-            ".{}.{}.tmp",
-            path.file_name().unwrap_or_default().to_string_lossy(),
-            uuid::Uuid::new_v4()
-        ));
-        let result = (|| {
-            let mut file = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&temporary)?;
-            file.write_all(&bytes)?;
-            file.sync_all()?;
-            match fs::hard_link(&temporary, path) {
-                Ok(()) => Ok(()),
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
-                Err(error) => Err(error),
+        match crate::write_token::write_new_atomic(path, &bytes) {
+            Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => {
+                return Err(io_error(path, error));
             }
-        })();
-        let _ = fs::remove_file(&temporary);
-        result.map_err(|source| io_error(path, source))?;
+            _ => {}
+        }
     }
     let metadata = fs::symlink_metadata(path).map_err(|source| io_error(path, source))?;
     if metadata.file_type().is_symlink() || !metadata.is_file() {
