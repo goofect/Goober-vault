@@ -112,7 +112,8 @@ export function Arrange() {
   const openLine = () => { const shown = openOf("line"); return shown && lines().get(shown.id); };
   const openFloat = () => { const shown = openOf("float") ?? openOf("motion"); return shown && floatOf(shown.id); };
   const more = () => { const shown = open(); return shown !== null && "more" in shown && shown.more === true; };
-  const showMore = () => setOpen((shown) => shown && (shown.kind === "space" || shown.kind === "line" || shown.kind === "float") ? { ...shown, more: !shown.more } : shown);
+  const showMore = () => setOpen((shown) => shown?.kind === "motion" ? { kind: floatOf(shown.id) ? "float" : "space", id: shown.id, more: true }
+    : shown && (shown.kind === "space" || shown.kind === "line" || shown.kind === "float") ? { ...shown, more: !shown.more } : shown);
 
   onMount(() => {
     const measure = () => {
@@ -654,7 +655,7 @@ export function Arrange() {
   };
 
   const motionAction = (what: { id: number; items: readonly Item[] }) => movesIn(what) && {
-    label: "Motion", icon: MotionIcon, tip: "How it appears and moves", pressed: openOf("motion") !== undefined,
+    label: "Motion", icon: MotionIcon, tip: "Motion: how it appears and moves", pressed: openOf("motion") !== undefined,
     press: () => setOpen(openOf("motion") ? { kind: floatOf(what.id) ? "float" : "space", id: what.id } : { kind: "motion", id: what.id }),
   };
   /** Under the piece where there is room, or else over it. */
