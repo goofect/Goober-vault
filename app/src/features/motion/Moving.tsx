@@ -78,7 +78,9 @@ export default function Moving(props: MovingProps) {
   /** One set of words on its way in, at rest or on its way out. */
   const Words = (own: { text: string; left: () => boolean; gone: () => void }) => {
     const copies = Array.from({ length: props.motion.path?.copies ?? 1 }, (_, index) => index);
-    const runs = copies.flatMap(() => split(own.text, props.draw ? "whole" : props.motion.parts));
+    // On a path a space is a part too, since each part is as far along as those before it are wide.
+    const runs = copies.flatMap(() => split(own.text, props.draw ? "whole" : props.motion.parts))
+      .map((run) => props.motion.path && "space" in run ? { parts: [" "] } : run);
     const texts = props.draw ? copies.map(() => "") : partsOf(runs);
     const bodies: HTMLElement[] = [];
     const said: HTMLElement[] = [];

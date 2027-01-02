@@ -2625,6 +2625,15 @@ A `heading`, `text`, `picture`, `line` or `ornament` panel MAY say how it moves:
 - **Basis:** INV-OPEN-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#motion)
 
+#### REQ-WRK-72: What moves can stand on a path, and repeat
+
+A piece that moves MAY stand on a path as large as the piece: a row, a column, a circle, an arch, a wave or a box. It MAY be there more than once. Its parts MUST stand on the path in their order, and a step MUST be able to take them along it. What goes past the end MUST come back at the start, and along a row or a column only once it is out of sight.
+
+- **Done when:** `path.test.ts`, "stands on a path, spaces and copies too" in `Moving.test.tsx` and "puts a piece on a path, and it goes round at once" in `MotionPanel.test.tsx` pass.
+- **Approval:** provisional
+- **Basis:** INV-OPEN-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#motion)
+
 ### EXT: Extensions and CLI
 
 #### REQ-EXT-01: Extensions run in a sandbox with limits
