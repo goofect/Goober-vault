@@ -2,7 +2,7 @@
 // shows it, and can make, every part of it (REQ-WRK-04, REQ-WRK-68).
 
 import type { LayoutButton, LayoutDocument, LayoutNode, LayoutPanelEntry } from "../../host";
-import { LABELS } from "../arrange/contents";
+import { tabWord } from "../arrange/contents";
 import defaultLayout from "./defaultLayout.json";
 import type { Keep } from "./fitSizes";
 
@@ -25,7 +25,7 @@ function node(raw: Raw, id: string): LayoutNode {
       ...(raw.keep ? { keep: raw.keep } : {}),
       panels: raw.tabs.map((panel) => {
         const kind = String(panel.kind);
-        return { follow_focus: false, ...panel, id: PANEL_IDS[kind] ?? `${id}-${kind}`, name: LABELS[kind], raw: panel } as unknown as LayoutPanelEntry;
+        return { follow_focus: false, ...panel, id: PANEL_IDS[kind] ?? `${id}-${kind}`, name: tabWord(kind), raw: panel } as unknown as LayoutPanelEntry;
       }),
     };
   }

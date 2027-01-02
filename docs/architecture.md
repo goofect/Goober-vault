@@ -167,7 +167,7 @@ Special cases:
 
 | Adding | Also touch |
 | --- | --- |
-| A panel kind | `core/src/layouts/`, `spec/schemas/layouts.schema.json`, `core/src/style_maker.rs`, `features/workspace/layoutProjection.ts`, `LayoutEditor.tsx`, `shell/panelContent.tsx`, `features/arrange/contents.ts`, the `data-panel-kind` row of [free-form-css.md](free-form-css.md#18-hooks-contract) |
+| A panel kind | `core/src/layouts/`, `spec/schemas/layouts.schema.json`, `core/src/style_maker.rs`, `features/workspace/shell/panelContent.tsx`, `features/arrange/contents.ts`, which the other lists of the UI read, the `data-panel-kind` row of [free-form-css.md](free-form-css.md#18-hooks-contract) |
 | A command | A place in `features/workspace/defaultLayout.json`, or an entry in `places.test.ts` that says where else it shows (`REQ-WRK-68`) |
 | A declared file format | A schema in `spec/schemas/`, fixtures in `spec/fixtures/` |
 | Markdown syntax | `spec/obsidian-syntax.json` (`spec/table-cells.json` for table rows): core and editor are both tested against it |

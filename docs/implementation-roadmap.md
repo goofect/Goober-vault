@@ -2190,7 +2190,7 @@ Protected rules MUST keep the workbench and command palette visible and line met
 
 The app MUST put the `data-part` and `data-panel-kind` hooks on its parts.
 
-- **Done when:** `styleHooks.test.tsx` passes, as does "names the dock and each tab that Dockview draws, for a person's own CSS" in `DockArea.test.tsx`.
+- **Done when:** `styleHooks.test.tsx` and `css_can_name_every_panel_kind_the_layout_schema_has` pass, as does "names the dock and each tab that Dockview draws, for a person's own CSS" in `DockArea.test.tsx`.
 - **Approval:** approved
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#look)
 
@@ -2292,9 +2292,9 @@ A control that shows a picture and no words MUST have an accessible name, and th
 
 #### REQ-WRK-35: The style panel is made of icons, and a theme styles the parts of the window
 
-The panel that changes a look MUST have its own place beside what it styles and MUST NOT cover it on a wide window. Its controls MUST be icons, each with a name that shows on hover and on focus and that a screen reader reads, and one control MUST be open at a time. A theme MUST be able to say how every space, the tabs, the status bar, and the menus look: text, text color, border, corners, and space inside, with colors of their own for dark. The theme editor (`REQ-WRK-55`) MUST offer these without editing a file. What a theme does not say about a part MUST look as before.
+The panel that changes a look MUST have its own place beside what it styles and MUST NOT cover it on a wide window. Its controls MUST be icons, each with a name that shows on hover and on focus and that a screen reader reads, and one control MUST be open at a time. In the panel and the theme editor, a key that belongs to an input method, and undo while a text box is typed in, MUST stay with the text. A theme MUST be able to say how every space, the tabs, the status bar, and the menus look: text, text color, border, corners, and space inside, with colors of their own for dark. The theme editor (`REQ-WRK-55`) MUST offer these without editing a file. What a theme does not say about a part MUST look as before.
 
-- **Done when:** "has a name for every picture, and one control open at a time" and "gives headings a typeface of their own, and puts graphics on the note" in `LookPanel.test.tsx`, "sets how one part of the window looks" in `ThemeEditor.test.tsx`, "flags what a theme says about parts of the window, so only those rules apply" in `apply.test.ts`, `styleHooks.test.tsx`, `a_theme_says_how_each_part_of_the_window_looks`, and `a_note_can_have_its_own_headings_and_graphics` pass.
+- **Done when:** "has a name for every picture, and one control open at a time", "gives headings a typeface of their own, and puts graphics on the note" and "leaves Ctrl+Z to a text box that is typed in" in `LookPanel.test.tsx`, "sets how one part of the window looks" and "leaves the keys of an input method to it" in `ThemeEditor.test.tsx`, "flags what a theme says about parts of the window, so only those rules apply" in `apply.test.ts`, `styleHooks.test.tsx`, `a_theme_says_how_each_part_of_the_window_looks`, and `a_note_can_have_its_own_headings_and_graphics` pass.
 - **Approval:** approved
 - **Basis:** INV-OPEN-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#the-parts-of-the-window)

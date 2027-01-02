@@ -439,6 +439,19 @@ describe("layout JSON editor", () => {
     expect(hostMock.layoutEditDraft).toHaveBeenCalledTimes(2);
   });
 
+  it("offers every panel kind, and starts one with what its kind needs", async () => {
+    openEditor();
+    treeItem("Tab group").click();
+    const kind = root.querySelector<HTMLSelectElement>("select[aria-label='New panel kind']")!;
+    kind.value = "ornament";
+    expect(kind.value).toBe("ornament");
+    kind.dispatchEvent(new Event("change", { bubbles: true }));
+    hostMock.layoutEditDraft.mockResolvedValueOnce({ raw_json: draftText(), changed: false });
+    actionButton("Add panel to group").click();
+    await vi.waitFor(() => expect(hostMock.layoutEditDraft).toHaveBeenCalledTimes(1));
+    expect(hostMock.layoutEditDraft.mock.calls[0][0].edit.panel).toEqual({ kind: "ornament", ornament: "burst" });
+  });
+
   it("merges a later tab group into the one before it", async () => {
     openEditor();
     const textarea = root.querySelector<HTMLTextAreaElement>("textarea")!;
