@@ -5,7 +5,7 @@ use super::*;
 use crate::free_form::STYLESHEET_PATH;
 use crate::looks::{
     BACKUP_PATH, LOOKS_PATH, LookChange, LookTarget, NoteLooks, change_looks, copy_look, looks_css,
-    move_blocks, read_looks, read_looks_file, read_stylesheet,
+    move_blocks, read_looks, read_looks_file, read_stylesheet, themes_named,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -21,6 +21,7 @@ impl VaultSession {
         let looks = read_looks(json.as_deref(), &css);
         Ok(NoteLooks {
             css: looks_css(&looks),
+            themes: themes_named(root, &looks),
             looks,
             notes: self
                 .shared
@@ -273,6 +274,38 @@ mod tests {
         let looks = session.set_note_look(&["Moved/Gamma.md"], None).unwrap();
         assert!(looks.notes.is_empty());
         assert_eq!(looks.looks.len(), 1, "the look itself stays");
+    }
+
+    #[test]
+    fn a_note_takes_a_theme_from_its_look_while_that_theme_loads() {
+        let Fixture { vault, session, .. } = &fixture();
+        let themes = vault.path().join(".notes-app/themes");
+        fs::create_dir_all(&themes).unwrap();
+        let file = themes.join("paper.tokens.json");
+        let text = r##"{"id":"paper","name":"Paper","tokens":{"--radius":"3px"}}"##;
+        fs::write(&file, text).unwrap();
+        session
+            .change_look(LookTarget::Note, "plain", &[set("theme", "paper")])
+            .unwrap();
+        let looks = session.set_note_look(&["Alpha.md"], Some("plain")).unwrap();
+        assert_eq!(looks.themes.len(), 1);
+        assert_eq!(looks.themes[0].css_variables["--radius"], "3px");
+        // The name of a theme is not CSS.
+        assert!(!looks.css.contains("theme:"), "{}", looks.css);
+        assert!(crate::looks::problems(vault.path()).is_empty());
+
+        fs::remove_file(&file).unwrap();
+        let looks = session.note_looks().unwrap();
+        assert!(looks.themes.is_empty());
+        assert_eq!(looks.looks[0].values[0].value, "paper", "the choice stays");
+        let found = crate::looks::problems(vault.path());
+        assert!(
+            found.len() == 1 && found[0].contains("\"paper\""),
+            "{found:?}"
+        );
+
+        fs::write(&file, text).unwrap();
+        assert_eq!(session.note_looks().unwrap().themes.len(), 1);
     }
 
     #[test]

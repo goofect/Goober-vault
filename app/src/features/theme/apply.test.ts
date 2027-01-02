@@ -6,7 +6,7 @@ import { createRoot } from "solid-js";
 import { render } from "solid-js/web";
 import { host, type ThemeLoad } from "../../host";
 import { onAppearanceChange } from "../../state/appearance";
-import { applyTheme, applyThemeForGeneration, dressOf, loadActiveTheme } from "./apply";
+import { applyTheme, applyThemeForGeneration, dressOf, loadActiveTheme, noteThemes, showNoteThemes } from "./apply";
 import { ThemeDiagnostics } from "./ThemeDiagnostics";
 import "../../styles/tokens.css";
 
@@ -20,6 +20,7 @@ const theme = (themeId: string | null, cssVariables: Record<string, string>): Th
 
 afterEach(() => {
   applyTheme(null);
+  showNoteThemes([]);
   vi.restoreAllMocks();
   document.getElementById("active-theme-tokens")?.remove();
   document.getElementById("editor-test-styles")?.remove();
@@ -97,6 +98,34 @@ describe("active theme application", () => {
 
     applyTheme(theme("paper", { "--accent": "#2b5b84" }));
     expect((document.getElementById("active-theme-tokens") as HTMLStyleElement).sheet!.cssRules[0]!.cssText).not.toContain("#101418");
+  });
+
+  it("draws a note's theme inside that note alone, each appearance's colors with the window's", () => {
+    applyTheme(theme("window", { "--accent": "#224466" }));
+    showNoteThemes([
+      { ...theme("paper", { "--radius": "3px", "--link-style": "text" }), light_css_variables: { "--surface-base": "#ffffff" }, dark_css_variables: { "--surface-base": "#101418" } },
+      theme("plain", {}),
+    ]);
+    expect([...noteThemes()]).toEqual([["paper", "link-style-text"], ["plain", ""]]);
+    // The window keeps its own theme and flags.
+    expect(document.documentElement.getAttribute("data-active-theme")).toBe("window");
+    expect(document.documentElement.dataset.materials).toBeUndefined();
+
+    const rules = () => {
+      const style = document.getElementById("note-theme-tokens") as HTMLStyleElement;
+      return [...(style.sheet!.cssRules[0] as CSSGroupingRule).cssRules].map((rule) => rule.cssText.replace(/\s+/g, " "));
+    };
+    const at = '\\[data-note-theme="paper"\\]';
+    for (const [rule, selector, value] of [
+      [0, `:root ${at}`, "--radius: 3px"],
+      [1, `:root\\[data-theme="light"\\] ${at}`, "--surface-base: #ffffff"],
+      [2, `@media \\(prefers-color-scheme: light\\) \\{ ?:root:not\\(\\[data-theme\\]\\) ${at}`, "--surface-base: #ffffff"],
+      [3, `:root\\[data-theme="dark"\\] ${at}`, "--surface-base: #101418"],
+    ] as const) {
+      expect(rules()[rule]).toMatch(new RegExp(`^${selector} \\{ ${value}`));
+    }
+    showNoteThemes([]);
+    expect([noteThemes().size, rules().length]).toEqual([0, 0]);
   });
 
   it("sets the error banner message color from its contrast token", () => {

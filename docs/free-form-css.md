@@ -216,6 +216,7 @@ These attributes are the supported way to select app parts. The build provides t
 | `data-scope-id` | The isolation attribute for view blocks, canvas cards, and extension widgets (D102) |
 | `data-style` | The space-separated style tags that visual rules put on an individual item (D155), on an open note and its row in the file tree also the note's look, and on a space the space's look. Select with `[data-style~="name"]`. The attribute is absent when an item has no tags. |
 | `data-look` | The note's look alone, on an open note and its row in the file tree. A look's CSS selects it, so that a rule's tag of the same name does not take the look. |
+| `data-note-theme` | The id of a note's own theme, on what wraps that open note ([details](spec/workbench-and-styling.md#a-look-for-one-note)). Absent while the note has the window's. Your CSS still applies inside it, and so does the window theme's own stylesheet |
 
 **Color names** (`REQ-WRK-56`). A theme file's name for a color works in either stylesheet, both to set it and to read it with `var()`:
 
