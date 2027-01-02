@@ -29,7 +29,7 @@ vi.mock("../../host/api/library", () => ({ libraryApi: libraryMock, LIBRARY_EVEN
 import { followLink, setState } from "../../state/vault";
 import { closeLibrary, libraryOpen, libraryTab, openLibrary, openReference, toggleLibrary } from "./state";
 import { LibraryDrawer } from "./LibraryDrawer";
-import { parseRef, refHref } from "./refs";
+import { parseRef } from "./refs";
 import { insertIntoEditor } from "./editorBridge";
 import { ReferencePanel } from "./ReferencePanel";
 import { ReaderPanel } from "./ReaderPanel";
@@ -77,11 +77,14 @@ afterEach(() => {
 });
 
 describe("ref links", () => {
-  it("encode like the Rust library and read back, also when already decoded", () => {
-    const href = refHref("reference-one", "topics/alpha one");
-    expect(href).toBe("ref:reference-one/topics/alpha%20one");
-    expect(parseRef(href)).toEqual({ workId: "reference-one", articleId: "topics/alpha one" });
-    expect(parseRef("ref:a/100% of alpha#lead")).toEqual({ workId: "a", articleId: "100% of alpha" });
+  it("are read like the core reads them, also when already decoded", () => {
+    const read = (href: string) => {
+      const target = parseRef(href);
+      return target && [target.work_id, target.article_id];
+    };
+    expect(read("ref:reference-one/topics/alpha%20one")).toEqual(["reference-one", "topics/alpha one"]);
+    expect(read("Ref:a/100% of%20alpha#lead")).toEqual(["a", "100% of alpha"]);
+    expect(read("ref:a/%FF%20alpha")).toEqual(["a", "%FF%20alpha"]);
     for (const other of ["https://example.org", "ref:", "ref:work", "refx:a/b"]) expect(parseRef(other)).toBeNull();
   });
 
@@ -176,7 +179,7 @@ describe("reader", () => {
     const root = document.createElement("div");
     document.body.append(root);
     cleanup = render(() => <ReaderPanel />, root);
-    openReference("ref:reference-one/topics/alpha%20one");
+    openReference({ work_id: "reference-one", article_id: "topics/alpha one" });
 
     await vi.waitFor(() => expect(root.querySelector("iframe")).not.toBeNull());
     expect(libraryMock.libraryArticle).toHaveBeenCalledWith("reference-one", "topics/alpha one");
@@ -211,7 +214,7 @@ describe("notes citing a work", () => {
     const root = document.createElement("div");
     document.body.append(root);
     cleanup = render(() => <ReaderPanel />, root);
-    openReference("ref:reference-one/alpha");
+    openReference({ work_id: "reference-one", article_id: "alpha" });
     await vi.waitFor(() => expect(root.querySelector(".library-citing")).not.toBeNull());
     expect(root.querySelector(".library-citing li")?.textContent).toBe("Group/Entry, line 3");
   });

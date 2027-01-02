@@ -1,31 +1,15 @@
-// `ref:<work>/<article>` links, written and read the same way as the Rust library
-// (`crates/library/src/sanitize.rs` `ref_href`, `citation.rs` `parse_ref`).
+// `ref:<work>/<article>` links, read the same way as the core
+// (`crates/core/src/markdown/citations.rs` `parse_ref_link`).
 
-export interface RefTarget {
-  workId: string;
-  articleId: string;
-}
-
-function encode(value: string): string {
-  let out = "";
-  for (const byte of new TextEncoder().encode(value)) {
-    const char = String.fromCharCode(byte);
-    out += /[A-Za-z0-9\-_.~/]/.test(char) ? char : `%${byte.toString(16).toUpperCase().padStart(2, "0")}`;
-  }
-  return out;
-}
+import type { RefTarget } from "../../host";
 
 function decode(value: string): string {
   try {
-    return decodeURIComponent(value);
-  } catch {
     // A link an editor already decoded may hold a bare `%`.
+    return decodeURIComponent(value.replace(/%(?![0-9a-f]{2})/gi, "%25"));
+  } catch {
     return value;
   }
-}
-
-export function refHref(workId: string, articleId: string): string {
-  return `ref:${encode(workId)}/${encode(articleId)}`;
 }
 
 export function parseRef(href: string): RefTarget | null {
@@ -34,7 +18,7 @@ export function parseRef(href: string): RefTarget | null {
   const rest = match[1].replace(/^\/+/, "").split("#")[0];
   const slash = rest.indexOf("/");
   if (slash <= 0) return null;
-  const workId = decode(rest.slice(0, slash));
-  const articleId = decode(rest.slice(slash + 1));
-  return workId && articleId ? { workId, articleId } : null;
+  const work_id = decode(rest.slice(0, slash));
+  const article_id = decode(rest.slice(slash + 1));
+  return work_id && article_id ? { work_id, article_id } : null;
 }

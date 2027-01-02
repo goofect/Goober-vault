@@ -1,45 +1,21 @@
 //! The move journal on disk, and the revision-checked writes it records.
 
-use std::fs::{self, File};
-use std::io::{self, Read, Write};
+use std::fs;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use uuid::Uuid;
 
 use crate::note::write_atomic;
 use crate::vault::is_note;
+use crate::write_token::replace_file;
 use crate::{Error, Result};
 
 use super::note_fs::{
     note_parents_match, open_note_file_at, open_note_parent, validated_note_path,
 };
 use super::{JOURNAL_PREFIX, JOURNAL_VERSION, MoveJournal, io_error};
-
-pub(super) fn atomic_journal_write(path: &Path, bytes: &[u8]) -> Result<()> {
-    let parent = path
-        .parent()
-        .ok_or_else(|| Error::Catalog("move journal has no parent folder".into()))?;
-    fs::create_dir_all(parent).map_err(|error| io_error(parent, error))?;
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_nanos())
-        .unwrap_or(0);
-    let temporary = parent.join(format!(".move-{}.{}.tmp", std::process::id(), nanos));
-    let result = (|| -> io::Result<()> {
-        let mut file = File::create(&temporary)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        fs::rename(&temporary, path)?;
-        crate::ops::sync_dir(parent);
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&temporary);
-    }
-    result.map_err(|error| io_error(path, error))
-}
 
 pub(super) fn journal_path(dir: &Path, move_id: &str) -> PathBuf {
     dir.join(format!("{JOURNAL_PREFIX}{move_id}.json"))
@@ -124,7 +100,7 @@ pub(super) fn save_journal(dir: &Path, journal: &MoveJournal) -> Result<()> {
         path: path.clone(),
         source: io::Error::other(error),
     })?;
-    atomic_journal_write(&path, &bytes)
+    replace_file(&path, &bytes).map_err(|error| io_error(&path, error))
 }
 
 pub(super) fn read_journals(dir: &Path) -> Result<Vec<(PathBuf, MoveJournal)>> {

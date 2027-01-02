@@ -327,6 +327,42 @@ fn a_property_line_after_an_empty_front_matter_block_belongs_to_its_block() {
 }
 
 #[test]
+fn a_fence_inside_a_text_value_does_not_end_the_front_matter() {
+    for newline in ["\n", "\r\n", "\r"] {
+        let note = |text: &str| text.replace('\n', newline);
+        let source = note("---\nnote: |\n  a\n  ---\n  b\nowner: Alpha\n---\nEntry.\n");
+        let metadata = extract_properties(&source, &analyze(&source), &["b0".into()]);
+        let keys = metadata
+            .properties
+            .iter()
+            .map(|property| property.key.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(keys, ["note", "owner"], "{source:?}");
+        let value = PropertyPatch::Add(Value::String("open".into()));
+        assert_eq!(
+            patched(&source, "status", value).unwrap(),
+            note("---\nnote: |\n  a\n  ---\n  b\nowner: Alpha\nstatus: open\n---\nEntry.\n")
+        );
+    }
+}
+
+#[test]
+fn text_the_parser_shows_as_body_holds_no_front_matter_properties() {
+    for source in [
+        "--- \nowner: Alpha\n---\nEntry.\n",
+        "---\nowner: Alpha\n--- \nEntry.\n",
+    ] {
+        let analysis = analyze(source);
+        assert!(analysis.frontmatter.is_none(), "{source:?}");
+        let ids = (0..analysis.blocks.len())
+            .map(|i| format!("b{i}"))
+            .collect::<Vec<_>>();
+        let metadata = extract_properties(source, &analysis, &ids);
+        assert!(metadata.properties.is_empty(), "{source:?}");
+    }
+}
+
+#[test]
 fn remove_takes_every_line_of_the_value() {
     let cases = [
         "---\ntags:\n  - a\n  - b\nother: 1\n---\nbody\n",

@@ -9,7 +9,8 @@ import { vaultLifecycle } from "./lifecycle";
 import { clearExtensions, refreshExtensions } from "../features/extensions/registry";
 import { deliverQueryDelta } from "../features/rules";
 import { loadActiveTheme } from "../features/theme/apply";
-import { isReferenceLink, openReference } from "../features/library/state";
+import { parseRef } from "../features/library/refs";
+import { openReference } from "../features/library/state";
 import { splitRelation } from "../features/editor/typedLink";
 import { setConceptCardRequest, setDefineRelationRequest, setDefineTypeRequest } from "../features/definitions/dialogState";
 import { refreshThemes } from "../features/theme/themeChoice";
@@ -449,8 +450,9 @@ async function showConcept(link: string): Promise<boolean> {
 export async function followLink(written: string, onMissing?: () => Promise<void> | void) {
   // A link value can still hold the relation it states: `supports:: Alpha` names Alpha.
   const { target } = splitRelation(written);
-  if (isReferenceLink(target)) {
-    openReference(target);
+  const article = parseRef(target);
+  if (article) {
+    openReference(article);
     return;
   }
   if (/^[^/:]+:/.test(target) && await showConcept(target)) return;

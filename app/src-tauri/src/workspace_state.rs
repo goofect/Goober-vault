@@ -2,11 +2,10 @@
 
 use notes_core::layouts::LayoutKeep;
 use std::collections::BTreeMap;
-use std::fs::{self, OpenOptions};
-use std::io::{Read, Write};
+use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Deserializer, Serialize};
 use ts_rs::TS;
@@ -26,7 +25,6 @@ const DEFAULT_ZOOM: u16 = 100;
 const MIN_WINDOW_SIDE: u32 = 200;
 const MAX_WINDOW_SIDE: u32 = 32_768;
 const MAX_WINDOW_COORDINATE: i32 = 65_536;
-static NEXT_TEMP: AtomicU64 = AtomicU64::new(1);
 
 pub type DockSizesByLayout = BTreeMap<String, BTreeMap<String, f64>>;
 /// The sizes in pixels that spaces were dragged to, by layout ID and space or dock ID.
@@ -563,18 +561,6 @@ fn read_state(path: &Path) -> HostResult<WorkspaceState> {
 }
 
 fn write_state(path: &Path, value: &WorkspaceState) -> HostResult<()> {
-    let parent = path.parent().ok_or_else(|| {
-        workspace_error(
-            "workspace_state_io",
-            "Workspace state has no app-data parent folder.".into(),
-        )
-    })?;
-    fs::create_dir_all(parent).map_err(|error| {
-        workspace_error(
-            "workspace_state_io",
-            format!("Could not create the workspace state folder: {error}"),
-        )
-    })?;
     match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
             return Err(workspace_error(
@@ -593,46 +579,15 @@ fn write_state(path: &Path, value: &WorkspaceState) -> HostResult<()> {
         Ok(_) => {}
     }
 
-    let serial = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
-    let temporary = parent.join(format!(
-        ".{FILE_NAME}.{}.{}.tmp",
-        std::process::id(),
-        serial
-    ));
-    let result = (|| {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary)
-            .map_err(|error| {
-                workspace_error(
-                    "workspace_state_io",
-                    format!("Could not create a workspace state update: {error}"),
-                )
-            })?;
-        let mut bytes = serde_json::to_vec_pretty(value)
-            .map_err(|error| workspace_error("workspace_state_invalid", error.to_string()))?;
-        bytes.push(b'\n');
-        file.write_all(&bytes)
-            .and_then(|()| file.sync_all())
-            .map_err(|error| {
-                workspace_error(
-                    "workspace_state_io",
-                    format!("Could not write workspace state: {error}"),
-                )
-            })?;
-        fs::rename(&temporary, path).map_err(|error| {
-            workspace_error(
-                "workspace_state_io",
-                format!("Could not replace workspace state: {error}"),
-            )
-        })?;
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&temporary);
-    }
-    result
+    let mut bytes = serde_json::to_vec_pretty(value)
+        .map_err(|error| workspace_error("workspace_state_invalid", error.to_string()))?;
+    bytes.push(b'\n');
+    notes_core::replace_file(path, &bytes).map_err(|error| {
+        workspace_error(
+            "workspace_state_io",
+            format!("Could not write workspace state: {error}"),
+        )
+    })
 }
 
 fn workspace_error(code: &'static str, message: String) -> HostError {

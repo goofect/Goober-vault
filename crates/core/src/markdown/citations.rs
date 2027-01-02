@@ -13,8 +13,12 @@ pub struct Citation {
 
 /// The work and article a `ref:` link points at. `None` for any other link.
 pub fn parse_ref_link(href: &str) -> Option<(String, String)> {
-    let rest = href.trim().strip_prefix("ref:")?.trim_start_matches('/');
-    let (work, article) = rest.split('#').next()?.split_once('/')?;
+    let (scheme, rest) = href.trim().split_once(':')?;
+    if !scheme.eq_ignore_ascii_case("ref") {
+        return None;
+    }
+    let rest = rest.trim_start_matches('/').split('#').next()?;
+    let (work, article) = rest.split_once('/')?;
     // Editors may hand over a link that was already decoded, so a stray `%` is kept.
     let (work, article) = (percent_decode(work), percent_decode(article));
     (!work.is_empty() && !article.is_empty()).then_some((work, article))

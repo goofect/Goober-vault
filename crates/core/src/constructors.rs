@@ -6,6 +6,8 @@ use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
+use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::char::is_combining_mark;
 
 /// A constructor recipe as declared by one schema. Template text stays literal until a
 /// later creation operation supplies its values.
@@ -110,20 +112,20 @@ impl ConstructorDefinition {
     }
 }
 
-fn slug(title: &str) -> String {
+/// A name in lower case, each run of characters that are not part of a word as one hyphen. An
+/// accent typed apart from its letter gives the same slug as the composed letter. Empty when
+/// the name has nothing to make one from.
+pub(crate) fn slug(name: &str) -> String {
     let mut slug = String::new();
-    let mut separator = false;
-    for character in title.chars() {
-        if character.is_alphanumeric() {
-            if separator && !slug.is_empty() {
-                slug.push('-');
-            }
-            slug.extend(character.to_lowercase());
-            separator = false;
-        } else {
-            separator = true;
+    for c in name.nfc().flat_map(char::to_lowercase) {
+        let in_word = !slug.is_empty() && !slug.ends_with('-');
+        if c.is_alphanumeric() || (in_word && is_combining_mark(c)) {
+            slug.push(c);
+        } else if in_word {
+            slug.push('-');
         }
     }
+    slug.truncate(slug.trim_end_matches('-').len());
     slug
 }
 

@@ -123,15 +123,8 @@ pub(crate) fn read_bounded(path: &Path, limit: u64) -> std::io::Result<Vec<u8>> 
 
 fn write_state(store: &Path, name: &str, value: &impl Serialize) -> Result<()> {
     let path = store.join(name);
-    std::fs::create_dir_all(store).map_err(io_error(&path))?;
-    let temporary = store.join(format!(".{name}.{}.tmp", uuid::Uuid::new_v4()));
     let bytes = serde_json::to_vec(value).expect("plain state serializes");
-    std::fs::write(&temporary, bytes)
-        .and_then(|()| std::fs::rename(&temporary, &path))
-        .map_err(|error| {
-            let _ = std::fs::remove_file(&temporary);
-            io_error(&path)(error)
-        })
+    crate::write_token::replace_file(&path, &bytes).map_err(io_error(&path))
 }
 
 pub fn read_switch(store: &Path) -> Switch {

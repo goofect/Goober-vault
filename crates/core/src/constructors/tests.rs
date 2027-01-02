@@ -274,3 +274,19 @@ fn unreadable_schema_file_is_reported_instead_of_returning_partial_choices() {
 
     assert!(error.to_string().contains("Alpha.schema.json"));
 }
+
+#[test]
+fn a_new_note_gets_the_same_file_name_however_its_accents_were_typed() {
+    let definition = constructor("Entry");
+    for (title, path) in [
+        ("Entre\u{301}e", "Entry/entr\u{e9}e.md"),
+        ("Entr\u{e9}e", "Entry/entr\u{e9}e.md"),
+        // A mark with no composed letter stays inside its word.
+        ("q\u{304}a One", "Entry/q\u{304}a-one.md"),
+        // A mark on a symbol goes with the symbol.
+        ("\u{26a0}\u{fe0f} Alpha", "Entry/alpha.md"),
+    ] {
+        assert_eq!(definition.render_note(title).unwrap().0, path, "{title:?}");
+    }
+    assert!(definition.render_note("\u{26a0}\u{fe0f}").is_err());
+}

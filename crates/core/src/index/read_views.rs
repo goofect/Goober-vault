@@ -804,7 +804,13 @@ where
                     break;
                 }
                 let value = saved_view_field_value(row, field);
-                if let Some(group) = groups.iter_mut().find(|group| group.value == value) {
+                if let Some(group) = groups
+                    .iter_mut()
+                    .find(|group| match (&group.value, &value) {
+                        (Some(group), Some(value)) => json_values_equal(group, value),
+                        (group, value) => group == value,
+                    })
+                {
                     group.entity_ids.push(row.entity_id.clone());
                 } else {
                     groups.push(crate::views::SavedViewGroup {

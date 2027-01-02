@@ -209,7 +209,6 @@ impl VaultSession {
             let directory = crate::migrate::spec_directory(vault.root())?;
             write_new_file(
                 &directory.join(format!("{id}.json")),
-                &directory,
                 "the rename",
                 &spec_bytes(id, &reviewed.from, &reviewed.to)?,
             )?;

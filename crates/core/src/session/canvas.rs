@@ -69,43 +69,28 @@ impl VaultSession {
         }
         let canvas = crate::graph::import_obsidian_canvas(text, &canonical_ids)
             .map_err(Error::InvalidQuery)?;
-        let base = canvas_view_id(name);
-        let mut attempt = 1;
-        loop {
-            let id = if attempt == 1 {
-                base.clone()
+        let view = crate::views::SavedViewSpec {
+            id: String::new(),
+            name: if name.trim().is_empty() {
+                "Canvas".into()
             } else {
-                format!("{base}-{attempt}")
-            };
-            let view = crate::views::SavedViewSpec {
-                id,
-                name: if name.trim().is_empty() {
-                    "Canvas".into()
-                } else {
-                    name.trim().to_owned()
-                },
-                kind: crate::views::SavedViewKind::Graph,
-                source: crate::views::SavedViewSource::Name("notes".into()),
-                fields: Vec::new(),
-                sort: Vec::new(),
-                group_by: None,
-                column_field: None,
-                tree: None,
-                edge_predicates: Vec::new(),
-                rules: Vec::new(),
-                on_drop: None,
-                on_connect: None,
-                lens: None,
-                canvas: canvas.clone(),
-            };
-            match self.save_saved_view(crate::views::SavedViewSaveRequest {
-                view,
-                expected_hash: None,
-            }) {
-                Err(Error::StalePlan(_)) if attempt < 100 => attempt += 1,
-                result => return result,
-            }
-        }
+                name.trim().to_owned()
+            },
+            kind: crate::views::SavedViewKind::Graph,
+            source: crate::views::SavedViewSource::Name("notes".into()),
+            fields: Vec::new(),
+            sort: Vec::new(),
+            group_by: None,
+            column_field: None,
+            tree: None,
+            edge_predicates: Vec::new(),
+            rules: Vec::new(),
+            on_drop: None,
+            on_connect: None,
+            lens: None,
+            canvas,
+        };
+        self.save_new_view(view, Some(name), "canvas")
     }
 
     /// Exports a canvas view as Obsidian JSON Canvas into a new `.canvas` file at the vault
@@ -250,23 +235,6 @@ impl VaultSession {
             hash: saved_view_hash(&bytes),
         })
     }
-}
-
-/// A saved-view ID from a canvas name: letters, digits, `-` and `_`, at most 64 characters.
-fn canvas_view_id(name: &str) -> String {
-    let mut id: String = name
-        .trim()
-        .chars()
-        .map(|character| {
-            if character.is_ascii_alphanumeric() || matches!(character, '-' | '_') {
-                character.to_ascii_lowercase()
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    id = id.trim_matches('-').chars().take(64).collect();
-    if id.is_empty() { "canvas".into() } else { id }
 }
 
 /// A file name stem from a view's name, with characters that are not safe in a file name

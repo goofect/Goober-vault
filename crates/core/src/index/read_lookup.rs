@@ -427,11 +427,7 @@ where
                 )
                 .optional()?;
             let value = property.and_then(|(value_type, text, number, json)| {
-                if value_type == "number" {
-                    number.map(Value::Number)
-                } else {
-                    relation_property_value(&value_type, text, json)
-                }
+                stored_value(&value_type, text, number, json)
             });
             let value = match value {
                 Some(value) => Some(value),
@@ -453,6 +449,7 @@ where
             if let Some(value) = value {
                 let value = match value {
                     Value::String(value) => value,
+                    value if is_catalog_unset_value(&value) => continue,
                     value => value.to_string(),
                 };
                 values.push(format!("{key}: {value}"));
@@ -470,7 +467,23 @@ where
     /// that start with it first, then shorter names.
     pub fn suggest_links(&self, query: &str, limit: usize) -> Result<Vec<LinkSuggestion>> {
         let q = query.trim().to_lowercase();
-        let prefix = format!("{}%", like_escape(&q));
+        let notes = self.suggest_notes(&q, limit, "", &[], &[])?;
+        let concepts = self.suggest_concepts(&q, limit)?;
+        Ok(merge_suggestions(notes, concepts, &q, limit))
+    }
+
+    /// The notes that match the lowercased `q`. Those of a schema in `range` only, when it
+    /// names any, and those whose values for `keys` equal the values of `current` (a file ID)
+    /// first.
+    fn suggest_notes(
+        &self,
+        q: &str,
+        limit: usize,
+        current: &str,
+        keys: &[String],
+        range: &[String],
+    ) -> Result<Vec<LinkSuggestion>> {
+        let prefix = format!("{}%", like_escape(q));
         // Every typed word must be found, in the name or in the folders above it.
         let mut patterns: Vec<String> = q
             .split_whitespace()
@@ -504,6 +517,51 @@ where
         // An alias is offered only when it matched itself, not just the note's folder.
         let alias_itself = each(&|at| like("a.key", at), " OR ");
         let label = each(&|at| like("lower(l.label)", at), " AND ");
+        let mut values: Vec<rusqlite::types::Value> = vec![prefix.into(), (limit as i64).into()];
+        values.extend(patterns.into_iter().map(Into::into));
+        let mut policy_order = String::new();
+        if !keys.is_empty() {
+            values.push(current.to_string().into());
+            let current = values.len();
+            let mut terms = Vec::with_capacity(keys.len());
+            for key in keys {
+                values.push(key.clone().into());
+                let position = values.len();
+                terms.push(format!(
+                    "EXISTS(
+                   SELECT 1 FROM properties candidate_value
+                   JOIN properties current_value
+                     ON current_value.file_id=?{current}
+                    AND current_value.scope_id=current_value.file_id
+                    AND current_value.key=candidate_value.key COLLATE NOCASE
+                   WHERE candidate_value.file_id=suggestions.file_id
+                     AND candidate_value.scope_id=candidate_value.file_id
+                     AND candidate_value.key=?{position} COLLATE NOCASE
+                     AND candidate_value.conflict=0 AND current_value.conflict=0
+                     AND candidate_value.value_type=current_value.value_type
+                     AND candidate_value.value_text IS current_value.value_text
+                     AND candidate_value.value_num IS current_value.value_num
+                     AND candidate_value.value_int IS current_value.value_int
+                     AND candidate_value.value_json IS current_value.value_json)"
+                ));
+            }
+            policy_order = format!("({}) DESC,", terms.join(" AND "));
+        }
+        let mut range_filter = String::new();
+        if !range.is_empty() {
+            let first = values.len() + 1;
+            values.extend(range.iter().cloned().map(Into::into));
+            let positions: Vec<String> =
+                (first..=values.len()).map(|at| format!("?{at}")).collect();
+            range_filter = format!(
+                "WHERE EXISTS (
+                   SELECT 1 FROM schema_matches candidate_schema
+                   WHERE candidate_schema.file_id=suggestions.file_id
+                     AND candidate_schema.schema_id IN ({})
+                 )",
+                positions.join(",")
+            );
+        }
         let sql = format!(
             "SELECT suggestions.file_id,suggestions.path,suggestions.title,suggestions.alias,
                     suggestions.alias IS NOT NULL AND (
@@ -525,12 +583,12 @@ where
                JOIN files f ON f.file_id = e.file_id
                WHERE l.origin <> 'frontmatter' AND {label}
              ) suggestions
-             ORDER BY key LIKE ?1 ESCAPE '\\' DESC, length(key), key, path
+             {range_filter}
+             ORDER BY {policy_order}
+                      key LIKE ?1 ESCAPE '\\' DESC, length(key), key, path
              LIMIT ?2"
         );
         let mut stmt = self.conn.prepare_cached(&sql)?;
-        let mut values: Vec<rusqlite::types::Value> = vec![prefix.into(), (limit as i64).into()];
-        values.extend(patterns.into_iter().map(Into::into));
         let rows = stmt.query_map(rusqlite::params_from_iter(values), |r| {
             Ok((
                 r.get::<_, String>(0)?,
@@ -542,8 +600,7 @@ where
         })?;
         let rows = rows.collect::<rusqlite::Result<Vec<_>>>()?;
         drop(stmt);
-        let notes = rows
-            .into_iter()
+        rows.into_iter()
             .map(|(file_id, path, title, alias, colliding_alias)| {
                 Ok(LinkSuggestion {
                     path,
@@ -555,9 +612,7 @@ where
                     concept: None,
                 })
             })
-            .collect::<Result<Vec<_>>>()?;
-        let concepts = self.suggest_concepts(&q, limit)?;
-        Ok(merge_suggestions(notes, concepts, &q, limit))
+            .collect()
     }
 
     /// Declared concepts whose label contains `query`, one row per
@@ -706,115 +761,8 @@ where
         if keys.is_empty() && range.is_empty() {
             return self.suggest_links(query, limit);
         }
-
-        let normalized = query.trim().to_lowercase();
-        let pattern = format!("%{}%", like_escape(&normalized));
-        let prefix = format!("{}%", like_escape(&normalized));
-        let mut arguments = vec![
-            rusqlite::types::Value::Text(pattern),
-            rusqlite::types::Value::Text(prefix),
-            rusqlite::types::Value::Text(current_note.to_string()),
-        ];
-        let mut policy_terms = Vec::with_capacity(keys.len());
-        for key in keys {
-            let position = arguments.len() + 1;
-            arguments.push(rusqlite::types::Value::Text(key));
-            policy_terms.push(format!(
-                "EXISTS(
-                   SELECT 1 FROM properties candidate_value
-                   JOIN properties current_value
-                     ON current_value.file_id=current.file_id
-                    AND current_value.scope_id=current_value.file_id
-                    AND current_value.key=candidate_value.key COLLATE NOCASE
-                   WHERE candidate_value.file_id=candidate.file_id
-                     AND candidate_value.scope_id=candidate_value.file_id
-                     AND candidate_value.key=?{position} COLLATE NOCASE
-                     AND candidate_value.conflict=0 AND current_value.conflict=0
-                     AND candidate_value.value_type=current_value.value_type
-                     AND candidate_value.value_text IS current_value.value_text
-                     AND candidate_value.value_num IS current_value.value_num
-                     AND candidate_value.value_int IS current_value.value_int
-                     AND candidate_value.value_json IS current_value.value_json)"
-            ));
-        }
-        let policy_match = if policy_terms.is_empty() {
-            "1".to_string()
-        } else {
-            policy_terms.join(" AND ")
-        };
-        let policy_order = if policy_terms.is_empty() {
-            String::new()
-        } else {
-            format!("CASE WHEN ({policy_match}) THEN 1 ELSE 0 END DESC,")
-        };
-        let range_filter = if range.is_empty() {
-            String::new()
-        } else {
-            let mut positions = Vec::with_capacity(range.len());
-            for schema in range {
-                let position = arguments.len() + 1;
-                arguments.push(rusqlite::types::Value::Text(schema.clone()));
-                positions.push(format!("?{position}"));
-            }
-            format!(
-                "WHERE EXISTS (
-                   SELECT 1 FROM schema_matches candidate_schema
-                   WHERE candidate_schema.file_id=candidate.file_id
-                     AND candidate_schema.schema_id IN ({})
-                 )",
-                positions.join(",")
-            )
-        };
-        let limit_position = arguments.len() + 1;
-        arguments.push(rusqlite::types::Value::Integer(limit as i64));
-        let sql = format!(
-            "SELECT suggestions.file_id,suggestions.path,suggestions.title,suggestions.alias,
-                    suggestions.alias IS NOT NULL AND (
-                      SELECT COUNT(DISTINCT other.file_id) FROM aliases other
-                      WHERE other.key=suggestions.alias_key
-                    )>1
-             FROM (
-               SELECT f.file_id AS file_id,f.path,f.title,NULL AS alias,f.title_key AS key,
-                      NULL AS alias_key FROM files f
-               WHERE f.title_key LIKE ?1 ESCAPE '\\'
-               UNION ALL
-               SELECT f.file_id AS file_id,f.path,f.title,a.alias,a.key,a.key AS alias_key
-               FROM aliases a JOIN files f ON f.file_id=a.file_id
-               WHERE a.key LIKE ?1 ESCAPE '\\'
-             ) suggestions
-             JOIN files candidate ON candidate.path=suggestions.path
-             JOIN files current ON current.path=?3
-             {range_filter}
-             ORDER BY {policy_order}
-                      suggestions.key LIKE ?2 ESCAPE '\\' DESC,
-                      length(suggestions.key),suggestions.key,suggestions.path
-             LIMIT ?{limit_position}"
-        );
-        let mut stmt = self.conn.prepare(&sql)?;
-        let rows = stmt.query_map(rusqlite::params_from_iter(arguments.iter()), |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, Option<String>>(3)?,
-                row.get::<_, bool>(4)?,
-            ))
-        })?;
-        let rows = rows.collect::<rusqlite::Result<Vec<_>>>()?;
-        drop(stmt);
-        rows.into_iter()
-            .map(|(file_id, path, title, alias, colliding_alias)| {
-                Ok(LinkSuggestion {
-                    path,
-                    title: title.clone(),
-                    alias,
-                    label: colliding_alias
-                        .then(|| self.alias_completion_label(&file_id, &title))
-                        .transpose()?,
-                    concept: None,
-                })
-            })
-            .collect()
+        let q = query.trim().to_lowercase();
+        self.suggest_notes(&q, limit, &file_id, &keys, range)
     }
 
     /// The headings and block IDs of one note, in order, for `[[Note#` and `[[Note#^`.
