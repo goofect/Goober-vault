@@ -8,7 +8,6 @@ use serde_json::Value;
 use ts_rs::TS;
 
 mod arrange;
-mod directory;
 mod edit;
 mod ordered;
 mod parse;
@@ -16,7 +15,6 @@ mod parse_panel;
 mod registry;
 mod tree_edits;
 
-pub(crate) use directory::{ensure_app_directory, ensure_layout_directory, layout_directory};
 pub use edit::{apply_layout_edit, apply_layout_maker_edit, validate_layout_text};
 pub(crate) use ordered::check_unique_members;
 pub use parse::{parse_layout, safe_layout_id};
@@ -27,6 +25,8 @@ pub use registry::{
 
 pub const CURRENT_LAYOUT_FORMAT: u64 = 2;
 
+/// Where the vault keeps its layouts.
+pub(crate) const FOLDER: &str = ".notes-app/layouts";
 pub const MAX_LAYOUT_BYTES: u64 = 1_048_576;
 
 pub const MAX_LAYOUT_DEPTH: usize = 32;

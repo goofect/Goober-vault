@@ -54,6 +54,25 @@ fn loads_valid_views_and_keeps_malformed_specs_as_diagnostics() {
     assert_eq!(registry.diagnostics[0].code, "view_invalid_json");
 }
 
+#[cfg(unix)]
+#[test]
+fn views_behind_a_linked_app_folder_are_reported_and_left_out() {
+    let root = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    fs::create_dir(outside.path().join("views")).unwrap();
+    fs::write(
+        outside.path().join("views/alpha.json"),
+        r#"{"id":"alpha","name":"Alpha","kind":"table","source":"notes"}"#,
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(outside.path(), root.path().join(".notes-app")).unwrap();
+
+    let registry = SavedViewRegistry::load(root.path());
+    assert!(registry.views.is_empty());
+    assert_eq!(registry.diagnostics[0].path, ".notes-app/views");
+    assert_eq!(registry.diagnostics[0].code, "view_directory_unsafe");
+}
+
 #[test]
 fn graph_view_loads_canonical_positions_and_keeps_invalid_graphs_diagnostic() {
     let root = tempfile::tempdir().unwrap();

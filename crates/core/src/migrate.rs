@@ -9,7 +9,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use ts_rs::TS;
 
-use crate::catalog::{AppPropertyEntry, AppPropertyState, BlockFingerprint, Catalog};
+use crate::catalog::{
+    AppPropertyEntry, AppPropertyState, BlockFingerprint, Catalog, checked_vault_dir,
+};
 use crate::markdown::analyze;
 use crate::metadata::{
     ExtractedProperty, PropertyOrigin, PropertyPatch, PropertyTarget, PropertyType, SchemaRegistry,
@@ -21,7 +23,7 @@ use crate::vault::{EntryKind, Vault};
 use crate::{Error, Result};
 
 mod rename;
-pub(crate) use rename::{NAME_LISTS, NAMES, preview, spec_directory};
+pub(crate) use rename::{NAME_LISTS, NAMES, preview};
 
 const JOURNAL_VERSION: u32 = 1;
 const MAX_MIGRATION_SPEC_BYTES: u64 = 1024 * 1024;
@@ -424,19 +426,10 @@ fn schema_id(path: &str, value: &Value) -> String {
 }
 
 fn safe_schema_files(root: &Path) -> Result<Vec<SchemaFile>> {
-    if !safe_dir(root, ".notes-app")? {
-        return Ok(Vec::new());
-    }
     let relative_dir = ".notes-app/schemas";
-    let dir = root.join(relative_dir);
-    let metadata = match fs::symlink_metadata(&dir) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(source) => return Err(io_error(&dir, source)),
+    let Some(dir) = checked_vault_dir(root, Path::new(relative_dir))? else {
+        return Ok(Vec::new());
     };
-    if metadata.file_type().is_symlink() || !metadata.is_dir() {
-        return Err(invalid(format!("{} must be a real folder", dir.display())));
-    }
     let entries = fs::read_dir(&dir).map_err(|source| io_error(&dir, source))?;
     let mut paths = Vec::new();
     for entry in entries {
@@ -1457,25 +1450,6 @@ fn diff_patch(before: &str, after: &str) -> Vec<MigrationPatch> {
     }]
 }
 
-fn safe_dir(root: &Path, relative: &str) -> Result<bool> {
-    let mut path = root.to_path_buf();
-    for component in Path::new(relative).components() {
-        let std::path::Component::Normal(component) = component else {
-            return Err(invalid("migration directory path is not relative"));
-        };
-        path.push(component);
-        match fs::symlink_metadata(&path) {
-            Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
-                return Err(invalid(format!("{} must be a real folder", path.display())));
-            }
-            Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-            Err(source) => return Err(io_error(&path, source)),
-        }
-    }
-    Ok(true)
-}
-
 fn config_changes(root: &Path, spec: &MigrationSpec) -> Result<ConfigChangePlan> {
     let mut changed = BTreeMap::new();
     let mut skipped = Vec::new();
@@ -1546,7 +1520,7 @@ fn config_changes(root: &Path, spec: &MigrationSpec) -> Result<ConfigChangePlan>
             }
         }
     }
-    let _ = safe_dir(root, ".notes-app/migrations")?;
+    checked_vault_dir(root, Path::new(".notes-app/migrations"))?;
     dependencies.sort();
     skipped.sort_by(|left, right| {
         left.path

@@ -201,7 +201,7 @@ impl VaultSession {
         let _save = self.shared.save_lock.lock().unwrap();
         let path = crate::views::SavedViewSpec::path_in(&self.shared.root, view_id)
             .map_err(Error::InvalidQuery)?;
-        saved_view_directory(&self.shared.root, false)?;
+        crate::catalog::checked_vault_dir(&self.shared.root, Path::new(crate::views::FOLDER))?;
         let old_bytes = saved_view_file(&path)?;
         if saved_view_hash(&old_bytes) != expected_hash {
             return Err(Error::StalePlan(format!(

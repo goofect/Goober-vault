@@ -182,9 +182,9 @@ use anchors::*;
 use app_properties::*;
 #[allow(unused_imports)]
 use block_identities::*;
-pub(crate) use catalog_files::ensure_vault_dir;
 #[allow(unused_imports)]
 use catalog_files::*;
+pub(crate) use catalog_files::{checked_vault_dir, ensure_vault_dir};
 #[allow(unused_imports)]
 use catalog_open::*;
 #[allow(unused_imports)]

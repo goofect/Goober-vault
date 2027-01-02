@@ -5061,3 +5061,21 @@ fn ids_minted_as_device_and_counter_are_read_beside_new_ones() {
         Some(Value::from("ready"))
     );
 }
+
+#[test]
+fn two_writers_can_make_the_same_app_folder_at_once() {
+    let folder = Path::new(".notes-app/schemas/.versions");
+    for _ in 0..200 {
+        let root = tempfile::tempdir().unwrap();
+        let start = std::sync::Barrier::new(4);
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    start.wait();
+                    ensure_vault_dir(root.path(), folder).unwrap();
+                });
+            }
+        });
+        assert!(root.path().join(folder).is_dir());
+    }
+}

@@ -3,15 +3,15 @@
 
 use std::fs;
 use std::ops::Range;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde_json::{Map, Value};
 
 use super::{
-    MAX_MIGRATION_CONFIG_BYTES, MigrationReport, SchemaFile, build_journal, data_dir,
-    ensure_real_directory, io_error, parse_spec, read_app_file, rename_object_key, safe_dir,
+    MAX_MIGRATION_CONFIG_BYTES, MigrationReport, SchemaFile, build_journal, data_dir, io_error,
+    parse_spec, read_app_file, rename_object_key,
 };
-use crate::catalog::Catalog;
+use crate::catalog::{Catalog, checked_vault_dir};
 use crate::markdown::{Analysis, split_relation};
 use crate::metadata::ExtractedProperty;
 use crate::vault::Vault;
@@ -157,12 +157,11 @@ pub(super) fn rename_mapped_terms(
     to: &str,
     docs: &mut Vec<SchemaFile>,
 ) -> Result<()> {
-    if !safe_dir(root, ".notes-app")? {
+    if checked_vault_dir(root, Path::new(".notes-app"))?.is_none() {
         return Ok(());
     }
     let mut paths = vec![(crate::mapping::MAPPING_PATH.to_string(), "properties")];
-    if safe_dir(root, ".notes-app/schemes")? {
-        let dir = root.join(".notes-app/schemes");
+    if let Some(dir) = checked_vault_dir(root, Path::new(".notes-app/schemes"))? {
         for entry in fs::read_dir(&dir).map_err(|source| io_error(&dir, source))? {
             let entry = entry.map_err(|source| io_error(&dir, source))?;
             let name = entry.file_name().to_string_lossy().into_owned();
@@ -214,14 +213,4 @@ pub(crate) fn preview(
         .map(|change| (change.path, change.before, change.after))
         .collect();
     Ok((journal.report, texts))
-}
-
-/// The folder migration specs are written in, made if it is missing.
-pub(crate) fn spec_directory(root: &Path) -> Result<PathBuf> {
-    let mut directory = root.to_path_buf();
-    for name in [".notes-app", "migrations"] {
-        directory.push(name);
-        ensure_real_directory(&directory, true)?;
-    }
-    Ok(directory)
 }

@@ -137,7 +137,7 @@ impl VaultSession {
                     if file != format!("{id}.schema.json") || !safe_type_id(&id) {
                         return Err(Error::InvalidQuery(TYPE_NAME_RULE.into()));
                     }
-                    crate::layouts::ensure_app_directory(&self.shared.root, Some("schemas"))?;
+                    crate::catalog::ensure_vault_dir(&self.shared.root, Path::new(FOLDER))?;
                     let what = format!("the schema '{id}'");
                     write_new_file(&path, &what, text.as_bytes())?;
                 }

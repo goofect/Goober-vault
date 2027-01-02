@@ -9,7 +9,8 @@ pub(super) fn io_error(path: &Path, source: io::Error) -> Error {
     }
 }
 
-pub(super) fn checked_vault_dir(root: &Path, relative: &Path) -> Result<Option<PathBuf>> {
+/// A folder inside the vault, or nothing when it is missing. A link on the way there is refused.
+pub(crate) fn checked_vault_dir(root: &Path, relative: &Path) -> Result<Option<PathBuf>> {
     let mut current = root.to_path_buf();
     for component in relative.components() {
         let std::path::Component::Normal(name) = component else {
@@ -33,30 +34,24 @@ pub(super) fn checked_vault_dir(root: &Path, relative: &Path) -> Result<Option<P
     Ok(Some(current))
 }
 
+/// A folder inside the vault, made when it is missing. Another writer may make it first.
 pub(crate) fn ensure_vault_dir(root: &Path, relative: &Path) -> Result<PathBuf> {
-    let mut current = root.to_path_buf();
+    let mut made = PathBuf::new();
     for component in relative.components() {
-        let std::path::Component::Normal(name) = component else {
-            return Err(Error::Catalog(
-                "catalog path must stay inside the vault".into(),
-            ));
-        };
-        current.push(name);
-        match fs::symlink_metadata(&current) {
-            Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
-                return Err(Error::Catalog(format!(
-                    "{} must be a real folder",
-                    current.display()
-                )));
+        made.push(component);
+        if checked_vault_dir(root, &made)?.is_some() {
+            continue;
+        }
+        let path = root.join(&made);
+        match fs::create_dir(&path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                checked_vault_dir(root, &made)?;
             }
-            Ok(_) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                fs::create_dir(&current).map_err(|e| io_error(&current, e))?;
-            }
-            Err(error) => return Err(io_error(&current, error)),
+            Err(error) => return Err(io_error(&path, error)),
         }
     }
-    Ok(current)
+    Ok(root.join(relative))
 }
 
 /// Creates a complete initial device state without exposing a partial file.
