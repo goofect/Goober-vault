@@ -1,7 +1,11 @@
-// The small part of Arrange that loads at startup: whether it is open. The view loads on demand.
+// The small part of Arrange that loads at startup: its name, and whether it is open. The view loads on
+// demand. Code and files call it Arrange, as the command `layout.arrange` and the status item do.
 
 import { createSignal } from "solid-js";
 import { state } from "../../state/vault";
+
+/** What people read wherever Arrange is named. */
+export const LAYOUT_EDITOR = "Layout editor";
 
 const [open, setOpen] = createSignal(false);
 

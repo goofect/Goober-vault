@@ -56,6 +56,6 @@ describe("drawn pieces", () => {
     dispose!();
 
     const none = show(() => <PicturePiece image="" cover={false} />);
-    expect(none().textContent).toBe("Choose a picture in Arrange.");
+    expect(none().textContent).toBe("Choose a picture in the Layout editor.");
   });
 });
