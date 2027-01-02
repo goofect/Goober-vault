@@ -1,5 +1,5 @@
 /* The row of open notes, above the bar over the note. Colors come from the app's tokens. */
-@layer components {
+@layer shell {
   .note-tabs { display: flex; flex: none; overflow-x: auto; gap: var(--space); padding: var(--space) calc(3 * var(--space)) 0; border-bottom: var(--border-width) solid var(--border-subtle); scrollbar-width: thin; }
   .note-tab { display: flex; flex: 0 1 calc(48 * var(--space)); min-width: calc(24 * var(--space)); align-items: center; border: var(--border-width) solid transparent; border-bottom: 0; border-radius: var(--radius-small) var(--radius-small) 0 0; color: var(--text-secondary); }
   .note-tab[data-front] { border-color: var(--border-subtle); color: var(--text-primary); font-weight: 600; }

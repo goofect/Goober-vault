@@ -1,14 +1,16 @@
-.trash-list { flex: 1; min-height: 0; margin: 0; padding: 0; overflow: auto; list-style: none; }
-.trash-list li { display: flex; align-items: center; gap: calc(2 * var(--space)); min-height: var(--row-height); padding-inline: calc(2 * var(--space)); border-radius: var(--radius-small); }
-.trash-list li:hover { background: var(--surface-hover); }
-.trash-list .icon { flex: none; color: var(--text-secondary); }
-.trash-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.trash-place { flex: 1; min-width: 0; overflow: hidden; color: var(--text-secondary); text-align: end; text-overflow: ellipsis; white-space: nowrap; }
-.trash-outcome { margin: 0; overflow-wrap: anywhere; }
-.trash-outcome:empty { display: none; }
+@layer shell {
+  .trash-list { flex: 1; min-height: 0; margin: 0; padding: 0; overflow: auto; list-style: none; }
+  .trash-list li { display: flex; align-items: center; gap: calc(2 * var(--space)); min-height: var(--row-height); padding-inline: calc(2 * var(--space)); border-radius: var(--radius-small); }
+  .trash-list li:hover { background: var(--surface-hover); }
+  .trash-list .icon { flex: none; color: var(--text-secondary); }
+  .trash-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .trash-place { flex: 1; min-width: 0; overflow: hidden; color: var(--text-secondary); text-align: end; text-overflow: ellipsis; white-space: nowrap; }
+  .trash-outcome { margin: 0; overflow-wrap: anywhere; }
+  .trash-outcome:empty { display: none; }
 
-[data-dialog="trash"] { width: min(36rem, 92vw); height: 60vh; }
-[data-dialog="trash"][open] { display: flex; flex-direction: column; }
-[data-dialog="trash"] .side-panel { flex: 1; }
-.trash-head { display: flex; align-items: center; justify-content: space-between; }
-.trash-head h2 { margin: 0; }
+  [data-dialog="trash"] { width: min(36rem, 92vw); height: 60vh; }
+  [data-dialog="trash"][open] { display: flex; flex-direction: column; }
+  [data-dialog="trash"] .side-panel { flex: 1; }
+  .trash-head { display: flex; align-items: center; justify-content: space-between; }
+  .trash-head h2 { margin: 0; }
+}

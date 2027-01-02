@@ -53,7 +53,7 @@ export function CoverageDialog() {
             <ul class="definition-list">
               <For each={coverage.left_out}>{(line) => <li>{line}</li>}</For>
             </ul>
-            <div class="definition-actions">
+            <div class="dialog-actions">
               <button type="button" onClick={() => dialog.close()}>Close</button>
             </div>
           </>

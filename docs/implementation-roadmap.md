@@ -1743,9 +1743,9 @@ A list row, tree row or board card MUST NOT repeat the note's name, and shows it
 
 #### REQ-VUE-27: A linking note shows the line that links
 
-Each note in the links list MUST show the first line in it that links here, without its Markdown brackets, with the linked name marked. When no note links here the list MUST take no room and no focus, and a click on the blank page under a note's text MUST put the cursor at the end of the text.
+Each note in the links list MUST show the first line in it that links here, without its Markdown brackets, with the linked name marked. When no note links here the list MUST take no room and no focus, and a click on the blank page under a note's text MUST put the cursor at the end of the text. When the links are read again the list MUST stay where it was scrolled.
 
-- **Done when:** The tests "shows the line that links, with the link marked, reading each note once", "keeps an explicit empty state when no source links are present" and "puts the cursor at the end of the text on a click below it, but not beside it" pass.
+- **Done when:** The tests "shows the line that links, with the link marked, reading each note once", "stays where it was scrolled when the index changes, and follows the arrow keys", "keeps an explicit empty state when no source links are present" and "puts the cursor at the end of the text on a click below it, but not beside it" pass.
 - **Approval:** provisional
 - **Detail:** [Queries and views](spec/queries-and-views.md#linking-notes)
 
@@ -2163,9 +2163,9 @@ Styles for view blocks and canvas cards MUST NOT leak between scopes, with or wi
 
 #### REQ-WRK-19: Custom CSS is filtered before use
 
-`free-form.css`, and the stylesheet the chosen theme brings as `themes/<id>.css`, MUST reach the renderer only as text the core has parsed and filtered, with every remote address removed, and a file over 256 KiB MUST be skipped whole. Where both speak, `free-form.css` MUST win. A theme's file that cannot be used MUST be reported by its own path and left out without holding back `free-form.css`.
+`free-form.css`, and the stylesheet the chosen theme brings as `themes/<id>.css`, MUST reach the renderer only as text the core has parsed and filtered, with every remote address removed, and a file over 256 KiB MUST be skipped whole. Where both speak, `free-form.css` MUST win, and both MUST win over every style of the app but the protected rules. A theme's file that cannot be used MUST be reported by its own path and left out without holding back `free-form.css`.
 
-- **Done when:** `permits_data_and_theme_asset_urls_but_drops_other_addresses`, `decodes_escaped_url_functions_and_rejects_dynamic_addresses`, `skips_an_oversized_stylesheet_whole`, `the_chosen_theme_brings_its_own_file_in_front_of_the_vaults` and `a_themes_file_is_filtered_reported_by_name_and_never_takes_the_vaults_down` pass, as does "goes into the last layer, and a new version replaces it" in `freeFormCss.test.ts`.
+- **Done when:** `permits_data_and_theme_asset_urls_but_drops_other_addresses`, `decodes_escaped_url_functions_and_rejects_dynamic_addresses`, `skips_an_oversized_stylesheet_whole`, `the_chosen_theme_brings_its_own_file_in_front_of_the_vaults` and `a_themes_file_is_filtered_reported_by_name_and_never_takes_the_vaults_down` pass, as do "goes into the last layer, and a new version replaces it" in `freeFormCss.test.ts` and "keeps every feature's styles in a declared layer" in `layers.test.mjs`.
 - **Approval:** approved
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#look)
 

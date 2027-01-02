@@ -3,6 +3,7 @@ import { errorText, host, type WorkspaceConflict } from "../../host";
 import { openNote, state } from "../../state/vault";
 import { conflictedEditorSessions } from "../editor/registry";
 import { ThreeWayCompare } from "../editor/ThreeWayCompare";
+import { vaultList } from "../problems/vaultList";
 
 function conflictLabel(conflict: WorkspaceConflict): string {
   switch (conflict.kind) {
@@ -14,39 +15,11 @@ function conflictLabel(conflict: WorkspaceConflict): string {
 
 /** Vault-wide conflict review for catalog heads, schema heads, sync copies, and open editors. */
 export function ConflictList() {
-  const [conflicts, setConflicts] = createSignal<WorkspaceConflict[]>([]);
-  /** The vault whose first reply, good or not, has arrived. */
-  const [answered, setAnswered] = createSignal<string | null>(null);
-  // Only the first read is announced: a later one keeps what is on screen.
-  const loading = () => Boolean(state.vaultKey) && answered() !== state.vaultKey;
-  const [error, setError] = createSignal<string | null>(null);
+  const { rows: conflicts, setRows: setConflicts, loading, error, refresh } =
+    vaultList<WorkspaceConflict>(() => host.workspaceConflicts());
   const [message, setMessage] = createSignal<string | null>(null);
   const [selectedEditor, setSelectedEditor] = createSignal<string | null>(null);
   const editors = createMemo(() => conflictedEditorSessions(state.vaultKey ?? ""));
-  let requestSequence = 0;
-
-  createEffect(() => {
-    const vaultKey = state.vaultKey;
-    const problemsVersion = state.problemsVersion;
-    void problemsVersion;
-    const request = ++requestSequence;
-    if (!vaultKey) {
-      setConflicts([]);
-      setAnswered(null);
-      setError(null);
-      return;
-    }
-    void host.workspaceConflicts().then((next) => {
-      if (request !== requestSequence || state.vaultKey !== vaultKey) return;
-      setConflicts(next);
-      setError(null);
-      setAnswered(vaultKey);
-    }).catch((cause: unknown) => {
-      if (request !== requestSequence || state.vaultKey !== vaultKey) return;
-      setError(errorText(cause));
-      setAnswered(vaultKey);
-    });
-  });
 
   createEffect(() => {
     const active = editors();
@@ -90,12 +63,7 @@ export function ConflictList() {
       <span aria-live="polite">{conflicts().length + editors().length} unresolved</span>
       <button type="button" onClick={() => {
         setMessage(null);
-        const vaultKey = state.vaultKey;
-        if (!vaultKey) return;
-        void host.workspaceConflicts().then((next) => {
-          setConflicts(next);
-          setError(null);
-        }).catch((cause: unknown) => setError(errorText(cause)));
+        refresh();
       }}>Refresh conflicts</button>
       <Show when={!loading() && error()}>{(text) => <p role="alert">Could not load conflicts: {text()}</p>}</Show>
       <Show when={message()}>{(text) => <p role="status">{text()}</p>}</Show>

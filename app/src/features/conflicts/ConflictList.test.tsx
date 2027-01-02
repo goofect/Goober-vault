@@ -64,6 +64,20 @@ describe("ConflictList", () => {
     expect(statuses()).toEqual([none]);
   });
 
+  it("drops an answer to Refresh that comes after another folder was opened", async () => {
+    dispose = render(() => <ConflictList />, root);
+    await waitForRender();
+    let answer!: (conflicts: WorkspaceConflict[]) => void;
+    hostMock.workspaceConflicts.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    [...root.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "Refresh conflicts")!.click();
+    setState("vaultKey", "Bravo");
+    await waitForRender();
+
+    answer([{ kind: "sync_copy", original: "Entry.md", copy: "Entry (conflict).md", provider: "generic" } as WorkspaceConflict]);
+    await waitForRender();
+    expect(root.textContent).toContain("No unresolved conflicts.");
+  });
+
   it("preserves absent and explicit-null app values when resolving conflicts", async () => {
     const conflicts: WorkspaceConflict[] = [
       {

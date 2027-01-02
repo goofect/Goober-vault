@@ -133,7 +133,7 @@ export function MigrationSheet() {
       <h2 id="migration-sheet-title">Run a migration</h2>
       <div aria-busy={!!busy()}>
         <Show when={busy()}>{(message) => <p role="status">{message()}</p>}</Show>
-        <Show when={error()}>{(message) => <p class="migration-error" role="alert">{message()}</p>}</Show>
+        <Show when={error()}>{(message) => <p class="dialog-error" role="alert">{message()}</p>}</Show>
 
         <Show when={step().kind === "list" && migrations()}>
           {(list) => (
@@ -233,7 +233,7 @@ export function MigrationSheet() {
           }}
         </Show>
 
-        <div class="migration-actions">
+        <div class="dialog-actions">
           <Show when={step().kind !== "list"}>
             <button type="button" disabled={!!busy()} onClick={() => void loadList()}>Back</button>
           </Show>
