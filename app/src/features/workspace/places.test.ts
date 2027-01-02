@@ -15,7 +15,7 @@ const ELSEWHERE: Readonly<Record<string, readonly string[]>> = {
     "toggle-theme", "toggle-density", "view.background.toggle", "view.icon_names.toggle", "guard.focus.toggle", "guard.motion.toggle",
     "css.free_form.toggle", "css.free_form.enable", "css.free_form.disable", "status.top", "status.bottom", "status.hide", "status.reset",
     "status.toggle.notes", "status.toggle.layout", "status.toggle.arrange", "status.toggle.position", "layout.edit_json",
-    "relation.define", "mapping.coverage", "show-relations",
+    "relation.define", "mapping.coverage", "show-relations", "show-schemas",
   ],
   // The same step under an older name.
   "the Layout menu": ["side.left"],

@@ -9,9 +9,10 @@ import { composing } from "../../ime";
 import { openNote, setState, state } from "../../state/vault";
 import {
   BackgroundIcon, BorderIcon, CheckIcon, CloseIcon, CopyIcon, CornersIcon, GraphicIcon, HeadingIcon, LineSpacingIcon, LooksIcon,
-  NoneIcon, NoteIcon, PaddingIcon, RedoIcon, SpaceIcon, TextColorIcon, TextSizeIcon, TextWidthIcon, TrashIcon, TypefaceIcon, UndoIcon, WeightIcon,
+  NoneIcon, NoteIcon, PaddingIcon, RedoIcon, SpaceIcon, TextColorIcon, TextSizeIcon, TextWidthIcon, ThemeIcon, TrashIcon, TypefaceIcon, UndoIcon, WeightIcon,
 } from "../icons";
 import { freeFormCssOn, setFreeFormCssEnabled } from "../theme/freeFormCss";
+import { themeList } from "../theme/themeChoice";
 import { ColorField } from "./ColorField";
 import { FontField } from "./FontField";
 import { Burst, Curl } from "./Graphics";
@@ -52,6 +53,7 @@ const behind = (element: HTMLElement): string => {
 };
 
 const TOOLS = [
+  { id: "theme", tip: "Theme", icon: ThemeIcon, sets: ["theme"], note: true },
   { id: "font", tip: "Typeface", icon: TypefaceIcon, sets: ["font-family"] },
   { id: "heading", tip: "Heading typeface", icon: HeadingIcon, sets: ["--font-heading"], note: true },
   { id: "size", tip: "Text size", icon: TextSizeIcon, sets: ["font-size", "--text-size"] },
@@ -347,6 +349,22 @@ export function LookPanel(props: { styled: Styled }) {
                     preview={(value) => preview(each().set(value))} commit={(value) => change(each().set(value))} clear={each().clear} clearTip={BACK}
                   />
                 )}
+              </Show>
+              <Show when={open() === "theme"}>
+                <div class="look-fonts" role="group" aria-label="Theme of this note">
+                  <button type="button" aria-pressed={!own("theme")} disabled={locked()} onClick={() => reset(["theme"])}>Same as the window</button>
+                  <For each={themeList().themes}>
+                    {({ id: theme, name: words }) => (
+                      <button type="button" aria-pressed={own("theme") === theme} disabled={locked()} onClick={() => change([{ property: "theme", value: theme }])}>{words}</button>
+                    )}
+                  </For>
+                </div>
+                <Show when={own("theme") && !themeList().themes.some((each) => each.id === own("theme"))}>
+                  <p class="look-hint" role="status">The theme “{own("theme")}” is missing or cannot be used, so this note looks like the window.</p>
+                </Show>
+                <Show when={!themeList().themes.length}>
+                  <p class="look-hint">This folder has no themes yet. “Edit theme” makes one.</p>
+                </Show>
               </Show>
               <Show when={open() === "font"}>
                 <FontField label="Typeface" value={own("font-family") ? unquoted(own("font-family")!) : now().font} own={own("font-family") !== undefined} fonts={fonts() ?? []} disabled={locked()} pick={(family) => pickFont("font-family", family)} clearTip={BACK} />

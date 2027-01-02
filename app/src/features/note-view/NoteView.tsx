@@ -15,6 +15,8 @@ import { openBeside } from "../tabs/tabState";
 import { FolderOpenIcon } from "../icons";
 import { pagesFor } from "../folders/noteFolders";
 import { StartActions } from "../start/StartActions";
+import { themeOf } from "../looks/looks";
+import { noteThemes } from "../theme/apply";
 import { NoteMenu } from "./NoteMenu";
 import { previewBadge, statusBadge } from "./badges";
 
@@ -151,52 +153,55 @@ export function NoteView(props: { path?: string; properties?: NotePropertiesPlac
             }
           >
             {(path) => (
-              <Editor
-                path={path()}
-                leading={props.path ? undefined : <NoteNav />}
-                trailing={<NoteMenu path={path()} entries={props.menu} />}
-                scope={info().root}
-                vaultKey={state.vaultKey ?? ""}
-                indexVersion={state.indexVersion}
-                line={props.path ? null : state.scrollToLine}
-                onlyPages={props.path ? null : pagesFor(path(), state.via)}
-                backend={hostBackend}
-                properties={(place, close) => <RecordPanel path={path()} place={place} onClose={close} />}
-                propertiesPlace={props.properties}
-                onPathChange={notePathChanged}
-                onFollowLink={(target, position, inNewTab) => {
-                  const decoded = linkTarget(target);
-                  const follow = () => followLink(decoded, async () => {
-                    const plainNotePath = decoded.split("#", 1)[0]!;
-                    if (position === undefined) {
-                      setState("notice", `No note called “${decoded}” in this folder.`);
-                      return;
-                    }
-                    const schemaHints = await host.constructorSchemaHints(path(), position);
-                    openConstructorCreation({
-                      schemaHints,
-                      title: unresolvedTitle(plainNotePath),
-                      plainNotePath,
+              // What the note's own theme is set on. It is around the editor, whose own values build on the theme's.
+              <div class="note-theme" data-note-theme={themeOf(path())} data-materials={noteThemes().get(themeOf(path()) ?? "") || undefined}>
+                <Editor
+                  path={path()}
+                  leading={props.path ? undefined : <NoteNav />}
+                  trailing={<NoteMenu path={path()} entries={props.menu} />}
+                  scope={info().root}
+                  vaultKey={state.vaultKey ?? ""}
+                  indexVersion={state.indexVersion}
+                  line={props.path ? null : state.scrollToLine}
+                  onlyPages={props.path ? null : pagesFor(path(), state.via)}
+                  backend={hostBackend}
+                  properties={(place, close) => <RecordPanel path={path()} place={place} onClose={close} />}
+                  propertiesPlace={props.properties}
+                  onPathChange={notePathChanged}
+                  onFollowLink={(target, position, inNewTab) => {
+                    const decoded = linkTarget(target);
+                    const follow = () => followLink(decoded, async () => {
+                      const plainNotePath = decoded.split("#", 1)[0]!;
+                      if (position === undefined) {
+                        setState("notice", `No note called “${decoded}” in this folder.`);
+                        return;
+                      }
+                      const schemaHints = await host.constructorSchemaHints(path(), position);
+                      openConstructorCreation({
+                        schemaHints,
+                        title: unresolvedTitle(plainNotePath),
+                        plainNotePath,
+                      });
                     });
-                  });
-                  void (inNewTab ? openBeside(follow) : follow());
-                }}
-                onInstantiate={(schemaId, created) => openConstructorCreation({
-                  schemaId,
-                  onCreated: created,
-                })}
-                onTag={(tag) => void runSearch(tag)}
-                embed={embed}
-                badge={badge}
-                image={image}
-                saveAttachment={host.attachmentSave}
-                onAttachmentError={(message) => setState("notice", message)}
-                suggest={suggest}
-                sanitize={host.htmlSanitize}
-                onRename={state.readOnly ? undefined : renameFromTitle}
-                focusTitle={!props.path && titleFocus() === path()}
-                footer={<Show when={props.path || !panelOnScreen("links")}><Backlinks path={path()} /></Show>}
-              />
+                    void (inNewTab ? openBeside(follow) : follow());
+                  }}
+                  onInstantiate={(schemaId, created) => openConstructorCreation({
+                    schemaId,
+                    onCreated: created,
+                  })}
+                  onTag={(tag) => void runSearch(tag)}
+                  embed={embed}
+                  badge={badge}
+                  image={image}
+                  saveAttachment={host.attachmentSave}
+                  onAttachmentError={(message) => setState("notice", message)}
+                  suggest={suggest}
+                  sanitize={host.htmlSanitize}
+                  onRename={state.readOnly ? undefined : renameFromTitle}
+                  focusTitle={!props.path && titleFocus() === path()}
+                  footer={<Show when={props.path || !panelOnScreen("links")}><Backlinks path={path()} /></Show>}
+                />
+              </div>
             )}
           </Show>
         )}

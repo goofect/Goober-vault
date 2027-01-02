@@ -98,6 +98,7 @@ describe("Editor looks", () => {
       looks: [{ target: "note", name: "plain", by_hand: null, dark: [], values: [{ property: "background-color", value: "#102040" }] }],
       notes: { "Alpha.md": "plain", "Beta.md": "other" },
       css: "",
+      themes: [],
     });
     expect(editor.dataset.style).toBe("late plain");
     // The look alone, which is what its block selects, so a rule's tag of the same name cannot.
@@ -110,6 +111,7 @@ describe("Editor looks", () => {
       looks: [{ target: "note", name: "plain", by_hand: null, dark: [], values: [{ property: "font-family", value: "Georgia" }] }],
       notes: { "Alpha.md": "plain" },
       css: "",
+      themes: [],
     });
     expect(editor.hasAttribute("data-own-font")).toBe(true);
     expect(editor.hasAttribute("data-own-colors")).toBe(false);
@@ -118,10 +120,11 @@ describe("Editor looks", () => {
       looks: [{ target: "note", name: "plain", by_hand: null, dark: [], values: [{ property: "color", value: "#102040" }] }],
       notes: { "Alpha.md": "plain" },
       css: "",
+      themes: [],
     });
     expect(editor.hasAttribute("data-own-colors")).toBe(true);
     expect(editor.hasAttribute("data-own-paper")).toBe(false);
-    adoptLooks({ looks: [], notes: {}, css: "" });
+    adoptLooks({ looks: [], notes: {}, css: "", themes: [] });
     ownRules.show({ variables: {} });
     expect(editor.hasAttribute("data-style")).toBe(false);
     expect(editor.hasAttribute("data-own-colors")).toBe(false);

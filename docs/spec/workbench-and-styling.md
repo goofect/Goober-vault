@@ -16,7 +16,7 @@ How the `WRK` rules of [the rulebook](../implementation-roadmap.md#wrk-workbench
 
 A `canvas` panel shows a saved view whose file says `"kind": "graph"`. There is no `graph` panel kind.
 
-Layouts are made and changed with [Arrange](#arrange). "Edit as JSON" in its layout menu, also the `layout.edit_json` command, opens the JSON editor. Interface text says "relation", "type" and "property" (`REQ-WRK-25`).
+Layouts are made and changed with [the Layout editor](#layout-editor). "Edit as JSON" under its "More looks", also the `layout.edit_json` command, opens the JSON editor. Interface text says "relation", "type" and "property" (`REQ-WRK-25`).
 
 The `diagnostics` panel is the Problems panel. **All** lists vault diagnostics, identity reviews, conflicts and theme warnings together; **Conflicts**, **Reviews** and **Theme** show one of those three. Each list loads on its own, so one failed request does not hide the others. The status bar shows counts only (`REQ-WRK-07`).
 
@@ -24,7 +24,7 @@ The `diagnostics` panel is the Problems panel. **All** lists vault diagnostics, 
 
 For screen readers, the workspace's centre is the page's one main landmark and holds its level-one heading, the folder's name. A note pane is a named group, not a landmark, because there can be several.
 
-`id` and `name` are optional. `id` defaults to `<layout-id>:<tree-path>:<kind>` and `name` to a word for the kind, such as "Note", "Files", "Properties" or "Problems" (`REQ-WRK-05`). `follow_focus: true` tracks the last focused editor (`REQ-WRK-06`): an editor pinned to another note counts, until another note is opened or that editor closes. Without a usable layout the app opens its [built-in layout](#the-built-in-layout) (`REQ-WRK-04`). A button over the note opens its properties there (`REQ-EDT-04`). Each change from the app is one layout edit, and resizing outside Arrange stays on the device (`REQ-WRK-08`, `REQ-WRK-09`).
+`id` and `name` are optional. `id` defaults to `<layout-id>:<tree-path>:<kind>` and `name` to a word for the kind, such as "Note", "Files", "Properties" or "Problems" (`REQ-WRK-05`). `follow_focus: true` tracks the last focused editor (`REQ-WRK-06`): an editor pinned to another note counts, until another note is opened or that editor closes. Without a usable layout the app opens its [built-in layout](#the-built-in-layout) (`REQ-WRK-04`). A button over the note opens its properties there (`REQ-EDT-04`). Each change from the app is one layout edit, and resizing outside the Layout editor stays on the device (`REQ-WRK-08`, `REQ-WRK-09`).
 
 A list that cannot be read, such as the tags or the notes in "Go to note", says why instead of looking empty. The Problems panel announces loading only before a list's first reply.
 
@@ -37,7 +37,7 @@ A list that cannot be read, such as the tags or the notes in "Go to note", says 
 { "kind": "heading", "text": "Alpha" }
 ```
 
-A button has one of a `command`, by its ID in the command registry, a `layout`, by its ID, and a `menu`. Without a `label` it shows the name of what it does. One whose command or layout is not there is shown but cannot be pressed, and says why. While Arrange is open none can be pressed, on the status bar as elsewhere. An item with none of them, or with more than one, is left out and reported as `layout_button_invalid`. Alone in a space, neither piece shows a tab. In Arrange, choose "Buttons" or "Heading" in a space's panel and fill them in there.
+A button has one of a `command`, by its ID in the command registry, a `layout`, by its ID, and a `menu`. Without a `label` it shows the name of what it does. One whose command or layout is not there is shown but cannot be pressed, and says why. While the Layout editor is open none can be pressed, on the status bar as elsewhere. An item with none of them, or with more than one, is left out and reported as `layout_button_invalid`. Alone in a space, neither piece shows a tab. In the Layout editor these are the pieces [ButtonGroup and Heading](#pieces), filled in behind "More".
 
 An `icon` shows a picture in place of the words, which are then its name on hover and for a screen reader: `go-to-note`, `search`, `commands`, `views`, `library`, `problems`, `trash`, `layout`, `settings`, `more`, `plus`, `new-note`, `new-folder`, `note`, `files`, `folder`, `tags`, `outline`, `links`, `relations`, `properties`, `style`, `sidebar`, `light`, `backup`, `import`, `export` or `sparkle`. A name this version does not know leaves the words. A space that holds only pictures starts at its top, so a narrow one is a strip of icons.
 
@@ -72,7 +72,7 @@ An `editor` panel may carry a `menu` too: what the last button of the bar over i
 | `strip` | In one line along the bottom of the note's space, which stays while the text scrolls. It scrolls sideways when there are many. Relations, warnings and what you open take lines above it. Together they get at most 40% of the note, and past that each scrolls by itself |
 | `hidden` | Nowhere. The command `note.properties` still opens the card |
 
-Any other value is reported as `layout_properties_invalid`, and the card is used. In Arrange, a space that holds a note has a small picture of each place below its list of panels. A `record` panel on screen for the same note takes the place of all of them (`REQ-EDT-04`).
+Any other value is reported as `layout_properties_invalid`, and the card is used. In the Layout editor, a space that holds a note has a small picture of each place behind "More". A `record` panel on screen for the same note takes the place of all of them (`REQ-EDT-04`).
 
 A dock may carry `size`, its share of the window from 0.02 to 0.9. Without one it is 0.2. A value outside that range is reported as `layout_dock_size_invalid` and 0.2 is used. A size this device has set by dragging still wins (`REQ-WRK-09`).
 
@@ -82,7 +82,7 @@ A dock may carry `size`, its share of the window from 0.02 to 0.9. Without one i
 
 **A space's menu.** A right click on a space's tabs, buttons or background offers what the buttons do: fill the window, fold to a strip and, in a vault that can be written, style the space (`REQ-WRK-54`). A right click on a text field, the editor, selected text, a link, a picture or anything with a menu of its own is left to it. While a panel is closed, the menu and the command "Reopen closed panels" (`panel.reopen`) draw the layout again with every panel in its place, and so does a closed panel's name on a dock's strip. In a note, a right click on the text opens the system's menu. Beside a line, or with the keyboard's menu key, the menu offers Paste, Select all and Extract block to note. With no text on the clipboard, as with an image alone, Paste changes nothing and says so in the status bar.
 
-**Names for your CSS.** A space, a dock or a floating piece may carry `hooks`, such as `"hooks": ["alpha"]`, with up to eight names, each a lowercase letter and then up to 31 lowercase letters, digits and hyphens (`REQ-WRK-64`). Each shows as `data-hook` on what carries it, for the [free-form CSS](../free-form-css.md#18-hooks-contract). A name that cannot be used is reported as `layout_hooks_invalid` and left out. The app gives no name a meaning. In Arrange, the panel of a space or floating piece has a "CSS names" box for them, separated by spaces or commas; a list with a name that cannot be used changes nothing. A dock's names are those of the space that shows it.
+**Names for your CSS.** A space, a dock or a floating piece may carry `hooks`, such as `"hooks": ["alpha"]`, with up to eight names, each a lowercase letter and then up to 31 lowercase letters, digits and hyphens (`REQ-WRK-64`). Each shows as `data-hook` on what carries it, for the [free-form CSS](../free-form-css.md#18-hooks-contract). A name that cannot be used is reported as `layout_hooks_invalid` and left out. The app gives no name a meaning. In the Layout editor, "CSS names" behind "More" has a box for them, separated by spaces or commas; a list with a name that cannot be used changes nothing. A dock's names are those of the space that shows it.
 
 **Keeping a size.** A space or a dock may carry `keep`, such as `"keep": { "width": 240 }`, with a width, a height, or both, from 20 to 10,000 pixels (`REQ-WRK-29`). When the window changes size, it keeps that and the others share the rest in their own proportion. A width kept by one space holds for the whole column it is in, and a height for the whole row. It gives way only when a space that stretches would get under 100 pixels, or when every space in the row keeps its size. A dock uses the direction it is sized in, takes at most half the window, and `keep` goes before `size`. A value that cannot be used is reported as `layout_keep_invalid`, and the space stretches. Dragging a space that keeps its size stores the new pixels in this device's `kept_sizes`.
 
@@ -96,36 +96,58 @@ A layout may list pieces that lie over the window and take no room from its spac
 ]
 ```
 
-`x` and `y` are the piece's distances in pixels from the corner `anchor` names: `top-left`, the default, `top-right`, `bottom-left` or `bottom-right`. They run from 0 to 10,000, `width` from 40 and `height` from 16, both to 10,000. A piece is never pushed past a side of the window, and one larger than the window is as large as the window. Later entries lie over earlier ones. `"bare": true` leaves off the frame and background. A piece holds panels as a space does, with names to choose between them when there are several, and may carry a `look`. Pieces with the same `group` number, from 1 to 10,000, are picked, moved and removed together (`REQ-WRK-48`). `"locked": true` keeps Arrange from moving, sizing or removing a piece, and `"hidden": true` keeps it from being shown (`REQ-WRK-49`). An entry that cannot be used is reported as `layout_floating_invalid`, is not shown, and stays in the file. A filled space hides the pieces until the others come back.
+`x` and `y` are the piece's distances in pixels from the corner `anchor` names: `top-left`, the default, `top-right`, `bottom-left` or `bottom-right`. They run from 0 to 10,000, `width` from 40 and `height` from 16, both to 10,000. A piece is never pushed past a side of the window, and one larger than the window is as large as the window. Later entries lie over earlier ones. `"bare": true` leaves off the frame and background. A piece holds panels as a space does, with names to choose between them when there are several, and may carry a `look`. Pieces with the same `group` number, from 1 to 10,000, are picked, moved and removed together (`REQ-WRK-48`). `"locked": true` keeps the Layout editor from moving, sizing or removing a piece, and `"hidden": true` keeps it from being shown (`REQ-WRK-49`). An entry that cannot be used is reported as `layout_floating_invalid`, is not shown, and stays in the file. A filled space hides the pieces until the others come back.
 
-**Making room.** The arrows button in a panel's corner, or the command `layout.fill`, lets that panel's space fill the window. The same button, now "Show all spaces", or the command again brings the others back. So do changing the layout, opening Arrange, and showing a panel in another space (`REQ-WRK-28`). A dock's own button for folding and opening it has a place of its own, a thin row under a side dock and a narrow column at the end of a top or bottom one, so it covers nothing. On a device that can hover, a panel's corner shows only the grip for dragging it until the pointer is on the grip or the keyboard focus is inside; the other buttons show then, and while a space fills the window.
+**Making room.** The arrows button in a panel's corner, or the command `layout.fill`, lets that panel's space fill the window. The same button, now "Show all spaces", or the command again brings the others back. So do changing the layout, opening the Layout editor, and showing a panel in another space (`REQ-WRK-28`). A dock's own button for folding and opening it has a place of its own, a thin row under a side dock and a narrow column at the end of a top or bottom one, so it covers nothing. On a device that can hover, a panel's corner shows only the grip for dragging it until the pointer is on the grip or the keyboard focus is inside; the other buttons show then, and while a space fills the window.
 
-The line button beside it, or the command `layout.fold`, folds a space. In a row it becomes an upright strip 36 pixels wide, and in a column a strip as high as its names. Choosing a name on the strip opens the space at the share it had. The last open space of a row or column does not fold, and a note in the status bar says so. A dock folds as a whole. Which spaces are folded is kept in this device's `folded_spaces`, by layout and space ID, and is dropped when Arrange redraws the layout.
+The line button beside it, or the command `layout.fold`, folds a space. In a row it becomes an upright strip 36 pixels wide, and in a column a strip as high as its names. Choosing a name on the strip opens the space at the share it had. The last open space of a row or column does not fold, and a note in the status bar says so. A dock folds as a whole. Which spaces are folded is kept in this device's `folded_spaces`, by layout and space ID, and is dropped when the Layout editor redraws the layout.
 
 When a narrower window would leave the middle under 360 pixels, or under 230 pixels for each space side by side, the right dock folds to its strip, then the left one if that is not enough. Spaces side by side are counted from the layout file. A space that keeps a width counts as that width instead of 230, and one that holds only lines, ornaments or buttons, and keeps none, counts as nothing. A row adds up what its children hold, and a column takes the most any one of them holds. They open again when the window is wide enough. Opening one by hand keeps it open until then. Only a change of the window's width or of the layout folds a dock: dragging a dock wide does not. A dock you folded yourself stays folded.
 
-## Arrange
+## Layout editor
 
-Arrange shows the window as a plan and lets you draw the layout (`REQ-WRK-26`). It opens from "Arrange" in [Settings](#settings) or in a status bar that lists it, or the command `layout.arrange`, and takes the workbench's place until "Done".
+The Layout editor changes the window where it stands (`REQ-WRK-26`). It opens from "Layout editor" in [Settings](#settings) or in a status bar that lists it, or the command `layout.arrange`. The spaces stand a little apart, each showing a still picture of what it shows in the window, until "Done".
+
+It starts with little: the bar at the bottom has "Add", "Looks", "Draw", undo, "Put it back" and "Done", and one line over it says what to do next. Clicking a space or piece shows the few things to do with it. The rest is behind "More", as rows that open one at a time.
 
 | Do this | And this happens |
 | --- | --- |
-| Draw a line across a space | It divides there. A line that runs through several spaces divides each one it covers by at least 60% |
-| Draw a box, or a corner that ends at a wall | It becomes a space of that size |
-| Scribble over a line | The line goes, and what was on both sides shares one space as tabs |
+| Click a space | It is picked, with "Move", "Swap", "Look", "Remove" and "More" beside it, and a button at its side and its foot that adds a space there |
+| Drag a space | It lifts, and the window shows how it would be. Near a side of the window it goes along that whole side, near a side of another space it goes beside that one, and on the middle of one the two swap. Escape puts it back |
+| Press "Move" | Left, right, top or bottom of the window, without dragging |
+| Press "Swap", then click another space | The two swap |
+| Press "Look" | The Layout editor closes and the space's look opens beside it (`REQ-WRK-31`). The built-in layout gets its file first |
+| Press "Add" and click a piece | It fills an empty space if there is one. Words and drawings lie over the window, and anything else gets a space on the right (`REQ-WRK-69`) |
+| Drag a piece from "Add" | It goes where it is dropped: at a side, in an empty space, over the window, or as a tab of what is there |
+| Click an empty space | The pieces to fill it with |
+| Press "Looks" | Other ways the window could look, and the layouts of the folder (`REQ-WRK-70`) |
+| Press "Draw" and draw a line across a space | It divides there. A line that runs through several spaces divides each one it covers by at least 60% |
+| With "Draw", draw a box, or a corner that ends at a wall | It becomes a space of that size |
+| With "Draw", scribble over a line | The line goes, and what was on both sides shares one space as tabs |
 | Drag a line | Only the spaces that touch it change size. Pushed all the way over, it removes a space |
-| Drag a name onto another space | The two swap |
-| Click a space | Choose its panels (an icon each) and saved views, divide it into 2, 3 or 4, swap it or remove it. What can be done to it is at the top of the panel |
-| Change the buttons in the panel of a space with "Files" | They show beside the folder's name (`REQ-WRK-32`) |
-| Open "Menu on the folder's name" or "Menu over the note" in a space's panel | What that menu holds, which can be changed, moved up, parted by lines and taken out (`REQ-WRK-32`) |
-| Choose "Edit theme" in the layout's menu | Arrange closes and the theme editor opens (`REQ-WRK-55`) |
-| Choose a small page in a note's space | The note's properties go where the page shows them (`REQ-WRK-41`) |
-| Choose "Float over the window" in a space's panel | What the space holds lies over the window where the space was, and a neighbor takes the room (`REQ-WRK-43`) |
-| Choose "Float a piece" | A new empty piece appears in the middle, or a step aside from a piece already there |
-| Drag a floating piece, or pull one of its sides or corners | It moves or changes size. It is measured from the corner of the window nearest to it |
-| Type in "Left", "Top", "Width" or "Height" in a floating piece's panel | It goes there, or takes that size, in pixels of the window |
-| Click a floating piece | Choose what it holds, take off its frame, give it a look, bring it to the front, put it into the space under it, or remove it |
-| Shift-click or `Mod`-click floating pieces, or `Mod+A` | Several are picked, and their buttons show over the window |
+| Click a line | Even out both sides, set its thickness, style and color, or rub it out |
+| Press "Put it back" | The layout is as it was when the Layout editor opened. Undo takes that back. A layout made by the first change to the built-in one is deleted, and "Bring it back" keeps it |
+
+Behind "More" on a space:
+
+| Row | What it holds |
+| --- | --- |
+| Each piece in it | What the piece can show, its tab's name and whether it follows the open note. Two or more pieces are tabs |
+| A button, or an entry of a menu (`REQ-WRK-32`) | One row for each, with its icon and name. It opens to choose what it does, its name and its icon. The handle drags it to another place, and so does `Alt` with an arrow key |
+| "Menu on the folder's name", "Menu over the note" | What that menu holds |
+| A small page, in a note's space | Where the note's properties go (`REQ-WRK-41`) |
+| "Add a piece here" | The pieces, to add one as a tab |
+| "Float over the window" | What the space holds lies over the window where the space was, and a neighbor takes the room (`REQ-WRK-43`) |
+| "Size and split" | Keep this width or height when the window changes, or divide into 2, 3 or 4 |
+| "CSS names" | Names for your own CSS (`REQ-WRK-64`) |
+
+A piece over the window:
+
+| Do this | And this happens |
+| --- | --- |
+| Drag it, or pull one of its sides or corners | It moves or changes size. It is measured from the corner of the window nearest to it |
+| Click it | "Look", "To front", "Duplicate", "Remove" and "More", which also puts it into the space under it, takes its place and size as numbers and takes off its frame |
+| Shift-click or `Mod`-click others, or `Mod+A` | Several are picked |
 | Click a piece of a group | The whole group is picked and moves as one. `Alt`-click picks that piece alone |
 | Line up | The picked pieces share a side or a middle. One alone is lined up with the window |
 | Space out, with three or more | Equal gaps between them, across or down |
@@ -134,24 +156,41 @@ Arrange shows the window as a plan and lets you draw the layout (`REQ-WRK-26`). 
 | `Mod+D`, `Mod+C`, `Mod+X`, `Mod+V` | Duplicate, copy, cut and paste. A copy has the same look and lies a little aside |
 | `Mod+Shift+L`, or the lock | The picked pieces stay where they are until unlocked, and their groups with them (`REQ-WRK-49`) |
 | `Mod+Shift+H`, or the eye | The picked pieces are not shown, and stay in the file |
-| "List of pieces" | Every floating piece from the top one down, hidden ones too, each with its eye and its lock |
-| Choose "Keep this width" or "Keep this height" in a space's panel | The space keeps the size it is drawn at when the window changes. Moving its line changes the size it keeps |
-| Click a line | Set its thickness, style and color, even out both sides, or rub it out |
-| Choose "Text, color and border" in a space's panel | Arrange closes and the space's look opens beside it (`REQ-WRK-31`) |
+| "List of pieces" in the bar | Every piece over the window from the top one down, hidden ones too, each with its eye and its lock |
 
 Nothing snaps. While Shift is held, a line goes to halves, thirds, quarters and other lines within 16 pixels. A space is at least 40 pixels each way. One under 100 pixels keeps that size when the window changes, because a space that stretches gets no less than 100.
 
-With the keyboard, Tab reaches every name and line. Enter opens what a click opens. Arrow keys move a line or a floating piece by 1 pixel, or 20 with Shift, and size a piece with Alt. Delete removes a space or a piece, or rubs out a line.
+With the keyboard, Tab reaches every space, piece and line in the order they are read. Enter opens what a click opens. Arrow keys move a line or a floating piece by 1 pixel, or 20 with Shift, and size a piece with Alt. Delete removes a space or a piece, or rubs out a line. Escape closes what is open.
 
-**The bar and the panels.** The buttons of Arrange are icons, named on hover and on focus. In a window where Arrange is 960 pixels wide or less, the buttons for picked pieces have a row of their own under the bar, kept while there is a piece to pick. "Done" and the layout names stay in the first row. A panel lists what can be done before what can be chosen. While pieces are picked, the line at the bottom is about them.
+**Motion.** Spaces glide to their new place, a lifted one tilts, and trays, panels and rows open, all within `--motion-slow`. Nothing waits for them, and with reduced motion they do not move.
 
-**Saving.** Each change is one `arrange` edit that names every part of the new tree by where it is in the file now. The core moves those parts whole, so panel IDs, unknown members and key order stay. It refuses an edit that uses a part twice or names one that is not there. If the file changed since it was read, Arrange reads it again, says so, and writes nothing. Undo puts back the exact earlier text. The steps to undo and redo are kept for each layout of each folder until the app closes. They come back when Arrange is opened again only if the file is still as they left it, and are dropped otherwise and when the layout is deleted. A layout that was emptied is no longer the one in use, so Arrange opens on it again rather than on the fallback.
+**Saving.** Each change is one `arrange` edit that names every part of the new tree by where it is in the file now. The core moves those parts whole, so panel IDs, unknown members and key order stay. It refuses an edit that uses a part twice or names one that is not there. If the file changed since it was read, the Layout editor reads it again, says so, and writes nothing. Undo puts back the exact earlier text. The steps to undo and redo are kept for each layout of each folder until the app closes. They come back when the Layout editor is opened again only if the file is still as they left it, and are dropped otherwise and when the layout is deleted. A layout that was emptied is no longer the one in use, so the Layout editor opens on it again rather than on the fallback.
 
-**Sizes.** Arrange starts from the sizes on screen. A change writes all of them to the file, and this device's own sizes for that layout are dropped.
+**Sizes.** The Layout editor starts from the sizes on screen. A change writes all of them to the file, and this device's own sizes for that layout are dropped.
 
-**Docks.** A dock shows as a space at its edge and stays a dock while that space is whole. Once divided or moved from the edge it is an ordinary space. A hidden dock is not shown and not changed.
+**Docks.** A dock shows as a space at its edge and stays a dock while that space is whole. Moved to another side of the window it is the dock of that side, with its look and names, unless the file has one there. Once divided or moved inside it is an ordinary space. A hidden dock is not shown and not changed.
 
-**Layouts.** The names along the top switch between layouts. "New" makes one that is a single empty space. A new or emptied layout is used once it holds a panel, and an empty space is left out of the workbench. The first change made on the built-in layout creates a layout file.
+**Layouts.** "More looks" lists the folder's layouts. "New layout" makes one that is a single empty space. Under them the one in use can be renamed, duplicated, emptied, opened as JSON, deleted, or given a theme with "Edit theme" (`REQ-WRK-55`). A new or emptied layout is used once it holds a panel, and an empty space is left out of the workbench. The first change made on the built-in layout creates a layout file.
+
+### Pieces
+
+Each piece has one name, one word as component libraries write it, with a small drawing of it over the name (`REQ-WRK-69`). "Add" shows six of them, and "More pieces" shows all, in groups, with a search that also finds a piece by its group and by the word on its tab. A file keeps the `kind` it always had.
+
+| Group | Name | `kind` |
+| --- | --- | --- |
+| Typography | Heading, Text | `heading`, `text` |
+| Buttons | ButtonGroup | `buttons` |
+| Fields | PropertyForm | `record` |
+| Navigation | FileTree, OutlineTree, SearchList | `file_tree`, `outline`, `search` |
+| Collections | TagGroup, LinkList, RelationList, ProblemList, TrashList | `tags`, `links`, `relations`, `diagnostics`, `trash` |
+| Data display | NoteEditor | `editor` |
+| Layout | Separator | `line` |
+| Media | Image, Shape | `picture`, `ornament` |
+| Your views | Each saved view, by its own name | `list`, `table`, `board`, `tree`, `canvas` |
+
+### Looks
+
+"Looks" offers the window as it could be, each drawn small (`REQ-WRK-70`): the other way round, only the spaces that hold a note, and with an outline on the right. Each is made from the layout as it is when the tray opens, and one that would change nothing is left out. Choosing one shows it on the window. Choosing another, or "Yours now", first takes back the one before. "Dark", or "Light", is the same switch as `toggle-theme`.
 
 ## Status bar
 
@@ -161,7 +200,7 @@ A layout may carry `status` (`REQ-WRK-45`):
 "status": { "place": "top", "items": ["notes", { "command": "new-note", "label": "Add" }, "layout"] }
 ```
 
-`place` is `bottom` (the usual), `top` or `hidden`. `items` names what shows, in order: `notes`, `layout`, `arrange`, `position`, and buttons written as in a `buttons` panel. Without `items` the note count and line and column show; the layout list and Arrange are in [Settings](#settings). A value that cannot be used is reported as `layout_status_invalid`.
+`place` is `bottom` (the usual), `top` or `hidden`. `items` names what shows, in order: `notes`, `layout`, `arrange`, `position`, and buttons written as in a `buttons` panel. Without `items` the note count and line and column show; the layout list and the Layout editor are in [Settings](#settings). A value that cannot be used is reported as `layout_status_invalid`.
 
 Right-click the bar to hide or show an item, move the one under the pointer, move the bar, hide it, or reset it. The command "Status bar…" opens the same menu, and keys can name the `status.*` commands, which the palette does not list. Errors, problem counts, unsaved notes and other warnings are not items: they always show, and a hidden bar returns while there is one.
 
@@ -169,7 +208,7 @@ The first change made on the built-in layout saves it as a layout file and switc
 
 ## The built-in layout
 
-The app opens with the layout in `app/src/features/workspace/defaultLayout.json`. It is an ordinary layout file that ships with the app: Arrange shows every part of it and can make or change each one, and nothing in it is drawn by code of its own (`REQ-WRK-68`). Each command has a place in it, or in what its panels show by themselves:
+The app opens with the layout in `app/src/features/workspace/defaultLayout.json`. It is an ordinary layout file that ships with the app: the Layout editor shows every part of it and can make or change each one, and nothing in it is drawn by code of its own (`REQ-WRK-68`). Each command has a place in it, or in what its panels show by themselves:
 
 | Place | Holds | Why there |
 | --- | --- | --- |
@@ -177,7 +216,7 @@ The app opens with the layout in `app/src/features/workspace/defaultLayout.json`
 | The bar over a note | Back, forward, properties, style | What is used all the time stays in sight |
 | The last button of that bar | The rest of what is done to one note | A second level, one step from the note |
 | A strip of icons beside the note | Go to a note, the command palette, saved views, encyclopedias, Problems, the trash, and the Layout menu | Ways to other parts of the app, in one fixed column |
-| The Layout menu | The layouts, Arrange, "Edit theme", the sides, zoom | What changes the window itself |
+| The Layout menu | The layouts, the Layout editor, "Edit theme", the sides, zoom | What changes the window itself |
 | The corner of a space and a row's own menu | Fill, fold, style; rename, move, trash | Commands beside what they act on |
 | Settings | What is set once, and relations | One window for choices that last |
 
@@ -185,14 +224,15 @@ The commands that only move the keyboard's focus have no button, because a click
 
 ## Settings
 
-The gear at the end of the status bar, `Cmd`/`Ctrl`+`,` or the command `settings.open` opens one window with four tabs (`REQ-WRK-67`):
+The gear at the end of the status bar, `Cmd`/`Ctrl`+`,` or the command `settings.open` opens one window with five tabs (`REQ-WRK-67`):
 
 | Tab | Holds |
 | --- | --- |
-| Layout | The layout list, Arrange, "Edit as JSON", and "Open this folder in this layout" |
+| Layout | The layout list, the Layout editor, "Edit as JSON", and "Open this folder in this layout" |
 | Appearance | Theme, "Edit theme", "Use this theme for this folder", light or dark, compact, icon names, the live background, free-form CSS and its two guards |
 | Status bar | The place, which items show, and reset |
 | Relations | [The Relations panel](ontology-and-relations.md#the-relations-panel), and "RDF coverage" |
+| Schemas | [The Schemas section](properties-and-schemas.md#the-schemas-section) |
 
 It keeps no setting of its own: each control does what its command does, and writes where that command writes. A hidden status bar has no gear, so the folder's menu, the key and the command remain.
 
@@ -200,7 +240,7 @@ It keeps no setting of its own: each control does what its command does, and wri
 
 A layout says where things are. It may also say what they look like and how much of the frame shows, so that two layouts can be two unrelated designs. The layout list in [Settings](#settings) goes between them.
 
-Copying a layout in Arrange copies the theme it names, with its stylesheet, and the space looks it uses, under new names, so that changing the copy leaves the first as it was (`REQ-WRK-46`). Choosing a theme while the layout names one changes the layout's theme (`REQ-WRK-52`).
+Copying a layout in the Layout editor copies the theme it names, with its stylesheet, and the space looks it uses, under new names, so that changing the copy leaves the first as it was (`REQ-WRK-46`). Choosing a theme while the layout names one changes the layout's theme (`REQ-WRK-52`).
 
 ```json
 { "format": 2, "id": "quiet", "theme": "quiet", "note_bar": "hidden", "status": { "place": "hidden" },
@@ -313,7 +353,7 @@ Rule: REQ-WRK-38.
 - **Matching.** In order: the title starts with the text; each typed word starts a word of the title ("sho pro"); the first letters ("sp"); the text is anywhere in the title or id.
 - **Used last.** The last eight commands run from the palette are kept on this device and come first among equals.
 - **Icons.** `features/commands/commandIcons.ts` holds the icon of each command that has one. A menu or button for the same action uses the same icon.
-- **Views and layouts.** "Open view: <name>" (`view.open.<id>`) shows a saved view over the window, for the open note, and choosing an entry opens it and closes the view. "Use layout: <name>" (`layout.use.<id>`) goes to a layout, and "Use the built-in layout" (`layout.use_builtin`) goes back. The layout commands are left out while Arrange is open, which has its own list. Keys may name them all.
+- **Views and layouts.** "Open view: <name>" (`view.open.<id>`) shows a saved view over the window, for the open note, and choosing an entry opens it and closes the view. "Use layout: <name>" (`layout.use.<id>`) goes to a layout, and "Use the built-in layout" (`layout.use_builtin`) goes back. The layout commands are left out while the Layout editor is open, which has its own list. Keys may name them all.
 
 ### Where to start
 
@@ -452,6 +492,7 @@ Rule: REQ-WRK-30.
 
 - **Icons.** The panel is made of icon buttons (`REQ-WRK-35`): what is styled, then the controls, then what can be done with the look. One control is open at a time. A button's name shows when the pointer rests on it or it has the focus, a dot marks a control the look sets, and the two color buttons show their color. The panel takes its colors and corners from the theme, like a dock, so it is light in a light window and dark in a dark one.
 - **What a look is.** A named set of values in [the looks file](#where-looks-are-kept). The first change to a note without a look makes one named after the note. Its name is a style tag, so it has at most 32 lowercase letters, digits, and hyphens.
+- **A theme of its own.** "Theme" gives the note one of the folder's themes, or "Same as the window". The theme changes that note and the bar over it: its paper, colors, typefaces, text size, corners, lines, link style, heading glow and buttons, with the theme's light or dark as the window shows. Where the theme paints the spaces, the note's paper has that paint. Nothing of the window's theme stays in the note. What belongs to the window stays the window's: panels, tabs, menus, what the theme says about [the parts of the window](#the-parts-of-the-window), the height of bars and rows, a live background, and the theme's [own stylesheet](../free-form-css.md#10-the-file), which applies only while the theme is the window's. The look's other values lie over its theme. The look holds the theme's file name, so notes that share the look share the theme. While that theme is missing or does not load, the note looks like the window, the panel and the Problems list say so, and the choice stays.
 - **Who has it.** The catalog event `note.look` holds the note's ID and the look's name, or no name when the look is taken away. The newest event of a note counts, and a checkpoint keeps only that one. A note with a look counts as one that holds something a person would miss, so moving it outside the app asks which note it is now.
 - **Several notes.** Another note can be given the same look, and the panel says how many notes a change reaches. "Copy to a new look" makes one that only this note has. "Delete this look" takes it from every note and out of the file, and Undo brings it back.
 - **Looks written by hand.** Any style tag `free-form.css` names can be given to a note. The panel cannot change such a look, says why, and offers to turn the file on if it is off.
@@ -493,12 +534,12 @@ Note and space looks are app data in `.notes-app/looks.json`. They apply whether
 ```json
 {
   "version": 1,
-  "notes": { "alpha": { "values": { "color": "#102030" }, "dark": { "color": "#e0e0e0" } } },
+  "notes": { "alpha": { "values": { "theme": "paper", "color": "#102030" }, "dark": { "color": "#e0e0e0" } } },
   "spaces": { "quiet": { "values": { "--text-size": "17px" } } }
 }
 ```
 
-- **What a look may set.** Text color, background and border color, `--ornament`, `font-family`, `--font-heading`, weight and border style, and these lengths within bounds: text size (8 to 96 px), text width, line heights, space around, corners, border (up to 20 px) and graphics. Nothing that can hide a part or move it off the window, such as `display`, `opacity` or `margin`.
+- **What a look may set.** For a note, `theme`, the name of a theme file without `.tokens.json`, in `values` only. Text color, background and border color, `--ornament`, `font-family`, `--font-heading`, weight and border style, and these lengths within bounds: text size (8 to 96 px), text width, line heights, space around, corners, border (up to 20 px) and graphics. Nothing that can hide a part or move it off the window, such as `display`, `opacity` or `margin`.
 - **Problems.** A value that cannot be used is left out, listed with the other problems as `looks.invalid`, and kept in the file. A file that is not valid is not written over. A color that is hard to read is listed and still applies.
 - **Older looks.** A look block the style maker wrote in `free-form.css` is read from there. The first change to any look copies the stylesheet to `themes/free-form.before-looks.css`, writes the looks into `looks.json` and takes their blocks out. A block changed by hand stays. Blocks for every space, the tabs, the status bar and menus stay as ordinary CSS, which applies while the file is on.
 - **A dark appearance** uses `dark` over `values`.

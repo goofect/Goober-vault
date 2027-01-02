@@ -28,7 +28,7 @@ import type { CellMenuRequest } from "./features/editor/tableWidget";
 import { openTrash } from "./features/trash/openTrash";
 import { bringPanelForward, panelsClosed, reopenPanels } from "./features/workspace/panelsOnScreen";
 import { toggleFill, toggleFold, toggleSide } from "./features/workspace/filledSpace";
-import { arrangeOpen, editLayoutJson, toggleArrange } from "./features/arrange/arrangeState";
+import { arrangeOpen, editLayoutJson, LAYOUT_EDITOR, toggleArrange } from "./features/arrange/arrangeState";
 import { openSettings } from "./features/settings/settingsState";
 import { openLookPanel, styleSpace } from "./features/looks/looks";
 import { chooseFoldersFor } from "./features/folders/noteFolders";
@@ -321,13 +321,13 @@ export const commands: Command[] = [
   { id: "status.reset", title: "Status bar: reset", run: () => void resetStatus() },
   { id: "status.toggle.notes", title: "Status bar: show or hide the note count", run: () => void toggleStatusPart("notes") },
   { id: "status.toggle.layout", title: "Status bar: show or hide the layout list", run: () => void toggleStatusPart("layout") },
-  { id: "status.toggle.arrange", title: "Status bar: show or hide Arrange", run: () => void toggleStatusPart("arrange") },
+  { id: "status.toggle.arrange", title: `Status bar: show or hide the ${LAYOUT_EDITOR}`, run: () => void toggleStatusPart("arrange") },
   { id: "status.toggle.position", title: "Status bar: show or hide line and column", run: () => void toggleStatusPart("position") },
   { id: "layout.note_bar", title: "Show or hide the bar over notes", run: () => void toggleNoteBar() },
   { id: "side.left", title: "Show or hide the left side", run: toggleLeftSide },
   { id: "side.right", title: "Show or hide the right side", keys: "Mod+Alt+\\", run: () => toggleSide("right") },
   { id: "side.bottom", title: "Show or hide the bottom", keys: "Mod+J", run: () => toggleSide("bottom") },
-  { id: "layout.arrange", title: "Arrange the layout", run: toggleArrange },
+  { id: "layout.arrange", title: LAYOUT_EDITOR, run: toggleArrange },
   { id: "layout.edit_json", title: "Edit the layout file as JSON", run: () => editLayoutJson() },
   { id: "import-vault", title: "Import a vault into a new folder", run: () => void importVault() },
   { id: "canvas.import", title: "Import an Obsidian canvas", run: () => void import("./features/canvas/transfer").then((m) => m.importObsidianCanvas()) },
@@ -353,6 +353,7 @@ export const commands: Command[] = [
       .catch((error: unknown) => setState("error", `RDF coverage could not be read: ${errorText(error)}`));
   } },
   { id: "show-relations", title: "Show relations", run: () => { if (state.info) window.dispatchEvent(new Event("relations:open")); } },
+  { id: "show-schemas", title: "Show schemas", run: () => { if (state.info) openSettings("Schemas"); } },
   { id: "type.define", title: "Make a type from this note", run: makeTypeFromNote },
   { id: "note.copy_id", title: "Copy note ID", run: () => void import("./features/commands/noteName").then((m) => m.copyNoteName("id")) },
   { id: "note.copy_uri", title: "Copy note URI", run: () => void import("./features/commands/noteName").then((m) => m.copyNoteName("iri")) },
@@ -383,7 +384,7 @@ const WRITING_COMMANDS = new Set(["relation.define", "type.define", "new-note", 
 /** Commands the palette leaves out, since another listed one does the same. Keys and vaults'
  *  keymaps can still name them. */
 const UNLISTED = /^(side\.left|css\.free_form\.(enable|disable)|status\.(top|bottom|hide|reset|toggle\..*))$/;
-const NEEDS_VAULT = new Set(["note.open", "search", "new-note", "new-folder", "constructor.choose", "relation.define", "mapping.coverage", "show-relations", "show-trash", "migration.run", "status.menu", "css.free_form.toggle"]);
+const NEEDS_VAULT = new Set(["note.open", "search", "new-note", "new-folder", "constructor.choose", "relation.define", "mapping.coverage", "show-relations", "show-schemas", "show-trash", "migration.run", "status.menu", "css.free_form.toggle"]);
 const NEEDS_NOTE = new Set(["tab.close", "focus-note", "note.properties", "note.page.add", "note.page.break", "note.folders", "style.maker.open",
   "type.define", "note.copy_id", "note.copy_uri", "view.insert", "inspector.fill_properties", "block.make_portable", "block.extract_to_note"]);
 const NEEDS_TABS = new Set(["tab.next", "tab.previous", "tab.move_right", "tab.move_left"]);

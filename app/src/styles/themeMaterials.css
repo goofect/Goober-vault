@@ -1,6 +1,7 @@
 /* The parts a theme paints (REQ-WRK-13). Loaded only when the active theme asks for one, and
    each rule waits for its own flag in the root's data-materials, so none of it changes the
-   built-in look. */
+   built-in look. What can be in a note has both forms of the flag: the root's, for all but a note
+   with a theme of its own, and that note's (REQ-WRK-30). */
 @layer shell {
   /* A painted window, or space between spaces, shows through the frame. */
   :root:is([data-materials~="window"], [data-materials~="gap"]) :is([data-part="workbench"], [data-part="dock"], .workspace-theme, .dv-dockview) {
@@ -51,13 +52,13 @@
   }
 
   /* Controls: the things drawn with an edge of their own. */
-  :root[data-materials~="control-radius"] :is(button:not(.tree-row, .sidebar-view, .dv-tab, [role="tab"]), input, select, .search-field) { border-radius: var(--control-radius); }
-  :root[data-materials~="control-paint"] :is([data-part="buttons"] button, .search-field, .icon-button, .editor-action:not([data-kind="link"]), .view-block-save) { background-image: var(--control-paint); }
-  :root[data-materials~="control-shadow"] :is([data-part="buttons"] button, .search-field, .icon-button, .editor-action:not([data-kind="link"]), .view-block-save) { box-shadow: var(--control-shadow); }
-  :root[data-materials~="pressed"] :is([data-part="buttons"] button, .icon-button, .editor-action:not([data-kind="link"]), .view-block-save):is(:active, [aria-pressed="true"]) { box-shadow: var(--pressed-shadow); }
-  :root[data-materials~="press"] :is([data-part="buttons"] button, .icon-button, .editor-action, .view-block-save):active { transform: translate(var(--press-offset), var(--press-offset)); }
+  :is(:root[data-materials~="control-radius"] :not(:where([data-note-theme] *)), [data-note-theme][data-materials~="control-radius"] *):is(button:not(.tree-row, .sidebar-view, .dv-tab, [role="tab"]), input, select, .search-field) { border-radius: var(--control-radius); }
+  :is(:root[data-materials~="control-paint"] :not(:where([data-note-theme] *)), [data-note-theme][data-materials~="control-paint"] *):is([data-part="buttons"] button, .search-field, .icon-button, .editor-action:not([data-kind="link"]), .view-block-save) { background-image: var(--control-paint); }
+  :is(:root[data-materials~="control-shadow"] :not(:where([data-note-theme] *)), [data-note-theme][data-materials~="control-shadow"] *):is([data-part="buttons"] button, .search-field, .icon-button, .editor-action:not([data-kind="link"]), .view-block-save) { box-shadow: var(--control-shadow); }
+  :is(:root[data-materials~="pressed"] :not(:where([data-note-theme] *)), [data-note-theme][data-materials~="pressed"] *):is([data-part="buttons"] button, .icon-button, .editor-action:not([data-kind="link"]), .view-block-save):is(:active, [aria-pressed="true"]) { box-shadow: var(--pressed-shadow); }
+  :is(:root[data-materials~="press"] :not(:where([data-note-theme] *)), [data-note-theme][data-materials~="press"] *):is([data-part="buttons"] button, .icon-button, .editor-action, .view-block-save):active { transform: translate(var(--press-offset), var(--press-offset)); }
 
-  :root[data-materials~="glow"] :is(.editor :is(.editor-title, .cm-lp-heading), [data-part="heading"], .vault-switch-name) { text-shadow: var(--heading-glow); }
+  :is(:root[data-materials~="glow"] :not(:where([data-note-theme] *)), [data-note-theme][data-materials~="glow"] *):is(.editor :is(.editor-title, .cm-lp-heading), [data-part="heading"], .vault-switch-name) { text-shadow: var(--heading-glow); }
 }
 
 /* What a theme chooses between (`--lines`, `--chosen-mark`, `--link-style`). `:where` keeps these
@@ -65,10 +66,10 @@
 @layer theme-parts {
   /* The lines the plain look leaves out. */
   :root[data-materials~="lines-ruled"] :where([data-part="workbench"]) { border: var(--border-width) solid var(--border-subtle); }
-  :root[data-materials~="lines-ruled"] :where(.sidebar-head, .sidebar-views, .editor-bar, .workspace-theme .dv-tabs-and-actions-container, .workspace-board-heading) { border-bottom: var(--border-width) solid var(--border-subtle); }
+  :is(:root[data-materials~="lines-ruled"] :not(:where([data-note-theme] *)), [data-note-theme][data-materials~="lines-ruled"] *):where(.sidebar-head, .sidebar-views, .editor-bar, .workspace-theme .dv-tabs-and-actions-container, .workspace-board-heading) { border-bottom: var(--border-width) solid var(--border-subtle); }
   :root[data-materials~="lines-ruled"] :where(.search-field) { border-color: var(--border-control); }
-  :root[data-materials~="lines-ruled"] :where(.editor .cm-lp-table-widget :is(th, td), .workspace-board-column) { border: var(--border-width) solid var(--border-subtle); }
-  :root[data-materials~="lines-ruled"] :where(.query-table-header-cell, .query-table-cell) { border-right: var(--border-width) solid var(--border-subtle); }
+  :is(:root[data-materials~="lines-ruled"] :not(:where([data-note-theme] *)), [data-note-theme][data-materials~="lines-ruled"] *):where(.editor .cm-lp-table-widget :is(th, td), .workspace-board-column) { border: var(--border-width) solid var(--border-subtle); }
+  :is(:root[data-materials~="lines-ruled"] :not(:where([data-note-theme] *)), [data-note-theme][data-materials~="lines-ruled"] *):where(.query-table-header-cell, .query-table-cell) { border-right: var(--border-width) solid var(--border-subtle); }
 
   /* A line under the chosen tab, side view and note in place of the filled pill. */
   :root[data-materials~="chosen-mark-underline"] :where(.workspace-theme) {
@@ -81,8 +82,14 @@
   :root[data-materials~="chosen-mark-underline"] :where(.tree-row[aria-current="page"]) { box-shadow: inset 0 -2px var(--ornament); }
 
   /* A link in the text's color with a thick mark under it, in place of the accent. */
-  :root[data-materials~="link-style-text"] :where(.editor .cm-lp-link) { color: inherit; text-decoration-color: var(--ornament); text-decoration-thickness: 2px; }
-  @media (any-hover: hover) { :root[data-materials~="link-style-text"] :where(.editor .cm-lp-link:hover) { color: var(--accent); } }
+  :is(:root[data-materials~="link-style-text"] :not(:where([data-note-theme] *)), [data-note-theme][data-materials~="link-style-text"] *):where(.editor .cm-lp-link) { color: inherit; text-decoration-color: var(--ornament); text-decoration-thickness: 2px; }
+  @media (any-hover: hover) { :is(:root[data-materials~="link-style-text"] :not(:where([data-note-theme] *)), [data-note-theme][data-materials~="link-style-text"] *):where(.editor .cm-lp-link:hover) { color: var(--accent); } }
+}
+
+/* A note whose own theme paints the spaces wears that paint as its paper, over the theme's window. */
+@layer theme-parts {
+  [data-note-theme][data-materials~="space"] { background: var(--surface-window); }
+  [data-note-theme][data-materials~="space"] > .editor:not([data-own-paper], [style*="--rule-surface"]) { background: var(--space-paint, var(--surface-base)); }
 }
 
 /* What a theme says about one part: every space, the tabs, the status bar and the menus

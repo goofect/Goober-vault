@@ -1,6 +1,7 @@
-/* Dark semantic tokens. System dark applies unless the person chose light. */
+/* Dark semantic tokens. System dark applies unless the person chose light. `:where` keeps a note's
+   own base below its theme, which may have one set of colors for both. */
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
+  :where(:root:not([data-theme="light"])) [data-note-theme], :root:not([data-theme="light"]) {
     color-scheme: dark;
     --surface-base: #18181b;
     --surface-elevated: #131316;
@@ -23,7 +24,7 @@
     --shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 16px 40px rgb(0 0 0 / 0.5);
   }
 }
-:root[data-theme="dark"] {
+:where(:root[data-theme="dark"]) [data-note-theme], :root[data-theme="dark"] {
   color-scheme: dark;
   --surface-base: #18181b;
   --surface-elevated: #131316;

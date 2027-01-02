@@ -1,22 +1,27 @@
-/* Arrange: the window as a plan. Loaded with the view, so none of it is in the startup CSS. */
+/* The Layout editor: the window itself, its spaces a little apart on a tinted ground. Loaded with the
+   view, so none of it is in the startup CSS. */
 @layer shell {
   .arrange {
+    --ground: color-mix(in oklab, var(--accent) 12%, var(--surface-base));
+    --sheet: var(--surface-overlay);
+    --gap: calc(1.25 * var(--space));
+    --round: calc(2 * var(--radius));
     grid-area: workspace;
     z-index: 5;
+    position: relative;
     display: grid;
-    /* One column that never grows to fit the bar, which would push its end out of the window. */
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr) auto;
-    container-type: inline-size;
+    grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
     min-width: 0;
     min-height: 0;
-    padding: 0 calc(3 * var(--space));
-    background: var(--surface-elevated);
+    overflow: hidden;
+    background: var(--ground);
     color: var(--text-primary);
     font-size: var(--text-size);
     outline: none;
+    animation: arrange-in var(--motion-slow) var(--motion-ease);
   }
-  .arrange button:not(.link-button) {
+  @keyframes arrange-in { from { background: var(--surface-base); } }
+  .arrange :where(button:not(.link-button, .icon-button, .arrange-name)) {
     min-height: var(--button-height);
     padding: 0 calc(2.5 * var(--space));
     border: 0;
@@ -26,52 +31,86 @@
     font: inherit;
     cursor: pointer;
   }
-  .arrange button:not(.link-button, .arrange-name):hover:not(:disabled) { background: var(--selection); }
+  .arrange button:not(.link-button, .arrange-name):hover:not(:disabled, [aria-disabled="true"]) { background: var(--selection); }
   .arrange button:disabled { color: var(--text-secondary); opacity: 0.6; cursor: default; }
-  .arrange :is(button, input, .arrange-line):focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+  .arrange :is(button, input, select, .arrange-line):focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+  .arrange button[data-danger], .arrange button.arrange-danger { color: var(--danger); }
+  .arrange button.icon-button[aria-pressed="true"] { background: var(--selection); box-shadow: inset 0 0 0 2px var(--accent); }
 
-  .arrange-bar { display: flex; align-items: center; gap: var(--space); padding: calc(1.5 * var(--space)) 0; }
-  .arrange-names { display: flex; flex: 1 1 0; align-items: center; gap: var(--space); min-width: 8ch; overflow-x: auto; }
-  .arrange-names button { flex: none; max-width: 20ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .arrange .arrange-names button[aria-pressed="true"] { background: var(--surface-overlay); box-shadow: inset 0 0 0 1px var(--border-control); font-weight: 600; }
-  .arrange .arrange-bar button.arrange-done, .arrange .arrange-bar button.arrange-done:hover { background: var(--accent); color: var(--accent-contrast); }
-  .arrange-picked { display: flex; justify-content: flex-end; min-width: 0; }
-  .arrange-main { display: flex; flex: none; gap: var(--space); }
-  /* The rules above are for buttons with words. An icon is centered in its square, and shows when it is on. */
-  .arrange button.icon-button { padding: 0; }
-  .arrange button.icon-button[aria-pressed="true"], .arrange .arrange-named button[aria-pressed="true"] { background: var(--selection); box-shadow: inset 0 0 0 2px var(--accent); }
-  .arrange button.icon-button[aria-disabled="true"]:not(.link-button) { background: transparent; }
-  .arrange button.icon-button.arrange-danger { color: var(--danger); }
-  @container (max-width: 960px) {
-    .arrange-bar { flex-wrap: wrap; }
-    .arrange-picked { order: 1; flex-basis: 100%; min-height: var(--control-size, 32px); }
-    .arrange-picked .arrange-tools { margin-inline-start: 0; }
+  /* What everything floats in: the bar at the bottom, the actions beside a piece, trays and panels. */
+  .arrange-bar, .arrange-pick, .arrange-tray, .arrange-panel, .arrange-hint {
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--round);
+    background: var(--sheet);
+    box-shadow: var(--shadow);
   }
+  @keyframes arrange-rise { from { opacity: 0; transform: translateY(8px) scale(0.98); } }
+  @keyframes arrange-pop { from { opacity: 0; scale: 0.96; } }
 
-  .arrange-board { position: relative; overflow: hidden; background: var(--surface-base); touch-action: none; user-select: none; -webkit-user-select: none; }
-  .arrange-space { position: absolute; display: grid; place-items: center; box-sizing: border-box; padding: 10px; background: var(--surface-base); cursor: crosshair; }
-  .arrange-space[data-full] { background: var(--surface-elevated); }
-  .arrange-space[data-chosen] { box-shadow: inset 0 0 0 3px var(--accent); }
-  .arrange-space[data-going] { background: var(--danger-bg); }
-  .arrange .arrange-name { max-width: 100%; height: auto; padding: 4px 10px; overflow-wrap: anywhere; font-family: var(--font-heading); font-weight: 600; line-height: 1.15; text-align: center; }
+  .arrange-foot { position: relative; z-index: 8; display: flex; justify-content: center; padding: var(--space) calc(2 * var(--space)) calc(2 * var(--space)); }
+  .arrange-bar { display: flex; align-items: center; gap: var(--space); max-width: 100%; padding: calc(1.5 * var(--space)); overflow-x: auto; animation: arrange-rise var(--motion-slow) var(--motion-ease); }
+  .arrange-bar > * { flex: none; }
+  .arrange-bar > button:not(.icon-button) { display: inline-flex; align-items: center; gap: calc(2 * var(--space)); font-weight: 600; }
+  .arrange-bar > i { width: 1px; height: 20px; background: var(--border-subtle); }
+  .arrange-bar > button[aria-pressed="true"] { background: var(--selection); }
+  .arrange .arrange-bar > button.arrange-done { background: var(--accent); color: var(--accent-contrast); }
+  .arrange .arrange-bar > button.arrange-done:hover { background: var(--accent); filter: brightness(1.08); }
+  .arrange-hint { position: absolute; bottom: calc(100% + var(--space)); display: flex; gap: calc(2 * var(--space)); max-width: min(64ch, calc(100% - 32px)); margin: 0; padding: calc(1.5 * var(--space)) calc(3 * var(--space)); border-color: transparent; background: var(--text-primary); color: var(--surface-base); pointer-events: none; }
+  .arrange-hint .link-button { color: inherit; pointer-events: auto; }
+  .arrange-hint[data-quiet]:not(:has(button)) { clip-path: inset(50%); }
+
+  .arrange-board { position: relative; margin: calc(1.5 * var(--space)) calc(1.5 * var(--space)) 0; touch-action: none; user-select: none; -webkit-user-select: none; }
+  .arrange-space, .arrange-slot {
+    position: absolute;
+    box-sizing: border-box;
+    padding: var(--gap);
+    transition: left var(--motion-slow) var(--motion-ease), top var(--motion-slow) var(--motion-ease), width var(--motion-slow) var(--motion-ease), height var(--motion-slow) var(--motion-ease);
+  }
+  .arrange-board[data-drag="line"] .arrange-space { transition: none; }
+  .arrange-pane { position: relative; width: 100%; height: 100%; overflow: hidden; border-radius: var(--round); background: var(--surface-base); cursor: grab; transition: transform var(--motion-slow) var(--motion-ease), box-shadow var(--motion-slow) var(--motion-ease); animation: arrange-settle var(--motion-slow) var(--motion-ease); }
+  @keyframes arrange-settle { from { border-radius: 0; scale: 1.02; } }
+  /* As big as the space is in the window, so that nothing in it is laid out anew. */
+  .arrange-picture { position: absolute; inset: 0; overflow: hidden; border-radius: inherit; pointer-events: none; contain: strict; }
+  .arrange-space:not([data-lifted]) .arrange-picture { inset: calc(-1 * var(--gap)); border-radius: 0; }
+  .arrange-board[data-busy] .arrange-picture { opacity: 0.6; transition: opacity var(--motion-slow) var(--motion-ease); }
+  .arrange-space:hover > .arrange-pane { box-shadow: 0 0 0 2px color-mix(in oklab, var(--accent) 45%, transparent); }
+  .arrange-space[data-chosen] > .arrange-pane { box-shadow: 0 0 0 3px var(--accent); }
+  .arrange-space:not([data-full]) > .arrange-pane { background: color-mix(in oklab, var(--accent) 6%, transparent); outline: 2px dashed color-mix(in oklab, var(--accent) 55%, transparent); outline-offset: -2px; cursor: pointer; }
+  .arrange-space[data-going] > .arrange-pane { background: var(--danger-bg); }
+  .arrange-space[data-going] .arrange-picture { opacity: 0.35; }
+  /* In the hand: the card follows the pointer, and its dashed frame is the place it would take. */
+  .arrange-space[data-lifted], .arrange-slot { z-index: 7; }
+  .arrange-space[data-lifted] { transition: none; }
+  .arrange-space[data-lifted]::before, .arrange-slot { content: ""; border: 2px dashed var(--accent); border-radius: var(--round); background: color-mix(in oklab, var(--accent) 22%, transparent); }
+  .arrange-space[data-lifted]::before { position: absolute; inset: var(--gap); }
+  .arrange-space[data-lifted] > .arrange-pane { transition: none; animation: none; box-shadow: var(--shadow), 0 0 0 1px var(--border-subtle); opacity: 0.94; cursor: grabbing; }
+  .arrange-board[data-mode="draw"] :is(.arrange-pane, .arrange-line) { cursor: crosshair; }
+
+  /* The name lies over the whole piece, so that it is what the keyboard reaches. Its word shows while
+     there is no picture of the piece, and on hover and focus over one that there is. */
+  .arrange .arrange-name { position: absolute; inset: 0; display: grid; place-items: center; width: 100%; height: 100%; padding: 4px; border: 0; border-radius: inherit; background: transparent; color: inherit; font: inherit; font-weight: 600; cursor: inherit; }
   .arrange-space:not([data-full]) .arrange-name { color: var(--text-secondary); }
-  .arrange-space[data-full] .arrange-name { cursor: grab; }
+  .arrange-name > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+  .arrange-name[data-pictured] > span { place-self: start; margin: 4px; padding: 2px 8px; border-radius: var(--radius); background: var(--accent); color: var(--accent-contrast); font-size: var(--label-size); white-space: nowrap; opacity: 0; transition: opacity var(--motion-fast) var(--motion-ease); }
+  .arrange :is(.arrange-space, .arrange-float):not([data-chosen], [data-lifted]) .arrange-name[data-pictured]:not([data-narrow]):is(:hover, :focus-visible) > span { opacity: 1; }
+  .arrange .arrange-name:focus-visible { outline-offset: -3px; }
 
-  /* The part to grab is wider than the line drawn in it. */
+  /* The part to grab is wider than the gap it lies in. */
   .arrange-line { position: absolute; z-index: 2; display: grid; place-items: center; }
-  .arrange-line[data-dir="row"] { width: 20px; margin-inline-start: -10px; cursor: col-resize; }
-  .arrange-line[data-dir="column"] { height: 20px; margin-block-start: -10px; cursor: row-resize; }
-  .arrange-line::before { content: ""; background: var(--border-control); }
-  .arrange-line[data-dir="row"]::before { width: 3px; height: 100%; }
-  .arrange-line[data-dir="column"]::before { width: 100%; height: 3px; }
+  .arrange-line[data-dir="row"] { width: 16px; margin-inline-start: -8px; cursor: col-resize; }
+  .arrange-line[data-dir="column"] { height: 16px; margin-block-start: -8px; cursor: row-resize; }
+  .arrange-line::before { content: ""; border-radius: 4px; background: color-mix(in oklab, var(--accent) 40%, transparent); transition: background var(--motion-fast) var(--motion-ease), height var(--motion-fast) var(--motion-ease), width var(--motion-fast) var(--motion-ease); }
+  .arrange-line[data-dir="row"]::before { width: 4px; height: min(40px, 60%); }
+  .arrange-line[data-dir="column"]::before { width: min(40px, 60%); height: 4px; }
+  .arrange-line[data-dir="row"]:is(:hover, [data-held], [data-level])::before { height: 100%; }
+  .arrange-line[data-dir="column"]:is(:hover, [data-held], [data-level])::before { width: 100%; }
+  .arrange-line:is(:hover, [data-held], [data-level])::before { background: var(--accent); }
   /* A line drawn in its own way shows that here too. One of no thickness stays thin, so it can still be held. */
-  .arrange-line[data-styled]::before { background: none; }
-  .arrange-line[data-styled][data-dir="row"]::before { width: 0; border-left: max(1px, var(--line-width, 3px)) var(--line-style, solid) var(--line-color, var(--border-control)); }
-  .arrange-line[data-styled][data-dir="column"]::before { height: 0; border-top: max(1px, var(--line-width, 3px)) var(--line-style, solid) var(--line-color, var(--border-control)); }
+  .arrange-line[data-styled]::before { border-radius: 0; background: none; }
+  .arrange-line[data-styled][data-dir="row"]::before { width: 0; height: 100%; border-left: max(1px, var(--line-width, 3px)) var(--line-style, solid) var(--line-color, var(--border-control)); }
+  .arrange-line[data-styled][data-dir="column"]::before { width: 100%; height: 0; border-top: max(1px, var(--line-width, 3px)) var(--line-style, solid) var(--line-color, var(--border-control)); }
   .arrange-line[data-styled]:is(:hover, [data-level])::before { outline: 1px solid var(--accent); }
-  .arrange-line:not([data-styled]):is(:hover, [data-held], [data-level])::before { background: var(--accent); }
   .arrange-line[data-rub]::before { background: repeating-linear-gradient(135deg, var(--danger) 0 4px, transparent 4px 8px); }
-  .arrange-board[data-drawing] :is(.arrange-line, .arrange-space) { cursor: crosshair; }
 
   .arrange-new { position: absolute; z-index: 3; background: var(--accent); pointer-events: none; }
   .arrange-new[data-dir="row"] { width: 4px; margin-inline-start: -2px; }
@@ -79,7 +118,7 @@
   .arrange-box { position: absolute; z-index: 3; background: var(--accent); opacity: 0.16; pointer-events: none; }
   .arrange-ink { position: absolute; inset: 0; z-index: 4; width: 100%; height: 100%; pointer-events: none; }
   .arrange-ink polyline { fill: none; stroke: var(--accent); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; opacity: 0.5; }
-  .arrange-tag, .arrange-ghost { z-index: 5; padding: 2px 9px; border-radius: var(--radius); background: var(--accent); color: var(--accent-contrast); font-size: var(--label-size); font-weight: 600; white-space: nowrap; pointer-events: none; }
+  .arrange-tag, .arrange-ghost { z-index: 9; padding: 2px 9px; border-radius: var(--radius); background: var(--accent); color: var(--accent-contrast); font-size: var(--label-size); font-weight: 600; white-space: nowrap; pointer-events: none; }
   .arrange-tag, .arrange-ghost { position: absolute; }
   .arrange-tag { font-variant-numeric: tabular-nums; }
   .arrange-ghost { translate: 12px 12px; }
@@ -90,11 +129,12 @@
   .arrange-ornaments [data-part="ornament"][data-ornament="dots"] > span { background-size: 9px 9px; }
   .arrange-field textarea { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; }
   /* A piece over the window lies over the plan, with a corner to pull. */
-  .arrange-float { position: absolute; z-index: 3; display: grid; place-items: center; box-sizing: border-box; padding: 4px; border: 1px solid var(--border-control); background: var(--surface-overlay); box-shadow: 0 0 0 1px var(--surface-base), 3px 3px 0 var(--border-control); cursor: grab; }
-  .arrange-float[data-bare] { border-style: dashed; }
-  .arrange-float[data-chosen] { box-shadow: inset 0 0 0 3px var(--accent); }
-  .arrange .arrange-float .arrange-name { width: 100%; height: 100%; min-height: 0; overflow: hidden; padding: 0; white-space: nowrap; text-overflow: ellipsis; cursor: grab; }
-  .arrange-float .arrange-name > * { pointer-events: none; }
+  .arrange-float { position: absolute; z-index: 3; box-sizing: border-box; border-radius: var(--radius); cursor: grab; animation: arrange-pop var(--motion-slow) var(--motion-ease); }
+  .arrange-float:has(.arrange-name:not([data-pictured])) { border: 1px dashed var(--border-control); background: var(--surface-overlay); }
+  .arrange-float:hover { box-shadow: 0 0 0 1px color-mix(in oklab, var(--accent) 60%, transparent); }
+  .arrange-float[data-chosen] { box-shadow: 0 0 0 2px var(--accent); }
+  .arrange-float .arrange-name { overflow: hidden; }
+  .arrange-float .arrange-name:not([data-pictured]) > span > * { pointer-events: none; }
   /* The handles lie just outside the piece, so that a thin one can still be taken hold of and moved. */
   .arrange-edge { position: absolute; --reach: 9px; }
   .arrange-edge[data-edge="n"], .arrange-edge[data-edge="s"] { inset-inline: 0; height: var(--reach); cursor: ns-resize; }
@@ -109,55 +149,63 @@
   .arrange-float[data-chosen] .arrange-edge:is([data-edge="nw"], [data-edge="ne"], [data-edge="sw"], [data-edge="se"]) { background: var(--accent); }
   @media (pointer: coarse) { .arrange-edge { --reach: 22px; } }
   .arrange .arrange-corner { position: absolute; right: -1px; bottom: -1px; width: 16px; height: 16px; min-height: 0; padding: 0; border-radius: 0; background: linear-gradient(135deg, transparent 50%, var(--accent) 50%); cursor: nwse-resize; }
+  .arrange-float:not(:hover, [data-chosen]) > .arrange-corner { opacity: 0; }
   .arrange-first { position: absolute; inset: 0; display: grid; align-content: center; justify-items: start; padding: 0 12%; pointer-events: none; }
   .arrange-first h2 { margin: 0 0 calc(2 * var(--space)); font-size: clamp(28px, 5vw, 56px); line-height: 1.05; letter-spacing: -0.02em; }
   .arrange-first p { max-width: 44ch; margin: 0; color: var(--text-secondary); font-size: 1.1em; }
+
+  .arrange-pick { position: absolute; z-index: 7; display: flex; gap: 2px; max-width: calc(100% - 16px); padding: var(--space); translate: -50% 0; touch-action: auto; animation: arrange-pop var(--motion-slow) var(--motion-ease); }
+  .arrange .arrange-pick > button { display: grid; justify-items: center; gap: 2px; min-width: 58px; height: auto; padding: calc(1.5 * var(--space)) var(--space); font-size: var(--label-size); font-weight: 600; white-space: nowrap; }
+  .arrange .arrange-pick > button[aria-pressed="true"] { background: var(--selection); }
+  .arrange .arrange-board button.arrange-split { position: absolute; z-index: 6; display: grid; place-items: center; width: 32px; min-height: 0; height: 32px; padding: 0; border-radius: 50%; background: var(--sheet); box-shadow: var(--shadow); translate: -50% -50%; animation: arrange-pop var(--motion-slow) var(--motion-ease); }
 
   .arrange-panel {
     position: absolute;
     z-index: 6;
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: calc(2 * var(--space));
+    gap: var(--space);
     align-content: start;
     box-sizing: border-box;
     width: 300px;
     max-width: calc(100% - 16px);
-    padding: calc(3 * var(--space));
+    padding: calc(2 * var(--space));
     overflow: auto;
-    border: 1px solid var(--border-control);
-    border-radius: calc(2 * var(--radius));
-    background: var(--surface-overlay);
-    box-shadow: var(--shadow);
     outline: none;
     touch-action: auto;
+    animation: arrange-rise var(--motion-slow) var(--motion-ease);
   }
-  .arrange-panel h2 { margin: 0; font-size: 1.1em; overflow-wrap: anywhere; }
-  .arrange-panel p { margin: 0; color: var(--text-secondary); }
+  .arrange-panel h2, .arrange-tray h2 { margin: 0; font-size: 1.1em; overflow-wrap: anywhere; }
+  .arrange-panel p, .arrange-tray p { margin: 0; color: var(--text-secondary); }
   .arrange-panel fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
   .arrange-panel legend { padding: 0 0 var(--space); color: var(--text-secondary); font-size: var(--label-size); }
+  .arrange .arrange-row, .arrange .arrange-fold-row > button { display: flex; align-items: center; gap: calc(2 * var(--space)); min-width: 0; width: 100%; padding: 0 calc(2 * var(--space)); text-align: start; }
+  .arrange-fold-row { display: flex; align-items: center; }
+  .arrange-fold-row > button > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .arrange-fold-row > button > svg { flex: none; }
+  .arrange-fold-mark { color: var(--text-secondary); transition: rotate var(--motion-slow) var(--motion-ease); }
+  .arrange-fold[data-open] > .arrange-fold-row .arrange-fold-mark { rotate: 90deg; }
+  .arrange-fold-body { display: grid; grid-template-rows: 1fr; animation: arrange-unfold var(--motion-slow) var(--motion-ease); }
+  .arrange-fold-body > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: calc(1.5 * var(--space)); min-height: 0; margin-inline-start: calc(2 * var(--space)); padding: var(--space) 0 calc(2 * var(--space)) calc(2 * var(--space)); overflow: hidden; border-inline-start: 1px solid var(--border-subtle); }
+  @keyframes arrange-unfold { from { grid-template-rows: 0fr; opacity: 0; } }
   .arrange-check { display: flex; align-items: center; gap: calc(2 * var(--space)); min-height: 30px; padding: 0 var(--space); border-radius: var(--radius); cursor: pointer; }
   .arrange-check:hover { background: var(--selection); }
   .arrange-check span { min-width: 0; overflow-wrap: anywhere; }
   .arrange-check input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
   .arrange-parts { display: grid; grid-template-columns: var(--control-size, 32px) repeat(3, 40px); gap: var(--space); align-items: center; }
   .arrange-parts > span { display: flex; justify-content: center; }
-  .arrange-choices, .arrange-actions { display: flex; flex-wrap: wrap; gap: var(--space); }
+  .arrange-actions { display: flex; gap: var(--space); }
   .arrange-actions > .arrange-danger { margin-inline-start: auto; }
-  .arrange-named { display: flex; flex-wrap: wrap; gap: var(--space); }
-  .arrange .arrange-named button { max-width: 100%; box-shadow: inset 0 0 0 1px var(--border-control); overflow-wrap: anywhere; }
   .arrange .arrange-parts button { padding: 0; box-shadow: inset 0 0 0 1px var(--border-control); }
-  .arrange .arrange-line-actions { display: grid; }
-  .arrange .arrange-line-actions button { padding: 0 var(--space); text-align: start; }
-  .arrange .arrange-line-actions .arrange-danger { color: var(--danger); }
-  .arrange-field { display: grid; gap: var(--space); }
+  .arrange-layout-actions { display: flex; flex-wrap: wrap; gap: var(--space); }
+  .arrange-icons { display: flex; flex-wrap: wrap; gap: 2px; }
+  .arrange-field { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space); }
+  .arrange-field > :is(input, select) { box-sizing: border-box; width: 100%; min-width: 0; }
   .arrange-settings { display: grid; gap: var(--space); }
   .arrange-rect { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space) calc(2 * var(--space)); }
   .arrange-rect label { display: grid; grid-template-columns: 4em minmax(0, 1fr); align-items: center; gap: var(--space); color: var(--text-secondary); font-size: var(--label-size); }
   .arrange-rect input { box-sizing: border-box; width: 100%; min-width: 0; min-height: 30px; padding: 0 var(--space); border: 1px solid var(--border-control); border-radius: var(--radius); background: transparent; color: var(--text-primary); font: inherit; font-size: inherit; appearance: textfield; }
   .arrange-rect input::-webkit-inner-spin-button { display: none; }
-  .arrange-css-names { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center; gap: var(--space); color: var(--text-secondary); font-size: var(--label-size); }
-  .arrange-css-names input { box-sizing: border-box; width: 100%; min-width: 0; min-height: 30px; padding: 0 var(--space); border: 1px solid var(--border-control); border-radius: var(--radius); background: transparent; color: var(--text-primary); font: inherit; font-size: inherit; }
   .arrange-rect input:disabled { opacity: 0.5; }
 
   .arrange-places { display: flex; gap: var(--space); }
@@ -166,16 +214,64 @@
   .arrange-places svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.25; }
   .arrange-places .arrange-place { fill: var(--accent); stroke: var(--accent); }
 
-  .arrange-buttons { display: grid; grid-template-columns: minmax(0, 1fr); gap: calc(2 * var(--space)); }
-  .arrange-buttons > div { display: grid; grid-template-columns: minmax(0, 1fr) repeat(2, var(--control-size, 32px)); gap: var(--space); }
-  .arrange-buttons select { min-width: 0; }
-  .arrange-buttons > div > :is(input, select[aria-label="Picture"]), .arrange-buttons > div > .arrange-menu { grid-column: 1 / -1; min-width: 0; }
-  .arrange-buttons > div > .arrange-check { grid-column: 1 / -1; }
-  .arrange-menu { min-width: 0; }
-  .arrange-menu summary { min-height: 30px; align-content: center; color: var(--text-secondary); font-size: var(--label-size); cursor: pointer; }
-  .arrange-menu .arrange-menu { padding-inline-start: calc(2 * var(--space)); }
+  .arrange-buttons { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .arrange-buttons > .arrange-entry { border-radius: var(--radius); }
+  .arrange-buttons[data-sorting] > .arrange-entry:not([data-dragged]) { transition: transform var(--motion-slow) var(--motion-ease); }
+  .arrange-entry[data-dragged] { position: relative; z-index: 1; background: var(--surface-overlay); box-shadow: var(--shadow); }
+  .arrange-grip { display: flex; flex: none; padding: 6px 2px; color: var(--text-secondary); cursor: grab; touch-action: none; }
 
-  .arrange-hint { display: flex; gap: calc(2 * var(--space)); margin: 0; padding: calc(2 * var(--space)) 0; color: var(--text-secondary); min-height: 1.6em; }
+  /* Trays: pieces to add, and looks to try. */
+  .arrange-tray { position: absolute; z-index: 7; inset-inline: 0; bottom: 72px; display: grid; gap: calc(3 * var(--space)); align-content: start; box-sizing: border-box; width: fit-content; max-width: min(1000px, calc(100% - 24px)); max-height: calc(100% - 96px); margin-inline: auto; padding: calc(4 * var(--space)); overflow: auto; outline: none; animation: arrange-rise var(--motion-slow) var(--motion-ease); }
+  .arrange-tray[data-all] { width: min(1000px, calc(100% - 24px)); }
+  .arrange-tray header { display: flex; align-items: center; gap: calc(4 * var(--space)); }
+  .arrange-tray header > h2 { margin-inline-end: auto; }
+  .arrange-tray header > input { min-width: 0; width: 24ch; }
+  .arrange-tray h3 { margin: 0 0 calc(2 * var(--space)); color: var(--text-secondary); font-size: var(--label-size); font-weight: 500; }
+  .piece-row, .look-row-cards { display: flex; flex-wrap: wrap; gap: calc(3 * var(--space)); }
+  .piece-groups { display: flex; flex-wrap: wrap; gap: calc(5 * var(--space)) calc(7 * var(--space)); }
+  .arrange .arrange-tray :is(.piece-card, .look-card) { display: grid; gap: calc(1.5 * var(--space)); justify-items: center; padding: 0; border-radius: var(--round); font-size: var(--label-size); font-weight: 600; touch-action: none; }
+  .arrange .arrange-tray :is(.piece-card, .look-card):hover:not(:disabled) { background: transparent; }
+  .piece-preview, .look-mini { position: relative; display: grid; place-content: center; box-sizing: border-box; width: 132px; height: 92px; padding: 12px; overflow: hidden; border: 1px solid var(--border-subtle); border-radius: var(--round); background: var(--surface-elevated); font-weight: 400; transition: transform var(--motion-slow) var(--motion-ease), border-color var(--motion-slow) var(--motion-ease), box-shadow var(--motion-slow) var(--motion-ease); }
+  .piece-card:hover .piece-preview, .look-card:hover:not(:disabled) .look-mini { transform: translateY(-2px); border-color: var(--accent); box-shadow: var(--shadow); }
+  .look-card[aria-pressed="true"] .look-mini { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .piece-heading { font-size: 22px; font-weight: 700; }
+  .piece-title { margin-bottom: 6px; font-size: 13px; font-weight: 700; }
+  .piece-text { color: var(--text-secondary); font-size: 12px; line-height: 1.5; }
+  .piece-bars { display: grid; gap: 8px; width: 104px; }
+  .piece-bars > span { display: flex; align-items: center; gap: 6px; }
+  .piece-bars i { height: 5px; border-radius: 3px; background: color-mix(in oklab, var(--text-secondary) 55%, transparent); }
+  .piece-preview svg { width: 12px; height: 12px; color: var(--text-secondary); }
+  .piece-buttons { display: flex; }
+  .piece-buttons > span { padding: 5px 9px; border: 1px solid var(--border-control); font-size: 11px; }
+  .piece-buttons > span:first-child { border-radius: 7px 0 0 7px; }
+  .piece-buttons > span:last-child { border-inline-start: 0; border-radius: 0 7px 7px 0; }
+  .piece-field { display: flex; align-items: center; gap: 5px; margin-bottom: 9px; padding: 3px 7px; border-radius: 7px; background: var(--selection); color: var(--text-secondary); font-size: 11px; }
+  .piece-form { display: grid; grid-template-columns: auto 56px; gap: 7px 10px; align-items: center; color: var(--text-secondary); font-size: 10px; }
+  .piece-form i { height: 5px; border-radius: 3px; background: color-mix(in oklab, var(--text-secondary) 55%, transparent); }
+  .piece-tags { display: flex; flex-wrap: wrap; justify-content: center; gap: 5px; }
+  .piece-tags > span { padding: 3px 7px; border-radius: 7px; background: var(--selection); font-size: 10px; }
+  .piece-image { display: grid; place-items: center; width: 84px; height: 54px; border-radius: 9px; background: color-mix(in oklab, var(--accent) 18%, transparent); }
+  .piece-preview .piece-image svg { width: 18px; height: 18px; color: var(--accent); }
+  .piece-rule { width: 92px; height: 1px; background: var(--text-secondary); }
+  .piece-shape { width: 44px; height: 44px; }
+  .piece-table { display: grid; grid-template-columns: repeat(3, 32px); gap: 2px; }
+  .piece-table i { height: 16px; background: var(--selection); }
+  .piece-table i:nth-child(-n + 3) { background: color-mix(in oklab, var(--text-secondary) 40%, transparent); }
+  .piece-board { display: flex; gap: 5px; }
+  .piece-board i { width: 28px; height: 52px; border-radius: 5px; background: var(--selection); }
+  .piece-board i:nth-child(2) { height: 32px; }
+  .piece-preview svg.piece-graph { width: 84px; height: 56px; fill: var(--accent); stroke: none; }
+  .piece-graph path { fill: none; stroke: var(--text-secondary); }
+
+  .look-mini { --pane: var(--surface-elevated); --main: var(--surface-base); background: var(--ground); }
+  /* The way the app does not look now: the same colors, turned over. */
+  .look-mini[data-other] { filter: invert(1) hue-rotate(180deg); }
+  .look-mini { display: block; padding: 0; border-width: 4px; border-color: transparent; }
+  .look-mini > i { position: absolute; padding: 2px; box-sizing: border-box; }
+  .look-mini > i::before { content: ""; display: block; height: 100%; border-radius: 4px; background: var(--pane); }
+  .look-mini > i[data-main]::before { background: linear-gradient(var(--accent), var(--accent)) 8px 9px / 36% 4px no-repeat, var(--main); }
+  .look-mini.look-new { display: grid; place-content: center; }
+
   .arrange-problem { margin: calc(4 * var(--space)); color: var(--danger); }
 
   @media (pointer: coarse) {
