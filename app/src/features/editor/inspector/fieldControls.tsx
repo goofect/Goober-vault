@@ -20,13 +20,76 @@ export interface ControlDrafts {
 }
 
 /** The number in a box, read as the add form reads one. */
-function numberIn(raw: string): number | undefined {
+export function numberIn(raw: string): number | undefined {
   const read = propertyValue("number", raw);
   return read.ok ? read.value as number : undefined;
 }
 
 /** A date box with a part missing reports an empty value, which is not the same as cleared. */
-const incomplete = (input: HTMLInputElement | HTMLSelectElement) => input.validity?.badInput === true;
+const incomplete = (input: HTMLInputElement) => input.validity?.badInput === true;
+
+type Box = HTMLInputElement | HTMLSelectElement;
+
+/** The box for a property with no value yet: its choices by index, True or False, or a typed one. */
+export function emptyControl(field: PropertyInspectorData["fields"][number], box: {
+  label: string;
+  value: () => string;
+  disabled: () => boolean;
+  onInput: (raw: string) => void;
+  /** Saves what is in the box. It then saves on leaving it and on Enter. */
+  save?: (event: { currentTarget: Box }) => void;
+}) {
+  const slot = box.save ? "true" : undefined;
+  /** Enter saves and keeps the focus where it is. */
+  const enter = (event: KeyboardEvent & { currentTarget: Box }) => {
+    if (event.key !== "Enter" || !box.save) return;
+    event.preventDefault();
+    box.save(event);
+  };
+  if (field.enum_values.length || field.value_type === "boolean") {
+    return (
+      <select
+        class="property-inspector-control"
+        aria-label={box.label}
+        data-empty-slot={slot}
+        value={box.value()}
+        disabled={box.disabled()}
+        onChange={(event) => box.onInput(event.currentTarget.value)}
+        onBlur={(event) => box.save?.(event)}
+        onKeyDown={enter}
+      >
+        <option value="">Choose…</option>
+        <Show when={field.enum_values.length} fallback={<><option value="true">True</option><option value="false">False</option></>}>
+          <For each={field.enum_values}>{(option, index) => <option value={String(index())}>{textValue(option)}</option>}</For>
+        </Show>
+      </select>
+    );
+  }
+  // A number box hides text it cannot read, so numbers are typed into a text box.
+  const type = field.value_type === "date" ? "date" : field.value_type === "datetime" ? "datetime-local" : "text";
+  return (
+    <input
+      class="property-inspector-control"
+      type={type}
+      inputMode={field.value_type === "number" ? "decimal" : undefined}
+      aria-label={box.label}
+      data-empty-slot={slot}
+      value={box.value()}
+      min={field.minimum ?? undefined}
+      max={field.maximum ?? undefined}
+      disabled={box.disabled()}
+      onInput={(event) => box.onInput(event.currentTarget.value)}
+      onBlur={(event) => box.save?.(event)}
+      onKeyDown={enter}
+    />
+  );
+}
+
+/** What a choice in `emptyControl` stands for, or undefined while none is made. */
+export function chosenValue(field: PropertyInspectorData["fields"][number], raw: string): unknown {
+  if (raw === "") return undefined;
+  return field.enum_values.length ? field.enum_values[Number(raw)] : raw === "true";
+}
 
 /** The control for each value type, for a property that is set, empty, or a list. */
 export function createFieldControls(inspector: Inspector, writes: Writes, drafts: ControlDrafts) {
@@ -41,7 +104,7 @@ export function createFieldControls(inspector: Inspector, writes: Writes, drafts
 
   function commitSlot(
     field: PropertyInspectorData["fields"][number],
-    input: HTMLInputElement | HTMLSelectElement,
+    input: HTMLInputElement,
     target: PropertyTarget,
   ) {
     const raw = input.value;
@@ -55,24 +118,6 @@ export function createFieldControls(inspector: Inspector, writes: Writes, drafts
 
   function slotControl(field: PropertyInspectorData["fields"][number], target: PropertyTarget) {
     if (field.value_type === "list") return listSlotControl(field, target);
-    const disabled = () => props.disabled();
-    const draft = () => slotDrafts()[field.key] ?? "";
-    const setDraft = (raw: string) => setSlotDrafts((drafts) => ({ ...drafts, [field.key]: raw }));
-    const leave = (event: { currentTarget: HTMLInputElement | HTMLSelectElement }) => {
-      commitSlot(field, event.currentTarget, target);
-    };
-    const chosen = (event: { currentTarget: HTMLSelectElement }) => {
-      const select = event.currentTarget;
-      const next = field.value_type === "boolean" && !field.enum_values.length ? select.value === "true" : field.enum_values[Number(select.value)];
-      if (select.value !== "" && next !== undefined) place.commitOnce(select, () => writeField(field, undefined, next, target));
-    };
-    /** Enter saves and keeps the focus where it is. */
-    const enter = <T extends HTMLElement>(save: (event: { currentTarget: T }) => void) => (event: KeyboardEvent & { currentTarget: T }) => {
-      if (event.key === "Enter") {
-        event.preventDefault();
-        save(event);
-      }
-    };
     if (field.value_type === "link" || field.relation_cardinality === "one") {
       return (
         <NoteLinkPicker
@@ -81,66 +126,24 @@ export function createFieldControls(inspector: Inspector, writes: Writes, drafts
           value=""
           label={field.key}
           inputId={propertyLinkInputId(field.key)}
-          disabled={disabled()}
+          disabled={props.disabled()}
           openOnEmpty
           onChoose={(value) => writeField(field, undefined, value, target)}
           onUnsaved={(why) => notSaved(field.key, why)}
         />
       );
     }
-    if (field.enum_values.length) {
-      return (
-        <select
-          class="property-inspector-control"
-          aria-label={field.key}
-          data-empty-slot="true"
-          value={draft()}
-          disabled={disabled()}
-          onChange={(event) => setDraft(event.currentTarget.value)}
-          onBlur={chosen}
-          onKeyDown={enter(chosen)}
-        >
-          <option value="">Choose…</option>
-          <For each={field.enum_values}>{(option, index) => <option value={String(index())}>{textValue(option)}</option>}</For>
-        </select>
-      );
-    }
-    if (field.value_type === "boolean") {
-      return (
-        <select
-          class="property-inspector-control"
-          aria-label={field.key}
-          data-empty-slot="true"
-          value={draft()}
-          disabled={disabled()}
-          onChange={(event) => setDraft(event.currentTarget.value)}
-          onBlur={chosen}
-          onKeyDown={enter(chosen)}
-        >
-          <option value="">Choose…</option>
-          <option value="true">True</option>
-          <option value="false">False</option>
-        </select>
-      );
-    }
-    // A number box hides text it cannot read, so numbers are typed into a text box.
-    const type = field.value_type === "date" ? "date" : field.value_type === "datetime" ? "datetime-local" : "text";
-    return (
-      <input
-        class="property-inspector-control"
-        type={type}
-        inputMode={field.value_type === "number" ? "decimal" : undefined}
-        aria-label={field.key}
-        data-empty-slot="true"
-        value={draft()}
-        min={field.minimum ?? undefined}
-        max={field.maximum ?? undefined}
-        disabled={disabled()}
-        onInput={(event) => setDraft(event.currentTarget.value)}
-        onBlur={leave}
-        onKeyDown={enter(leave)}
-      />
-    );
+    return emptyControl(field, {
+      label: field.key,
+      value: () => slotDrafts()[field.key] ?? "",
+      disabled: () => props.disabled(),
+      onInput: (raw) => setSlotDrafts((drafts) => ({ ...drafts, [field.key]: raw })),
+      save: ({ currentTarget: box }) => {
+        if (box instanceof HTMLInputElement) return commitSlot(field, box, target);
+        const next = chosenValue(field, box.value);
+        if (next !== undefined) place.commitOnce(box, () => writeField(field, undefined, next, target));
+      },
+    });
   }
 
   function listItemControl(

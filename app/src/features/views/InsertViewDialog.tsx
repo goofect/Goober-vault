@@ -103,8 +103,8 @@ export function InsertViewDialog() {
         <datalist id="insert-view-relations">
           <For each={relations()}>{(entry) => <option value={entry} />}</For>
         </datalist>
-        <Show when={error()}><p class="definition-error" role="alert">{error()}</p></Show>
-        <div class="definition-actions">
+        <Show when={error()}><p class="dialog-error" role="alert">{error()}</p></Show>
+        <div class="dialog-actions">
           <button type="button" onClick={() => dialog.close()}>Cancel</button>
           <button type="submit">Insert</button>
         </div>

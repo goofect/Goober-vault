@@ -2,7 +2,7 @@ import { For, Show, type Setter } from "solid-js";
 import { errorText, host, type PropertyInspector as PropertyInspectorData, type PropertyPatchEntry } from "../../../host";
 import { CloseIcon, PlusIcon } from "../../icons";
 import { plainLinks } from "../properties";
-import type { FieldControls } from "./fieldControls";
+import { chosenValue, emptyControl, numberIn, type FieldControls } from "./fieldControls";
 import { directAt, listItemControlSpec, listItemMatches, targetId, textValue, type TransitionListDraft } from "./model";
 import { NoteLinkPicker } from "./NoteLinkPicker";
 import type { Inspector } from "./types";
@@ -245,50 +245,12 @@ export function createTransitions(inspector: Inspector, writes: Writes, controls
         />
       );
     }
-    if (field.enum_values.length > 0) {
-      return (
-        <select
-          class="property-inspector-control"
-          aria-label={`${field.key} transition input`}
-          value={draft()}
-          disabled={disabled}
-          onChange={(event) => setTransitionDrafts((values) => ({ ...values, [id]: event.currentTarget.value }))}
-        >
-          <option value="">Choose…</option>
-          <For each={field.enum_values}>{(option, index) => <option value={String(index())}>{textValue(option)}</option>}</For>
-        </select>
-      );
-    }
-    if (field.value_type === "boolean") {
-      return (
-        <select
-          class="property-inspector-control"
-          aria-label={`${field.key} transition input`}
-          value={draft()}
-          disabled={disabled}
-          onChange={(event) => setTransitionDrafts((values) => ({ ...values, [id]: event.currentTarget.value }))}
-        >
-          <option value="">Choose…</option>
-          <option value="true">True</option>
-          <option value="false">False</option>
-        </select>
-      );
-    }
-    const type = field.value_type === "number" ? "number"
-      : field.value_type === "date" ? "date"
-        : field.value_type === "datetime" ? "datetime-local" : "text";
-    return (
-      <input
-        class="property-inspector-control"
-        type={type}
-        aria-label={`${field.key} transition input`}
-        min={field.minimum ?? undefined}
-        max={field.maximum ?? undefined}
-        value={draft()}
-        disabled={disabled}
-        onInput={(event) => setTransitionDrafts((values) => ({ ...values, [id]: event.currentTarget.value }))}
-      />
-    );
+    return emptyControl(field, {
+      label: `${field.key} transition input`,
+      value: draft,
+      disabled: () => disabled,
+      onInput: (raw) => setTransitionDrafts((values) => ({ ...values, [id]: raw })),
+    });
   }
   function transitionInputValue(
     transition: PropertyInspectorData["transitions"][number],
@@ -296,15 +258,8 @@ export function createTransitions(inspector: Inspector, writes: Writes, controls
   ): unknown | undefined {
     const raw = transitionDrafts()[transitionDraftKey(transition, field.key)];
     if (raw === undefined || raw === "" || field.value_type === "list") return undefined;
-    if (field.value_type === "number") {
-      const value = Number(raw);
-      return Number.isFinite(value) ? value : undefined;
-    }
-    if (field.value_type === "boolean") return raw === "true" ? true : raw === "false" ? false : undefined;
-    if (field.value_type === "enum" || field.enum_values.length > 0) {
-      const index = Number(raw);
-      return Number.isInteger(index) && index >= 0 ? field.enum_values[index] : undefined;
-    }
+    if (field.enum_values.length || field.value_type === "boolean") return chosenValue(field, raw);
+    if (field.value_type === "number") return numberIn(raw);
     return raw;
   }
   function transitionIssue(
@@ -348,7 +303,10 @@ export function createTransitions(inspector: Inspector, writes: Writes, controls
         continue;
       }
       if (field.value_type === "enum" && field.enum_values.length === 0) return `${key} has no declared choices to collect.`;
-      if (transitionInputValue(transition, field) === undefined) return `Enter a value for ${key}.`;
+      if (transitionInputValue(transition, field) === undefined) {
+        const raw = transitionDrafts()[transitionDraftKey(transition, key)];
+        return raw ? `“${raw}” is not a number.` : `Enter a value for ${key}.`;
+      }
     }
     return undefined;
   }

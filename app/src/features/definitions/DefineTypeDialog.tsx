@@ -260,8 +260,8 @@ export function DefineTypeDialog() {
             </>
           )}
         </Show>
-        <Show when={error()}><p class="definition-error" id="define-type-error" role="alert">{error()}</p></Show>
-        <div class="definition-actions">
+        <Show when={error()}><p class="dialog-error" id="define-type-error" role="alert">{error()}</p></Show>
+        <div class="dialog-actions">
           <button type="button" disabled={saving()} onClick={close}>Cancel</button>
           <Show when={properties()}><button type="submit" disabled={saving()} aria-describedby={describedBy("save")}>Save type</button></Show>
         </div>

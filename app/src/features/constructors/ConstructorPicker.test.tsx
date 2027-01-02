@@ -19,20 +19,10 @@ import { openConstructorPicker } from "./pickerState";
 
 const showModalDescriptor = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, "showModal");
 const closeDescriptor = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, "close");
-const originalRect = HTMLElement.prototype.getBoundingClientRect;
-const clientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
-const clientWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth");
 let root: HTMLDivElement;
 let dispose: (() => void) | undefined;
 
 beforeEach(() => {
-  const rect = {
-    x: 0, y: 0, top: 0, left: 0, right: 720, bottom: 240, width: 720, height: 240,
-    toJSON() {},
-  };
-  HTMLElement.prototype.getBoundingClientRect = () => rect as DOMRect;
-  Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 240 });
-  Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 720 });
   root = document.createElement("div");
   document.body.append(root);
   Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
@@ -60,13 +50,14 @@ afterEach(() => {
   else Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");
   if (closeDescriptor) Object.defineProperty(HTMLDialogElement.prototype, "close", closeDescriptor);
   else Reflect.deleteProperty(HTMLDialogElement.prototype, "close");
-  HTMLElement.prototype.getBoundingClientRect = originalRect;
-  if (clientHeight) Object.defineProperty(HTMLElement.prototype, "clientHeight", clientHeight);
-  else Reflect.deleteProperty(HTMLElement.prototype, "clientHeight");
-  if (clientWidth) Object.defineProperty(HTMLElement.prototype, "clientWidth", clientWidth);
-  else Reflect.deleteProperty(HTMLElement.prototype, "clientWidth");
   vi.restoreAllMocks();
 });
+
+const schemaSelect = () => root.querySelector<HTMLSelectElement>("select")!;
+const chooseSchema = (schemaId: string) => {
+  schemaSelect().value = schemaId;
+  schemaSelect().dispatchEvent(new Event("change", { bubbles: true }));
+};
 
 describe("constructor picker", () => {
   it("creates the selected declared note from the palette and returns focus", async () => {
@@ -84,12 +75,9 @@ describe("constructor picker", () => {
 
     await vi.waitFor(() => expect(hostMock.constructorSelection).toHaveBeenCalledWith([]));
     const dialog = root.querySelector<HTMLDialogElement>("dialog")!;
-    const list = root.querySelector<HTMLElement>("[role='listbox']")!;
     expect(dialog.open).toBe(true);
-    expect(root.querySelector("[role='option'][aria-selected='true']")?.textContent).toBe("Bravo");
-    list.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
-    list.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-    expect(root.querySelector("[role='option'][aria-selected='true']")?.textContent).toBe("Alpha");
+    expect(schemaSelect().value).toBe("Bravo");
+    chooseSchema("Alpha");
     const title = root.querySelector<HTMLInputElement>("[data-constructor-title]")!;
     title.value = "Alpha item";
     title.dispatchEvent(new Event("input", { bubbles: true }));
@@ -123,9 +111,8 @@ describe("constructor picker", () => {
 
     await vi.waitFor(() => expect(hostMock.constructorSelection).toHaveBeenCalledWith(["Charlie", "Bravo"]));
     expect(onCreate).not.toHaveBeenCalled();
-    [...root.querySelectorAll<HTMLElement>("[role='option']")]
-      .find((option) => option.textContent === "Bravo")!
-      .click();
+    expect(root.querySelector<HTMLButtonElement>("[data-constructor-create]")!.disabled).toBe(true);
+    chooseSchema("Bravo");
     root.querySelector<HTMLButtonElement>("[data-constructor-create]")!.click();
 
     await vi.waitFor(() => expect(onCreate).toHaveBeenCalledOnce());
@@ -143,8 +130,8 @@ describe("constructor picker", () => {
     openConstructorPicker({ schemaId: "Bravo", title: "Alpha item", onCreate });
 
     await vi.waitFor(() => expect(hostMock.constructorSelection).toHaveBeenCalledWith([]));
-    expect([...root.querySelectorAll<HTMLElement>("[role='option']")].map((option) => option.textContent)).toEqual(["Bravo"]);
-    expect(root.querySelector("[role='option'][aria-selected='true']")?.textContent).toBe("Bravo");
+    expect([...schemaSelect().options].map((option) => option.text)).toEqual(["Bravo"]);
+    expect(schemaSelect().value).toBe("Bravo");
   });
 
   it("offers plain note creation for an unresolved link when no constructor is declared", async () => {
@@ -183,27 +170,26 @@ describe("constructor picker", () => {
     await vi.waitFor(() => expect(hostMock.constructorSelection).toHaveBeenCalledTimes(2));
 
     resolveSecond({ schema_ids: ["newer"], selected_schema_id: null });
-    await vi.waitFor(() => expect(root.querySelector("[role='option']")?.textContent).toBe("newer"));
+    await vi.waitFor(() => expect(schemaSelect().value).toBe("newer"));
     resolveFirst({ schema_ids: ["older"], selected_schema_id: null });
     await Promise.resolve();
 
-    expect([...root.querySelectorAll<HTMLElement>("[role='option']")].map((option) => option.textContent)).toEqual(["newer"]);
+    expect([...schemaSelect().options].map((option) => option.text)).toEqual(["newer"]);
   });
 
-  it("keeps the rendered option count bounded for a large constructor registry", async () => {
-    const schema_ids = Array.from({ length: 10_000 }, (_, index) => `schema-${index}`);
-    hostMock.constructorSelection.mockResolvedValue({ schema_ids, selected_schema_id: null });
+  it("still offers a plain note for an unresolved link when constructors are declared", async () => {
+    hostMock.constructorSelection.mockResolvedValue({ schema_ids: ["Alpha", "Bravo"], selected_schema_id: null });
+    const onCreate = vi.fn(async () => {});
+    const onCreatePlainNote = vi.fn(async () => {});
     dispose = render(() => <ConstructorPicker />, root);
 
-    openConstructorPicker();
+    openConstructorPicker({ title: "Alpha item", onCreate, onCreatePlainNote });
 
-    await vi.waitFor(() => {
-      const options = root.querySelectorAll("[role='option']");
-      const canvas = root.querySelector<HTMLElement>(".constructor-picker-canvas")!;
-      expect(options.length).toBeGreaterThan(0);
-      expect(options.length).toBeLessThan(100);
-      expect(parseFloat(canvas.style.height)).toBeGreaterThan(10_000 * 20);
-      expect(options[0]?.getAttribute("aria-setsize")).toBe("10000");
-    });
+    await vi.waitFor(() => expect(schemaSelect().value).toBe(""));
+    expect([...schemaSelect().options].map((option) => option.text)).toEqual(["None (plain note)", "Alpha", "Bravo"]);
+    root.querySelector<HTMLButtonElement>("[data-constructor-create]")!.click();
+
+    await vi.waitFor(() => expect(onCreatePlainNote).toHaveBeenCalledOnce());
+    expect(onCreate).not.toHaveBeenCalled();
   });
 });

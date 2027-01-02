@@ -1,8 +1,7 @@
-import { createEffect, createMemo, createSignal, For, Show, onMount } from "solid-js";
-import { createVirtualizer, defaultRangeExtractor } from "@tanstack/solid-virtual";
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import type { QueryRow, SavedViewField, SavedViewSort, SavedViewSpec } from "../../host";
 import { ruleStyleTags, ruleStyleVariables } from "../rules";
-import { onAppearanceChange } from "../../state/appearance";
+import { createRowWindow, rowHeightToken } from "./rowList";
 import { fieldKey, fieldLabel, fieldValue, fileName } from "./viewField";
 import { PanelNotice } from "../states/PanelNotice";
 
@@ -36,9 +35,6 @@ export function QueryTable(props: {
   sort?: readonly SavedViewSort[];
   onSort?: (field: SavedViewField) => void;
 }) {
-  // A signal, so the virtualizer moves to each new scroller: it comes and goes with the rows.
-  // Set once mounted: before that the element belongs to no window and cannot be observed.
-  const [scroller, setScroller] = createSignal<HTMLDivElement>();
   const gridId = `query-table-${++nextGridId}`;
   const columns = createMemo<Column[]>(() => [
     { kind: "entry" },
@@ -61,24 +57,12 @@ export function QueryTable(props: {
     if (!active) return -1;
     return columns().findIndex((column) => sameColumn(column, active.column));
   });
-  const rowHeight = () => {
-    const height = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--row-height"));
-    return Number.isFinite(height) && height > 0 ? height : 28;
-  };
-  const virtual = createVirtualizer({
-    get count() { return props.rows.length; },
-    getScrollElement: () => scroller() ?? null,
-    estimateSize: rowHeight,
-    overscan: 12,
-    getItemKey: (index) => props.rows[index]?.entity_id ?? index,
-    rangeExtractor: (range) => {
-      const indexes = defaultRangeExtractor(range);
-      const active = focusedRowIndex();
-      if (active < 0 || indexes.includes(active)) return indexes;
-      return [...indexes, active].sort((left, right) => left - right);
-    },
+  const { virtual, scroller, attach } = createRowWindow({
+    count: () => props.rows.length,
+    keyAt: (index) => props.rows[index]?.entity_id,
+    rowHeight: () => rowHeightToken("--row-height"),
+    activeIndex: focusedRowIndex,
   });
-  onAppearanceChange(() => virtual.measure());
   const virtualItems = createMemo(() => virtual.getVirtualItems());
   const activeCellId = createMemo(() => {
     const active = focus();
@@ -218,7 +202,7 @@ export function QueryTable(props: {
     <section class="query-table-shell" aria-label={props.view.name}>
       <Show when={props.rows.length > 0} fallback={<PanelNotice kind="empty" class="query-table-empty" text="No entries." />}>
         <div
-          ref={(element) => onMount(() => setScroller(element))}
+          ref={attach}
           class="query-table-scroll"
           role="grid"
           aria-label={props.view.name}

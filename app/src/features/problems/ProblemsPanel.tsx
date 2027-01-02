@@ -1,6 +1,6 @@
-import { createEffect, createMemo, createSignal, For, Show, lazy, Suspense } from "solid-js";
+import { createMemo, createSignal, For, Show, lazy, Suspense } from "solid-js";
 import { createVirtualizer } from "@tanstack/solid-virtual";
-import { errorText, host, type IdentityReview, type NoteIdentityReview, type WorkspaceProblem } from "../../host";
+import { host, type IdentityReview, type NoteIdentityReview, type WorkspaceProblem } from "../../host";
 import {
   catalog,
   dismiss,
@@ -14,6 +14,7 @@ import { unknownCommandDiagnostics } from "../../commands";
 import { layoutDiagnostics } from "../metrics/StatusBar";
 import { ConflictList } from "../conflicts/ConflictList";
 import { ThemeDiagnostics } from "../theme/ThemeDiagnostics";
+import { vaultList } from "./vaultList";
 
 const BlockCandidates = lazy(() => import("../catalog/BlockCandidates"));
 
@@ -121,40 +122,10 @@ function NoteIdentityReviewRow(props: { review: NoteIdentityReview }) {
  *  warnings. "All" shows everything; each other filter shows one of the last three. */
 export function ProblemsPanel() {
   let scroller!: HTMLDivElement;
-  const [problems, setProblems] = createSignal<WorkspaceProblem[]>([]);
-  /** The vault whose first reply, good or not, has arrived. */
-  const [answered, setAnswered] = createSignal<string | null>(null);
-  // Only the first read is announced: a later one keeps what is on screen.
-  const loading = () => Boolean(state.vaultKey) && answered() !== state.vaultKey;
-  const [error, setError] = createSignal<string | null>(null);
-  let requestSequence = 0;
+  const { rows: problems, loading, error } = vaultList<WorkspaceProblem>(() => host.workspaceProblems());
   const [filter, setFilter] = createSignal<ProblemFilter>("all");
   const shows = (part: ProblemFilter) => filter() === "all" || filter() === part;
   const hasReviews = () => catalog.reviews.length > 0 || catalog.noteIdentityReviews.length > 0;
-
-  createEffect(() => {
-    const vaultKey = state.vaultKey;
-    const problemsVersion = state.problemsVersion;
-    void problemsVersion;
-    const request = ++requestSequence;
-    if (!vaultKey) {
-      setProblems([]);
-      setAnswered(null);
-      setError(null);
-      return;
-    }
-
-    void host.workspaceProblems().then((next) => {
-      if (request !== requestSequence || state.vaultKey !== vaultKey) return;
-      setProblems(next);
-      setError(null);
-      setAnswered(vaultKey);
-    }).catch((cause: unknown) => {
-      if (request !== requestSequence || state.vaultKey !== vaultKey) return;
-      setError(errorText(cause));
-      setAnswered(vaultKey);
-    });
-  });
 
   const virtual = createVirtualizer({
     get count() { return problems().length; },

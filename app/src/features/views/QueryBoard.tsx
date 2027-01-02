@@ -1,9 +1,8 @@
-import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
-import { createVirtualizer, defaultRangeExtractor } from "@tanstack/solid-virtual";
+import { createEffect, createMemo, For, Show } from "solid-js";
 import type { QueryRow, SavedViewField, SavedViewGroup, SavedViewSpec } from "../../host";
-import { onAppearanceChange } from "../../state/appearance";
 import { ruleStyleTags, ruleStyleVariables } from "../rules";
 import { claimLanding, createCardMoves, type CardMoves } from "./boardDrag";
+import { createRowList, rowHeightToken } from "./rowList";
 import { fieldKey, fieldLabel, fieldValue, fileName, folderName } from "./viewField";
 import { PanelNotice } from "../states/PanelNotice";
 
@@ -113,67 +112,27 @@ function BoardColumn(props: {
   board: string;
   moves: CardMoves;
 }) {
-  let scroller!: HTMLDivElement;
   const listId = `view-board-${++nextBoardColumnId}`;
-  const [focusedEntityId, setFocusedEntityId] = createSignal<string | null>(null);
-  let lastFocusedIndex = 0;
-  const focusedIndex = createMemo(() => {
-    const focused = focusedEntityId();
-    return focused ? props.column.rows.findIndex((row) => row.entity_id === focused) : -1;
+  const list = createRowList({
+    count: () => props.column.rows.length,
+    keyAt: (index) => props.column.rows[index]?.entity_id,
+    rowHeight: () => rowHeightToken("--row-height") * 4,
+    overscan: 8,
+    enabled: () => !props.readOnly,
   });
+  const { virtual, scroller } = list;
   const activeOptionId = createMemo(() => {
-    const row = props.column.rows[focusedIndex()];
+    const row = props.column.rows[list.activeIndex()];
     return row ? optionId(row.entity_id) : undefined;
   });
-  const virtual = createVirtualizer({
-    get count() { return props.column.rows.length; },
-    getScrollElement: () => scroller,
-    estimateSize: () => (Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--row-height")) || 28) * 4,
-    overscan: 8,
-    getItemKey: (index) => props.column.rows[index]?.entity_id ?? index,
-    rangeExtractor: (range) => {
-      const indexes = defaultRangeExtractor(range);
-      const active = focusedIndex();
-      return active < 0 || indexes.includes(active)
-        ? indexes
-        : [...indexes, active].sort((left, right) => left - right);
-    },
-  });
-  onAppearanceChange(() => virtual.measure());
   const virtualItems = createMemo(() => virtual.getVirtualItems());
-
-  createEffect(() => {
-    const rows = props.column.rows;
-    const active = focusedEntityId();
-    if (props.readOnly || rows.length === 0) {
-      if (active !== null) setFocusedEntityId(null);
-      lastFocusedIndex = 0;
-      return;
-    }
-    const index = active ? rows.findIndex((row) => row.entity_id === active) : -1;
-    if (index < 0) {
-      const nextIndex = Math.min(lastFocusedIndex, rows.length - 1);
-      setFocusedEntityId(rows[nextIndex].entity_id);
-      lastFocusedIndex = nextIndex;
-      return;
-    }
-    lastFocusedIndex = index;
-  });
 
   createEffect(() => {
     const landed = claimLanding(props.board, props.column);
     if (!landed) return;
-    focusCard(props.column.rows.findIndex((row) => row.entity_id === landed));
-    queueMicrotask(() => scroller.focus());
+    list.moveTo(props.column.rows.findIndex((row) => row.entity_id === landed));
+    queueMicrotask(() => scroller()?.focus());
   });
-
-  /** A move by the person, which scrolls to the card: rows read again do not. */
-  function focusCard(index: number) {
-    const row = props.column.rows[index];
-    if (!row) return;
-    setFocusedEntityId(row.entity_id);
-    virtual.scrollToIndex(index, { align: "auto" });
-  }
 
   function optionId(entityId: string): string {
     return `${listId}-option-${encodeURIComponent(entityId)}`;
@@ -182,21 +141,9 @@ function BoardColumn(props: {
   function onKeyDown(event: KeyboardEvent) {
     const rows = props.column.rows;
     if (props.readOnly || rows.length === 0) return;
-    const index = Math.max(0, focusedIndex());
-    if (props.moves.keyDown(event, rows[index], props.column)) return;
-    switch (event.key) {
-      case "ArrowDown": focusCard(Math.min(rows.length - 1, index + 1)); break;
-      case "ArrowUp": focusCard(Math.max(0, index - 1)); break;
-      case "Home": focusCard(0); break;
-      case "End": focusCard(rows.length - 1); break;
-      case "Enter": {
-        const row = rows[index];
-        if (row) props.onOpenEntry?.(row, event);
-        event.preventDefault();
-        return;
-      }
-      default: return;
-    }
+    const row = rows[Math.max(0, list.activeIndex())];
+    if (props.moves.keyDown(event, row, props.column) || list.moveByKey(event) || event.key !== "Enter") return;
+    props.onOpenEntry?.(row, event);
     event.preventDefault();
   }
 
@@ -209,7 +156,7 @@ function BoardColumn(props: {
       }>
         <div
           class={`workspace-board-list${props.readOnly ? " view-block-static-board" : ""}`}
-          ref={scroller}
+          ref={list.attach}
           role={props.readOnly ? "list" : "listbox"}
           aria-label={`${props.column.label} entries`}
           aria-activedescendant={props.readOnly ? undefined : activeOptionId()}
@@ -228,7 +175,7 @@ function BoardColumn(props: {
                       role={props.readOnly ? "listitem" : "option"}
                       aria-posinset={item.index + 1}
                       aria-setsize={props.partial ? -1 : props.column.count}
-                      aria-selected={props.readOnly ? undefined : focusedEntityId() === row().entity_id}
+                      aria-selected={props.readOnly ? undefined : list.activeKey() === row().entity_id}
                       aria-keyshortcuts={props.moves.enabled() ? "Alt+ArrowLeft Alt+ArrowRight" : undefined}
                       draggable={props.moves.enabled()}
                       onDragStart={(event) => props.moves.dragStart(event, row())}
@@ -239,8 +186,8 @@ function BoardColumn(props: {
                       data-style={ruleStyleTags(row().rules, "card")}
                       style={{ transform: `translateY(${item.start}px)`, ...ruleStyleVariables(row().rules, "card") }}
                       onClick={props.readOnly ? undefined : (event) => {
-                        setFocusedEntityId(row().entity_id);
-                        scroller.focus();
+                        list.setActiveKey(row().entity_id);
+                        scroller()?.focus();
                         props.onOpenEntry?.(row(), event);
                       }}
                     >
