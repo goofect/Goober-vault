@@ -1,4 +1,4 @@
-@layer components {
+@layer shell {
   .moving { display: inline-block; max-width: 100%; position: relative; }
   .moving[data-drawn], .moving[data-drawn] :is(.moving-all, .moving-words, .moving-place, .moving-body) { display: block; width: 100%; height: 100%; }
   .moving-said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -18,6 +18,8 @@
   [data-caret-first] { position: relative; }
   [data-caret-first]::before { inset-inline: 0 auto; }
   [data-caret-first] [data-caret]::after { content: none; }
+  /* A bare piece over the window has no edge to see, so what moves is not cut off at one. Long text still scrolls. */
+  [data-floating][data-bare]:has(.moving), [data-floating][data-bare]:has(.moving) :is([data-part="pane"], [data-part="pane-shell"], [data-part="pane-body"], [data-part="heading"], [data-part="ornament"]) { overflow: visible; }
 }
 @keyframes moving-caret { 50%, 100% { opacity: 0; } }
 @layer shell {
