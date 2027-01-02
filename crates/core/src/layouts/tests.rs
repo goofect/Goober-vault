@@ -639,6 +639,66 @@ fn text_pictures_lines_and_ornaments_are_read_and_a_wrong_one_is_reported() {
 }
 
 #[test]
+fn a_piece_says_how_it_moves_and_a_motion_that_cannot_be_used_is_reported() {
+    let document = parse(json!({
+        "format": 2,
+        "id": "main",
+        "root": { "tabs": [
+            { "kind": "heading", "text": "Alpha", "motion": {
+                "parts": "letters", "cut": true,
+                "steps": [{ "on": "show", "change": { "down": 60, "opacity": 0 }, "gap": 0.03, "ease": "spring" }],
+                "mark": { "place": "under", "color": "#336699" },
+                "swap": { "words": ["Bravo"], "every": 3 }
+            } },
+            { "kind": "ornament", "ornament": "burst", "motion": { "steps": [{ "on": "always", "change": { "turn": 360 }, "play": "loop" }] } },
+            { "kind": "text", "text": "Alpha", "motion": { "steps": [{ "on": "show", "change": { "opacity": 7 } }] } },
+            { "kind": "line", "motion": { "steps": [{ "on": "later", "change": {} }] } },
+            { "kind": "picture", "motion": { "steps": [], "swap": { "words": [] } } },
+            { "kind": "heading", "motion": { "steps": [{ "on": "show", "change": { "color": "red" } }] } }
+        ] }
+    }));
+    let LayoutNode::Tabs { panels, .. } = &document.spec.root else {
+        panic!("tabs");
+    };
+    let LayoutPanelEntry::Heading {
+        motion: Some(motion),
+        ..
+    } = &panels[0]
+    else {
+        panic!("the heading moves");
+    };
+    assert_eq!(motion.steps[0].change.down, Some(60.0));
+    assert!(matches!(
+        &panels[1],
+        LayoutPanelEntry::Ornament {
+            motion: Some(_),
+            ..
+        }
+    ));
+    // The pieces show all the same, at rest.
+    assert!(
+        matches!(&panels[2], LayoutPanelEntry::Text { motion: None, text, .. } if text == "Alpha")
+    );
+    assert!(matches!(
+        &panels[3],
+        LayoutPanelEntry::Line { motion: None, .. }
+    ));
+    let found: Vec<_> = document
+        .diagnostics
+        .iter()
+        .map(|each| (each.code.as_str(), each.path.as_str()))
+        .collect();
+    assert_eq!(
+        found,
+        [2, 3, 4, 5]
+            .map(|index| format!("/root/tabs/{index}/motion"))
+            .iter()
+            .map(|path| ("layout_motion_invalid", path.as_str()))
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
 fn a_note_says_where_its_properties_go_and_an_unknown_place_is_reported() {
     let document = parse(json!({
         "format": 2,

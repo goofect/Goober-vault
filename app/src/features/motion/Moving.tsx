@@ -44,7 +44,8 @@ export default function Moving(props: MovingProps) {
     live.set(host, (into) => render(() => <Moving {...props} />, into));
     const stop = feel(() => {
       const spot = pointerAt();
-      const box = host.getBoundingClientRect();
+      // Words are as wide as they are, so the whole piece counts.
+      const box = (props.draw ? host : host.parentElement ?? host).getBoundingClientRect();
       setOver(spot !== null && spot[0] >= box.left && spot[0] <= box.right && spot[1] >= box.top && spot[1] <= box.bottom);
       if (steps().some(({ on }) => on !== "show" && on !== "always")) stir();
     });
@@ -180,7 +181,7 @@ export default function Moving(props: MovingProps) {
               <Words
                 text={first.text}
                 left={() => shown().find((each) => each.key === key)?.left ?? true}
-                gone={() => queueMicrotask(() => setShown((all) => all.length > 1 ? all.filter((each) => each.key !== key) : all))}
+                gone={() => setShown((all) => all.length > 1 ? all.filter((each) => each.key !== key) : all)}
               />
             );
           }}

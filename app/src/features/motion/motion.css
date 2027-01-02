@@ -20,3 +20,18 @@
   [data-caret-first] [data-caret]::after { content: none; }
 }
 @keyframes moving-caret { 50%, 100% { opacity: 0; } }
+@layer shell {
+  .arrange .arrange-motion { inset: auto; bottom: auto; translate: -50% 0; margin: 0; width: 640px; max-width: calc(100% - 16px); touch-action: auto; user-select: text; -webkit-user-select: text; }
+  .arrange-motion .motion-preview { width: 88px; height: 64px; padding: 0; font-size: 18px; font-weight: 700; pointer-events: none; }
+  .motion-shape { display: block; width: 32px; height: 32px; }
+  .arrange .motion-back { min-height: 0; padding: var(--space); }
+  .motion-back svg { rotate: 180deg; }
+  .arrange-tray p.motion-says { color: var(--text-secondary); font-size: 1.15em; line-height: 2.3; }
+  .arrange .motion-chip { display: inline-flex; align-items: center; min-height: 32px; padding: 0 calc(2.5 * var(--space)); background: var(--selection); color: var(--text-primary); font-weight: 600; line-height: 1.2; vertical-align: middle; }
+  .arrange .motion-chip[aria-expanded="true"] { box-shadow: inset 0 0 0 2px var(--accent); }
+  .motion-edit { display: grid; gap: var(--space); max-width: 420px; padding: calc(2 * var(--space)) 0; animation: arrange-rise var(--motion-slow) var(--motion-ease); }
+  .arrange .motion-edit > .arrange-row[aria-pressed="true"] { background: var(--selection); font-weight: 600; }
+  .motion-amount { display: grid; grid-template-columns: 11em minmax(0, 1fr) 5em; align-items: center; gap: calc(2 * var(--space)); min-height: 32px; }
+  .motion-amount > select { grid-column: 2 / -1; min-width: 0; }
+  .motion-amount > input { min-width: 0; width: 100%; box-sizing: border-box; accent-color: var(--accent); }
+}

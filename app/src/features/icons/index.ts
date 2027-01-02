@@ -26,6 +26,7 @@ export { default as UnfillIcon } from "lucide-solid/icons/minimize-2";
 export { default as CloseIcon } from "lucide-solid/icons/x";
 export { default as PlusIcon } from "lucide-solid/icons/plus";
 export { default as StyleIcon } from "lucide-solid/icons/palette";
+export { default as MotionIcon } from "lucide-solid/icons/wind";
 export { default as SpaceIcon } from "lucide-solid/icons/panel-left";
 export { default as AllSpacesIcon } from "lucide-solid/icons/layout-grid";
 export { default as TabsIcon } from "lucide-solid/icons/panel-top";
