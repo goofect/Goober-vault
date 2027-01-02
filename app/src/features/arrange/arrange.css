@@ -92,8 +92,7 @@
   .arrange-space:not([data-full]) .arrange-name { color: var(--text-secondary); }
   .arrange-name > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
   .arrange-name[data-pictured] > span { place-self: start; margin: 4px; padding: 2px 8px; border-radius: var(--radius); background: var(--accent); color: var(--accent-contrast); font-size: var(--label-size); white-space: nowrap; opacity: 0; transition: opacity var(--motion-fast) var(--motion-ease); }
-  .arrange-name[data-pictured]:not([data-narrow]):is(:hover, :focus-visible) > span { opacity: 1; }
-  [data-chosen] .arrange-name[data-pictured] > span { opacity: 0; }
+  .arrange :is(.arrange-space, .arrange-float):not([data-chosen], [data-lifted]) .arrange-name[data-pictured]:not([data-narrow]):is(:hover, :focus-visible) > span { opacity: 1; }
   .arrange .arrange-name:focus-visible { outline-offset: -3px; }
 
   /* The part to grab is wider than the gap it lies in. */

@@ -105,6 +105,7 @@ pub use source_offset::{LineTerminator, OffsetMapError, SourceEdit, SourceOffset
 pub use vault::{
     Diagnostic, DiagnosticKind, EntryKind, TreeEntry, Vault, VaultInfo, content_evicted,
 };
+pub use write_token::replace_file;
 
 /// Reads the validated, persisted identity from a vault's `.notes-app/vault.json`.
 pub fn read_vault_identity(root: impl AsRef<std::path::Path>) -> Result<Option<String>> {

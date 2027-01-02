@@ -11,8 +11,8 @@
 //! kept so the rename can be undone the same way.
 
 use std::collections::{HashMap, HashSet};
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+use std::fs::{self, File};
+use std::io;
 use std::ops::Range;
 use std::path::{Component, Path};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -25,6 +25,7 @@ use crate::link_source::{link_parts, note_property_links, property_links};
 use crate::markdown::{LinkKind, link_name, link_spans};
 use crate::note::write_atomic;
 use crate::vault::{EntryKind, TreeEntry, Vault, is_note, name_fold, same_entry};
+use crate::write_token::{rename_no_replace, replace_file, write_new_atomic};
 use crate::{Error, Result};
 
 /// What a rename did. Paths are vault-relative, after the move.
@@ -163,45 +164,6 @@ fn occupied(root: &Path, from: &str, to: &str) -> bool {
     exists(&b) && !(from.to_lowercase() == to.to_lowercase() && same_entry(&a, &b))
 }
 
-/// Renames without replacing: a file that appeared at `to` after the earlier check is kept.
-fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
-    #[cfg(any(target_os = "macos", all(target_os = "linux", target_env = "gnu")))]
-    {
-        use std::os::unix::ffi::OsStrExt;
-        let c = |path: &Path| std::ffi::CString::new(path.as_os_str().as_bytes());
-        let (a, b) = (c(from)?, c(to)?);
-        // SAFETY: both are NUL-terminated strings that outlive the call.
-        #[cfg(target_os = "macos")]
-        let code = unsafe { libc::renamex_np(a.as_ptr(), b.as_ptr(), libc::RENAME_EXCL) };
-        #[cfg(target_os = "linux")]
-        // SAFETY: as above.
-        let code = unsafe {
-            libc::renameat2(
-                libc::AT_FDCWD,
-                a.as_ptr(),
-                libc::AT_FDCWD,
-                b.as_ptr(),
-                libc::RENAME_NOREPLACE,
-            )
-        };
-        if code == 0 {
-            return Ok(());
-        }
-        let error = std::io::Error::last_os_error();
-        if !matches!(
-            error.raw_os_error(),
-            Some(libc::ENOTSUP | libc::EINVAL | libc::ENOSYS)
-        ) {
-            return Err(error);
-        }
-    }
-    // shortcut: check then rename where the filesystem or platform has no atomic form.
-    if exists(to) {
-        return Err(std::io::ErrorKind::AlreadyExists.into());
-    }
-    fs::rename(from, to)
-}
-
 #[cfg(unix)]
 pub(crate) fn sync_dir(dir: &Path) {
     if let Ok(f) = File::open(dir) {
@@ -217,39 +179,6 @@ fn nanos() -> u128 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0)
-}
-
-/// Writes a new file without ever replacing one: through a temporary file that is then
-/// linked into place, which fails if the name is taken. Where links are not supported,
-/// it falls back to creating the file directly.
-fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let dir = path
-        .parent()
-        .ok_or_else(|| io::Error::other("no parent folder"))?;
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy())
-        .unwrap_or_default();
-    let tmp = dir.join(crate::note::temp_name(&name, nanos()));
-    let result = (|| {
-        let mut f = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
-        f.write_all(bytes)?;
-        f.sync_all()?;
-        match fs::hard_link(&tmp, path) {
-            Ok(()) => Ok(()),
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(e),
-            Err(_) => {
-                let mut f = OpenOptions::new().write(true).create_new(true).open(path)?;
-                f.write_all(bytes)?;
-                f.sync_all()
-            }
-        }
-    })();
-    let _ = fs::remove_file(&tmp);
-    if result.is_ok() {
-        sync_dir(dir);
-    }
-    result
 }
 
 /// Creates a note. `.md` is added when the path has no extension; the note must not exist.
@@ -270,7 +199,7 @@ pub fn create_note(root: &Path, path: &str, text: &str) -> Result<String> {
     if let Some(dir) = abs.parent() {
         fs::create_dir_all(dir).map_err(io_err(dir))?;
     }
-    write_new(&abs, text.as_bytes()).map_err(|source| {
+    write_new_atomic(&abs, text.as_bytes()).map_err(|source| {
         if source.kind() == io::ErrorKind::AlreadyExists {
             Error::AlreadyExists(path.clone())
         } else {
@@ -307,7 +236,7 @@ pub(crate) fn create_unclaimed_file(
         let path = folder.map_or_else(|| free.clone(), |folder| format!("{folder}/{free}"));
         check_no_linked_folder(root, &path)?;
         let abs = root.join(&path);
-        match write_new(&abs, bytes) {
+        match write_new_atomic(&abs, bytes) {
             Ok(()) => return Ok(path),
             // Another writer took the name between the check and the write: try the next.
             Err(source) if source.kind() == io::ErrorKind::AlreadyExists => continue,
@@ -415,7 +344,7 @@ fn write_origin(root: &Path, name: &str, from: &str) {
     remove_origin(root, name);
     if let (Some(path), Ok(json)) = (origin_path(root, name), serde_json::to_vec(&origin)) {
         let _ = fs::create_dir_all(root.join(TRASH_ORIGINS));
-        let _ = write_new(&path, &json);
+        let _ = write_new_atomic(&path, &json);
     }
 }
 
@@ -681,22 +610,12 @@ fn rename_edit(text: &str, wiki: bool, target: &str, name: &str) -> Option<(Rang
 }
 
 fn journal_write(dir: &Path, file: &str, journal: &Journal) -> Result<()> {
-    fs::create_dir_all(dir).map_err(io_err(dir))?;
     let path = dir.join(file);
-    let tmp = dir.join(format!(".{file}.{}.tmp", nanos()));
     let bytes = serde_json::to_vec_pretty(journal).map_err(|e| Error::Io {
         path: path.clone(),
         source: io::Error::other(e),
     })?;
-    (|| {
-        let mut f = File::create(&tmp)?;
-        f.write_all(&bytes)?;
-        f.sync_all()?;
-        fs::rename(&tmp, &path)
-    })()
-    .map_err(io_err(&path))?;
-    sync_dir(dir);
-    Ok(())
+    replace_file(&path, &bytes).map_err(io_err(&path))
 }
 
 fn journal_read(dir: &Path, file: &str) -> Option<Journal> {
