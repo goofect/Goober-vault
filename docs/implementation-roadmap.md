@@ -1137,6 +1137,14 @@ A rule that does not compile MUST be reported once on its file, rules in a depen
 - **Approval:** approved
 - **Detail:** [Properties and schemas](spec/properties-and-schemas.md#computed-properties)
 
+#### REQ-PRP-24: Schemas are seen and changed in the app
+
+Settings MUST list every schema file with how many notes it describes, also one the app cannot read, and MUST let the person add, change and delete one. A save MUST keep the order of the properties and every member the form does not show, and MUST NOT replace a file that changed since it was read. A schema the app could not use MUST be refused. Neither a save nor a delete may change a note, and a deleted file MUST be kept.
+
+- **Done when:** `a_schema_file_is_added_changed_and_listed_as_it_was_written`, `a_schema_the_app_could_not_use_is_refused_and_an_unusable_file_is_listed`, `deleting_a_schema_keeps_the_notes_and_the_file`, `SchemasPanel.test.tsx` pass.
+- **Approval:** approved
+- **Detail:** [Properties and schemas](spec/properties-and-schemas.md#the-schemas-section)
+
 ### ONT: Ontology and relations
 
 #### REQ-ONT-01: Typed links work without setup
@@ -2240,9 +2248,9 @@ A layout file MUST be able to say that a space or dock keeps a width or height i
 
 #### REQ-WRK-30: A single note can have its own look
 
-A person MUST be able to choose a look for one note without writing CSS: typeface, a typeface for the headings, text size, line spacing, text width, colors, weight, space around the text, border, and graphics. Changes MUST show on the note itself and MUST be undoable. A look is a named set of values in `looks.json` (`REQ-WRK-59`). The catalog MUST record which note has which look by the note's ID, so that the look follows a rename, and it MUST NOT be a property of the note or be written into its Markdown. A look MAY be given to several notes. Colors MUST NOT be limited to a list, and a color that is hard to read MUST be pointed out and MUST NOT be refused. `data-style` on the open note MUST carry the note's look after the tags its rules give it.
+A person MUST be able to choose a look for one note without writing CSS: typeface, a typeface for the headings, text size, line spacing, text width, colors, weight, space around the text, border, graphics, and one of the folder's themes. A theme chosen for a note MUST change that note alone and MUST leave nothing of the window's theme in it, MUST follow the window's light and dark, and MUST lie under the look's own values. While that theme is missing or does not load, the note MUST show the window's theme, the choice MUST be kept, and the problem MUST be listed. Changes MUST show on the note itself and MUST be undoable. A look is a named set of values in `looks.json` (`REQ-WRK-59`). The catalog MUST record which note has which look by the note's ID, so that the look follows a rename, and it MUST NOT be a property of the note or be written into its Markdown. A look MAY be given to several notes. Colors MUST NOT be limited to a list, and a color that is hard to read MUST be pointed out and MUST NOT be refused. `data-style` on the open note MUST carry the note's look after the tags its rules give it.
 
-- **Done when:** `LookPanel.test.tsx`, `color.test.ts`, "carries the tags of rules and the note's own look, and says when the look sets colors or a typeface" in `Editor.test.tsx`, `a_look_is_kept_with_colors_for_dark_and_leaves_when_empty`, `a_look_stays_out_of_the_note_and_follows_a_rename`, `a_note_with_only_a_look_is_asked_about_when_it_is_moved_outside_the_app`, and `a_checkpoint_keeps_the_newest_look_of_each_note` pass.
+- **Done when:** `LookPanel.test.tsx`, `color.test.ts`, "carries the tags of rules and the note's own look, and says when the look sets colors or a typeface" in `Editor.test.tsx`, `a_look_is_kept_with_colors_for_dark_and_leaves_when_empty`, `a_look_stays_out_of_the_note_and_follows_a_rename`, `a_note_with_only_a_look_is_asked_about_when_it_is_moved_outside_the_app`, `a_checkpoint_keeps_the_newest_look_of_each_note`, `a_note_takes_a_theme_from_its_look_while_that_theme_loads`, `only_a_note_can_name_a_theme_and_not_for_dark_alone`, "gives the note one of the folder's themes, and says when that theme is gone" in `LookPanel.test.tsx`, "wears the theme the note's look names while that theme loads" in `NoteView.readOnly.test.tsx`, and "draws a note's theme inside that note alone, each appearance's colors with the window's" in `apply.test.ts` pass.
 - **Approval:** approved
 - **Basis:** INV-IDX-01, INV-OPEN-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#a-look-for-one-note)
@@ -2566,9 +2574,9 @@ A theme MUST be able to name one picture or video of the person's own, kept in `
 - **Basis:** INV-OPEN-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#live-background)
 
-#### REQ-WRK-67: Layout, appearance, the status bar and relations are in one window
+#### REQ-WRK-67: Layout, appearance, the status bar, relations and schemas are in one window
 
-The app MUST offer one Settings window that holds the layout choice, the Layout editor and the layout file, this device's appearance and theme, where the status bar sits and what it shows, and the folder's relations (`REQ-ONT-41`). It MUST open from the status bar, a key and a command. It MUST NOT keep settings of its own, and MUST NOT name a layout, theme or panel that no file declares.
+The app MUST offer one Settings window that holds the layout choice, the Layout editor and the layout file, this device's appearance and theme, where the status bar sits and what it shows, and the folder's relations (`REQ-ONT-41`) and schemas (`REQ-PRP-24`). It MUST open from the status bar, a key and a command. It MUST NOT keep settings of its own, and MUST NOT name a layout, theme or panel that no file declares.
 
 - **Done when:** `Settings.test.tsx` and `statusSetting.test.tsx` pass.
 - **Approval:** approved

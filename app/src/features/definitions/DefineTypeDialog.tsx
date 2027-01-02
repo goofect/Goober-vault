@@ -1,25 +1,12 @@
 import { Text } from "@codemirror/state";
 import { readFrontMatter } from "../editor/properties";
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
-import { host, type EffectiveProperty, type PropertyType, type TypeMatch } from "../../host";
+import { host, type EffectiveProperty, type TypeMatch } from "../../host";
 import { setState } from "../../state/vault";
 import { defineTypeRequest, setDefineTypeRequest } from "./dialogState";
 import { dialogError, errorCode } from "./dialogText";
+import { TYPE_LABELS, TYPE_NAME, TYPE_NAME_FAULT, typeId } from "./typeNames";
 import "./definitions.css";
-
-const TYPE_LABELS: Record<PropertyType, string> = {
-  text: "Text",
-  number: "Number",
-  boolean: "Yes or no",
-  date: "Date",
-  datetime: "Date and time",
-  link: "Link",
-  enum: "Choice",
-  list: "List",
-};
-
-/** The same rule the core checks: the name is also the type's file name. */
-const TYPE_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
 /** The core refuses some folders the dialog lets through, in these words. */
 const FOLDER_FAULT = "Name a folder inside the vault.";
@@ -153,9 +140,9 @@ export function DefineTypeDialog() {
     event.preventDefault();
     const own = properties();
     if (!own || saving()) return;
-    const id = typeName().trim().toLowerCase().replace(/\s+/g, "-");
+    const id = typeId(typeName());
     if (!TYPE_NAME.test(id)) {
-      fail("Name the type with lowercase letters, digits and hyphens, starting with a letter or digit.", "name");
+      fail(TYPE_NAME_FAULT, "name");
       return;
     }
     const matches = rule();

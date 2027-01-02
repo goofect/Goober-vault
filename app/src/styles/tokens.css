@@ -4,7 +4,9 @@
 @property --row-height { syntax: "<length>"; inherits: true; initial-value: 30px; }
 @property --bar-height { syntax: "<length>"; inherits: true; initial-value: 44px; }
 
-:root {
+/* A note with a theme of its own starts from these again, so that nothing of the window's theme
+   stays in it and the aliases follow its own colors (REQ-WRK-30). */
+[data-note-theme], :root {
   color-scheme: light;
 
   --surface-base: #ffffff;
@@ -114,14 +116,18 @@
   --h6-size: 0.95em;
 }
 
+/* Lists measure their rows on the root, and the note's bar lines up with the bars beside it. */
+[data-note-theme] { --row-height: inherit !important; --bar-height: inherit !important; --space-paint: initial; --space-surface: initial; accent-color: var(--accent); font-weight: 400; }
+
 /* Density changes are one root attribute update. No control needs inline styles. */
 :root[data-density="compact"] {
   --density-scale: 0.875;
   --row-height: 26.25px;
 }
+:where(:root[data-density="compact"]) [data-note-theme] { --density-scale: 0.875; }
 @media (pointer: coarse) {
-  :root { --control-size: 44px; }
+  [data-note-theme], :root { --control-size: 44px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  :root { --motion-fast: 0ms; --motion-slow: 0ms; }
+  [data-note-theme], :root { --motion-fast: 0ms; --motion-slow: 0ms; }
 }

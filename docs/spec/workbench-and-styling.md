@@ -275,7 +275,7 @@ The commands that only move the keyboard's focus have no button, because a click
 
 ## Settings
 
-The gear at the end of the status bar, `Cmd`/`Ctrl`+`,` or the command `settings.open` opens one window with four tabs (`REQ-WRK-67`):
+The gear at the end of the status bar, `Cmd`/`Ctrl`+`,` or the command `settings.open` opens one window with five tabs (`REQ-WRK-67`):
 
 | Tab | Holds |
 | --- | --- |
@@ -283,6 +283,7 @@ The gear at the end of the status bar, `Cmd`/`Ctrl`+`,` or the command `settings
 | Appearance | Theme, "Edit theme", "Use this theme for this folder", light or dark, compact, icon names, the live background, free-form CSS and its two guards |
 | Status bar | The place, which items show, and reset |
 | Relations | [The Relations panel](ontology-and-relations.md#the-relations-panel), and "RDF coverage" |
+| Schemas | [The Schemas section](properties-and-schemas.md#the-schemas-section) |
 
 It keeps no setting of its own: each control does what its command does, and writes where that command writes. A hidden status bar has no gear, so the folder's menu, the key and the command remain.
 
@@ -542,6 +543,7 @@ Rule: REQ-WRK-30.
 
 - **Icons.** The panel is made of icon buttons (`REQ-WRK-35`): what is styled, then the controls, then what can be done with the look. One control is open at a time. A button's name shows when the pointer rests on it or it has the focus, a dot marks a control the look sets, and the two color buttons show their color. The panel takes its colors and corners from the theme, like a dock, so it is light in a light window and dark in a dark one.
 - **What a look is.** A named set of values in [the looks file](#where-looks-are-kept). The first change to a note without a look makes one named after the note. Its name is a style tag, so it has at most 32 lowercase letters, digits, and hyphens.
+- **A theme of its own.** "Theme" gives the note one of the folder's themes, or "Same as the window". The theme changes that note and the bar over it: its paper, colors, typefaces, text size, corners, lines, link style, heading glow and buttons, with the theme's light or dark as the window shows. Where the theme paints the spaces, the note's paper has that paint. Nothing of the window's theme stays in the note. What belongs to the window stays the window's: panels, tabs, menus, what the theme says about [the parts of the window](#the-parts-of-the-window), the height of bars and rows, a live background, and the theme's [own stylesheet](../free-form-css.md#10-the-file), which applies only while the theme is the window's. The look's other values lie over its theme. The look holds the theme's file name, so notes that share the look share the theme. While that theme is missing or does not load, the note looks like the window, the panel and the Problems list say so, and the choice stays.
 - **Who has it.** The catalog event `note.look` holds the note's ID and the look's name, or no name when the look is taken away. The newest event of a note counts, and a checkpoint keeps only that one. A note with a look counts as one that holds something a person would miss, so moving it outside the app asks which note it is now.
 - **Several notes.** Another note can be given the same look, and the panel says how many notes a change reaches. "Copy to a new look" makes one that only this note has. "Delete this look" takes it from every note and out of the file, and Undo brings it back.
 - **Looks written by hand.** Any style tag `free-form.css` names can be given to a note. The panel cannot change such a look, says why, and offers to turn the file on if it is off.
@@ -583,12 +585,12 @@ Note and space looks are app data in `.notes-app/looks.json`. They apply whether
 ```json
 {
   "version": 1,
-  "notes": { "alpha": { "values": { "color": "#102030" }, "dark": { "color": "#e0e0e0" } } },
+  "notes": { "alpha": { "values": { "theme": "paper", "color": "#102030" }, "dark": { "color": "#e0e0e0" } } },
   "spaces": { "quiet": { "values": { "--text-size": "17px" } } }
 }
 ```
 
-- **What a look may set.** Text color, background and border color, `--ornament`, `font-family`, `--font-heading`, weight and border style, and these lengths within bounds: text size (8 to 96 px), text width, line heights, space around, corners, border (up to 20 px) and graphics. Nothing that can hide a part or move it off the window, such as `display`, `opacity` or `margin`.
+- **What a look may set.** For a note, `theme`, the name of a theme file without `.tokens.json`, in `values` only. Text color, background and border color, `--ornament`, `font-family`, `--font-heading`, weight and border style, and these lengths within bounds: text size (8 to 96 px), text width, line heights, space around, corners, border (up to 20 px) and graphics. Nothing that can hide a part or move it off the window, such as `display`, `opacity` or `margin`.
 - **Problems.** A value that cannot be used is left out, listed with the other problems as `looks.invalid`, and kept in the file. A file that is not valid is not written over. A color that is hard to read is listed and still applies.
 - **Older looks.** A look block the style maker wrote in `free-form.css` is read from there. The first change to any look copies the stylesheet to `themes/free-form.before-looks.css`, writes the looks into `looks.json` and takes their blocks out. A block changed by hand stays. Blocks for every space, the tabs, the status bar and menus stay as ordinary CSS, which applies while the file is on.
 - **A dark appearance** uses `dark` over `values`.

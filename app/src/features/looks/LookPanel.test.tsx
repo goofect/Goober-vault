@@ -13,6 +13,7 @@ const hostMock = vi.hoisted(() => ({
   freeFormCssLoad: vi.fn(),
   freeFormCssSetEnabled: vi.fn(),
   freeFormCssReady: vi.fn(),
+  themeList: vi.fn(),
 }));
 vi.mock("../../host", async (importOriginal) => {
   const real = await importOriginal<typeof import("../../host")>();
@@ -23,8 +24,9 @@ vi.mock("../workspace/Workspace", () => ({ lineHeightsMove: () => moves.next }))
 
 import { setState, state } from "../../state/vault";
 import { loadFreeFormCss } from "../theme/freeFormCss";
+import { refreshThemes } from "../theme/themeChoice";
 import { LookPanel } from "./LookPanel";
-import { closeLookPanel, handleLooksEvent, hasOwnFont, lookOf, looks, openLookPanel, lookPanelFor, refreshLooks } from "./looks";
+import { closeLookPanel, handleLooksEvent, hasOwnFont, lookOf, looks, openLookPanel, lookPanelFor, refreshLooks, themeOf } from "./looks";
 
 /** A small stand-in for the core: looks by name, and the notes that have them. */
 let sheet: Map<string, LookValue[]>;
@@ -43,6 +45,8 @@ const answer = (): NoteLooks => structuredClone({
   ],
   notes,
   css: sheet.size ? `/* ${JSON.stringify([...sheet])} */ a {}` : "",
+  themes: [...sheet.values()].flat().some(({ property, value }) => property === "theme" && value === "paper")
+    ? [{ theme_id: "paper", css_variables: { "--radius": "3px" }, diagnostics: [] }] : [],
 });
 const loaded = () => ({ enabled: on, safe_start: false, css: on ? "a {}" : "", theme_css: "", hash: on ? "a" : "", keep_previous: false });
 const valuesOf = (name: string) => Object.fromEntries((sheet.get(name) ?? []).map(({ property, value }) => [property, value]));
@@ -358,6 +362,29 @@ describe("Style this note", () => {
     await press("Heading typeface");
     await press("Back to theme");
     expect(hasOwnFont("alpha-item")).toBe(true);
+  });
+
+  it("gives the note one of the folder's themes, and says when that theme is gone", async () => {
+    hostMock.themeList.mockResolvedValue({ themes: [{ id: "paper", name: "Paper" }], chosen: null });
+    await refreshThemes();
+    await open("Theme");
+    expect(button("Same as the window").getAttribute("aria-pressed")).toBe("true");
+    await press("Paper");
+    expect(valuesOf("alpha-item")).toEqual({ theme: "paper" });
+    expect(themeOf("Notes/Alpha item.md")).toBe("paper");
+    expect(button("Paper").getAttribute("aria-pressed")).toBe("true");
+
+    hostMock.themeList.mockResolvedValue({ themes: [], chosen: null });
+    hostMock.noteLooks.mockImplementation(async () => ({ ...answer(), themes: [] }));
+    await Promise.all([refreshThemes(), refreshLooks()]);
+    await settle();
+    expect(themeOf("Notes/Alpha item.md")).toBeUndefined();
+    expect(root.textContent).toContain("The theme “paper” is missing");
+    await press("Same as the window");
+    expect([sheet.size, lookOf("Notes/Alpha item.md")]).toEqual([0, "alpha-item"]);
+    await press("Undo");
+    await press("Undo");
+    expect([sheet.size, notes]).toEqual([0, {}]);
   });
 
   it("has a name for every picture, and one control open at a time", async () => {

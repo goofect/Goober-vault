@@ -2,7 +2,7 @@
 
 import { createSignal } from "solid-js";
 
-export const SECTIONS = ["Layout", "Appearance", "Status bar", "Relations"] as const;
+export const SECTIONS = ["Layout", "Appearance", "Status bar", "Relations", "Schemas"] as const;
 export type Section = (typeof SECTIONS)[number];
 
 const [settingsSection, setSettingsSection] = createSignal<Section | null>(null);
