@@ -57,6 +57,13 @@ describe("a piece that moves", () => {
     expect(said()).toBe("Alpha");
   });
 
+  it("stands on a path, spaces and copies too", () => {
+    show({ parts: "letters", steps: [{ on: "always", change: { along: 100 }, play: "loop" }], path: { shape: "circle", copies: 2 } }, "a b");
+    expect(bodies().map((body) => body.textContent).join("")).toBe("a ba b");
+    expect(bodies()[0]!.parentElement!.style.transform).toContain("translate(");
+    expect(said()).toBe("a b");
+  });
+
   it("can be drawn again in a copy of the window, and taken away", () => {
     show(rise);
     const into = document.createElement("div");

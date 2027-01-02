@@ -21,6 +21,10 @@ across?: number,
  */
 down?: number,
 /**
+ * Percent of the whole path, along it.
+ */
+along?: number,
+/**
  * Degrees.
  */
 turn?: number,

@@ -2,7 +2,7 @@
 // "Adjust" what the chosen one does, said as a sentence whose words can be pressed and changed.
 
 import { createSignal, For, onMount, Show, type JSX } from "solid-js";
-import type { LayoutMotion, LayoutMotionChange, LayoutMotionStep } from "../../host";
+import type { LayoutMotion, LayoutMotionChange, LayoutMotionPathShape, LayoutMotionStep } from "../../host";
 import { Fold } from "../arrange/Fold";
 import { ChevronRightIcon, PlusIcon, TrashIcon } from "../icons";
 import { ColorField } from "../looks/ColorField";
@@ -14,6 +14,7 @@ import { KINDS, pace, uses, verb, WHEN, withChange, type Kind } from "./words";
 interface Scale { label: string; min: number; max: number; step: number; unit?: string; rest: number }
 
 const SCALES: Record<Exclude<keyof LayoutMotionChange, "color">, Scale> = {
+  along: { label: "How far along", min: -200, max: 200, step: 5, unit: "% of the path", rest: 0 },
   x: { label: "Sideways", min: -200, max: 200, step: 1, unit: "px", rest: 0 },
   y: { label: "Up or down", min: -200, max: 200, step: 1, unit: "px", rest: 0 },
   across: { label: "Sideways", min: -200, max: 200, step: 5, unit: "% of its width", rest: 0 },
@@ -89,7 +90,7 @@ export function MotionPanel(props: {
   const many = () => props.words && (props.motion?.parts ?? "whole") !== "whole";
   const edit = (change: Partial<LayoutMotion>) => {
     const next = Object.fromEntries(Object.entries({ ...props.motion, ...change }).filter(([, value]) => value !== undefined)) as unknown as LayoutMotion;
-    props.change(next.steps.length || next.swap || next.mark ? next : null);
+    props.change(next.steps.length || next.swap || next.mark || next.path ? next : null);
   };
   const setStep = (at: number, next: LayoutMotionStep | null) => {
     const mine = next && Object.keys(next.change).length ? next : null;
@@ -132,6 +133,19 @@ export function MotionPanel(props: {
     <button type="button" class="arrange-row" aria-pressed={pressed()} onClick={press}>{says}</button>
   );
   const kindsOf = (step: LayoutMotionStep) => KINDS.filter(({ kind }) => uses(step.change, kind));
+  /** On a path, and going round it: a path that nothing moves on is easily taken for one that does not work. */
+  const setPath = (shape: LayoutMotionPathShape | "none") => {
+    const had = props.motion?.path;
+    if (shape === "none") {
+      edit({ path: undefined, steps: steps().map((step) => withChange(step, "along", null)).filter((step) => Object.keys(step.change).length) });
+      return;
+    }
+    const line = shape === "row" || shape === "column";
+    edit({
+      path: { ...(had ?? { copies: props.words && !line ? 1 : 6, ...(line ? { gap: 32 } : {}) }), shape },
+      steps: had ? steps() : [...steps(), { on: "always", change: { along: 100 }, play: "loop", time: 12 }],
+    });
+  };
   const between = (index: number, all: number) => index === 0 ? " " : index === all - 1 ? " and " : ", ";
 
   const kindEditor = (at: number, step: LayoutMotionStep, kind: Kind) => {
@@ -210,7 +224,7 @@ export function MotionPanel(props: {
               </Show>
               <Show when={part === "pace"}>{paceEditor(at, step())}</Show>
               <Show when={part === "more"}>
-                <For each={KINDS.filter(({ kind, words }) => !uses(step().change, kind) && (props.words || !words))}>
+                <For each={KINDS.filter(({ kind, words, path }) => !uses(step().change, kind) && (props.words || !words) && (!path || props.motion?.path))}>
                   {({ kind, label, start }) => row(label, () => false, () => {
                     if (kind === "mark" && !props.motion?.mark) edit({ mark: { place: "under", ...(step().on === "show" ? {} : { hidden: true }) }, steps: steps().map((each, index) => index === at ? withChange(each, kind, start(each.on)) : each) });
                     else setStep(at, withChange(step(), kind, start(step().on)));
@@ -246,8 +260,18 @@ export function MotionPanel(props: {
             </header>
             <For each={steps().map((_, index) => index)}>{sentence}</For>
             <button type="button" class="arrange-row" onClick={() => { edit({ steps: [...steps(), { on: "hover", change: { y: -4 } }] }); setOpen({ step: steps().length - 1, part: "when" }); }}><PlusIcon aria-hidden="true" /><span>Add another motion</span></button>
-            <Show when={props.words}>
-              <Fold label="More">
+            <Fold label="More">
+              <Choice label="On a path" value={motion().path?.shape ?? "none"} of={[["none", "No"], ["row", "In a row"], ["column", "In a column"], ["circle", "Round a circle"], ["arch", "Over an arch"], ["wave", "Along a wave"], ["box", "Round a box"]]} set={setPath} />
+              <Show when={motion().path}>
+                {(path) => (
+                  <>
+                    <Amount scale={{ label: "How many", min: 1, max: 40, step: 1, rest: 1 }} value={path().copies ?? 1} set={(copies) => edit({ path: { ...path(), copies: Math.max(1, Math.min(60, Math.round(copies))) } })} />
+                    <Amount scale={{ label: "Room between", min: 0, max: 200, step: 1, unit: "px", rest: 0 }} value={path().gap ?? 0} set={(gap) => edit({ path: { ...path(), gap: Math.max(0, gap) } })} />
+                    <label class="arrange-check"><input type="checkbox" checked={path().upright ?? false} onChange={(event) => { const { upright: _was, ...rest } = path(); edit({ path: event.currentTarget.checked ? { ...rest, upright: true } : rest }); }} /><span>Keep each upright</span></label>
+                  </>
+                )}
+              </Show>
+              <Show when={props.words}>
                 <label class="arrange-check"><input type="checkbox" checked={motion().cut ?? false} onChange={(event) => edit({ cut: event.currentTarget.checked || undefined })} /><span>Show each part only in its own place</span></label>
                 <label class="arrange-check"><input type="checkbox" checked={motion().caret ?? false} onChange={(event) => edit({ caret: event.currentTarget.checked || undefined })} /><span>A blinking bar, as where you type</span></label>
                 <Choice label="Mark" value={motion().mark?.place ?? "none"} of={[["none", "None"], ["under", "A line under the words"], ["behind", "A color behind the words"]]} set={(place) => edit({ mark: place === "none" ? undefined : { ...motion().mark, place } })} />
@@ -266,8 +290,8 @@ export function MotionPanel(props: {
                     </>
                   )}
                 </Show>
-              </Fold>
-            </Show>
+              </Show>
+            </Fold>
           </>
         )}
       </Show>

@@ -72,4 +72,19 @@ describe("how a piece moves, in the Layout editor", () => {
     expect(motion()).toBeNull();
     expect(button("Grow")).toBeTruthy();
   });
+
+  it("puts a piece on a path, and it goes round at once", () => {
+    const motion = open(false, { steps: [{ on: "hover", change: { size: 1.2 } }] });
+    press("Adjust");
+    press("More");
+    const path = root.querySelector<HTMLSelectElement>(".arrange-fold select")!;
+    const choose = (value: string) => { path.value = value; path.dispatchEvent(new Event("change", { bubbles: true })); };
+    choose("circle");
+    expect(motion()!.path).toEqual({ shape: "circle", copies: 6 });
+    expect(says()).toEqual(["While the pointer is on it, it grows, quickly.", "All the time, it goes along the path, slowly."]);
+    choose("wave");
+    expect(motion()!.steps).toHaveLength(2);
+    choose("none");
+    expect(motion()).toEqual({ steps: [{ on: "hover", change: { size: 1.2 } }] });
+  });
 });

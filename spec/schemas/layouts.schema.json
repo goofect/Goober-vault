@@ -184,6 +184,17 @@
           },
           "required": ["words"],
           "additionalProperties": false
+        },
+        "path": {
+          "type": "object",
+          "properties": {
+            "shape": { "enum": ["row", "column", "circle", "arch", "wave", "box"] },
+            "copies": { "type": "integer", "minimum": 1, "maximum": 60 },
+            "gap": { "type": "number", "minimum": 0, "maximum": 1000 },
+            "upright": { "type": "boolean" }
+          },
+          "required": ["shape"],
+          "additionalProperties": false
         }
       },
       "additionalProperties": false
@@ -199,6 +210,7 @@
             "y": { "type": "number", "minimum": -4000, "maximum": 4000 },
             "across": { "type": "number", "minimum": -1000, "maximum": 1000 },
             "down": { "type": "number", "minimum": -1000, "maximum": 1000 },
+            "along": { "type": "number", "minimum": -1000, "maximum": 1000 },
             "turn": { "type": "number", "minimum": -3600, "maximum": 3600 },
             "turn_x": { "type": "number", "minimum": -3600, "maximum": 3600 },
             "turn_y": { "type": "number", "minimum": -3600, "maximum": 3600 },

@@ -650,11 +650,12 @@ fn a_piece_says_how_it_moves_and_a_motion_that_cannot_be_used_is_reported() {
                 "mark": { "place": "under", "color": "#336699" },
                 "swap": { "words": ["Bravo"], "every": 3 }
             } },
-            { "kind": "ornament", "ornament": "burst", "motion": { "steps": [{ "on": "always", "change": { "turn": 360 }, "play": "loop" }] } },
+            { "kind": "ornament", "ornament": "burst", "motion": { "path": { "shape": "circle", "copies": 6 }, "steps": [{ "on": "always", "change": { "along": 100 }, "play": "loop" }] } },
             { "kind": "text", "text": "Alpha", "motion": { "steps": [{ "on": "show", "change": { "opacity": 7 } }] } },
             { "kind": "line", "motion": { "steps": [{ "on": "later", "change": {} }] } },
             { "kind": "picture", "motion": { "steps": [], "swap": { "words": [] } } },
-            { "kind": "heading", "motion": { "steps": [{ "on": "show", "change": { "color": "red" } }] } }
+            { "kind": "heading", "motion": { "steps": [{ "on": "show", "change": { "color": "red" } }] } },
+            { "kind": "heading", "motion": { "steps": [], "path": { "shape": "row", "copies": 1000 } } }
         ] }
     }));
     let LayoutNode::Tabs { panels, .. } = &document.spec.root else {
@@ -690,7 +691,7 @@ fn a_piece_says_how_it_moves_and_a_motion_that_cannot_be_used_is_reported() {
         .collect();
     assert_eq!(
         found,
-        [2, 3, 4, 5]
+        [2, 3, 4, 5, 6]
             .map(|index| format!("/root/tabs/{index}/motion"))
             .iter()
             .map(|path| ("layout_motion_invalid", path.as_str()))

@@ -221,6 +221,7 @@ Each step has a reason, `on`, and a `change`: what is then different from rest. 
 | --- | --- |
 | `x`, `y` | Pixels to the right, and down |
 | `across`, `down` | The same as a percentage of the part's own width and height |
+| `along` | Percent of the path, for a piece on one |
 | `turn`, `turn_x`, `turn_y` | Degrees: like a wheel, like a page that tips, like a door |
 | `slant` | Degrees that it leans |
 | `size`, `opacity` | Times its size, and how much shows from 0 to 1 |
@@ -238,8 +239,9 @@ A step may also have `time` (seconds that one part takes, 0.5 if not said), `wai
 | `caret: true` | A blinking bar after the last part that shows |
 | `mark` | A line `under` the words or a color `behind` them, by `place`, with a `color`. With `hidden: true` it is not drawn at rest, so that a step can draw it |
 | `swap` | `words` that take the place of these, each for `every` seconds, or only while the pointer is over the piece if `every` is left out. They come as the `show` steps say, and leave to the other side |
+| `path` | The parts stand on a path as large as the piece (`REQ-WRK-72`). Its `shape` is `row`, `column`, `circle`, `arch`, `wave` or `box`, `copies` is how many times the piece is there (up to 60), `gap` is the room between parts in pixels, and with `upright: true` they do not turn with the path. What goes past the end comes back at the start |
 
-In the Layout editor, "Motion" beside a picked piece offers a few to start from: Rise, Fade, Blur, Type and Underline for words, and Rise, Fade, Blur, Grow and Turn for the rest. "Adjust" says the chosen one as a sentence, such as "When it appears, its letters move up and fade in, quickly". Each part of the sentence can be pressed and changed, "+" changes something else too, and "Add another motion" adds a step.
+In the Layout editor, "Motion" beside a picked piece offers a few to start from: Rise, Fade, Blur, Type and Underline for words, and Rise, Fade, Blur, Grow and Turn for the rest. "Adjust" says the chosen one as a sentence, such as "When it appears, its letters move up and fade in, quickly". Each part of the sentence can be pressed and changed, "+" changes something else too, and "Add another motion" adds a step. "More" has the rest: a path, and for words the cut, the bar, the mark and other words to swap in.
 
 While the system asks for less motion, every piece shows at rest (`REQ-WRK-37`). A screen reader is given the text whole, and words that are swapped in are not read out. A motion that cannot be used is reported as `layout_motion_invalid`, and the piece shows without it. The app's own layout uses none.
 

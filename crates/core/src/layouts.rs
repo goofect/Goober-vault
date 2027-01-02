@@ -21,8 +21,8 @@ pub(crate) use directory::{ensure_app_directory, ensure_layout_directory, layout
 pub use edit::{apply_layout_edit, apply_layout_maker_edit, validate_layout_text};
 pub use motion::{
     LayoutMotion, LayoutMotionChange, LayoutMotionEase, LayoutMotionMark, LayoutMotionMarkPlace,
-    LayoutMotionOrder, LayoutMotionParts, LayoutMotionPlay, LayoutMotionStep, LayoutMotionSwap,
-    LayoutMotionWhen,
+    LayoutMotionOrder, LayoutMotionParts, LayoutMotionPath, LayoutMotionPathShape,
+    LayoutMotionPlay, LayoutMotionStep, LayoutMotionSwap, LayoutMotionWhen,
 };
 pub(crate) use ordered::check_unique_members;
 pub use parse::{parse_layout, safe_layout_id};

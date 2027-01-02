@@ -6,9 +6,10 @@ import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Sh
 import { render } from "solid-js/web";
 import type { LayoutMotion } from "../../host";
 import { createStill } from "../../state/still";
-import { lookOf, markOf, wordsOf } from "./drawn";
+import { lookOf, markOf, sum, wordsOf } from "./drawn";
 import { live, MOVING } from "./live";
 import { feel, pointerAt, rest, scrolledBy, wake } from "./senses";
+import { pathOf, starts, type Path } from "./path";
 import { partsOf, split } from "./split";
 import { runner, type Sense } from "./timing";
 import "./motion.css";
@@ -76,8 +77,11 @@ export default function Moving(props: MovingProps) {
 
   /** One set of words on its way in, at rest or on its way out. */
   const Words = (own: { text: string; left: () => boolean; gone: () => void }) => {
-    const runs = split(own.text, props.draw ? "whole" : props.motion.parts);
-    const texts = props.draw ? [""] : partsOf(runs);
+    const copies = Array.from({ length: props.motion.path?.copies ?? 1 }, (_, index) => index);
+    // On a path a space is a part too, since each part is as far along as those before it are wide.
+    const runs = copies.flatMap(() => split(own.text, props.draw ? "whole" : props.motion.parts))
+      .map((run) => props.motion.path && "space" in run ? { parts: [" "] } : run);
+    const texts = props.draw ? copies.map(() => "") : partsOf(runs);
     const bodies: HTMLElement[] = [];
     const said: HTMLElement[] = [];
     let layer!: HTMLSpanElement;
@@ -88,6 +92,23 @@ export default function Moving(props: MovingProps) {
     /** The middle of each part from the corner of the piece, until the piece has another size. */
     let middles: (readonly [number, number])[] | null = null;
     const before: string[] = [];
+    /** The path and where on it each part starts, until the piece has another size. */
+    let way: { path: Path; from: number[] } | null = null;
+    const layWay = () => {
+      const { shape, gap = 0 } = props.motion.path!;
+      const places = bodies.map((body) => body.parentElement!);
+      const widths = places.map((place) => shape === "column" ? place.offsetHeight : place.offsetWidth);
+      const across = Math.max(0, ...places.map((place) => shape === "column" ? place.offsetWidth : place.offsetHeight));
+      const line = shape === "row" || shape === "column";
+      const whole = props.draw !== undefined || (props.motion.parts ?? "whole") === "whole";
+      const widest = Math.max(0, ...widths);
+      const room = shape === "column" ? layer.clientHeight : layer.clientWidth;
+      const least = Math.max(widths.reduce((sum, width) => sum + width + gap, 0), room + widest);
+      // Round a shape, the parts stay inside the piece.
+      const inset = line ? 0 : whole && copies.length > 1 ? Math.max(across, widest) : across;
+      const path = pathOf(shape, Math.max(1, layer.clientWidth - inset), Math.max(1, layer.clientHeight - inset), least);
+      return { path, from: starts(widths, shape, path.length, gap, whole) };
+    };
 
     const sense = (): Sense => {
       const spot = pointerAt();
@@ -109,6 +130,16 @@ export default function Moving(props: MovingProps) {
     };
     const paint = () => {
       let caret = -1;
+      if (props.motion.path) {
+        way ??= layWay();
+        const { path, from } = way;
+        const straight = props.motion.path.upright || props.motion.path.shape === "row" || props.motion.path.shape === "column";
+        bodies.forEach((body, part) => {
+          const { x, y, turn } = path.at(from[part]! + sum(running, part, "along") / 100 * path.length);
+          body.parentElement!.style.transform = `translate(-50%, -50%) translate(${x.toFixed(2)}px, ${y.toFixed(2)}px)${straight ? "" : ` rotate(${turn.toFixed(2)}deg)`}`;
+        });
+        middles = null;
+      }
       bodies.forEach((body, part) => {
         const look = lookOf(running, part, weight);
         const style = Object.entries(look).map(([name, value]) => `${name}:${value}`).join(";");
@@ -150,14 +181,14 @@ export default function Moving(props: MovingProps) {
       });
       createEffect(() => { if (own.left() || over() || seen()) start(); });
       ticks.add(start);
-      const measured = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => { middles = null; });
+      const measured = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => { middles = null; way = null; start(); });
       measured?.observe(host);
       onCleanup(() => { ticks.delete(start); rest(tick); measured?.disconnect(); });
     });
     const place = (content: JSX.Element) => <span class="moving-place"><span class="moving-body" ref={(body) => bodies.push(body)}>{content}</span></span>;
     return (
       <span ref={layer} class="moving-words" data-by={props.draw ? "whole" : props.motion.parts ?? "whole"} data-cut={props.motion.cut ? "" : undefined} data-mark={props.motion.mark?.place} style={{ "--mark": props.motion.mark?.color }}>
-        <Show when={!props.draw} fallback={place(props.draw!())}>
+        <Show when={!props.draw} fallback={<For each={copies}>{() => place(props.draw!())}</For>}>
           <span>
             <For each={runs}>
               {(run) => "space" in run ? run.space : (
@@ -171,7 +202,7 @@ export default function Moving(props: MovingProps) {
   };
 
   return (
-    <span ref={host} class="moving" {...{ [MOVING]: "" }} data-drawn={props.draw ? "" : undefined}>
+    <span ref={host} class="moving" {...{ [MOVING]: "" }} data-drawn={props.draw ? "" : undefined} data-path={props.motion.path?.shape}>
       <Show when={!props.draw}><span class="moving-said">{props.text}</span></Show>
       <span class="moving-all" aria-hidden={props.draw ? undefined : "true"}>
         <For each={shown().map((each) => each.key)}>

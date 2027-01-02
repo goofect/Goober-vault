@@ -23,11 +23,12 @@ use notes_core::layouts::{
     LayoutDraftEditResult, LayoutEdit, LayoutFloating, LayoutFloatingPlace, LayoutLine,
     LayoutLineStyle, LayoutMakerEditRequest, LayoutMakerEditResult, LayoutMenuList, LayoutMotion,
     LayoutMotionChange, LayoutMotionEase, LayoutMotionMark, LayoutMotionMarkPlace,
-    LayoutMotionOrder, LayoutMotionParts, LayoutMotionPlay, LayoutMotionStep, LayoutMotionSwap,
-    LayoutMotionWhen, LayoutNode, LayoutOrnament, LayoutPanelEntry, LayoutPanelTarget,
-    LayoutPathSegment, LayoutPictureFit, LayoutRegistry, LayoutRestoreTextRequest,
-    LayoutSaveRequest, LayoutSaveTextRequest, LayoutSpec, LayoutStatus, LayoutStatusItem,
-    LayoutStatusPart, LayoutStatusPlace, LayoutTextRead, LayoutTreeNodeKind, LayoutUndeleteRequest,
+    LayoutMotionOrder, LayoutMotionParts, LayoutMotionPath, LayoutMotionPathShape,
+    LayoutMotionPlay, LayoutMotionStep, LayoutMotionSwap, LayoutMotionWhen, LayoutNode,
+    LayoutOrnament, LayoutPanelEntry, LayoutPanelTarget, LayoutPathSegment, LayoutPictureFit,
+    LayoutRegistry, LayoutRestoreTextRequest, LayoutSaveRequest, LayoutSaveTextRequest, LayoutSpec,
+    LayoutStatus, LayoutStatusItem, LayoutStatusPart, LayoutStatusPlace, LayoutTextRead,
+    LayoutTreeNodeKind, LayoutUndeleteRequest,
 };
 use notes_core::live::{LiveBlock, LivePage, LiveParse};
 use notes_core::looks::{LookChange, LookTarget, LookValue, NoteLook, NoteLooks};
@@ -262,6 +263,8 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         LayoutMotionMarkPlace,
         LayoutMotionOrder,
         LayoutMotionParts,
+        LayoutMotionPath,
+        LayoutMotionPathShape,
         LayoutMotionPlay,
         LayoutMotionStep,
         LayoutMotionSwap,
