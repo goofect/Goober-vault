@@ -128,7 +128,7 @@ fn resolve_with(
     if reference.is_empty() {
         return None;
     }
-    let decoded = crate::normalize::decode_component(reference)?;
+    let decoded = notes_core::markdown::percent_decode_strict(reference)?;
     if decoded.starts_with('/') {
         return normalize(decoded.trim_start_matches('/'));
     }

@@ -434,6 +434,29 @@ impl VaultSession {
         }
     }
 
+    /// Saves a view under the first free ID made from `name`, or from `fallback` when the name
+    /// has nothing to make one from. Nothing is overwritten.
+    pub(super) fn save_new_view(
+        &self,
+        mut view: crate::views::SavedViewSpec,
+        name: Option<&str>,
+        fallback: &str,
+    ) -> Result<crate::views::SavedViewDocument> {
+        for id in crate::view_block::generated_view_ids(name, fallback) {
+            view.id = id;
+            match self.save_saved_view(crate::views::SavedViewSaveRequest {
+                view: view.clone(),
+                expected_hash: None,
+            }) {
+                Err(Error::StalePlan(_)) => continue,
+                result => return result,
+            }
+        }
+        Err(Error::StalePlan(
+            "every generated ID for this view is taken; give it a different name".into(),
+        ))
+    }
+
     /// Saves a view only after validating the typed spec and checking the hash the caller
     /// read. Creation uses a no-replace hard link; updates use the same final hash check as
     /// note writes and atomically replace the old file.

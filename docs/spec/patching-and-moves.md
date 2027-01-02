@@ -64,7 +64,7 @@ The rename waits for the index, then takes the save lock, and waits again if a s
 
 Rule: REQ-PAT-10.
 
-A template is expanded by replacing `{{slug}}`, `{{title}}` and `{{property}}` with their values, once, as plain text. A value that itself looks like a placeholder is not expanded again.
+A template is expanded by replacing `{{slug}}`, `{{title}}` and `{{property}}` with their values, once, as plain text. A value that itself looks like a placeholder is not expanded again. The slug is the title made as a concept's suggested ID is, without its length limit: lower case, each run of other characters as one hyphen, and the same slug whether an accent was typed composed or apart.
 
 ## Parser notes
 

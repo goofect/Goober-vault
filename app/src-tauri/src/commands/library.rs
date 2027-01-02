@@ -348,8 +348,8 @@ pub(crate) fn library_asset_response(
         return crate::commands::shell::image_not_found();
     };
     let (Some(work), Some(path)) = (
-        notes_library::normalize::decode_component(work),
-        notes_library::normalize::decode_component(path),
+        notes_core::markdown::percent_decode_strict(work),
+        notes_core::markdown::percent_decode_strict(path),
     ) else {
         return crate::commands::shell::image_not_found();
     };
