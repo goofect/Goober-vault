@@ -44,7 +44,7 @@ A move is journaled in six steps with a commit point. Before the commit point, D
 
 A move cuts from the start of the block's first line, so its indentation leaves with it, and the moved text is dedented and unquoted. An extracted list item leaves `- ![[Name]]`. A block that starts on its parent's marker line is refused. A plan journaled by an earlier version that has not written the destination is dropped, to be planned again.
 
-The destination is parsed as planned, including what the reading view draws inside list items. A note that leaves a code fence or `%%` comment open cannot take a block at its end. A list item whose content ends in a code fence cannot take a new anchor, so it is refused.
+The destination is parsed as planned, including what the reading view draws inside list items. A note that leaves a code fence or `%%` comment open cannot take a block at its end. A list item whose content ends in a code fence cannot take a new anchor, so it is refused. So is an extraction into a template that already has the block's anchor, unless the title heading carries it for an extracted heading.
 
 ## Renames
 
@@ -64,7 +64,7 @@ The rename waits for the index, then takes the save lock, and waits again if a s
 
 Rule: REQ-PAT-10.
 
-A template is expanded by replacing `{{slug}}`, `{{title}}` and `{{property}}` with their values, once, as plain text. A value that itself looks like a placeholder is not expanded again.
+A template is expanded by replacing `{{slug}}`, `{{title}}` and `{{property}}` with their values, once, as plain text. A value that itself looks like a placeholder is not expanded again. The slug is the title made as a concept's suggested ID is, without its length limit: lower case, each run of other characters as one hyphen, and the same slug whether an accent was typed composed or apart.
 
 ## Parser notes
 

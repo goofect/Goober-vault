@@ -341,42 +341,9 @@ impl VaultSession {
             )));
         }
         let path = self.existing_layout_path(&request.id)?;
-        let deleted = path
-            .parent()
-            .ok_or_else(|| Error::UnsafePatch("layout file has no folder".into()))?
-            .join(".deleted");
-        match fs::symlink_metadata(&deleted) {
-            Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
-                return Err(Error::UnsafePatch(
-                    "the deleted-layouts folder must be a real directory".into(),
-                ));
-            }
-            Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                fs::create_dir(&deleted).map_err(|source| Error::Io {
-                    path: deleted.clone(),
-                    source,
-                })?;
-            }
-            Err(source) => {
-                return Err(Error::Io {
-                    path: deleted,
-                    source,
-                });
-            }
-        }
-        let mut name = format!("{}.json", request.id);
-        let mut counter = 1;
-        while fs::symlink_metadata(deleted.join(&name)).is_ok() {
-            counter += 1;
-            name = format!("{}.{counter}.json", request.id);
-        }
-        let target = deleted.join(&name);
-        fs::rename(&path, &target).map_err(|source| Error::Io {
-            path: target.clone(),
-            source,
-        })?;
-        Ok(crate::layouts::LayoutDeleteResult { deleted_as: name })
+        Ok(crate::layouts::LayoutDeleteResult {
+            deleted_as: move_to_deleted(&path)?,
+        })
     }
 
     /// Moves a deleted layout back, only if no layout has taken its ID since.
@@ -465,6 +432,29 @@ impl VaultSession {
                 errors: vec![message],
             },
         }
+    }
+
+    /// Saves a view under the first free ID made from `name`, or from `fallback` when the name
+    /// has nothing to make one from. Nothing is overwritten.
+    pub(super) fn save_new_view(
+        &self,
+        mut view: crate::views::SavedViewSpec,
+        name: Option<&str>,
+        fallback: &str,
+    ) -> Result<crate::views::SavedViewDocument> {
+        for id in crate::view_block::generated_view_ids(name, fallback) {
+            view.id = id;
+            match self.save_saved_view(crate::views::SavedViewSaveRequest {
+                view: view.clone(),
+                expected_hash: None,
+            }) {
+                Err(Error::StalePlan(_)) => continue,
+                result => return result,
+            }
+        }
+        Err(Error::StalePlan(
+            "every generated ID for this view is taken; give it a different name".into(),
+        ))
     }
 
     /// Saves a view only after validating the typed spec and checking the hash the caller

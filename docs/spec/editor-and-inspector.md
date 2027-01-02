@@ -12,7 +12,7 @@ The `record` panel follows the active note or block.
 - More than five inherited or computed properties collapse into a muted group. Optional fields that nothing asserts stay behind "Add property" (`REQ-EDT-04`).
 - A `required` or `x-notes.prompt: true` field with no value is an empty slot. It is reachable by Tab, writes nothing, and does not take focus when the note opens (`REQ-EDT-05`).
 - Array controls follow the schema's `items`: `type`, `enum`, `format`, `minimum`, `maximum`, `x-notes.widget`, and `x-notes.kind`. A list that no type describes gets text, link, number, or yes-or-no controls when all its items are of that one kind, and is read-only when they are mixed (`REQ-EDT-06`).
-- A link slot's picker ranks and labels like `[[` completion and stays inside the predicate's `range` (`REQ-EDT-07`).
+- A link slot's picker ranks and labels like `[[` completion and stays inside the predicate's `range`. It finds a note by the same words: each in its name, its folders, or one of its labels (`REQ-EDT-07`).
 - A muted default has "Set value". A field with no default has no such action (`REQ-EDT-08`).
 - A failed load says why. The message goes when a later load succeeds.
 - A box saves when it is left. Clicking another note leaves it, and the edit still goes to the note it was typed for.
@@ -38,7 +38,7 @@ Before block widgets grow, a spike (`app/spikes/stage-4/`) checks, on each engin
 
 A note's text starts without its properties. While they are hidden, no key reaches them: a note opens with the cursor in its text, and select all takes the text alone (`REQ-EDT-15`). Opening the properties as text, or a search hit in them, shows them and makes them ordinary text. The button beside the palette, or "Go to this note's properties" in the command palette (`note.properties`), opens them in a card over the note's corner, on the note's own paper (`REQ-EDT-04`). Each property is a ruled box with the name over the value, and a value is changed in its box. The buttons at the card's top add a property, open the properties as text, and close the card, as Escape does. The card stays open from note to note until it is closed. What comes from elsewhere starts folded. A layout can put them above the text, under it, or along the bottom instead, or leave them out ([Layouts](workbench-and-styling.md#layouts), `REQ-WRK-41`). There they are always open, so the command moves the focus to them.
 
-The card holds the note's own properties. A block's are in a `record` panel, which Arrange can put in any space and which follows the cursor. While such a panel on screen shows the same note, the note has no button and no card, so no value is on screen twice. A note that opens with its own name as a level-one heading is drawn without its title above it. That is decided when the note is opened or renamed, never while a person types.
+The card holds the note's own properties. A block's are in a `record` panel, which the Layout editor can put in any space and which follows the cursor. While such a panel on screen shows the same note, the note has no button and no card, so no value is on screen twice. A note that opens with its own name as a level-one heading is drawn without its title above it. That is decided when the note is opened or renamed, never while a person types.
 
 ## Indented text
 

@@ -1,4 +1,4 @@
-//! Domain layer: text folding for matching, slugs for IDs, and percent-encoding for links.
+//! Domain layer: text folding for matching, and slugs for IDs.
 //!
 //! Matching compares folded text: Unicode NFC, case folding, and diacritic folding.
 //! Originals are kept for display; only the folded form is compared.
@@ -57,38 +57,6 @@ pub fn slug(text: &str) -> String {
     if out.is_empty() { "work".into() } else { out }
 }
 
-/// Percent-encodes every byte outside `A-Z a-z 0-9 - _ . ~ /`, so the value can sit in a
-/// Markdown link destination without angle brackets.
-pub fn encode_component(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for byte in value.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~' | b'/') {
-            out.push(byte as char);
-        } else {
-            out.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    out
-}
-
-/// Reverses [`encode_component`]. Invalid escapes and invalid UTF-8 give `None`.
-pub fn decode_component(value: &str) -> Option<String> {
-    let bytes = value.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' {
-            let hex = value.get(i + 1..i + 3)?;
-            out.push(u8::from_str_radix(hex, 16).ok()?);
-            i += 3;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8(out).ok()
-}
-
 /// Cuts text to at most `max` characters at a word boundary, adding `…` when it cut.
 pub fn truncate_words(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
@@ -128,16 +96,6 @@ mod tests {
         assert_eq!(slug("Reference One (2nd ed.)"), "reference-one-2nd-ed");
         assert_eq!(slug("..."), "work");
         assert_eq!(slug("Ἄλφα Βήτα"), "αλφα-βητα");
-    }
-
-    #[test]
-    fn components_round_trip() {
-        for value in ["topics/alpha", "a b(c)", "Ἄλφα/β", "100%"] {
-            let encoded = encode_component(value);
-            assert!(!encoded.contains([' ', '(', ')']));
-            assert_eq!(decode_component(&encoded).as_deref(), Some(value));
-        }
-        assert_eq!(decode_component("%zz"), None);
     }
 
     #[test]

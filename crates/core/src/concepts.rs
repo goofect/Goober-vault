@@ -13,8 +13,9 @@ use std::fs;
 use std::path::Path;
 
 use serde_json::Value;
-use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
+
+use crate::source_offset::without_bom;
 
 /// Largest accepted concepts file.
 pub const MAX_CONCEPTS_FILE_BYTES: u64 = 16 * 1024 * 1024;
@@ -35,15 +36,10 @@ fn id_char(c: char) -> bool {
 /// The ID suggested for a new concept or scheme (REQ-ONT-33): the name in lower case, each
 /// run of other characters as one hyphen. Empty when the name has nothing to make one from.
 pub fn suggested_id(name: &str) -> String {
-    let mut id = String::new();
-    for c in name.nfc().flat_map(char::to_lowercase) {
-        if id_char(c) {
-            id.push(c);
-        } else if !id.is_empty() && !id.ends_with('-') {
-            id.push('-');
-        }
-    }
-    let id: String = id.chars().take(MAX_NEW_ID_CHARS).collect();
+    let id: String = crate::constructors::slug(name)
+        .chars()
+        .take(MAX_NEW_ID_CHARS)
+        .collect();
     id.trim_end_matches('-').to_string()
 }
 
@@ -273,7 +269,7 @@ impl ConceptRegistry {
     }
 
     fn read_scheme(&mut self, id: &str, path: &str, bytes: &[u8]) {
-        let value = match serde_json::from_slice::<Value>(bytes) {
+        let value = match serde_json::from_slice::<Value>(without_bom(bytes)) {
             Ok(Value::Object(map)) => map,
             Ok(_) => {
                 self.problem(
@@ -314,7 +310,7 @@ impl ConceptRegistry {
     }
 
     fn read_concepts(&mut self, scheme_id: &str, path: &str, bytes: &[u8]) {
-        let Ok(text) = std::str::from_utf8(bytes) else {
+        let Ok(text) = std::str::from_utf8(without_bom(bytes)) else {
             self.problem(
                 "concepts_not_utf8",
                 path,
@@ -558,7 +554,7 @@ fn valid_scheme_id(id: &str) -> bool {
     !id.trim().is_empty() && !id.contains(':')
 }
 
-fn read_limited(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
+pub(crate) fn read_limited(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
     let length = fs::metadata(path)
         .map_err(|error| format!("Could not read {}: {error}", path.display()))?
         .len();
@@ -573,7 +569,7 @@ fn read_limited(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
 
 /// `(stem, absolute path, vault-relative path)` of each regular file in
 /// `.notes-app/<dir>/` with the extension, in name order. A missing folder is empty.
-fn declaration_files(
+pub(crate) fn declaration_files(
     base: &Path,
     shown: &str,
     dir: &str,

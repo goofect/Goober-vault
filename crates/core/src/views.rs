@@ -8,6 +8,7 @@ use serde_json::Value;
 use ts_rs::TS;
 
 use crate::query::{QueryPage, QueryScope};
+use crate::source_offset::without_bom;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
@@ -698,7 +699,8 @@ impl SavedViewRegistry {
             let result = fs::read(&path)
                 .map_err(|error| error.to_string())
                 .and_then(|bytes| {
-                    serde_json::from_slice::<SavedViewSpec>(&bytes).map_err(|e| e.to_string())
+                    serde_json::from_slice::<SavedViewSpec>(without_bom(&bytes))
+                        .map_err(|e| e.to_string())
                 });
             match result {
                 Ok(mut view) => {

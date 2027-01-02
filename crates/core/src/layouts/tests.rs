@@ -557,6 +557,61 @@ fn arranging_lifts_a_panel_over_the_window_and_puts_it_back() {
 }
 
 #[test]
+fn a_side_of_the_window_moves_to_another_side_whole() {
+    let before = |right: &str| {
+        format!(
+            r#"{{"format":2,"id":"main","root":{{"tabs":[{{"kind":"editor"}}]}},"docks":{{"left":{{"tabs":[{{"kind":"file_tree"}}],"size":0.25,"hooks":["alpha"],"note":1}}{right}}}}}"#
+        )
+    };
+    let moved = |text: &str| {
+        apply_layout_edit(
+            text.as_bytes(),
+            "main",
+            LayoutEdit::Arrange {
+                root: LayoutArrangement::Tabs {
+                    from: Some(vec![LayoutPathSegment::Key("root".into())]),
+                    panels: vec![LayoutArrangedPanel::Keep {
+                        from: vec![
+                            LayoutPathSegment::Key("root".into()),
+                            LayoutPathSegment::Key("tabs".into()),
+                            LayoutPathSegment::Index(0),
+                        ],
+                    }],
+                    keep: None,
+                },
+                docks: vec![LayoutArrangedDock {
+                    side: LayoutDockSide::Right,
+                    from: Some(LayoutDockSide::Left),
+                    size: 0.3,
+                    panels: vec![LayoutArrangedPanel::Keep {
+                        from: vec![
+                            LayoutPathSegment::Key("docks".into()),
+                            LayoutPathSegment::Key("left".into()),
+                            LayoutPathSegment::Key("tabs".into()),
+                            LayoutPathSegment::Index(0),
+                        ],
+                    }],
+                    keep: None,
+                    line: None,
+                }],
+                floating: Vec::new(),
+            },
+        )
+    };
+    let raw: Value = serde_json::from_slice(&moved(&before("")).unwrap()).unwrap();
+    assert!(raw["docks"].get("left").is_none());
+    let right = &raw["docks"]["right"];
+    assert_eq!(right["size"], 0.3);
+    assert_eq!(right["hooks"], json!(["alpha"]));
+    assert_eq!(right["note"], 1);
+    assert_eq!(right["tabs"][0]["id"], "main:/docks/left/tabs/0:file_tree");
+
+    // What is hidden at the other side is not written over.
+    let hidden = before(r#","right":{"tabs":[],"hidden":true}"#);
+    assert_eq!(moved(&hidden).unwrap(), hidden.as_bytes());
+}
+
+#[test]
 fn text_pictures_lines_and_ornaments_are_read_and_a_wrong_one_is_reported() {
     let document = parse(json!({
         "format": 2,

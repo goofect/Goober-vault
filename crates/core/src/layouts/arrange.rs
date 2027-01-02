@@ -724,18 +724,25 @@ pub(super) fn arrange_layout(
     };
     let mut sides = HashSet::new();
     for dock in docks {
-        let side = match dock.side {
-            LayoutDockSide::Left => "left",
-            LayoutDockSide::Right => "right",
-            LayoutDockSide::Bottom => "bottom",
-            LayoutDockSide::Top => return false,
+        let name = |side: LayoutDockSide| match side {
+            LayoutDockSide::Left => Some("left"),
+            LayoutDockSide::Right => Some("right"),
+            LayoutDockSide::Bottom => Some("bottom"),
+            LayoutDockSide::Top => None,
         };
-        if !shown(side) || !sides.insert(side) || !valid_dock_size(dock.size) {
+        let (Some(side), Some(from)) = (name(dock.side), name(dock.from.unwrap_or(dock.side)))
+        else {
+            return false;
+        };
+        // A side that holds something hidden or not understood keeps it, so nothing moves there.
+        let free = side == from || shown(side) || before.get(side).is_none();
+        if !free || !shown(from) || !sides.insert(side) || !valid_dock_size(dock.size) {
             return false;
         }
         let path = layout_key_path(&[LayoutPathSegment::Key("docks".into())], side);
+        let taken = layout_key_path(&[LayoutPathSegment::Key("docks".into())], from);
         let (Some(mut value), Some(panels)) =
-            (arranger.take(&path), arranger.panels(&dock.panels, &path))
+            (arranger.take(&taken), arranger.panels(&dock.panels, &path))
         else {
             return false;
         };

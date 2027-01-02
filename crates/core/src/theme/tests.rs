@@ -1072,6 +1072,50 @@ fn flat_theme_rejects_malformed_font_family_lists() {
 }
 
 #[test]
+fn a_font_family_list_is_plain_names_and_closed_strings() {
+    let accepted = |family: &str| super::flat_font_family_css(&serde_json::json!(family)).is_ok();
+    for family in [
+        "Alpha",
+        " \"Alpha Beta\", 'Gamma' , sans-serif ",
+        "Alpha Beta, -apple-system, _x, --y, Ünïcode",
+        r"Alpha\20 Beta, \41 lpha",
+        r#""Alpha \"Beta\"""#,
+    ] {
+        assert!(accepted(family), "{family}");
+    }
+    for family in [
+        "\"Alpha",
+        "'Alpha, sans-serif",
+        "\"Alpha'",
+        r#""Alpha\""#,
+        r"Alpha\",
+        "Alpha /* note",
+        "Alpha,",
+        ",Alpha",
+        "Alpha,,Beta",
+        "\"Alpha\" Beta",
+        "Alpha \"Beta\"",
+        "1Alpha",
+        "-1",
+        "-->",
+        "Alpha !important",
+        "#alpha",
+        "Alpha.Beta",
+        "inherit",
+        "Alpha, INITIAL",
+        r"\69nherit",
+        "default",
+        "var(--font-ui)",
+        "url(alpha)",
+        "calc(1px)",
+        "(Alpha)",
+        "[Alpha]",
+    ] {
+        assert!(!accepted(family), "{family}");
+    }
+}
+
+#[test]
 fn contrast_reference_matches_the_shipped_light_and_dark_tokens() {
     let styles = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/src/styles");
     let light = std::fs::read_to_string(styles.join("tokens.css")).unwrap();

@@ -1,6 +1,8 @@
 // The app's icons: Lucide (ISC licence), imported one file per icon so only these ship.
 // Drawn at the text size in the current text colour (`.icon` in components.css).
 export { default as BackIcon } from "lucide-solid/icons/arrow-left";
+export { default as UpIcon } from "lucide-solid/icons/arrow-up";
+export { default as DownIcon } from "lucide-solid/icons/arrow-down";
 export { default as ForwardIcon } from "lucide-solid/icons/arrow-right";
 export { default as AlertIcon } from "lucide-solid/icons/circle-exclamation-point";
 export { default as FileIcon } from "lucide-solid/icons/file";
@@ -124,3 +126,10 @@ export { default as ChevronUpIcon } from "lucide-solid/icons/chevron-up";
 export { default as ChevronDownIcon } from "lucide-solid/icons/chevron-down";
 export { default as LibraryIcon } from "lucide-solid/icons/library";
 export { default as MoreIcon } from "lucide-solid/icons/ellipsis";
+export { default as MoveIcon } from "lucide-solid/icons/move";
+export { default as DrawIcon } from "lucide-solid/icons/pencil-line";
+export { default as ToLeftIcon } from "lucide-solid/icons/arrow-left-to-line";
+export { default as ToRightIcon } from "lucide-solid/icons/arrow-right-to-line";
+export { default as ToTopIcon } from "lucide-solid/icons/arrow-up-to-line";
+export { default as ToBottomIcon } from "lucide-solid/icons/arrow-down-to-line";
+export { default as EvenOutIcon } from "lucide-solid/icons/separator-vertical";

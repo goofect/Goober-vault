@@ -3,7 +3,7 @@
 use super::*;
 
 pub(super) fn parse_schema(bytes: &[u8], path: &Path) -> Result<SchemaDocument> {
-    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    let bytes = without_bom(bytes);
     let value: Value = serde_json::from_slice(bytes)
         .map_err(|e| Error::Catalog(format!("{}: {e}", path.display())))?;
     let fallback = path
@@ -31,6 +31,11 @@ pub(super) fn parse_schema(bytes: &[u8], path: &Path) -> Result<SchemaDocument> 
         document.field_order = field_order;
     }
     Ok(document)
+}
+
+/// The ID a schema file declares. An error says why the registry would leave the file out.
+pub(crate) fn declared_schema_id(bytes: &[u8], path: &Path) -> Result<String> {
+    Ok(parse_schema(bytes, path)?.id)
 }
 
 impl<'de> Deserialize<'de> for OrderedPropertyNames {

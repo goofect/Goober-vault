@@ -10,13 +10,14 @@ use std::path::Path;
 use serde_json::Value;
 
 use crate::correspondences::{Correspondence, Correspondences};
+use crate::markdown::percent_encode;
 use crate::predicates::PredicateRegistry;
+use crate::source_offset::without_bom;
 use crate::{Error, Result};
 
 mod coverage;
 mod vocabulary;
 pub use coverage::{Coverage, CoverageGroup, CoverageItem, coverage};
-pub(crate) use vocabulary::percent_encode;
 pub use vocabulary::{DEFAULT_BASE, SKOS, load_rdf_maps};
 
 pub const MAPPING_PATH: &str = ".notes-app/mapping.json";
@@ -90,9 +91,10 @@ impl Mapping {
         };
         match load_rdf_maps(root) {
             Ok(terms) => mapping.scheme_terms = terms,
-            Err(Error::Catalog(reason)) => mapping
-                .diagnostics
-                .push(format!("A scheme's rdf_map is skipped: {reason}.")),
+            Err(Error::Catalog(reason)) => mapping.diagnostics.push(format!(
+                "A scheme's rdf_map is skipped: {}.",
+                reason.trim_end_matches('.')
+            )),
             Err(error) => return Err(error),
         }
         Ok(mapping)
@@ -110,8 +112,8 @@ impl Mapping {
     }
 
     fn parse(bytes: &[u8]) -> std::result::Result<Self, String> {
-        let value: Value =
-            serde_json::from_slice(bytes).map_err(|error| format!("invalid JSON ({error})"))?;
+        let value: Value = serde_json::from_slice(without_bom(bytes))
+            .map_err(|error| format!("invalid JSON ({error})"))?;
         let file = value.as_object().ok_or("it must hold an object")?;
         let text = |value: &Value, what: &str| {
             value
@@ -1011,9 +1013,11 @@ fn is_iri(text: &str) -> bool {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
         && !rest.is_empty()
-        && !text
-            .chars()
-            .any(|c| c <= ' ' || matches!(c, '<' | '>' | '"' | '{' | '}' | '|' | '^' | '`' | '\\'))
+        && !text.chars().any(|c| {
+            c <= ' '
+                || c.is_whitespace()
+                || matches!(c, '<' | '>' | '"' | '{' | '}' | '|' | '^' | '`' | '\\')
+        })
 }
 
 fn is_language(tag: &str) -> bool {
