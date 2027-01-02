@@ -127,6 +127,8 @@ export type * from "./LayoutMotionMark";
 export type * from "./LayoutMotionMarkPlace";
 export type * from "./LayoutMotionOrder";
 export type * from "./LayoutMotionParts";
+export type * from "./LayoutMotionPath";
+export type * from "./LayoutMotionPathShape";
 export type * from "./LayoutMotionPlay";
 export type * from "./LayoutMotionStep";
 export type * from "./LayoutMotionSwap";

@@ -11,6 +11,7 @@ use super::arrange::valid_line_color;
 const MAX_STEPS: usize = 12;
 const MAX_WORDS: usize = 50;
 const MAX_WORDS_LENGTH: usize = 500;
+const MAX_COPIES: u32 = 60;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
@@ -35,6 +36,9 @@ pub struct LayoutMotion {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub swap: Option<LayoutMotionSwap>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub path: Option<LayoutMotionPath>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -148,6 +152,10 @@ pub struct LayoutMotionChange {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub down: Option<f64>,
+    /// Percent of the whole path, along it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub along: Option<f64>,
     /// Degrees.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -230,6 +238,37 @@ pub struct LayoutMotionSwap {
     pub every: Option<f64>,
 }
 
+/// The parts stand on a path instead of in their text. `along` takes them round it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct LayoutMotionPath {
+    pub shape: LayoutMotionPathShape,
+    /// How many times the piece is there. Absent means once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub copies: Option<u32>,
+    /// Pixels between one part and the next, at least.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub gap: Option<f64>,
+    /// Each part keeps upright instead of turning with the path.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub upright: bool,
+}
+
+/// Each is as large as the piece.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum LayoutMotionPathShape {
+    Row,
+    Column,
+    Circle,
+    Arch,
+    Wave,
+    Box,
+}
+
 /// Reads how a panel moves. One that cannot be used is reported, and the panel shows at rest.
 pub(super) fn parse_motion(
     object: &Map<String, Value>,
@@ -272,7 +311,7 @@ fn out_of_range(motion: &LayoutMotion) -> Option<&'static str> {
         if ![change.x, change.y]
             .iter()
             .all(|each| within(*each, -4000.0, 4000.0))
-            || ![change.across, change.down]
+            || ![change.across, change.down, change.along]
                 .iter()
                 .all(|each| within(*each, -1000.0, 1000.0))
             || ![change.turn, change.turn_x, change.turn_y]
@@ -295,6 +334,11 @@ fn out_of_range(motion: &LayoutMotion) -> Option<&'static str> {
     }
     if !motion.mark.as_ref().is_none_or(|mark| color(&mark.color)) {
         return Some("the mark's color is not like #336699");
+    }
+    if motion.path.as_ref().is_some_and(|path| {
+        !(1..=MAX_COPIES).contains(&path.copies.unwrap_or(1)) || !within(path.gap, 0.0, 1000.0)
+    }) {
+        return Some("the path has no copies, more than 60, or a gap that is out of range");
     }
     if motion.swap.as_ref().is_some_and(|swap| {
         swap.words.is_empty()

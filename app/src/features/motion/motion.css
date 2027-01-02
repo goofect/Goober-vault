@@ -18,6 +18,13 @@
   [data-caret-first] { position: relative; }
   [data-caret-first]::before { inset-inline: 0 auto; }
   [data-caret-first] [data-caret]::after { content: none; }
+  /* On a path each part is placed from the middle of the piece, which the path is as large as. */
+  .moving[data-path] { flex: none; }
+  .moving[data-path], .moving[data-path] :is(.moving-all, .moving-words) { display: block; position: relative; width: 100%; height: 100%; }
+  .moving[data-path] .moving-words { position: absolute; inset: 0; }
+  .moving[data-path] .moving-place { position: absolute; left: 50%; top: 50%; width: max-content; height: max-content; margin: 0; white-space: pre; }
+  .moving[data-path][data-drawn] .moving-place { width: min(100%, 64px); height: min(100%, 64px); }
+  .moving:is([data-path="row"], [data-path="column"]) { overflow: clip; }
   /* A bare piece over the window has no edge to see, so what moves is not cut off at one. Long text still scrolls. */
   [data-floating][data-bare]:has(.moving), [data-floating][data-bare]:has(.moving) :is([data-part="pane"], [data-part="pane-shell"], [data-part="pane-body"], [data-part="heading"], [data-part="ornament"]) { overflow: visible; }
 }

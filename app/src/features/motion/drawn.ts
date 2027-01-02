@@ -12,7 +12,7 @@ const through = (running: Running, part: number, key: keyof LayoutMotionChange, 
     return typeof to === "number" ? by(so, to, runner.share(part, key)) : so;
   }, from);
 /** Together, a number that each step adds to. */
-const sum = (running: Running, part: number, key: keyof LayoutMotionChange) => through(running, part, key, 0, (so, to, share) => so + to * share);
+export const sum = (running: Running, part: number, key: keyof LayoutMotionChange) => through(running, part, key, 0, (so, to, share) => so + to * share);
 /** Together, a number that each step takes toward its own from `rest`. */
 const toward = (running: Running, part: number, key: keyof LayoutMotionChange, rest: number) => through(running, part, key, rest, (so, to, share) => so + (to - so) * share);
 

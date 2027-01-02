@@ -12,11 +12,12 @@ export const WHEN: ReadonlyArray<{ on: LayoutMotionWhen; says: string }> = [
   { on: "always", says: "All the time" },
 ];
 
-export type Kind = "move" | "turn" | "size" | "opacity" | "blur" | "weight" | "slant" | "color" | "mark" | "scramble" | "count";
+export type Kind = "along" | "move" | "turn" | "size" | "opacity" | "blur" | "weight" | "slant" | "color" | "mark" | "scramble" | "count";
 type Key = keyof LayoutMotionChange;
 
 /** What can change, the numbers it is made of, and what it starts with when it is added. */
-export const KINDS: ReadonlyArray<{ kind: Kind; label: string; keys: readonly Key[]; start: (on: LayoutMotionWhen) => LayoutMotionChange; words?: boolean }> = [
+export const KINDS: ReadonlyArray<{ kind: Kind; label: string; keys: readonly Key[]; start: (on: LayoutMotionWhen) => LayoutMotionChange; words?: boolean; path?: boolean }> = [
+  { kind: "along", label: "Along the path", keys: ["along"], start: () => ({ along: 100 }), path: true },
   { kind: "move", label: "Move", keys: ["x", "y", "across", "down"], start: (on) => on === "pointer" ? { x: 20, y: 20 } : { y: on === "show" ? 20 : -10 } },
   { kind: "turn", label: "Turn", keys: ["turn", "turn_x", "turn_y"], start: () => ({ turn: 15 }) },
   { kind: "size", label: "Size", keys: ["size"], start: (on) => ({ size: on === "show" ? 0.6 : 1.2 }) },
@@ -43,6 +44,7 @@ export function verb(step: LayoutMotionStep, kind: Kind, many: boolean): string 
   const sign = comes ? -1 : 1;
   const way = (value: number, more: string, less: string) => value * sign > 0 ? more : less;
   switch (kind) {
+    case "along": return `go${many ? "" : "es"} along the path`;
     case "move": {
       if (on === "pointer") return `follow${s} it`;
       if (on === "always" && step.play === "wander") return `drift${s} about`;
