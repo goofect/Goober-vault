@@ -2,7 +2,7 @@
 // while the real one waits underneath (REQ-WRK-26). It is a copy of the page's own elements, so it
 // looks the same in any theme. Nothing in it can be reached.
 
-import { createEffect, createSignal, on, onCleanup, onMount } from "solid-js";
+import { createEffect, createMemo, createSignal, on, onCleanup, onMount } from "solid-js";
 
 /** The window's own element, which comes before the editor's pictures of it in the page. */
 const windowOf = () => {
@@ -10,32 +10,45 @@ const windowOf = () => {
   return shell?.closest(".arrange") ? null : shell;
 };
 
-/** A space that opens anew is empty at first, so a picture waits until nothing has changed for a while. */
-const QUIET = 160;
+/** A picture waits until nothing has changed for this long, and one that shows much less than the last
+ *  for this much longer. In milliseconds. */
+const QUIET = 120;
+const LATE = 1200;
 
 /** A picture of each space asked for, by its number in the editor. They are taken again whenever the
  *  window changes, and the last one is kept while the window has none, such as before a save. */
 export function createPictures(wanted: () => readonly { id: number; spaceId: string }[]) {
   const [pictures, setPictures] = createSignal<ReadonlyMap<number, HTMLElement>>(new Map());
-  const take = () => {
+  let soon: ReturnType<typeof setTimeout> | undefined;
+  let late: ReturnType<typeof setTimeout> | undefined;
+  /** What a space shows is read anew when it is put elsewhere. Until then the picture it has is truer. */
+  const take = (whatever = false) => {
     const shell = windowOf();
-    const taken = shell ? wanted().flatMap(({ id, spaceId }) => {
+    if (!shell) return;
+    const before = pictures();
+    let waits = false;
+    const taken = wanted().flatMap(({ id, spaceId }) => {
       const picture = pictureOf(shell, spaceId);
-      return picture ? [[id, picture] as const] : [];
-    }) : [];
-    if (taken.length) setPictures((before) => new Map([...before, ...taken]));
+      const had = before.get(id)?.textContent?.length ?? 0;
+      if (picture && !whatever && picture.textContent!.length < had / 2) waits = true;
+      else if (picture) return [[id, picture] as const];
+      return [];
+    });
+    clearTimeout(late);
+    if (waits) late = setTimeout(() => take(true), LATE);
+    if (taken.length) setPictures(new Map([...before, ...taken]));
   };
-  createEffect(on(() => wanted().length, take));
+  const many = createMemo(() => wanted().length);
+  createEffect(on(many, () => take()));
   onMount(() => {
     const shell = windowOf();
     if (!shell) return;
-    let soon: ReturnType<typeof setTimeout> | undefined;
     const observer = new MutationObserver(() => {
       clearTimeout(soon);
-      soon = setTimeout(take, QUIET);
+      soon = setTimeout(() => take(), QUIET);
     });
     observer.observe(shell, { childList: true, subtree: true, characterData: true });
-    onCleanup(() => { observer.disconnect(); clearTimeout(soon); });
+    onCleanup(() => { observer.disconnect(); clearTimeout(soon); clearTimeout(late); });
   });
   return pictures;
 }
@@ -84,6 +97,8 @@ function still(live: HTMLElement): HTMLElement {
   [copy, ...copy.querySelectorAll("*")].forEach((each, index) => {
     const from = originals[index]!;
     each.removeAttribute("id");
+    // What scrolls is painted by itself, and comes out blank for a moment each time it changes size.
+    if (/auto|scroll/.test(getComputedStyle(from).overflow)) (each as HTMLElement).style.overflow = "hidden";
     if (from.scrollTop || from.scrollLeft) scrolled.set(each, [from.scrollLeft, from.scrollTop]);
     if (from instanceof HTMLCanvasElement && from.width && from.height) (each as HTMLCanvasElement).getContext("2d")?.drawImage(from, 0, 0);
     // A copied frame or film would load and play again.

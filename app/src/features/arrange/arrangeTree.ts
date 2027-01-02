@@ -660,6 +660,20 @@ const savedItems = (items: readonly Item[], places: Places, saved: readonly Item
   });
 };
 
+const heldBy = ({ items }: { items: readonly Item[] }) => items.length ? JSON.stringify(items.map((item) => item.panel)) : "";
+
+/** Gives what is read again the numbers of what held the same before, so that it is seen to go from
+ *  where it was to where it is. */
+export function sameNumbers(before: { tree: Tree; floats: readonly Float[] }, next: { tree: Tree; floats: Float[] }): { tree: Tree; floats: Float[] } {
+  const free = [...spacesOf(before.tree), ...before.floats];
+  const number = <T extends { id: number; items: readonly Item[] }>(part: T): T => {
+    const at = heldBy(part) ? free.findIndex((each) => heldBy(each) === heldBy(part)) : -1;
+    return at === -1 ? part : { ...part, id: free.splice(at, 1)[0].id };
+  };
+  const visit = (node: Tree): Tree => isSplit(node) ? { ...node, a: visit(node.a), b: visit(node.b) } : number(node);
+  return { tree: visit(next.tree), floats: next.floats.map(number) };
+}
+
 /** After a save, points the floating pieces at the file as it is now. */
 export const rebaseFloats = (floats: readonly Float[], places: Places, saved: readonly Float[]): Float[] => floats.map((piece) => {
   const at = <T extends { from?: Path }>(node: T, id: number): T => {

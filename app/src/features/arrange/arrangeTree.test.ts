@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   addOnRight, aside,
-  arrangeEdit, carve, changeSpace, cut, divide, isSplit, join, keepAsDrawn, LEAST, mirrored, moveTo, newItem, onlyWith, place, readTree, rebase, remove, settle, slide, space, spacesOf, styleLine, toggleKeep, trade,
+  arrangeEdit, carve, changeSpace, cut, divide, isSplit, join, keepAsDrawn, LEAST, mirrored, moveTo, newItem, onlyWith, place, readTree, rebase, remove, sameNumbers, settle, slide, space, spacesOf, styleLine, toggleKeep, trade,
   resized, withoutTakenSides, type Split, type Tree,
 } from "./arrangeTree";
 import { applyArrange } from "./testLayout";
@@ -81,6 +81,16 @@ describe("writing a layout", () => {
     const inside = moveTo(tree, dock.id, editor.id, "bottom", W, H);
     expect(Object.keys(applyArrange(FILE, arrangeEdit(inside, W, H).edit).docks as object)).toEqual(["bottom"]);
     expect(moveTo(tree, list.id, list.id, "left", W, H)).toBe(tree);
+  });
+
+  it("gives what is read again the numbers of what held the same", () => {
+    const before = read();
+    const again = sameNumbers({ tree: before, floats: [] }, { tree: mirrored(read()), floats: [] }).tree;
+    const numbers = (tree: Tree) => spacesOf(tree).map((part) => part.id);
+    expect(numbers(again)).toEqual(numbers(before).reverse());
+    // Two that hold the same are still two.
+    const twice = readTree({ root: { type: "row", children: [{ tabs: [{ kind: "tags" }] }, { tabs: [{ kind: "tags" }] }] } }, "alpha", W, H);
+    expect(new Set(numbers(sameNumbers({ tree: twice, floats: [] }, { tree: twice, floats: [] }).tree)).size).toBe(2);
   });
 
   it("adds a space on the right, inside a side of the window that is there", () => {

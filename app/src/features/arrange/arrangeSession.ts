@@ -7,7 +7,7 @@ import { setState, state } from "../../state/vault";
 import { deviceDockSizes, deviceKeptSizes, deviceSplitWeights, forgetDeviceSizes, workbenchSize } from "../workspace/deviceSplitWeights";
 import { FALLBACK_LAYOUT_KEY, fallbackLayoutRaw } from "../workspace/fallbackLayout";
 import { dropHistory, keepHistory, leaveOnEmpty, leftOnEmpty, recallHistory, type Entry } from "./arrangeHistory";
-import { arrangeEdit, keepAsDrawn, readFloats, readTree, rebase, rebaseFloats, space, withoutTakenSides, type Float, type Path, type Tree } from "./arrangeTree";
+import { arrangeEdit, keepAsDrawn, readFloats, readTree, rebase, rebaseFloats, sameNumbers, space, withoutTakenSides, type Float, type Path, type Tree } from "./arrangeTree";
 
 const HISTORY_LIMIT = 80;
 /** Arrow keys repeat faster than a file should be written. */
@@ -84,7 +84,7 @@ export function createArrangeSession(size: Accessor<{ w: number; h: number }>) {
     const { w, h } = size();
     const device = { splits: deviceSplitWeights()[layoutId] ?? {}, docks: deviceDockSizes()[layoutId] ?? {}, kept: deviceKeptSizes()[layoutId] ?? {} };
     const raw: unknown = JSON.parse(text);
-    const next = { tree: readTree(raw, layoutId, w, h, asOnDevice ? device : undefined, scale()), floats: readFloats(raw) };
+    const next = sameNumbers(plan(), { tree: readTree(raw, layoutId, w, h, asOnDevice ? device : undefined, scale()), floats: readFloats(raw) });
     const differs = asOnDevice && (Object.keys(device.splits).length > 0 || Object.keys(device.docks).length > 0 || Object.keys(device.kept).length > 0);
     asFound = differs ? next : null;
     setPlan(next);
