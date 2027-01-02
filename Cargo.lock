@@ -3436,7 +3436,6 @@ dependencies = [
  "notes-ext",
  "notes-library",
  "objc2-foundation",
- "percent-encoding",
  "rusqlite",
  "serde",
  "serde_json",

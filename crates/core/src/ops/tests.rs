@@ -353,6 +353,21 @@ fn recovery_finishes_or_drops_an_interrupted_rename() {
 }
 
 #[test]
+fn a_rename_journal_that_cannot_be_saved_leaves_no_file_behind() {
+    let mut f = Fixture::new(&[("Entry.md", "")]);
+    // A folder where the journal belongs, so it cannot be put in place.
+    let taken = f.journal().join(PENDING);
+    fs::create_dir_all(&taken).unwrap();
+    assert!(f.rename("Entry.md", "Alpha.md").is_err());
+    let left: Vec<_> = fs::read_dir(f.journal())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(left, [taken]);
+    assert!(f.vault_dir.path().join("Entry.md").exists());
+}
+
+#[test]
 fn undo_moves_back_and_restores_links() {
     let mut f = Fixture::new(&[
         ("Entry.md", "x"),

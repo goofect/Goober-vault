@@ -11,7 +11,6 @@ impl VaultSession {
         self.writable()?;
         let _save = self.shared.save_lock.lock().unwrap();
         let created = ops::create_note(&self.shared.root, path, text)?;
-        crate::write_token::issue_bytes(&self.shared.root.join(&created), text.as_bytes());
         self.enqueue(Job::Saved);
         Ok(created)
     }

@@ -13,7 +13,6 @@ use std::fs;
 use std::path::Path;
 
 use serde_json::Value;
-use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
 
 /// Largest accepted concepts file.
@@ -35,15 +34,10 @@ fn id_char(c: char) -> bool {
 /// The ID suggested for a new concept or scheme (REQ-ONT-33): the name in lower case, each
 /// run of other characters as one hyphen. Empty when the name has nothing to make one from.
 pub fn suggested_id(name: &str) -> String {
-    let mut id = String::new();
-    for c in name.nfc().flat_map(char::to_lowercase) {
-        if id_char(c) {
-            id.push(c);
-        } else if !id.is_empty() && !id.ends_with('-') {
-            id.push('-');
-        }
-    }
-    let id: String = id.chars().take(MAX_NEW_ID_CHARS).collect();
+    let id: String = crate::constructors::slug(name)
+        .chars()
+        .take(MAX_NEW_ID_CHARS)
+        .collect();
     id.trim_end_matches('-').to_string()
 }
 

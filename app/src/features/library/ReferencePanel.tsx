@@ -9,7 +9,6 @@ import { errorText } from "../../host";
 import type { ContextMode, LibraryHit, MatchReason, SuggestionGroup } from "../../host";
 import { currentNoteEditor, editorContext, insertIntoEditor, stopTrackingEditorFocus, trackEditorFocus } from "./editorBridge";
 import { openReference } from "./state";
-import { refHref } from "./refs";
 
 const POLL_MS = 700;
 
@@ -168,7 +167,7 @@ export function ReferencePanel() {
                             <For each={hit.snippet}>{(part) => (part.hit ? <mark>{part.text}</mark> : part.text)}</For>
                           </p>
                           <div class="library-actions">
-                            <button type="button" onClick={() => openReference(refHref(hit.work_id, hit.article_id))}>Open</button>
+                            <button type="button" onClick={() => openReference(hit)}>Open</button>
                             <button type="button" onClick={() => void insert(hit, "citation")}>Cite</button>
                             <button type="button" onClick={() => void insert(hit, "excerpt")}>Excerpt</button>
                             <Show

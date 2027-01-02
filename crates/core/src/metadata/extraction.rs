@@ -7,8 +7,9 @@ use super::*;
 pub fn extract_properties(source: &str, analysis: &Analysis, block_ids: &[String]) -> Metadata {
     let mut metadata = Metadata::default();
     let lines = line_table(source);
-    let frontmatter = frontmatter_bounds(source, &lines);
-    if let Some((fm_start, fm_end)) = frontmatter {
+    let frontmatter = front_matter(source).map(|(yaml, _)| yaml);
+    if let Some(yaml) = &frontmatter {
+        let (fm_start, fm_end) = (yaml.start, yaml.end);
         let mut seen = HashMap::<String, Vec<usize>>::new();
         for (line_index, &(line_start, line_end, _)) in lines.iter().enumerate() {
             if line_start < fm_start || line_start >= fm_end {
@@ -73,7 +74,10 @@ pub fn extract_properties(source: &str, analysis: &Analysis, block_ids: &[String
     let mut line_property_offsets = Vec::new();
     let mut scopes = HashMap::<String, Vec<usize>>::new();
     for (line_index, &(line_start, line_end, after)) in lines.iter().enumerate() {
-        if frontmatter.is_some_and(|(_, end)| line_start < end) {
+        if frontmatter
+            .as_ref()
+            .is_some_and(|yaml| line_start < yaml.end)
+        {
             continue;
         }
         let line = &source[line_start..line_end];

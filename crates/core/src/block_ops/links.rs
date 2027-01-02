@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use crate::index::IndexReader;
 use crate::link_source::link_parts;
-use crate::markdown::{Block, LinkSpan, link_spans, percent_decode};
+use crate::markdown::{Block, LinkSpan, link_spans, percent_decode, percent_encode};
 use crate::note::Revision;
 use crate::source_offset::SourceOffsetMap;
 use crate::vault::Vault;
@@ -89,7 +89,7 @@ fn splice_link(
     let destination = if span.wiki {
         destination.to_string()
     } else {
-        encode_markdown_path(destination)
+        percent_encode(destination)
     };
     Some(LinkPatch {
         range: span.start + parts.path.start..span.start + old_fragment.end,
@@ -101,27 +101,12 @@ fn splice_link(
     })
 }
 
-pub(super) fn encode_markdown_path(path: &str) -> String {
-    const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    let mut encoded = String::with_capacity(path.len());
-    for byte in path.bytes() {
-        if byte.is_ascii_alphanumeric() || b"-._~/".contains(&byte) {
-            encoded.push(char::from(byte));
-        } else {
-            encoded.push('%');
-            encoded.push(char::from(HEX[(byte >> 4) as usize]));
-            encoded.push(char::from(HEX[(byte & 0x0f) as usize]));
-        }
-    }
-    encoded
-}
-
 fn encode_fragment(fragment: &str) -> String {
     fragment
         .split('#')
         .map(|part| match part.strip_prefix('^') {
-            Some(id) => format!("^{}", encode_markdown_path(id)),
-            None => encode_markdown_path(part),
+            Some(id) => format!("^{}", percent_encode(id)),
+            None => percent_encode(part),
         })
         .collect::<Vec<_>>()
         .join("#")

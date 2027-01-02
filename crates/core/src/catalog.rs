@@ -171,16 +171,20 @@ mod revisions;
 mod schema_versions;
 mod segments;
 mod unbound;
+#[cfg(test)]
+use crate::write_token::TRUNCATE_NEXT_WRITE;
+use crate::write_token::write_synced;
+/// Atomic writers the collaboration logs and markers share with the catalog (W7).
+pub(crate) use crate::write_token::{replace_file, write_new_atomic};
 #[allow(unused_imports)]
 use anchors::*;
 #[allow(unused_imports)]
 use app_properties::*;
 #[allow(unused_imports)]
 use block_identities::*;
+pub(crate) use catalog_files::ensure_vault_dir;
 #[allow(unused_imports)]
 use catalog_files::*;
-/// Atomic writers the collaboration logs and markers share with the catalog (W7).
-pub(crate) use catalog_files::{ensure_vault_dir, replace_file, write_new_atomic};
 #[allow(unused_imports)]
 use catalog_open::*;
 #[allow(unused_imports)]

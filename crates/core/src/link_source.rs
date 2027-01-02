@@ -6,8 +6,8 @@ use std::ops::Range;
 
 use yaml_rust2::Yaml;
 
+use crate::markdown::front_matter;
 use crate::markdown::{link_spans, split_relation};
-use crate::metadata::{frontmatter_bounds, line_table};
 
 /// The parts of one link, as byte ranges of its source text.
 #[derive(Debug, Clone, PartialEq)]
@@ -131,10 +131,11 @@ impl PropertyLink {
 
 /// The property links of a note's front matter, with ranges into `source`.
 pub(crate) fn note_property_links(source: &str) -> Vec<PropertyLink> {
-    let Some((start, end)) = frontmatter_bounds(source, &line_table(source)) else {
+    let Some((yaml, _)) = front_matter(source) else {
         return Vec::new();
     };
-    let mut links = property_links(source.get(start..end).unwrap_or_default());
+    let start = yaml.start;
+    let mut links = property_links(&source[yaml]);
     for link in &mut links {
         link.path = link.path.start + start..link.path.end + start;
         link.relation = link

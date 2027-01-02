@@ -8,7 +8,8 @@
 use std::borrow::Cow;
 use std::collections::HashSet;
 
-use crate::normalize::encode_component;
+use notes_core::markdown::percent_encode;
+
 use crate::paths;
 
 /// The scheme of in-library article links, as written into notes (E3).
@@ -33,8 +34,8 @@ pub struct DocumentPlace {
 pub fn ref_href(work_id: &str, article_id: &str) -> String {
     format!(
         "{REF_SCHEME}:{}/{}",
-        encode_component(work_id),
-        encode_component(article_id)
+        percent_encode(work_id),
+        percent_encode(article_id)
     )
 }
 
@@ -42,8 +43,8 @@ pub fn ref_href(work_id: &str, article_id: &str) -> String {
 pub fn asset_url(work_id: &str, path: &str) -> String {
     format!(
         "{ASSET_SCHEME}://localhost/{}/{}",
-        encode_component(work_id),
-        encode_component(path)
+        percent_encode(work_id),
+        percent_encode(path)
     )
 }
 

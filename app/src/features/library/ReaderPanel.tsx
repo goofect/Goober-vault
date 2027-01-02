@@ -5,10 +5,10 @@
 import { createEffect, createResource, createSignal, For, on, Show } from "solid-js";
 import { libraryApi } from "../../host/api/library";
 import { errorText, host } from "../../host";
-import type { ArticleView } from "../../host";
+import type { ArticleView, RefTarget } from "../../host";
 import { openNote } from "../../state/vault";
 import { currentNoteEditor, insertIntoEditor } from "./editorBridge";
-import { libraryReaderHref, openReference } from "./state";
+import { libraryReaderTarget, openReference } from "./state";
 import { parseRef } from "./refs";
 
 const FRAME_CSP = [
@@ -44,24 +44,21 @@ export function articleDocument(article: ArticleView): string {
 }
 
 export function ReaderPanel() {
-  const [history, setHistory] = createSignal<string[]>([]);
+  const [history, setHistory] = createSignal<RefTarget[]>([]);
   const [position, setPosition] = createSignal(-1);
   const [notice, setNotice] = createSignal<string | null>(null);
 
-  createEffect(on(libraryReaderHref, (href) => {
-    if (!href) return;
+  createEffect(on(libraryReaderTarget, (target) => {
+    if (!target) return;
     const kept = history().slice(0, position() + 1);
-    if (kept[kept.length - 1] === href) return;
-    setHistory([...kept, href]);
+    const last = kept[kept.length - 1];
+    if (last?.work_id === target.work_id && last.article_id === target.article_id) return;
+    setHistory([...kept, target]);
     setPosition(kept.length);
   }));
 
   const current = () => history()[position()] ?? null;
-  const [article] = createResource(current, async (href) => {
-    const target = parseRef(href);
-    if (!target) throw { message: `Not a library link: ${href}` };
-    return libraryApi.libraryArticle(target.workId, target.articleId);
-  });
+  const [article] = createResource(current, (target) => libraryApi.libraryArticle(target.work_id, target.article_id));
 
   // Asked again for each article, so a citation added since shows up on the next one.
   const [citing] = createResource(
@@ -77,10 +74,11 @@ export function ReaderPanel() {
       if (!anchor) return;
       event.preventDefault();
       const href = anchor.getAttribute("href") ?? "";
+      const target = parseRef(href);
       if (href.startsWith("#")) {
         doc.getElementById(decodeURIComponent(href.slice(1)))?.scrollIntoView();
-      } else if (parseRef(href)) {
-        openReference(href);
+      } else if (target) {
+        openReference(target);
       } else {
         setNotice("Links that leave the library don't open from the reader.");
       }
