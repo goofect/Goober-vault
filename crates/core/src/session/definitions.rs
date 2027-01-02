@@ -283,7 +283,8 @@ impl VaultSession {
         if crate::metadata::SchemaRegistry::load(&self.shared.root)?.declares(&draft.id) {
             return Err(taken());
         }
-        let directory = crate::layouts::ensure_app_directory(&self.shared.root, Some("schemas"))?;
+        let directory =
+            crate::catalog::ensure_vault_dir(&self.shared.root, Path::new(".notes-app/schemas"))?;
         let name = format!("{}.schema.json", draft.id);
         let path = directory.join(&name);
         if fs::symlink_metadata(&path).is_ok() {
@@ -407,7 +408,7 @@ impl VaultSession {
 
         match file.hash.as_deref() {
             None => {
-                crate::layouts::ensure_app_directory(&self.shared.root, None)?;
+                crate::catalog::ensure_vault_dir(&self.shared.root, Path::new(".notes-app"))?;
                 write_new_file(path, "the relation definitions", &bytes)?;
             }
             Some(hash) => {

@@ -206,7 +206,8 @@ impl VaultSession {
         let vault = self.fresh_vault()?;
         {
             let _save = self.shared.save_lock.lock().unwrap();
-            let directory = crate::migrate::spec_directory(vault.root())?;
+            let directory =
+                crate::catalog::ensure_vault_dir(vault.root(), Path::new(".notes-app/migrations"))?;
             write_new_file(
                 &directory.join(format!("{id}.json")),
                 "the rename",

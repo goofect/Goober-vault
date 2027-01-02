@@ -10,6 +10,9 @@ use ts_rs::TS;
 use crate::query::{QueryPage, QueryScope};
 use crate::source_offset::without_bom;
 
+/// Where the vault keeps its saved views.
+pub(crate) const FOLDER: &str = ".notes-app/views";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum SavedViewKind {
@@ -596,106 +599,78 @@ impl SavedViewSpec {
         if !safe_view_id(id) {
             return Err("view ID must be a simple file name".into());
         }
-        Ok(root.join(".notes-app/views").join(format!("{id}.json")))
+        Ok(root.join(FOLDER).join(format!("{id}.json")))
     }
+}
+
+/// The JSON files of a folder in the vault with their paths in it, in order, and a problem for
+/// each entry that cannot be used. `kind` starts the problem codes.
+pub(crate) fn declared_files(
+    root: &Path,
+    folder: &str,
+    kind: &str,
+) -> (Vec<(PathBuf, String)>, Vec<SavedViewDiagnostic>) {
+    let mut files = Vec::new();
+    let mut problems = Vec::new();
+    let mut report = |path: &str, what: &str, message: String| {
+        problems.push(SavedViewDiagnostic {
+            path: path.into(),
+            code: format!("{kind}_{what}"),
+            message,
+        });
+    };
+    let entries = match crate::catalog::checked_vault_dir(root, Path::new(folder)) {
+        Ok(None) => return (files, problems),
+        Ok(Some(directory)) => fs::read_dir(directory).map_err(|error| error.to_string()),
+        Err(crate::Error::Catalog(message)) => {
+            report(folder, "directory_unsafe", message);
+            return (files, problems);
+        }
+        Err(error) => Err(error.to_string()),
+    };
+    let entries = match entries {
+        Ok(entries) => entries,
+        Err(message) => {
+            report(folder, "directory_unreadable", message);
+            return (files, problems);
+        }
+    };
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                report(folder, "entry_unreadable", error.to_string());
+                continue;
+            }
+        };
+        let path = entry.path();
+        if path.extension().is_none_or(|extension| extension != "json") {
+            continue;
+        }
+        let relative = format!("{folder}/{}", entry.file_name().to_string_lossy());
+        match entry.file_type() {
+            Ok(kind) if kind.is_file() => files.push((path, relative)),
+            Ok(_) => report(
+                &relative,
+                "file_unsafe",
+                "This must be a regular file, not a link or a folder.".into(),
+            ),
+            Err(error) => report(&relative, "file_unreadable", error.to_string()),
+        }
+    }
+    files.sort();
+    (files, problems)
 }
 
 impl SavedViewRegistry {
     pub fn load(root: &Path) -> Self {
         let predicates = crate::predicates::PredicateRegistry::load(root).unwrap_or_default();
-        let directory = root.join(".notes-app/views");
-        match fs::symlink_metadata(&directory) {
-            Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
-                return Self {
-                    diagnostics: vec![SavedViewDiagnostic {
-                        path: ".notes-app/views".into(),
-                        code: "view_directory_unsafe".into(),
-                        message: "saved views must be stored in a real directory".into(),
-                    }],
-                    ..Self::default()
-                };
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Self::default();
-            }
-            Err(error) => {
-                return Self {
-                    diagnostics: vec![SavedViewDiagnostic {
-                        path: ".notes-app/views".into(),
-                        code: "view_directory_unreadable".into(),
-                        message: error.to_string(),
-                    }],
-                    ..Self::default()
-                };
-            }
-            Ok(_) => {}
-        }
-        let entries = match fs::read_dir(&directory) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Self::default(),
-            Err(error) => {
-                return Self {
-                    diagnostics: vec![SavedViewDiagnostic {
-                        path: ".notes-app/views".into(),
-                        code: "view_directory_unreadable".into(),
-                        message: error.to_string(),
-                    }],
-                    ..Self::default()
-                };
-            }
+        let (files, diagnostics) = declared_files(root, FOLDER, "view");
+        let mut registry = Self {
+            diagnostics,
+            ..Self::default()
         };
-        let mut registry = Self::default();
-        let mut paths = Vec::new();
-        for entry in entries {
-            let entry = match entry {
-                Ok(entry) => entry,
-                Err(error) => {
-                    registry.diagnostics.push(SavedViewDiagnostic {
-                        path: ".notes-app/views".into(),
-                        code: "view_entry_unreadable".into(),
-                        message: error.to_string(),
-                    });
-                    continue;
-                }
-            };
-            let path = entry.path();
-            if !path
-                .extension()
-                .is_some_and(|extension| extension == "json")
-            {
-                continue;
-            }
-            match fs::symlink_metadata(&path) {
-                Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
-                    registry.diagnostics.push(SavedViewDiagnostic {
-                        path: path
-                            .strip_prefix(root)
-                            .unwrap_or(&path)
-                            .to_string_lossy()
-                            .replace('\\', "/"),
-                        code: "view_file_unsafe".into(),
-                        message: "saved view entries must be regular files".into(),
-                    });
-                }
-                Ok(_) => paths.push(path),
-                Err(error) => registry.diagnostics.push(SavedViewDiagnostic {
-                    path: path
-                        .strip_prefix(root)
-                        .unwrap_or(&path)
-                        .to_string_lossy()
-                        .replace('\\', "/"),
-                    code: "view_file_unreadable".into(),
-                    message: error.to_string(),
-                }),
-            }
-        }
-        paths.sort();
-        for path in paths {
-            let relative = path
-                .strip_prefix(root)
-                .unwrap_or(&path)
-                .to_string_lossy()
-                .replace('\\', "/");
+        for (path, relative) in files {
             let result = fs::read(&path)
                 .map_err(|error| error.to_string())
                 .and_then(|bytes| {

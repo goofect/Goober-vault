@@ -412,41 +412,6 @@ fn property_move_save_outcome(outcome: crate::metadata::PropertyMoveOutcome) -> 
     }
 }
 
-fn saved_view_directory(root: &Path, create: bool) -> Result<PathBuf> {
-    for path in [root.join(".notes-app"), root.join(".notes-app/views")] {
-        match fs::symlink_metadata(&path) {
-            Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
-                return Err(Error::UnsafePatch(format!(
-                    "saved view directory {} must be a real directory",
-                    path.display()
-                )));
-            }
-            Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound && create => {
-                fs::create_dir(&path).map_err(|source| Error::Io {
-                    path: path.clone(),
-                    source,
-                })?;
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(root.join(".notes-app/views"));
-            }
-            Err(source) => return Err(Error::Io { path, source }),
-        }
-    }
-    let directory = root.join(".notes-app/views");
-    let canonical = directory.canonicalize().map_err(|source| Error::Io {
-        path: directory.clone(),
-        source,
-    })?;
-    if !canonical.starts_with(root) {
-        return Err(Error::UnsafePatch(
-            "saved view directory must stay inside the vault".into(),
-        ));
-    }
-    Ok(canonical)
-}
-
 /// Creates a settings file that must not exist yet. `what` names it in errors.
 fn write_new_file(path: &Path, what: &str, bytes: &[u8]) -> Result<()> {
     crate::write_token::write_new_atomic(path, bytes).map_err(|source| {

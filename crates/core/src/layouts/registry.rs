@@ -8,12 +8,11 @@ use std::path::Path;
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::directory::{layout_directory, layout_path_diagnostic};
 use super::edit::apply_layout_edit;
 use super::parse::{parse_layout, parse_layout_with_predicates, safe_layout_id};
 use super::{
-    LayoutDiagnostic, LayoutDocument, LayoutDraftEditRequest, LayoutDraftEditResult, LayoutNode,
-    LayoutRegistry, MAX_LAYOUT_BYTES, OrderedLayoutValue,
+    FOLDER, LayoutDiagnostic, LayoutDocument, LayoutDraftEditRequest, LayoutDraftEditResult,
+    LayoutNode, LayoutRegistry, MAX_LAYOUT_BYTES, OrderedLayoutValue,
 };
 
 /// Applies one core layout edit to draft text, so Rust owns structure, panel-ID
@@ -72,92 +71,34 @@ impl LayoutRegistry {
     }
 
     fn load_files(root: &Path) -> Self {
-        let directory = match layout_directory(root) {
-            Ok(Some(directory)) => directory,
-            Ok(None) => return Self::default(),
-            Err(diagnostic) => {
-                return Self {
-                    diagnostics: vec![diagnostic],
-                    ..Self::default()
-                };
-            }
-        };
-        let entries = match fs::read_dir(&directory) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Self::default();
-            }
-            Err(error) => {
-                return Self {
-                    diagnostics: vec![LayoutDiagnostic {
-                        path: ".notes-app/layouts".into(),
-                        code: "layout_directory_unreadable".into(),
-                        message: format!("Could not read layout directory: {error}"),
-                    }],
-                    ..Self::default()
-                };
-            }
-        };
-
         let mut registry = Self::default();
-        let mut paths = Vec::new();
-        for entry in entries {
-            let entry = match entry {
-                Ok(entry) => entry,
-                Err(error) => {
-                    registry.diagnostics.push(LayoutDiagnostic {
-                        path: ".notes-app/layouts".into(),
-                        code: "layout_entry_unreadable".into(),
-                        message: format!("Could not read a layout directory entry: {error}"),
-                    });
-                    continue;
-                }
+        let (files, problems) = crate::views::declared_files(root, FOLDER, "layout");
+        registry.diagnostics = problems
+            .into_iter()
+            .map(|problem| LayoutDiagnostic {
+                path: problem.path,
+                code: problem.code,
+                message: problem.message,
+            })
+            .collect();
+        for (path, relative) in files {
+            let problem = |code: &str, message: String| LayoutDiagnostic {
+                path: relative.clone(),
+                code: code.into(),
+                message,
             };
-            let path = entry.path();
-            if !path
-                .extension()
-                .is_some_and(|extension| extension == "json")
-            {
-                continue;
-            }
-            match fs::symlink_metadata(&path) {
-                Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
-                    registry.diagnostics.push(layout_path_diagnostic(
-                        root,
-                        &path,
-                        "layout_file_unsafe",
-                        "Layout entries must be regular files.",
-                    ));
-                }
-                Ok(_) => paths.push(path),
-                Err(error) => registry.diagnostics.push(layout_path_diagnostic(
-                    root,
-                    &path,
-                    "layout_file_unreadable",
-                    &format!("Could not inspect layout file: {error}"),
-                )),
-            }
-        }
-        paths.sort();
-
-        for path in paths {
             let Some(id) = path.file_stem().and_then(|name| name.to_str()) else {
-                registry.diagnostics.push(layout_path_diagnostic(
-                    root,
-                    &path,
+                registry.diagnostics.push(problem(
                     "layout_file_name_invalid",
-                    "Layout file name must be valid UTF-8.",
+                    "Layout file name must be valid UTF-8.".into(),
                 ));
                 continue;
             };
             match read_layout(root, id) {
                 Ok(layout) => registry.layouts.push(layout),
-                Err(message) => registry.diagnostics.push(layout_path_diagnostic(
-                    root,
-                    &path,
-                    "layout_file_invalid",
-                    &message,
-                )),
+                Err(message) => registry
+                    .diagnostics
+                    .push(problem("layout_file_invalid", message)),
             }
         }
         registry
@@ -218,8 +159,8 @@ pub(crate) fn read_layout_bytes(root: &Path, id: &str) -> Result<Vec<u8>, String
     if !safe_layout_id(id) {
         return Err("layout ID must be a simple file name".into());
     }
-    let directory = layout_directory(root)
-        .map_err(|diagnostic| diagnostic.message)?
+    let directory = crate::catalog::checked_vault_dir(root, Path::new(FOLDER))
+        .map_err(|error| error.to_string())?
         .ok_or_else(|| "layout file is missing".to_string())?;
     let path = directory.join(format!("{id}.json"));
     let metadata = fs::symlink_metadata(&path).map_err(|error| {

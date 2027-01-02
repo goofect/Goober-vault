@@ -65,7 +65,7 @@ impl VaultSession {
     }
 
     pub fn saved_views(&self) -> Result<crate::views::SavedViewRegistry> {
-        let _directory = saved_view_directory(&self.shared.root, false)?;
+        crate::catalog::checked_vault_dir(&self.shared.root, Path::new(crate::views::FOLDER))?;
         Ok(crate::views::SavedViewRegistry::load(&self.shared.root))
     }
 
@@ -90,15 +90,20 @@ impl VaultSession {
         let (document, bytes) = crate::layouts::encode_layout_for_save(&request.id, &request.raw)
             .map_err(Error::InvalidQuery)?;
         let directory = match request.expected_hash.as_deref() {
-            None => crate::layouts::ensure_layout_directory(&self.shared.root)?,
-            Some(_) => crate::layouts::layout_directory(&self.shared.root)
-                .map_err(|diagnostic| Error::UnsafePatch(diagnostic.message))?
-                .ok_or_else(|| {
-                    Error::StalePlan(format!(
-                        "layout '{}' was removed since it was read",
-                        request.id
-                    ))
-                })?,
+            None => crate::catalog::ensure_vault_dir(
+                &self.shared.root,
+                Path::new(crate::layouts::FOLDER),
+            )?,
+            Some(_) => crate::catalog::checked_vault_dir(
+                &self.shared.root,
+                Path::new(crate::layouts::FOLDER),
+            )?
+            .ok_or_else(|| {
+                Error::StalePlan(format!(
+                    "layout '{}' was removed since it was read",
+                    request.id
+                ))
+            })?,
         };
         let path = directory.join(format!("{}.json", request.id));
 
@@ -167,11 +172,11 @@ impl VaultSession {
     }
 
     fn existing_layout_path(&self, id: &str) -> Result<PathBuf> {
-        let directory = crate::layouts::layout_directory(&self.shared.root)
-            .map_err(|diagnostic| Error::UnsafePatch(diagnostic.message))?
-            .ok_or_else(|| {
-                Error::StalePlan(format!("layout '{id}' was removed since it was read"))
-            })?;
+        let directory = crate::catalog::checked_vault_dir(
+            &self.shared.root,
+            Path::new(crate::layouts::FOLDER),
+        )?
+        .ok_or_else(|| Error::StalePlan(format!("layout '{id}' was removed since it was read")))?;
         Ok(directory.join(format!("{id}.json")))
     }
 
@@ -297,7 +302,8 @@ impl VaultSession {
         };
         // Refused before anything else is written.
         copy(None, &Default::default())?;
-        let directory = crate::layouts::ensure_layout_directory(&self.shared.root)?;
+        let directory =
+            crate::catalog::ensure_vault_dir(&self.shared.root, Path::new(crate::layouts::FOLDER))?;
         let path = directory.join(format!("{}.json", request.new_id));
         match fs::symlink_metadata(&path) {
             Ok(_) => {
@@ -397,7 +403,8 @@ impl VaultSession {
                 "the deleted layout name must be a simple file name".into(),
             ));
         }
-        let directory = crate::layouts::ensure_layout_directory(&self.shared.root)?;
+        let directory =
+            crate::catalog::ensure_vault_dir(&self.shared.root, Path::new(crate::layouts::FOLDER))?;
         let source = directory.join(".deleted").join(&request.deleted_as);
         let target = directory.join(format!("{}.json", request.id));
         match fs::symlink_metadata(&source) {
@@ -507,7 +514,7 @@ impl VaultSession {
             &crate::predicates::PredicateRegistry::load(&self.shared.root).unwrap_or_default(),
         );
         view.validate().map_err(Error::InvalidQuery)?;
-        saved_view_directory(&self.shared.root, true)?;
+        crate::catalog::ensure_vault_dir(&self.shared.root, Path::new(crate::views::FOLDER))?;
         let path = crate::views::SavedViewSpec::path_in(&self.shared.root, &view.id)
             .map_err(Error::InvalidQuery)?;
         let bytes = serde_json::to_vec_pretty(&view)

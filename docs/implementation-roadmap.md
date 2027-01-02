@@ -457,9 +457,9 @@ When `.trash` is a symbolic link, deleting MUST be refused with nothing moved.
 
 #### REQ-STO-28: A linked app folder is never written
 
-When `.notes-app` is a symbolic link, opening the vault to write and recreating its identity MUST be refused before anything is written through the link.
+When `.notes-app` is a symbolic link, opening the vault to write and recreating its identity MUST be refused before anything is written through the link. Saved views and layouts MUST NOT be read through it; each is reported instead. A folder in `.notes-app` that another writer makes at the same moment MUST be used, not reported as an error.
 
-- **Done when:** `a_linked_app_folder_is_refused_before_anything_is_written_through_it` passes.
+- **Done when:** `a_linked_app_folder_is_refused_before_anything_is_written_through_it`, `views_behind_a_linked_app_folder_are_reported_and_left_out`, `registry_ignores_symlinked_layout_files_and_directories` and `two_writers_can_make_the_same_app_folder_at_once` pass.
 - **Approval:** approved
 
 #### REQ-STO-29: A read-only file is never rewritten

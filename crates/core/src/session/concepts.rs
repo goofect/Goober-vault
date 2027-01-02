@@ -439,7 +439,7 @@ impl VaultSession {
         bytes.extend_from_slice(format!("{line}{ending}").as_bytes());
         parse_concepts_file(scheme, &bytes).map_err(Error::UnsafePatch)?;
 
-        crate::layouts::ensure_app_directory(&self.shared.root, Some("concepts"))?;
+        crate::catalog::ensure_vault_dir(&self.shared.root, Path::new(".notes-app/concepts"))?;
         let made = match title {
             Some(title) => Some(self.write_scheme(scheme, title)?),
             None => None,
@@ -457,7 +457,8 @@ impl VaultSession {
     }
 
     fn write_scheme(&self, id: &str, title: &str) -> Result<PathBuf> {
-        let directory = crate::layouts::ensure_app_directory(&self.shared.root, Some("schemes"))?;
+        let directory =
+            crate::catalog::ensure_vault_dir(&self.shared.root, Path::new(".notes-app/schemes"))?;
         let path = directory.join(format!("{id}.json"));
         let text = format!("{}\n", serde_json::json!({"title": title}));
         write_new_file(&path, "the scheme", text.as_bytes())?;
