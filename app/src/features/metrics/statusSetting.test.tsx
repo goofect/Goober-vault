@@ -72,7 +72,7 @@ describe("the status bar", () => {
   it("shows what the layout names, in that order, with its buttons", () => {
     mount({ place: "top", items: ["arrange", { command: "new-note", label: "Add" }, "notes"] });
     expect(bar().dataset.place).toBe("top");
-    expect(text()).toEqual(["Arrange", "Add", "2 notes"]);
+    expect(text()).toEqual(["Layout editor", "Add", "2 notes"]);
   });
 
   it("still says what is wrong when it is hidden", () => {

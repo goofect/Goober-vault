@@ -29,7 +29,7 @@
   .settings-group legend { padding: 0; color: var(--text-secondary); }
   .settings-row { display: flex; flex-wrap: wrap; gap: calc(2 * var(--space)); margin: calc(2 * var(--space)) 0; }
   .settings-hint { margin: 0; color: var(--text-secondary); }
-  /* Relations scroll by themselves. */
+  /* Relations and schemas scroll by themselves. */
   .settings-panel:has(.relations-panel) { display: flex; flex-direction: column; overflow: hidden; }
   .settings-panel .relations-panel { flex: 1; min-height: 0; padding-inline: 0; }
   .settings-done { grid-column: 1 / -1; display: flex; justify-content: flex-end; margin-top: calc(3 * var(--space)); }

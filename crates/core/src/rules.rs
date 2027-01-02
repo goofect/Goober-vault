@@ -25,17 +25,17 @@ use crate::formula::{
 /// The folder that holds rule files, relative to the vault root.
 pub const RULES_DIR: &str = ".notes-app/rules";
 
-/// Largest rule file read, matching the derivation loader.
+/// Largest rule file read.
 const MAX_RULE_FILE_BYTES: usize = 1_048_576;
 
 #[derive(Debug)]
-pub(crate) enum RuleFileReadError {
+enum RuleFileReadError {
     TooLarge,
     Io(io::Error),
 }
 
 /// Reads at most one byte past the rule-file limit before rejecting an oversized file.
-pub(crate) fn read_bounded_rule_text(
+fn read_bounded_rule_text(
     reader: &mut impl Read,
 ) -> std::result::Result<String, RuleFileReadError> {
     let mut bytes = Vec::with_capacity(8192);
@@ -288,7 +288,7 @@ pub fn read_rule_files(root: &Path) -> (Vec<RuleFile>, Vec<RuleDiagnostic>) {
     let mut paths = entries
         .filter_map(std::result::Result::ok)
         .map(|entry| entry.path())
-        .filter(|path| path.is_file() && path.extension().is_some_and(|ext| ext == "toml"))
+        .filter(|path| path.extension().is_some_and(|ext| ext == "toml"))
         .collect::<Vec<_>>();
     // Filename order is byte order of the name, so `10-a.toml` loads before `9-b.toml`.
     paths.sort_by(|a, b| a.file_name().cmp(&b.file_name()));

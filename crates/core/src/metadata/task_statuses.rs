@@ -42,7 +42,7 @@ impl TaskStatusMap {
             }
         };
         let content_hash = blake3::hash(&bytes).to_hex().to_string();
-        let value = match serde_json::from_slice::<Value>(&bytes) {
+        let value = match serde_json::from_slice::<Value>(without_bom(&bytes)) {
             Ok(value) => value,
             Err(error) => {
                 return Self {

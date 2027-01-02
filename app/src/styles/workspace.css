@@ -110,7 +110,7 @@
   .workspace-theme .dv-sash[data-own-line] { --dv-sash-color: transparent; }
   /* A space or another part with a look of its own: what is in it follows. */
   [data-part="space"][data-own-size] { --ui-size: var(--text-size); --label-size: calc(var(--text-size) * 6 / 7); --code-size: calc(var(--text-size) * 13 / 14); --note-size: calc(var(--text-size) * 8 / 7); font-size: var(--text-size); }
-  [data-part="space"][data-own-font] :is(.editor, .cm-editor) { font-family: inherit; }
+  [data-part="space"][data-own-font] :is(.editor, .cm-editor):not(:where([data-note-theme] *)) { font-family: inherit; }
   :is([data-part="statusbar"], [data-part="menu"])[data-own-size] { --label-size: 1em; }
   [data-part="menu"][data-own-size] [data-part="menu-item"] { height: auto; min-height: var(--row-height); }
   :is([data-part="space"], [data-part="statusbar"], [data-part="menu"])[data-own-colors] {

@@ -23,7 +23,7 @@
   .look-panel button:disabled { cursor: default; }
 
   /* Rows of buttons, with a thin line between one group and the next. */
-  .look-cells { display: grid; flex: none; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 2px; padding-block: var(--space); border-bottom: 1px solid var(--border-subtle); }
+  .look-cells { display: grid; flex: none; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; padding-block: var(--space); border-bottom: 1px solid var(--border-subtle); }
   .look-cells[data-few] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .look-panel .look-cells > .look-icon { width: auto; height: 40px; }
   .look-block > .look-cells:last-child { border-bottom: 0; }
@@ -39,6 +39,7 @@
 
   .look-note { flex: none; margin: 0; padding: calc(2.5 * var(--space)) calc(3 * var(--space)); border-bottom: 1px solid var(--border-subtle); font-size: var(--label-size); line-height: 1.5; }
   .look-note button { padding: 0; border: 0; background: transparent; color: inherit; text-decoration: underline 2px var(--ornament); text-underline-offset: 0.2em; }
+  .look-hint { margin: 0; font-size: var(--label-size); line-height: 1.5; }
   .look-drawer { display: grid; flex: none; grid-template-columns: minmax(0, 1fr); gap: calc(2.5 * var(--space)); padding: calc(3 * var(--space)) 0; border-bottom: 1px solid var(--border-subtle); }
   .look-row { display: flex; align-items: center; gap: calc(1.5 * var(--space)); }
   .look-gap { flex: 1; }

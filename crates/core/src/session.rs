@@ -447,6 +447,49 @@ fn saved_view_directory(root: &Path, create: bool) -> Result<PathBuf> {
     Ok(canonical)
 }
 
+/// Moves a declaration file into `.deleted/` beside it, under a name that is free, and returns
+/// that name.
+fn move_to_deleted(path: &Path) -> Result<String> {
+    let (Some(folder), Some(file)) = (path.parent(), path.file_name().and_then(|n| n.to_str()))
+    else {
+        return Err(Error::UnsafePatch("the file has no folder".into()));
+    };
+    let deleted = folder.join(".deleted");
+    match fs::symlink_metadata(&deleted) {
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
+            return Err(Error::UnsafePatch(
+                "the folder for deleted files must be a real directory".into(),
+            ));
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            fs::create_dir(&deleted).map_err(|source| Error::Io {
+                path: deleted.clone(),
+                source,
+            })?;
+        }
+        Err(source) => {
+            return Err(Error::Io {
+                path: deleted,
+                source,
+            });
+        }
+    }
+    let stem = file.strip_suffix(".json").unwrap_or(file);
+    let mut name = file.to_string();
+    let mut counter = 1;
+    while fs::symlink_metadata(deleted.join(&name)).is_ok() {
+        counter += 1;
+        name = format!("{stem}.{counter}.json");
+    }
+    let target = deleted.join(&name);
+    fs::rename(path, &target).map_err(|source| Error::Io {
+        path: target.clone(),
+        source,
+    })?;
+    Ok(name)
+}
+
 /// Creates a settings file that must not exist yet. `what` names it in errors.
 fn write_new_file(path: &Path, what: &str, bytes: &[u8]) -> Result<()> {
     crate::write_token::write_new_atomic(path, bytes).map_err(|source| {

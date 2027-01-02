@@ -6,13 +6,14 @@ import { createStore, reconcile } from "solid-js/store";
 import { errorText, host, type LayoutNode, type LookTarget, type LookValue, type NoteLook, type NoteLooks, type VaultEvent } from "../../host";
 import { notifyAppearanceChanged, showsDark } from "../../state/appearance";
 import { setState, state } from "../../state/vault";
+import { noteThemes, showNoteThemes } from "../theme/apply";
 
 /** What a look can be given to. */
 export type Styled =
   | { kind: "note"; path: string }
   | { kind: "space"; layout: string; id: string };
 
-const [known, setKnown] = createStore<Omit<NoteLooks, "css">>({ looks: [], notes: {} });
+const [known, setKnown] = createStore<Omit<NoteLooks, "css" | "themes">>({ looks: [], notes: {} });
 const [panelFor, setPanelFor] = createSignal<Styled | null>(null);
 
 /** What the panel styles, or null while it is closed. */
@@ -30,6 +31,12 @@ export const looks = (): readonly NoteLook[] => known.looks;
 export const lookOf = (path: string): string | undefined => known.notes[path];
 export const lookNamed = (name: string | undefined, target: LookTarget = "note") =>
   known.looks.find((look) => look.target === target && look.name === name);
+
+/** The theme a note has of its own, or none when its look names none or one that does not load. */
+export function themeOf(path: string): string | undefined {
+  const id = lookNamed(lookOf(path))?.values.find(({ property }) => property === "theme")?.value;
+  return id !== undefined && noteThemes().has(id) ? id : undefined;
+}
 
 /** The look of every space or dock of a layout that has one, by its ID. */
 export function spaceLooks(layoutId: string): Record<string, string> {
@@ -109,6 +116,7 @@ export async function looksKeepLines(): Promise<boolean> {
 export function adoptLooks(next: NoteLooks): void {
   request += 1;
   draw(next.css);
+  showNoteThemes(next.themes);
   setKnown("looks", reconcile(next.looks, { key: null }));
   setKnown("notes", reconcile(next.notes));
 }
@@ -116,7 +124,7 @@ export function adoptLooks(next: NoteLooks): void {
 /** Reads the looks again. A read that fails keeps what is known, unless another vault opened. */
 export async function refreshLooks(reset = false): Promise<void> {
   if (reset) {
-    adoptLooks({ looks: [], notes: {}, css: "" });
+    adoptLooks({ looks: [], notes: {}, css: "", themes: [] });
     closeLookPanel();
   }
   const mine = ++request;

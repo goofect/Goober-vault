@@ -1,19 +1,15 @@
 // What a heading says, what the buttons in a space do (REQ-WRK-32), what a drawn piece shows
 // (REQ-WRK-44), and where notes keep their properties (REQ-WRK-41).
 
-import { For, Match, Show, Switch } from "solid-js";
-import { commandsForCurrentWorkspace } from "../../commands";
-import type { LayoutButton, LayoutLine, LayoutMenuList, NotePropertiesPlace } from "../../host";
-import { state } from "../../state/vault";
+import { For, Match, Switch } from "solid-js";
+import type { LayoutLine, NotePropertiesPlace } from "../../host";
 import { SIDEBAR_BUTTONS } from "../sidebar/sidebarState";
 import type { Item } from "./arrangeTree";
 import { ORNAMENTS } from "./contents";
-import { ChevronUpIcon, CloseIcon } from "../icons";
-import { IconButton } from "../icons/IconButton";
+import { ButtonList } from "./Entries";
 import { ColorField } from "../looks/ColorField";
 import { NumberField } from "../looks/NumberField";
 import { FOLDER_MENU, NOTE_MENU } from "../workspace/fallbackLayout";
-import { LAYOUT_ICONS } from "../workspace/layoutIcons";
 import { OrnamentPiece } from "../workspace/Pieces";
 
 type Panel = Record<string, unknown>;
@@ -177,125 +173,5 @@ function PropertiesPlace(props: { item: Item; change: (panel: Panel) => void }) 
         )}
       </For>
     </fieldset>
-  );
-}
-
-const LISTS: ReadonlyArray<{ list: LayoutMenuList; label: string }> = [
-  { list: "views", label: "All saved views" },
-  { list: "layouts", label: "All layouts" },
-  { list: "extensions", label: "What extensions add" },
-];
-
-/** The buttons one member of a panel holds, or the entries of its menu. */
-function ButtonList(props: {
-  item: Item;
-  change: (panel: Panel) => void;
-  member?: "items" | "menu";
-  legend?: string;
-  /** What is shown while the panel names none of its own. */
-  unset?: readonly LayoutButton[];
-}) {
-  const member = () => props.member ?? "items";
-  const held = () => props.item.panel[member()];
-  return (
-    <Entries
-      legend={props.legend ?? "Buttons"}
-      entries={(Array.isArray(held()) ? held() : props.unset ?? []) as Entry[]}
-      inMenu={member() === "menu"}
-      write={(next) => props.change({ ...props.item.panel, [member()]: next })}
-    />
-  );
-}
-
-type Entry = LayoutButton & Panel;
-
-function Entries(props: { legend: string; entries: readonly Entry[]; inMenu: boolean; write: (next: readonly Panel[]) => void }) {
-  const items = () => props.entries;
-  const noun = () => (props.inMenu ? "entry" : "button");
-  const write = (next: readonly Panel[]) => props.write(next);
-  const put = (index: number, by: (button: Panel) => Panel) => write(items().map((each, at) => at === index ? by(each) : each));
-  /** Sets a member that is left out of the file when it says nothing. */
-  const set = (index: number, name: string, value: unknown) => put(index, (button) => without(button, name, value || undefined));
-  const commands = () => [...commandsForCurrentWorkspace()].sort((left, right) => left.title.localeCompare(right.title));
-  const layouts = () => (state.layoutRegistry?.layouts ?? []).map(({ spec }) => ({ id: spec.id, title: spec.name ?? spec.id }));
-  const actionOf = (button: Panel) => Array.isArray(button?.menu) ? "menu:"
-    : typeof button?.list === "string" ? `list:${button.list}`
-    : typeof button?.layout === "string" ? `layout:${button.layout}` : `command:${String(button?.command)}`;
-  const choices = () => new Set([
-    ...commands().map(({ id }) => `command:${id}`), ...layouts().map(({ id }) => `layout:${id}`),
-    ...(props.inMenu ? LISTS.map(({ list }) => `list:${list}`) : ["menu:"]),
-  ]);
-  const act = (index: number, action: string) => put(index, ({ command: _command, layout: _layout, list: _list, menu: _menu, ...rest }) => {
-    const at = action.indexOf(":");
-    return { ...rest, [action.slice(0, at)]: action === "menu:" ? [] : action.slice(at + 1) };
-  });
-  const option = (value: string, title: string, button: Panel) => <option value={value} selected={actionOf(button) === value}>{title}</option>;
-  const rows = () => (
-    <>
-      {/* By place, so that typing in one row does not make the row anew. */}
-      <For each={items().map((_, index) => index)}>
-        {(index) => {
-          const button = () => items()[index] ?? {};
-          return (
-            <div role="group" aria-label={`${props.inMenu ? "Entry" : "Button"} ${index + 1}`}>
-              <select aria-label="What it does" value={actionOf(button())} onChange={(event) => act(index, event.currentTarget.value)}>
-                {!choices().has(actionOf(button())) && <option value={actionOf(button())}>Not available here</option>}
-                <Show when={!props.inMenu}>{option("menu:", "Open a menu", button())}</Show>
-                <Show when={props.inMenu}>
-                  <optgroup label="List"><For each={LISTS}>{({ list, label }) => option(`list:${list}`, label, button())}</For></optgroup>
-                </Show>
-                <optgroup label="Run a command">
-                  <For each={commands()}>{({ id, title }) => option(`command:${id}`, title, button())}</For>
-                </optgroup>
-                <optgroup label="Go to a layout">
-                  <For each={layouts()}>{({ id, title }) => option(`layout:${id}`, title, button())}</For>
-                </optgroup>
-              </select>
-              <IconButton
-                label={`Move ${noun()} ${index + 1} up`}
-                icon={ChevronUpIcon}
-                disabled={index === 0}
-                press={() => write(items().map((each, at) => at === index - 1 ? items()[index]! : at === index ? items()[index - 1]! : each))}
-              />
-              <IconButton label={`Take out ${noun()} ${index + 1}`} icon={CloseIcon} press={() => write(items().filter((_, at) => at !== index))} />
-              <input
-                type="text"
-                aria-label="Label"
-                placeholder="Label, if not its own name"
-                value={typeof button().label === "string" ? button().label : ""}
-                onChange={(event) => set(index, "label", event.currentTarget.value.trim())}
-              />
-              <Show
-                when={props.inMenu}
-                fallback={
-                  <select aria-label="Picture" onChange={(event) => set(index, "icon", event.currentTarget.value)}>
-                    <option value="">Words, no picture</option>
-                    <For each={Object.keys(LAYOUT_ICONS)}>{(name) => <option value={name} selected={button().icon === name}>Picture: {name.replaceAll("-", " ")}</option>}</For>
-                  </select>
-                }
-              >
-                <label class="arrange-check">
-                  <input type="checkbox" checked={button().line === true} onChange={(event) => set(index, "line", event.currentTarget.checked)} />
-                  <span>Line above</span>
-                </label>
-              </Show>
-              <Show when={Array.isArray(button().menu)}>
-                <Entries legend="In its menu" entries={button().menu as Entry[]} inMenu write={(menu) => put(index, (each) => ({ ...each, menu }))} />
-              </Show>
-            </div>
-          );
-        }}
-      </For>
-      <button type="button" onClick={() => write([...items(), { command: "new-note" }])}>{props.inMenu ? "Add an entry" : "Add a button"}</button>
-    </>
-  );
-  // A menu is folded at first: a long one would hide what else the space holds.
-  return (
-    <Show when={props.inMenu} fallback={<fieldset class="arrange-buttons"><legend>{props.legend}</legend>{rows()}</fieldset>}>
-      <details class="arrange-menu">
-        <summary>{props.legend}</summary>
-        <div class="arrange-buttons" role="group" aria-label={props.legend}>{rows()}</div>
-      </details>
-    </Show>
   );
 }
