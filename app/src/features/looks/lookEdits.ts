@@ -4,6 +4,7 @@
 import { createEffect, createRoot, createSignal, on } from "solid-js";
 import { errorText, host, type LayoutPathSegment, type LookChange, type LookTarget } from "../../host";
 import { setState, state } from "../../state/vault";
+import { putLayout } from "../workspace/layoutSetting";
 import { FACETS } from "../workspace/spaceDress";
 import { adoptLooks, lookNamed, lookNameOf, looks, looksKeepLines, notesWith, refreshLooks, type Styled } from "./looks";
 
@@ -79,7 +80,7 @@ async function giveSpace({ layout, id }: Extract<Styled, { kind: "space" }>, loo
   const { document } = await host.layoutMakerEdit({
     id: layout, edit: { op: "set_look", node_path, look }, expected_hash: file.hash, base_json: file.text,
   });
-  setState("layoutRegistry", "layouts", (each) => each.spec.id === layout, document);
+  putLayout(document);
 }
 
 async function give(things: readonly Styled[], look: string | null): Promise<void> {

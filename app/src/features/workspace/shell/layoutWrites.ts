@@ -4,6 +4,7 @@ import { errorText, host } from "../../../host";
 import { setState, state } from "../../../state/vault";
 import { filledSpace } from "../filledSpace";
 import { captureLayoutPanelMoves } from "../layoutMovement";
+import { putLayout } from "../layoutSetting";
 import { projectLayoutAreas, type DockAreaProjection } from "../layoutProjection";
 import { captureLayoutWeights } from "../layoutWeights";
 import type { ActivePanels } from "./activePanels";
@@ -148,10 +149,7 @@ export function createLayoutWrites(deps: {
         applied.hash = saved.hash;
         applied.shape = shapeOf(saved.raw);
         if (areaId === "root") applied.projection = snapshot;
-        setState("layoutRegistry", {
-          ...current,
-          layouts: current.layouts.map((layout) => layout.spec.id === layoutId ? saved : layout),
-        });
+        putLayout(saved);
       } catch (error: unknown) {
         if (state.vaultKey === vaultKey && state.activeLayoutId === layoutId) {
           setState("notice", `The layout changed before its panel move could be saved: ${errorText(error)}`);

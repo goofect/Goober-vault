@@ -21,19 +21,18 @@ export function changeLayout(plan: (now: LayoutSpec | undefined) => LayoutChange
   return writes;
 }
 
-function adopt(document: LayoutDocument) {
+/** Puts a saved layout in the list, in the order the folder is read in. */
+export function putLayout(document: LayoutDocument) {
   const registry = state.layoutRegistry ?? { layouts: [], diagnostics: [] };
-  const known = registry.layouts.some((layout) => layout.spec.id === document.spec.id);
-  batch(() => {
-    setState("layoutRegistry", {
-      ...registry,
-      layouts: known
-        ? registry.layouts.map((layout) => layout.spec.id === document.spec.id ? document : layout)
-        : [...registry.layouts, document],
-    });
-    setState("activeLayoutId", document.spec.id);
-  });
+  const layouts = [...registry.layouts.filter((layout) => layout.spec.id !== document.spec.id), document];
+  layouts.sort((left, right) => (left.spec.id < right.spec.id ? -1 : 1));
+  setState("layoutRegistry", { ...registry, layouts });
 }
+
+const adopt = (document: LayoutDocument) => batch(() => {
+  putLayout(document);
+  setState("activeLayoutId", document.spec.id);
+});
 
 async function write(plan: (now: LayoutSpec | undefined) => LayoutChange, refused: string) {
   if (!state.vaultKey) return;
