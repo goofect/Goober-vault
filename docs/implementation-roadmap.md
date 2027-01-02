@@ -333,7 +333,7 @@ Every write to a note MUST check the revision it was read at. Advisory locks are
 
 Writes the app makes MUST carry a write token, so the watcher tells them apart from external edits.
 
-- **Done when:** `token_matches_only_the_issued_bytes`, `deletion_token_matches_only_an_absent_path`, `app_saves_are_reported_as_saves_not_external_changes` pass.
+- **Done when:** `token_matches_only_the_issued_bytes`, `deletion_token_matches_only_an_absent_path`, `app_saves_are_reported_as_saves_not_external_changes`, `a_settings_file_the_app_creates_is_not_reported_as_an_outside_change` pass.
 - **Approval:** approved
 
 #### REQ-STO-13: Eviction is not deletion
@@ -876,7 +876,7 @@ Before writing anything, a block move or extraction MUST check the planned desti
 
 A property patch MUST leave front matter that parsed before still parsing, with every other key unchanged. Otherwise it MUST be refused with no write.
 
-- **Done when:** `removing_the_last_item_of_an_unindented_list_keeps_the_front_matter_valid`, `a_front_matter_patch_that_breaks_the_yaml_or_changes_another_property_is_refused` pass.
+- **Done when:** `removing_the_last_item_of_an_unindented_list_keeps_the_front_matter_valid`, `a_front_matter_patch_that_breaks_the_yaml_or_changes_another_property_is_refused`, `a_fence_inside_a_text_value_does_not_end_the_front_matter` pass.
 - **Approval:** approved
 - **Basis:** INV-SAFE-01
 - **Detail:** [Patching and moves](spec/patching-and-moves.md#the-patcher)
@@ -885,7 +885,7 @@ A property patch MUST leave front matter that parsed before still parsing, with 
 
 When the first two lines of a note are both `---`, they MUST be read as empty front matter and everything after them as body.
 
-- **Done when:** `an_empty_front_matter_block_does_not_swallow_the_body`, `removing_the_only_property_leaves_the_body_readable`, `a_property_line_after_an_empty_front_matter_block_belongs_to_its_block` pass.
+- **Done when:** `an_empty_front_matter_block_does_not_swallow_the_body`, `removing_the_only_property_leaves_the_body_readable`, `a_property_line_after_an_empty_front_matter_block_belongs_to_its_block`, `text_the_parser_shows_as_body_holds_no_front_matter_properties` pass.
 - **Approval:** approved
 - **Detail:** [Patching and moves](spec/patching-and-moves.md#parser-notes)
 
@@ -992,7 +992,7 @@ Two values for one key in one scope MUST be a conflict with no effective value, 
 
 `!unset` in YAML, or `unset: true` in the catalog, MUST stop inheritance for a key. An empty or null value MUST NOT, and removing an app value MUST let inheritance resume.
 
-- **Done when:** `seed_defaults_are_lowest_precedence_and_empty_or_null_are_not_unset`, `catalog_unset_stops_inheritance_and_remove_resumes_it_in_views_and_cache` pass.
+- **Done when:** `seed_defaults_are_lowest_precedence_and_empty_or_null_are_not_unset`, `catalog_unset_stops_inheritance_and_remove_resumes_it_in_views_and_cache`, `a_cleared_app_value_reads_as_no_value_on_a_note_and_in_its_blocks` pass.
 - **Approval:** approved
 - **Detail:** [Properties and schemas](spec/properties-and-schemas.md#inheritance)
 
@@ -1009,7 +1009,7 @@ When a property uses `union`, `intersect`, `min`, or `max`, and any contributing
 
 A property MUST merge across scopes by its `x-notes.merge` mode: `override` (the default), `union`, `intersect`, `min`, or `max`. `!unset` MUST end the walk.
 
-- **Done when:** `merge_strategies_and_unset_resolve_structural_scopes_without_mutation`, `effective_merge_views_cache_and_resolver_match_d103` pass.
+- **Done when:** `merge_strategies_and_unset_resolve_structural_scopes_without_mutation`, `effective_merge_views_cache_and_resolver_match_d103`, `a_field_without_a_type_reads_the_same_on_a_note_and_in_its_blocks` pass.
 - **Approval:** approved
 - **Detail:** [Properties and schemas](spec/properties-and-schemas.md#inheritance)
 
@@ -1203,7 +1203,7 @@ A predicate's `domain` and `range` list schema IDs, an end MUST match at least o
 
 A predicate MAY declare `promote` scope selectors, and matching links MUST then become virtual typed edges without altering Markdown.
 
-- **Done when:** `promoted_links_respect_heading_scopes_and_skip_embeds_and_code` passes.
+- **Done when:** `promoted_links_respect_heading_scopes_and_skip_embeds_and_code`, `a_promotion_scope_uses_a_default_only_where_nothing_is_written` pass.
 - **Approval:** approved
 - **Basis:** INV-PORT-01
 - **Detail:** [Ontology and relations](spec/ontology-and-relations.md#promoted-links)
@@ -1228,7 +1228,7 @@ A bare `[[Alias]]` MUST NOT resolve through a frontmatter alias. Completion MUST
 
 `disambiguate_by`, declared on link-type fields, MUST change only completion ranking, labels, and suggestions, never what a link resolves to.
 
-- **Done when:** `schema_disambiguation_ranks_only_completion_candidates`, `alias_suggestion_labels_use_each_candidates_ordered_link_keys` pass.
+- **Done when:** `schema_disambiguation_ranks_only_completion_candidates`, `alias_suggestion_labels_use_each_candidates_ordered_link_keys`, `a_shared_alias_label_shows_a_number_as_the_note_writes_it` pass.
 - **Approval:** approved
 - **Detail:** [Ontology and relations](spec/ontology-and-relations.md#aliases-and-homonyms)
 
@@ -1377,7 +1377,7 @@ Inferred edges MUST come from stored edges only, carry a trace, never repeat a s
 
 A `[[derive_edge]]` rule MUST add inferred edges along its chain, only for sources that pass its `when` guard.
 
-- **Done when:** `chain_steps_read_a_caret_as_backward`, `derive_edge_rules_load_in_file_order_and_a_bad_rule_skips_only_itself`, `a_when_guard_lets_a_derive_edge_fire_only_for_sources_it_accepts`, `a_when_guard_must_compile_and_read_only_the_source_notes_properties` pass.
+- **Done when:** `chain_steps_read_a_caret_as_backward`, `derive_edge_rules_load_in_file_order_and_a_bad_rule_skips_only_itself`, `a_when_guard_lets_a_derive_edge_fire_only_for_sources_it_accepts`, `a_when_guard_must_compile_and_read_only_the_source_notes_properties`, `a_when_guard_reads_number_properties` pass.
 - **Approval:** provisional
 - **Detail:** [Ontology and relations](spec/ontology-and-relations.md#inferred-edges)
 
@@ -1537,7 +1537,7 @@ Formulas and filters MUST stay within 4,096 bytes, 128 syntax nodes, depth 16, 4
 
 The UI and CLI MUST send typed specs and IDs, never SQL or formula text to execute.
 
-- **Done when:** `query_run_rejects_sql_and_runs_a_typed_view_spec`, `saved_views_filter_sort_group_and_page_without_sending_query_text_from_host`, `expressions_compile_with_stage_3_grammar_and_never_sql` pass.
+- **Done when:** `query_run_rejects_sql_and_runs_a_typed_view_spec`, `saved_views_filter_sort_group_and_page_without_sending_query_text_from_host`, `expressions_compile_with_stage_3_grammar_and_never_sql`, `a_board_keeps_equal_numbers_in_one_column_wherever_they_come_from` pass.
 - **Approval:** approved
 - **Basis:** INV-CORE-01
 - **Detail:** [Queries and views](spec/queries-and-views.md#expressions)

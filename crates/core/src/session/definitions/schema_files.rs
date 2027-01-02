@@ -137,10 +137,9 @@ impl VaultSession {
                     if file != format!("{id}.schema.json") || !safe_type_id(&id) {
                         return Err(Error::InvalidQuery(TYPE_NAME_RULE.into()));
                     }
-                    let directory =
-                        crate::layouts::ensure_app_directory(&self.shared.root, Some("schemas"))?;
+                    crate::layouts::ensure_app_directory(&self.shared.root, Some("schemas"))?;
                     let what = format!("the schema '{id}'");
-                    write_new_file(&path, &directory, &what, text.as_bytes())?;
+                    write_new_file(&path, &what, text.as_bytes())?;
                 }
                 Some(previous) => {
                     // Keep the file's line endings and its byte order mark.

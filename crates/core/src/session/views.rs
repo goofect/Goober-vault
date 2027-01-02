@@ -114,7 +114,7 @@ impl VaultSession {
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                     Err(source) => return Err(Error::Io { path, source }),
                 }
-                write_new_layout(&path, &directory, &request.id, &bytes)?;
+                write_new_file(&path, &format!("layout '{}'", request.id), &bytes)?;
             }
             Some(expected_hash) => {
                 self.replace_layout_bytes(&request.id, &path, expected_hash, &bytes)?;
@@ -321,7 +321,7 @@ impl VaultSession {
         let names = crate::layouts::layout_looks(&source).map_err(Error::InvalidQuery)?;
         let looks = self.copy_space_looks(&names)?;
         let bytes = copy(theme.as_deref(), &looks)?;
-        write_new_layout(&path, &directory, &request.new_id, &bytes)?;
+        write_new_file(&path, &format!("layout '{}'", request.new_id), &bytes)?;
         crate::layouts::read_layout(&self.shared.root, &request.new_id).map_err(Error::InvalidQuery)
     }
 
@@ -451,7 +451,7 @@ impl VaultSession {
             &crate::predicates::PredicateRegistry::load(&self.shared.root).unwrap_or_default(),
         );
         view.validate().map_err(Error::InvalidQuery)?;
-        let directory = saved_view_directory(&self.shared.root, true)?;
+        saved_view_directory(&self.shared.root, true)?;
         let path = crate::views::SavedViewSpec::path_in(&self.shared.root, &view.id)
             .map_err(Error::InvalidQuery)?;
         let bytes = serde_json::to_vec_pretty(&view)
@@ -467,53 +467,7 @@ impl VaultSession {
                         view.id
                     )));
                 }
-                let temporary = directory.join(format!(
-                    ".{}.{}.{}.tmp",
-                    view.id,
-                    std::process::id(),
-                    uuid::Uuid::new_v4()
-                ));
-                let result = (|| -> Result<()> {
-                    let mut file = OpenOptions::new()
-                        .write(true)
-                        .create_new(true)
-                        .open(&temporary)
-                        .map_err(|source| Error::Io {
-                            path: temporary.clone(),
-                            source,
-                        })?;
-                    file.write_all(&bytes).map_err(|source| Error::Io {
-                        path: temporary.clone(),
-                        source,
-                    })?;
-                    file.sync_all().map_err(|source| Error::Io {
-                        path: temporary.clone(),
-                        source,
-                    })?;
-                    fs::hard_link(&temporary, &path).map_err(|source| {
-                        if source.kind() == std::io::ErrorKind::AlreadyExists {
-                            Error::StalePlan(format!(
-                                "saved view '{}' was created by another writer",
-                                view.id
-                            ))
-                        } else {
-                            Error::Io {
-                                path: path.clone(),
-                                source,
-                            }
-                        }
-                    })?;
-                    #[cfg(unix)]
-                    fs::File::open(&directory)
-                        .and_then(|directory| directory.sync_all())
-                        .map_err(|source| Error::Io {
-                            path: directory.clone(),
-                            source,
-                        })?;
-                    Ok(())
-                })();
-                let _ = fs::remove_file(&temporary);
-                result?;
+                write_new_file(&path, &format!("saved view '{}'", view.id), &bytes)?;
             }
             Some(expected_hash) => {
                 let old_bytes = saved_view_file(&path)?;

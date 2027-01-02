@@ -427,11 +427,7 @@ where
                 )
                 .optional()?;
             let value = property.and_then(|(value_type, text, number, json)| {
-                if value_type == "number" {
-                    number.map(Value::Number)
-                } else {
-                    relation_property_value(&value_type, text, json)
-                }
+                stored_value(&value_type, text, number, json)
             });
             let value = match value {
                 Some(value) => Some(value),
@@ -453,6 +449,7 @@ where
             if let Some(value) = value {
                 let value = match value {
                     Value::String(value) => value,
+                    value if is_catalog_unset_value(&value) => continue,
                     value => value.to_string(),
                 };
                 values.push(format!("{key}: {value}"));

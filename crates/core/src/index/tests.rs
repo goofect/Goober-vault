@@ -2390,6 +2390,44 @@ fn promoted_links_respect_heading_scopes_and_skip_embeds_and_code() {
 }
 
 #[test]
+fn a_promotion_scope_uses_a_default_only_where_nothing_is_written() {
+    let dir = audit_vault(&[
+        (
+            ".notes-app/schemas/fixture.schema.json",
+            r#"{"$id":"fixture","x-notes":{"match":[{"folder":"**"}]},"properties":{
+                  "Status":{"type":"string","default":"open"}}}"#,
+        ),
+        (
+            ".notes-app/predicates.json",
+            r#"{"scoped":{"promote":[{"where":"property(\"Status\") == \"open\""}]}}"#,
+        ),
+        ("Target.md", "Target.\n"),
+        ("Alpha.md", "Nothing is written, [[Target]].\n"),
+        (
+            "Bravo.md",
+            "In another letter case [status:: done], [[Target]].\n",
+        ),
+        (
+            "Charlie.md",
+            "Two values [Status:: done] [Status:: later], [[Target]].\n",
+        ),
+    ]);
+    let vault = Vault::open(dir.path()).unwrap();
+    let (_index_dir, mut index) = index_for(&dir);
+    index.sync(&vault).unwrap();
+    let sources = index
+        .conn
+        .prepare("SELECT source_path FROM cached_promoted_edges ORDER BY source_path")
+        .unwrap()
+        .query_map([], |row| row.get::<_, String>(0))
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+    assert_eq!(sources, ["Alpha.md"]);
+    assert_promoted_edges_cache_matches_oracle(&index, &vault);
+}
+
+#[test]
 fn block_referrers_include_percent_encoded_markdown_fragments() {
     let dir = sample();
     fs::write(dir.path().join("Source.md"), "Source block ^block-a\n").unwrap();
@@ -2850,6 +2888,8 @@ fn oracle_promoted_edges(index: &Index, vault: &Vault) -> BTreeSet<PromotedEdge>
     let mut expected = BTreeSet::new();
     for (source, file_id, target_text, block_id, start, end, heading_path) in links {
         let mut properties = BTreeMap::new();
+        // A default fills in only for a key that nothing is written for, conflicted or not.
+        let mut written = BTreeSet::new();
         {
             let mut stmt = index
                 .conn
@@ -2873,6 +2913,7 @@ fn oracle_promoted_edges(index: &Index, vault: &Vault) -> BTreeSet<PromotedEdge>
                 .collect::<rusqlite::Result<Vec<_>>>()
                 .unwrap();
             for (key, value_type, text, number, json, conflicted) in rows {
+                written.insert(key.to_lowercase());
                 if !conflicted {
                     let value = property_value(&value_type, text, number, json);
                     properties.insert(key, FormulaValue::from_json(&value));
@@ -2895,7 +2936,7 @@ fn oracle_promoted_edges(index: &Index, vault: &Vault) -> BTreeSet<PromotedEdge>
                 .collect::<rusqlite::Result<Vec<_>>>()
                 .unwrap();
             for (key, json) in defaults {
-                if !properties.contains_key(&key)
+                if !written.contains(&key.to_lowercase())
                     && let Ok(value) = serde_json::from_str::<Value>(&json)
                 {
                     properties.insert(key, FormulaValue::from_json(&value));
@@ -4667,6 +4708,30 @@ fn alias_suggestion_labels_use_each_candidates_ordered_link_keys() {
 }
 
 #[test]
+fn a_shared_alias_label_shows_a_number_as_the_note_writes_it() {
+    let dir = audit_vault(&[
+        (
+            ".notes-app/schemas/fixture.schema.json",
+            r#"{"$id":"fixture","x-notes":{"match":[{"folder":"**"}]},"properties":{
+                  "link":{"type":"string","x-notes":{"kind":"link","disambiguate_by":["rank"]}}}}"#,
+        ),
+        ("Alpha.md", "---\nrank: 3\naliases: [Shared]\n---\n"),
+        ("Bravo.md", "---\nrank: 4.5\naliases: [Shared]\n---\n"),
+    ]);
+    let (_index_dir, mut index) = index_for(&dir);
+    index.sync(&Vault::open(dir.path()).unwrap()).unwrap();
+    let labels = index
+        .reader()
+        .unwrap()
+        .suggest_links("Shared", 10)
+        .unwrap()
+        .iter()
+        .map(|suggestion| serde_json::to_value(suggestion).unwrap()["label"].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(labels, ["Alpha — rank: 3", "Bravo — rank: 4.5"]);
+}
+
+#[test]
 fn ambiguous_bare_links_and_duplicate_aliases_are_diagnostics() {
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
@@ -5641,6 +5706,76 @@ fn catalog_unset_stops_inheritance_and_remove_resumes_it_in_views_and_cache() {
     );
 }
 
+/// The value and type of one property on a note, and the same one read at its first block.
+fn on_the_note_and_in_a_block(
+    index: &Index,
+    path: &str,
+    key: &str,
+) -> [(Option<Value>, PropertyType); 2] {
+    let reader = index.reader().unwrap();
+    let file_id: String = reader
+        .conn
+        .query_row("SELECT file_id FROM files WHERE path=?1", [path], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    let block_id = reader.blocks(path).unwrap().blocks[0]
+        .block
+        .block_id
+        .clone();
+    [
+        reader.note_properties(&file_id).unwrap(),
+        reader.effective_properties(&block_id).unwrap(),
+    ]
+    .map(|properties| {
+        let property = properties.into_iter().find(|p| p.key == key).unwrap();
+        (property.value, property.value_type)
+    })
+}
+
+#[test]
+fn a_field_without_a_type_reads_the_same_on_a_note_and_in_its_blocks() {
+    let dir = audit_vault(&[
+        (
+            ".notes-app/schemas/fixture.schema.json",
+            r#"{"$id":"fixture","x-notes":{"match":[{"folder":"**"}]},"properties":{
+                  "effort":{"x-notes":{"merge":"max"}},"size":{}}}"#,
+        ),
+        ("Alpha.md", "---\neffort: 3\nsize: 4\n---\nEntry.\n"),
+    ]);
+    let (_index_dir, mut index) = index_for(&dir);
+    index.sync(&Vault::open(dir.path()).unwrap()).unwrap();
+    for (key, value) in [("effort", 3), ("size", 4)] {
+        let [note, block] = on_the_note_and_in_a_block(&index, "Alpha.md", key);
+        assert_eq!(note, (Some(Value::from(value)), PropertyType::Number));
+        assert_eq!(note, block);
+    }
+}
+
+#[test]
+fn a_cleared_app_value_reads_as_no_value_on_a_note_and_in_its_blocks() {
+    let dir = audit_vault(&[
+        (
+            ".notes-app/schemas/fixture.schema.json",
+            r#"{"$id":"fixture","x-notes":{"match":[{"folder":"**"}]},"properties":{
+                  "status":{"type":"string","x-notes":{"storage":"app"}}}}"#,
+        ),
+        ("Alpha.md", "Entry.\n"),
+    ]);
+    let vault = Vault::open(dir.path()).unwrap();
+    let (_index_dir, mut index) = index_for(&dir);
+    let local = tempfile::tempdir().unwrap();
+    let catalog = Catalog::open(dir.path(), &local.path().join("device.json")).unwrap();
+    let file_id = catalog.ensure_note_identity("Alpha.md").unwrap();
+    catalog
+        .set_app_property(&file_id, "status", serde_json::json!({"unset":true}), &[])
+        .unwrap();
+    index.sync_with_catalog(&vault, &catalog).unwrap();
+    let [note, block] = on_the_note_and_in_a_block(&index, "Alpha.md", "status");
+    assert_eq!(note.0, None);
+    assert_eq!(note, block);
+}
+
 #[test]
 fn block_app_value_stays_orphaned_after_catalog_append_failure_and_identical_paste() {
     let vault_dir = tempfile::tempdir().unwrap();
@@ -6045,7 +6180,7 @@ fn authored_and_app_values_override_formulas_on_current_and_linked_notes() {
                 .iter()
                 .find(|property| property.key == key)
                 .unwrap();
-            assert_eq!(property.value, Some(Value::from(expected as f64)));
+            assert_eq!(property.value, Some(Value::from(expected)));
             assert!(property.diagnostics.iter().any(|diagnostic| {
                 diagnostic.code == "derived_authored_wins"
                     && diagnostic.severity == Some(DiagnosticSeverity::Info)
@@ -6092,7 +6227,7 @@ fn authored_and_app_values_override_formulas_on_current_and_linked_notes() {
         assert!(inherited.properties.iter().any(|property| {
             property.key == key
                 && property.inheritance_depth > 0
-                && property.value == Some(Value::from(expected))
+                && property.value == Some(Value::from(expected as i64))
                 && property.diagnostics.iter().any(|diagnostic| {
                     diagnostic.code == "derived_authored_wins"
                         && diagnostic.severity == Some(DiagnosticSeverity::Info)
@@ -9433,6 +9568,50 @@ fn board_columns_follow_the_declared_choices_whatever_the_row_order() {
         columns,
         [Some("open"), Some("doing"), Some("done"), Some("zed"), None]
     );
+}
+
+#[test]
+fn a_board_keeps_equal_numbers_in_one_column_wherever_they_come_from() {
+    let dir = audit_vault(&[
+        (
+            ".notes-app/schemas/fixture.schema.json",
+            r#"{"$id":"fixture","x-notes":{"match":[{"folder":"**"}]},"properties":{
+                  "rank":{"type":"number","default":3},
+                  "size":{"type":"number","x-notes":{"formula":"1 + 2"}}}}"#,
+        ),
+        (
+            ".notes-app/views/rank.json",
+            r#"{"id":"rank","name":"Rank","kind":"board","source":{"folder":"Group/**"},"group_by":"rank"}"#,
+        ),
+        (
+            ".notes-app/views/size.json",
+            r#"{"id":"size","name":"Size","kind":"board","source":{"folder":"Group/**"},"group_by":"size"}"#,
+        ),
+        ("Group/Alpha.md", "---\nrank: 3\nsize: 3\n---\n"),
+        ("Group/Bravo.md", "Entry.\n"),
+    ]);
+    let vault = Vault::open(dir.path()).unwrap();
+    let (_index_dir, mut index) = index_for(&dir);
+    index.sync(&vault).unwrap();
+    for id in ["rank", "size"] {
+        let result = index
+            .reader()
+            .unwrap()
+            .run_saved_view(
+                &vault,
+                &crate::views::SavedViewRequest {
+                    id: id.into(),
+                    focused_note: None,
+                    cursor: None,
+                    page_size: 100,
+                    today: "2026-12-07".into(),
+                    view: None,
+                    overrides: None,
+                },
+            )
+            .unwrap();
+        assert_eq!(result.groups.len(), 1, "{id}: {:?}", result.groups);
+    }
 }
 
 #[test]

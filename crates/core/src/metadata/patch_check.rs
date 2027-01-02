@@ -24,8 +24,7 @@ fn refused<T>(key: &str, what: &str) -> Result<T> {
 
 /// The front matter's YAML documents without `key`, or `None` when it does not parse.
 fn front_matter_without(source: &str, key: &str) -> Option<Vec<Yaml>> {
-    let lines = line_table(source);
-    let text = frontmatter_bounds(source, &lines).map_or("", |(start, end)| &source[start..end]);
+    let text = front_matter(source).map_or("", |(yaml, _)| &source[yaml]);
     let mut documents = crate::yaml::load(text).ok()?;
     if documents.is_empty() {
         documents.push(Yaml::Null);
