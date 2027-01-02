@@ -45,13 +45,42 @@
   /* A note names itself on its own page, so a space with only the note in it needs no tab either. */
   [data-part="main"] .dv-groupview:not([data-space-folded]):has([data-panel-kind="editor"]) > .dv-tabs-and-actions-container.dv-single-tab { display: none; }
   /* Buttons, headings and the drawn pieces say what they are, so they need no tab, and they fill a thin strip. */
-  .dv-groupview:not([data-space-folded]):has(> .dv-content-container :is([data-panel-kind="buttons"], [data-panel-kind="heading"], [data-panel-kind="text"], [data-panel-kind="picture"], [data-panel-kind="line"], [data-panel-kind="ornament"])) > .dv-tabs-and-actions-container.dv-single-tab { display: none; }
+  .dv-groupview:not([data-space-folded]):has(> .dv-content-container :is([data-panel-kind="buttons"], [data-panel-kind="heading"], [data-panel-kind="text"], [data-panel-kind="picture"], [data-panel-kind="line"], [data-panel-kind="ornament"], [data-panel-kind="label"], [data-panel-kind="property"], [data-panel-kind="path"], [data-panel-kind="surface"], [data-part="search-box"])) > .dv-tabs-and-actions-container.dv-single-tab { display: none; }
   [data-part="buttons"] { @apply flex h-full flex-wrap content-center items-center gap-1 overflow-auto px-2; }
   /* A strip of pictures starts at its top, in line with the bar over the note beside it. */
   [data-part="buttons"]:has(> .icon-button):not(:has(> button:not(.icon-button))) { @apply content-start p-1.5; }
   [data-part="buttons"] button:not(.icon-button) { min-height: var(--button-height); max-width: 100%; padding: 0 calc(2.5 * var(--space)); border: var(--border-width) solid var(--border-control); border-radius: var(--radius); background: transparent; color: inherit; font: inherit; }
   [data-part="buttons"] button:hover:not(:disabled), [data-part="buttons"] button[aria-pressed="true"] { background: var(--selection); }
   [data-part="buttons"] button:not(.icon-button):disabled { opacity: 0.55; }
+  /* One button alone, a toggle, a switch, a link, and a bar: the same buttons drawn another way (REQ-WRK-73). */
+  [data-part="buttons"][data-form="filled"] button:not(.icon-button) { border-color: transparent; background: var(--accent); color: var(--accent-contrast); font-weight: 600; }
+  [data-part="buttons"][data-form="filled"] button:not(.icon-button):hover:not(:disabled) { background: color-mix(in oklab, var(--accent) 88%, var(--text-primary)); }
+  [data-part="buttons"][data-form="toggle"] button[aria-pressed="true"] { border-color: transparent; background: color-mix(in oklab, var(--accent) 18%, transparent); color: var(--text-primary); }
+  [data-part="buttons"]:is([data-form="switch"], [data-form="link"]) button:not(.icon-button) { border: 0; padding-inline: var(--space); background: none; }
+  [data-part="buttons"] [role="switch"] { @apply inline-flex items-center gap-2; }
+  [data-part="buttons"] [role="switch"]::before { content: ""; flex: none; box-sizing: border-box; width: 32px; height: 18px; border: 3px solid transparent; border-radius: 9px; background: radial-gradient(circle closest-side, var(--surface-base) 96%, transparent) 0 50% / 12px 12px no-repeat padding-box, var(--text-secondary) border-box; transition: background-position var(--motion-slow) var(--motion-ease); }
+  [data-part="buttons"] [role="switch"][aria-checked="true"]::before { background-position: 100% 50%, 0 0; background-color: var(--accent); }
+  @media (forced-colors: active) { [data-part="buttons"] [role="switch"]::before { forced-color-adjust: none; } }
+  [data-part="buttons"][data-form="link"] button:not(.icon-button) { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+  [data-part="buttons"][data-form="bar"]:has(> .icon-button) { @apply content-center justify-center p-1; }
+  [data-bare] [data-part="buttons"][data-form="bar"] { @apply rounded-md border border-line bg-bg; }
+  [data-part="label"] { @apply m-0 flex h-full items-center overflow-hidden px-3 text-label text-fg-muted; }
+  [data-part="label"] > span { @apply min-w-0 truncate; }
+  [data-part="label"]:has(.moving) > span { overflow: visible; }
+  [data-part="label"][data-badge] > span { @apply rounded-full px-2 text-fg; background: var(--selection); line-height: calc(5 * var(--space)); }
+  [data-part="path"] { @apply flex h-full items-center overflow-hidden px-3 text-fg-muted; }
+  [data-part="path"] ol { @apply m-0 flex min-w-0 list-none p-0; }
+  [data-part="path"] li { @apply truncate whitespace-nowrap; }
+  [data-part="path"] li + li::before { content: "/"; @apply px-1.5; }
+  [data-part="path"] li[aria-current] { @apply text-fg; }
+  [data-part="path"] button { @apply cursor-pointer border-0 bg-transparent p-0; color: inherit; font: inherit; }
+  [data-part="path"] button:is(:hover, :focus-visible) { @apply text-fg underline; }
+  /* Too small to hold a button of the app beside their own; their look is set in the Layout editor. */
+  [data-floating]:has([data-part="label"], .record-field, [data-part="path"], [data-part="buttons"][data-form], [data-part="search-box"]) [data-part="pane-tools"] { display: none; }
+  [data-part="surface"] { @apply h-full w-full; }
+  [data-bare] [data-part="surface"] { box-sizing: border-box; border: var(--border-width) solid var(--border-subtle); border-radius: var(--radius); background: var(--surface-elevated); }
+  .side-panel[data-part="search-box"] { @apply justify-center; padding-block: 0; }
+  [data-part="search-found"] { @apply fixed m-0 overflow-auto rounded-md border border-line bg-bg p-2 text-fg; inset: auto; box-shadow: var(--shadow); }
   [data-part="heading"] { @apply m-0 flex h-full items-center overflow-hidden px-3; font-family: var(--font-heading); font-size: var(--display-size); font-weight: var(--heading-weight); text-transform: var(--heading-transform); line-height: 1.2; overflow-wrap: anywhere; }
   /* The dock draws the line between it and the note. */
   :is([data-part="dock"], .workspace-theme) .sidebar { border-right: 0; }

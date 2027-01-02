@@ -3,7 +3,7 @@
 
 import { commandListed, commands, commandsForCurrentWorkspace, keyLabelsForCommand, type Command } from "../../commands";
 import type { LayoutButton, LayoutMenuList } from "../../host";
-import { setState, state } from "../../state/vault";
+import { followLink, setState, state } from "../../state/vault";
 import { commandIcons } from "../commands/commandIcons";
 import { refreshExtensions } from "../extensions/registry";
 import { justDismissedOn, openMenu, type MenuItem } from "../file-tree/ContextMenu";
@@ -42,6 +42,9 @@ function one(entry: LayoutButton, registry: readonly Command[]): MenuItem {
       disabled: !spec,
       run: () => setState("activeLayoutId", entry.layout!),
     };
+  }
+  if (entry.note !== undefined) {
+    return { label: entry.label ?? (entry.note || "No note chosen"), disabled: !entry.note, run: () => void followLink(entry.note!) };
   }
   const id = entry.command!;
   const command = registry.find((each) => each.id === id);

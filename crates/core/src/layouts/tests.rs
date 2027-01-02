@@ -639,6 +639,58 @@ fn text_pictures_lines_and_ornaments_are_read_and_a_wrong_one_is_reported() {
 }
 
 #[test]
+fn small_pieces_are_read_and_a_form_of_another_kind_is_reported() {
+    let document = parse(json!({
+        "format": 2,
+        "id": "main",
+        "root": { "tabs": [
+            { "kind": "buttons", "form": "link", "items": [{ "note": "Alpha" }, { "note": "" }, { "note": "Alpha", "command": "new-note" }] },
+            { "kind": "search", "form": "field" },
+            { "kind": "label", "value": "notes", "text": "{} notes", "form": "badge" },
+            { "kind": "property", "property": "state", "form": "select", "options": ["open", "done"] },
+            { "kind": "path" },
+            { "kind": "surface" },
+            { "kind": "search", "form": "badge" },
+            { "kind": "path", "form": "filled" },
+            { "kind": "label", "value": "weather" },
+            { "kind": "property", "property": "state", "options": [1] }
+        ] }
+    }));
+    let LayoutNode::Tabs { panels, .. } = &document.spec.root else {
+        panic!("tabs");
+    };
+    assert_eq!(
+        panels
+            .iter()
+            .map(LayoutPanelEntry::kind)
+            .collect::<Vec<_>>(),
+        [
+            "buttons",
+            "search",
+            "label",
+            "property",
+            "path",
+            "surface",
+            "placeholder",
+            "placeholder",
+            "placeholder",
+            "placeholder"
+        ]
+    );
+    let LayoutPanelEntry::Buttons { items, form, .. } = &panels[0] else {
+        panic!("buttons");
+    };
+    assert_eq!(form, &Some(LayoutPieceForm::Link));
+    assert_eq!(items.len(), 2);
+    assert!(matches!(
+        &panels[3],
+        LayoutPanelEntry::Property { options, .. } if options == &["open", "done"]
+    ));
+    // The button that does two things, and the four that cannot be drawn.
+    assert_eq!(document.diagnostics.len(), 5);
+}
+
+#[test]
 fn a_piece_says_how_it_moves_and_a_motion_that_cannot_be_used_is_reported() {
     let document = parse(json!({
         "format": 2,

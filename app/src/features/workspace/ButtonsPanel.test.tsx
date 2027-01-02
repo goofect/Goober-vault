@@ -3,6 +3,7 @@ import { render } from "solid-js/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { commands } from "../../commands";
 import type { LayoutDocument } from "../../host";
+import { toggleDensity } from "../../state/appearance";
 import { setState, state } from "../../state/vault";
 import { closeArrange, toggleArrange } from "../arrange/arrangeState";
 import { ContextMenu } from "../file-tree/ContextMenu";
@@ -33,6 +34,29 @@ describe("buttons in a layout", () => {
     expect(gone.disabled).toBe(true);
     expect(gone.title).toBe('There is no command "gone" here.');
     expect(away.title).toBe('There is no layout "gone".');
+  });
+
+  it("is a switch for what a command turns on and off, and a link to a note", () => {
+    const run = vi.spyOn(commands.find(({ id }) => id === "toggle-density")!, "run").mockImplementation(toggleDensity);
+    root = document.createElement("div");
+    document.body.append(root);
+    dispose = render(() => <>
+      <ButtonsPanel form="switch" items={[{ command: "toggle-density" }, { command: "show-problems" }]} />
+      <ButtonsPanel form="toggle" items={[{ command: "toggle-density", label: "Closer" }]} />
+      <ButtonsPanel form="link" items={[{ note: "items/Alpha" }, { note: "" }]} />
+    </>, root);
+    const [compact, plain, closer, link, none] = root.querySelectorAll("button");
+    expect([compact.getAttribute("role"), compact.textContent, compact.getAttribute("aria-checked")]).toEqual(["switch", "Compact", "false"]);
+    // A command with nothing to be on or off stays a button.
+    expect(plain.getAttribute("role")).toBeNull();
+    expect([closer.textContent, closer.getAttribute("aria-pressed")]).toEqual(["Closer", "false"]);
+    compact.click();
+    expect(compact.getAttribute("aria-checked")).toBe("true");
+    expect(closer.getAttribute("aria-pressed")).toBe("true");
+    compact.click();
+    run.mockRestore();
+    expect([link.getAttribute("role"), link.textContent, link.disabled]).toEqual(["link", "items/Alpha", false]);
+    expect([none.textContent, none.disabled]).toEqual(["Choose a note in the Layout editor.", true]);
   });
 
   it("shows a picture, and says in words what it is", () => {

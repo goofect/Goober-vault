@@ -1,10 +1,10 @@
 import { createEffect, createMemo, createResource, createSignal, For, on, Show } from "solid-js";
-import { errorText, host, type PropertyInspector as PropertyInspectorData, type PropertyTarget } from "../../host";
+import { errorText, host, type EffectiveProperty, type PropertyInspector as PropertyInspectorData, type PropertyTarget } from "../../host";
 import { collectPaneDiagnostics } from "./paneDiagnostics";
 import { createFieldControls } from "./inspector/fieldControls";
 import { combined, controlGap, directAt, fieldPlacementFits, kept, localValue, severalLines, untypedField, type DirectInspectorRow, type TransitionListDraft } from "./inspector/model";
 import { PropertyRow } from "./inspector/PropertyRow";
-import { AddPropertySection, InheritedSection, NoteDiagnostics, RuleWarnings, ValueDiagnostics } from "./inspector/sections";
+import { AddPropertySection, InheritedSection, NoteDiagnostics, RuleWarnings, StepButtons, ValueDiagnostics } from "./inspector/sections";
 import { createTransitions } from "./inspector/transitions";
 import type { Inspector, Props } from "./inspector/types";
 import { createWrites } from "./inspector/writes";
@@ -120,8 +120,22 @@ export function PropertyInspector(props: Props) {
       return [];
     }).concat(untyped);
   };
+  /** The one property asked for, whether or not the note has it yet. */
+  const onlyRow = ({ key, form, options }: NonNullable<Props["only"]>): DirectInspectorRow[] => {
+    const snapshot = data();
+    if (!snapshot) return [];
+    const has = directRows().find((row) => row.field.key === key);
+    const declared = snapshot.fields.find((field) => field.key === key);
+    if (declared) return [has ?? { field: declared, value: undefined, slot: true, readonly: declared.computed }];
+    if (has?.readonly) return [has];
+    const kinds = { text: "text", select: "text", number: "number", date: "date", checkbox: "boolean" } as const;
+    const value_type = kinds[form as keyof typeof kinds] ?? has?.field.value_type ?? "text";
+    const field = { ...untypedField({ key, value_type } as EffectiveProperty), enum_values: form === "select" ? [...options] : [] };
+    // An empty box to tick says no, so it needs no "Choose".
+    return [{ field, value: has?.value, slot: !has && value_type !== "boolean" }];
+  };
   // A row is rebuilt only when its shape changes; a list row, also when its items do.
-  const rows = createMemo(() => new Map(directRows().map((row) => [
+  const rows = createMemo(() => new Map((props.only ? onlyRow(props.only) : directRows()).map((row) => [
     JSON.stringify([row.field, row.slot, row.readonly, data()?.target, row.field.value_type === "list" ? row.value?.value : [severalLines(row.value?.value), controlGap(row.field, row.value?.value)]]),
     row,
   ])));
@@ -150,6 +164,7 @@ export function PropertyInspector(props: Props) {
 
   return (
     <section class="property-inspector" aria-label="Property inspector">
+      <Show when={!props.only}>
       <header class="property-inspector-head">
         <nav aria-label="Property scope">
           <Show when={data()} fallback={<span class="property-inspector-muted">{loaded.loading ? "Loading…" : "Unavailable"}</span>}>
@@ -168,11 +183,12 @@ export function PropertyInspector(props: Props) {
           </Show>
         </nav>
       </header>
+      </Show>
 
       <Show when={data()}>
         {(snapshot) => (
           <>
-            <Show when={directRows().some((row) => row.slot)}>
+            <Show when={!props.only && directRows().some((row) => row.slot)}>
               <button
                 class="property-inspector-fill"
                 aria-label="Fill in properties"
@@ -185,8 +201,13 @@ export function PropertyInspector(props: Props) {
               )}</For>
             </div>
 
+            <Show when={props.only?.form === "number" && [...rows().values()][0]}>{(row) => (
+              <StepButtons disabled={props.disabled()} step={(by) => void writes.writeField(row().field, row().value, (Number(row().value?.value) || 0) + by, snapshot().target)} />
+            )}</Show>
+
             <Show when={props.compact && rows().size === 0}><p class="property-inspector-muted property-inspector-none">No properties yet.</p></Show>
 
+            <Show when={!props.only}>
             <TransitionSection snapshot={snapshot()} />
 
             <ValueDiagnostics diagnostics={propertyDiagnostics()} scrolls={props.scrolls} />
@@ -198,6 +219,7 @@ export function PropertyInspector(props: Props) {
             <RuleWarnings failures={ruleFailures()} />
 
             <NoteDiagnostics snapshot={snapshot()} scrolls={props.scrolls} />
+            </Show>
           </>
         )}
       </Show>

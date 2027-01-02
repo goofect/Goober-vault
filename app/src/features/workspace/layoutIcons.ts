@@ -3,7 +3,7 @@
 
 import type { Component } from "solid-js";
 import {
-  AlertIcon, ArrangeIcon, BackupIcon, CommandsIcon, DarkLightIcon, ExportIcon, FilesIcon, FolderIcon, GoToNoteIcon, GraphicIcon, ImportIcon,
+  AlertIcon, ArrangeIcon, BackIcon, BackupIcon, CommandsIcon, DarkLightIcon, ExportIcon, FilesIcon, FolderIcon, ForwardIcon, GoToNoteIcon, GraphicIcon, ImportIcon,
   LibraryIcon, LinkIcon, MoreIcon, NewFolderIcon, NewNoteIcon, NoteIcon, OutlineIcon, PlusIcon, PropertiesIcon, RelationsIcon, SearchIcon,
   SettingsIcon, SidebarIcon, StyleIcon, TableViewIcon, TagIcon, TrashIcon,
 } from "../icons";
@@ -18,6 +18,8 @@ export const LAYOUT_ICONS: Readonly<Record<string, Component<{ "aria-hidden"?: "
   trash: TrashIcon,
   layout: ArrangeIcon,
   settings: SettingsIcon,
+  back: BackIcon,
+  forward: ForwardIcon,
   more: MoreIcon,
   plus: PlusIcon,
   "new-note": NewNoteIcon,

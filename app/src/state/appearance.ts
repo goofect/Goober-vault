@@ -32,6 +32,12 @@ export function showsDark(): boolean {
   return chosen ? chosen === "dark" : systemIsDark();
 }
 
+/** Whether compact density is on. Followed by an effect in the same way. */
+export function showsCompact(): boolean {
+  appearanceVersion();
+  return document.documentElement.dataset.density === "compact";
+}
+
 function keep(key: string, value: string | null) {
   if (value === null) localStorage.removeItem(key);
   else localStorage.setItem(key, value);

@@ -6,6 +6,10 @@ const [filled, setFilled] = createSignal<{ areaId: string; groupId: string } | n
 export const filledSpace = filled;
 export const setFilledSpace = setFilled;
 
+/** Which sides of the window are open now. One that the layout does not have is left out. */
+const [sideShown, setSideShown] = createSignal<Readonly<Partial<Record<"left" | "right" | "bottom" | "top", boolean>>>>({});
+export { setSideShown, sideShown };
+
 /** Folds the dock on that side of the window to its strip, or opens it. */
 export function toggleSide(side: "left" | "right" | "bottom") {
   window.dispatchEvent(new CustomEvent("workspace:side", { detail: { side } }));

@@ -2612,7 +2612,7 @@ The Layout editor MUST offer a few other arrangements of the window, each drawn 
 
 #### REQ-WRK-71: A piece can move, from parts that combine
 
-A `heading`, `text`, `picture`, `line` or `ornament` panel MAY say how it moves: what moves one after another, when, and what is then different from the way it rests. The app MUST offer these as parts that combine, and a few named starting points made of the same parts. It MUST NOT ship finished effects that cannot be taken apart.
+A `heading`, `text`, `label`, `picture`, `line` or `ornament` panel MAY say how it moves: what moves one after another, when, and what is then different from the way it rests. The app MUST offer these as parts that combine, and a few named starting points made of the same parts. It MUST NOT ship finished effects that cannot be taken apart.
 
 - Everything that moves MUST be at rest while the system asks for less motion and the motion guard is on (`REQ-WRK-37`), with its words readable.
 - Nothing in a note, and nothing that is typed in, moves.
@@ -2633,6 +2633,21 @@ A piece that moves MAY stand on a path as large as the piece: a row, a column, a
 - **Approval:** provisional
 - **Basis:** INV-OPEN-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#motion)
+
+#### REQ-WRK-73: Small pieces show one thing, and combine
+
+A layout MAY hold pieces smaller than a list or a note: a `label` that tells one thing the app knows, one `property` of the open note, the `path` of the open note, the search box alone, an empty `surface`, and `buttons` drawn as one filled button, as toggles, as switches, as links to notes or as a bar. Each MUST work in any space and beside any other piece.
+
+- A property piece MUST be edited in the same way, and be saved and undone in the same way, as in the list of them all. What a type declares for the property MUST come before what the piece says of it.
+- The app MUST NOT name a property, a value or a note of its own in one.
+- A switch and a toggle MUST say to a screen reader whether they are on, and a command with nothing to be on or off MUST stay a plain button.
+- A piece with nothing chosen yet MUST say what to choose, and where.
+- A file written before these forms existed MUST read as it did.
+
+- **Done when:** `small_pieces_are_read_and_a_form_of_another_kind_is_reported`, `layouts_schema_accepts_unbound_builtin_panels_and_rejects_dead_bindings`, `SmallPieces.test.tsx`, "is a switch for what a command turns on and off, and a link to a note" in `ButtonsPanel.test.tsx` and "adds the small pieces, and turns one into another of its kind" in `Arrange.test.tsx` pass.
+- **Approval:** provisional
+- **Basis:** INV-OPEN-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#small-pieces)
 
 ### EXT: Extensions and CLI
 

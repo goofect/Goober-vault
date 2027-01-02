@@ -3,10 +3,14 @@ import type { LayoutMenuList } from "./LayoutMenuList";
 
 /**
  * One button, or one entry of a button's menu. It holds exactly one of a command ID, a layout
- * ID, a menu and a list. A menu is only for a button and a list only for an entry, so menus do
+ * ID, a note, a menu and a list. A menu is only for a button and a list only for an entry, so menus do
  * not nest. Whether what it names exists is for the UI to say, since only it knows every command.
  */
 export type LayoutButton = { label?: string, command?: string, layout?: string,
+/**
+ * A note, as a link in a note would name it. Empty until one is chosen.
+ */
+note?: string,
 /**
  * What pressing the button offers, in order.
  */

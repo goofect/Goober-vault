@@ -1,11 +1,11 @@
 // What a heading says, what the buttons in a space do (REQ-WRK-32), what a drawn piece shows
 // (REQ-WRK-44), and where notes keep their properties (REQ-WRK-41).
 
-import { For, Match, Switch } from "solid-js";
-import type { LayoutLine, NotePropertiesPlace } from "../../host";
+import { createResource, For, Match, Show, Switch } from "solid-js";
+import { host, type LayoutLabelValue, type LayoutLine, type NotePropertiesPlace } from "../../host";
 import { SIDEBAR_BUTTONS } from "../sidebar/sidebarState";
 import type { Item } from "./arrangeTree";
-import { ORNAMENTS } from "./contents";
+import { formsOf, ORNAMENTS } from "./contents";
 import { ButtonList } from "./Entries";
 import { ColorField } from "../looks/ColorField";
 import { NumberField } from "../looks/NumberField";
@@ -66,7 +66,17 @@ export function PieceEditor(props: { item: Item; change: (panel: Panel) => void 
         <ButtonList item={props.item} change={props.change} member="menu" legend="Menu on the folder's name" unset={FOLDER_MENU} />
       </Match>
       <Match when={props.item.panel.kind === "buttons"}>
+        <FormChoice panel={props.item.panel} change={props.change} />
         <ButtonList item={props.item} change={props.change} />
+      </Match>
+      <Match when={props.item.panel.kind === "search"}>
+        <FormChoice panel={props.item.panel} change={props.change} />
+      </Match>
+      <Match when={props.item.panel.kind === "label"}>
+        <LabelOptions panel={props.item.panel} change={props.change} />
+      </Match>
+      <Match when={props.item.panel.kind === "property"}>
+        <PropertyOptions panel={props.item.panel} change={props.change} />
       </Match>
       <Match when={props.item.panel.kind === "editor"}>
         <PropertiesPlace item={props.item} change={props.change} />
@@ -81,6 +91,85 @@ const without = (panel: Panel, member: string, value: unknown): Panel => {
   const { [member]: _before, ...rest } = panel;
   return value === undefined ? rest : { ...rest, [member]: value };
 };
+
+/** The other pieces that the same thing can be drawn as. */
+function FormChoice(props: { panel: Panel; change: (panel: Panel) => void }) {
+  return (
+    <label class="arrange-field">
+      <span>Shown as</span>
+      <select onChange={(event) => props.change(without(props.panel, "form", event.currentTarget.value || undefined))}>
+        <For each={formsOf(props.panel.kind)}>{({ label, form }) => <option value={form ?? ""} selected={props.panel.form === form}>{label}</option>}</For>
+      </select>
+    </label>
+  );
+}
+
+/** The name of a property, offering those the folder's notes have. */
+function PropertyName(props: { panel: Panel; change: (panel: Panel) => void }) {
+  const [keys] = createResource(() => host.propertyKeys().then((known) => known.map(({ key }) => key)).catch(() => [] as string[]), { initialValue: [] });
+  return (
+    <label class="arrange-field">
+      <span>Property</span>
+      <input
+        type="text" list="arrange-properties" autocomplete="off"
+        value={typeof props.panel.property === "string" ? props.panel.property : ""}
+        onChange={(event) => props.change({ ...props.panel, property: event.currentTarget.value.trim() })}
+      />
+      <datalist id="arrange-properties"><For each={keys()}>{(key) => <option value={key} />}</For></datalist>
+    </label>
+  );
+}
+
+const VALUES: ReadonlyArray<{ value: LayoutLabelValue | ""; label: string }> = [
+  { value: "", label: "Only the words" },
+  { value: "notes", label: "How many notes there are" },
+  { value: "problems", label: "How many problems there are" },
+  { value: "note", label: "The open note's name" },
+  { value: "folder", label: "The open note's folder" },
+  { value: "property", label: "A property of the open note" },
+];
+
+function LabelOptions(props: { panel: Panel; change: (panel: Panel) => void }) {
+  return (
+    <>
+      <FormChoice panel={props.panel} change={props.change} />
+      <label class="arrange-field">
+        <span>What it tells</span>
+        <select onChange={(event) => props.change(without(props.panel, "value", event.currentTarget.value || undefined))}>
+          <For each={VALUES}>{({ value, label }) => <option value={value} selected={(props.panel.value ?? "") === value}>{label}</option>}</For>
+        </select>
+      </label>
+      <Show when={props.panel.value === "property"}><PropertyName panel={props.panel} change={props.change} /></Show>
+      <label class="arrange-field">
+        <span>Words{props.panel.value === undefined ? "" : ", with {} where the value goes"}</span>
+        <input
+          type="text"
+          value={typeof props.panel.text === "string" ? props.panel.text : ""}
+          onChange={(event) => props.change(without(props.panel, "text", event.currentTarget.value || undefined))}
+        />
+      </label>
+    </>
+  );
+}
+
+function PropertyOptions(props: { panel: Panel; change: (panel: Panel) => void }) {
+  return (
+    <>
+      <PropertyName panel={props.panel} change={props.change} />
+      <FormChoice panel={props.panel} change={props.change} />
+      <Show when={props.panel.form === "select"}>
+        <label class="arrange-field">
+          <span>Choices, one on each line</span>
+          <textarea
+            rows={3}
+            value={Array.isArray(props.panel.options) ? props.panel.options.join("\n") : ""}
+            onChange={(event) => props.change({ ...props.panel, options: event.currentTarget.value.split("\n").map((each) => each.trim()).filter(Boolean) })}
+          />
+        </label>
+      </Show>
+    </>
+  );
+}
 
 const ownColor = () => getComputedStyle(document.documentElement).getPropertyValue("--border-subtle").trim();
 

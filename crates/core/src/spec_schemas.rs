@@ -461,6 +461,12 @@ fn layouts_schema_accepts_unbound_builtin_panels_and_rejects_dead_bindings() {
                     { "kind": "trash" },
                     { "kind": "buttons", "items": [{ "label": "Add", "command": "new-note" }, { "layout": "alpha" }] },
                     { "kind": "heading", "text": "Alpha" },
+                    { "kind": "buttons", "form": "link", "items": [{ "note": "Alpha" }] },
+                    { "kind": "search", "form": "field" },
+                    { "kind": "label", "value": "property", "property": "state", "form": "badge" },
+                    { "kind": "property", "property": "state", "form": "select", "options": ["open"] },
+                    { "kind": "path" },
+                    { "kind": "surface" },
                     { "kind": "editor", "properties": "strip" },
                     { "kind": "record" },
                     { "kind": "list", "source": { "folder": "/" } },
@@ -497,6 +503,14 @@ fn layouts_schema_accepts_unbound_builtin_panels_and_rejects_dead_bindings() {
         "root": { "tabs": [{ "kind": "editor", "properties": "elsewhere" }] }
     });
     assert!(!errors("layouts", &nowhere).is_empty());
+
+    for kind in ["tags", "search", "label", "property", "buttons"] {
+        let other = serde_json::json!({
+            "id": "main",
+            "root": { "tabs": [{ "kind": kind, "form": "other" }] }
+        });
+        assert!(!errors("layouts", &other).is_empty(), "{kind}");
+    }
 }
 
 /// Writes every Appendix B example into a vault at its own path and loads it with the parsers

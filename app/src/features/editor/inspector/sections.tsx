@@ -1,6 +1,7 @@
 import { For, Show } from "solid-js";
 import type { EffectiveProperty, PropertyInspector as PropertyInspectorData } from "../../../host";
-import { PlusIcon } from "../../icons";
+import { MinusIcon, PlusIcon } from "../../icons";
+import { IconButton } from "../../icons/IconButton";
 import { AddPropertyForm } from "../AddPropertyForm";
 import { diagnosticSeverityLabel, type PaneDiagnostic } from "../paneDiagnostics";
 import { plainLinks } from "../properties";
@@ -148,5 +149,15 @@ export function NoteDiagnostics(componentProps: { snapshot: PropertyInspectorDat
           <For each={componentProps.snapshot.diagnostics}>{(diagnostic) => <li>{diagnostic.message}</li>}</For>
         </ul>
       </Show>
+  );
+}
+
+/** One less, and one more. */
+export function StepButtons(props: { disabled: boolean; step: (by: number) => void }) {
+  return (
+    <span class="property-inspector-steps">
+      <IconButton label="One less" icon={MinusIcon} disabled={props.disabled} press={() => props.step(-1)} />
+      <IconButton label="One more" icon={PlusIcon} disabled={props.disabled} press={() => props.step(1)} />
+    </span>
   );
 }

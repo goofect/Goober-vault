@@ -52,7 +52,7 @@ interface Holding {
 }
 
 /** Pieces that are drawn: they have no tab, and nothing to follow. */
-const DRAWN = ["heading", "text", "picture", "line", "ornament", "buttons"];
+const DRAWN = ["heading", "text", "picture", "line", "ornament", "buttons", "label", "property", "path", "surface"];
 const CAN_FOLLOW = ["editor", "record", "list", "table", "board", "tree"];
 
 /** What a panel's tab says, and whether it shows the note in focus. A panel pinned to one note

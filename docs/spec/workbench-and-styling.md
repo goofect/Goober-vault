@@ -37,9 +37,9 @@ A list that cannot be read, such as the tags or the notes in "Go to note", says 
 { "kind": "heading", "text": "Alpha" }
 ```
 
-A button has one of a `command`, by its ID in the command registry, a `layout`, by its ID, and a `menu`. Without a `label` it shows the name of what it does. One whose command or layout is not there is shown but cannot be pressed, and says why. While the Layout editor is open none can be pressed, on the status bar as elsewhere. An item with none of them, or with more than one, is left out and reported as `layout_button_invalid`. Alone in a space, neither piece shows a tab. In the Layout editor these are the pieces [ButtonGroup and Heading](#pieces), filled in behind "More".
+A button has one of a `command`, by its ID in the command registry, a `layout`, by its ID, a `note`, named as a link in a note would name it, and a `menu`. Without a `label` it shows the name of what it does. One whose command or layout is not there is shown but cannot be pressed, and says why. While the Layout editor is open none can be pressed, on the status bar as elsewhere. An item with none of them, or with more than one, is left out and reported as `layout_button_invalid`. Alone in a space, neither piece shows a tab. In the Layout editor these are the pieces [ButtonGroup and Heading](#pieces), filled in behind "More".
 
-An `icon` shows a picture in place of the words, which are then its name on hover and for a screen reader: `go-to-note`, `search`, `commands`, `views`, `library`, `problems`, `trash`, `layout`, `settings`, `more`, `plus`, `new-note`, `new-folder`, `note`, `files`, `folder`, `tags`, `outline`, `links`, `relations`, `properties`, `style`, `sidebar`, `light`, `backup`, `import`, `export` or `sparkle`. A name this version does not know leaves the words. A space that holds only pictures starts at its top, so a narrow one is a strip of icons.
+An `icon` shows a picture in place of the words, which are then its name on hover and for a screen reader: `go-to-note`, `search`, `commands`, `views`, `library`, `problems`, `trash`, `layout`, `settings`, `back`, `forward`, `more`, `plus`, `new-note`, `new-folder`, `note`, `files`, `folder`, `tags`, `outline`, `links`, `relations`, `properties`, `style`, `sidebar`, `light`, `backup`, `import`, `export` or `sparkle`. A name this version does not know leaves the words. A space that holds only pictures starts at its top, so a narrow one is a strip of icons.
 
 ```json
 { "kind": "buttons", "items": [{ "icon": "layout", "label": "Layout", "menu": [
@@ -47,7 +47,7 @@ An `icon` shows a picture in place of the words, which are then its name on hove
 ] }] }
 ```
 
-An entry of a `menu` has a `command`, a `layout` or a `list`, and may have a `label`. `line: true` draws a line above it. A `list` stands for what there is now: `views` for the saved views, `layouts` for the built-in layout and the folder's own, `extensions` for the commands extensions add. A menu opens no other menu. An entry that cannot be used now is shown dimmed. A bad entry makes the button that holds it invalid.
+An entry of a `menu` has a `command`, a `layout`, a `note` or a `list`, and may have a `label`. `line: true` draws a line above it. A `list` stands for what there is now: `views` for the saved views, `layouts` for the built-in layout and the folder's own, `extensions` for the commands extensions add. A menu opens no other menu. An entry that cannot be used now is shown dimmed. A bad entry makes the button that holds it invalid.
 
 An `editor` panel may carry a `menu` too: what the last button of the bar over its notes opens. Whatever is chosen there is done to that note. `[]` leaves the button out.
 
@@ -85,6 +85,29 @@ A dock may carry `size`, its share of the window from 0.02 to 0.9. Without one i
 **Names for your CSS.** A space, a dock or a floating piece may carry `hooks`, such as `"hooks": ["alpha"]`, with up to eight names, each a lowercase letter and then up to 31 lowercase letters, digits and hyphens (`REQ-WRK-64`). Each shows as `data-hook` on what carries it, for the [free-form CSS](../free-form-css.md#18-hooks-contract). A name that cannot be used is reported as `layout_hooks_invalid` and left out. The app gives no name a meaning. In the Layout editor, "CSS names" behind "More" has a box for them, separated by spaces or commas; a list with a name that cannot be used changes nothing. A dock's names are those of the space that shows it.
 
 **Keeping a size.** A space or a dock may carry `keep`, such as `"keep": { "width": 240 }`, with a width, a height, or both, from 20 to 10,000 pixels (`REQ-WRK-29`). When the window changes size, it keeps that and the others share the rest in their own proportion. A width kept by one space holds for the whole column it is in, and a height for the whole row. It gives way only when a space that stretches would get under 100 pixels, or when every space in the row keeps its size. A dock uses the direction it is sized in, takes at most half the window, and `keep` goes before `size`. A value that cannot be used is reported as `layout_keep_invalid`, and the space stretches. Dragging a space that keeps its size stores the new pixels in this device's `kept_sizes`.
+
+### Small pieces
+
+Some pieces show one thing (`REQ-WRK-73`). A `form` says how a piece is drawn where its kind has more than one way:
+
+```json
+{ "kind": "buttons", "form": "switch", "items": [{ "command": "toggle-density" }] }
+{ "kind": "label", "value": "notes", "text": "{} in this folder", "form": "badge" }
+{ "kind": "property", "property": "alpha", "form": "select", "options": ["one", "two"] }
+```
+
+| `kind` | `form` | What it is |
+| --- | --- | --- |
+| `buttons` | `filled` | Buttons in the accent color |
+| `buttons` | `toggle`, `switch` | Commands that turn something on and off, drawn pressed or as a switch while it is on: `toggle-theme`, `toggle-density`, `side.left`, `side.right`, `side.bottom`, `layout.note_bar` and `view.background.toggle`. Without a `label` each has the word for what it turns. Any other command stays a plain button |
+| `buttons` | `link`, `bar` | Buttons drawn as links, or as one bar |
+| `search` | `field` | The search box alone. What it finds shows over the window while the box or a result has the focus |
+| `label` | `badge`, or none | A few words. `value` is `notes` or `problems`, which are counts, `note` or `folder`, which are about the open note, or `property`, with the name of one in `property`. `{}` in `text` stands for the value. Without a `text` the value shows with its own words, and without a `value` only the text does |
+| `property` | `text`, `number`, `date`, `select`, `checkbox` | One property of the open note, saved and undone as in the `record` panel. A property the note does not have yet shows an empty box. What a type declares for it comes first. Where no type does, `form` is the box, and `options` are the choices of a `select` |
+| `path` | | The folders of the open note and its name. A folder is a button while the Files panel is on screen, and shows itself there |
+| `surface` | | An empty card, for other pieces to stand on |
+
+A form of another kind shows the panel as unavailable. Alone in a space, none of them shows a tab. A `label` can move as a text does.
 
 ### Floating pieces
 
@@ -175,17 +198,17 @@ With the keyboard, Tab reaches every space, piece and line in the order they are
 
 ### Pieces
 
-Each piece has one name, one word as component libraries write it, with a small drawing of it over the name (`REQ-WRK-69`). "Add" shows six of them, and "More pieces" shows all, in groups, with a search that also finds a piece by its group and by the word on its tab. A file keeps the `kind` it always had.
+Each piece has one name, one word as component libraries write it, with a small drawing of it over the name (`REQ-WRK-69`). "Add" shows six of them, and "More pieces" shows all, in groups, with a search that also finds a piece by its group and by the word on its tab. A file keeps the `kind` it always had, and a [`form`](#small-pieces) where one kind has several names. "Shown as", behind "More", turns a piece into another of its kind.
 
 | Group | Name | `kind` |
 | --- | --- | --- |
-| Typography | Heading, Text | `heading`, `text` |
-| Buttons | ButtonGroup | `buttons` |
-| Fields | PropertyForm | `record` |
-| Navigation | FileTree, OutlineTree, SearchList | `file_tree`, `outline`, `search` |
+| Typography | Heading, Text, Label | `heading`, `text`, `label` |
+| Buttons | ButtonGroup, Button, ToggleButton | `buttons`, with `filled` and `toggle` |
+| Fields | SearchField, TextField, NumberField, DateField, Select, Checkbox, Switch, PropertyForm | `search` with `field`, `property` with each of its forms, `buttons` with `switch`, `record` |
+| Navigation | FileTree, OutlineTree, Breadcrumbs, Link, SearchList | `file_tree`, `outline`, `path`, `buttons` with `link`, `search` |
 | Collections | TagGroup, LinkList, RelationList, ProblemList, TrashList | `tags`, `links`, `relations`, `diagnostics`, `trash` |
-| Data display | NoteEditor | `editor` |
-| Layout | Separator | `line` |
+| Data display | NoteEditor, Badge | `editor`, `label` with `badge` |
+| Layout | Surface, Toolbar, Separator | `surface`, `buttons` with `bar`, `line` |
 | Media | Image, Shape | `picture`, `ornament` |
 | Your views | Each saved view, by its own name | `list`, `table`, `board`, `tree`, `canvas` |
 
@@ -195,7 +218,7 @@ Each piece has one name, one word as component libraries write it, with a small 
 
 ### Motion
 
-Words, pictures, lines and ornaments can move (`REQ-WRK-71`). A panel says how in `motion`:
+Words, labels, pictures, lines and ornaments can move (`REQ-WRK-71`). A panel says how in `motion`:
 
 ```json
 { "kind": "heading", "text": "Alpha", "motion": {
