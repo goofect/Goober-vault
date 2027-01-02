@@ -73,8 +73,8 @@ export function ConceptCardDialog() {
                 <For each={card.mappings}>{(mapping) => <Row card={card} mapping={mapping} />}</For>
               </ul>
             </Show>
-            <For each={card.problems}>{(problem) => <p class="definition-error">{problem}</p>}</For>
-            <div class="definition-actions">
+            <For each={card.problems}>{(problem) => <p class="dialog-error">{problem}</p>}</For>
+            <div class="dialog-actions">
               <button type="button" onClick={() => dialog.close()}>Close</button>
             </div>
           </>

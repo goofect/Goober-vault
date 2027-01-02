@@ -214,8 +214,8 @@ export function NewConceptDialog() {
         <Show when={found() && found()!.free_id !== found()!.id}>
           <p class="definition-help">A new one is saved with the ID {found()!.free_id}.</p>
         </Show>
-        <Show when={error()}><p class="definition-error" role="alert">{error()}</p></Show>
-        <div class="definition-actions">
+        <Show when={error()}><p class="dialog-error" role="alert">{error()}</p></Show>
+        <div class="dialog-actions">
           <button type="button" disabled={saving()} onClick={close}>Cancel</button>
           <button type="submit" disabled={saving() || scheme() === null}>
             {found()?.matches.length ? "Make a separate one" : "Add concept"}

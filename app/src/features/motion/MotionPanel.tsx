@@ -99,18 +99,19 @@ export function MotionPanel(props: {
   };
   onMount(() => { if (props.byKey) panel.querySelector<HTMLElement>("button[aria-pressed='true'], button")?.focus({ preventScroll: true }); });
 
+  const shape = () => <OrnamentPiece ornament="sparkle" />;
   const card = (look: MotionLook | null) => {
     const [turn, setTurn] = createSignal(1);
     const again = () => setTurn((now) => now + 1);
     return (
       <button type="button" class="look-card" aria-pressed={look ? chosen() === look : !props.motion} onPointerEnter={again} onFocus={(event) => { if (event.currentTarget.matches(":focus-visible")) again(); }} onClick={() => props.change(look?.motion ?? null)}>
         <span class="piece-preview motion-preview" aria-hidden="true">
-          <Show when={look} fallback={<span>Alpha</span>}>
+          <Show when={look} fallback={props.words ? <span>Alpha</span> : <span class="motion-shape">{shape()}</span>}>
             {(shown) => (
               <Show when={turn()} keyed>
                 {(_turn) => props.words
                   ? <Moving motion={shown().motion} text="Alpha" />
-                  : <span class="motion-shape"><Moving motion={shown().motion} draw={() => <OrnamentPiece ornament="sparkle" />} /></span>}
+                  : <span class="motion-shape"><Moving motion={shown().motion} draw={shape} /></span>}
               </Show>
             )}
           </Show>

@@ -1,8 +1,8 @@
-import { createEffect, createMemo, createSignal, For, on, Show, onMount } from "solid-js";
-import { createVirtualizer, defaultRangeExtractor } from "@tanstack/solid-virtual";
+import { createEffect, createMemo, For, on, Show } from "solid-js";
 import type { QueryRow, SavedViewSpec } from "../../host";
 import { onAppearanceChange } from "../../state/appearance";
 import { ruleStyleTags, ruleStyleVariables } from "../rules";
+import { createRowList, rowHeightToken } from "./rowList";
 import { besideName, fieldLabel, fieldValue, fileName, folderName } from "./viewField";
 import { PanelNotice } from "../states/PanelNotice";
 
@@ -16,93 +16,34 @@ export function QueryList(props: {
   rows: readonly QueryRow[];
   onOpenEntry?: (row: QueryRow, event?: MouseEvent | KeyboardEvent) => void;
 }) {
-  // A signal, so the virtualizer moves to each new scroller: it comes and goes with the rows.
-  // Set once mounted: before that the element belongs to no window and cannot be observed.
-  const [scroller, setScroller] = createSignal<HTMLDivElement>();
   const listId = `query-list-${++nextListId}`;
-  const [focusedEntityId, setFocusedEntityId] = createSignal<string | null>(null);
-  let lastFocusedIndex = 0;
-
-  const focusedIndex = createMemo(() => {
-    const active = focusedEntityId();
-    return active ? props.rows.findIndex((row) => row.entity_id === active) : -1;
-  });
-  const rowHeight = () => Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--list-row-height"));
-  const virtual = createVirtualizer({
-    get count() { return props.rows.length; },
-    getScrollElement: () => scroller() ?? null,
-    estimateSize: rowHeight,
+  const rowHeight = () => rowHeightToken("--list-row-height");
+  const list = createRowList({
+    count: () => props.rows.length,
+    keyAt: (index) => props.rows[index]?.entity_id,
+    rowHeight,
     // Rows grow to hold their fields; an element with no layout yet counts as one row.
     measureElement: (element, entry) => Math.round(entry?.borderBoxSize?.[0]?.blockSize ?? (element as HTMLElement).offsetHeight) || rowHeight(),
-    overscan: 12,
-    getItemKey: (index) => props.rows[index]?.entity_id ?? index,
-    rangeExtractor: (range) => {
-      const indexes = defaultRangeExtractor(range);
-      const active = focusedIndex();
-      if (active < 0 || indexes.includes(active)) return indexes;
-      return [...indexes, active].sort((left, right) => left - right);
-    },
   });
+  const { virtual, scroller } = list;
   onAppearanceChange(() => {
-    virtual.measure();
     // A row whose size stays the same is not reported again, so each is asked here.
     scroller()?.querySelectorAll(".query-list-option").forEach((element) => virtual.measureElement(element));
   });
   const virtualItems = createMemo(() => virtual.getVirtualItems());
   const activeOptionId = createMemo(() => {
-    const active = focusedEntityId();
+    const active = list.activeKey();
     return active ? `${listId}-option-${encodeURIComponent(active)}` : undefined;
-  });
-
-  createEffect(() => {
-    const rows = props.rows;
-    const active = focusedEntityId();
-    if (!rows.length) {
-      if (active !== null) setFocusedEntityId(null);
-      lastFocusedIndex = 0;
-      return;
-    }
-
-    const index = active ? rows.findIndex((row) => row.entity_id === active) : -1;
-    if (index < 0) {
-      const nextIndex = Math.min(lastFocusedIndex, rows.length - 1);
-      setFocusedEntityId(rows[nextIndex].entity_id);
-      lastFocusedIndex = nextIndex;
-      return;
-    }
-
-    lastFocusedIndex = index;
   });
 
   function optionId(row: QueryRow) {
     return `${listId}-option-${encodeURIComponent(row.entity_id)}`;
   }
 
-  function moveFocus(index: number) {
-    const row = props.rows[index];
-    if (!row) return;
-    setFocusedEntityId(row.entity_id);
-    // Only a move by the person scrolls: rows read again leave the view where it is.
-    virtual.scrollToIndex(index, { align: "auto" });
-  }
-
   function onKeyDown(event: KeyboardEvent) {
-    const rows = props.rows;
-    if (!rows.length) return;
-    const index = Math.max(0, focusedIndex());
-    switch (event.key) {
-      case "ArrowDown": moveFocus(Math.min(rows.length - 1, index + 1)); break;
-      case "ArrowUp": moveFocus(Math.max(0, index - 1)); break;
-      case "Home": moveFocus(0); break;
-      case "End": moveFocus(rows.length - 1); break;
-      case "Enter": {
-        const row = rows[index];
-        if (row) props.onOpenEntry?.(row, event);
-        event.preventDefault();
-        return;
-      }
-      default: return;
-    }
+    if (!props.rows.length || list.moveByKey(event) || event.key !== "Enter") return;
+    const row = props.rows[Math.max(0, list.activeIndex())];
+    if (row) props.onOpenEntry?.(row, event);
     event.preventDefault();
   }
 
@@ -118,7 +59,7 @@ export function QueryList(props: {
     <section class="query-list-shell" aria-label={props.view.name}>
       <Show when={props.rows.length > 0} fallback={<PanelNotice kind="empty" class="query-list-empty" text="No entries." />}>
         <div
-          ref={(element) => onMount(() => setScroller(element))}
+          ref={list.attach}
           class="query-list-scroll"
           role="listbox"
           aria-label={props.view.name}
@@ -141,13 +82,13 @@ export function QueryList(props: {
                       role="option"
                       aria-posinset={item.index + 1}
                       aria-setsize={props.rows.length}
-                      aria-selected={focusedEntityId() === row().entity_id}
+                      aria-selected={list.activeKey() === row().entity_id}
                       aria-label={accessibleName(row())}
                       data-note={row().note}
                       data-style={ruleStyleTags(row().rules, "row")}
                       style={{ transform: `translateY(${item.start}px)`, ...ruleStyleVariables(row().rules, "row") }}
                       onClick={(event) => {
-                        setFocusedEntityId(row().entity_id);
+                        list.setActiveKey(row().entity_id);
                         scroller()?.focus();
                         props.onOpenEntry?.(row(), event);
                       }}
