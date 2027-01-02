@@ -33,7 +33,7 @@ export function EditorBar(props: {
       <div class="arrange-bar" role="toolbar" aria-label={`${LAYOUT_EDITOR} tools`}>
         <button type="button" data-add-button="" aria-pressed={props.tray === "add"} disabled={!props.canEdit} onClick={() => props.toggleTray("add")}><PlusIcon aria-hidden="true" />Add</button>
         <button type="button" data-looks-button="" aria-pressed={props.tray === "looks"} onClick={() => props.toggleTray("looks")}><LooksIcon aria-hidden="true" />Looks</button>
-        <button type="button" aria-pressed={props.drawing} disabled={!props.canEdit} onClick={() => props.draw()}><DrawIcon aria-hidden="true" />Draw</button>
+        <button type="button" data-draw-button aria-pressed={props.drawing} disabled={!props.canEdit} onClick={() => props.draw()}><DrawIcon aria-hidden="true" />Draw</button>
         <i />
         <Show when={props.list}>
           {(list) => <IconButton label="List of pieces" icon={PiecesIcon} data-pieces-button="" pressed={list().open} press={() => list().toggle()} />}

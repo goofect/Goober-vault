@@ -107,6 +107,10 @@ export function AddTray(props: {
   add: (piece: Piece) => void;
   /** A card is taken hold of, to be dropped somewhere. */
   hold: (event: PointerEvent, piece: Piece) => void;
+  /** What was drawn for it: the pieces closest to that in shape, and whether it lies over the window. */
+  sketch?: { closest: readonly Piece[]; over: boolean; lay: (over: boolean) => void };
+  /** Stands at the top, where it does not cover what was drawn lower down. */
+  above?: boolean;
   /** Takes out the empty space this fills. */
   remove?: () => void;
 }) {
@@ -129,16 +133,24 @@ export function AddTray(props: {
     </button>
   );
   return (
-    <div class="arrange-tray" role="dialog" aria-label={props.title} tabIndex={-1} data-all={props.all ? "" : undefined} onPointerDown={(event) => event.stopPropagation()}>
+    <div class="arrange-tray" role="dialog" aria-label={props.title} tabIndex={-1} data-all={props.all ? "" : undefined} data-above={props.above && !props.all ? "" : undefined} onPointerDown={(event) => event.stopPropagation()}>
       <header>
         <h2>{props.title}</h2>
         <Show when={props.all}>
           <input type="search" aria-label="Search pieces" placeholder="Search pieces" onInput={(event) => setSought(event.currentTarget.value)} />
         </Show>
+        <Show when={props.sketch}>
+          {(sketch) => (
+            <div class="arrange-lay" role="group" aria-label="Where it goes">
+              <button type="button" aria-pressed={!sketch().over} onClick={() => { if (sketch().over) sketch().lay(false); }}>In the window</button>
+              <button type="button" aria-pressed={sketch().over} onClick={() => { if (!sketch().over) sketch().lay(true); }}>Over the window</button>
+            </div>
+          )}
+        </Show>
         <Show when={props.remove}>{(remove) => <button type="button" class="link-button" onClick={() => remove()()}>Remove this space</button>}</Show>
         <button type="button" class="link-button" onClick={() => { setSought(""); props.showAll(!props.all); }}>{props.all ? "Fewer pieces" : "More pieces"}</button>
       </header>
-      <Show when={props.all} fallback={<div class="piece-row">{<For each={PIECES.filter((piece) => piece.common)}>{card}</For>}</div>}>
+      <Show when={props.all} fallback={<div class="piece-row">{<For each={props.sketch?.closest ?? PIECES.filter((piece) => piece.common)}>{card}</For>}</div>}>
         <div class="piece-groups">
           <For each={GROUPS}>
             {(group) => (

@@ -3,31 +3,36 @@
 // It stands over the workbench while open, and every change saves itself. Loaded on demand.
 
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, type JSX } from "solid-js";
-import { host, type LayoutLine, type LayoutOrnament, type SavedViewSpec } from "../../host";
+import { host, type LayoutLine, type SavedViewSpec } from "../../host";
 import { composing } from "../../ime";
 import { state } from "../../state/vault";
 import { fallbackSpaceId } from "../workspace/fallbackLayout";
-import { LinePiece, OrnamentPiece, PicturePiece } from "../workspace/Pieces";
 import {
-  addOnRight, aside, changeSpace, cut, divide, findSpace, findSplit, isSplit, join, LEAST, LEAST_STRETCHING, EDGES, moveTo, newFloat, newItem, place, placeFrom,
+  addOnRight, aside, carve, changeSpace, cut, divide, findSpace, findSplit, isSplit, join, LEAST, LEAST_STRETCHING, EDGES, moveTo, newFloat, newItem, place, placeFrom,
   putBeside, rectOf, resized, remove, settle, slide, space, spacesOf, styleLine, toggleKeep, trade,
-  type Direction, type Float, type Item, type PlacedLine, type PlacedSpace, type Rect, type Space, type Tree, type Edge, type WindowSide,
+  type Direction, type Float, type Item, type PlacedLine, type PlacedSpace, type Rect, type Tree, type Edge, type WindowSide,
 } from "./arrangeTree";
 import { styleThis } from "../looks/looks";
 import { openThemeEditor } from "../theme/editorOpen";
 import { closeArrange, editLayoutJson, LAYOUT_EDITOR } from "./arrangeState";
+import { createPlaces, PANEL_WIDTH } from "./barPlaces";
 import { createArrangeSession } from "./arrangeSession";
 import { dropTarget, isEmpty, SIDES } from "./dropTarget";
 import { followPointer } from "./followPointer";
 import { sizesBeside } from "./sizesBeside";
-import { labelOf, titleOf, type Piece } from "./contents";
+import { PIECES, titleOf, viewChoices, type Piece } from "./contents";
 import { draw, newLines, snapped, type Drawn } from "./drawing";
+import { DrawingView, refused } from "./DrawingView";
 import { EditorBar } from "./EditorBar";
 import { AddTray } from "./Gallery";
-import { flagged, tidy, unitOf } from "./groups";
+import { equalParts, type Cuts } from "./equalParts";
+import { boundsOf, flagged, tidy, unitOf } from "./groups";
+import { lineUps, shareNear, type Guide } from "./guides";
+import { closest } from "./matching";
+import { drawn, holds, joinedMessage, movesIn, WORDS } from "./pieceParts";
 import { createPieces } from "./pieces";
 import {
-  BringToFrontIcon, DuplicateIcon, EvenOutIcon, GroupIcon, LockIcon, MoreIcon, MotionIcon, MoveIcon, StackedIcon,
+  BringToFrontIcon, DuplicateIcon, EvenOutIcon, FourColumnsIcon, FourRowsIcon, GridIcon, GroupIcon, ColumnsIcon, ListViewIcon, LockIcon, MoreIcon, MotionIcon, MoveIcon, StackedIcon,
   StyleIcon, SwapIcon, TrashIcon, UngroupIcon, UnlockIcon, SideBySideIcon,
 } from "../icons";
 import { looksOf, LooksTray } from "./LooksTray";
@@ -40,7 +45,6 @@ import { MotionPanel } from "../motion/MotionPanel";
 import type { Point } from "./stroke";
 import "./arrange.css";
 
-const PANEL_WIDTH = 300;
 /** A line pushed this close to the end of a space removes that space. */
 const REMOVE_WITHIN = 26;
 /** A lifted space is no bigger than this, so that it does not hide where it could go. */
@@ -49,18 +53,20 @@ const CARD = 440;
 const NEW_SPACE = 280;
 
 type Drag =
-  | ({ kind: "draw"; points: readonly Point[] } & Drawn)
+  | ({ kind: "draw"; points: readonly Point[]; started: PlacedSpace } & Drawn)
   /** A space that is lifted. `by` is how far the card is from the place it would take. */
   | { kind: "move"; id: number; tree: Tree; at: Point; grip: Point; w: number; h: number; says: string }
   /** A piece from the gallery, on its way to a space of its own or to lie over the window. */
   | { kind: "place"; piece: Piece; id: number; tree: Tree | null; over: Rect | null; at: Point; says: string }
   | { kind: "line"; id: number; tree: Tree; gone: number | null }
-  | { kind: "float"; rects: ReadonlyMap<number, Rect> };
+  | { kind: "float"; rects: ReadonlyMap<number, Rect>; guides: readonly Guide[] };
 
 type Open =
   | { kind: "space" | "line" | "float"; id: number; more?: boolean }
   | { kind: "move" | "motion"; id: number; more?: undefined }
-  | { kind: "add"; into?: number; all?: boolean }
+  /** `sketch` is the box that was drawn for what is added. */
+  | { kind: "add"; into?: number; all?: boolean; sketch?: { x: number; y: number; w: number; h: number } }
+  | ({ kind: "cuts" } & Cuts)
   | { kind: "looks"; all?: boolean }
   | { kind: "several" }
   | { kind: "list" }
@@ -110,8 +116,12 @@ export function Arrange() {
   };
   const openSpace = () => { const shown = openOf("space") ?? openOf("move") ?? openOf("motion"); return shown && spaces().get(shown.id); };
   const openLine = () => { const shown = openOf("line"); return shown && lines().get(shown.id); };
+  /** The space that the last line divided, as far as it went before that. */
+  const openCuts = () => { const shown = open(); return shown?.kind === "cuts" ? spaces().get(shown.keeps) : undefined; };
+  const across = () => { const shown = open(); return shown?.kind === "cuts" && shown.dir === "row"; };
   const openFloat = () => { const shown = openOf("float") ?? openOf("motion"); return shown && floatOf(shown.id); };
   const more = () => { const shown = open(); return shown !== null && "more" in shown && shown.more === true; };
+  const adding = () => { const shown = open(); return shown?.kind === "add" ? shown : undefined; };
   const showMore = () => setOpen((shown) => shown?.kind === "motion" ? { kind: floatOf(shown.id) ? "float" : "space", id: shown.id, more: true }
     : shown && (shown.kind === "space" || shown.kind === "line" || shown.kind === "float") ? { ...shown, more: !shown.more } : shown);
 
@@ -176,7 +186,7 @@ export function Arrange() {
     const was = open();
     setOpen(null);
     if (!byKey || !was) return;
-    const target = was.kind === "add" ? "[data-add-button]" : was.kind === "looks" ? "[data-looks-button]" : was.kind === "list" ? "[data-pieces-button]" : was.kind === "several" ? ".arrange-float[data-chosen] .arrange-name" : was.kind === "line" ? `[data-line="${was.id}"]` : was.kind === "float" ? `[data-float-name="${was.id}"]` : `[data-name="${was.id}"]`;
+    const target = was.kind === "add" ? "[data-add-button]" : was.kind === "looks" ? "[data-looks-button]" : was.kind === "list" ? "[data-pieces-button]" : was.kind === "cuts" ? "[data-draw-button]" : was.kind === "several" ? ".arrange-float[data-chosen] .arrange-name" : was.kind === "line" ? `[data-line="${was.id}"]` : was.kind === "float" ? `[data-float-name="${was.id}"]` : `[data-name="${was.id}"]`;
     queueMicrotask(() => (section.querySelector<HTMLElement>(target) ?? section).focus({ preventScroll: true }));
   };
 
@@ -276,19 +286,52 @@ export function Arrange() {
     const before = place(base, size().w, size().h);
     const started = before.spaces.find((candidate) => candidate.space.id === part.space.id) ?? part;
     const points: Point[] = [point(event)];
-    let drawn: Drawn = { next: null };
+    let made: Drawn = { next: null };
     hold(event, 8, (at, next) => {
       const last = points[points.length - 1];
       const all = [...points, at];
       if (Math.hypot(at[0] - last[0], at[1] - last[1]) >= 3) points.push(at);
-      drawn = draw(base, before, started, all, next.shiftKey);
-      setDrag({ kind: "draw", points: all, ...drawn });
+      made = draw(base, before, started, all, next.shiftKey);
+      setDrag({ kind: "draw", points: all, started, ...made });
     }, () => {
-      if (!drawn.next) return;
-      const joined = drawn.rub?.joined;
-      session.change(drawn.next, joined ? joinedMessage(joined.gone, joined.into) : drawn.box ? "" : "Divided. Click the empty space to choose what goes in it.");
-      if (drawn.box) setOpen({ kind: "add", into: drawn.box.id });
+      if (made.over) setOpen({ kind: "add", sketch: made.over });
+      if (!made.next) return;
+      const joined = made.rub?.joined;
+      session.change(made.next, joined ? joinedMessage(joined.gone, joined.into) : made.box ? "" : "Divided. Click the empty space to choose what goes in it.");
+      if (made.box) setOpen({ kind: "add", into: made.box.id, sketch: made.box });
+      const [line, more] = joined ? [] : newLines(before, made.next, size().w, size().h);
+      if (line && !more && !made.box && !isSplit(line.split.a) && !isSplit(line.split.b)) {
+        const [a, b] = [line.split.a.id, line.split.b.id];
+        const keeps = findSpace(base, a) ? a : b;
+        setOpen({ kind: "cuts", keeps, made: [keeps === a ? b : a], dir: line.split.dir });
+      }
     }, tap);
+  };
+
+  const closestTo = (box: { w: number; h: number }, count: number) => closest(box.w / session.scale().x, box.h / session.scale().y, [...PIECES, ...viewChoices(views())], count);
+  /** Puts what was drawn in the window, or over it. */
+  const layDrawn = (over: boolean) => {
+    const box = adding()?.sketch;
+    if (!box) return;
+    if (over) {
+      void session.undo();
+      setOpen({ kind: "add", sketch: box });
+      return;
+    }
+    const [cx, cy] = [box.x + box.w / 2, box.y + box.h / 2];
+    const part = place(settled(), size().w, size().h).spaces.find(({ x, y, w, h }) => cx >= x && cx < x + w && cy >= y && cy < y + h);
+    const made = part && !part.space.unknown && carve(settled(), part.space.id, part.w, part.h, { l: box.x - part.x, r: box.x + box.w - part.x, t: box.y - part.y, b: box.y + box.h - part.y });
+    if (!made) { session.setSaid("There is no room for it in the window here."); return; }
+    session.change(made.tree);
+    setOpen({ kind: "add", into: made.inner, sketch: box });
+  };
+  /** Makes what the last line divided into equal parts, or into a grid. */
+  const even = (count: number, grid = false, shown = open()) => {
+    if (shown?.kind !== "cuts") return;
+    const made = equalParts(settled(), size(), shown, count, grid);
+    if (!made) { session.setSaid(`This space is too small to divide into ${grid ? "a grid" : count}.`); return; }
+    session.change(made.tree, grid ? "Divided into a grid." : `Divided into ${count} equal parts.`);
+    setOpen({ kind: "cuts", ...made.cuts });
   };
 
   const startLine = (event: PointerEvent, line: PlacedLine) => {
@@ -380,7 +423,11 @@ export function Arrange() {
     const asked = shown?.kind === "add" ? shown.into : undefined;
     const empty = spacesOf(session.tree()).find(isEmpty);
     const into = asked ?? empty?.id;
-    if (into !== undefined) {
+    if (shown?.kind === "add" && shown.sketch && asked === undefined) {
+      const { x, y } = session.scale();
+      const { sketch: box } = shown;
+      addOver(piece, { left: Math.round(box.x / x), top: Math.round(box.y / y), width: Math.round(box.w / x), height: Math.round(box.h / y) });
+    } else if (into !== undefined) {
       changeItems(into, (items) => [...items, newItem(piece.panel)], `${piece.label} added.`);
       setOpen({ kind: floatOf(into) ? "float" : "space", id: into });
     } else if (piece.size) addOver(piece);
@@ -466,7 +513,7 @@ export function Arrange() {
     if (piece) session.changePlan({ floats: [...session.floats().filter((each) => each.id !== id), piece] });
   };
 
-  /** Drags the picked pieces, or pulls a side or corner of one. Nothing snaps. */
+  /** Drags the picked pieces, or pulls a side or corner of one. Nothing snaps unless Shift is held. */
   const startFloat = (event: PointerEvent, id: number, edge?: Edge) => {
     byKey = false;
     const piece = floatOf(id);
@@ -488,15 +535,21 @@ export function Arrange() {
     };
     // A locked piece can be picked and opened, but a drag does not take it anywhere.
     if (still().has(id)) return hold(event, Infinity, () => {}, () => {}, tap);
-    hold(event, 3, (at) => {
+    hold(event, 3, (at, move) => {
       const [dx, dy] = [(at[0] - from[0]) / x, (at[1] - from[1]) / y];
+      let guides: readonly Guide[] = [];
       if (edge) {
         next = new Map([[id, resized(start, edge, dx, dy, w, h)]]);
       } else {
         if (!held().has(id)) pick(only ? [id] : unitOf(session.floats(), id));
-        next = movedBy(movable(only ? [id] : held()), dx, dy);
+        const ids = movable(only ? [id] : held());
+        const others = session.floats().filter((each) => !ids.includes(each.id) && !each.place.hidden).map((each) => rectOf(each.place, w, h));
+        next = movedBy(ids, dx, dy);
+        const near = lineUps(boundsOf([...next.values()]), others, { w, h });
+        if (move.shiftKey) next = movedBy(ids, dx + near.dx, dy + near.dy);
+        guides = near.guides;
       }
-      setDrag({ kind: "float", rects: next });
+      setDrag({ kind: "float", rects: next, guides });
     }, () => {
       moveFloats(next);
       if (held().size === 1) setOpen({ kind: "float", id });
@@ -573,12 +626,14 @@ export function Arrange() {
     if (held?.kind === "draw") {
       if (held.rub) return held.rub.joined ? "Let go to rub out this line." : "There is more than one space on both sides. Rub out one of the smaller lines first.";
       if (held.box) return "Let go to make this space.";
-      return held.next ? "Let go to divide here. Hold Shift for halves, thirds and other lines." : "Too small to divide here. Scribble over a line to rub it out.";
+      if (held.over) return `Let go to choose what goes here. ${closestTo(held.over, 2).map(({ label }) => label).join(" or ")} would fit.`;
+      if (!held.next && !refused(held)) return "Draw a line to divide, or a box for a piece.";
+      return held.next ? "Let go to divide here. Shift finds halves and thirds, and Esc leaves it." : "Too small to divide here. Scribble over a line to rub it out.";
     }
     if (held?.kind === "line") return held.gone === null
       ? "Push the line all the way over to remove a space. Hold Shift for halves, thirds and other lines."
       : `Let go to remove ${titleAt(held.gone)}.`;
-    if (held?.kind === "float") return "Let go to leave it here.";
+    if (held?.kind === "float") return held.guides.length ? "Let go to leave it here. Hold Shift to line it up." : "Let go to leave it here.";
     if (held?.kind === "move" || held?.kind === "place") return held.says;
     const from = swapFrom();
     if (from !== null) return `Click what to swap with ${titleAt(from)}.`;
@@ -595,7 +650,7 @@ export function Arrange() {
     if (shown?.kind === "add" && !shown.all) return "Click a piece, or drag it where you want it.";
     if (shown?.kind === "looks") return "Click one to try it. Yours now brings yours back.";
     if (shown?.kind === "move") return `Where should ${titleAt(shown.id)} go?`;
-    if (drawing()) return "Draw a line to split a space, or a box to make one. Scribble over a line to rub it out.";
+    if (drawing()) return "Draw a line to divide a space, or a box for a piece. Scribble over a line to rub it out.";
     return "Click anything to change it, or drag it somewhere else.";
   };
 
@@ -604,11 +659,26 @@ export function Arrange() {
     if (held?.kind !== "draw" || !held.next || held.rub) return [];
     return newLines(place(settled(), size().w, size().h), held.next, size().w, size().h);
   });
+  const drawHeld = () => { const held = drag(); return held?.kind === "draw" ? held : null; };
+  const guides = createMemo<Guide[]>(() => {
+    const held = drag();
+    if (held?.kind === "float") {
+      const { x, y } = session.scale();
+      return held.guides.map((each) => each.dir === "row" ? { ...each, at: each.at * x, from: each.from * y, to: each.to * y } : { ...each, at: each.at * y, from: each.from * x, to: each.to * x });
+    }
+    const line = held?.kind === "line" && held.gone === null ? lines().get(held.id) : held?.kind === "draw" && !held.box ? drawnLines()[0] : undefined;
+    if (!line) return [];
+    const { dir } = line.split;
+    const near = shareNear(dir === "row" ? line.x : line.y, line.start, line.a + line.b);
+    const from = dir === "row" ? line.y : line.x;
+    return near ? [{ dir, at: near.at, from, to: from + line.length, label: near.label }] : [];
+  });
   /** Sizes beside the line in hand, or inside the box being drawn. */
   const tags = createMemo(() => {
     const held = drag();
-    if (held?.kind === "draw" && held.box) {
-      const { x, y, w, h } = held.box;
+    const box = held?.kind === "draw" ? held.box ?? held.over : undefined;
+    if (box) {
+      const { x, y, w, h } = box;
       return [{ text: `${w} by ${h}`, x: x + w / 2, y: y + h / 2, shift: "-50% -50%" }];
     }
     const line = held?.kind === "line" && held.gone === null ? lines().get(held.id) : held?.kind === "draw" ? drawnLines()[0] : undefined;
@@ -622,33 +692,8 @@ export function Arrange() {
     return inHand.split.dir === "row" ? inHand.x === line.x : inHand.y === line.y;
   };
 
-  const panelPlace = (x: number, y: number, height: number) => {
-    const top = clamp(y, 8, Math.max(8, size().h - height - 8));
-    return { left: px(clamp(x, 8, Math.max(8, size().w - PANEL_WIDTH - 8))), top: px(top), "max-height": px(size().h - top - 8) };
-  };
-  /** Beside what is picked: inside the top of a space, and over a piece or under it. */
-  const barPlace = (x: number, y: number) => ({ left: px(clamp(x, Math.min(200, size().w / 2), Math.max(size().w - 200, size().w / 2))), top: px(clamp(y, 8, Math.max(8, size().h - 64))) });
-  const spaceBar = (part: PlacedSpace) => barPlace(part.x + part.w / 2, part.y + 14);
-  const floatBar = (piece: Float) => {
-    const box = onPlan(rectFor(piece));
-    return barPlace(box.x + box.w / 2, box.y >= 76 ? box.y - 70 : box.y + box.h + 14);
-  };
-  const several = () => pickedPieces().map((piece) => onPlan(rectFor(piece)));
-  const severalBar = () => {
-    const boxes = several();
-    const top = Math.min(...boxes.map((box) => box.y));
-    const left = Math.min(...boxes.map((box) => box.x));
-    const right = Math.max(...boxes.map((box) => box.x + box.w));
-    return barPlace((left + right) / 2, top >= 76 ? top - 70 : Math.max(...boxes.map((box) => box.y + box.h)) + 14);
-  };
-  /** A panel beside a piece, so that what is changed stays in sight. */
-  const floatPanel = (piece: Float) => {
-    const box = onPlan(rectFor(piece));
-    return panelPlace(box.x + box.w + 12 + PANEL_WIDTH > size().w ? box.x - PANEL_WIDTH - 12 : box.x + box.w + 12, box.y, 440);
-  };
-  /** A panel under its bar. */
-  const underBar = (bar: { left: string; top: string }, height: number) =>
-    panelPlace(Number.parseFloat(bar.left) - PANEL_WIDTH / 2, Number.parseFloat(bar.top) + 70, Math.min(height, size().h - Number.parseFloat(bar.top) - 86));
+  const { panelPlace, barPlace, spaceBar, floatBar, several, severalBar, floatPanel, underBar, motionPlace } = createPlaces(size, (piece) => onPlan(rectFor(piece)), pickedPieces);
+  const boxAt = (id: number) => { const piece = floatOf(id); return piece ? onPlan(rectFor(piece)) : spaces().get(id) ?? { x: 0, y: 0, w: 0, h: 0 }; };
   const openByKey = (id: number) => {
     byKey = true;
     if (session.canEdit()) choose(id);
@@ -657,20 +702,6 @@ export function Arrange() {
   const motionAction = (what: { id: number; items: readonly Item[] }) => movesIn(what) && {
     label: "Motion", icon: MotionIcon, tip: "Motion: how it appears and moves", pressed: openOf("motion") !== undefined,
     press: () => setOpen(openOf("motion") ? { kind: floatOf(what.id) ? "float" : "space", id: what.id } : { kind: "motion", id: what.id }),
-  };
-  /** Under the piece where there is room, or else over it. */
-  const motionPlace = (id: number): JSX.CSSProperties => {
-    const part = spaces().get(id);
-    const piece = floatOf(id);
-    const box = piece ? onPlan(rectFor(piece)) : part ?? { x: 0, y: 0, w: 0, h: 0 };
-    const width = Math.min(640, size().w - 16);
-    const left = px(clamp(box.x + box.w / 2, width / 2 + 8, size().w - width / 2 - 8));
-    const below = box.y + box.h + 12;
-    // The bar with the actions is over the piece, or under it where there is no room over it.
-    const top = box.y < 76 ? below + 72 : below;
-    return top + 220 < size().h || box.y < 300
-      ? { left, top: px(Math.min(top, size().h - 200)), "max-height": px(size().h - Math.min(top, size().h - 200) - 8) }
-      : { left, bottom: px(size().h - box.y + 84), "max-height": px(box.y - 92) };
   };
 
   // What the window shows, copied into the spaces here. The built-in layout names its spaces its own way.
@@ -717,11 +748,10 @@ export function Arrange() {
     setOpen(open()?.kind === kind ? null : { kind });
   };
   const back = (by: () => Promise<void>) => { setOpen(null); setTried(""); void by(); };
-  const tray = (kind: "add" | "looks") => { const shown = open(); return shown?.kind === kind ? shown : undefined; };
+  const trying = () => { const shown = open(); return shown?.kind === "looks" ? shown : undefined; };
   const addTitle = () => {
-    const shown = open();
-    const into = shown?.kind === "add" ? shown.into : undefined;
-    if (into === undefined) return "Add";
+    const into = adding()?.into;
+    if (into === undefined) return adding()?.sketch ? "What goes here?" : "Add";
     const piece = floatOf(into);
     const part = findSpace(session.tree(), into);
     return piece ? `Add to ${nameOfFloat(piece)}` : part && !isEmpty(part) ? `Add to ${titleOf(part)}` : "What goes here?";
@@ -740,7 +770,7 @@ export function Arrange() {
       tabIndex={-1}
       onKeyDown={keys}
     >
-      <div ref={board} class="arrange-board" data-mode={draws() ? "draw" : "move"} data-drag={drag()?.kind} data-busy={tray("add") || tray("looks") ? "" : undefined}>
+      <div ref={board} class="arrange-board" data-mode={draws() ? "draw" : "move"} data-drag={drag()?.kind} data-busy={adding() || trying() ? "" : undefined}>
         <Show when={session.problem()}>
           <p class="arrange-problem" role="alert">{session.problem()}</p>
         </Show>
@@ -901,32 +931,10 @@ export function Arrange() {
               <p>Drag down or across to divide the window, or press Add and pick a piece. It doesn't have to be neat.</p>
             </div>
           </Show>
-          <For each={drawnLines()}>
-            {(line) => (
-              <div
-                class="arrange-new"
-                data-dir={line.split.dir}
-                style={line.split.dir === "row"
-                  ? { left: px(line.x), top: px(line.y), height: px(line.length) }
-                  : { left: px(line.x), top: px(line.y), width: px(line.length) }}
-              />
-            )}
-          </For>
-          <Show when={(() => { const held = drag(); return held?.kind === "draw" ? held : null; })()}>
-            {(held) => (
-              <>
-                <Show when={held().box}>
-                  {(box) => <div class="arrange-box" style={{ left: px(box().x), top: px(box().y), width: px(box().w), height: px(box().h) }} />}
-                </Show>
-                <svg class="arrange-ink" aria-hidden="true">
-                  <polyline points={held().points.map(([x, y]) => `${Math.round(x)},${Math.round(y)}`).join(" ")} />
-                </svg>
-              </>
-            )}
+          <DrawingView held={drawHeld()} lines={drawnLines()} tags={tags()} guides={guides()} />
+          <Show when={adding()?.into === undefined && adding()?.sketch}>
+            {(box) => <div class="arrange-slot" style={{ left: px(box().x), top: px(box().y), width: px(box().w), height: px(box().h) }} />}
           </Show>
-          <For each={tags()}>
-            {(tag) => <span class="arrange-tag" aria-hidden="true" style={{ left: px(tag.x), top: px(tag.y), translate: tag.shift }}>{tag.text}</span>}
-          </For>
           <Show when={(() => { const held = drag(); return held?.kind === "place" ? held : null; })()}>
             {(held) => (
               <>
@@ -981,6 +989,7 @@ export function Arrange() {
                       style={underBar(bar(), 520)}
                       {...contentsOf(id)}
                       divide={(dir, count) => parts(id, dir, count)}
+                      grid={() => even(2, true, { kind: "cuts", keeps: id, made: [], dir: "row" })}
                       keepable={[
                         ...(part().w < size().w && part().w >= LEAST_STRETCHING ? ["width"] as const : []),
                         ...(part().h < size().h && part().h >= LEAST_STRETCHING ? ["height"] as const : []),
@@ -1051,7 +1060,7 @@ export function Arrange() {
                     }}
                     again={() => again(what().id)}
                     byKey={byKey}
-                    style={motionPlace(what().id)}
+                    style={motionPlace(boxAt(what().id))}
                   />
                 )}
               </Show>
@@ -1087,6 +1096,16 @@ export function Arrange() {
               style={panelPlace(size().w / 2 - PANEL_WIDTH / 2, size().h - 320, 300)}
             />
           </Show>
+          <Show when={session.canEdit() && !drag() && openCuts()}>
+            {(part) => (
+              <PickBar label="Equal parts" byKey={false} style={spaceBar(part())} actions={[
+                { label: "Halves", icon: across() ? SideBySideIcon : StackedIcon, tip: "Divide into 2 equal parts", press: () => even(2) },
+                { label: "Thirds", icon: across() ? ColumnsIcon : ListViewIcon, tip: "Divide into 3 equal parts", press: () => even(3) },
+                { label: "Quarters", icon: across() ? FourColumnsIcon : FourRowsIcon, tip: "Divide into 4 equal parts", press: () => even(4) },
+                { label: "Grid", icon: GridIcon, tip: "Divide both ways, into a grid", press: () => even(2, true) },
+              ]} />
+            )}
+          </Show>
           <Show when={session.canEdit() && !drag() && openLine()}>
             {(line) => {
               const { id } = line().split;
@@ -1116,20 +1135,22 @@ export function Arrange() {
         </Show>
       </div>
 
-      <Show when={!drag() && tray("add")}>
+      <Show when={!drag() && adding()}>
         {(shown) => (
           <AddTray
             title={addTitle()}
             views={views()}
             all={shown().all ?? false}
             showAll={(all) => setOpen({ ...shown(), all })}
+            sketch={shown().sketch && { closest: closestTo(shown().sketch!, 6), over: shown().into === undefined, lay: layDrawn }}
+            above={shown().sketch !== undefined && shown().sketch!.y + shown().sketch!.h / 2 > size().h / 2}
             add={addPiece}
             hold={startPlace}
             remove={emptyAsked() === null ? undefined : () => removeSpace(emptyAsked()!)}
           />
         )}
       </Show>
-      <Show when={tray("looks")}>
+      <Show when={trying()}>
         {(shown) => (
           <LooksTray
             tree={untried()}
@@ -1162,10 +1183,10 @@ export function Arrange() {
 
       <EditorBar
         hint={hint()}
-        quiet={tray("add") !== undefined || tray("looks") !== undefined || openOf("motion") !== undefined}
+        quiet={adding() !== undefined || trying() !== undefined || openOf("motion") !== undefined}
         bringBack={session.deleted() ? () => void session.bringBack() : undefined}
         canEdit={session.canEdit()}
-        tray={tray("add") ? "add" : tray("looks") ? "looks" : null}
+        tray={adding() ? "add" : trying() ? "looks" : null}
         toggleTray={toggleTray}
         drawing={draws()}
         draw={() => { setOpen(null); setSwapFrom(null); pick([]); setDrawing(!drawing()); }}
@@ -1176,23 +1197,4 @@ export function Arrange() {
       />
     </section>
   );
-}
-
-/** A piece that is only a picture, a line or a shape shows as itself before the window has it. */
-function drawn({ items: [item, more] }: Float) {
-  if (!item || more) return null;
-  const { kind, image, fit, line, ornament, color } = item.panel;
-  if (kind === "line") return <LinePiece line={line as LayoutLine | undefined} />;
-  if (kind === "ornament") return <OrnamentPiece ornament={ornament as LayoutOrnament} color={color as string | undefined} />;
-  return kind === "picture" && image ? <PicturePiece image={String(image)} cover={fit === "cover"} /> : null;
-}
-
-const WORDS = new Set(["heading", "text", "label"]);
-/** The first thing in a space that can move. */
-const movesIn = (what: { items: readonly Item[] }) => what.items.find(({ panel }) => WORDS.has(String(panel.kind)) || ["picture", "line", "ornament"].includes(String(panel.kind)));
-const holds = (what: { items: readonly Item[] }) => what.items.length > 0;
-
-function joinedMessage(gone: Space, into: Space): string {
-  if (gone.items.length === 0 || into.items.length === 0) return "Rubbed out.";
-  return `${gone.items.map(labelOf).join(" + ")} joined ${titleOf(into)} as ${gone.items.length === 1 ? "a tab" : "tabs"}.`;
 }

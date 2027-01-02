@@ -7,6 +7,8 @@ import {
 import { readStroke, type Point } from "./stroke";
 
 const SNAP_WITHIN = 16;
+/** A ring smaller than this both ways is drawn for a small piece. */
+const SMALL = { w: 360, h: 220 };
 const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(high, value));
 
 export interface Drawn {
@@ -16,6 +18,8 @@ export interface Drawn {
   rub?: { line: number; joined: Joined | null };
   /** The space a box would make. */
   box?: { id: number; x: number; y: number; w: number; h: number };
+  /** A ring too small to be a space of its own: what goes in it lies over the window. */
+  over?: { x: number; y: number; w: number; h: number };
 }
 
 /** Halves, thirds, quarters and the other lines, for a hand that holds Shift. */
@@ -50,13 +54,17 @@ export function draw(tree: Tree, placed: Placed, started: PlacedSpace, points: r
     return { next: joined?.tree ?? null, rub: { line: best.line.split.id, joined } };
   }
   if (stroke.kind === "box") {
-    if (!findSpace(tree, started.space.id)) return { next: null };
+    const over = stroke.closed
+      ? { next: null, over: { x: Math.round(stroke.l), y: Math.round(stroke.t), w: Math.round(stroke.r - stroke.l), h: Math.round(stroke.b - stroke.t) } }
+      : { next: null };
+    if (stroke.closed && stroke.r - stroke.l < SMALL.w && stroke.b - stroke.t < SMALL.h) return over;
+    if (!findSpace(tree, started.space.id)) return over;
     const made = carve(tree, started.space.id, started.w, started.h, {
       l: stroke.l - started.x, r: stroke.r - started.x, t: stroke.t - started.y, b: stroke.b - started.y,
     });
     return made
       ? { next: made.tree, box: { id: made.inner, x: started.x + made.x, y: started.y + made.y, w: made.w, h: made.h } }
-      : { next: null };
+      : over;
   }
 
   const dir = stroke.dir;

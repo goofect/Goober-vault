@@ -5,7 +5,7 @@ import { createSignal, For, Index, onMount, Show, type JSX } from "solid-js";
 import type { LayoutLine } from "../../host";
 import { composing } from "../../ime";
 import {
-  FloatIcon, FrameIcon, HiddenIcon, KeepHeightIcon, KeepWidthIcon, LockIcon, PlusIcon, PutBackIcon, ShownIcon, SideBySideIcon, StackedIcon, TrashIcon,
+  FloatIcon, GridIcon, FrameIcon, HiddenIcon, KeepHeightIcon, KeepWidthIcon, LockIcon, PlusIcon, PutBackIcon, ShownIcon, SideBySideIcon, StackedIcon, TrashIcon,
   UnlockIcon,
 } from "../icons";
 import { IconButton } from "../icons/IconButton";
@@ -154,6 +154,7 @@ export function SpacePanel(props: Holding & {
   byKey: boolean;
   style: JSX.CSSProperties;
   divide: (dir: Direction, count: number) => void;
+  grid: () => void;
   /** The directions in which another space could stretch instead. */
   keepable: readonly ("width" | "height")[];
   keep: (axis: "width" | "height") => void;
@@ -190,6 +191,7 @@ export function SpacePanel(props: Holding & {
               </div>
             )}
           </For>
+          <button type="button" class="arrange-row" onClick={() => props.grid()}><GridIcon class="icon" aria-hidden="true" />Divide into a grid</button>
         </Fold>
         <Show when={props.names}>{(names) => <Fold label="CSS names"><Names {...names()} /></Fold>}</Show>
       </Show>

@@ -183,6 +183,44 @@ describe("Arrange", () => {
     expect(hint()).toContain("Divided");
   });
 
+  it("divides into equal parts or a grid after a line, and changes its mind", async () => {
+    await open("alpha");
+    draw();
+    await stroke(spaceAt(1), [[700, 20], [700, 700]]);
+    const count = () => root.querySelectorAll(".arrange-space").length;
+    expect(count()).toBe(3);
+    await press(button("Divide into 3 equal parts"));
+    expect(count()).toBe(4);
+    await press(button("Divide both ways, into a grid"));
+    expect(count()).toBe(5);
+    await press(button("Divide into 2 equal parts"));
+    expect(count()).toBe(3);
+    // The next line can be drawn at once.
+    await stroke(spaceAt(0), [[10, 400], [180, 400]]);
+    expect(count()).toBe(4);
+  });
+
+  it("lays a piece over the window where a small box is drawn, and puts it in the window instead", async () => {
+    await open("alpha");
+    draw();
+    const ring: Array<[number, number]> = [[600, 200], [760, 200], [760, 250], [600, 250], [601, 204]];
+    await stroke(spaceAt(1), ring);
+    expect(root.querySelectorAll(".arrange-space")).toHaveLength(2);
+    expect(root.querySelector(".arrange-slot")).not.toBeNull();
+    const names = [...root.querySelectorAll(".piece-card")].map((card) => card.lastElementChild!.textContent);
+    expect(names).toHaveLength(6);
+    expect(names).toContain("Button");
+    await press(inGallery("Button"));
+    expect(json("alpha").floating).toMatchObject([{ tabs: [{ kind: "buttons", form: "filled" }], width: 160, height: 50 }]);
+
+    await stroke(spaceAt(1), [[600, 300], [900, 300], [900, 500], [600, 500], [601, 304]]);
+    await press(button("In the window"));
+    expect(root.querySelectorAll(".arrange-space").length).toBeGreaterThan(2);
+    await press(button("Over the window"));
+    expect(root.querySelectorAll(".arrange-space")).toHaveLength(2);
+    expect(json("alpha").floating).toHaveLength(1);
+  });
+
   it("fills a space from the gallery, with a saved view beside a built-in piece", async () => {
     await open("alpha");
     draw();

@@ -116,6 +116,16 @@
   .arrange-new[data-dir="row"] { width: 4px; margin-inline-start: -2px; }
   .arrange-new[data-dir="column"] { height: 4px; margin-block-start: -2px; }
   .arrange-box { position: absolute; z-index: 3; background: var(--accent); opacity: 0.16; pointer-events: none; }
+  .arrange-box[data-over] { border-radius: var(--radius); opacity: 0.24; }
+  .arrange-guide { position: absolute; z-index: 8; pointer-events: none; }
+  .arrange-guide[data-dir="row"] { border-inline-start: 1px dashed var(--accent); }
+  .arrange-guide[data-dir="column"] { border-block-start: 1px dashed var(--accent); }
+  .arrange-guide > span { position: absolute; inset-block-start: 8px; inset-inline-start: 8px; padding: 1px 7px; border-radius: var(--radius); background: var(--surface-base); color: var(--accent); font-size: var(--label-size); white-space: nowrap; }
+  .arrange-ink[data-refused] polyline { stroke: var(--text-secondary); stroke-dasharray: 2 7; }
+  .arrange-tag[data-refused] { background: var(--text-secondary); color: var(--surface-base); }
+  .arrange-lay { display: flex; gap: 2px; padding: 2px; border-radius: var(--radius-small); background: var(--selection); }
+  .arrange .arrange-lay button { padding: 3px 10px; border: 0; border-radius: 5px; background: none; font-size: var(--label-size); }
+  .arrange .arrange-lay button[aria-pressed="true"] { background: var(--surface-base); font-weight: 600; }
   .arrange-ink { position: absolute; inset: 0; z-index: 4; width: 100%; height: 100%; pointer-events: none; }
   .arrange-ink polyline { fill: none; stroke: var(--accent); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; opacity: 0.5; }
   .arrange-tag, .arrange-ghost { z-index: 9; padding: 2px 9px; border-radius: var(--radius); background: var(--accent); color: var(--accent-contrast); font-size: var(--label-size); font-weight: 600; white-space: nowrap; pointer-events: none; }
@@ -222,6 +232,7 @@
 
   /* Trays: pieces to add, and looks to try. */
   .arrange-tray { position: absolute; z-index: 7; inset-inline: 0; bottom: 72px; display: grid; gap: calc(3 * var(--space)); align-content: start; box-sizing: border-box; width: fit-content; max-width: min(1000px, calc(100% - 24px)); max-height: calc(100% - 96px); margin-inline: auto; padding: calc(4 * var(--space)); overflow: auto; outline: none; animation: arrange-rise var(--motion-slow) var(--motion-ease); }
+  .arrange-tray[data-above] { inset-block: 12px auto; }
   .arrange-tray[data-all] { width: min(1000px, calc(100% - 24px)); }
   .arrange-tray header { display: flex; align-items: center; gap: calc(4 * var(--space)); }
   .arrange-tray header > h2 { margin-inline-end: auto; }
