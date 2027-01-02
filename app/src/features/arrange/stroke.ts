@@ -5,7 +5,8 @@ import type { Box, Direction } from "./arrangeTree";
 export type Point = readonly [x: number, y: number];
 export type Stroke =
   | ({ kind: "line"; dir: Direction } & Box)
-  | ({ kind: "box" } & Box)
+  /** `closed` is a whole ring, and not a corner that carries on to a wall. */
+  | ({ kind: "box"; closed: boolean } & Box)
   | ({ kind: "scribble" } & Box);
 
 const BEYOND = 1e6;
@@ -45,10 +46,12 @@ export function readStroke(points: readonly Point[]): Stroke {
   const chord = Math.hypot(last[0] - first[0], last[1] - first[1]);
   const small = Math.min(w, h);
   const large = Math.max(w, h);
+  // A small ring is a box too, as a button is drawn: it comes back to where it began, with room inside.
+  if (chord < 0.35 * large && small >= 18 && length > 1.6 * large) return { kind: "box", closed: true, ...box };
   if (small < 40 || small / large < 0.2 || (chord > 0 && length / chord < 1.12)) {
     return { kind: "line", dir: h >= w ? "row" : "column", ...box };
   }
-  if (chord < 0.35 * large) return { kind: "box", ...box };
+  if (chord < 0.35 * large) return { kind: "box", closed: true, ...box };
 
   // An open stroke carries on to the wall at both of its ends.
   const near = Math.max(1, Math.floor(points.length * 0.2));
@@ -63,5 +66,5 @@ export function readStroke(points: readonly Point[]): Stroke {
   };
   carryOn(points[Math.min(near, points.length - 1)], first);
   carryOn(points[Math.max(0, points.length - 1 - near)], last);
-  return { kind: "box", ...box };
+  return { kind: "box", closed: false, ...box };
 }

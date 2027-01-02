@@ -146,7 +146,7 @@ It starts with little: the bar at the bottom has "Add", "Looks", "Draw", undo, "
 | Click an empty space | The pieces to fill it with |
 | Press "Looks" | Other ways the window could look, and the layouts of the folder (`REQ-WRK-70`) |
 | Press "Draw" and draw a line across a space | It divides there. A line that runs through several spaces divides each one it covers by at least 60% |
-| With "Draw", draw a box, or a corner that ends at a wall | It becomes a space of that size |
+| With "Draw", draw a box, or a corner that ends at a wall | It becomes a space of that size, or a piece over the window ([Drawing](#drawing)) |
 | With "Draw", scribble over a line | The line goes, and what was on both sides shares one space as tabs |
 | Drag a line | Only the spaces that touch it change size. Pushed all the way over, it removes a space |
 | Click a line | Even out both sides, set its thickness, style and color, or rub it out |
@@ -162,7 +162,7 @@ Behind "More" on a space:
 | A small page, in a note's space | Where the note's properties go (`REQ-WRK-41`) |
 | "Add a piece here" | The pieces, to add one as a tab |
 | "Float over the window" | What the space holds lies over the window where the space was, and a neighbor takes the room (`REQ-WRK-43`) |
-| "Size and split" | Keep this width or height when the window changes, or divide into 2, 3 or 4 |
+| "Size and split" | Keep this width or height when the window changes, or divide into 2, 3 or 4, or into a grid |
 | "CSS names" | Names for your own CSS (`REQ-WRK-64`) |
 
 A piece over the window:
@@ -195,6 +195,16 @@ With the keyboard, Tab reaches every space, piece and line in the order they are
 **Docks.** A dock shows as a space at its edge and stays a dock while that space is whole. Moved to another side of the window it is the dock of that side, with its look and names, unless the file has one there. Once divided or moved inside it is an ordinary space. A hidden dock is not shown and not changed.
 
 **Layouts.** "More looks" lists the folder's layouts. "New layout" makes one that is a single empty space. Under them the one in use can be renamed, duplicated, emptied, opened as JSON, deleted, or given a theme with "Edit theme" (`REQ-WRK-55`). A new or emptied layout is used once it holds a panel, and an empty space is left out of the workbench. The first change made on the built-in layout creates a layout file.
+
+### Drawing
+
+"Draw" stays on until it is pressed again or Escape is pressed, so several lines can follow each other (`REQ-WRK-74`). While the hand is down, the window shows the lines or the box the stroke would make, with their sizes. Where it would make nothing, the ink turns gray and dotted, and says "Too small here" beside it. Escape leaves everything as it was.
+
+- **A box.** One under 360 by 220 pixels is for a piece over the window. A larger one becomes a space, unless there is no room for one. "What goes here?" then offers the six pieces closest to it in shape, and the one chosen takes the box's place and size. "In the window" and "Over the window" change which of the two it is.
+- **A line.** "Halves", "Thirds", "Quarters" and "Grid" stand beside it until the next press. Each starts again from the space as it was before the line. A line through several spaces divides them all and offers none of these.
+- **Guides.** Within 6 pixels of a half, a third or a quarter, a faint line names it. A piece that is dragged shows when it is close to lining up with another piece or the middle of the window, or to having equal gaps on both sides. Nothing snaps unless Shift is held.
+
+Without drawing: "Add" and then "Place and size" behind "More" lay a piece anywhere, "Size and split" divides into parts or a grid, and the tools behind "More" line pieces up and space them out.
 
 ### Pieces
 

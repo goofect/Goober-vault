@@ -54,6 +54,16 @@ describe("drawing", () => {
     expect(stroke(space(), along([700, 795], [700, 400], [1190, 400])).box).toMatchObject({ x: 700, y: 400, w: 500, h: 400 });
   });
 
+  it("takes a small ring for a piece that lies over the window, also a low one", () => {
+    const ring = (w: number, h: number) => stroke(space(), along([200, 200], [200 + w, 200], [200 + w, 200 + h], [200, 200 + h], [202, 206]));
+    expect(ring(140, 32)).toMatchObject({ next: null, over: { x: 200, y: 200, w: 140, h: 32 } });
+    expect(ring(300, 180).over).toMatchObject({ w: 300, h: 180 });
+    // One that is large enough is a space.
+    expect(ring(500, 300).box).toMatchObject({ w: 500, h: 300 });
+    // A line that wavers is still a line.
+    expect(stroke(space(), along([200, 200], [600, 208], [900, 196])).next).not.toBeNull();
+  });
+
   it("rubs out a line that is scribbled over", () => {
     const start = space();
     const two = cut(start, start.id, "row", 600, W) as Split;

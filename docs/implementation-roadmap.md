@@ -2649,6 +2649,21 @@ A layout MAY hold pieces smaller than a list or a note: a `label` that tells one
 - **Basis:** INV-OPEN-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#small-pieces)
 
+#### REQ-WRK-74: Drawing makes pieces and grids, and shows what it will make
+
+Drawing in the Layout editor (`REQ-WRK-26`) MUST make a piece over the window as well as a space in it, and equal parts and a grid as well as one line.
+
+- While the hand is down, the window MUST show what the stroke would make, and where it makes nothing it MUST say so on the spot. Escape MUST leave everything as it was.
+- A small box MUST offer the pieces closest to it in shape, and the piece chosen MUST take the box's place and size. The person MUST be able to put it in the window instead, and a larger box over the window.
+- After a line, equal parts and a grid MUST be one press away, and the next line MUST NOT need one.
+- Halves, thirds, quarters, line-ups and equal gaps MUST show when the hand is close to one, and nothing MUST snap unless Shift is held.
+- Each MUST also have a way that needs no drawing.
+
+- **Done when:** `drawing.test.ts`, `guides.test.ts`, `matching.test.ts`, and "divides into equal parts or a grid after a line, and changes its mind" and "lays a piece over the window where a small box is drawn, and puts it in the window instead" in `Arrange.test.tsx` pass.
+- **Approval:** provisional
+- **Basis:** INV-OPEN-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#drawing)
+
 ### EXT: Extensions and CLI
 
 #### REQ-EXT-01: Extensions run in a sandbox with limits
