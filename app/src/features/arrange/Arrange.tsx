@@ -496,7 +496,10 @@ export function Arrange() {
         next = movedBy(movable(only ? [id] : held()), dx, dy);
       }
       setDrag({ kind: "float", rects: next });
-    }, () => moveFloats(next), tap);
+    }, () => {
+      moveFloats(next);
+      if (held().size === 1) setOpen({ kind: "float", id });
+    }, tap);
   };
   const floatKey = (event: KeyboardEvent, id: number) => {
     if (!floatOf(id) || !session.canEdit()) return;

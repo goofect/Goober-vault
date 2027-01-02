@@ -2602,6 +2602,21 @@ The Layout editor MUST offer a few other arrangements of the window, each drawn 
 - **Basis:** INV-OPEN-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#looks)
 
+#### REQ-WRK-71: A piece can move, from parts that combine
+
+A `heading`, `text`, `picture`, `line` or `ornament` panel MAY say how it moves: what moves one after another, when, and what is then different from the way it rests. The app MUST offer these as parts that combine, and a few named starting points made of the same parts. It MUST NOT ship finished effects that cannot be taken apart.
+
+- Everything that moves MUST be at rest while the system asks for less motion and the motion guard is on (`REQ-WRK-37`), with its words readable.
+- Nothing in a note, and nothing that is typed in, moves.
+- A text that is split MUST be given to a screen reader whole, and once.
+- Nothing may run while no piece has anything to do, or while none is on screen.
+- A motion that cannot be used MUST be reported, and its piece MUST show without it. The file keeps what it says.
+
+- **Done when:** `a_piece_says_how_it_moves_and_a_motion_that_cannot_be_used_is_reported`, `timing.test.ts`, `drawn.test.ts`, `Moving.test.tsx` and `MotionPanel.test.tsx` pass.
+- **Approval:** provisional
+- **Basis:** INV-OPEN-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#motion)
+
 ### EXT: Extensions and CLI
 
 #### REQ-EXT-01: Extensions run in a sandbox with limits
