@@ -47,6 +47,19 @@ fn blocks_are_in_editor_coordinates_with_anchors_and_sections() {
 }
 
 #[test]
+fn an_underlined_line_that_starts_like_a_tag_has_the_level_of_its_underline() {
+    let text = "## Alpha\n\n#entry\n---\n\nText.\n\n##topic\n===\n";
+    let parse = LiveDoc::new(text, 1).unwrap().parse();
+    let headings = [0, 1, 2].map(|n| block(&parse, "heading", n));
+    assert_eq!(
+        headings.map(|heading| heading.heading_level),
+        [Some(2), Some(2), Some(1)]
+    );
+    assert_eq!(headings[0].section_to, Some(headings[1].from));
+    assert_eq!(headings[1].section_to, Some(headings[2].from));
+}
+
+#[test]
 fn live_parse_exposes_core_view_ordinals_when_front_matter_terminators_differ() {
     let source = "---\nitem: value\n\n  ```view\nignored\n  ```\n...\n```view\nitem\n```\n";
     let parse = LiveDoc::new(source, 1).unwrap().parse();

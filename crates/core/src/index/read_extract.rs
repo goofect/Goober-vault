@@ -188,23 +188,17 @@ where
                 continue;
             }
             // What the holder still sees in the new note.
-            let mut properties = BTreeMap::new();
-            for property in self.resolve_block_properties(&holder, false)? {
-                let kept = property.origin == PropertyOrigin::Default
+            let mut properties = self.effective_properties(&holder)?;
+            properties.retain(|property| {
+                property.origin == PropertyOrigin::Default
                     || property
                         .source_block_id
                         .as_ref()
                         .is_some_and(|id| subtree.contains(id))
                     || carried
                         .iter()
-                        .any(|key| key.eq_ignore_ascii_case(&property.key));
-                if kept
-                    && !property.conflicted
-                    && let Some(value) = &property.value
-                {
-                    properties.insert(property.key.clone(), FormulaValue::from_json(value));
-                }
-            }
+                        .any(|key| key.eq_ignore_ascii_case(&property.key))
+            });
             let mut headings = Vec::<String>::new();
             if root_kind == "heading" {
                 headings.push(title.to_string());
@@ -217,27 +211,13 @@ where
                         .map(str::to_string),
                 );
             }
-            let still = definition.promote.iter().any(|selector| match selector {
-                crate::predicates::PromotionSelector::Where { expression } => {
-                    let mut engine = FormulaEngine::default();
-                    engine.insert("promotion_scope", expression).is_ok()
-                        && engine
-                            .evaluate(
-                                "promotion_scope",
-                                &FormulaData {
-                                    entity_id: holder.clone(),
-                                    properties: properties.clone(),
-                                    today: today.clone(),
-                                    ..FormulaData::default()
-                                },
-                            )
-                            .is_ok_and(|result| result.value == FormulaValue::Bool(true))
-                }
-                crate::predicates::PromotionSelector::Heading { heading } => headings
-                    .iter()
-                    .any(|candidate| candidate.eq_ignore_ascii_case(heading.as_str())),
-            });
-            if !still {
+            if !promotes_links(
+                definition,
+                &holder,
+                &formula_properties(&properties),
+                &headings,
+                &today,
+            ) {
                 lost.push(ExtractLostPromotedEdge {
                     predicate,
                     target_text,

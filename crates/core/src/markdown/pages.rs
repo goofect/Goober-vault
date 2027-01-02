@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::analyze;
+use super::{analyze, front_matter};
 use crate::error::{Error, Result};
 use crate::source_offset::{SourceEdit, SourceOffsetMap};
 
@@ -108,22 +108,6 @@ fn refused(message: &str) -> Error {
     Error::InvalidQuery(message.into())
 }
 
-/// The end of the front matter, or 0: no page starts above it.
-fn front_matter_end(text: &str) -> usize {
-    let mut lines = text.split_inclusive('\n');
-    if lines.next().map(str::trim_end) != Some("---") {
-        return 0;
-    }
-    let mut at = text.find('\n').map_or(text.len(), |newline| newline + 1);
-    for line in lines {
-        at += line.len();
-        if line.trim_end() == "---" {
-            return at;
-        }
-    }
-    0
-}
-
 /// A page line to put at `at`, with a blank line on each side of it.
 fn page_line(text: &str, at: usize, name: &str) -> String {
     let (above, below) = text.split_at(at);
@@ -179,7 +163,8 @@ pub fn edit_pages(text: &str, op: &PageOp) -> Result<Vec<SourceEdit>> {
                         .source_byte_from_editor_utf16(*position as usize)
                         .map_err(|error| Error::InvalidQuery(error.to_string()))?;
                     let line = text[..byte].rfind('\n').map_or(0, |newline| newline + 1);
-                    line.max(front_matter_end(text))
+                    // No page starts above the body.
+                    line.max(front_matter(text).map_or(0, |(_, body)| body))
                 }
                 None => text.len(),
             };

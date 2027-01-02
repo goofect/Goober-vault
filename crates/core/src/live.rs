@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use serde::Serialize;
 use ts_rs::TS;
 
-use crate::markdown::{Block, analyze};
+use crate::markdown::analyze;
 use crate::source_offset::{OffsetMapError, SourceEdit, SourceOffsetMap};
 
 /// One block of the live parse, in editor coordinates (UTF-16, LF line breaks).
@@ -153,7 +153,7 @@ impl LiveDoc {
                 to: self.editor_position(block.byte_end as usize),
                 anchor: block.anchor.clone(),
                 heading_path: block.heading_path.clone(),
-                heading_level: (block.kind == "heading").then(|| heading_level(source, block)),
+                heading_level: block.heading_level,
                 section_to: None,
                 task_status: block.task_status.map(String::from),
             })
@@ -243,17 +243,6 @@ fn map_editor_position(position: u32, edits: &[SourceEdit], associate_after: boo
         return (from + delta + if associate_after { inserted } else { 0 }) as u32;
     }
     (position + delta) as u32
-}
-
-/// An ATX heading's `#` count, or a setext heading's underline (`=` is 1, `-` is 2).
-fn heading_level(source: &str, block: &Block) -> u8 {
-    let text = &source[block.byte_start as usize..(block.byte_end as usize).min(source.len())];
-    let hashes = text.trim_start().bytes().take_while(|&b| b == b'#').count();
-    if (1..=6).contains(&hashes) {
-        return hashes as u8;
-    }
-    let underline = text.trim_end().lines().last().unwrap_or("").trim();
-    if underline.starts_with('=') { 1 } else { 2 }
 }
 
 // Lives here rather than in `error.rs`, so the crate-wide error type does not depend on

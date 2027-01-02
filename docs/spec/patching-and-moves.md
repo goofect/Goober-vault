@@ -72,6 +72,8 @@ Comrak builds a whole tree at once (`typed_arena` and `RefCell`), so it is not i
 
 Comrak does not close front matter on the line right after the opening one, so the two fences of an empty block reach it as blank lines of the same length. Offsets are unchanged.
 
+Front matter ends where comrak ends it, for properties, patches, links and pages alike: each fence is a line of exactly `---`. An indented `---` inside a text value is part of that value, and a fence with a space after it is not a fence, so such a block is body text (`REQ-PAT-15`, `REQ-PAT-16`).
+
 ## YAML writer spike
 
 Status: not run. No results exist yet. The question: which YAML writer preserves the bytes
