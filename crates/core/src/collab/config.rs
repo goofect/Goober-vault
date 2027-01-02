@@ -51,7 +51,7 @@ impl CollabConfig {
     }
 
     pub fn parse(bytes: &[u8]) -> Result<CollabConfig, String> {
-        let file: ConfigFile = serde_json::from_slice(bytes)
+        let file: ConfigFile = serde_json::from_slice(crate::source_offset::without_bom(bytes))
             .map_err(|error| format!("{COLLAB_CONFIG_PATH} is not valid: {error}"))?;
         let mut folders = Vec::new();
         for folder in file.folders {

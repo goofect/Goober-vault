@@ -8213,7 +8213,7 @@ fn canvas_moves_save_coordinates_and_keep_the_rest_of_the_view() {
     let path = dir.path().join(".notes-app/views/spatial.json");
     fs::write(
         &path,
-        "{\n  \"id\": \"spatial\",\n  \"name\": \"Spatial\",\n  \"kind\": \"graph\",\n  \"source\": \"notes\",\n  \"nodes\": [\n    { \"id\": \"text\", \"type\": \"text\", \"text\": \"Item\", \"x\": 0, \"y\": 0, \"width\": 10, \"height\": 10 },\n    { \"id\": \"note\", \"type\": \"file\", \"file\": \"Alpha.md\", \"canonical_id\": \"note-alpha\", \"x\": 5, \"y\": 5, \"width\": 20, \"height\": 30 }\n  ]\n}\n",
+        "\u{feff}{\n  \"id\": \"spatial\",\n  \"name\": \"Spatial\",\n  \"kind\": \"graph\",\n  \"source\": \"notes\",\n  \"nodes\": [\n    { \"id\": \"text\", \"type\": \"text\", \"text\": \"Item\", \"x\": 0, \"y\": 0, \"width\": 10, \"height\": 10 },\n    { \"id\": \"note\", \"type\": \"file\", \"file\": \"Alpha.md\", \"canonical_id\": \"note-alpha\", \"x\": 5, \"y\": 5, \"width\": 20, \"height\": 30 }\n  ]\n}\n",
     )
     .unwrap();
     let (_index_dir, session, _events) = open(&dir);
@@ -9073,6 +9073,111 @@ fn answering_no_removes_what_an_earlier_yes_wrote() {
     assert_eq!(value, serde_json::json!({"linked": {}}));
 }
 
+/// Every settings file a person can write by hand, saved twice: as it is, and with the byte
+/// order mark that some Windows editors put before the text.
+#[test]
+fn settings_files_with_a_byte_order_mark_are_read_like_those_without_one() {
+    let read = |mark: &str| {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join(".notes-app");
+        for (file, text) in [
+            ("collab.json", r#"{ "folders": ["Shared"] }"#),
+            ("concepts/topic.ndjson", r#"{ "id": "alpha" }"#),
+            (
+                "contexts/near.json",
+                r#"{ "id": "near", "name": "Near", "hops": [], "include": { "fields": [], "blocks": ["heading"] }, "max_chars": 1000, "format": "markdown" }"#,
+            ),
+            (
+                "keymap.json",
+                r#"[{ "key": "Mod-k", "command": "search", "when": "panel:editor" }]"#,
+            ),
+            ("mapping.json", r#"{ "base": "https://example.org/" }"#),
+            ("predicates.json", r#"{ "linked": { "symmetric": true } }"#),
+            (
+                "schemas/other-name.schema.json",
+                r#"{ "$id": "item", "type": "object", "properties": {} }"#,
+            ),
+            (
+                "schemes/topic.json",
+                r#"{ "title": "Topic", "rdf_map": { "linked": "https://example.org/linked" } }"#,
+            ),
+            ("sync.json", r#"{ "sync_roots": ["/alpha"] }"#),
+            (
+                "tasks.json",
+                r#"[{ "char": "!", "label": "Urgent", "counts": "open" }]"#,
+            ),
+            (
+                "views/alpha.json",
+                r#"{ "id": "alpha", "name": "Alpha", "kind": "list", "source": { "schema": "item" }, "fields": [] }"#,
+            ),
+        ] {
+            let path = app.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, format!("{mark}{text}\n")).unwrap();
+        }
+        fs::write(dir.path().join("Alpha.md"), "# Alpha\n").unwrap();
+
+        let relations = crate::predicates::PredicateRegistry::load(dir.path()).unwrap();
+        // The hash is of the file as it is, so adding or dropping the mark is a change.
+        assert_eq!(
+            relations.content_hash,
+            blake3::hash(&fs::read(app.join("predicates.json")).unwrap())
+                .to_hex()
+                .to_string()
+        );
+        let concepts = crate::concepts::ConceptRegistry::load(dir.path());
+        let views = crate::views::SavedViewRegistry::load(dir.path());
+        let keymap = crate::keymap::KeymapFile::load(dir.path());
+        let mapping = crate::mapping::Mapping::load(dir.path()).unwrap();
+        let tasks = crate::metadata::TaskStatusMap::load(dir.path());
+        let (_idx, session, _events) = open(&dir);
+        session.wait_for_index_barrier().unwrap();
+        let context = session.compile_context(&crate::context::ContextRequest {
+            context_id: "near".into(),
+            note_path: "Alpha.md".into(),
+        });
+        [
+            format!("{:?}", crate::collab::CollabConfig::load(dir.path())),
+            format!("{:?} {:?}", concepts.schemes, concepts.concepts),
+            format!("{:?}", context.map(|packet| packet.text)),
+            format!("{:?}", keymap.bindings),
+            format!("{mapping:?}"),
+            format!("{:?}", relations.definitions),
+            format!(
+                "{:?}",
+                session
+                    .schema_status()
+                    .unwrap()
+                    .iter()
+                    .map(|status| (&status.schema_id, status.state))
+                    .collect::<Vec<_>>()
+            ),
+            format!("{:?}", crate::storage::SyncSettings::load(&app).sync_roots),
+            format!("{:?}", tasks.diagnostics()),
+            format!("{:?} {:?}", views.views, views.diagnostics),
+        ]
+    };
+    assert_eq!(read("\u{feff}"), read(""));
+}
+
+#[test]
+fn editing_a_relation_keeps_the_byte_order_mark() {
+    let (dir, file) = relation_vault(Some("\u{feff}{ \"other\": {} }"));
+    let (_idx, session, _events) = open(&dir);
+    let read = session.relation_definition("linked").unwrap();
+    session
+        .define_relation(
+            "linked",
+            &inverse_draft("linked_from"),
+            read.file_hash.as_deref(),
+        )
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        "\u{feff}{\n  \"linked\": {\n    \"inverse\": \"linked_from\"\n  },\n  \"other\": {}\n}\n"
+    );
+}
+
 #[test]
 fn a_hand_edit_made_meanwhile_is_kept() {
     let (dir, file) = relation_vault(Some(r#"{"linked":{}}"#));
@@ -9218,6 +9323,143 @@ fn by_group() -> TypeMatch {
         key: "group".into(),
         value: "Bravo".into(),
     }
+}
+
+const ITEM_SCHEMA: &str = r#"{
+  "$id": "item",
+  "title": "Item",
+  "properties": { "zulu": { "type": "string" }, "alpha": { "type": "number", "x-other": 1 } },
+  "x-notes": { "match": [{ "property": "group", "equals": "Bravo" }] }
+}
+"#;
+
+#[test]
+fn a_schema_file_is_added_changed_and_listed_as_it_was_written() {
+    let dir = typed_vault();
+    let (_idx, session, _events) = open(&dir);
+    session.wait_for_index_barrier().unwrap();
+    assert_eq!(session.schema_files().unwrap(), []);
+
+    session
+        .schema_file_save("item.schema.json", ITEM_SCHEMA, None)
+        .unwrap();
+    session.wait_for_index_barrier().unwrap();
+    let files = session.schema_files().unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].id, "item");
+    assert_eq!(files[0].file, "item.schema.json");
+    assert_eq!(files[0].text, ITEM_SCHEMA);
+    assert_eq!(files[0].notes, 1);
+    // A member the app does not know is kept, and said to be ignored.
+    assert!(files[0].problems[0].contains("x-other"), "{files:?}");
+
+    // A new file never replaces one, and a stale read never overwrites a newer file.
+    for hash in [None, Some("0000")] {
+        let refused = session.schema_file_save("item.schema.json", ITEM_SCHEMA, hash);
+        assert!(matches!(refused, Err(Error::StalePlan(_))), "{refused:?}");
+    }
+
+    let path = dir.path().join(".notes-app/schemas/item.schema.json");
+    let windows = format!("\u{feff}{}", ITEM_SCHEMA.replace('\n', "\r\n"));
+    fs::write(&path, &windows).unwrap();
+    let read = session.schema_files().unwrap().remove(0);
+    let changed = read.text.replace("\"Item\"", "\"Thing\"");
+    session
+        .schema_file_save(&read.file, &changed, Some(&read.hash))
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        windows.replace("\"Item\"", "\"Thing\"")
+    );
+}
+
+#[test]
+fn a_schema_the_app_could_not_use_is_refused_and_an_unusable_file_is_listed() {
+    let dir = typed_vault();
+    let schemas = dir.path().join(".notes-app/schemas");
+    fs::create_dir_all(&schemas).unwrap();
+    fs::write(schemas.join("broken.schema.json"), "{ not json").unwrap();
+    fs::write(schemas.join("odd.json"), r#"{ "$id": "item" }"#).unwrap();
+    let (_idx, session, _events) = open(&dir);
+    session.wait_for_index_barrier().unwrap();
+
+    let files = session.schema_files().unwrap();
+    let broken = files
+        .iter()
+        .find(|each| each.file == "broken.schema.json")
+        .unwrap();
+    assert_eq!(broken.text, "{ not json");
+    assert_eq!(broken.problems.len(), 1, "{:?}", broken.problems);
+
+    for (file, text) in [
+        ("new.schema.json", "{ not json"),
+        ("new.schema.json", "[]"),
+        ("new.schema.json", r#"{ "$id": 3 }"#),
+        ("new.schema.json", r#"{ "$id": "new", "$id": "new" }"#),
+        ("new.schema.json", r#"{ "$id": "other" }"#),
+        ("New One.schema.json", r#"{ "$id": "New One" }"#),
+        ("item.schema.json", r#"{ "$id": "item" }"#),
+        ("../item.schema.json", r#"{ "$id": "item" }"#),
+        (".item.schema.json", r#"{ "$id": "item" }"#),
+    ] {
+        let refused = session.schema_file_save(file, text, None);
+        assert!(
+            matches!(refused, Err(Error::InvalidQuery(_))),
+            "{file} {text}"
+        );
+    }
+    let written = fs::read_dir(&schemas)
+        .unwrap()
+        .map(|each| each.unwrap().file_name().into_string().unwrap())
+        .filter(|name| !name.starts_with('.'))
+        .count();
+    assert_eq!(written, 2);
+}
+
+#[test]
+fn deleting_a_schema_keeps_the_notes_and_the_file() {
+    let dir = typed_vault();
+    let (_idx, session, _events) = open(&dir);
+    session
+        .schema_file_save("item.schema.json", ITEM_SCHEMA, None)
+        .unwrap();
+    session
+        .schema_file_save(
+            "more.schema.json",
+            r#"{ "$id": "more", "x-notes": { "extends": "item" } }"#,
+            None,
+        )
+        .unwrap();
+    session.wait_for_index_barrier().unwrap();
+    let note = fs::read(dir.path().join("Items/Alpha.md")).unwrap();
+    let item = session.schema_files().unwrap().remove(0);
+    assert_eq!(item.files, [".notes-app/schemas/more.schema.json"]);
+
+    let stale = session.schema_file_delete(&item.file, "0000");
+    assert!(matches!(stale, Err(Error::StalePlan(_))), "{stale:?}");
+    let left = session.schema_file_delete(&item.file, &item.hash).unwrap();
+    session.wait_for_index_barrier().unwrap();
+
+    assert_eq!(
+        left.iter().map(|each| &each.id).collect::<Vec<_>>(),
+        ["more"]
+    );
+    assert_eq!(fs::read(dir.path().join("Items/Alpha.md")).unwrap(), note);
+    assert_eq!(
+        fs::read_to_string(
+            dir.path()
+                .join(".notes-app/schemas/.deleted/item.schema.json")
+        )
+        .unwrap(),
+        ITEM_SCHEMA
+    );
+    assert!(
+        session
+            .note_schema_ids("Items/Alpha.md")
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(session.workspace_conflicts().unwrap(), []);
 }
 
 #[test]

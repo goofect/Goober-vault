@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 import {
-  arrangeEdit, carve, cut, divide, isSplit, join, keepAsDrawn, LEAST, place, readFloats, readTree, remove, slide, spacesOf, toggleKeep, trade,
+  arrangeEdit, carve, cut, divide, isSplit, join, keepAsDrawn, LEAST, mirrored, moveTo, place, readFloats, readTree, remove, slide, spacesOf, toggleKeep, trade,
   type Split, type Tree,
 } from "./arrangeTree";
 import { applyArrange } from "./testLayout";
@@ -95,6 +95,8 @@ describe("edits in any order", () => {
           ["remove", () => remove(tree, at.space.id)],
           ["slide", () => line ? slide(tree, line.split.id, next() * W * 2 - W / 2) : tree],
           ["join", () => line ? join(tree, line.split.id)?.tree ?? tree : tree],
+          ["moveTo", () => moveTo(tree, at.space.id, next() < 0.5 ? null : pick(spacesOf(tree)).id, pick(["left", "right", "top", "bottom"] as const), W, H)],
+          ["mirrored", () => mirrored(tree)],
           ["trade", () => trade(tree, at.space.id, pick(spacesOf(tree)).id)],
           ["keep", () => toggleKeep(tree, at.space.id, pick(["width", "height"] as const), size)],
         ];

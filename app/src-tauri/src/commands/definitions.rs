@@ -4,7 +4,7 @@ use notes_core::mapping::Coverage;
 use notes_core::migrate::MigrationReport;
 use notes_core::{
     ConceptCard, ConceptCheck, ConceptQuery, NewConcept, RelationDefinition, RelationDraft,
-    RelationRename, RelationSchemas, TypeDraft, TypeMatch,
+    RelationRename, RelationSchemas, SchemaFile, TypeDraft, TypeMatch,
 };
 
 use crate::*;
@@ -97,6 +97,42 @@ pub(crate) async fn relation_rename(
     require_current_generation(active.generation, generation)?;
     let session = active.session;
     Ok(spawn_blocking(move || session.relation_rename(&reviewed)).await??)
+}
+
+#[tauri::command]
+pub(crate) async fn schema_files(state: State<'_, AppState>) -> HostResult<Vec<SchemaFile>> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.schema_files()).await??)
+}
+
+#[tauri::command]
+pub(crate) async fn schema_file_save(
+    file: String,
+    text: String,
+    expected_hash: Option<String>,
+    generation: u64,
+    state: State<'_, AppState>,
+) -> HostResult<Vec<SchemaFile>> {
+    let active = state.active_vault()?;
+    require_current_generation(active.generation, generation)?;
+    let session = active.session;
+    Ok(
+        spawn_blocking(move || session.schema_file_save(&file, &text, expected_hash.as_deref()))
+            .await??,
+    )
+}
+
+#[tauri::command]
+pub(crate) async fn schema_file_delete(
+    file: String,
+    expected_hash: String,
+    generation: u64,
+    state: State<'_, AppState>,
+) -> HostResult<Vec<SchemaFile>> {
+    let active = state.active_vault()?;
+    require_current_generation(active.generation, generation)?;
+    let session = active.session;
+    Ok(spawn_blocking(move || session.schema_file_delete(&file, &expected_hash)).await??)
 }
 
 #[tauri::command]

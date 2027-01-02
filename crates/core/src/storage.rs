@@ -5,6 +5,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::source_offset::without_bom;
+
 /// The filesystem holding a path, as far as the platform reports it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FilesystemKind {
@@ -379,7 +381,7 @@ impl SyncSettings {
     fn parse(bytes: &[u8]) -> Self {
         use serde_json::Value;
         let mut settings = Self::default();
-        let document = match serde_json::from_slice::<Value>(bytes) {
+        let document = match serde_json::from_slice::<Value>(without_bom(bytes)) {
             Ok(Value::Object(document)) => document,
             Ok(_) => {
                 settings
@@ -508,7 +510,7 @@ pub fn remember_index_location(app_data: &Path, location: &Path) -> crate::Resul
         source,
     };
     let mut document = match std::fs::read(&path) {
-        Ok(bytes) => match serde_json::from_slice::<serde_json::Value>(&bytes) {
+        Ok(bytes) => match serde_json::from_slice::<serde_json::Value>(without_bom(&bytes)) {
             Ok(serde_json::Value::Object(document)) => document,
             _ => {
                 return Err(crate::Error::Transfer(format!(

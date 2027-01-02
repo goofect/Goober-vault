@@ -19,7 +19,7 @@ pub(crate) use crate::fingerprint::portable_anchor;
 use crate::formula::{FormulaData, FormulaEngine, FormulaValue};
 use crate::markdown::{Analysis, AnchorStatus, Block, analyze, front_matter};
 use crate::note::{Revision, SaveOutcome};
-use crate::source_offset::{LineTerminator, SourceEdit, SourceOffsetMap};
+use crate::source_offset::{LineTerminator, SourceEdit, SourceOffsetMap, without_bom};
 pub use crate::value_type::PropertyType;
 pub(crate) use crate::value_type::{is_date, is_datetime, property_type};
 use crate::vault::Vault;
@@ -66,7 +66,7 @@ pub(crate) use portable_anchors::{
 };
 #[allow(unused_imports)]
 use schema_parse::*;
-pub(crate) use schema_parse::{glob_match, validate_property_placement};
+pub(crate) use schema_parse::{declared_schema_id, glob_match, validate_property_placement};
 #[allow(unused_imports)]
 use schema_registry::*;
 #[allow(unused_imports)]

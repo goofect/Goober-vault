@@ -289,7 +289,7 @@ impl ContextSpec {
                     path: path.clone(),
                     source,
                 })?;
-        serde_json::from_slice(&file.bytes)
+        serde_json::from_slice(crate::source_offset::without_bom(&file.bytes))
             .map_err(|error| invalid(format!("context '{id}' is invalid: {error}")))
     }
 

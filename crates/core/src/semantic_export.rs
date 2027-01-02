@@ -472,6 +472,43 @@ mod tests {
     }
 
     #[test]
+    fn an_rdf_map_follows_the_rules_of_scheme_files_and_of_terms() {
+        let dir = tempfile::tempdir().unwrap();
+        let schemes = dir.path().join(".notes-app/schemes");
+        std::fs::create_dir_all(&schemes).unwrap();
+        let file = schemes.join("a.json");
+        let text = |iri: &str| format!(r#"{{"title":"A","rdf_map":{{"part":"{iri}"}}}}"#);
+
+        // Not valid between `<` and `>`, so a relation's own `term` may not hold them either.
+        for iri in [
+            "https://example.org/{a}",
+            "https://example.org/a^b",
+            "https://example.org/a\u{a0}b",
+        ] {
+            std::fs::write(&file, text(iri)).unwrap();
+            assert!(load_rdf_maps(dir.path()).is_err(), "{iri}");
+        }
+
+        // Over the size limit the scheme is skipped, and so is its map.
+        let large = crate::concepts::MAX_SCHEME_FILE_BYTES as usize;
+        std::fs::write(&file, text("https://example.org/a") + &" ".repeat(large)).unwrap();
+        let error = load_rdf_maps(dir.path()).unwrap_err().to_string();
+        assert!(error.contains("the limit is"), "{error}");
+        let mapping = crate::mapping::Mapping::load(dir.path()).unwrap();
+        assert!(mapping.diagnostics[0].contains("the limit is"));
+
+        // A linked file is no scheme.
+        #[cfg(unix)]
+        {
+            let outside = dir.path().join("outside.json");
+            std::fs::write(&outside, text("https://example.org/a")).unwrap();
+            std::fs::remove_file(&file).unwrap();
+            std::os::unix::fs::symlink(&outside, &file).unwrap();
+            assert!(load_rdf_maps(dir.path()).unwrap().is_empty());
+        }
+    }
+
+    #[test]
     fn s27_reports_a_related_pair_that_is_also_on_a_broader_chain() {
         let iris = maps(&[
             ("part", &format!("{SKOS}broader")),

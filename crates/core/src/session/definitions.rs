@@ -6,8 +6,10 @@ use serde::ser::{SerializeMap, Serializer};
 
 mod relations;
 mod rename;
+mod schema_files;
 pub use relations::{RelationSchema, RelationSchemas};
 pub use rename::{RelationRename, RenameLine};
+pub use schema_files::SchemaFile;
 
 use super::*;
 use crate::metadata::PropertyType;
@@ -61,6 +63,8 @@ pub struct TypeDraft {
     pub matches: TypeMatch,
     pub fields: Vec<TypeField>,
 }
+
+const TYPE_NAME_RULE: &str = "A type name uses lowercase letters, digits and hyphens, starts with a letter or digit, and has at most 64 characters.";
 
 /// A type's ID is also its file name: lowercase letters, digits and inner hyphens.
 fn safe_type_id(id: &str) -> bool {
@@ -167,6 +171,7 @@ fn read_definition_file(path: &Path) -> Result<DefinitionFile> {
     let entries = match bytes.as_deref() {
         None | Some([]) => serde_json::Map::new(),
         Some(bytes) => {
+            let bytes = crate::source_offset::without_bom(bytes);
             // A repeated member would be dropped by a rewrite, so it stops one.
             crate::layouts::check_unique_members(bytes).map_err(unreadable)?;
             let Value::Object(entries) = serde_json::from_slice(bytes).map_err(unreadable)? else {
@@ -242,13 +247,11 @@ impl VaultSession {
     }
 
     /// Writes a new type to `.notes-app/schemas/<id>.schema.json` and returns that path.
-    /// An existing type is never replaced; editing one means editing its file.
+    /// An existing type is never replaced; `schema_file_save` changes one.
     pub fn define_type(&self, draft: &TypeDraft) -> Result<String> {
         self.writable()?;
         if !safe_type_id(&draft.id) {
-            return Err(Error::InvalidQuery(
-                "A type name uses lowercase letters, digits and hyphens, starts with a letter or digit, and has at most 64 characters.".into(),
-            ));
+            return Err(Error::InvalidQuery(TYPE_NAME_RULE.into()));
         }
         let selector = selector(&draft.matches)?;
         let mut keys = HashSet::new();
@@ -369,9 +372,9 @@ impl VaultSession {
 }
 
 impl VaultSession {
-    /// Replaces the definition file's entries, keeping its line endings, provided it is still
-    /// what `file` read. With `refuse_new`, a write that adds a problem is refused. The caller
-    /// holds the save lock.
+    /// Replaces the definition file's entries, keeping its line endings and byte order mark,
+    /// provided it is still what `file` read. With `refuse_new`, a write that adds a problem is
+    /// refused. The caller holds the save lock.
     fn write_relation_entries(
         &self,
         path: &Path,
@@ -386,6 +389,9 @@ impl VaultSession {
         // Keep the file's line endings.
         if previous.windows(2).any(|pair| pair == b"\r\n") {
             text = text.replace('\n', "\r\n");
+        }
+        if crate::source_offset::without_bom(previous).len() < previous.len() {
+            text.insert(0, '\u{feff}');
         }
         let bytes = text.into_bytes();
 

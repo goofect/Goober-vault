@@ -108,6 +108,11 @@ pub fn apply_editor_batches(
     Ok(current)
 }
 
+/// A byte order mark is not part of a settings file's text. Hashes still cover the whole file.
+pub(crate) fn without_bom(bytes: &[u8]) -> &[u8] {
+    bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes)
+}
+
 impl LineTerminator {
     fn text(self) -> &'static str {
         match self {

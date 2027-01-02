@@ -1,6 +1,7 @@
 import { onMount, Show } from "solid-js";
 import { host, type SavedViewKind, type SavedViewSort, type ViewBlockResult } from "../../host";
 import { openNote, state } from "../../state/vault";
+import { LAYOUT_EDITOR } from "../arrange/arrangeState";
 import { ViewBlock } from "../views/ViewBlock";
 import { CanvasPanel } from "./CanvasPanel";
 import { setShownCanvas } from "./shownCanvas";
@@ -38,7 +39,7 @@ export function CanvasDialog(props: { viewId: string; name: string; kind?: Saved
         <h2>{props.name}</h2>
         <button type="button" class="link-button" onClick={() => dialog.close()}>Close</button>
       </header>
-      <p>To keep it on screen, add a {rowsKind() ?? "canvas"} panel for the view {props.viewId} in the layout editor.</p>
+      <p>To keep it on screen, add a {rowsKind() ?? "canvas"} panel for the view {props.viewId} in the {LAYOUT_EDITOR}.</p>
       <Show when={rowsKind()} fallback={<CanvasPanel viewId={props.viewId} vaultKey={state.vaultKey ?? ""} vaultRoot={state.info?.root ?? ""} />}>
         <ViewBlock
           mode="live"

@@ -53,8 +53,8 @@ const field = <T extends HTMLElement = HTMLInputElement>(name: string) =>
 const sent = () => (host.layoutMakerEdit.mock.calls.at(-1)![0] as { edit: unknown }).edit;
 
 describe("settings", () => {
-  it("has a tab for layout, appearance, the status bar and relations, moved between with the arrow keys", () => {
-    expect([...root.querySelectorAll("[role=tab]")].map((each) => each.textContent)).toEqual(["Layout", "Appearance", "Status bar", "Relations"]);
+  it("has a tab for layout, appearance, the status bar, relations and schemas, moved between with the arrow keys", () => {
+    expect([...root.querySelectorAll("[role=tab]")].map((each) => each.textContent)).toEqual(["Layout", "Appearance", "Status bar", "Relations", "Schemas"]);
     expect(tab("Layout").getAttribute("aria-selected")).toBe("true");
     tab("Layout").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
     expect(tab("Appearance").getAttribute("aria-selected")).toBe("true");
@@ -72,9 +72,9 @@ describe("settings", () => {
     expect(button("RDF coverage")).toBeDefined();
   });
 
-  it("closes itself before Arrange opens", () => {
+  it("closes itself before the Layout editor opens", () => {
     expect(root.querySelector("select")!.textContent).toContain("Alpha");
-    button("Arrange").click();
+    button("Layout editor").click();
     expect(arrangeOpen()).toBe(true);
     expect(settingsOpen()).toBe(false);
   });
@@ -82,7 +82,7 @@ describe("settings", () => {
   it("offers no other layout while one is being arranged", () => {
     toggleArrange();
     expect(root.querySelector("select")).toBeNull();
-    expect(button("Arrange")).toBeUndefined();
+    expect(button("Layout editor")).toBeUndefined();
   });
 
   it("goes back to the theme in use when a choice is refused", async () => {

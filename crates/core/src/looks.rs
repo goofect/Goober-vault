@@ -13,7 +13,7 @@
 //! Looks used to be marked blocks in that stylesheet. They are read from there until the
 //! first change, which moves them into `looks.json` and keeps a copy of the old file.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -25,6 +25,7 @@ use crate::ordered_json::OrderedValue;
 use crate::style_maker::{
     BlockStatus, StyleDeclaration, read_blocks, remove_block, valid_style_tag, validate_declaration,
 };
+use crate::theme::{ThemeLoad, load_theme, valid_theme_id};
 use crate::{Error, Result};
 
 /// The looks, relative to the vault root.
@@ -33,6 +34,8 @@ pub const LOOKS_PATH: &str = ".notes-app/looks.json";
 pub const BACKUP_PATH: &str = ".notes-app/themes/free-form.before-looks.css";
 pub(crate) const MAX_LOOKS_BYTES: usize = 256 * 1024;
 const BOM: char = '\u{feff}';
+/// The value of a note's look that names a theme, which the look's other values lie on.
+const THEME: &str = "theme";
 
 /// What a look is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -113,6 +116,8 @@ pub struct NoteLooks {
     pub notes: BTreeMap<String, String>,
     /// The CSS of the looks above, written by the app.
     pub css: String,
+    /// The themes those looks name for a note, without the ones that do not load.
+    pub themes: Vec<ThemeLoad>,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -208,6 +213,26 @@ pub fn validate_look_value(property: &str, value: &str) -> std::result::Result<(
     }
 }
 
+/// The same for one look: only a note's can name a theme, whose own dark colors follow the app.
+fn validate_value_of(
+    target: LookTarget,
+    dark: bool,
+    property: &str,
+    value: &str,
+) -> std::result::Result<(), String> {
+    if property != THEME {
+        return validate_look_value(property, value);
+    }
+    if target != LookTarget::Note || dark {
+        return Err("Only a note can have a theme, one for light and dark.".into());
+    }
+    if valid_theme_id(value) {
+        Ok(())
+    } else {
+        Err(format!("\"{value}\" cannot name a theme."))
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // The file
 // ---------------------------------------------------------------------------------------------
@@ -268,16 +293,18 @@ pub(crate) fn parse_looks(source: &str) -> LooksFile {
                     .unwrap_or_default()
                 {
                     let problem = match value.string() {
-                        Some(value) => match validate_look_value(property, value) {
-                            Ok(()) => {
-                                values.push(LookValue {
-                                    property: property.clone(),
-                                    value: value.to_owned(),
-                                });
-                                continue;
+                        Some(value) => {
+                            match validate_value_of(target, set == "dark", property, value) {
+                                Ok(()) => {
+                                    values.push(LookValue {
+                                        property: property.clone(),
+                                        value: value.to_owned(),
+                                    });
+                                    continue;
+                                }
+                                Err(problem) => problem,
                             }
-                            Err(problem) => problem,
-                        },
+                        }
                         None => format!("{property} must be text."),
                     };
                     found
@@ -314,7 +341,8 @@ pub(crate) fn change_looks(
     }
     for change in changes {
         if let Some(value) = &change.value {
-            validate_look_value(&change.property, value).map_err(Error::InvalidQuery)?;
+            validate_value_of(target, change.dark, &change.property, value)
+                .map_err(Error::InvalidQuery)?;
         }
     }
     let mut document = match source {
@@ -537,9 +565,31 @@ pub fn read_looks(json: Option<&str>, css: &str) -> Vec<NoteLook> {
     looks
 }
 
+fn theme_of(look: &NoteLook) -> Option<&str> {
+    look.values
+        .iter()
+        .find(|value| value.property == THEME)
+        .map(|value| value.value.as_str())
+}
+
+fn load_named(root: &Path, id: &str) -> Option<ThemeLoad> {
+    let theme = load_theme(&root.join(".notes-app/themes"), Some(id));
+    theme.theme_id.is_some().then_some(theme)
+}
+
+/// The themes the looks name, each once. One that is missing or does not load is left out, and
+/// its notes show the window's theme.
+pub(crate) fn themes_named(root: &Path, looks: &[NoteLook]) -> Vec<ThemeLoad> {
+    let ids: BTreeSet<&str> = looks.iter().filter_map(theme_of).collect();
+    ids.into_iter()
+        .filter_map(|id| load_named(root, id))
+        .collect()
+}
+
 fn declarations(values: &[LookValue]) -> String {
     values
         .iter()
+        .filter(|value| value.property != THEME)
         .map(|value| format!("  {}: {};\n", value.property, value.value))
         .collect()
 }
@@ -642,6 +692,15 @@ pub fn problems(root: &Path) -> Vec<String> {
             let found = parse_looks(&source);
             let mut problems = found.problems;
             problems.extend(found.looks.iter().filter_map(hard_to_read));
+            problems.extend(found.looks.iter().filter_map(|look| {
+                let id = theme_of(look)?;
+                load_named(root, id).is_none().then(|| {
+                    format!(
+                        "The look \"{}\" names the theme \"{id}\", which is missing or cannot be used, so its notes show the window's theme.",
+                        look.name
+                    )
+                })
+            }));
             problems
         }
         Ok(None) => Vec::new(),

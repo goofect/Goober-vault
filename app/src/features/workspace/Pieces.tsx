@@ -4,6 +4,7 @@
 import { createEffect, createSignal, on, Show } from "solid-js";
 import { host, type LayoutLine, type LayoutOrnament } from "../../host";
 import { state } from "../../state/vault";
+import { LAYOUT_EDITOR } from "../arrange/arrangeState";
 
 export const TextPiece = (props: { text: string }) => <p data-part="text">{props.text}</p>;
 
@@ -15,7 +16,7 @@ export function PicturePiece(props: { image: string; cover: boolean }) {
     const current = ++asked;
     const name = image.trim();
     if (!name) {
-      setFound({ problem: "Choose a picture in Arrange." });
+      setFound({ problem: `Choose a picture in the ${LAYOUT_EDITOR}.` });
       return;
     }
     void (async () => {

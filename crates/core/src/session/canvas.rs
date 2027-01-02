@@ -208,8 +208,9 @@ impl VaultSession {
                 "saved view '{view_id}' changed since it was read"
             )));
         }
-        let mut document: Value = serde_json::from_slice(&old_bytes)
-            .map_err(|error| Error::InvalidQuery(format!("saved view '{view_id}': {error}")))?;
+        let mut document: Value =
+            serde_json::from_slice(crate::source_offset::without_bom(&old_bytes))
+                .map_err(|error| Error::InvalidQuery(format!("saved view '{view_id}': {error}")))?;
         if document.get("kind").and_then(Value::as_str) != Some("graph") {
             return Err(Error::InvalidQuery(format!(
                 "saved view '{view_id}' is not a canvas"

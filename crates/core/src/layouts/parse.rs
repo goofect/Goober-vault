@@ -570,7 +570,4 @@ pub(super) fn parse_weight(
     weight
 }
 
-/// A byte order mark is not part of the JSON; writers put it back.
-pub(crate) fn without_bom(bytes: &[u8]) -> &[u8] {
-    bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes)
-}
+pub(crate) use crate::source_offset::without_bom;
