@@ -1,0 +1,11 @@
+.schema-rules,
+.schema-fields { margin: 0 0 calc(2 * var(--space)); padding: 0; list-style: none; }
+.schema-rules li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space) calc(2 * var(--space)); margin-bottom: var(--space); }
+.schema-rules input { flex: 1 1 5em; }
+.schema-rules code { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.schema-fields summary { display: flex; align-items: center; gap: calc(2 * var(--space)); min-height: var(--row-height); padding-inline: calc(2 * var(--space)); border-radius: var(--radius-small); font-weight: inherit; cursor: pointer; }
+.schema-fields summary:hover { background: var(--surface-hover); }
+.schema-fields .relation-meta { margin-inline-start: auto; }
+.schema-field { padding: calc(2 * var(--space)); }
+.schema-order { display: flex; gap: var(--space); }
+.schema-source { font-family: var(--font-code); white-space: pre; }

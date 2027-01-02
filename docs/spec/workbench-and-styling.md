@@ -224,7 +224,7 @@ The commands that only move the keyboard's focus have no button, because a click
 
 ## Settings
 
-The gear at the end of the status bar, `Cmd`/`Ctrl`+`,` or the command `settings.open` opens one window with four tabs (`REQ-WRK-67`):
+The gear at the end of the status bar, `Cmd`/`Ctrl`+`,` or the command `settings.open` opens one window with five tabs (`REQ-WRK-67`):
 
 | Tab | Holds |
 | --- | --- |
@@ -232,6 +232,7 @@ The gear at the end of the status bar, `Cmd`/`Ctrl`+`,` or the command `settings
 | Appearance | Theme, "Edit theme", "Use this theme for this folder", light or dark, compact, icon names, the live background, free-form CSS and its two guards |
 | Status bar | The place, which items show, and reset |
 | Relations | [The Relations panel](ontology-and-relations.md#the-relations-panel), and "RDF coverage" |
+| Schemas | [The Schemas section](properties-and-schemas.md#the-schemas-section) |
 
 It keeps no setting of its own: each control does what its command does, and writes where that command writes. A hidden status bar has no gear, so the folder's menu, the key and the command remain.
 

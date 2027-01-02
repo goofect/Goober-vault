@@ -143,6 +143,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-PRP-21 | verified | `derivation_rules_are_read_only_ordered_and_conflicting_rules_are_disabled_per_key` (CI) |
 | REQ-PRP-22 | verified | `null_schema_formulas_leave_seed_defaults_on_current_and_linked_notes`, `disagreeing_schema_formulas_and_rules_conflict_on_current_and_linked_notes` (CI) |
 | REQ-PRP-23 | verified | `rule_compile_errors_are_reported_once_on_the_rule_file_with_a_line`, `a_problem_names_its_own_rule_after_a_byte_order_mark_or_a_comment`, `disables_only_rules_in_a_dependency_cycle`, `derivation_failures_are_note_warnings_and_summarized_once_per_note` (CI) |
+| REQ-PRP-24 | built | `a_schema_file_is_added_changed_and_listed_as_it_was_written`, `a_schema_the_app_could_not_use_is_refused_and_an_unusable_file_is_listed`, `deleting_a_schema_keeps_the_notes_and_the_file`, `SchemasPanel.test.tsx`. Tried in the real app on Linux |
 
 ## ONT: Ontology and relations
 
@@ -330,7 +331,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-WRK-64 | verified | `a_space_a_dock_and_a_floating_piece_carry_the_names_a_person_gives_them`, `a_space_is_given_names_and_has_them_taken_away`, "carries the names the file gives each space and dock, and its layer" in `spaceDress.test.ts`, "gives a space names for the person's own CSS, and takes them away" in `Arrange.test.tsx` (CI) |
 | REQ-WRK-65 | verified | `frameNames.test.mjs` (CI). What panels and dialogs hold still uses classes |
 | REQ-WRK-66 | verified | `LiveBackdrop.test.tsx`, `a_background_is_copied_in_once_and_never_replaces_another`, `only_a_picture_or_a_video_in_the_backgrounds_folder_is_read`, `a_link_is_not_followed_out_of_the_vault`, `a_theme_names_a_background_file_and_how_much_shows` (CI). MP4 and WebM played in the Linux app (2026-12-28). Not tried on Windows or macOS, and the file dialog was not driven by hand |
-| REQ-WRK-67 | verified | `Settings.test.tsx`, `statusSetting.test.tsx` (CI). Layout and Relations tried in the real app on Linux |
+| REQ-WRK-67 | verified | `Settings.test.tsx`, `statusSetting.test.tsx` (CI). Layout, Relations and Schemas tried in the real app on Linux |
 | REQ-WRK-68 | verified | `places.test.ts`, `the_default_layout_of_the_app_is_a_layout_file_like_any_other`, "restores the fallback layout into real Dockview and reads it back" in `layoutProjection.test.ts` (CI). Tried in the real app on Linux, light and dark. Not tried on macOS or Windows |
 | REQ-WRK-69 | built | "finds a piece by its name, its group and the word on its tab", "puts a piece from the gallery where it is dropped", "fills a space from the gallery, with a saved view beside a built-in piece" and "lays a new piece over the window, and gives it a frame" in `Arrange.test.tsx`. Tried in the real app on Linux. Not tried on macOS or Windows |
 | REQ-WRK-70 | built | "tries a look and goes back, and remembers none of it" in `Arrange.test.tsx`, "turns a layout the other way round and back, and keeps only some of its spaces" in `arrangeTree.test.ts`. Tried in the real app on Linux, light and dark. Not tried on macOS or Windows |

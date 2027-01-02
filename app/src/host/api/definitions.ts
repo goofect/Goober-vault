@@ -10,6 +10,7 @@ import type {
   RelationDraft,
   RelationRename,
   RelationSchemas,
+  SchemaFile,
   TypeDraft,
   TypeMatch,
 } from "../types";
@@ -33,6 +34,14 @@ export const definitionsApi = {
   /** Removes one declaration and its mentions in other relations. Notes are not changed. */
   relationSchemaDelete: (name: string, expectedHash: string | null, openedIn: number) =>
     invoke<RelationSchemas>("relation_schema_delete", { name, expectedHash, generation: openedIn }),
+  /** Every schema file of the folder, with its text. */
+  schemaFiles: () => read<SchemaFile[]>("schema_files"),
+  /** Writes one schema file. No hash means a new file, which never replaces one. */
+  schemaFileSave: (file: string, text: string, expectedHash: string | null, openedIn: number) =>
+    invoke<SchemaFile[]>("schema_file_save", { file, text, expectedHash, generation: openedIn }),
+  /** Moves one schema file to the schemas folder's `.deleted`. Notes are not changed. */
+  schemaFileDelete: (file: string, expectedHash: string, openedIn: number) =>
+    invoke<SchemaFile[]>("schema_file_delete", { file, expectedHash, generation: openedIn }),
   /** What renaming a relation would change in notes and declarations. Writes nothing. */
   relationRenamePlan: (from: string, to: string, openedIn: number) =>
     invoke<RelationRename>("relation_rename_plan", { from, to, generation: openedIn }),

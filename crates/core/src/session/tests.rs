@@ -9325,6 +9325,143 @@ fn by_group() -> TypeMatch {
     }
 }
 
+const ITEM_SCHEMA: &str = r#"{
+  "$id": "item",
+  "title": "Item",
+  "properties": { "zulu": { "type": "string" }, "alpha": { "type": "number", "x-other": 1 } },
+  "x-notes": { "match": [{ "property": "group", "equals": "Bravo" }] }
+}
+"#;
+
+#[test]
+fn a_schema_file_is_added_changed_and_listed_as_it_was_written() {
+    let dir = typed_vault();
+    let (_idx, session, _events) = open(&dir);
+    session.wait_for_index_barrier().unwrap();
+    assert_eq!(session.schema_files().unwrap(), []);
+
+    session
+        .schema_file_save("item.schema.json", ITEM_SCHEMA, None)
+        .unwrap();
+    session.wait_for_index_barrier().unwrap();
+    let files = session.schema_files().unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].id, "item");
+    assert_eq!(files[0].file, "item.schema.json");
+    assert_eq!(files[0].text, ITEM_SCHEMA);
+    assert_eq!(files[0].notes, 1);
+    // A member the app does not know is kept, and said to be ignored.
+    assert!(files[0].problems[0].contains("x-other"), "{files:?}");
+
+    // A new file never replaces one, and a stale read never overwrites a newer file.
+    for hash in [None, Some("0000")] {
+        let refused = session.schema_file_save("item.schema.json", ITEM_SCHEMA, hash);
+        assert!(matches!(refused, Err(Error::StalePlan(_))), "{refused:?}");
+    }
+
+    let path = dir.path().join(".notes-app/schemas/item.schema.json");
+    let windows = format!("\u{feff}{}", ITEM_SCHEMA.replace('\n', "\r\n"));
+    fs::write(&path, &windows).unwrap();
+    let read = session.schema_files().unwrap().remove(0);
+    let changed = read.text.replace("\"Item\"", "\"Thing\"");
+    session
+        .schema_file_save(&read.file, &changed, Some(&read.hash))
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        windows.replace("\"Item\"", "\"Thing\"")
+    );
+}
+
+#[test]
+fn a_schema_the_app_could_not_use_is_refused_and_an_unusable_file_is_listed() {
+    let dir = typed_vault();
+    let schemas = dir.path().join(".notes-app/schemas");
+    fs::create_dir_all(&schemas).unwrap();
+    fs::write(schemas.join("broken.schema.json"), "{ not json").unwrap();
+    fs::write(schemas.join("odd.json"), r#"{ "$id": "item" }"#).unwrap();
+    let (_idx, session, _events) = open(&dir);
+    session.wait_for_index_barrier().unwrap();
+
+    let files = session.schema_files().unwrap();
+    let broken = files
+        .iter()
+        .find(|each| each.file == "broken.schema.json")
+        .unwrap();
+    assert_eq!(broken.text, "{ not json");
+    assert_eq!(broken.problems.len(), 1, "{:?}", broken.problems);
+
+    for (file, text) in [
+        ("new.schema.json", "{ not json"),
+        ("new.schema.json", "[]"),
+        ("new.schema.json", r#"{ "$id": 3 }"#),
+        ("new.schema.json", r#"{ "$id": "new", "$id": "new" }"#),
+        ("new.schema.json", r#"{ "$id": "other" }"#),
+        ("New One.schema.json", r#"{ "$id": "New One" }"#),
+        ("item.schema.json", r#"{ "$id": "item" }"#),
+        ("../item.schema.json", r#"{ "$id": "item" }"#),
+        (".item.schema.json", r#"{ "$id": "item" }"#),
+    ] {
+        let refused = session.schema_file_save(file, text, None);
+        assert!(
+            matches!(refused, Err(Error::InvalidQuery(_))),
+            "{file} {text}"
+        );
+    }
+    let written = fs::read_dir(&schemas)
+        .unwrap()
+        .map(|each| each.unwrap().file_name().into_string().unwrap())
+        .filter(|name| !name.starts_with('.'))
+        .count();
+    assert_eq!(written, 2);
+}
+
+#[test]
+fn deleting_a_schema_keeps_the_notes_and_the_file() {
+    let dir = typed_vault();
+    let (_idx, session, _events) = open(&dir);
+    session
+        .schema_file_save("item.schema.json", ITEM_SCHEMA, None)
+        .unwrap();
+    session
+        .schema_file_save(
+            "more.schema.json",
+            r#"{ "$id": "more", "x-notes": { "extends": "item" } }"#,
+            None,
+        )
+        .unwrap();
+    session.wait_for_index_barrier().unwrap();
+    let note = fs::read(dir.path().join("Items/Alpha.md")).unwrap();
+    let item = session.schema_files().unwrap().remove(0);
+    assert_eq!(item.files, [".notes-app/schemas/more.schema.json"]);
+
+    let stale = session.schema_file_delete(&item.file, "0000");
+    assert!(matches!(stale, Err(Error::StalePlan(_))), "{stale:?}");
+    let left = session.schema_file_delete(&item.file, &item.hash).unwrap();
+    session.wait_for_index_barrier().unwrap();
+
+    assert_eq!(
+        left.iter().map(|each| &each.id).collect::<Vec<_>>(),
+        ["more"]
+    );
+    assert_eq!(fs::read(dir.path().join("Items/Alpha.md")).unwrap(), note);
+    assert_eq!(
+        fs::read_to_string(
+            dir.path()
+                .join(".notes-app/schemas/.deleted/item.schema.json")
+        )
+        .unwrap(),
+        ITEM_SCHEMA
+    );
+    assert!(
+        session
+            .note_schema_ids("Items/Alpha.md")
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(session.workspace_conflicts().unwrap(), []);
+}
+
 #[test]
 fn a_defined_type_matches_the_note_it_came_from() {
     for (id, matches) in [
