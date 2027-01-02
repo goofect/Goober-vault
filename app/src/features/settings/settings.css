@@ -1,5 +1,5 @@
 /* Settings: tabs down the left, one panel beside them. Loaded with the window. */
-@layer components {
+@layer shell {
   /* One size for every section, so that the window holds still: room for a relation's form. */
   .settings { width: min(52rem, calc(100vw - 2rem)); height: min(40rem, calc(100vh - 4rem)); max-height: none; }
   .settings[open] {

@@ -77,7 +77,7 @@
   [data-dialog]::backdrop { background: var(--backdrop-scrim); }
   [data-dialog] h2 { margin: 0 0 calc(3 * var(--space)); font-size: var(--h3-size); }
   [data-dialog] label { display: block; margin-bottom: var(--space); color: var(--text-secondary); }
-  [data-dialog] input:where(:not([type="radio"], [type="checkbox"])) {
+  [data-dialog] :is(input:where(:not([type="radio"], [type="checkbox"])), select) {
     box-sizing: border-box;
     width: 100%;
     min-height: var(--field-height);
@@ -87,6 +87,10 @@
     background: var(--surface-base);
     color: var(--text-primary);
   }
+  .dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: calc(2 * var(--space)); margin-top: calc(3 * var(--space)); }
+  .dialog-actions button { min-height: var(--field-height); padding: 0 calc(3 * var(--space)); background: var(--surface-base); cursor: pointer; }
+  .dialog-actions button:disabled { cursor: not-allowed; }
+  .dialog-error { color: var(--danger); }
   /* The palette is a field and its list: its title and the field's name are for screen readers. */
   [data-part="palette"] > :is(h2, label) { @apply sr-only; }
   [data-part="palette"] > input:where([type="search"]) { border-width: 0 0 2px; border-color: var(--border-subtle); border-radius: 0; background: transparent; }

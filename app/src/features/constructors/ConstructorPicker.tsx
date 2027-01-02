@@ -127,7 +127,7 @@ export function ConstructorPicker() {
       <form onSubmit={create} aria-busy={creating()}>
         <Show when={loading()}><p role="status">Loading constructors…</p></Show>
         <Show when={creating()}><p role="status">Creating note…</p></Show>
-        <Show when={error()}>{(message) => <p class="constructor-picker-error" role="alert">{message()}</p>}</Show>
+        <Show when={error()}>{(message) => <p class="dialog-error" role="alert">{message()}</p>}</Show>
         <Show when={!loading() && !error() && schemaIds()?.length === 0}>
           <p role="status">
             No constructor schemas are declared.
@@ -139,7 +139,6 @@ export function ConstructorPicker() {
           <label class="constructor-picker-label" for={`${pickerId}-title`}>Title</label>
           <input
             id={`${pickerId}-title`}
-            class="constructor-picker-title"
             data-constructor-title
             value={plain() ? request()?.title ?? "" : title()}
             required
@@ -150,7 +149,6 @@ export function ConstructorPicker() {
           <label class="constructor-picker-label" for={`${pickerId}-schema`}>Schema</label>
           <select
             id={`${pickerId}-schema`}
-            class="constructor-picker-title"
             value={selectedSchemaId() ?? ""}
             disabled={creating()}
             onChange={(event) => setSelectedSchemaId(event.currentTarget.value || null)}
@@ -162,7 +160,7 @@ export function ConstructorPicker() {
             <For each={schemaIds()}>{(schemaId) => <option value={schemaId}>{schemaId}</option>}</For>
           </select>
         </Show>
-        <div class="constructor-picker-actions">
+        <div class="dialog-actions">
           <button type="button" onClick={close} disabled={creating()}>Cancel</button>
           <Show when={!loading() && !error() && !!schemaIds()?.length}>
             <button

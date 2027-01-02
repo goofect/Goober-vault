@@ -140,7 +140,6 @@ export function ExtractDialog() {
         <label class="constructor-picker-label" for="extract-dialog-name">Title</label>
         <input
           id="extract-dialog-name"
-          class="constructor-picker-title"
           value={title()}
           required
           disabled={busy()}
@@ -150,7 +149,6 @@ export function ExtractDialog() {
         <label class="constructor-picker-label" for="extract-dialog-schema">Schema</label>
         <select
           id="extract-dialog-schema"
-          class="constructor-picker-title"
           value={schemaId()}
           disabled={busy()}
           onChange={(event) => { setSchemaId(event.currentTarget.value); edited(); }}
@@ -159,7 +157,7 @@ export function ExtractDialog() {
           <For each={schemaIds()}>{(id) => <option value={id}>{id}</option>}</For>
         </select>
         <Show when={busy()}><p role="status">Working…</p></Show>
-        <Show when={error()}>{(message) => <p class="constructor-picker-error" role="alert">{message()}</p>}</Show>
+        <Show when={error()}>{(message) => <p class="dialog-error" role="alert">{message()}</p>}</Show>
         <Show when={plan()}>
           {(summary) => (
             <div role="status">
@@ -212,7 +210,7 @@ export function ExtractDialog() {
             </div>
           )}
         </Show>
-        <div class="constructor-picker-actions">
+        <div class="dialog-actions">
           <button type="button" onClick={close} disabled={busy()}>Cancel</button>
           <Show
             when={plan()}
