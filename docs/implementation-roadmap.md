@@ -826,7 +826,7 @@ A block move MUST be journaled, and after an interruption MUST offer Finish and 
 
 `block.extract_to_note` MUST create the note through a constructor, keep the `block_id`s of the whole extracted subtree, repair anchor and heading links, and replace the source with `![[New Title]]`.
 
-- **Done when:** `extract_heading_to_new_note_shifts_headings_heals_links_and_keeps_block_ids`, `extracting_a_heading_makes_a_note_beside_the_source_and_leaves_an_embed` pass.
+- **Done when:** `extract_heading_to_new_note_shifts_headings_heals_links_and_keeps_block_ids`, `an_extraction_into_a_template_that_has_the_anchor_is_refused`, `extracting_a_heading_makes_a_note_beside_the_source_and_leaves_an_embed` pass.
 - **Approval:** approved
 - **Detail:** [Patching and moves](spec/patching-and-moves.md#block-moves)
 
@@ -876,7 +876,7 @@ Before writing anything, a block move or extraction MUST check the planned desti
 
 A property patch MUST leave front matter that parsed before still parsing, with every other key unchanged. Otherwise it MUST be refused with no write.
 
-- **Done when:** `removing_the_last_item_of_an_unindented_list_keeps_the_front_matter_valid`, `a_front_matter_patch_that_breaks_the_yaml_or_changes_another_property_is_refused` pass.
+- **Done when:** `removing_the_last_item_of_an_unindented_list_keeps_the_front_matter_valid`, `a_front_matter_patch_that_breaks_the_yaml_or_changes_another_property_is_refused`, `a_fence_inside_a_text_value_does_not_end_the_front_matter` pass.
 - **Approval:** approved
 - **Basis:** INV-SAFE-01
 - **Detail:** [Patching and moves](spec/patching-and-moves.md#the-patcher)
@@ -885,7 +885,7 @@ A property patch MUST leave front matter that parsed before still parsing, with 
 
 When the first two lines of a note are both `---`, they MUST be read as empty front matter and everything after them as body.
 
-- **Done when:** `an_empty_front_matter_block_does_not_swallow_the_body`, `removing_the_only_property_leaves_the_body_readable`, `a_property_line_after_an_empty_front_matter_block_belongs_to_its_block` pass.
+- **Done when:** `an_empty_front_matter_block_does_not_swallow_the_body`, `removing_the_only_property_leaves_the_body_readable`, `a_property_line_after_an_empty_front_matter_block_belongs_to_its_block`, `text_the_parser_shows_as_body_holds_no_front_matter_properties` pass.
 - **Approval:** approved
 - **Detail:** [Patching and moves](spec/patching-and-moves.md#parser-notes)
 
@@ -992,7 +992,7 @@ Two values for one key in one scope MUST be a conflict with no effective value, 
 
 `!unset` in YAML, or `unset: true` in the catalog, MUST stop inheritance for a key. An empty or null value MUST NOT, and removing an app value MUST let inheritance resume.
 
-- **Done when:** `seed_defaults_are_lowest_precedence_and_empty_or_null_are_not_unset`, `catalog_unset_stops_inheritance_and_remove_resumes_it_in_views_and_cache` pass.
+- **Done when:** `seed_defaults_are_lowest_precedence_and_empty_or_null_are_not_unset`, `catalog_unset_stops_inheritance_and_remove_resumes_it_in_views_and_cache`, `a_cleared_app_value_reads_as_no_value_on_a_note_and_in_its_blocks` pass.
 - **Approval:** approved
 - **Detail:** [Properties and schemas](spec/properties-and-schemas.md#inheritance)
 
@@ -1009,7 +1009,7 @@ When a property uses `union`, `intersect`, `min`, or `max`, and any contributing
 
 A property MUST merge across scopes by its `x-notes.merge` mode: `override` (the default), `union`, `intersect`, `min`, or `max`. `!unset` MUST end the walk.
 
-- **Done when:** `merge_strategies_and_unset_resolve_structural_scopes_without_mutation`, `effective_merge_views_cache_and_resolver_match_d103` pass.
+- **Done when:** `merge_strategies_and_unset_resolve_structural_scopes_without_mutation`, `effective_merge_views_cache_and_resolver_match_d103`, `a_field_without_a_type_reads_the_same_on_a_note_and_in_its_blocks` pass.
 - **Approval:** approved
 - **Detail:** [Properties and schemas](spec/properties-and-schemas.md#inheritance)
 
@@ -1133,7 +1133,7 @@ A computed null MUST yield nothing, and a schema formula and a rule that give di
 
 A rule that does not compile MUST be reported once on its file, rules in a dependency cycle MUST be disabled without disabling others, and a rule that fails on one note MUST give null and a warning there.
 
-- **Done when:** `rule_compile_errors_are_reported_once_on_the_rule_file_with_a_line`, `disables_only_rules_in_a_dependency_cycle`, `derivation_failures_are_note_warnings_and_summarized_once_per_note` pass.
+- **Done when:** `rule_compile_errors_are_reported_once_on_the_rule_file_with_a_line`, `a_problem_names_its_own_rule_after_a_byte_order_mark_or_a_comment`, `disables_only_rules_in_a_dependency_cycle`, `derivation_failures_are_note_warnings_and_summarized_once_per_note` pass.
 - **Approval:** approved
 - **Detail:** [Properties and schemas](spec/properties-and-schemas.md#computed-properties)
 
@@ -1149,9 +1149,9 @@ A property whose value is a `[[link]]` MUST be stored as a relation under its ow
 
 #### REQ-ONT-02: Saving a relation definition loses nothing
 
-Saving a relation definition MUST change only that relation's answers in `.notes-app/predicates.json`, keeping other entries and unknown keys. A file that changed since it was read, or cannot be read, MUST be left as it is.
+Saving a relation definition MUST change only that relation's answers in `.notes-app/predicates.json`, keeping other entries, unknown keys and a byte order mark. A file that changed since it was read, or cannot be read, MUST be left as it is.
 
-- **Done when:** `defining_a_relation_keeps_other_entries_and_unknown_keys`, `a_hand_edit_made_meanwhile_is_kept` and `an_unreadable_definition_file_is_left_alone` pass.
+- **Done when:** `defining_a_relation_keeps_other_entries_and_unknown_keys`, `editing_a_relation_keeps_the_byte_order_mark`, `a_hand_edit_made_meanwhile_is_kept` and `an_unreadable_definition_file_is_left_alone` pass.
 - **Approval:** approved
 - **Basis:** INV-OPEN-01
 - **Detail:** [Ontology and relations](spec/ontology-and-relations.md#defining-a-relation)
@@ -1195,7 +1195,7 @@ A predicate's `domain` and `range` list schema IDs, an end MUST match at least o
 
 A predicate MAY declare `promote` scope selectors, and matching links MUST then become virtual typed edges without altering Markdown.
 
-- **Done when:** `promoted_links_respect_heading_scopes_and_skip_embeds_and_code` passes.
+- **Done when:** `promoted_links_respect_heading_scopes_and_skip_embeds_and_code`, `a_promotion_scope_uses_a_default_only_where_nothing_is_written` pass.
 - **Approval:** approved
 - **Basis:** INV-PORT-01
 - **Detail:** [Ontology and relations](spec/ontology-and-relations.md#promoted-links)
@@ -1220,7 +1220,7 @@ A bare `[[Alias]]` MUST NOT resolve through a frontmatter alias. Completion MUST
 
 `disambiguate_by`, declared on link-type fields, MUST change only completion ranking, labels, and suggestions, never what a link resolves to.
 
-- **Done when:** `schema_disambiguation_ranks_only_completion_candidates`, `alias_suggestion_labels_use_each_candidates_ordered_link_keys` pass.
+- **Done when:** `schema_disambiguation_ranks_only_completion_candidates`, `alias_suggestion_labels_use_each_candidates_ordered_link_keys`, `a_shared_alias_label_shows_a_number_as_the_note_writes_it` pass.
 - **Approval:** approved
 - **Detail:** [Ontology and relations](spec/ontology-and-relations.md#aliases-and-homonyms)
 
@@ -1369,7 +1369,7 @@ Inferred edges MUST come from stored edges only, carry a trace, never repeat a s
 
 A `[[derive_edge]]` rule MUST add inferred edges along its chain, only for sources that pass its `when` guard.
 
-- **Done when:** `chain_steps_read_a_caret_as_backward`, `derive_edge_rules_load_in_file_order_and_a_bad_rule_skips_only_itself`, `a_when_guard_lets_a_derive_edge_fire_only_for_sources_it_accepts`, `a_when_guard_must_compile_and_read_only_the_source_notes_properties` pass.
+- **Done when:** `chain_steps_read_a_caret_as_backward`, `derive_edge_rules_load_in_file_order_and_a_bad_rule_skips_only_itself`, `a_when_guard_lets_a_derive_edge_fire_only_for_sources_it_accepts`, `a_when_guard_must_compile_and_read_only_the_source_notes_properties`, `a_when_guard_reads_number_properties` pass.
 - **Approval:** provisional
 - **Detail:** [Ontology and relations](spec/ontology-and-relations.md#inferred-edges)
 
@@ -1529,7 +1529,7 @@ Formulas and filters MUST stay within 4,096 bytes, 128 syntax nodes, depth 16, 4
 
 The UI and CLI MUST send typed specs and IDs, never SQL or formula text to execute.
 
-- **Done when:** `query_run_rejects_sql_and_runs_a_typed_view_spec`, `saved_views_filter_sort_group_and_page_without_sending_query_text_from_host`, `expressions_compile_with_stage_3_grammar_and_never_sql` pass.
+- **Done when:** `query_run_rejects_sql_and_runs_a_typed_view_spec`, `saved_views_filter_sort_group_and_page_without_sending_query_text_from_host`, `expressions_compile_with_stage_3_grammar_and_never_sql`, `a_board_keeps_equal_numbers_in_one_column_wherever_they_come_from` pass.
 - **Approval:** approved
 - **Basis:** INV-CORE-01
 - **Detail:** [Queries and views](spec/queries-and-views.md#expressions)
@@ -1853,7 +1853,7 @@ Array fields MUST show one control per item, typed from the schema's `items`, an
 
 An empty link slot MUST offer the same suggestions and labels as `[[` completion, limited to the predicate's range, and write through the patch path.
 
-- **Done when:** `PropertyInspector.slots.test.tsx` passes.
+- **Done when:** `PropertyInspector.slots.test.tsx` and `a_link_field_with_a_range_finds_the_same_notes_as_the_editor` pass.
 - **Approval:** approved
 - **Basis:** INV-SAFE-01
 - **Detail:** [Editor and inspector](spec/editor-and-inspector.md#the-inspector)
@@ -2098,7 +2098,7 @@ Resizing a pane in the workbench MUST change device-local sizes, not the layout 
 
 New-note constructors MUST come only from declared schema recipes and MUST NOT overwrite an existing file.
 
-- **Done when:** `schema_files_contribute_only_declared_constructor_recipes`, `constructor_creation_keeps_two_racing_actions_from_overwriting_each_other` pass.
+- **Done when:** `schema_files_contribute_only_declared_constructor_recipes`, `constructor_creation_keeps_two_racing_actions_from_overwriting_each_other`, `a_new_note_gets_the_same_file_name_however_its_accents_were_typed` pass.
 - **Approval:** approved
 - **Basis:** INV-OPEN-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#constructors)
@@ -2123,7 +2123,7 @@ Styling MUST NOT change a Live Preview line height between cursor states.
 
 `[[style]]` rules MUST set only `--rule-*` tokens from a closed list, and an invalid value MUST be reported.
 
-- **Done when:** `style_shapes_targets_keys_and_values_are_closed_and_typed`, `values_must_be_valid_css_for_their_property` pass.
+- **Done when:** `style_shapes_targets_keys_and_values_are_closed_and_typed`, `values_must_be_valid_css_for_their_property`, `a_value_left_open_is_refused` pass.
 - **Approval:** approved
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#look)
 
@@ -2678,7 +2678,7 @@ Concurrent patches from one revision MUST give one save and one conflict, withou
 
 A migration MUST apply only the reviewed plan and record its spec hash and outcome, so it runs once across devices.
 
-- **Done when:** `migrations_from_the_app_apply_only_the_reviewed_plan`, `concurrent_apply_processes_record_one_migration_result` pass.
+- **Done when:** `migrations_from_the_app_apply_only_the_reviewed_plan`, `concurrent_apply_processes_record_one_migration_result`, `a_value_changed_on_one_device_and_cleared_on_another_is_reported_by_every_step` pass.
 - **Approval:** approved
 - **Basis:** INV-SAFE-01
 - **Detail:** [Extensions and cli](spec/extensions-and-cli.md#migrations)
@@ -2877,7 +2877,7 @@ Suggestions MUST run off the UI thread and discard answers for an older context.
 
 Citations SHOULD be indexed apart from note links, so a vault can list the notes that cite a work.
 
-- **Done when:** `notes_citing_a_work_are_listed_apart_from_note_links` lists the notes citing one work and shows a citation adds no note link, and the reader lists them under an article (`app/src/features/library/library.test.tsx`).
+- **Done when:** `notes_citing_a_work_are_listed_apart_from_note_links` lists the notes citing one work and shows a citation adds no note link, `a_library_link_is_a_citation_in_any_case_and_with_a_bare_percent` passes, and the reader lists them under an article (`app/src/features/library/library.test.tsx`).
 - **Approval:** approved
 - **Detail:** [Encyclopedia library](encyclopedia-library.md#8-integration-with-the-vault)
 

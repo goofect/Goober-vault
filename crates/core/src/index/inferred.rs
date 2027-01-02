@@ -540,7 +540,8 @@ fn apply_guards(
     let mut properties: BTreeMap<String, BTreeMap<String, FormulaValue>> = BTreeMap::new();
     {
         let mut stmt = tx.prepare_cached(
-            "SELECT file_id, key, value_type, value_text, value_json FROM properties
+            "SELECT file_id, key, value_type, value_text, COALESCE(value_num, value_int), value_json
+               FROM properties
               WHERE scope_id = file_id AND conflict = 0 AND value_type <> 'unset'
               ORDER BY prop_id",
         )?;
@@ -550,13 +551,14 @@ fn apply_guards(
                 row.get::<_, String>(1)?,
                 row.get::<_, String>(2)?,
                 row.get::<_, Option<String>>(3)?,
-                row.get::<_, Option<String>>(4)?,
+                super::get_number(row, 4)?,
+                row.get::<_, Option<String>>(5)?,
             ))
         })?;
         for row in rows {
-            let (file_id, key, value_type, text, json) = row?;
+            let (file_id, key, value_type, text, number, json) = row?;
             if let Some(value) =
-                super::relation_cache::relation_property_value(&value_type, text, json)
+                super::relation_cache::stored_value(&value_type, text, number, json)
             {
                 properties
                     .entry(file_id)
@@ -1329,6 +1331,27 @@ propagate_qualifiers = ["note", "extra"]
             gated(&index),
             BTreeSet::from(["n0.md".to_string(), "n1.md".to_string()])
         );
+    }
+
+    #[test]
+    fn a_when_guard_reads_number_properties() {
+        let (vault_dir, _i, mut index) = sync_files(&[
+            ("n0.md", "---\nweight: 5\n---\n- part:: [[n2]]\n"),
+            ("n1.md", "---\nweight: 2\n---\n- part:: [[n2]]\n"),
+            ("n2.md", "Body\n"),
+        ]);
+        fs::write(
+            vault_dir.path().join(".notes-app/rules/10-edges.toml"),
+            "[[derive_edge]]\nid='heavy'\npredicate='heavy'\nchain=['part']\nwhen='property(\"weight\") > 3'\n",
+        )
+        .unwrap();
+        index.sync(&Vault::open(vault_dir.path()).unwrap()).unwrap();
+        let sources: Vec<String> = cache(&index)
+            .into_iter()
+            .filter(|row| row.rule == "heavy")
+            .map(|row| row.source)
+            .collect();
+        assert_eq!(sources, ["n0.md"]);
     }
 
     #[test]

@@ -187,163 +187,8 @@ where
     }
 
     pub(super) fn note_properties(&self, file_id: &str) -> Result<Vec<EffectiveProperty>> {
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT p.key,p.origin,p.value_type,p.value_text,COALESCE(p.value_num,p.value_int),p.value_json,p.conflict,
-                    p.byte_start,p.byte_end
-             FROM properties p WHERE p.file_id=?1 AND p.scope_id=p.file_id ORDER BY p.prop_id",
-        )?;
-        let rows = stmt.query_map([&file_id], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, Option<String>>(3)?,
-                get_number(row, 4)?,
-                row.get::<_, Option<String>>(5)?,
-                row.get::<_, bool>(6)?,
-                row.get::<_, Option<u32>>(7)?,
-                row.get::<_, Option<u32>>(8)?,
-            ))
-        })?;
-        let mut properties = Vec::new();
-        for row in rows {
-            let (key, origin, kind, text, number, json, conflicted, start, end) = row?;
-            let value_type = PropertyType::parse(&kind)
-                .ok_or_else(|| Error::Formula(format!("unknown property type {kind}")))?;
-            let origin = match origin.as_str() {
-                "frontmatter" => PropertyOrigin::Frontmatter,
-                "line" => PropertyOrigin::Line,
-                "span" => PropertyOrigin::Span,
-                "catalog" => PropertyOrigin::Catalog,
-                "virtual" => PropertyOrigin::Virtual,
-                _ => continue,
-            };
-            let value = match value_type {
-                PropertyType::Number => number.map(Value::from),
-                PropertyType::Boolean => text
-                    .as_deref()
-                    .and_then(|value| value.parse::<bool>().ok())
-                    .map(Value::Bool),
-                PropertyType::List | PropertyType::Link | PropertyType::Enum => json
-                    .as_deref()
-                    .and_then(|value| serde_json::from_str(value).ok())
-                    .or_else(|| text.map(Value::String)),
-                _ => text.map(Value::String),
-            }
-            .unwrap_or(Value::Null);
-            let span = start
-                .zip(end)
-                .map(|(start, end)| crate::metadata::ByteSpan { start, end });
-            properties.push(crate::metadata::ExtractedProperty {
-                block_id: None,
-                block_ordinal: None,
-                key,
-                origin,
-                value_type,
-                value,
-                value_span: span.clone(),
-                remove_span: span.unwrap_or(crate::metadata::ByteSpan { start: 0, end: 0 }),
-                conflicted,
-            });
-        }
-        drop(stmt);
-
-        let mut schema = ResolvedSchema::default();
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT key,value_type,items_json,relation_cardinality,merge_mode,storage,default_json,placement,enum_json,
-                    minimum,maximum,auto_link,canonicalize_aliases,widget,formula,mirror,
-                    disambiguate_json,relation
-             FROM field_rules WHERE file_id=?1",
-        )?;
-        let rows = stmt.query_map([&file_id], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, Option<String>>(2)?,
-                row.get::<_, Option<String>>(3)?,
-                row.get::<_, String>(4)?,
-                row.get::<_, String>(5)?,
-                row.get::<_, Option<String>>(6)?,
-                row.get::<_, Option<String>>(7)?,
-                row.get::<_, String>(8)?,
-                row.get::<_, Option<f64>>(9)?,
-                row.get::<_, Option<f64>>(10)?,
-                row.get::<_, bool>(11)?,
-                row.get::<_, bool>(12)?,
-                row.get::<_, Option<String>>(13)?,
-                row.get::<_, Option<String>>(14)?,
-                row.get::<_, Option<String>>(15)?,
-                row.get::<_, String>(16)?,
-                row.get::<_, bool>(17)?,
-            ))
-        })?;
-        for row in rows {
-            let (
-                key,
-                kind,
-                items_json,
-                relation_cardinality,
-                merge,
-                storage,
-                default_json,
-                placement,
-                enum_json,
-                minimum,
-                maximum,
-                auto_link,
-                canonicalize_aliases,
-                widget,
-                formula,
-                mirror,
-                disambiguate_json,
-                relation,
-            ) = row?;
-            schema.fields.insert(
-                key.clone(),
-                FieldSchema {
-                    value_type: Some(
-                        PropertyType::parse(&kind).ok_or_else(|| {
-                            Error::Formula(format!("unknown property type {kind}"))
-                        })?,
-                    ),
-                    items: items_json
-                        .as_deref()
-                        .map(serde_json::from_str)
-                        .transpose()
-                        .map_err(|error| Error::Formula(error.to_string()))?,
-                    relation_cardinality: parse_relation_cardinality(relation_cardinality)?,
-                    enum_values: serde_json::from_str(&enum_json)
-                        .map_err(|error| Error::Formula(error.to_string()))?,
-                    enum_declared: enum_json != "[]",
-                    const_value: None,
-                    minimum,
-                    maximum,
-                    exclusive_minimum: None,
-                    exclusive_maximum: None,
-                    min_length: None,
-                    max_length: None,
-                    pattern: None,
-                    format: None,
-                    storage,
-                    merge,
-                    default: default_json
-                        .as_deref()
-                        .map(serde_json::from_str)
-                        .transpose()
-                        .map_err(|error| Error::Formula(error.to_string()))?,
-                    placement,
-                    auto_link,
-                    canonicalize_aliases,
-                    widget,
-                    mirror,
-                    disambiguate_by: serde_json::from_str(&disambiguate_json)
-                        .map_err(|error| Error::Formula(error.to_string()))?,
-                    relation,
-                    formula,
-                    prompt: false,
-                },
-            );
-        }
+        let (properties, _) = self.indexed_properties(file_id, true)?;
+        let schema = self.indexed_schema(file_id)?;
         let mut resolved =
             resolve_index_effective_properties(None, &HashMap::new(), &properties, &schema);
         self.attach_conflict_kinds(file_id, &mut resolved)?;
@@ -351,66 +196,17 @@ where
     }
 
     pub(super) fn note_metadata(&self, file_id: &str) -> Result<Metadata> {
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT key,origin,value_type,value_text,COALESCE(value_num,value_int),value_json,conflict,
-                    byte_start,byte_end
-             FROM properties WHERE file_id=?1 AND scope_id=file_id ORDER BY prop_id",
-        )?;
-        let rows = stmt.query_map([&file_id], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, Option<String>>(3)?,
-                get_number(row, 4)?,
-                row.get::<_, Option<String>>(5)?,
-                row.get::<_, bool>(6)?,
-                row.get::<_, Option<u32>>(7)?,
-                row.get::<_, Option<u32>>(8)?,
-            ))
-        })?;
-        let mut metadata = Metadata::default();
-        for row in rows {
-            let (key, origin, kind, text, number, json, conflicted, start, end) = row?;
-            let value_type = PropertyType::parse(&kind)
-                .ok_or_else(|| Error::Formula(format!("unknown property type {kind}")))?;
-            let origin = match origin.as_str() {
-                "frontmatter" => PropertyOrigin::Frontmatter,
-                "line" => PropertyOrigin::Line,
-                "span" => PropertyOrigin::Span,
-                "catalog" => PropertyOrigin::Catalog,
-                "virtual" => PropertyOrigin::Virtual,
-                _ => continue,
-            };
-            let value = match value_type {
-                PropertyType::Number => number.map(Value::Number),
-                PropertyType::Boolean => text
-                    .as_deref()
-                    .and_then(|value| value.parse::<bool>().ok())
-                    .map(Value::Bool),
-                PropertyType::List | PropertyType::Link | PropertyType::Enum => json
-                    .as_deref()
-                    .and_then(|value| serde_json::from_str(value).ok())
-                    .or_else(|| text.map(Value::String)),
-                _ => text.map(Value::String),
+        let (mut properties, _) = self.indexed_properties(file_id, true)?;
+        // Selectors know a cleared value by its Markdown spelling.
+        for property in &mut properties {
+            if is_unset_property(property) {
+                property.value = Value::String("!unset".into());
             }
-            .unwrap_or(Value::Null);
-            let span = start
-                .zip(end)
-                .map(|(start, end)| crate::metadata::ByteSpan { start, end });
-            metadata.properties.push(ExtractedProperty {
-                block_id: None,
-                block_ordinal: None,
-                key,
-                origin,
-                value_type,
-                value,
-                value_span: span.clone(),
-                remove_span: span.unwrap_or(crate::metadata::ByteSpan { start: 0, end: 0 }),
-                conflicted,
-            });
         }
-        Ok(metadata)
+        Ok(Metadata {
+            properties,
+            ..Metadata::default()
+        })
     }
 
     pub(super) fn note_body_tags(&self, file_id: &str) -> Result<Vec<String>> {

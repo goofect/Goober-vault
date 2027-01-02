@@ -53,7 +53,7 @@ linked: ["[[B]]"]
 
 ## Defining a relation
 
-The app writes one entry of `.notes-app/predicates.json` from four answers: the name from the other note (`inverse`), the same in both directions (`symmetric`), carries on through a chain (`transitive`), and only one per note (`cardinality: "one"`). Answering no removes the key, and with `transitive` also `max_depth`. Other entries and unknown keys stay. The file is rewritten with keys in alphabetical order and keeps its line endings. A file with invalid JSON, a repeated member, or an entry that is not an object is refused, as are answers that would add a diagnostic. It opens from the **Define** button on a row whose value is a link, or from the "Define a relation" command. The dialog writes with the vault generation it opened in, so the host refuses a save made after another folder opened; opening a folder also closes it. The chain example, the reason a box is disabled and a refusal of the other name are read as the description of that control; any other refusal describes Save. See `REQ-ONT-02` and `REQ-ONT-03`.
+The app writes one entry of `.notes-app/predicates.json` from four answers: the name from the other note (`inverse`), the same in both directions (`symmetric`), carries on through a chain (`transitive`), and only one per note (`cardinality: "one"`). Answering no removes the key, and with `transitive` also `max_depth`. Other entries and unknown keys stay. The file is rewritten with keys in alphabetical order and keeps its line endings and a byte order mark. A file with invalid JSON, a repeated member, or an entry that is not an object is refused, as are answers that would add a diagnostic. It opens from the **Define** button on a row whose value is a link, or from the "Define a relation" command. The dialog writes with the vault generation it opened in, so the host refuses a save made after another folder opened; opening a folder also closes it. The chain example, the reason a box is disabled and a refusal of the other name are read as the description of that control; any other refusal describes Save. See `REQ-ONT-02` and `REQ-ONT-03`.
 
 ## Declarations that build on each other
 
@@ -110,7 +110,7 @@ A name that is in use is refused when the old name is declared, since that would
 
 ## Promoted links
 
-A predicate with `promote` scope selectors turns ordinary wiki links inside matching scopes into virtual edges. Embeds and code are skipped (`REQ-ONT-07`).
+A predicate with `promote` scope selectors turns ordinary wiki links inside matching scopes into virtual edges. Embeds and code are skipped (`REQ-ONT-07`). A `where` selector reads the block's effective properties, the same when indexing and when an extraction lists the relations it would lose: a schema default counts only when nothing is written for the key in any letter case, and two values in conflict count as none.
 
 ## Aliases and homonyms
 

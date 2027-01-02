@@ -51,10 +51,8 @@ fn decoded_header(value: Option<&tauri::http::HeaderValue>) -> HostResult<String
     let text = value
         .and_then(|value| value.to_str().ok())
         .ok_or_else(|| bad_attachment("the note path or file name is missing"))?;
-    Ok(percent_encoding::percent_decode_str(text)
-        .decode_utf8()
-        .map_err(|_| bad_attachment("the note path or file name is not UTF-8"))?
-        .into_owned())
+    notes_core::markdown::percent_decode_strict(text)
+        .ok_or_else(|| bad_attachment("the note path or file name is not UTF-8"))
 }
 
 #[cfg(test)]

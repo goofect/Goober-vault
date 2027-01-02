@@ -7,7 +7,8 @@ use uuid::Uuid;
 
 use crate::catalog::Catalog;
 use crate::index::{ExtractScopePreview, IndexReader};
-use crate::markdown::{Analysis, Block, analyze};
+use crate::markdown::{Analysis, Block, analyze, front_matter};
+use crate::metadata::line_table;
 use crate::source_offset::SourceOffsetMap;
 use crate::vault::Vault;
 use crate::{Error, Result};
@@ -22,50 +23,13 @@ use super::note_fs::validate_new_note_path;
 use super::recovery::unique_move_anchor;
 use super::spans::{
     block_fragment, block_span, descendants, hash, line_break_count_at_end, line_ending_text,
-    line_table, require_arrival, require_kept_blocks, require_own_line, select_block,
+    require_arrival, require_kept_blocks, require_own_line, select_block,
 };
 use super::{
     BlockExtractPlan, BlockExtractPlanSummary, BlockExtractRequest, BlockMoveReferrer,
     BlockMoveReport, ExtractedHeading, ExtractedLinkContext, JOURNAL_VERSION, LinkPatch,
     MoveJournal, MovedChild, NoteRewrite,
 };
-
-pub(super) fn heading_level(source: &str, block: &Block) -> Result<usize> {
-    let lines = line_table(source);
-    let line = lines
-        .get(block.line_start.saturating_sub(1) as usize)
-        .ok_or_else(|| Error::UnsafePatch("heading start is outside the source".into()))?;
-    let text = source
-        .get(line.0..line.1)
-        .ok_or_else(|| Error::UnsafePatch("heading line is outside the source".into()))?;
-    let trimmed = text
-        .strip_prefix('\u{feff}')
-        .unwrap_or(text)
-        .trim_start_matches(' ');
-    let atx = trimmed.bytes().take_while(|byte| *byte == b'#').count();
-    if (1..=6).contains(&atx)
-        && trimmed
-            .as_bytes()
-            .get(atx)
-            .is_none_or(|byte| byte.is_ascii_whitespace())
-    {
-        return Ok(atx);
-    }
-    let underline = lines
-        .get(block.line_end.saturating_sub(1) as usize)
-        .and_then(|line| source.get(line.0..line.1))
-        .unwrap_or("")
-        .trim();
-    if !underline.is_empty() && underline.bytes().all(|byte| byte == b'=') {
-        Ok(1)
-    } else if !underline.is_empty() && underline.bytes().all(|byte| byte == b'-') {
-        Ok(2)
-    } else {
-        Err(Error::UnsafePatch(
-            "could not determine the selected heading level".into(),
-        ))
-    }
-}
 
 pub(super) fn extracted_subtree_span(
     source: &str,
@@ -107,7 +71,9 @@ pub(super) fn extracted_fragment(
             0,
         ));
     }
-    let source_level = heading_level(source, root)?;
+    let source_level = root.heading_level.map(usize::from).ok_or_else(|| {
+        Error::UnsafePatch("could not determine the selected heading level".into())
+    })?;
     let Some(first) = nested
         .first()
         .and_then(|ordinal| analysis.blocks.get(*ordinal))
@@ -160,25 +126,6 @@ pub(super) fn extracted_fragment(
     Ok((fragment, start))
 }
 
-/// Byte offset just after a leading `---` front matter block, including its closing line.
-pub(super) fn skeleton_front_matter_end(skeleton: &str) -> Option<usize> {
-    let lines = line_table(skeleton);
-    let first = lines.first()?;
-    let first_text = skeleton.get(first.0..first.1)?;
-    if first_text.trim_start_matches('\u{feff}').trim() != "---" {
-        return None;
-    }
-    lines
-        .iter()
-        .skip(1)
-        .find(|(start, end, _)| {
-            skeleton
-                .get(*start..*end)
-                .is_some_and(|line| line.trim() == "---")
-        })
-        .map(|(_, _, after)| *after)
-}
-
 pub(super) fn title_skeleton_with_anchor(
     skeleton: &str,
     title: &str,
@@ -213,8 +160,8 @@ pub(super) fn title_skeleton_with_anchor(
         }
         // The title heading goes after any front matter the skeleton carries, so properties
         // from the constructor or a carry-over stay at the top of the note.
-        let (head, body) = match skeleton_front_matter_end(skeleton) {
-            Some(end) => skeleton.split_at(end),
+        let (head, body) = match front_matter(skeleton) {
+            Some((_, end)) => skeleton.split_at(end),
             None => skeleton
                 .strip_prefix('\u{feff}')
                 .map_or(("", skeleton), |body| ("\u{feff}", body)),
@@ -547,6 +494,18 @@ pub fn plan_block_extract(
     } else {
         skeleton.to_string()
     };
+    // The title heading carries the anchor of a heading. No other block may have it already.
+    let same_anchor = analyze(&rendered_skeleton)
+        .blocks
+        .iter()
+        .filter_map(|block| block.anchor.as_deref())
+        .filter(|found| found.eq_ignore_ascii_case(&anchor))
+        .count();
+    if same_anchor > usize::from(root.kind == "heading") {
+        return Err(Error::DuplicateAnchor(
+            "constructor skeleton already contains this authored anchor".into(),
+        ));
+    }
     let (destination_after, content_start) =
         append_extracted_fragment(&rendered_skeleton, &fragment, newline)?;
     let skeleton_end = rendered_skeleton.len();

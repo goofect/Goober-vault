@@ -3,7 +3,7 @@
 use super::*;
 
 pub(super) fn parse_schema(bytes: &[u8], path: &Path) -> Result<SchemaDocument> {
-    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    let bytes = without_bom(bytes);
     let value: Value = serde_json::from_slice(bytes)
         .map_err(|e| Error::Catalog(format!("{}: {e}", path.display())))?;
     let fallback = path

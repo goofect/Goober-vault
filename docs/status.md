@@ -101,14 +101,14 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-PAT-06 | verified | `an_added_property_goes_before_the_blocks_anchor`, `an_anchor_that_would_not_take_is_refused_not_written` (CI) |
 | REQ-PAT-07 | verified | `portable_anchor_format_and_collision_derivation_are_stable`, `move_makes_generated_block_portable_with_deterministic_anchor` (CI) |
 | REQ-PAT-08 | verified | `dismiss_before_the_commit_point_drops_only_the_journal`, `extract_recovery_rolls_forward_after_the_create_only_commit_point`, `dismiss_after_the_commit_point_keeps_both_copies_and_moves_the_identity`, `recovery_never_removes_a_block_edited_after_the_commit` (CI) |
-| REQ-PAT-09 | verified | `extract_heading_to_new_note_shifts_headings_heals_links_and_keeps_block_ids`, `extracting_a_heading_makes_a_note_beside_the_source_and_leaves_an_embed` (CI) |
+| REQ-PAT-09 | verified | `extract_heading_to_new_note_shifts_headings_heals_links_and_keeps_block_ids`, `an_extraction_into_a_template_that_has_the_anchor_is_refused`, `extracting_a_heading_makes_a_note_beside_the_source_and_leaves_an_embed` (CI) |
 | REQ-PAT-10 | verified | `parses_declared_templates_without_expanding_them`, `keeps_unicode_constructor_templates_literal`, `template_values_that_look_like_templates_are_inserted_as_written` (CI) |
 | REQ-PAT-11 | verified | `a_link_in_a_padded_table_cell_keeps_its_own_byte_range`, `a_wikilink_after_same_line_display_math_is_still_a_link`, `every_wikilink_in_a_front_matter_list_is_a_link` pass (CI) |
 | REQ-PAT-12 | waiting | The spike has not been run |
 | REQ-PAT-13 | verified | `moving_a_tab_nested_item_keeps_its_sibling`, `extracting_a_nested_item_keeps_the_list_around_it`, `a_move_that_would_change_a_remaining_block_is_refused`, `recovery_leaves_a_block_whose_removal_would_now_change_others` (CI) |
 | REQ-PAT-14 | verified | `moving_a_nested_item_with_children_completes`, `a_destination_ending_in_an_unclosed_fence_or_comment_is_refused`, `a_change_inside_a_list_item_is_refused` (CI) |
-| REQ-PAT-15 | verified | `removing_the_last_item_of_an_unindented_list_keeps_the_front_matter_valid`, `a_front_matter_patch_that_breaks_the_yaml_or_changes_another_property_is_refused` (CI) |
-| REQ-PAT-16 | verified | `an_empty_front_matter_block_does_not_swallow_the_body`, `removing_the_only_property_leaves_the_body_readable`, `a_property_line_after_an_empty_front_matter_block_belongs_to_its_block` (CI) |
+| REQ-PAT-15 | verified | `removing_the_last_item_of_an_unindented_list_keeps_the_front_matter_valid`, `a_front_matter_patch_that_breaks_the_yaml_or_changes_another_property_is_refused`, `a_fence_inside_a_text_value_does_not_end_the_front_matter` (CI) |
+| REQ-PAT-16 | verified | `an_empty_front_matter_block_does_not_swallow_the_body`, `removing_the_only_property_leaves_the_body_readable`, `a_property_line_after_an_empty_front_matter_block_belongs_to_its_block`, `text_the_parser_shows_as_body_holds_no_front_matter_properties` (CI) |
 | REQ-PAT-17 | verified | `an_inline_value_that_would_not_read_back_is_refused`, `an_inline_value_that_reaches_past_its_own_text_is_refused`, `inline_values_that_read_back_are_written`, `a_refused_property_edit_leaves_the_file_and_the_draft_unchanged`, `spaces_around_an_inline_value_are_trimmed_not_refused` (CI) |
 | REQ-PAT-18 | verified | `setting_an_empty_list_item_keeps_its_comment_apart` (CI) |
 | REQ-PAT-19 | verified | `a_new_name_that_links_cannot_spell_is_refused_and_writes_nothing`, `existing_names_that_links_cannot_spell_can_still_be_moved_and_renamed`, `markdown_links_encode_hash_and_percent`, `a_markdown_link_naming_a_file_with_a_hash_follows_that_file`, `a_wikilink_is_never_rewritten_into_a_folder_it_cannot_spell` (CI) |
@@ -125,9 +125,9 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-PRP-03 | verified | `extracts_typed_values_and_flags_duplicate_scope_keys`, `inline_span_brackets_are_balanced`, `code_creates_no_properties` (CI) |
 | REQ-PRP-04 | verified | `heading_property_paragraph_attachment_obeys_blank_and_block_boundaries` (CI) |
 | REQ-PRP-05 | verified | `extracts_typed_values_and_flags_duplicate_scope_keys`, `a_store_conflict_belongs_to_the_scope_that_holds_it` (CI) |
-| REQ-PRP-06 | verified | `seed_defaults_are_lowest_precedence_and_empty_or_null_are_not_unset`, `catalog_unset_stops_inheritance_and_remove_resumes_it_in_views_and_cache` (CI) |
+| REQ-PRP-06 | verified | `seed_defaults_are_lowest_precedence_and_empty_or_null_are_not_unset`, `catalog_unset_stops_inheritance_and_remove_resumes_it_in_views_and_cache`, `a_cleared_app_value_reads_as_no_value_on_a_note_and_in_its_blocks` (CI) |
 | REQ-PRP-07 | verified | `gate_oracle_fuzz`, `one_wrong_typed_scope_is_an_invalid_type_in_every_combining_mode`, `a_wrong_typed_scope_is_an_invalid_type_in_the_live_app` (CI) |
-| REQ-PRP-08 | verified | `merge_strategies_and_unset_resolve_structural_scopes_without_mutation`, `effective_merge_views_cache_and_resolver_match_d103` (CI) |
+| REQ-PRP-08 | verified | `merge_strategies_and_unset_resolve_structural_scopes_without_mutation`, `effective_merge_views_cache_and_resolver_match_d103`, `a_field_without_a_type_reads_the_same_on_a_note_and_in_its_blocks` (CI) |
 | REQ-PRP-09 | verified | `combining_modes_skip_a_conflicted_scope`, `conflicted_or_misstored_unset_does_not_stop_a_combining_merge`, `a_conflicted_scope_adds_nothing_to_a_combining_merge_in_the_schema`, `gate_oracle_fuzz` (CI) |
 | REQ-PRP-10 | verified | `union_and_intersect_keep_json_types_distinct`, `min_max_mixing_numbers_and_dates_is_a_type_conflict`, `datetime_min_merge_uses_epoch_millisecond_tie_order_across_oracles`, `mixed_numbers_and_dates_are_a_type_conflict_in_the_live_app` (CI) |
 | REQ-PRP-11 | verified | `integers_beyond_two_to_the_53_are_stored_and_read_exactly`, `effective_property_json_sends_big_integers_as_strings`, `integers_above_two_to_the_53_stay_exact_in_max`, `a_big_integer_in_a_min_or_max_field_is_merged_exactly` (CI) |
@@ -142,22 +142,22 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-PRP-20 | verified | `derived_values_follow_authored_inherited_default_clear_and_conflict_precedence`, `authored_and_app_values_override_formulas_on_current_and_linked_notes` (CI) |
 | REQ-PRP-21 | verified | `derivation_rules_are_read_only_ordered_and_conflicting_rules_are_disabled_per_key` (CI) |
 | REQ-PRP-22 | verified | `null_schema_formulas_leave_seed_defaults_on_current_and_linked_notes`, `disagreeing_schema_formulas_and_rules_conflict_on_current_and_linked_notes` (CI) |
-| REQ-PRP-23 | verified | `rule_compile_errors_are_reported_once_on_the_rule_file_with_a_line`, `disables_only_rules_in_a_dependency_cycle`, `derivation_failures_are_note_warnings_and_summarized_once_per_note` (CI) |
+| REQ-PRP-23 | verified | `rule_compile_errors_are_reported_once_on_the_rule_file_with_a_line`, `a_problem_names_its_own_rule_after_a_byte_order_mark_or_a_comment`, `disables_only_rules_in_a_dependency_cycle`, `derivation_failures_are_note_warnings_and_summarized_once_per_note` (CI) |
 
 ## ONT: Ontology and relations
 
 | ID | State | Evidence |
 | --- | --- | --- |
 | REQ-ONT-01 | verified | `undeclared_typed_links_are_relations_in_a_plain_vault`, `what_points_at_a_note_never_joins_the_value_it_writes` |
-| REQ-ONT-02 | verified | `defining_a_relation_keeps_other_entries_and_unknown_keys`, `a_hand_edit_made_meanwhile_is_kept`, `an_unreadable_definition_file_is_left_alone` (CI) |
+| REQ-ONT-02 | verified | `defining_a_relation_keeps_other_entries_and_unknown_keys`, `editing_a_relation_keeps_the_byte_order_mark`, `a_hand_edit_made_meanwhile_is_kept`, `an_unreadable_definition_file_is_left_alone` (CI) |
 | REQ-ONT-03 | verified | `DefineRelationDialog.test.tsx`, the "defining a relation" tests in `PropertyInspector.test.tsx`, `vault.test.ts`, `generation.test.ts` (CI) |
 | REQ-ONT-04 | verified | `declared_predicates_build_inverse_closure_and_non_blocking_diagnostics`, `reads_predicate_options_and_caps_transitive_depth` (CI) |
 | REQ-ONT-05 | verified | `invalid_predicate_documents_are_diagnostics_not_load_failures`, `bad_declarations_are_reported_and_never_stop_indexing`, `a_malformed_rule_is_reported_and_the_other_rules_still_apply` (CI) |
 | REQ-ONT-06 | verified | `declared_predicates_build_inverse_closure_and_non_blocking_diagnostics`, `property_link_suggestions_use_the_range_and_field_ranking` (CI) |
-| REQ-ONT-07 | verified | `promoted_links_respect_heading_scopes_and_skip_embeds_and_code` (CI) |
+| REQ-ONT-07 | verified | `promoted_links_respect_heading_scopes_and_skip_embeds_and_code`, `a_promotion_scope_uses_a_default_only_where_nothing_is_written` (CI) |
 | REQ-ONT-08 | verified | `relational_collections_and_nearest_use_declared_predicates_and_schema_binding`, `unavailable_formula_names_are_reported_once_and_evaluate_silently` (CI) |
 | REQ-ONT-09 | verified | `ambiguous_bare_links_and_duplicate_aliases_are_diagnostics`, "uses a collision label while keeping alias insertion intact" in `completion.test.ts` (CI) |
-| REQ-ONT-10 | verified | `schema_disambiguation_ranks_only_completion_candidates`, `alias_suggestion_labels_use_each_candidates_ordered_link_keys` (CI) |
+| REQ-ONT-10 | verified | `schema_disambiguation_ranks_only_completion_candidates`, `alias_suggestion_labels_use_each_candidates_ordered_link_keys`, `a_shared_alias_label_shows_a_number_as_the_note_writes_it` (CI) |
 | REQ-ONT-11 | verified | `link_metrics_exclude_self_edges_and_inferred_rows`, `in_degree_distinct_and_in_edge_count_exclude_self_edges_and_count_occurrences`, `inferred_edges_never_count_in_link_metrics`, `in_degree_is_not_a_formula_name` (CI) |
 | REQ-ONT-12 | verified | `effective_properties_report_the_structural_axis_and_defer_declared_axes` (CI) |
 | REQ-ONT-13 | verified | `relational_collections_and_nearest_use_declared_predicates_and_schema_binding`, `nearest_skips_conflicted_file_roots_and_ignores_block_values` (CI) |
@@ -175,7 +175,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-ONT-25 | waiting | The indexer side is tested; the gate has not been passed |
 | REQ-ONT-26 | verified | `inferred_rows_carry_a_trace_and_are_not_stored_edges`, `the_oracle_derives_symmetric_inverse_and_transitive_edges_without_duplicating_stored_ones` (CI) |
 | REQ-ONT-27 | verified | `a_sub_property_hierarchy_cycle_terminates_and_never_infers_the_predicate_itself`, `property_chain_points_to_derive_edge` (CI) |
-| REQ-ONT-28 | verified | `chain_steps_read_a_caret_as_backward`, `derive_edge_rules_load_in_file_order_and_a_bad_rule_skips_only_itself`, `a_when_guard_lets_a_derive_edge_fire_only_for_sources_it_accepts`, `a_when_guard_must_compile_and_read_only_the_source_notes_properties` (CI) |
+| REQ-ONT-28 | verified | `chain_steps_read_a_caret_as_backward`, `derive_edge_rules_load_in_file_order_and_a_bad_rule_skips_only_itself`, `a_when_guard_lets_a_derive_edge_fire_only_for_sources_it_accepts`, `a_when_guard_must_compile_and_read_only_the_source_notes_properties`, `a_when_guard_reads_number_properties` (CI) |
 | REQ-ONT-29 | verified | `a_breach_of_the_row_limit_yields_nothing_not_a_partial_result` (CI) |
 | REQ-ONT-30 | verified | `an_irreflexive_predicate_flags_a_note_that_relates_to_itself`, `an_asymmetric_predicate_flags_both_directions_of_a_pair`, `a_cycle_warns_by_default_errors_on_request_and_is_silent_when_ignored`, `disjoint_predicates_flag_the_same_pair_in_the_same_direction_once_per_edge` (CI) |
 | REQ-ONT-31 | verified | `qualifier_origin_decides_whether_an_edge_id_is_allowed`, `catalog_qualifiers_survive_an_edge_rebuild_and_markdown_ones_do_not` (CI) |
@@ -198,7 +198,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | ID | State | Evidence |
 | --- | --- | --- |
 | REQ-VUE-01 | verified | `the_expression_limits_match_the_contract`, `a_row_over_the_scan_limit_names_the_row_and_formula`, `reports_cycles_null_errors_and_collection_limits_without_partial_counts` (CI) |
-| REQ-VUE-02 | verified | `query_run_rejects_sql_and_runs_a_typed_view_spec`, `saved_views_filter_sort_group_and_page_without_sending_query_text_from_host`, `expressions_compile_with_stage_3_grammar_and_never_sql` (CI) |
+| REQ-VUE-02 | verified | `query_run_rejects_sql_and_runs_a_typed_view_spec`, `saved_views_filter_sort_group_and_page_without_sending_query_text_from_host`, `expressions_compile_with_stage_3_grammar_and_never_sql`, `a_board_keeps_equal_numbers_in_one_column_wherever_they_come_from` (CI) |
 | REQ-VUE-03 | verified | `date_functions_use_iso_dates`, `today_rules_change_with_the_date_and_report_their_use`, `declared_task_statuses_drive_rollups_diagnostics_and_reload`, `typed_queries_filter_pages_and_evaluate_schema_formulas_and_relations`, `in_degree_distinct_and_in_edge_count_exclude_self_edges_and_count_occurrences` (CI) |
 | REQ-VUE-04 | verified | `diagnostic_count_excludes_formula_diagnostics`, `shape_conditions_exclude_shape_diagnostics_but_formula_counts_include_them` (CI) |
 | REQ-VUE-05 | verified | `loads_valid_views_and_keeps_malformed_specs_as_diagnostics` (CI) |
@@ -242,7 +242,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-EDT-04 | verified | `PropertyInspector.test.tsx`, `PropertyInspector.focus.test.tsx`, `RecordPanel.test.tsx`, "shows them in a card behind a button, and leaves them to a panel beside the note" in `Editor.test.tsx` (CI). Tried in the real app on Linux, light and dark |
 | REQ-EDT-05 | verified | `PropertyInspector.slots.test.tsx` (CI) |
 | REQ-EDT-06 | verified | `PropertyInspector.list-items.test.tsx` (CI) |
-| REQ-EDT-07 | verified | `PropertyInspector.slots.test.tsx` (CI) |
+| REQ-EDT-07 | verified | `PropertyInspector.slots.test.tsx`, `a_link_field_with_a_range_finds_the_same_notes_as_the_editor` (CI) |
 | REQ-EDT-08 | verified | `PropertyInspector.slots.test.tsx` (CI) |
 | REQ-EDT-09 | verified | `mirror.integration.test.ts` (CI) |
 | REQ-EDT-10 | verified | `liveSync.test.ts` (CI) |
@@ -276,10 +276,10 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-WRK-09 | verified | "stores resized split weights in device-local workspace state" in `Workspace.test.tsx` (CI) |
 | REQ-WRK-10 | verified | `commands.test.ts` (CI) |
 | REQ-WRK-11 | verified | `keymapWhen.test.ts` (CI) |
-| REQ-WRK-12 | verified | `schema_files_contribute_only_declared_constructor_recipes`, `constructor_creation_keeps_two_racing_actions_from_overwriting_each_other` (CI) |
+| REQ-WRK-12 | verified | `schema_files_contribute_only_declared_constructor_recipes`, `constructor_creation_keeps_two_racing_actions_from_overwriting_each_other`, `a_new_note_gets_the_same_file_name_however_its_accents_were_typed` (CI) |
 | REQ-WRK-13 | verified | `invalid_theme_files_never_apply_partial_tokens`, `shipped_base_palette_passes_every_contrast_pair`, `unrepairable_text_foreground_falls_back_without_partial_tokens`, `each_part_of_a_theme_is_checked_against_its_own_appearance`, `a_theme_sets_typefaces_ornament_and_shapes_within_bounds`, `a_theme_value_cannot_name_a_file_or_an_address`, `text_over_a_hard_to_read_paint_is_reported_and_not_refused` (CI) |
 | REQ-WRK-14 | verified | `lineBoxes.test.ts`, `text_size_above_the_fixed_line_height_boundary_falls_back_with_a_diagnostic` |
-| REQ-WRK-15 | verified | `style_shapes_targets_keys_and_values_are_closed_and_typed`, `values_must_be_valid_css_for_their_property` (CI) |
+| REQ-WRK-15 | verified | `style_shapes_targets_keys_and_values_are_closed_and_typed`, `values_must_be_valid_css_for_their_property`, `a_value_left_open_is_refused` (CI) |
 | REQ-WRK-16 | verified | `matching_style_tags_accumulate_in_order_deduplicate_and_stop_at_eight`, `style_tag_names_are_validated_without_dropping_the_other_tokens` (CI) |
 | REQ-WRK-17 | verified | `scopeIsolation.test.ts` (CI) |
 | REQ-WRK-18 | verified | `unavailable_materials_and_reduced_transparency_resolve_to_none`, `unknown_window_material_reports_info_and_falls_back_to_none`, `material.test.ts` (CI) |
@@ -347,7 +347,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-EXT-06 | verified | `runtime_invalid_input_exits_1_not_conflict_code_2`, `patch_requires_replace_confirmation_and_stale_revisions_exit_two` (CI) |
 | REQ-EXT-07 | verified | `patch_refuses_a_saved_draft_without_changing_the_note_or_draft_store`, `patch_fails_closed_on_an_unreadable_draft_database` (CI) |
 | REQ-EXT-08 | verified | `racing_patch_commands_with_one_revision_produce_one_save_and_one_conflict` (CI) |
-| REQ-EXT-09 | verified | `migrations_from_the_app_apply_only_the_reviewed_plan`, `concurrent_apply_processes_record_one_migration_result` (CI) |
+| REQ-EXT-09 | verified | `migrations_from_the_app_apply_only_the_reviewed_plan`, `concurrent_apply_processes_record_one_migration_result`, `a_value_changed_on_one_device_and_cleared_on_another_is_reported_by_every_step` (CI) |
 | REQ-EXT-10 | verified | `concurrent_context_compiles_return_identical_bytes`, `context_max_chars_cuts_between_blocks_and_reports_left_out_counts`, `a_context_lens_adds_inferred_edges_only_when_asked_and_respects_its_hop_limit` (CI) |
 | REQ-EXT-11 | verified | `turtle_round_trips_every_edge_including_awkward_paths`, `a_context_url_is_refused_and_never_fetched`, `csv_edges_lists_stored_edges_and_adds_inferred_ones_on_request` (CI), `turtle_and_json_ld_carry_the_same_edges` |
 | REQ-EXT-12 | verified | `the_skos_lint_is_opt_in_and_never_changes_the_exit_code` (CI) |
@@ -380,7 +380,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-LIB-06 | verified | `a_reference_link_counts_as_neither_a_backlink_nor_a_relation_degree` |
 | REQ-LIB-07 | verified | `excerpts_quote_and_credit` (CI) |
 | REQ-LIB-08 | verified | "drops an answer that a newer question overtook" in `library.test.tsx` (CI) |
-| REQ-LIB-09 | verified | `notes_citing_a_work_are_listed_apart_from_note_links`; `library.test.tsx` |
+| REQ-LIB-09 | verified | `notes_citing_a_work_are_listed_apart_from_note_links`, `a_library_link_is_a_citation_in_any_case_and_with_a_bare_percent`; `library.test.tsx` |
 | REQ-LIB-10 | waiting | Deferred |
 | REQ-LIB-11 | built | `a_zim_work_is_read_in_place`, `corrupt_bytes_are_errors_never_panics`, `a_missing_zim_is_unavailable_and_keeps_its_index`; the comparison with downloaded ZIM files has not run |
 | REQ-LIB-12 | built | `each_page_becomes_an_article_the_reader_opens`, `a_drawing_becomes_a_picture_in_its_place_with_its_labels_as_the_alternative_text`, `an_existing_file_is_never_overwritten`, `what_cannot_be_converted_is_refused_and_nothing_is_written`; no converted file has been opened in Kiwix |

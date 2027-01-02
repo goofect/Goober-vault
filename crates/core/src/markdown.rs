@@ -3,6 +3,7 @@
 //! note contains.
 
 use std::collections::HashMap;
+use std::ops::Range;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -23,10 +24,12 @@ mod nesting;
 #[cfg(test)]
 pub(crate) use nesting::MAX_RENDER_NESTING;
 mod pages;
+mod percent;
 mod relation;
 pub use pages::{
     PAGE_NAME_MAX_CHARS, PageBreak, PageOp, edit_pages, same_page_name, valid_page_name,
 };
+pub use percent::{percent_decode, percent_decode_strict, percent_encode};
 pub use relation::split_relation;
 
 fn options() -> Options<'static> {
@@ -72,17 +75,22 @@ fn lone_cr_as_lf(source: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
-/// Where the two fences of an empty front matter block start: `---` on each of the first
-/// two lines. `source` has already been through `lone_cr_as_lf`.
-fn empty_front_matter(source: &str) -> Option<[usize; 2]> {
-    let open = source.len() - source.strip_prefix('\u{feff}').unwrap_or(source).len();
-    let after_open = source[open..].strip_prefix("---")?;
-    let newline = ["\r\n", "\n"]
-        .into_iter()
-        .find(|newline| after_open.starts_with(newline))?;
-    let after_close = after_open[newline.len()..].strip_prefix("---")?;
-    (after_close.is_empty() || after_close.starts_with('\n') || after_close.starts_with("\r\n"))
-        .then_some([open, open + "---".len() + newline.len()])
+/// Where the YAML of a note's front matter is, and where the body starts. As in comrak, each
+/// fence is a line of exactly `---`; unlike comrak, the second may directly follow the first.
+pub(crate) fn front_matter(source: &str) -> Option<(Range<usize>, usize)> {
+    let text = lone_cr_as_lf(source);
+    let fence = |line: &str| matches!(line, "---" | "---\n" | "---\r\n");
+    let open = text.len() - text.strip_prefix('\u{feff}').unwrap_or(&text).len();
+    let mut lines = text[open..].split_inclusive('\n');
+    let start = open + lines.next().filter(|line| fence(line))?.len();
+    let mut at = start;
+    for line in lines {
+        if fence(line) {
+            return Some((start..at, at + line.len()));
+        }
+        at += line.len();
+    }
+    None
 }
 
 fn parse<'a>(arena: &'a Arena<'a>, source: &str) -> Node<'a> {
@@ -90,10 +98,11 @@ fn parse<'a>(arena: &'a Arena<'a>, source: &str) -> Node<'a> {
     // Comrak does not close front matter on the line after the one that opens it: it reads
     // on to the next `---` and swallows the body. An empty block holds nothing, so comrak
     // gets its fences as blank lines, of the same length so that every offset holds.
-    if let Some(fences) = empty_front_matter(&text) {
-        for at in fences {
-            text.to_mut().replace_range(at..at + 3, "   ");
-        }
+    if let Some((yaml, _)) = front_matter(source)
+        && yaml.is_empty()
+    {
+        let blank = text[..yaml.start + 3].replace("---", "   ");
+        text.to_mut().replace_range(..yaml.start + 3, &blank);
     }
     parse_document(arena, &text, &options())
 }
@@ -604,19 +613,8 @@ fn yaml_to_json(y: &Yaml) -> Value {
     }
 }
 
-fn parse_frontmatter(block: &str) -> Frontmatter {
-    // comrak gives the block with its `---` lines; keep only what is between them.
-    let mut lines: Vec<&str> = block.lines().collect();
-    if lines.first().is_some_and(|l| l.trim_end() == "---") {
-        lines.remove(0);
-    }
-    while lines.last().is_some_and(|l| l.trim().is_empty()) {
-        lines.pop();
-    }
-    if lines.last().is_some_and(|l| l.trim_end() == "---") {
-        lines.pop();
-    }
-    let raw = lines.join("\n");
+fn parse_frontmatter(yaml: &str) -> Frontmatter {
+    let raw = lone_cr_as_lf(yaml).lines().collect::<Vec<_>>().join("\n");
     match crate::yaml::load(&raw) {
         Ok(docs) => Frontmatter {
             value: Some(docs.first().map(yaml_to_json).unwrap_or(Value::Null)),
@@ -744,8 +742,15 @@ pub fn analyze(source: &str) -> Analysis {
     let arena = Arena::new();
     let root = parse(&arena, source);
     let mut a = Analysis::default();
-    if empty_front_matter(&lone_cr_as_lf(source)).is_some() {
-        a.frontmatter = Some(parse_frontmatter(""));
+    if let Some((yaml, _)) = front_matter(source) {
+        let parsed = parse_frontmatter(&source[yaml]);
+        if let Some(err) = &parsed.error {
+            a.diagnostics.push((
+                DiagnosticKind::InvalidFrontmatter,
+                format!("Front matter is not valid YAML: {err}"),
+            ));
+        }
+        a.frontmatter = Some(parsed);
     }
     let mut block_index: HashMap<*const comrak::nodes::AstNode<'_>, usize> = HashMap::new();
     let mut headings: Vec<(u8, String, usize)> = Vec::new();
@@ -802,17 +807,7 @@ pub fn analyze(source: &str) -> Analysis {
             );
         }
         match &data.value {
-            NodeValue::FrontMatter(fm) => {
-                let parsed = parse_frontmatter(fm);
-                if let Some(err) = &parsed.error {
-                    a.diagnostics.push((
-                        DiagnosticKind::InvalidFrontmatter,
-                        format!("Front matter is not valid YAML: {err}"),
-                    ));
-                }
-                a.frontmatter = Some(parsed);
-                continue;
-            }
+            NodeValue::FrontMatter(_) => continue,
             NodeValue::Text(t) => {
                 a.text.push_str(t);
                 if !in_link(node) {
@@ -1006,33 +1001,6 @@ pub fn analyze(source: &str) -> Analysis {
         }
     }
     a
-}
-
-/// Decodes `%XX` escapes in a Markdown link URL, so `My%20note.md` names `My note.md`.
-/// Invalid escapes and non-UTF-8 results are left as written.
-pub fn percent_decode(s: &str) -> String {
-    if !s.contains('%') {
-        return s.to_string();
-    }
-    let bytes = s.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%'
-            && i + 2 < bytes.len()
-            && let (Some(h), Some(l)) = (
-                (bytes[i + 1] as char).to_digit(16),
-                bytes.get(i + 2).and_then(|b| (*b as char).to_digit(16)),
-            )
-        {
-            out.push((h * 16 + l) as u8);
-            i += 3;
-            continue;
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8(out).unwrap_or_else(|_| s.to_string())
 }
 
 /// The name a link target resolves by: Markdown URLs are percent-decoded.

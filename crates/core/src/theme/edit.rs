@@ -82,7 +82,7 @@ pub(crate) fn theme_bytes(theme_directory: &Path, id: &str) -> Result<Option<Vec
 /// The content of a theme file that loads.
 pub(crate) fn read_document(bytes: &[u8], id: &str) -> Result<ThemeDocument, String> {
     ordered(bytes)?;
-    let value = serde_json::from_slice::<Value>(json_payload(bytes))
+    let value = serde_json::from_slice::<Value>(without_bom(bytes))
         .map_err(|error| format!("The theme file is not valid JSON: {error}."))?;
     parse_theme(&value, id).map_err(|error| error.message)?;
     let strings = |member: &str| {
@@ -106,7 +106,7 @@ pub(crate) fn read_document(bytes: &[u8], id: &str) -> Result<ThemeDocument, Str
 
 /// Refuses a file that repeats a member, which a rewrite would silently drop.
 fn ordered(bytes: &[u8]) -> Result<OrderedValue, String> {
-    serde_json::from_slice(json_payload(bytes))
+    serde_json::from_slice(without_bom(bytes))
         .map_err(|error| format!("The theme file is not valid JSON: {error}."))
 }
 

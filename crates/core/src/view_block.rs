@@ -204,11 +204,15 @@ pub fn parse_view_block(body: &str) -> Result<ViewBlockBody, ViewBlockDiagnostic
     })
 }
 
-/// IDs to try, in order, for a view saved from a block: the caption as a file name, then
-/// numbered copies. Nothing is overwritten; the writer refuses an existing file.
-pub fn generated_view_ids(caption: Option<&str>) -> impl Iterator<Item = String> {
+/// IDs to try, in order, for a new saved view: its name as a file name, or `fallback` when
+/// nothing of the name is left, then numbered copies. Nothing is overwritten; the writer
+/// refuses an existing file.
+pub fn generated_view_ids(
+    name: Option<&str>,
+    fallback: &str,
+) -> impl Iterator<Item = String> + use<> {
     let mut base = String::new();
-    for character in caption.unwrap_or_default().chars() {
+    for character in name.unwrap_or_default().chars() {
         if character.is_ascii_alphanumeric() {
             base.push(character.to_ascii_lowercase());
         } else if !base.is_empty() && !base.ends_with('-') {
@@ -218,7 +222,7 @@ pub fn generated_view_ids(caption: Option<&str>) -> impl Iterator<Item = String>
     let mut base = base.trim_end_matches('-').to_string();
     base.truncate(64);
     if base.is_empty() {
-        base = "view".into();
+        base = fallback.into();
     }
     std::iter::once(base.clone()).chain((2..=99).map(move |n| format!("{base}-{n}")))
 }
@@ -431,7 +435,7 @@ mod tests {
 
     #[test]
     fn generated_ids_are_safe_file_names_from_the_caption() {
-        let ids = generated_view_ids(Some("Open entries / Alpha"))
+        let ids = generated_view_ids(Some("Open entries / Alpha"), "view")
             .take(3)
             .collect::<Vec<_>>();
         assert_eq!(
@@ -442,8 +446,11 @@ mod tests {
                 "open-entries-alpha-3"
             ]
         );
-        assert_eq!(generated_view_ids(None).next().unwrap(), "view");
-        assert_eq!(generated_view_ids(Some("··")).next().unwrap(), "view");
-        assert!(generated_view_ids(Some(&"x".repeat(200))).all(|id| safe_view_id(&id)));
+        assert_eq!(generated_view_ids(None, "view").next().unwrap(), "view");
+        assert_eq!(
+            generated_view_ids(Some("··"), "view").next().unwrap(),
+            "view"
+        );
+        assert!(generated_view_ids(Some(&"x".repeat(200)), "view").all(|id| safe_view_id(&id)));
     }
 }

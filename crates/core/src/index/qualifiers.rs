@@ -217,7 +217,7 @@ impl<'a> LinkResolver<'a> {
     }
 
     fn resolve(&mut self, text: Option<String>, json: Option<String>) -> Option<String> {
-        let value = super::relation_cache::relation_property_value("link", text, json)?;
+        let value = super::relation_cache::stored_value("link", text, None, json)?;
         let raw = super::view_rows::relation_link_targets(&value)
             .into_iter()
             .next()?;

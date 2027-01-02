@@ -774,7 +774,10 @@ fn allowed_function(name: &str) -> bool {
 }
 
 fn value_parts(value: &str) -> Result<Vec<Part>, String> {
-    let mut parser = Parser::new(value);
+    // The end of the text closes an open quote, comment or bracket for the parser, but the line
+    // it is written on would not. So one more name follows, and it has to come out whole.
+    let closed = format!("{value}, x");
+    let mut parser = Parser::new(&closed);
     let mut parts = Vec::new();
     loop {
         let token = match parser.next() {
@@ -814,6 +817,10 @@ fn value_parts(value: &str) -> Result<Vec<Part>, String> {
             _ => return Err("the value holds something the style maker does not accept".to_owned()),
         }
     }
+    if !parts.ends_with(&[Part::Comma, Part::Ident("x".to_owned())]) {
+        return Err("a quote, comment or bracket in the value is not closed".to_owned());
+    }
+    parts.truncate(parts.len() - 2);
     if parts.is_empty() {
         return Err("the value is empty".to_owned());
     }
@@ -1001,6 +1008,17 @@ fn font_family_ok(parts: &[Part]) -> bool {
             [only] if is_var(only) => true,
             names => names.iter().all(|part| matches!(part, Part::Ident(_))),
         })
+}
+
+/// Whether `value` is a font list of names and strings alone, as a theme may hold.
+pub(crate) fn plain_font_family_ok(value: &str) -> bool {
+    value_parts(value).is_ok_and(|parts| {
+        font_family_ok(&parts)
+            && !parts.iter().any(|part| match part {
+                Part::Ident(name) => name == "default" || GLOBAL_KEYWORDS.contains(&name.as_str()),
+                other => is_var(other),
+            })
+    })
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1456,6 +1474,27 @@ mod tests {
             ("gap", " 4px"),
         ];
         for (property, value) in bad {
+            assert!(
+                validate_declaration(property, value).is_err(),
+                "{property}: {value}"
+            );
+        }
+    }
+
+    /// The end of the value would close each of these for the CSS parser, but the next line of
+    /// the stylesheet would not.
+    #[test]
+    fn a_value_left_open_is_refused() {
+        for (property, value) in [
+            ("font-family", "\"Alpha"),
+            ("font-family", "'Alpha, sans-serif"),
+            ("font-family", "Alpha\\"),
+            ("font-family", "\"Alpha\\\""),
+            ("font-family", "Alpha /* note"),
+            ("font-family", "var(--font-ui"),
+            ("padding", "calc(1px + 2px"),
+            ("color", "rgb(1 2 3"),
+        ] {
             assert!(
                 validate_declaration(property, value).is_err(),
                 "{property}: {value}"

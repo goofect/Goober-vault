@@ -259,10 +259,9 @@ fn write_patch(
             );
             match target {
                 PropertyTarget::File => {
-                    let lines = line_table(source);
-                    if let Some((_, fm_end)) = frontmatter_bounds(source, &lines) {
+                    if let Some((yaml, _)) = front_matter(source) {
                         let newline = newline_for(&offsets);
-                        let insert = fm_end;
+                        let insert = yaml.end;
                         let text = format!("{}: {serialized}{newline}", yaml_string(key));
                         replace_source_span(&offsets, insert..insert, &text)
                     } else {

@@ -398,7 +398,7 @@ Three things change how the app looks, from broad to narrow:
 
    | Name | Value |
    | --- | --- |
-   | `--font-text`, `--font-ui`, `--font-heading`, `--font-code` | A CSS family list |
+   | `--font-text`, `--font-ui`, `--font-heading`, `--font-code` | A CSS family list of names and closed strings, without `var()` or a word such as `inherit` |
    | `--text-size` | Up to 14 px |
    | `--radius`, `--border-width` | 0 to 48 px; 0 to 8 px |
    | `--radius-small` | 0 to 48 px, for rows, tabs and fields. Half of `--radius` when left out |

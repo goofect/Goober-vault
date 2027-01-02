@@ -8,6 +8,8 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::source_offset::without_bom;
+
 /// Most steps in one chain.
 pub const MAX_CHAIN_STEPS: usize = 4;
 /// Most qualifier keys one rule may propagate.
@@ -215,7 +217,7 @@ impl PredicateRegistry {
         if bytes.is_empty() {
             return registry;
         }
-        let value = match serde_json::from_slice::<Value>(bytes) {
+        let value = match serde_json::from_slice::<Value>(without_bom(bytes)) {
             Ok(value) => value,
             Err(error) => {
                 registry.diagnostics.push(PredicateDiagnostic {
