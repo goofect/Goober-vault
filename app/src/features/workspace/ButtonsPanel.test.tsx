@@ -78,7 +78,7 @@ describe("buttons in a layout", () => {
     expect(state.activeLayoutId).toBe("alpha");
   });
 
-  it("cannot be pressed while Arrange is open", () => {
+  it("cannot be pressed while the Layout editor is open", () => {
     root = document.createElement("div");
     document.body.append(root);
     dispose = render(() => <ButtonsPanel items={[{ command: "toggle-density" }]} />, root);

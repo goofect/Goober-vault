@@ -7,7 +7,7 @@ import { showsDark, toggleDensity, toggleLightDark } from "../../state/appearanc
 import { guardOn, toggleGuard } from "../../state/guards";
 import { iconNamesShown, toggleIconNames } from "../../state/iconNames";
 import { setState, state } from "../../state/vault";
-import { arrangeOpen, editLayoutJson, toggleArrange } from "../arrange/arrangeState";
+import { arrangeOpen, LAYOUT_EDITOR, editLayoutJson, toggleArrange } from "../arrange/arrangeState";
 import { PART_NAMES, placeStatus, resetStatus, STATUS_PARTS, statusItems, statusPlace, toggleStatusPart } from "../metrics/statusSetting";
 import { paused, togglePaused } from "../theme/backdropMotion";
 import { openThemeEditor } from "../theme/editorOpen";
@@ -93,7 +93,7 @@ export function Settings() {
       >
         <Show
           when={state.layoutRegistry?.layouts.length}
-          fallback={<p class="settings-hint">This folder has no layout file yet. Arrange makes one.</p>}
+          fallback={<p class="settings-hint">This folder has no layout file yet. The {LAYOUT_EDITOR} makes one.</p>}
         >
           <ActiveLayoutSelect
             layouts={state.layoutRegistry!.layouts}
@@ -102,7 +102,7 @@ export function Settings() {
           />
         </Show>
         <div class="settings-row">
-          <button class="button" disabled={!canWrite()} onClick={() => leave(toggleArrange)}>Arrange</button>
+          <button class="button" disabled={!canWrite()} onClick={() => leave(toggleArrange)}>{LAYOUT_EDITOR}</button>
           <button class="button" onClick={() => leave(() => editLayoutJson())}>Edit as JSON</button>
           {ifOffered("layout.folder_default")}
         </div>

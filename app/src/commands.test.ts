@@ -495,7 +495,7 @@ describe("layout editor command", () => {
     setState("layoutRegistry", null);
   });
 
-  it("has one command for the JSON editor, which Arrange's button uses too", () => {
+  it("has one command for the JSON editor, which the Layout editor's button uses too", () => {
     const asked = vi.fn();
     window.addEventListener("workspace:layout-edit", asked);
     setState("activeLayoutId", "alpha");

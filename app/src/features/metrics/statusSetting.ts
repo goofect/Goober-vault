@@ -2,6 +2,7 @@
 // changing them from the app writes that file.
 
 import type { LayoutStatus, LayoutStatusItem, LayoutStatusPart, LayoutStatusPlace } from "../../host";
+import { LAYOUT_EDITOR } from "../arrange/arrangeState";
 import { activeLayout, changeLayout } from "../workspace/layoutSetting";
 
 export const STATUS_PARTS: readonly LayoutStatusPart[] = ["notes", "layout", "arrange", "position"];
@@ -10,7 +11,7 @@ const DEFAULT_ITEMS: readonly LayoutStatusPart[] = ["notes", "position"];
 export const PART_NAMES: Record<LayoutStatusPart, string> = {
   notes: "note count",
   layout: "layout list",
-  arrange: "Arrange",
+  arrange: LAYOUT_EDITOR,
   position: "line and column",
 };
 

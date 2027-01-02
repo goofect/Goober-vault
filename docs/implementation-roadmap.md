@@ -180,7 +180,7 @@ The order follows what a user meets first. The old stages and `W1`–`W8` descri
    | `property_chain` and `[[derive_edge]]` | `[[derive_edge]]` only |
    | Schema `formula` and `[[derive]]` | One idea, "computed property" |
    | Theme tokens, visual rules, and free-form CSS | One idea, "Look," with three levels |
-   | Layout maker and layout editor | Arrange, with its "Edit as JSON" button |
+   | Layout maker and layout editor | The Layout editor, with its "Edit as JSON" button |
    | Problems panel, Conflicts panel, and separate rule and theme warnings | One Problems panel with filters; inline marks stay |
    | Graph view and canvas | "Canvas" |
    | `in_degree` | `in_degree_distinct` and `in_edge_count` |
@@ -2079,7 +2079,7 @@ A layout write MUST keep unknown members and key order, refuse a stale revision,
 
 #### REQ-WRK-09: Resizing stays on the device
 
-Resizing a pane in the workbench MUST change device-local sizes, not the layout file. Only Arrange (`REQ-WRK-26`) writes sizes to the file.
+Resizing a pane in the workbench MUST change device-local sizes, not the layout file. Only the Layout editor (`REQ-WRK-26`) writes sizes to the file.
 
 - **Done when:** The test "stores resized split weights in device-local workspace state" passes.
 - **Approval:** approved
@@ -2205,20 +2205,20 @@ A style maker write MUST change only its own marked block, and MUST write nothin
 
 #### REQ-WRK-25: The interface uses plain words
 
-Interface text MUST say "relation", "type", and "property", and MUST NOT say "predicate", "ontology", "facet", or "assertion". File keys and diagnostic codes keep their names. Layouts MUST have one way to the JSON editor: Arrange's "Edit as JSON" button or its command.
+Interface text MUST say "relation", "type", and "property", and MUST NOT say "predicate", "ontology", "facet", or "assertion". File keys and diagnostic codes keep their names. Layouts MUST have one way to the JSON editor: the Layout editor's "Edit as JSON" button or its command.
 
-- **Done when:** `wording.test.mjs` and `has one command for the JSON editor, which Arrange's button uses too` pass, as does "opens the layout's file in the JSON editor from its menu" in `Arrange.test.tsx`.
+- **Done when:** `wording.test.mjs` and `has one command for the JSON editor, which the Layout editor's button uses too` pass, as does "opens the layout's file in the JSON editor from its menu" in `Arrange.test.tsx`.
 - **Approval:** approved
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#layouts)
 
 #### REQ-WRK-26: A layout can be drawn
 
-The app MUST let you build a whole layout by drawing on the window: divide it anywhere with no grid, fill each space with panels or saved views, and move, swap, or rub out what is there. Each change MUST save itself as one layout edit under `REQ-WRK-08` and MUST be undoable, also after Arrange is closed and opened again while the app runs, unless the file has changed since. A change made outside Arrange MUST NOT be overwritten. Arrange MUST be able to name a panel's tab and set whether it follows the open note. Everything drawing does MUST also have a way that needs no dragging. The way out of Arrange, and what a panel can do, MUST be on screen at every window size the app allows.
+The app MUST let you build a whole layout by drawing on the window: divide it anywhere with no grid, fill each space with panels or saved views, move a space to any side of the window or of another space, and swap, or rub out what is there. It MUST show the window itself while you do, and what a drop would make before you let go. Each change MUST save itself as one layout edit under `REQ-WRK-08` and MUST be undoable, also after the Layout editor is closed and opened again while the app runs, unless the file has changed since. A change made outside the Layout editor MUST NOT be overwritten. The Layout editor MUST be able to name a panel's tab and set whether it follows the open note. Everything drawing does MUST also have a way that needs no dragging. It MUST start with a few things to do, and keep the rest behind one "More". One press MUST put the layout back as it was when the Layout editor opened. The way out of the Layout editor MUST be on screen at every window size the app allows. Its motion MUST NOT delay a press, and MUST stop with reduced motion.
 
-- **Done when:** `Arrange.test.tsx` (with "keeps what a space can do above what it can hold" and "says on the help line what is picked" and "names a tab and says whether it follows the open note" and "keeps the layouts in one row, whatever the field for CSS names looks like"), `arrangeTree.test.ts`, and `drawing.test.ts` pass, as do `arranging_moves_panels_with_their_ids_and_keeps_unknown_members`, `an_arrangement_that_copies_or_invents_a_part_changes_nothing`, and `an_arrangement_of_a_file_that_changed_is_a_conflict`.
+- **Done when:** `Arrange.test.tsx` (with "starts with a few things to do, and keeps the rest behind More", "moves a space beside another or to a side of the window, by dragging and by pressing", "puts the window back as it was when it opened, and Undo takes that back", "says on the help line what is picked" and "names a tab and says whether it follows the open note"), `arrangeTree.test.ts`, and `drawing.test.ts` pass, as do `arranging_moves_panels_with_their_ids_and_keeps_unknown_members`, `an_arrangement_that_copies_or_invents_a_part_changes_nothing`, and `an_arrangement_of_a_file_that_changed_is_a_conflict`, and `a_side_of_the_window_moves_to_another_side_whole`.
 - **Approval:** approved
 - **Basis:** INV-OPEN-01, INV-SAFE-01
-- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#arrange)
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#layout-editor)
 
 #### REQ-WRK-27: Sidebar lists can stand alone
 
@@ -2239,7 +2239,7 @@ Any panel's space MUST be able to fill the window and go back. A space MUST be a
 
 #### REQ-WRK-29: A space can keep its size
 
-A layout file MUST be able to say that a space or dock keeps a width or height in pixels (`keep`). When the window changes size, that space MUST keep it while the others stretch in their own proportion, unless they would get too small. Dragging such a space MUST change the pixels on this device only (`REQ-WRK-09`), and a change of the window MUST NOT be saved as a size somebody chose. Arrange MUST offer it for every space beside another.
+A layout file MUST be able to say that a space or dock keeps a width or height in pixels (`keep`). When the window changes size, that space MUST keep it while the others stretch in their own proportion, unless they would get too small. Dragging such a space MUST change the pixels on this device only (`REQ-WRK-09`), and a change of the window MUST NOT be saved as a size somebody chose. The Layout editor MUST offer it for every space beside another.
 
 - **Done when:** `fitSizes.test.ts`, `spaceSizes.test.ts`, "stays as wide in another window, and remembers a drag in pixels on this device", "has a space keep its width, and stretch again", `a_space_can_keep_its_size_and_an_unusable_one_is_reported`, `arranging_writes_the_sizes_spaces_keep_and_leaves_the_rest_of_keep_alone`, and `kept_sizes_are_device_local_and_must_be_usable` pass.
 - **Approval:** approved
@@ -2257,7 +2257,7 @@ A person MUST be able to choose a look for one note without writing CSS: typefac
 
 #### REQ-WRK-31: Spaces and lines can have their own look
 
-A person MUST be able to choose a look for one space of a layout without writing CSS, with the same controls and the same undo as for a note (`REQ-WRK-30`). A line between two spaces, or beside a dock, MUST be able to have its own thickness, style, and color. The layout file MUST hold a line's style and the name of a space's look, and what the look is MUST be in `looks.json` (`REQ-WRK-59`). How every space looks is the theme's to say (`REQ-WRK-35`). A change of look or line MUST NOT reopen the panels or change their sizes. Arrange MUST keep both when spaces move. A value that cannot be used MUST be reported, and that part is drawn as usual.
+A person MUST be able to choose a look for one space of a layout without writing CSS, with the same controls and the same undo as for a note (`REQ-WRK-30`). A line between two spaces, or beside a dock, MUST be able to have its own thickness, style, and color. The layout file MUST hold a line's style and the name of a space's look, and what the look is MUST be in `looks.json` (`REQ-WRK-59`). How every space looks is the theme's to say (`REQ-WRK-35`). A change of look or line MUST NOT reopen the panels or change their sizes. The Layout editor MUST keep both when spaces move. A value that cannot be used MUST be reported, and that part is drawn as usual.
 
 - **Done when:** `spaceDress.test.ts`, "styles the note's space, and undoes it where it was made", "styles a line, and undoes it", "projects the selected registry layout, reloads a refreshed document, and returns to fallback", `a_space_can_have_a_look_and_a_line_its_own_style`, `a_look_is_given_to_a_space_and_taken_away`, `arranging_writes_lines_and_leaves_looks_on_their_spaces`, and `the_app_writes_the_css_and_dark_replaces_light` pass.
 - **Approval:** approved
@@ -2266,9 +2266,9 @@ A person MUST be able to choose a look for one space of a layout without writing
 
 #### REQ-WRK-32: A layout can hold buttons and headings
 
-A layout MUST be able to hold a row of buttons (`buttons`) and a line of text (`heading`). A button MUST run one command from the registry, go to one layout or open one menu, and MUST say so when that command or layout does not exist. It MAY show a picture in place of its words, which then stay as its name. A menu MUST hold only commands, layouts and the app's lists of saved views, layouts and extension commands, and MUST show an entry that cannot be used now as one that cannot. A layout MUST be able to say what the menus on the folder's name and over a note hold. Which buttons there are and what they say MUST come only from the layout file. Pressing one MUST NOT take the focus from what the command acts on. While Arrange is open a button MUST NOT be pressable. Arrange MUST offer both without editing JSON, and a space drawn too thin to stretch MUST keep its size, so that a thin strip can hold them.
+A layout MUST be able to hold a row of buttons (`buttons`) and a line of text (`heading`). A button MUST run one command from the registry, go to one layout or open one menu, and MUST say so when that command or layout does not exist. It MAY show a picture in place of its words, which then stay as its name. A menu MUST hold only commands, layouts and the app's lists of saved views, layouts and extension commands, and MUST show an entry that cannot be used now as one that cannot. A layout MUST be able to say what the menus on the folder's name and over a note hold. Which buttons there are and what they say MUST come only from the layout file. Pressing one MUST NOT take the focus from what the command acts on. While the Layout editor is open a button MUST NOT be pressable. The Layout editor MUST offer both without editing JSON, and a space drawn too thin to stretch MUST keep its size, so that a thin strip can hold them.
 
-- **Done when:** `ButtonsPanel.test.tsx` (with "cannot be pressed while Arrange is open"), "puts a heading and buttons in a space, and says what they do", "keeps the size of a space drawn too thin to stretch", "changes the buttons beside the folder's name, starting from the app's own", "changes the menu over a note, starting from the app's own", "gives a button a picture or a menu of its own", `NoteMenu.test.tsx`, `a_button_can_open_a_menu_and_a_menu_can_hold_a_list`, "shows the buttons the layout names in their place, and no new note in a read-only folder", `buttons_and_a_heading_are_panels_and_a_bad_button_is_reported`, and `the_buttons_beside_the_folder_name_come_from_the_layout` pass.
+- **Done when:** `ButtonsPanel.test.tsx` (with "cannot be pressed while the Layout editor is open"), "puts a heading and buttons in a space, and says what they do", "keeps the size of a space drawn too thin to stretch", "changes the buttons beside the folder's name, starting from the app's own", "changes the menu over a note, starting from the app's own", "gives a button an icon or a menu of its own", "shows one row for each button, opens one at a time, and puts them in another order", `NoteMenu.test.tsx`, `a_button_can_open_a_menu_and_a_menu_can_hold_a_list`, "shows the buttons the layout names in their place, and no new note in a read-only folder", `buttons_and_a_heading_are_panels_and_a_bad_button_is_reported`, and `the_buttons_beside_the_folder_name_come_from_the_layout` pass.
 - **Approval:** approved
 - **Basis:** INV-OPEN-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#layouts)
@@ -2343,7 +2343,7 @@ A command MUST turn on and off the name written beside each picture button. A sh
 
 #### REQ-WRK-41: A layout says where a note keeps its properties
 
-An `editor` panel MUST be able to say where its notes show their properties: in a card behind a button, above the text, below the text, in a strip along the bottom, or not at all. Arrange MUST offer these without editing JSON. In every place the values MUST be changed as in the inspector (`REQ-EDT-04`). A note whose properties are not shown MUST still open them when the command asks. The strip MUST leave the text most of the note, whatever else it has to show, and every part of it MUST be reachable with the keyboard. A place that is not one of these MUST be reported, and the card is used.
+An `editor` panel MUST be able to say where its notes show their properties: in a card behind a button, above the text, below the text, in a strip along the bottom, or not at all. The Layout editor MUST offer these without editing JSON. In every place the values MUST be changed as in the inspector (`REQ-EDT-04`). A note whose properties are not shown MUST still open them when the command asks. The strip MUST leave the text most of the note, whatever else it has to show, and every part of it MUST be reachable with the keyboard. A place that is not one of these MUST be reported, and the card is used.
 
 - **Done when:** "puts them where the layout says, and opens the card for hidden ones when asked" in `Editor.test.tsx`, "chooses where a note keeps its properties" in `Arrange.test.tsx`, "tells a note's panel where the properties go, and says nothing of it otherwise" in `layoutProjection.test.ts`, "leaves the text most of the note, and scrolls what does not fit" in `record.styles.test.mjs`, "lets the keyboard stop on each part that scrolls by itself along the bottom, and only there" in `RecordPanel.test.tsx`, and `a_note_says_where_its_properties_go_and_an_unknown_place_is_reported` pass.
 - **Approval:** approved
@@ -2361,16 +2361,16 @@ The app MUST let you go back to the note you were on before, and forward again, 
 
 #### REQ-WRK-43: A piece of a layout can float over the window
 
-A layout MUST be able to hold pieces that lie over the window and take no room from its spaces. A piece MUST be able to be anywhere, at any size from 40 by 16 pixels, and to overlap others, and nothing MUST snap it. A new empty piece MUST NOT hide one already there while there is room beside it. It MUST stay inside the window when the window shrinks. It MUST hold what a space holds and take a look as a space does. Arrange MUST lift a space into a piece, move a piece by pointer and by keyboard, size it from any side or corner, take its place and size as typed numbers, and put it back, without editing JSON. A piece that cannot be used MUST be reported and left in the file as written.
+A layout MUST be able to hold pieces that lie over the window and take no room from its spaces. A piece MUST be able to be anywhere, at any size from 40 by 16 pixels, and to overlap others, and nothing MUST snap it. A new piece MUST NOT hide one already there while there is room beside it. It MUST stay inside the window when the window shrinks. It MUST hold what a space holds and take a look as a space does. The Layout editor MUST lift a space into a piece, move a piece by pointer and by keyboard, size it from any side or corner, take its place and size as typed numbers, and put it back, without editing JSON. A piece that cannot be used MUST be reported and left in the file as written.
 
-- **Done when:** `floating_pieces_are_read_and_a_bad_one_is_reported`, `arranging_lifts_a_panel_over_the_window_and_puts_it_back`, `FloatingPieces.test.tsx`, "floats what a space holds, moves and sizes it, and puts it back", "makes a new floating piece, fills it, and takes its frame off", "sizes a piece from any side, and takes its place and size as numbers" and "puts each new piece a step aside from the ones already there" in `Arrange.test.tsx`, "moves only what was pulled, and stops at the least size and at the window" and "steps up and to the left when there is no room below, and stays in the window" in `arrangeTree.test.ts`, and "draws a floating piece over the spaces and brings its panel forward when asked" in `Workspace.test.tsx` pass.
+- **Done when:** `floating_pieces_are_read_and_a_bad_one_is_reported`, `arranging_lifts_a_panel_over_the_window_and_puts_it_back`, `FloatingPieces.test.tsx`, "floats what a space holds, moves and sizes it, and puts it back", "lays a new piece over the window, and gives it a frame", "sizes a piece from any side, and takes its place and size as numbers" and "puts each new piece a step aside from the ones already there" in `Arrange.test.tsx`, "moves only what was pulled, and stops at the least size and at the window" and "steps up and to the left when there is no room below, and stays in the window" in `arrangeTree.test.ts`, and "draws a floating piece over the spaces and brings its panel forward when asked" in `Workspace.test.tsx` pass.
 - **Approval:** approved
 - **Basis:** INV-OPEN-01, INV-SAFE-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#floating-pieces)
 
 #### REQ-WRK-44: A layout can hold words, pictures, lines and ornaments
 
-A layout MUST be able to hold a few lines of plain text (`text`), an image of the folder (`picture`), a rule (`line`) and a drawn shape (`ornament`). What each shows MUST come only from the layout file. Text MUST NOT be read as markup, and a picture MUST NOT come from outside the folder. Arrange MUST offer all four without editing JSON.
+A layout MUST be able to hold a few lines of plain text (`text`), an image of the folder (`picture`), a rule (`line`) and a drawn shape (`ornament`). What each shows MUST come only from the layout file. Text MUST NOT be read as markup, and a picture MUST NOT come from outside the folder. The Layout editor MUST offer all four without editing JSON.
 
 - **Done when:** `Pieces.test.tsx`, "says what a text, a line and an ornament show" in `Arrange.test.tsx`, and `text_pictures_lines_and_ornaments_are_read_and_a_wrong_one_is_reported` pass.
 - **Approval:** approved
@@ -2406,7 +2406,7 @@ A layout file MUST be able to hide the bar over its notes, and a command MUST hi
 
 #### REQ-WRK-48: Floating pieces can be worked on together
 
-In Arrange a person MUST be able to pick several floating pieces, group and ungroup them, line them up, space them out, change which lies on which, and duplicate, copy and paste them, each with a button that has a name and most with a key. A group MUST be saved in the layout file, MUST be picked, moved and removed as one, and MUST NOT hold another group. Nothing snaps while a piece is dragged.
+In the Layout editor a person MUST be able to pick several floating pieces, group and ungroup them, line them up, space them out, change which lies on which, and duplicate, copy and paste them, each with a button that has a name and most with a key. A group MUST be saved in the layout file, MUST be picked, moved and removed as one, and MUST NOT hold another group. Nothing snaps while a piece is dragged.
 
 - **Done when:** "picks several pieces, groups them, moves them as one, and copies them with the keys" in `Arrange.test.tsx`, `groups.test.ts`, and `a_group_is_kept_with_its_pieces_and_a_new_piece_takes_the_look_it_copies` pass.
 - **Approval:** approved
@@ -2415,7 +2415,7 @@ In Arrange a person MUST be able to pick several floating pieces, group and ungr
 
 #### REQ-WRK-49: Floating pieces can be locked, hidden and listed
 
-A floating piece MUST be able to be locked, so that Arrange does not move, size or remove it by acting on it, and hidden, so that it is not shown and stays in the layout file. Arrange MUST list the floating pieces from the top one down, hidden ones too, and each MUST be able to be picked, locked and hidden from that list. A locked piece MUST hold its group still.
+A floating piece MUST be able to be locked, so that the Layout editor does not move, size or remove it by acting on it, and hidden, so that it is not shown and stays in the layout file. The Layout editor MUST list the floating pieces from the top one down, hidden ones too, and each MUST be able to be picked, locked and hidden from that list. A locked piece MUST hold its group still.
 
 - **Done when:** "locks a piece where it is, hides it, and brings it back from the list" in `Arrange.test.tsx`, "holds a whole group still when one of it is locked, and copies come unlocked and shown" in `groups.test.ts`, and `a_locked_or_hidden_piece_is_written_so_and_stays_in_the_file` pass.
 - **Approval:** approved
@@ -2549,7 +2549,7 @@ While the vault's CSS is on the page, one keyboard shortcut MUST open a panel th
 
 #### REQ-WRK-64: A layout can name its spaces for your CSS
 
-A space, a dock and a floating piece MUST be able to carry up to eight names of the person's choosing (`hooks` in the layout file), and MUST show them as `data-hook`. Arrange MUST let a person give and take away these names without opening the file. A name that cannot be used MUST be reported and left out, and Arrange MUST write none of what was typed while any of it cannot be used. The app MUST give no name a meaning of its own.
+A space, a dock and a floating piece MUST be able to carry up to eight names of the person's choosing (`hooks` in the layout file), and MUST show them as `data-hook`. The Layout editor MUST let a person give and take away these names without opening the file. A name that cannot be used MUST be reported and left out, and the Layout editor MUST write none of what was typed while any of it cannot be used. The app MUST give no name a meaning of its own.
 
 - **Done when:** `a_space_a_dock_and_a_floating_piece_carry_the_names_a_person_gives_them` and `a_space_is_given_names_and_has_them_taken_away` pass, as do "carries the names the file gives each space and dock, and its layer" in `spaceDress.test.ts` and "gives a space names for the person's own CSS, and takes them away" in `Arrange.test.tsx`.
 - **Approval:** approved
@@ -2576,7 +2576,7 @@ A theme MUST be able to name one picture or video of the person's own, kept in `
 
 #### REQ-WRK-67: Layout, appearance, the status bar, relations and schemas are in one window
 
-The app MUST offer one Settings window that holds the layout choice, Arrange and the layout file, this device's appearance and theme, where the status bar sits and what it shows, and the folder's relations (`REQ-ONT-41`) and schemas (`REQ-PRP-24`). It MUST open from the status bar, a key and a command. It MUST NOT keep settings of its own, and MUST NOT name a layout, theme or panel that no file declares.
+The app MUST offer one Settings window that holds the layout choice, the Layout editor and the layout file, this device's appearance and theme, where the status bar sits and what it shows, and the folder's relations (`REQ-ONT-41`) and schemas (`REQ-PRP-24`). It MUST open from the status bar, a key and a command. It MUST NOT keep settings of its own, and MUST NOT name a layout, theme or panel that no file declares.
 
 - **Done when:** `Settings.test.tsx` and `statusSetting.test.tsx` pass.
 - **Approval:** approved
@@ -2585,12 +2585,30 @@ The app MUST offer one Settings window that holds the layout choice, Arrange and
 
 #### REQ-WRK-68: Every feature has a place in the built-in layout
 
-Each command MUST be reachable by pointing at something the built-in layout shows: a button, a menu, a panel, the status bar or Settings. Only a command that moves the keyboard's focus MAY be left out. The built-in layout MUST itself be a layout file, which Arrange can show, make and change in every part.
+Each command MUST be reachable by pointing at something the built-in layout shows: a button, a menu, a panel, the status bar or Settings. Only a command that moves the keyboard's focus MAY be left out. The built-in layout MUST itself be a layout file, which the Layout editor can show, make and change in every part.
 
 - **Done when:** `places.test.ts`, `the_default_layout_of_the_app_is_a_layout_file_like_any_other`, and "restores the fallback layout into real Dockview and reads it back" pass.
 - **Approval:** provisional
 - **Basis:** INV-OPEN-01
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#the-built-in-layout)
+
+#### REQ-WRK-69: Pieces are picked from a gallery, by one standard name each
+
+The Layout editor MUST offer the pieces a layout can hold as a gallery: a small drawing over a name, in groups, with a search. It MUST show a few first and the rest on request. Each kind the app supplies MUST have one name, one word, such as `ButtonGroup`, used for it everywhere in the Layout editor. A piece MUST be added by a press and by dragging it to its place. The saved views of the folder MUST be in the gallery by their own names. The names MUST NOT change what a layout file says: the `kind` of each panel and the word on its tab stay.
+
+- **Done when:** "finds a piece by its name, its group and the word on its tab", "puts a piece from the gallery where it is dropped", "fills a space from the gallery, with a saved view beside a built-in piece" and "lays a new piece over the window, and gives it a frame" in `Arrange.test.tsx` pass.
+- **Approval:** provisional
+- **Basis:** INV-OPEN-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#pieces)
+
+#### REQ-WRK-70: Other looks can be tried with one press
+
+The Layout editor MUST offer a few other arrangements of the window, each drawn small, and MUST show one on the window when it is chosen. Each MUST be made from the person's own layout, and the app MUST NOT ship a layout for it (`REQ-WRK-50`). Trying one after another MUST leave the layout as if only the last had been chosen, and one press MUST go back to their own.
+
+- **Done when:** "tries a look and goes back, and remembers none of it" in `Arrange.test.tsx` and "turns a layout the other way round and back, and keeps only some of its spaces" in `arrangeTree.test.ts` pass.
+- **Approval:** provisional
+- **Basis:** INV-OPEN-01
+- **Detail:** [Workbench and styling](spec/workbench-and-styling.md#looks)
 
 ### EXT: Extensions and CLI
 
@@ -3001,7 +3019,7 @@ Parallel and deferred work:
 | Workstream | Starts after | Delivers | Companion or notes |
 | --- | --- | --- | --- |
 | **W1** | Stage 2, W2a *(editor panels need Stage 4)* | Workbench: layouts, commands, keymap, Constructors | [WRK](#wrk-workbench-and-styling) |
-| **W1b** | W1 | Layout maker, since replaced by Arrange (`REQ-WRK-26`) | `docs/free-form-css.md` §4, §8–§9 |
+| **W1b** | W1 | Layout maker, since replaced by the Layout editor (`REQ-WRK-26`) | `docs/free-form-css.md` §4, §8–§9 |
 | **W2a** | Stage 0 | Base tokens, cascade layers, Live Preview height probe, theme loader, `@scope` / `[data-scope-id]` isolation | |
 | **W2b** | W2a | Native window materials behind `--window-material` (`none`, `auto`, `vibrancy`, `mica`, `acrylic`) | Reduced transparency falls back to `none` |
 | **W2c** | W2a, W1, W5 *(`data-style` needs W3)* | Free-form CSS file (`themes/free-form.css`, off per device) and style maker | `docs/free-form-css.md` §5–§9, §22–§23 |

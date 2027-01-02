@@ -233,6 +233,10 @@ pub enum LayoutArrangedPanel {
 #[serde(deny_unknown_fields)]
 pub struct LayoutArrangedDock {
     pub side: LayoutDockSide,
+    /// The side the file has it at, when this moves it to another.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub from: Option<LayoutDockSide>,
     /// The share of the window's width (left, right) or height (bottom).
     pub size: f64,
     pub panels: Vec<LayoutArrangedPanel>,
