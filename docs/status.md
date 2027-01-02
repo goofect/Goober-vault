@@ -335,6 +335,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-WRK-68 | verified | `places.test.ts`, `the_default_layout_of_the_app_is_a_layout_file_like_any_other`, "restores the fallback layout into real Dockview and reads it back" in `layoutProjection.test.ts` (CI). Tried in the real app on Linux, light and dark. Not tried on macOS or Windows |
 | REQ-WRK-69 | built | "finds a piece by its name, its group and the word on its tab", "puts a piece from the gallery where it is dropped", "fills a space from the gallery, with a saved view beside a built-in piece" and "lays a new piece over the window, and gives it a frame" in `Arrange.test.tsx`. Tried in the real app on Linux. Not tried on macOS or Windows |
 | REQ-WRK-70 | built | "tries a look and goes back, and remembers none of it" in `Arrange.test.tsx`, "turns a layout the other way round and back, and keeps only some of its spaces" in `arrangeTree.test.ts`. Tried in the real app on Linux, light and dark. Not tried on macOS or Windows |
+| REQ-WRK-71 | built | `a_piece_says_how_it_moves_and_a_motion_that_cannot_be_used_is_reported`, `timing.test.ts`, `drawn.test.ts`, `Moving.test.tsx`, `MotionPanel.test.tsx`. Effects made with the Layout editor alone in the real app on Linux (2027-01-02). Not tried on macOS or Windows, or with a screen reader |
 
 ## EXT: Extensions and CLI
 

@@ -976,6 +976,25 @@ describe("Arrange", () => {
     expect(root.querySelector(".arrange-panel :is(select, input)")).toBeNull();
   });
 
+  it("sets up how a piece moves, and goes from there to what else there is", async () => {
+    const MOTION = "Motion: how it appears and moves";
+    await open("alpha");
+    await float("Shape");
+    await press(button(MOTION));
+    await press(inGallery("Grow"));
+    const shape = () => (json("alpha") as unknown as { floating: { tabs: Record<string, unknown>[] }[] }).floating[0]!.tabs[0]!;
+    expect(shape().motion).toEqual({ steps: [{ on: "show", change: { size: 0.6, opacity: 0 }, time: 0.7, ease: "spring" }] });
+    await press(button("More"));
+    expect(root.querySelector(".arrange-motion")).toBeNull();
+    expect(root.querySelector(".arrange-panel")).not.toBeNull();
+    await press(button(MOTION));
+    await press(inGallery("None"));
+    expect(shape()).not.toHaveProperty("motion");
+    // A note has nothing that moves.
+    await press(root.querySelector<HTMLElement>("[data-name]")!);
+    expect(button(MOTION)).toBeUndefined();
+  });
+
   it("puts each new piece a step aside from the ones already there", async () => {
     await open("alpha");
     for (let count = 0; count < 3; count += 1) {

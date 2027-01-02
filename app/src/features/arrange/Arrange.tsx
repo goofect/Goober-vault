@@ -27,7 +27,7 @@ import { AddTray } from "./Gallery";
 import { flagged, tidy, unitOf } from "./groups";
 import { createPieces } from "./pieces";
 import {
-  BringToFrontIcon, DuplicateIcon, EvenOutIcon, GroupIcon, LockIcon, MoreIcon, MoveIcon, StackedIcon,
+  BringToFrontIcon, DuplicateIcon, EvenOutIcon, GroupIcon, LockIcon, MoreIcon, MotionIcon, MoveIcon, StackedIcon,
   StyleIcon, SwapIcon, TrashIcon, UngroupIcon, UnlockIcon, SideBySideIcon,
 } from "../icons";
 import { looksOf, LooksTray } from "./LooksTray";
@@ -35,6 +35,8 @@ import { FloatPanel, LayoutOptions, LinePanel, PieceList, SpacePanel, ToolsPanel
 import { PickBar } from "./PickBar";
 import { PickedTools } from "./PickedTools";
 import { createPictures, Picture, scrollPicture } from "./Picture";
+import { readMotion } from "../motion/looks";
+import { MotionPanel } from "../motion/MotionPanel";
 import type { Point } from "./stroke";
 import "./arrange.css";
 
@@ -57,7 +59,7 @@ type Drag =
 
 type Open =
   | { kind: "space" | "line" | "float"; id: number; more?: boolean }
-  | { kind: "move"; id: number }
+  | { kind: "move" | "motion"; id: number; more?: undefined }
   | { kind: "add"; into?: number; all?: boolean }
   | { kind: "looks"; all?: boolean }
   | { kind: "several" }
@@ -102,15 +104,16 @@ export function Arrange() {
     const found = findSpace(session.tree(), id);
     return found ? titleOf(found) : "";
   };
-  const openOf = (kind: "space" | "line" | "float" | "move") => {
+  const openOf = (kind: "space" | "line" | "float" | "move" | "motion") => {
     const shown = open();
     return shown?.kind === kind ? shown : undefined;
   };
-  const openSpace = () => { const shown = openOf("space") ?? openOf("move"); return shown && spaces().get(shown.id); };
+  const openSpace = () => { const shown = openOf("space") ?? openOf("move") ?? openOf("motion"); return shown && spaces().get(shown.id); };
   const openLine = () => { const shown = openOf("line"); return shown && lines().get(shown.id); };
-  const openFloat = () => { const shown = openOf("float"); return shown && floatOf(shown.id); };
+  const openFloat = () => { const shown = openOf("float") ?? openOf("motion"); return shown && floatOf(shown.id); };
   const more = () => { const shown = open(); return shown !== null && "more" in shown && shown.more === true; };
-  const showMore = () => setOpen((shown) => shown && "id" in shown && shown.kind !== "move" ? { ...shown, more: !shown.more } : shown);
+  const showMore = () => setOpen((shown) => shown?.kind === "motion" ? { kind: floatOf(shown.id) ? "float" : "space", id: shown.id, more: true }
+    : shown && (shown.kind === "space" || shown.kind === "line" || shown.kind === "float") ? { ...shown, more: !shown.more } : shown);
 
   onMount(() => {
     const measure = () => {
@@ -494,7 +497,10 @@ export function Arrange() {
         next = movedBy(movable(only ? [id] : held()), dx, dy);
       }
       setDrag({ kind: "float", rects: next });
-    }, () => moveFloats(next), tap);
+    }, () => {
+      moveFloats(next);
+      if (held().size === 1) setOpen({ kind: "float", id });
+    }, tap);
   };
   const floatKey = (event: KeyboardEvent, id: number) => {
     if (!floatOf(id) || !session.canEdit()) return;
@@ -648,11 +654,30 @@ export function Arrange() {
     if (session.canEdit()) choose(id);
   };
 
+  const motionAction = (what: { id: number; items: readonly Item[] }) => movesIn(what) && {
+    label: "Motion", icon: MotionIcon, tip: "Motion: how it appears and moves", pressed: openOf("motion") !== undefined,
+    press: () => setOpen(openOf("motion") ? { kind: floatOf(what.id) ? "float" : "space", id: what.id } : { kind: "motion", id: what.id }),
+  };
+  /** Under the piece where there is room, or else over it. */
+  const motionPlace = (id: number): JSX.CSSProperties => {
+    const part = spaces().get(id);
+    const piece = floatOf(id);
+    const box = piece ? onPlan(rectFor(piece)) : part ?? { x: 0, y: 0, w: 0, h: 0 };
+    const width = Math.min(640, size().w - 16);
+    const left = px(clamp(box.x + box.w / 2, width / 2 + 8, size().w - width / 2 - 8));
+    const below = box.y + box.h + 12;
+    // The bar with the actions is over the piece, or under it where there is no room over it.
+    const top = box.y < 76 ? below + 72 : below;
+    return top + 220 < size().h || box.y < 300
+      ? { left, top: px(Math.min(top, size().h - 200)), "max-height": px(size().h - Math.min(top, size().h - 200) - 8) }
+      : { left, bottom: px(size().h - box.y + 84), "max-height": px(box.y - 92) };
+  };
+
   // What the window shows, copied into the spaces here. The built-in layout names its spaces its own way.
-  const pictures = createPictures(() => {
+  const { pictures, again } = createPictures(() => {
     const layout = session.editingId();
     return session.ready() && !drag() ? [...spacesOf(session.tree()), ...session.floats()].flatMap(({ id, from, items }) =>
-      from && items.length ? [{ id, spaceId: layout === null ? fallbackSpaceId(from) : `${layout}:/${from.join("/")}` }] : []) : [];
+      from && items.length ? [{ id, kinds: items.map(({ panel }) => String(panel.kind)), spaceId: layout === null ? fallbackSpaceId(from) : `${layout}:/${from.join("/")}` }] : []) : [];
   });
 
   // The spaces stand in the page in the order they are read, so that Tab goes the way the eye does.
@@ -839,7 +864,7 @@ export function Arrange() {
                   data-float={id}
                   data-bare={piece().place.bare ? "" : undefined}
                   data-locked={still().has(id) ? "" : undefined}
-                  data-chosen={held().has(id) || openOf("float")?.id === id ? "" : undefined}
+                  data-chosen={held().has(id) || openFloat()?.id === id ? "" : undefined}
                   style={{ left: px(box().x), top: px(box().y), width: px(box().w), height: px(box().h) }}
                   onPointerDown={(event) => startFloat(event, id)}
                 >
@@ -928,7 +953,7 @@ export function Arrange() {
               };
               return (
                 <>
-                  <Show when={open()?.kind === "space"} fallback={
+                  <Show when={open()?.kind !== "move"} fallback={
                     <PickBar label={`Move ${titleOf(part().space)}`} byKey={byKey} style={bar()} actions={SIDES.map(({ side, label, whole, icon }) => ({
                       label, icon, tip: `Put it ${whole}`, press: () => { moveSpace(id, side); setOpen({ kind: "space", id }); },
                     }))} />
@@ -936,6 +961,7 @@ export function Arrange() {
                     <PickBar label={titleOf(part().space)} byKey={byKey && !more()} style={bar()} actions={[
                       !alone() && { label: "Move", icon: MoveIcon, press: () => setOpen({ kind: "move", id }) },
                       !alone() && { label: "Swap", icon: SwapIcon, tip: "Swap with another space", press: () => { setSwapFrom(id); setOpen(null); } },
+                      motionAction(part().space),
                       holds(part().space) && { label: "Look", icon: StyleIcon, tip: "Text, color and border", press: () => void styleSpaceOf(id) },
                       { label: "Remove", icon: TrashIcon, tip: "Remove this space", danger: true, press: () => removeSpace(id) },
                       { label: "More", icon: MoreIcon, pressed: more(), press: () => { byKey = true; showMore(); } },
@@ -975,8 +1001,9 @@ export function Arrange() {
               return (
                 <>
                   <PickBar label={nameOfFloat(piece())} byKey={byKey && !more()} style={bar()} actions={[
+                    motionAction(piece()),
                     holds(piece()) && { label: "Look", icon: StyleIcon, tip: "Text, color and border", press: () => void styleSpaceOf(id) },
-                    floatIds().at(-1) !== id && { label: "To front", icon: BringToFrontIcon, tip: "Bring to the front", press: () => raise(id) },
+                    !movesIn(piece()) && floatIds().at(-1) !== id && { label: "To front", icon: BringToFrontIcon, tip: "Bring to the front", press: () => raise(id) },
                     { label: "Duplicate", icon: DuplicateIcon, press: () => { pick([id]); tools.duplicate(); } },
                     { label: "Remove", icon: TrashIcon, tip: "Remove this piece", danger: true, press: () => removeFloats([id]) },
                     { label: "More", icon: MoreIcon, pressed: more(), press: () => { byKey = true; showMore(); } },
@@ -1010,6 +1037,25 @@ export function Arrange() {
                 </>
               );
             }}
+          </Show>
+          <Show when={session.canEdit() && !drag() && openOf("motion") && (openSpace()?.space ?? openFloat())}>
+            {(what) => (
+              <Show when={movesIn(what())}>
+                {(item) => (
+                  <MotionPanel
+                    motion={readMotion(item().panel.motion)}
+                    words={WORDS.has(String(item().panel.kind))}
+                    change={(motion) => {
+                      const { motion: _before, ...panel } = item().panel;
+                      contentsOf(what().id).rewrite(item().uid, motion ? { ...panel, motion } : panel);
+                    }}
+                    again={() => again(what().id)}
+                    byKey={byKey}
+                    style={motionPlace(what().id)}
+                  />
+                )}
+              </Show>
+            )}
           </Show>
           <Show when={session.canEdit() && !drag() && held().size > 1 && (!open() || open()?.kind === "several") && several().length > 1}>
             <PickBar label={`${held().size} pieces`} byKey={false} style={severalBar()} actions={[
@@ -1116,7 +1162,7 @@ export function Arrange() {
 
       <EditorBar
         hint={hint()}
-        quiet={tray("add") !== undefined || tray("looks") !== undefined}
+        quiet={tray("add") !== undefined || tray("looks") !== undefined || openOf("motion") !== undefined}
         bringBack={session.deleted() ? () => void session.bringBack() : undefined}
         canEdit={session.canEdit()}
         tray={tray("add") ? "add" : tray("looks") ? "looks" : null}
@@ -1141,6 +1187,9 @@ function drawn({ items: [item, more] }: Float) {
   return kind === "picture" && image ? <PicturePiece image={String(image)} cover={fit === "cover"} /> : null;
 }
 
+const WORDS = new Set(["heading", "text"]);
+/** The first thing in a space that can move. */
+const movesIn = (what: { items: readonly Item[] }) => what.items.find(({ panel }) => WORDS.has(String(panel.kind)) || ["picture", "line", "ornament"].includes(String(panel.kind)));
 const holds = (what: { items: readonly Item[] }) => what.items.length > 0;
 
 function joinedMessage(gone: Space, into: Space): string {

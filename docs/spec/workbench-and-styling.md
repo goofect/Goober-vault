@@ -116,6 +116,7 @@ It starts with little: the bar at the bottom has "Add", "Looks", "Draw", undo, "
 | Drag a space | It lifts, and the window shows how it would be. Near a side of the window it goes along that whole side, near a side of another space it goes beside that one, and on the middle of one the two swap. Escape puts it back |
 | Press "Move" | Left, right, top or bottom of the window, without dragging |
 | Press "Swap", then click another space | The two swap |
+| Press "Motion" on words, a picture, a line or a shape | A few ways for it to appear, and under "Adjust" what the chosen one does ([Motion](#motion)) |
 | Press "Look" | The Layout editor closes and the space's look opens beside it (`REQ-WRK-31`). The built-in layout gets its file first |
 | Press "Add" and click a piece | It fills an empty space if there is one. Words and drawings lie over the window, and anything else gets a space on the right (`REQ-WRK-69`) |
 | Drag a piece from "Add" | It goes where it is dropped: at a side, in an empty space, over the window, or as a tab of what is there |
@@ -191,6 +192,56 @@ Each piece has one name, one word as component libraries write it, with a small 
 ### Looks
 
 "Looks" offers the window as it could be, each drawn small (`REQ-WRK-70`): the other way round, only the spaces that hold a note, and with an outline on the right. Each is made from the layout as it is when the tray opens, and one that would change nothing is left out. Choosing one shows it on the window. Choosing another, or "Yours now", first takes back the one before. "Dark", or "Light", is the same switch as `toggle-theme`.
+
+### Motion
+
+Words, pictures, lines and ornaments can move (`REQ-WRK-71`). A panel says how in `motion`:
+
+```json
+{ "kind": "heading", "text": "Alpha", "motion": {
+  "parts": "letters",
+  "steps": [{ "on": "show", "change": { "down": 60, "opacity": 0 }, "time": 0.5, "gap": 0.03 }]
+} }
+```
+
+`parts` is what moves one after another: `whole` (the usual), `lines` as they are written, `words` or `letters`. Scripts whose letters join, such as Arabic, move by the word.
+
+Each step has a reason, `on`, and a `change`: what is then different from rest. Steps add up, so a shape can turn all the time and lean toward the pointer too. There are at most 12.
+
+| `on` | When the change shows |
+| --- | --- |
+| `show` | At the start, and then it comes to rest. Once, when the piece is first on screen |
+| `hover` | While the pointer is over the piece |
+| `near` | On each part, the more the closer the pointer is to it. `reach` is how far away it is felt, 120 pixels if not said |
+| `pointer` | The more, the further the pointer is from the middle of the window. Sideways and upright each go the pointer's way |
+| `scroll` | The more, the further the note is scrolled |
+| `always` | Over and over. `play` is `back` (the usual: there and back), `loop` (from the start again) or `wander` (around its place, never the same way) |
+
+| In `change` | What it is |
+| --- | --- |
+| `x`, `y` | Pixels to the right, and down |
+| `across`, `down` | The same as a percentage of the part's own width and height |
+| `turn`, `turn_x`, `turn_y` | Degrees: like a wheel, like a page that tips, like a door |
+| `slant` | Degrees that it leans |
+| `size`, `opacity` | Times its size, and how much shows from 0 to 1 |
+| `blur` | Pixels |
+| `weight`, `color` | The weight of its letters, and a color such as `#336699`. A font without that weight shows its nearest |
+| `mark` | How much of the mark is drawn, from 0 to 1 |
+| `scramble` | How many of the letters are other letters, from 0 to 1 |
+| `count` | What a number in the text counts from |
+
+A step may also have `time` (seconds that one part takes, 0.5 if not said), `wait` (before the first), `gap` (from one part to the next), `order` (`first`, `last`, `center` or `random` starts) and `ease` (`out`, `in`, `in_out`, `linear` or `spring`).
+
+| Member of `motion` | What it does |
+| --- | --- |
+| `cut: true` | Each part shows only inside its own place, as if it came out of a slot |
+| `caret: true` | A blinking bar after the last part that shows |
+| `mark` | A line `under` the words or a color `behind` them, by `place`, with a `color`. With `hidden: true` it is not drawn at rest, so that a step can draw it |
+| `swap` | `words` that take the place of these, each for `every` seconds, or only while the pointer is over the piece if `every` is left out. They come as the `show` steps say, and leave to the other side |
+
+In the Layout editor, "Motion" beside a picked piece offers a few to start from: Rise, Fade, Blur, Type and Underline for words, and Rise, Fade, Blur, Grow and Turn for the rest. "Adjust" says the chosen one as a sentence, such as "When it appears, its letters move up and fade in, quickly". Each part of the sentence can be pressed and changed, "+" changes something else too, and "Add another motion" adds a step.
+
+While the system asks for less motion, every piece shows at rest (`REQ-WRK-37`). A screen reader is given the text whole, and words that are swapped in are not read out. A motion that cannot be used is reported as `layout_motion_invalid`, and the piece shows without it. The app's own layout uses none.
 
 ## Status bar
 

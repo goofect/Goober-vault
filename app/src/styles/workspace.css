@@ -36,7 +36,7 @@
   [data-part="floating-tabs"] button { @apply shrink-0 rounded-sm px-2 text-fg-muted; }
   [data-part="floating-tabs"] button[aria-selected="true"] { background: var(--selection); color: var(--text-primary); }
   [data-part="floating-tabs"] button:focus-visible { outline: var(--focus-ring); }
-  /* A floating piece is moved and sized in Arrange, so it has no handles of its own. */
+  /* A floating piece is moved and sized in the Layout editor, so it has no handles of its own. */
   [data-floating] :is([data-part="pane-drag"], [data-part="pane-fold"], [data-part="pane-fill"], [data-part="pane-move"]) { display: none; }
   [data-part="main"] { @apply min-h-0 min-w-0 overflow-hidden; grid-area: main; }
   [data-part="shell"][data-fallback] .dv-tab .dv-default-tab-action { display: none; }

@@ -297,6 +297,7 @@ function panelId(context: ProjectionContext, panel: LayoutPanelEntry, path: stri
       ...( "fit" in panel && panel.fit ? { fit: panel.fit } : {}),
       ...( "line" in panel && panel.line ? { line: panel.line } : {}),
       ...( "ornament" in panel ? { ornament: panel.ornament } : {}),
+      ...( "motion" in panel && panel.motion ? { motion: panel.motion } : {}),
       ...( "color" in panel && panel.color ? { color: panel.color } : {}),
       ...( "properties" in panel && panel.properties ? { properties: panel.properties } : {}),
       ...( "tree" in panel && panel.tree ? { tree: panel.tree } : {}),

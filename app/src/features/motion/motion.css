@@ -1,0 +1,39 @@
+@layer shell {
+  .moving { display: inline-block; max-width: 100%; position: relative; }
+  .moving[data-drawn], .moving[data-drawn] :is(.moving-all, .moving-words, .moving-place, .moving-body) { display: block; width: 100%; height: 100%; }
+  .moving-said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .moving-all { display: grid; }
+  .moving-words { grid-area: 1 / 1; min-width: 0; }
+  .moving-run { white-space: nowrap; }
+  :is([data-by="whole"], [data-by="lines"]) > .moving-run { white-space: inherit; }
+  .moving-place { display: inline-block; position: relative; perspective: 600px; }
+  .moving-body { display: inline-block; white-space: pre-wrap; }
+  /* Room for what hangs below the line, which a cut would take away. */
+  [data-cut] .moving-place { overflow: clip; padding-block: 0.12em; margin-block: -0.12em; vertical-align: bottom; }
+  /* On the words as they wrap: one mark that goes from line to line. */
+  [data-mark]:not([data-by="whole"]) > span, [data-mark][data-by="whole"] .moving-body > span { background: no-repeat 0 100% / calc(var(--drawn, 1) * 100%) 0.1em linear-gradient(var(--mark, var(--accent)), var(--mark, var(--accent))); }
+  [data-mark="behind"]:not([data-by="whole"]) > span, [data-mark="behind"][data-by="whole"] .moving-body > span { background-image: linear-gradient(color-mix(in oklab, var(--mark, var(--accent)) 35%, transparent) 0 100%); background-size: calc(var(--drawn, 1) * 100%) 100%; }
+  [data-mark] span:dir(rtl) { background-position-x: 100%; }
+  [data-caret]::after, [data-caret-first]::before { content: ""; position: absolute; inset-block: 0.1em; inset-inline-end: -0.14em; width: 0.08em; background: var(--accent); animation: moving-caret 0.9s steps(1) 7 forwards; }
+  [data-caret-first] { position: relative; }
+  [data-caret-first]::before { inset-inline: 0 auto; }
+  [data-caret-first] [data-caret]::after { content: none; }
+  /* A bare piece over the window has no edge to see, so what moves is not cut off at one. Long text still scrolls. */
+  [data-floating][data-bare]:has(.moving), [data-floating][data-bare]:has(.moving) :is([data-part="pane"], [data-part="pane-shell"], [data-part="pane-body"], [data-part="heading"], [data-part="ornament"]) { overflow: visible; }
+}
+@keyframes moving-caret { 50%, 100% { opacity: 0; } }
+@layer shell {
+  .arrange .arrange-motion { inset: auto; bottom: auto; translate: -50% 0; margin: 0; width: 640px; max-width: calc(100% - 16px); touch-action: auto; user-select: text; -webkit-user-select: text; }
+  .arrange-motion .motion-preview { width: 88px; height: 64px; padding: 0; font-size: 18px; font-weight: 700; pointer-events: none; }
+  .motion-shape { display: block; width: 32px; height: 32px; }
+  .arrange .motion-back { min-height: 0; padding: var(--space); }
+  .motion-back svg { rotate: 180deg; }
+  .arrange-tray p.motion-says { color: var(--text-secondary); font-size: 1.15em; line-height: 2.3; }
+  .arrange .motion-chip { display: inline-flex; align-items: center; min-height: 32px; padding: 0 calc(2.5 * var(--space)); background: var(--selection); color: var(--text-primary); font-weight: 600; line-height: 1.2; vertical-align: middle; }
+  .arrange .motion-chip[aria-expanded="true"] { box-shadow: inset 0 0 0 2px var(--accent); }
+  .motion-edit { display: grid; gap: var(--space); max-width: 420px; padding: calc(2 * var(--space)) 0; animation: arrange-rise var(--motion-slow) var(--motion-ease); }
+  .arrange .motion-edit > .arrange-row[aria-pressed="true"] { background: var(--selection); font-weight: 600; }
+  .motion-amount { display: grid; grid-template-columns: 11em minmax(0, 1fr) 5em; align-items: center; gap: calc(2 * var(--space)); min-height: 32px; }
+  .motion-amount > select { grid-column: 2 / -1; min-width: 0; }
+  .motion-amount > input { min-width: 0; width: 100%; box-sizing: border-box; accent-color: var(--accent); }
+}

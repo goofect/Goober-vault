@@ -10,6 +10,7 @@ use ts_rs::TS;
 mod arrange;
 mod directory;
 mod edit;
+mod motion;
 mod ordered;
 mod parse;
 mod parse_panel;
@@ -18,6 +19,11 @@ mod tree_edits;
 
 pub(crate) use directory::{ensure_app_directory, ensure_layout_directory, layout_directory};
 pub use edit::{apply_layout_edit, apply_layout_maker_edit, validate_layout_text};
+pub use motion::{
+    LayoutMotion, LayoutMotionChange, LayoutMotionEase, LayoutMotionMark, LayoutMotionMarkPlace,
+    LayoutMotionOrder, LayoutMotionParts, LayoutMotionPlay, LayoutMotionStep, LayoutMotionSwap,
+    LayoutMotionWhen,
+};
 pub(crate) use ordered::check_unique_members;
 pub use parse::{parse_layout, safe_layout_id};
 pub(crate) use registry::read_layout_bytes;
@@ -571,6 +577,9 @@ pub enum LayoutPanelEntry {
         id: String,
         name: String,
         text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        motion: Option<LayoutMotion>,
         #[ts(type = "unknown")]
         raw: Value,
     },
@@ -579,6 +588,9 @@ pub enum LayoutPanelEntry {
         id: String,
         name: String,
         text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        motion: Option<LayoutMotion>,
         #[ts(type = "unknown")]
         raw: Value,
     },
@@ -590,6 +602,9 @@ pub enum LayoutPanelEntry {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         fit: Option<LayoutPictureFit>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        motion: Option<LayoutMotion>,
         #[ts(type = "unknown")]
         raw: Value,
     },
@@ -600,6 +615,9 @@ pub enum LayoutPanelEntry {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         line: Option<LayoutLine>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        motion: Option<LayoutMotion>,
         #[ts(type = "unknown")]
         raw: Value,
     },
@@ -612,6 +630,9 @@ pub enum LayoutPanelEntry {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         color: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        motion: Option<LayoutMotion>,
         #[ts(type = "unknown")]
         raw: Value,
     },

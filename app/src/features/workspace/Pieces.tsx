@@ -1,12 +1,12 @@
 // The pieces of a layout with nothing to work in: words, a picture, a rule and a drawn shape
 // (REQ-WRK-44). What each shows is written in the layout file.
 
-import { createEffect, createSignal, on, Show } from "solid-js";
-import { host, type LayoutLine, type LayoutOrnament } from "../../host";
+import { createEffect, createSignal, lazy, on, Show, Suspense, type JSX } from "solid-js";
+import { host, type LayoutLine, type LayoutMotion, type LayoutOrnament } from "../../host";
 import { state } from "../../state/vault";
 import { LAYOUT_EDITOR } from "../arrange/arrangeState";
 
-export const TextPiece = (props: { text: string }) => <p data-part="text">{props.text}</p>;
+const Moving = lazy(() => import("../motion/Moving"));
 
 /** An image of the folder, found by name or path as a link in a note would find it. */
 export function PicturePiece(props: { image: string; cover: boolean }) {
@@ -51,3 +51,20 @@ export const LinePiece = (props: { line?: LayoutLine }) => (
 export const OrnamentPiece = (props: { ornament: LayoutOrnament; color?: string }) => (
   <div data-part="ornament" data-ornament={props.ornament} aria-hidden="true" style={{ color: props.color }}><span /></div>
 );
+
+/** A piece of this kind with what the layout says of it, or nothing where the kind is another. */
+export function drawPiece(kind: string, panel: Record<string, unknown>): JSX.Element {
+  const motion = panel.motion as LayoutMotion | undefined;
+  const text = typeof panel.text === "string" ? panel.text : "";
+  // The words are not seen at rest before they come in.
+  const says = () => motion ? <Suspense fallback={<span style={{ visibility: "hidden" }}>{text}</span>}><Moving motion={motion} text={text} /></Suspense> : text;
+  const moves = (draw: () => JSX.Element) => motion ? <Suspense><Moving motion={motion} draw={draw} /></Suspense> : draw();
+  switch (kind) {
+    case "text": return <p data-part="text">{says()}</p>;
+    case "heading": return <h2 data-part="heading">{says()}</h2>;
+    case "picture": return moves(() => <PicturePiece image={typeof panel.image === "string" ? panel.image : ""} cover={panel.fit === "cover"} />);
+    case "line": return moves(() => <LinePiece line={panel.line as LayoutLine | undefined} />);
+    case "ornament": return moves(() => <OrnamentPiece ornament={panel.ornament as LayoutOrnament} color={typeof panel.color === "string" ? panel.color : undefined} />);
+    default: return null;
+  }
+}
