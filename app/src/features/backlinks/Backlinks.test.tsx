@@ -162,6 +162,49 @@ describe("Backlinks", () => {
     expect(activeRow?.getAttribute("aria-setsize")).toBe("3");
   });
 
+  it("stays where it was scrolled when the index changes, and follows the arrow keys", async () => {
+    const scrollTo = vi.fn();
+    const original = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTo");
+    Object.defineProperty(Element.prototype, "scrollTo", { configurable: true, value: scrollTo });
+    try {
+      hostMock.linkBacklinks.mockImplementation(async () =>
+        Array.from({ length: 200 }, (_, index) => ({ source_path: `item-${index}.md`, target: "item", line: 1 })));
+      dispose = render(() => <Backlinks path="item.md" />, root);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const tree = root.querySelector<HTMLElement>("[role='tree']")!;
+      tree.scrollTop = 4_000;
+      tree.dispatchEvent(new Event("scroll"));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      scrollTo.mockClear();
+
+      setState("indexVersion", 1);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(hostMock.linkBacklinks).toHaveBeenCalledTimes(2);
+      expect(scrollTo).not.toHaveBeenCalled();
+
+      tree.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+      expect(scrollTo).toHaveBeenCalled();
+    } finally {
+      if (original) Object.defineProperty(Element.prototype, "scrollTo", original);
+      else Reflect.deleteProperty(Element.prototype, "scrollTo");
+    }
+  });
+
+  it("moves to the nearest note when the active one links here no more", async () => {
+    const link = (name: string) => ({ source_path: `${name}.md`, target: "item", line: 1 });
+    hostMock.linkBacklinks
+      .mockResolvedValueOnce([link("item-a"), link("item-b"), link("item-c")])
+      .mockResolvedValueOnce([link("item-a"), link("item-b")]);
+    dispose = render(() => <Backlinks path="item.md" />, root);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const tree = root.querySelector<HTMLElement>("[role='tree']")!;
+    tree.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
+
+    setState("indexVersion", 1);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(document.getElementById(tree.getAttribute("aria-activedescendant")!)?.textContent).toContain("item-b");
+  });
+
   it("keeps the newest backlink result when path requests race", async () => {
     let resolveOld!: (links: Backlink[]) => void;
     let resolveNew!: (links: Backlink[]) => void;
