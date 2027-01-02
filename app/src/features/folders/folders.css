@@ -1,5 +1,5 @@
 /* "Show this note in other folders". Loaded with the dialog. */
-@layer components {
+@layer shell {
   .folder-dialog { width: min(calc(120 * var(--space)), 90vw); max-height: 80vh; }
   .folder-dialog[open] { display: flex; flex-direction: column; gap: calc(2 * var(--space)); }
   .folder-dialog h2 { margin: 0; font-size: var(--text-size); }

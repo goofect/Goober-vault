@@ -510,6 +510,27 @@ describe("PropertyInspector", () => {
     expect(applyMarkdownPatch).not.toHaveBeenCalled();
   });
 
+  it("says that a transition's number cannot be read", async () => {
+    const group = transitionSnapshot.fields.find((field) => field.key === "group")!;
+    host.propertyInspector.mockResolvedValue({
+      ...transitionSnapshot,
+      fields: [...transitionSnapshot.fields, { ...group, key: "count", value_type: "number", enum_values: [] }],
+      transitions: [{ ...transitionSnapshot.transitions[0], require_input: ["count"] }],
+    });
+    await mount();
+
+    const count = root.querySelector<HTMLInputElement>('[aria-label="count transition input"]')!;
+    const type = (text: string) => {
+      count.value = text;
+      count.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    type("1-2");
+    expect(root.textContent).toContain("“1-2” is not a number.");
+    type("2");
+    expect(root.textContent).not.toContain("is not a number.");
+    expect(root.querySelector<HTMLButtonElement>('[aria-label="Set status to Bravo"]')!.disabled).toBe(false);
+  });
+
   it("collects typed required inputs into one revision-checked patch", async () => {
     host.propertyInspector.mockResolvedValue({
       ...transitionSnapshot,

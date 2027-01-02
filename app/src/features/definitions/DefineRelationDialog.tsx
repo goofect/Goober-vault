@@ -192,8 +192,8 @@ export function DefineRelationDialog() {
             {check("Can a note have only one?", "single")}
           </Show>
         </Show>
-        <Show when={error()}><p class="definition-error" id="define-relation-error" role="alert">{error()}</p></Show>
-        <div class="definition-actions">
+        <Show when={error()}><p class="dialog-error" id="define-relation-error" role="alert">{error()}</p></Show>
+        <div class="dialog-actions">
           <Show when={changed() && loaded()}>
             <button type="button" disabled={saving()} onClick={() => fill(loaded()!.draft)}>Show the file's answers</button>
           </Show>

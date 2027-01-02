@@ -2163,9 +2163,9 @@ Styles for view blocks and canvas cards MUST NOT leak between scopes, with or wi
 
 #### REQ-WRK-19: Custom CSS is filtered before use
 
-`free-form.css`, and the stylesheet the chosen theme brings as `themes/<id>.css`, MUST reach the renderer only as text the core has parsed and filtered, with every remote address removed, and a file over 256 KiB MUST be skipped whole. Where both speak, `free-form.css` MUST win. A theme's file that cannot be used MUST be reported by its own path and left out without holding back `free-form.css`.
+`free-form.css`, and the stylesheet the chosen theme brings as `themes/<id>.css`, MUST reach the renderer only as text the core has parsed and filtered, with every remote address removed, and a file over 256 KiB MUST be skipped whole. Where both speak, `free-form.css` MUST win, and both MUST win over every style of the app but the protected rules. A theme's file that cannot be used MUST be reported by its own path and left out without holding back `free-form.css`.
 
-- **Done when:** `permits_data_and_theme_asset_urls_but_drops_other_addresses`, `decodes_escaped_url_functions_and_rejects_dynamic_addresses`, `skips_an_oversized_stylesheet_whole`, `the_chosen_theme_brings_its_own_file_in_front_of_the_vaults` and `a_themes_file_is_filtered_reported_by_name_and_never_takes_the_vaults_down` pass, as does "goes into the last layer, and a new version replaces it" in `freeFormCss.test.ts`.
+- **Done when:** `permits_data_and_theme_asset_urls_but_drops_other_addresses`, `decodes_escaped_url_functions_and_rejects_dynamic_addresses`, `skips_an_oversized_stylesheet_whole`, `the_chosen_theme_brings_its_own_file_in_front_of_the_vaults` and `a_themes_file_is_filtered_reported_by_name_and_never_takes_the_vaults_down` pass, as do "goes into the last layer, and a new version replaces it" in `freeFormCss.test.ts` and "keeps every feature's styles in a declared layer" in `layers.test.mjs`.
 - **Approval:** approved
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#look)
 

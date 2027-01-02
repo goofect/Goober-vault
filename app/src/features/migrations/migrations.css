@@ -1,55 +1,30 @@
-[data-dialog="migration"] { max-width: min(48rem, 90vw); }
-.migration-error { color: var(--danger); }
+@layer shell {
+  [data-dialog="migration"] { max-width: min(48rem, 90vw); }
 
-.migration-list,
-.migration-files {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
+  .migration-list,
+  .migration-files {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
 
-.migration-list li {
-  display: flex;
-  align-items: baseline;
-  gap: calc(2 * var(--space));
-  min-height: var(--row-height);
-}
+  .migration-list li {
+    display: flex;
+    align-items: baseline;
+    gap: calc(2 * var(--space));
+    min-height: var(--row-height);
+  }
 
-.migration-list span { color: var(--text-secondary); }
+  .migration-list span { color: var(--text-secondary); }
 
-.migration-plan {
-  max-height: min(60vh, calc(16 * var(--row-height)));
-  overflow: auto;
-}
+  .migration-plan {
+    max-height: min(60vh, calc(16 * var(--row-height)));
+    overflow: auto;
+  }
 
-.migration-plan:focus-visible,
-[data-dialog="migration"] button:focus-visible,
-.migration-files summary:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: calc(var(--space) / 2);
-}
+  .migration-files li { padding: calc(var(--space) / 2) 0; overflow-wrap: anywhere; }
+  .migration-files code { white-space: pre-wrap; }
 
-.migration-files li { padding: calc(var(--space) / 2) 0; overflow-wrap: anywhere; }
-.migration-files code { white-space: pre-wrap; }
-
-[data-dialog="migration"] button {
-  min-height: var(--field-height);
-  padding: 0 calc(3 * var(--space));
-  border: var(--border-width) solid var(--border-subtle);
-  border-radius: var(--radius-small);
-  background: var(--surface-base);
-  color: var(--text-primary);
-  cursor: pointer;
-}
-
-[data-dialog="migration"] button:disabled {
-  cursor: not-allowed;
-  opacity: 0.6;
-}
-
-.migration-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: calc(2 * var(--space));
-  margin-top: calc(3 * var(--space));
+  .migration-list button { min-height: var(--field-height); padding: 0 calc(3 * var(--space)); background: var(--surface-base); cursor: pointer; }
+  .migration-list button:disabled { cursor: not-allowed; }
 }

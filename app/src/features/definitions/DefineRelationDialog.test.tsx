@@ -164,7 +164,7 @@ describe("Define a relation", () => {
   });
 
   it("ties a refusal to the other name when that is at fault, and otherwise to Save", async () => {
-    const save_ = () => root.querySelector<HTMLButtonElement>(".definition-actions button[type=submit]")!;
+    const save_ = () => root.querySelector<HTMLButtonElement>(".dialog-actions button[type=submit]")!;
     const refuse = (message: string) => hostMock.relationDefine.mockRejectedValueOnce({ code: "invalid_query", message: `invalid query: ${message}` });
     await open("linked");
     type(inverse(), "linked");

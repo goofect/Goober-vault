@@ -160,7 +160,7 @@ describe("migration sheet", () => {
     expect(root.querySelector("[data-migration-apply]")).toBeNull();
 
     hostMock.migrationsList.mockResolvedValue([]);
-    button(".migration-actions button").click();
+    button(".dialog-actions button").click();
     await vi.waitFor(() => expect(root.textContent).toContain("No migrations are declared"));
   });
 });
