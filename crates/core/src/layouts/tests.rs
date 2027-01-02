@@ -3178,3 +3178,43 @@ fn a_space_a_dock_and_a_floating_piece_carry_the_names_a_person_gives_them() {
         ["/root/children/1/hooks", "/root/children/2/hooks"]
     );
 }
+
+#[test]
+fn css_can_name_every_panel_kind_the_layout_schema_has() {
+    fn kinds(schema: &Value, found: &mut Vec<String>) {
+        match schema {
+            Value::Object(members) => {
+                found.extend(
+                    members
+                        .get("kind")
+                        .into_iter()
+                        .flat_map(|kind| {
+                            kind["enum"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .chain([&kind["const"]])
+                        })
+                        .filter_map(Value::as_str)
+                        .map(str::to_string),
+                );
+                members.values().for_each(|member| kinds(member, found));
+            }
+            Value::Array(entries) => entries.iter().for_each(|entry| kinds(entry, found)),
+            _ => {}
+        }
+    }
+    let schema = include_str!("../../../../spec/schemas/layouts.schema.json");
+    let mut found = Vec::new();
+    kinds(&serde_json::from_str(schema).unwrap(), &mut found);
+    found.sort();
+    found.dedup();
+    let mut hooks = crate::style_maker::HOOK_PANEL_KINDS.to_vec();
+    hooks.sort_unstable();
+    assert_eq!(found, hooks);
+    assert!(
+        hooks
+            .iter()
+            .all(|kind| parse_panel::panel_label(kind).is_some())
+    );
+}

@@ -4,6 +4,7 @@
 import { type Component, createEffect, createMemo, createSignal, For, Match, on, onCleanup, onMount, Show, Switch } from "solid-js";
 import { commandsForCurrentWorkspace } from "../../../commands";
 import { errorText, host, type ThemeDocument } from "../../../host";
+import { showsDark } from "../../../state/appearance";
 import { state } from "../../../state/vault";
 import {
   BackgroundIcon, BlurIcon, BorderIcon, CloseIcon, CodeIcon, ControlCornersIcon, CopyIcon, CornersIcon, DarkLightIcon,
@@ -17,6 +18,7 @@ import { parseColor, toHex } from "../../looks/color";
 import { FontField } from "../../looks/FontField";
 import { IconButton } from "../../looks/IconButton";
 import { NumberField } from "../../looks/NumberField";
+import { SidePanel } from "../../looks/SidePanel";
 import { applyTheme, BACKDROP_SHOW, currentThemeWarnings, drawnTheme, loadActiveTheme } from "../apply";
 import { closeThemeEditor } from "../editorOpen";
 import { chooseTheme, refreshThemes, themeList } from "../themeChoice";
@@ -24,7 +26,6 @@ import {
   BACKDROP_KINDS, CHOICES, COLORS, firstFamily, FONTS, freeThemeName, joinAlpha, PAINTS, PART_NAMES, partSettings, SIZES, splitAlpha, valueOf,
   withOwnDark, withValue,
 } from "./themeEdits";
-import "../../looks/looks.css";
 import "./themeEditor.css";
 
 type Section = "colors" | "shapes" | "fonts" | "parts" | "paints" | "background";
@@ -58,11 +59,6 @@ const NAMES = new Map([
   ...PART_NAMES.flatMap(({ part, tip }) => partSettings(part).map((each) => [each.token, `${tip}: ${each.tip.toLowerCase()}`] as const)),
 ]);
 
-const showsDark = () => {
-  const chosen = document.documentElement.dataset.theme;
-  return chosen ? chosen === "dark" : window.matchMedia?.("(prefers-color-scheme: dark)").matches === true;
-};
-
 export function ThemeEditor() {
   const [theme, setTheme] = createSignal<ThemeDocument | null>(null);
   const [problem, setProblem] = createSignal<string | null>(null);
@@ -71,10 +67,8 @@ export function ThemeEditor() {
   const [part, setPart] = createSignal<Part>("space");
   const [past, setPast] = createSignal<ThemeDocument[]>([]);
   const [future, setFuture] = createSignal<ThemeDocument[]>([]);
-  const [dark, setDark] = createSignal(showsDark());
   const [fonts, setFonts] = createSignal<string[]>([]);
   const locked = () => state.readOnly;
-  let panel!: HTMLElement;
   let reading = 0;
   let previewing = 0;
   let queue: Promise<void> = Promise.resolve();
@@ -161,20 +155,20 @@ export function ThemeEditor() {
     }
   };
 
-  const value = (token: string) => (theme() ? valueOf(theme()!, token, dark()) : undefined);
-  const setValue = (token: string, next: string | null) => void save((now) => withValue(now, token, next, dark()));
-  const previewValue = (token: string, next: string) => preview((now) => withValue(now, token, next, dark()));
+  const value = (token: string) => (theme() ? valueOf(theme()!, token, showsDark()) : undefined);
+  const setValue = (token: string, next: string | null) => void save((now) => withValue(now, token, next, showsDark()));
+  const previewValue = (token: string, next: string) => preview((now) => withValue(now, token, next, showsDark()));
 
   /** What is drawn for a CSS variable now, for a value the theme leaves out. */
   const drawn = (name: string) => {
     drawnTheme();
-    dark();
+    showsDark();
     return name ? getComputedStyle(document.documentElement).getPropertyValue(name).trim() : "";
   };
   const drawnColor = (name: string) => {
     drawnTheme();
-    dark();
-    const probe = panel.appendChild(document.createElement("span"));
+    showsDark();
+    const probe = document.body.appendChild(document.createElement("span"));
     probe.style.color = `var(${name})`;
     const color = getComputedStyle(probe).color;
     probe.remove();
@@ -191,22 +185,12 @@ export function ThemeEditor() {
     .filter((each) => /^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(each)).map((each) => splitAlpha(each).color.toLowerCase()))].slice(0, 18));
 
   onMount(() => {
-    const before = document.activeElement;
-    const appearance = () => setDark(showsDark());
-    const observer = new MutationObserver(appearance);
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
-    const system = window.matchMedia?.("(prefers-color-scheme: dark)");
-    system?.addEventListener?.("change", appearance);
     void refreshThemes();
     void loadActiveTheme();
     host.deviceFonts().then(setFonts, () => undefined);
-    panel.focus({ preventScroll: true });
     onCleanup(() => {
-      observer.disconnect();
-      system?.removeEventListener?.("change", appearance);
       previewing += 1;
       void loadActiveTheme();
-      if (before instanceof HTMLElement && before.isConnected && (panel.contains(document.activeElement) || document.activeElement === document.body)) before.focus({ preventScroll: true });
     });
   });
 
@@ -238,211 +222,192 @@ export function ThemeEditor() {
   const pick = (token: string) => setPicked(picked() === token ? null : token);
 
   return (
-    <section
-      ref={panel}
-      class="look-panel theme-editor"
-      data-layer="overlay"
-      role="dialog"
-      aria-labelledby="theme-editor-title"
-      tabIndex={-1}
-      onKeyDown={(event) => {
-        const mod = event.metaKey || event.ctrlKey;
-        const typing = event.target instanceof HTMLInputElement && event.target.type !== "range";
-        if (event.key === "Escape") closeThemeEditor();
-        else if (mod && !typing && event.key.toLowerCase() === "z") void (event.shiftKey ? redo() : undo());
-        else return;
-        event.preventDefault();
-        event.stopPropagation();
-      }}
-    >
-      <h2 id="theme-editor-title" class="visually-hidden">Edit theme</h2>
-      <div class="look-block">
-        <Show
-          when={theme()}
-          fallback={<p class="look-note">{drawnTheme().id ? "This theme cannot be edited here." : "This is the plain look, which has no file. Make a theme to change it."}</p>}
-        >
-          {(now) => (
-            <>
-              <div class="look-row theme-name">
-                <input
-                  class="look-box look-wide"
-                  aria-label="Name of the theme"
-                  spellcheck={false}
-                  disabled={locked()}
-                  value={now().name}
-                  onChange={(event) => {
-                    const name = event.currentTarget.value.trim();
-                    if (name) void save((before) => ({ ...before, name }));
-                    else event.currentTarget.value = now().name;
-                  }}
-                />
-              </div>
-              <div class="look-cells" data-few="" role="group" aria-label="What to change">
-                <For each={SECTIONS}>
-                  {(each) => <IconButton tip={each.tip} icon={each.icon} on={section() === each.id} press={() => open(each.id)} />}
-                </For>
-              </div>
-            </>
-          )}
-        </Show>
-        <Show when={problem()}>{(words) => <p class="look-note" role="alert">{words()}</p>}</Show>
+    <SidePanel title="Edit theme" kind="theme-editor" close={closeThemeEditor} undo={undo} redo={redo}>
+      <Show
+        when={theme()}
+        fallback={<p class="look-note">{drawnTheme().id ? "This theme cannot be edited here." : "This is the plain look, which has no file. Make a theme to change it."}</p>}
+      >
+        {(now) => (
+          <>
+            <div class="look-row theme-name">
+              <input
+                class="look-box look-wide"
+                aria-label="Name of the theme"
+                spellcheck={false}
+                disabled={locked()}
+                value={now().name}
+                onChange={(event) => {
+                  const name = event.currentTarget.value.trim();
+                  if (name) void save((before) => ({ ...before, name }));
+                  else event.currentTarget.value = now().name;
+                }}
+              />
+            </div>
+            <div class="look-cells" data-few="" role="group" aria-label="What to change">
+              <For each={SECTIONS}>
+                {(each) => <IconButton tip={each.tip} icon={each.icon} on={section() === each.id} press={() => open(each.id)} />}
+              </For>
+            </div>
+          </>
+        )}
+      </Show>
+      <Show when={problem()}>{(words) => <p class="look-note" role="alert">{words()}</p>}</Show>
 
-        <Show when={theme()}>
-          <div class="look-drawer">
-            <Switch>
-              <Match when={section() === "colors"}>
-                <div class="theme-swatches" role="group" aria-label="Colors">
-                  <For each={COLORS}>
-                    {(color) => (
-                      <IconButton tip={color.tip} on={picked() === color.token} mark={value(color.token) !== undefined} press={() => pick(color.token)}>
-                        <span class="theme-swatch" style={{ background: value(color.token) ?? `var(${color.shows})` }} />
-                      </IconButton>
-                    )}
-                  </For>
-                </div>
-              </Match>
-              <Match when={section() === "shapes"}>
-                <div class="look-cells look-inner" role="group" aria-label="Shapes and spacing">
-                  <For each={[...SIZES, ...CHOICES]}>
-                    {(each) => <IconButton tip={each.tip} icon={SHAPE_ICONS[each.token]} on={picked() === each.token} mark={value(each.token) !== undefined} press={() => pick(each.token)} />}
-                  </For>
-                </div>
-              </Match>
-              <Match when={section() === "fonts"}>
-                <div class="look-cells" data-few="" role="group" aria-label="Typefaces">
-                  <For each={FONTS}>
-                    {(font) => <IconButton tip={font.tip} icon={FONT_ICONS[font.token]} on={picked() === font.token} mark={value(font.token) !== undefined} press={() => pick(font.token)} />}
-                  </For>
-                </div>
-              </Match>
-              <Match when={section() === "parts"}>
-                <div class="look-cells" data-few="" role="group" aria-label="Part of the window">
-                  <For each={PART_NAMES}>
-                    {(each) => <IconButton tip={each.tip} icon={PART_ICONS[each.part]} on={part() === each.part} press={() => { setPart(each.part); setPicked(null); }} />}
-                  </For>
-                </div>
-                <div class="look-cells look-inner" role="group" aria-label="What to change on it">
-                  <For each={partSettings(part())}>
-                    {(each) => <IconButton tip={each.tip} icon={SETTING_ICONS[each.tip]} on={picked() === each.token} mark={value(each.token) !== undefined} press={() => pick(each.token)} />}
-                  </For>
-                </div>
-              </Match>
-              <Match when={section() === "background"}>
-                <p class="look-note">{value("--backdrop-media") ?? "No picture or video is behind the window."}</p>
-                <div class="theme-choices" role="group" aria-label="Live background">
-                  <button type="button" disabled={locked()} onClick={() => void chooseBackdrop()}>Choose a file</button>
-                  <Show when={value("--backdrop-media")}>
-                    <button type="button" disabled={locked()} onClick={() => setValue("--backdrop-media", null)}>Remove</button>
-                  </Show>
-                </div>
-                <Show when={value("--backdrop-media")}>
-                  <NumberField
-                    label="See-through spaces" unit="%" min={0} max={70} step={5}
-                    value={Number.parseFloat(value("--backdrop-show") ?? String(BACKDROP_SHOW))}
-                    own={value("--backdrop-show") !== undefined} disabled={locked()}
-                    preview={(next) => previewValue("--backdrop-show", `${next}%`)}
-                    commit={(next) => setValue("--backdrop-show", `${next}%`)}
-                    clear={() => setValue("--backdrop-show", null)}
-                  />
-                </Show>
-              </Match>
-              <Match when={section() === "paints"}>
-                <For each={PAINTS}>
-                  {(paint) => (
-                    <input
-                      class="look-box look-wide theme-paint"
-                      aria-label={paint.tip}
-                      data-tip={paint.tip}
-                      placeholder={paint.tip}
-                      title={`For example: ${paint.example}`}
-                      spellcheck={false}
-                      disabled={locked()}
-                      value={value(paint.token) ?? ""}
-                      onChange={(event) => setValue(paint.token, event.currentTarget.value.trim() || null)}
-                    />
+      <Show when={theme()}>
+        <div class="look-drawer">
+          <Switch>
+            <Match when={section() === "colors"}>
+              <div class="theme-swatches" role="group" aria-label="Colors">
+                <For each={COLORS}>
+                  {(color) => (
+                    <IconButton tip={color.tip} on={picked() === color.token} mark={value(color.token) !== undefined} press={() => pick(color.token)}>
+                      <span class="theme-swatch" style={{ background: value(color.token) ?? `var(${color.shows})` }} />
+                    </IconButton>
                   )}
                 </For>
-              </Match>
-            </Switch>
-
-            <Show when={chosenColor()} keyed>
-              {(color) => {
-                const set = () => value(color.token);
-                const parts = () => splitAlpha(set() ?? "");
-                const shown = () => (set() ? parts().color : drawnColor(color.shows));
-                const alpha = () => (set() ? parts().alpha : 100);
-                return (
-                  <>
-                    <ColorField
-                      label={color.tip} value={shown()} own={set() !== undefined} used={used()} disabled={locked()}
-                      warning={currentThemeWarnings()[0]?.message}
-                      preview={(next) => previewValue(color.token, joinAlpha(next, alpha()))}
-                      commit={(next) => setValue(color.token, joinAlpha(next, alpha()))}
-                      clear={() => setValue(color.token, null)}
-                    />
-                    <Show when={color.seeThrough}>
-                      <NumberField
-                        label="Opacity" unit="%" min={0} max={100} step={1} value={alpha()} own={alpha() < 100} disabled={locked()}
-                        preview={(next) => previewValue(color.token, joinAlpha(shown(), next))}
-                        commit={(next) => setValue(color.token, joinAlpha(shown(), next))}
-                        clear={() => setValue(color.token, shown())}
-                      />
-                    </Show>
-                  </>
-                );
-              }}
-            </Show>
-            <Show when={chosenSize()} keyed>
-              {(each) => (
+              </div>
+            </Match>
+            <Match when={section() === "shapes"}>
+              <div class="look-cells look-inner" role="group" aria-label="Shapes and spacing">
+                <For each={[...SIZES, ...CHOICES]}>
+                  {(each) => <IconButton tip={each.tip} icon={SHAPE_ICONS[each.token]} on={picked() === each.token} mark={value(each.token) !== undefined} press={() => pick(each.token)} />}
+                </For>
+              </div>
+            </Match>
+            <Match when={section() === "fonts"}>
+              <div class="look-cells" data-few="" role="group" aria-label="Typefaces">
+                <For each={FONTS}>
+                  {(font) => <IconButton tip={font.tip} icon={FONT_ICONS[font.token]} on={picked() === font.token} mark={value(font.token) !== undefined} press={() => pick(font.token)} />}
+                </For>
+              </div>
+            </Match>
+            <Match when={section() === "parts"}>
+              <div class="look-cells" data-few="" role="group" aria-label="Part of the window">
+                <For each={PART_NAMES}>
+                  {(each) => <IconButton tip={each.tip} icon={PART_ICONS[each.part]} on={part() === each.part} press={() => { setPart(each.part); setPicked(null); }} />}
+                </For>
+              </div>
+              <div class="look-cells look-inner" role="group" aria-label="What to change on it">
+                <For each={partSettings(part())}>
+                  {(each) => <IconButton tip={each.tip} icon={SETTING_ICONS[each.tip]} on={picked() === each.token} mark={value(each.token) !== undefined} press={() => pick(each.token)} />}
+                </For>
+              </div>
+            </Match>
+            <Match when={section() === "background"}>
+              <p class="look-note">{value("--backdrop-media") ?? "No picture or video is behind the window."}</p>
+              <div class="theme-choices" role="group" aria-label="Live background">
+                <button type="button" disabled={locked()} onClick={() => void chooseBackdrop()}>Choose a file</button>
+                <Show when={value("--backdrop-media")}>
+                  <button type="button" disabled={locked()} onClick={() => setValue("--backdrop-media", null)}>Remove</button>
+                </Show>
+              </div>
+              <Show when={value("--backdrop-media")}>
                 <NumberField
-                  label={each.tip} unit={each.unit} min={each.min} max={each.max} step={each.step}
-                  value={size(each.token, each.shows)} own={value(each.token) !== undefined} disabled={locked()}
-                  preview={(next) => previewValue(each.token, `${next}${each.unit}`)}
-                  commit={(next) => setValue(each.token, `${next}${each.unit}`)}
-                  clear={() => setValue(each.token, null)}
+                  label="See-through spaces" unit="%" min={0} max={70} step={5}
+                  value={Number.parseFloat(value("--backdrop-show") ?? String(BACKDROP_SHOW))}
+                  own={value("--backdrop-show") !== undefined} disabled={locked()}
+                  preview={(next) => previewValue("--backdrop-show", `${next}%`)}
+                  commit={(next) => setValue("--backdrop-show", `${next}%`)}
+                  clear={() => setValue("--backdrop-show", null)}
                 />
-              )}
-            </Show>
-            <Show when={chosenChoice()} keyed>
-              {(each) => (
-                <div class="theme-choices" role="group" aria-label={each.tip}>
-                  <For each={each.choices}>
-                    {(choice) => (
-                      <button
-                        type="button" aria-pressed={value(each.token) === choice} disabled={locked()}
-                        onClick={() => setValue(each.token, value(each.token) === choice ? null : choice)}
-                      >
-                        {choice}
-                      </button>
-                    )}
-                  </For>
-                </div>
-              )}
-            </Show>
-            <Show when={chosenFont()} keyed>
-              {(font) => (
-                <FontField
-                  label={font.tip} value={firstFamily(value(font.token) ?? drawn(font.token))} own={value(font.token) !== undefined} fonts={fonts()} disabled={locked()}
-                  pick={(family) => setValue(font.token, family === null ? null : `"${family}", ${font.fallback}`)}
-                />
-              )}
-            </Show>
-          </div>
-        </Show>
+              </Show>
+            </Match>
+            <Match when={section() === "paints"}>
+              <For each={PAINTS}>
+                {(paint) => (
+                  <input
+                    class="look-box look-wide theme-paint"
+                    aria-label={paint.tip}
+                    data-tip={paint.tip}
+                    placeholder={paint.tip}
+                    title={`For example: ${paint.example}`}
+                    spellcheck={false}
+                    disabled={locked()}
+                    value={value(paint.token) ?? ""}
+                    onChange={(event) => setValue(paint.token, event.currentTarget.value.trim() || null)}
+                  />
+                )}
+              </For>
+            </Match>
+          </Switch>
 
-        <div class="look-cells theme-steps" role="group" aria-label="Themes and steps">
-          <IconButton tip="Undo" icon={UndoIcon} disabled={!past().length || locked()} press={() => void undo()} />
-          <IconButton tip="Redo" icon={RedoIcon} disabled={!future().length || locked()} press={() => void redo()} />
-          <IconButton
-            tip={theme()?.dark ? "Use one set of colors in light and dark" : "Give dark its own colors"} icon={OwnDarkIcon}
-            on={Boolean(theme()?.dark)} disabled={!theme() || locked()} press={() => void save((now) => withOwnDark(now, !now.dark))}
-          />
-          <IconButton tip="Switch light and dark" icon={DarkLightIcon} press={() => commandsForCurrentWorkspace().find((command) => command.id === "toggle-theme")?.run()} />
-          <IconButton tip="New theme" icon={PlusIcon} disabled={locked()} press={() => void make(false)} />
-          <IconButton tip="Copy this theme" icon={CopyIcon} disabled={!theme() || locked()} press={() => void make(true)} />
-          <IconButton tip="Close" icon={CloseIcon} press={closeThemeEditor} />
+          <Show when={chosenColor()} keyed>
+            {(color) => {
+              const set = () => value(color.token);
+              const parts = () => splitAlpha(set() ?? "");
+              const shown = () => (set() ? parts().color : drawnColor(color.shows));
+              const alpha = () => (set() ? parts().alpha : 100);
+              return (
+                <>
+                  <ColorField
+                    label={color.tip} value={shown()} own={set() !== undefined} used={used()} disabled={locked()}
+                    warning={currentThemeWarnings()[0]?.message}
+                    preview={(next) => previewValue(color.token, joinAlpha(next, alpha()))}
+                    commit={(next) => setValue(color.token, joinAlpha(next, alpha()))}
+                    clear={() => setValue(color.token, null)}
+                  />
+                  <Show when={color.seeThrough}>
+                    <NumberField
+                      label="Opacity" unit="%" min={0} max={100} step={1} value={alpha()} own={alpha() < 100} disabled={locked()}
+                      preview={(next) => previewValue(color.token, joinAlpha(shown(), next))}
+                      commit={(next) => setValue(color.token, joinAlpha(shown(), next))}
+                      clear={() => setValue(color.token, shown())}
+                    />
+                  </Show>
+                </>
+              );
+            }}
+          </Show>
+          <Show when={chosenSize()} keyed>
+            {(each) => (
+              <NumberField
+                label={each.tip} unit={each.unit} min={each.min} max={each.max} step={each.step}
+                value={size(each.token, each.shows)} own={value(each.token) !== undefined} disabled={locked()}
+                preview={(next) => previewValue(each.token, `${next}${each.unit}`)}
+                commit={(next) => setValue(each.token, `${next}${each.unit}`)}
+                clear={() => setValue(each.token, null)}
+              />
+            )}
+          </Show>
+          <Show when={chosenChoice()} keyed>
+            {(each) => (
+              <div class="theme-choices" role="group" aria-label={each.tip}>
+                <For each={each.choices}>
+                  {(choice) => (
+                    <button
+                      type="button" aria-pressed={value(each.token) === choice} disabled={locked()}
+                      onClick={() => setValue(each.token, value(each.token) === choice ? null : choice)}
+                    >
+                      {choice}
+                    </button>
+                  )}
+                </For>
+              </div>
+            )}
+          </Show>
+          <Show when={chosenFont()} keyed>
+            {(font) => (
+              <FontField
+                label={font.tip} value={firstFamily(value(font.token) ?? drawn(font.token))} own={value(font.token) !== undefined} fonts={fonts()} disabled={locked()}
+                pick={(family) => setValue(font.token, family === null ? null : `"${family}", ${font.fallback}`)}
+              />
+            )}
+          </Show>
         </div>
+      </Show>
+
+      <div class="look-cells theme-steps" role="group" aria-label="Themes and steps">
+        <IconButton tip="Undo" icon={UndoIcon} disabled={!past().length || locked()} press={() => void undo()} />
+        <IconButton tip="Redo" icon={RedoIcon} disabled={!future().length || locked()} press={() => void redo()} />
+        <IconButton
+          tip={theme()?.dark ? "Use one set of colors in light and dark" : "Give dark its own colors"} icon={OwnDarkIcon}
+          on={Boolean(theme()?.dark)} disabled={!theme() || locked()} press={() => void save((now) => withOwnDark(now, !now.dark))}
+        />
+        <IconButton tip="Switch light and dark" icon={DarkLightIcon} press={() => commandsForCurrentWorkspace().find((command) => command.id === "toggle-theme")?.run()} />
+        <IconButton tip="New theme" icon={PlusIcon} disabled={locked()} press={() => void make(false)} />
+        <IconButton tip="Copy this theme" icon={CopyIcon} disabled={!theme() || locked()} press={() => void make(true)} />
+        <IconButton tip="Close" icon={CloseIcon} press={closeThemeEditor} />
       </div>
-    </section>
+    </SidePanel>
   );
 }

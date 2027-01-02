@@ -158,6 +158,17 @@ describe("Style this note", () => {
     expect(lookOf("Notes/Alpha item.md")).toBe("alpha-item");
   });
 
+  it("leaves Ctrl+Z to a text box that is typed in", async () => {
+    await type("Text size", "21.5");
+    const undo = () => new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true });
+    box().dispatchEvent(undo());
+    await settle();
+    expect(valuesOf("alpha-item")).toMatchObject({ "font-size": "21.5px" });
+    root.querySelector(".look-panel")!.dispatchEvent(undo());
+    await settle();
+    expect(sheet.size).toBe(0);
+  });
+
   it("undoes a change to a note that was renamed since, and nothing from another vault", async () => {
     await type("Text size", "20");
     notes = { "Gamma.md": "alpha-item" };

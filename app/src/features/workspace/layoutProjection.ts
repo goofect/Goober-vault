@@ -1,5 +1,6 @@
 import { Orientation, type SerializedDockview, type SerializedGridObject } from "dockview";
 import type { LayoutChild, LayoutDiagnostic, LayoutDock, LayoutDocument, LayoutNode, LayoutPanelEntry } from "../../host";
+import { isPanelKind } from "../arrange/contents";
 import { resolveSplitWeights } from "./splitWeights";
 
 type GroupState = { id: string; views: string[]; activeView?: string };
@@ -84,10 +85,6 @@ type ProjectionContext = {
   diagnostics: LayoutDiagnostic[];
   nextPlaceholderId: number;
 };
-
-const panelKinds = new Set([
-  "file_tree", "editor", "record", "list", "table", "board", "tree", "canvas", "diagnostics", "search", "tags", "outline", "links", "relations", "trash", "buttons", "heading", "text", "picture", "line", "ornament",
-]);
 
 function componentForPanel(kind: string): string {
   if (kind === "file_tree") return "file-tree";
@@ -258,7 +255,7 @@ function panelId(context: ProjectionContext, panel: LayoutPanelEntry, path: stri
       "layout_panel_id_duplicate",
     );
   }
-  if (!panelKinds.has(panel.kind)) {
+  if (!isPanelKind(panel.kind)) {
     return placeholderPanel(
       context,
       path,

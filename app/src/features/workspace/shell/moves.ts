@@ -3,6 +3,7 @@ import type { Accessor } from "solid-js";
 import { errorText, host } from "../../../host";
 import { setState, state } from "../../../state/vault";
 import { capturePanelMoveAcrossAreas, layoutMoveTargets } from "../layoutMovement";
+import { putLayout } from "../layoutSetting";
 import { panelContent } from "./panelContent";
 import type { SavedState } from "./savedState";
 
@@ -33,10 +34,7 @@ export function createPanelMoves(saved: SavedState, areaApis: Accessor<Record<st
       const current = state.layoutRegistry;
       const currentDocument = current?.layouts.find((layout) => layout.spec.id === layoutId);
       if (!current || !currentDocument || currentDocument.hash !== document.hash) return;
-      setState("layoutRegistry", {
-        ...current,
-        layouts: current.layouts.map((layout) => layout.spec.id === layoutId ? saved : layout),
-      });
+      putLayout(saved);
       recordActiveTab(layoutId, targetGroupId, panelId);
       setState("notice", targetLabel
         ? `Moved ${panelName} to ${targetLabel}.`

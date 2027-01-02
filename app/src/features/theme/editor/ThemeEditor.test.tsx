@@ -20,6 +20,7 @@ vi.mock("../../../host", async (importOriginal) => {
 });
 
 import { loadActiveTheme } from "../apply";
+import { openThemeEditor, themeEditorOpen } from "../editorOpen";
 import { ThemeEditor } from "./ThemeEditor";
 import { freeThemeName, joinAlpha, splitAlpha, valueOf, withOwnDark, withValue } from "./themeEdits";
 
@@ -69,6 +70,15 @@ afterEach(() => {
 });
 
 describe("the theme editor", () => {
+  it("leaves the keys of an input method to it", () => {
+    openThemeEditor();
+    const name = root.querySelector('input[aria-label="Name of the theme"]')!;
+    name.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, isComposing: true }));
+    expect(themeEditorOpen()).toBe(true);
+    name.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(themeEditorOpen()).toBe(false);
+  });
+
   it("saves each change to the theme drawn now, and takes it back", async () => {
     await press("Shapes and spacing");
     await press("Corners");

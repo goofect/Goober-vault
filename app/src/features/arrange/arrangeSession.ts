@@ -6,6 +6,7 @@ import { errorText, host, type LayoutDocument, type LayoutEdit } from "../../hos
 import { setState, state } from "../../state/vault";
 import { deviceDockSizes, deviceKeptSizes, deviceSplitWeights, forgetDeviceSizes, workbenchSize } from "../workspace/deviceSplitWeights";
 import { FALLBACK_LAYOUT_KEY, fallbackLayoutRaw } from "../workspace/fallbackLayout";
+import { putLayout } from "../workspace/layoutSetting";
 import { dropHistory, keepHistory, leaveOnEmpty, leftOnEmpty, recallHistory, type Entry } from "./arrangeHistory";
 import { arrangeEdit, keepAsDrawn, readFloats, readTree, rebase, rebaseFloats, sameNumbers, space, withoutTakenSides, type Float, type Path, type Tree } from "./arrangeTree";
 
@@ -124,15 +125,8 @@ export function createArrangeSession(size: Accessor<{ w: number; h: number }>) {
     const id = document.spec.id;
     // The workbench lays itself out when the file changes, from the sizes this device keeps.
     if (!keepSizes) forgetDeviceSizes(id);
-    const registry = state.layoutRegistry ?? { layouts: [], diagnostics: [] };
-    const known = registry.layouts.some((layout) => layout.spec.id === id);
     batch(() => {
-      setState("layoutRegistry", {
-        ...registry,
-        layouts: known
-          ? registry.layouts.map((layout) => layout.spec.id === id ? document : layout)
-          : [...registry.layouts, document],
-      });
+      putLayout(document);
       if (showsSomething(document)) {
         setState("activeLayoutId", id);
         leaveOnEmpty(vaultKey, null);

@@ -2,10 +2,9 @@
 // place of its own beside what it styles, so every change is seen in place, and it is made of icons:
 // one control is open at a time. What is the same for the whole window is in "Edit theme".
 
-import { createEffect, createMemo, createResource, createSignal, createUniqueId, For, on, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createResource, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
 import { errorText, host, type LookChange } from "../../host";
 import { showsDark } from "../../state/appearance";
-import { composing } from "../../ime";
 import { openNote, setState, state } from "../../state/vault";
 import {
   BackgroundIcon, BorderIcon, CheckIcon, CloseIcon, CopyIcon, CornersIcon, GraphicIcon, HeadingIcon, LineSpacingIcon, LooksIcon,
@@ -18,12 +17,12 @@ import { FontField } from "./FontField";
 import { Burst, Curl } from "./Graphics";
 import { IconButton } from "./IconButton";
 import { NumberField } from "./NumberField";
+import { SidePanel } from "./SidePanel";
 import { contrast, parseColor, textOn } from "./color";
 import {
   canRedoLook, canUndoLook, changeLook, copyLook, deleteLook, endPreview, freeName, giveLook, lookName, previewLook, redoLook, selectorOf, undoLook,
 } from "./lookEdits";
 import { closeLookPanel, countWith, lookNamed, lookNameOf, looks, shownValues, styleThis, type Styled } from "./looks";
-import "./looks.css";
 
 /** Heading lines are this much tighter than the text's, as in the app's own look. */
 const HEADING_SHARE = 1.3 / 1.6;
@@ -80,8 +79,6 @@ const CURL = 56;
 const [drawer, setDrawer] = createSignal<Drawer | null>("size");
 
 export function LookPanel(props: { styled: Styled }) {
-  let panel!: HTMLElement;
-  const id = createUniqueId();
   const styled = () => props.styled;
   const isNote = () => styled().kind === "note";
   const element = () => shownAs(selectorOf(styled()));
@@ -272,13 +269,8 @@ export function LookPanel(props: { styled: Styled }) {
 
   onMount(() => {
     const thing = styled();
-    const before = document.activeElement;
     if (thing.kind === "note" && !element()) void openNote(thing.path).then(() => requestAnimationFrame(measure));
-    panel.focus({ preventScroll: true });
-    onCleanup(() => {
-      endPreview();
-      if (before instanceof HTMLElement && before.isConnected && (panel.contains(document.activeElement) || document.activeElement === document.body)) before.focus({ preventScroll: true });
-    });
+    onCleanup(endPreview);
   });
 
   const turnOn = () => void setFreeFormCssEnabled(true).catch((error: unknown) =>
@@ -286,183 +278,164 @@ export function LookPanel(props: { styled: Styled }) {
 
   return (
     <>
-      <section
-        ref={panel}
-        class="look-panel"
-        data-layer="overlay"
-        role="dialog"
-        aria-labelledby={`${id}-title`}
-        tabIndex={-1}
-        onKeyDown={(event) => {
-          if (composing(event)) return;
-          const mod = event.metaKey || event.ctrlKey;
-          if (event.key === "Escape") closeLookPanel();
-          else if (mod && event.key.toLowerCase() === "z") void (event.shiftKey ? redoLook() : undoLook());
-          else return;
-          event.preventDefault();
-          event.stopPropagation();
-        }}
-      >
-        <h2 id={`${id}-title`} class="visually-hidden">Style {title()}</h2>
-        <div class="look-block">
-          <div class="look-cells" role="group" aria-label="What to style">
-            <For each={targets()}>
-              {(target) => (
-                <IconButton
-                  tip={target.tip} icon={target.icon} on={target.kind === styled().kind} disabled={!target.styled}
-                  press={() => { setPointed(null); setPainting(false); styleThis(target.styled!); }}
-                  onPoint={(over) => setPointed(over ? target.styled : null)}
+      <SidePanel title={`Style ${title()}`} close={closeLookPanel} undo={undoLook} redo={redoLook}>
+        <div class="look-cells" role="group" aria-label="What to style">
+          <For each={targets()}>
+            {(target) => (
+              <IconButton
+                tip={target.tip} icon={target.icon} on={target.kind === styled().kind} disabled={!target.styled}
+                press={() => { setPointed(null); setPainting(false); styleThis(target.styled!); }}
+                onPoint={(over) => setPointed(over ? target.styled : null)}
+              />
+            )}
+          </For>
+        </div>
+        <div class="look-cells" data-few={isNote() ? undefined : ""} role="group" aria-label="How it looks">
+          <For each={TOOLS.filter((tool) => isNote() || !("note" in tool))}>
+            {(tool) => <IconButton tip={tool.tip} icon={tool.icon} on={open() === tool.id} mark={markOf(tool)} press={() => toggle(tool.id)} />}
+          </For>
+        </div>
+
+        <Show when={look()?.by_hand}>
+          {(reason) => (
+            <p class="look-note">
+              Change this look in your CSS file: {reason()}.
+              <Show when={!freeFormCssOn()}>
+                {" "}That file is off on this device.{" "}
+                <button type="button" onClick={turnOn}>Turn it on</button>
+              </Show>
+            </p>
+          )}
+        </Show>
+        <Show when={showsDark() && ["color", "background", "border", "graphic"].includes(open() ?? "")}>
+          <p class="look-note">Colors picked now are for dark.</p>
+        </Show>
+        <Show when={others() > 0}>
+          <p class="look-note" role="status">{others() === 1 ? `Another ${isNote() ? "note" : "space"} has` : `${others()} other ${isNote() ? "notes" : "spaces"} have`} this look too, and will change with this one.</p>
+        </Show>
+
+        <Show when={open()}>
+          <div class="look-drawer">
+            <Show when={number()}>
+              {(each) => (
+                <NumberField
+                  label={tipOf(open())} unit={each().unit} min={each().min} max={each().max} step={each().step} value={each().value} own={each().own} disabled={locked()}
+                  preview={(value) => preview(each().set(value))} commit={(value) => change(each().set(value))} clear={each().clear} clearTip={BACK}
                 />
               )}
-            </For>
-          </div>
-          <div class="look-cells" data-few={isNote() ? undefined : ""} role="group" aria-label="How it looks">
-            <For each={TOOLS.filter((tool) => isNote() || !("note" in tool))}>
-              {(tool) => <IconButton tip={tool.tip} icon={tool.icon} on={open() === tool.id} mark={markOf(tool)} press={() => toggle(tool.id)} />}
-            </For>
-          </div>
-
-          <Show when={look()?.by_hand}>
-            {(reason) => (
-              <p class="look-note">
-                Change this look in your CSS file: {reason()}.
-                <Show when={!freeFormCssOn()}>
-                  {" "}That file is off on this device.{" "}
-                  <button type="button" onClick={turnOn}>Turn it on</button>
-                </Show>
-              </p>
-            )}
-          </Show>
-          <Show when={showsDark() && ["color", "background", "border", "graphic"].includes(open() ?? "")}>
-            <p class="look-note">Colors picked now are for dark.</p>
-          </Show>
-          <Show when={others() > 0}>
-            <p class="look-note" role="status">{others() === 1 ? `Another ${isNote() ? "note" : "space"} has` : `${others()} other ${isNote() ? "notes" : "spaces"} have`} this look too, and will change with this one.</p>
-          </Show>
-
-          <Show when={open()}>
-            <div class="look-drawer">
-              <Show when={number()}>
-                {(each) => (
-                  <NumberField
-                    label={tipOf(open())} unit={each().unit} min={each().min} max={each().max} step={each().step} value={each().value} own={each().own} disabled={locked()}
-                    preview={(value) => preview(each().set(value))} commit={(value) => change(each().set(value))} clear={each().clear} clearTip={BACK}
-                  />
-                )}
+            </Show>
+            <Show when={open() === "theme"}>
+              <div class="look-fonts" role="group" aria-label="Theme of this note">
+                <button type="button" aria-pressed={!own("theme")} disabled={locked()} onClick={() => reset(["theme"])}>Same as the window</button>
+                <For each={themeList().themes}>
+                  {({ id: theme, name: words }) => (
+                    <button type="button" aria-pressed={own("theme") === theme} disabled={locked()} onClick={() => change([{ property: "theme", value: theme }])}>{words}</button>
+                  )}
+                </For>
+              </div>
+              <Show when={own("theme") && !themeList().themes.some((each) => each.id === own("theme"))}>
+                <p class="look-hint" role="status">The theme “{own("theme")}” is missing or cannot be used, so this note looks like the window.</p>
               </Show>
-              <Show when={open() === "theme"}>
-                <div class="look-fonts" role="group" aria-label="Theme of this note">
-                  <button type="button" aria-pressed={!own("theme")} disabled={locked()} onClick={() => reset(["theme"])}>Same as the window</button>
-                  <For each={themeList().themes}>
-                    {({ id: theme, name: words }) => (
-                      <button type="button" aria-pressed={own("theme") === theme} disabled={locked()} onClick={() => change([{ property: "theme", value: theme }])}>{words}</button>
-                    )}
-                  </For>
-                </div>
-                <Show when={own("theme") && !themeList().themes.some((each) => each.id === own("theme"))}>
-                  <p class="look-hint" role="status">The theme “{own("theme")}” is missing or cannot be used, so this note looks like the window.</p>
-                </Show>
-                <Show when={!themeList().themes.length}>
-                  <p class="look-hint">This folder has no themes yet. “Edit theme” makes one.</p>
-                </Show>
+              <Show when={!themeList().themes.length}>
+                <p class="look-hint">This folder has no themes yet. “Edit theme” makes one.</p>
               </Show>
-              <Show when={open() === "font"}>
-                <FontField label="Typeface" value={own("font-family") ? unquoted(own("font-family")!) : now().font} own={own("font-family") !== undefined} fonts={fonts() ?? []} disabled={locked()} pick={(family) => pickFont("font-family", family)} clearTip={BACK} />
-              </Show>
-              <Show when={open() === "heading"}>
-                <FontField label="Heading typeface" value={own("--font-heading") ? unquoted(own("--font-heading")!) : now().heading} own={own("--font-heading") !== undefined} fonts={fonts() ?? []} disabled={locked()} pick={(family) => pickFont("--font-heading", family)} clearTip={BACK} />
-              </Show>
-              <Show when={open() === "color"}>{simpleColor("color", now().color)}</Show>
-              <Show when={open() === "background"}>
-                <ColorField
-                  label="Background" value={own("background-color") ?? now().background} own={own("background-color") !== undefined} used={used()} disabled={locked()} warning={hard()}
-                  preview={(color) => preview(setBackground(color))}
-                  commit={(color) => change(setBackground(color))}
-                  clear={clearBackground} clearTip={BACK}
-                />
-              </Show>
-              <Show when={open() === "border"}>
-                <div class="look-cells look-inner" role="group" aria-label="Border line">
-                  <For each={LINES}>
-                    {(line) => (
-                      <IconButton
-                        tip={line[0].toUpperCase() + line.slice(1)} on={pixels("border-width") > 0 && own("border-style") === line} disabled={locked()}
-                        press={() => change([{ property: "border-style", value: line }, ...(pixels("border-width") > 0 ? [] : [{ property: "border-width", value: line === "double" ? "3px" : "1px" }])])}
+            </Show>
+            <Show when={open() === "font"}>
+              <FontField label="Typeface" value={own("font-family") ? unquoted(own("font-family")!) : now().font} own={own("font-family") !== undefined} fonts={fonts() ?? []} disabled={locked()} pick={(family) => pickFont("font-family", family)} clearTip={BACK} />
+            </Show>
+            <Show when={open() === "heading"}>
+              <FontField label="Heading typeface" value={own("--font-heading") ? unquoted(own("--font-heading")!) : now().heading} own={own("--font-heading") !== undefined} fonts={fonts() ?? []} disabled={locked()} pick={(family) => pickFont("--font-heading", family)} clearTip={BACK} />
+            </Show>
+            <Show when={open() === "color"}>{simpleColor("color", now().color)}</Show>
+            <Show when={open() === "background"}>
+              <ColorField
+                label="Background" value={own("background-color") ?? now().background} own={own("background-color") !== undefined} used={used()} disabled={locked()} warning={hard()}
+                preview={(color) => preview(setBackground(color))}
+                commit={(color) => change(setBackground(color))}
+                clear={clearBackground} clearTip={BACK}
+              />
+            </Show>
+            <Show when={open() === "border"}>
+              <div class="look-cells look-inner" role="group" aria-label="Border line">
+                <For each={LINES}>
+                  {(line) => (
+                    <IconButton
+                      tip={line[0].toUpperCase() + line.slice(1)} on={pixels("border-width") > 0 && own("border-style") === line} disabled={locked()}
+                      press={() => change([{ property: "border-style", value: line }, ...(pixels("border-width") > 0 ? [] : [{ property: "border-width", value: line === "double" ? "3px" : "1px" }])])}
+                    >
+                      <span class="look-line" style={{ "border-top": `${line === "double" ? 5 : 2}px ${line} currentColor` }} />
+                    </IconButton>
+                  )}
+                </For>
+                {paint("Border color", own("border-color") ?? now().color)}
+              </div>
+              <Show when={painting()}>{simpleColor("border-color", now().color)}</Show>
+            </Show>
+            <Show when={open() === "graphic"}>
+              <div class="look-cells look-inner" role="group" aria-label="Graphic">
+                <IconButton tip="None" icon={NoneIcon} on={!burst() && !curl()} disabled={locked()} press={() => setGraphics({ burst: false, curl: false })} />
+                <IconButton tip="Starburst" on={burst() && !curl()} disabled={locked()} press={() => setGraphics({ burst: true, curl: false })}><Burst /></IconButton>
+                <IconButton tip="Curl" on={curl() && !burst()} disabled={locked()} press={() => setGraphics({ burst: false, curl: true })}><Curl /></IconButton>
+                <IconButton tip="Both" on={burst() && curl()} disabled={locked()} press={() => setGraphics({ burst: true, curl: true })}>
+                  <span class="look-both"><Burst size={15} /><Curl width={20} stroke={6} /></span>
+                </IconButton>
+                {paint("Graphic color", own("--ornament") ?? now().ornament)}
+              </div>
+              <Show when={painting()}>{simpleColor("--ornament", now().ornament)}</Show>
+            </Show>
+            <Show when={open() === "looks"}>
+              <div class="look-saved" role="group" aria-label="Looks">
+                <button type="button" aria-pressed={!name()} aria-label="The app's own" title="The app's own" disabled={state.readOnly} onClick={() => void giveLook(styled(), null)}>Aa</button>
+                <For each={looks().filter((each) => each.target === styled().kind)}>
+                  {(each) => {
+                    const value = (property: string) => shownValues(each).find((found) => found.property === property)?.value;
+                    return (
+                      <button
+                        type="button" aria-pressed={each.name === name()} aria-label={each.name} title={each.name} disabled={state.readOnly}
+                        style={{ background: value("background-color"), color: value("color"), "font-family": value("--font-heading") ?? value("font-family"), "font-weight": value("font-weight") }}
+                        onClick={() => void giveLook(styled(), each.name)}
                       >
-                        <span class="look-line" style={{ "border-top": `${line === "double" ? 5 : 2}px ${line} currentColor` }} />
-                      </IconButton>
-                    )}
-                  </For>
-                  {paint("Border color", own("border-color") ?? now().color)}
-                </div>
-                <Show when={painting()}>{simpleColor("border-color", now().color)}</Show>
-              </Show>
-              <Show when={open() === "graphic"}>
-                <div class="look-cells look-inner" role="group" aria-label="Graphic">
-                  <IconButton tip="None" icon={NoneIcon} on={!burst() && !curl()} disabled={locked()} press={() => setGraphics({ burst: false, curl: false })} />
-                  <IconButton tip="Starburst" on={burst() && !curl()} disabled={locked()} press={() => setGraphics({ burst: true, curl: false })}><Burst /></IconButton>
-                  <IconButton tip="Curl" on={curl() && !burst()} disabled={locked()} press={() => setGraphics({ burst: false, curl: true })}><Curl /></IconButton>
-                  <IconButton tip="Both" on={burst() && curl()} disabled={locked()} press={() => setGraphics({ burst: true, curl: true })}>
-                    <span class="look-both"><Burst size={15} /><Curl width={20} stroke={6} /></span>
-                  </IconButton>
-                  {paint("Graphic color", own("--ornament") ?? now().ornament)}
-                </div>
-                <Show when={painting()}>{simpleColor("--ornament", now().ornament)}</Show>
-              </Show>
-              <Show when={open() === "looks"}>
-                <div class="look-saved" role="group" aria-label="Looks">
-                  <button type="button" aria-pressed={!name()} aria-label="The app's own" title="The app's own" disabled={state.readOnly} onClick={() => void giveLook(styled(), null)}>Aa</button>
-                  <For each={looks().filter((each) => each.target === styled().kind)}>
-                    {(each) => {
-                      const value = (property: string) => shownValues(each).find((found) => found.property === property)?.value;
-                      return (
-                        <button
-                          type="button" aria-pressed={each.name === name()} aria-label={each.name} title={each.name} disabled={state.readOnly}
-                          style={{ background: value("background-color"), color: value("color"), "font-family": value("--font-heading") ?? value("font-family"), "font-weight": value("font-weight") }}
-                          onClick={() => void giveLook(styled(), each.name)}
-                        >
-                          Aa
-                        </button>
-                      );
-                    }}
-                  </For>
-                </div>
-              </Show>
-              <Show when={open() === "copy" && look()}>
-                <form
-                  class="look-row"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    const words = new FormData(event.currentTarget).get("name");
-                    setDrawer("looks");
-                    void copyLook(styled(), typeof words === "string" ? words : "");
+                        Aa
+                      </button>
+                    );
                   }}
-                >
-                  <input
-                    ref={(field) => queueMicrotask(() => { field.focus(); field.select(); })}
-                    name="name"
-                    class="look-box look-wide"
-                    aria-label="Name of the copy"
-                    spellcheck={false}
-                    value={freeName(name() ?? title(), styled().kind)}
-                    onChange={(event) => { event.currentTarget.value = lookName(event.currentTarget.value); }}
-                  />
-                  <button type="submit" class="look-icon" aria-label="Copy"><CheckIcon aria-hidden="true" /></button>
-                </form>
-              </Show>
-            </div>
-          </Show>
-
-          <div class="look-cells" role="group" aria-label="Looks and steps">
-            <IconButton tip="Undo" icon={UndoIcon} disabled={!canUndoLook()} press={() => void undoLook()} />
-            <IconButton tip="Redo" icon={RedoIcon} disabled={!canRedoLook()} press={() => void redoLook()} />
-            <IconButton tip="Looks" icon={LooksIcon} on={open() === "looks"} press={() => toggle("looks")} />
-            <IconButton tip="Copy to a new look" icon={CopyIcon} on={open() === "copy"} disabled={!look() || Boolean(look()!.by_hand) || state.readOnly} press={() => toggle("copy")} />
-            <IconButton tip="Delete this look" icon={TrashIcon} disabled={!look() || Boolean(look()!.by_hand) || state.readOnly} press={() => void deleteLook(styled(), name()!)} />
-            <IconButton tip="Close" icon={CloseIcon} press={closeLookPanel} />
+                </For>
+              </div>
+            </Show>
+            <Show when={open() === "copy" && look()}>
+              <form
+                class="look-row"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const words = new FormData(event.currentTarget).get("name");
+                  setDrawer("looks");
+                  void copyLook(styled(), typeof words === "string" ? words : "");
+                }}
+              >
+                <input
+                  ref={(field) => queueMicrotask(() => { field.focus(); field.select(); })}
+                  name="name"
+                  class="look-box look-wide"
+                  aria-label="Name of the copy"
+                  spellcheck={false}
+                  value={freeName(name() ?? title(), styled().kind)}
+                  onChange={(event) => { event.currentTarget.value = lookName(event.currentTarget.value); }}
+                />
+                <button type="submit" class="look-icon" aria-label="Copy"><CheckIcon aria-hidden="true" /></button>
+              </form>
+            </Show>
           </div>
+        </Show>
+
+        <div class="look-cells" role="group" aria-label="Looks and steps">
+          <IconButton tip="Undo" icon={UndoIcon} disabled={!canUndoLook()} press={() => void undoLook()} />
+          <IconButton tip="Redo" icon={RedoIcon} disabled={!canRedoLook()} press={() => void redoLook()} />
+          <IconButton tip="Looks" icon={LooksIcon} on={open() === "looks"} press={() => toggle("looks")} />
+          <IconButton tip="Copy to a new look" icon={CopyIcon} on={open() === "copy"} disabled={!look() || Boolean(look()!.by_hand) || state.readOnly} press={() => toggle("copy")} />
+          <IconButton tip="Delete this look" icon={TrashIcon} disabled={!look() || Boolean(look()!.by_hand) || state.readOnly} press={() => void deleteLook(styled(), name()!)} />
+          <IconButton tip="Close" icon={CloseIcon} press={closeLookPanel} />
         </div>
-      </section>
+      </SidePanel>
       <For each={rings()}>
         {(box) => <div class="look-ring" aria-hidden="true" style={{ left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px` }} />}
       </For>

@@ -4,7 +4,9 @@ import { errorText, host, type LayoutDocument, type LayoutEdit } from "../../hos
 import { setState, state } from "../../state/vault";
 import { LayoutPreviewView } from "./LayoutPreviewView";
 import { layoutPreview } from "./layoutPreview";
+import { isPanelKind, LABELS, PIECES, type PanelKind } from "../arrange/contents";
 import { fallbackLayoutDocument, fallbackLayoutRaw } from "./fallbackLayout";
+import { putLayout } from "./layoutSetting";
 import { VIEW_SOURCES, viewSources } from "./viewSources";
 import {
   addLayoutNode,
@@ -22,9 +24,7 @@ import {
 
 type LayoutEditRequest = { layoutId?: unknown };
 
-const PANEL_KINDS = [
-  "editor", "file_tree", "record", "list", "table", "board", "tree", "diagnostics", "canvas", "search", "tags", "outline", "links", "relations", "trash", "buttons", "heading",
-] as const;
+const PANEL_KINDS = Object.keys(LABELS) as PanelKind[];
 const VIEW_PANEL_KINDS = new Set(["list", "table", "board", "tree"]);
 
 function object(value: unknown): Record<string, unknown> | null {
@@ -131,7 +131,7 @@ export function LayoutEditor() {
   const [message, setMessage] = createSignal("");
   const [saving, setSaving] = createSignal(false);
   const [editing, setEditing] = createSignal(false);
-  const [newPanelKind, setNewPanelKind] = createSignal<(typeof PANEL_KINDS)[number]>("editor");
+  const [newPanelKind, setNewPanelKind] = createSignal<PanelKind>("editor");
   const [creating, setCreating] = createSignal(false);
   const [fallbackDraft, setFallbackDraft] = createSignal(false);
   const draftDocument = createMemo(() => {
@@ -320,10 +320,12 @@ export function LayoutEditor() {
 
   const addPanel = () => {
     const kind = newPanelKind();
+    // A kind that needs more than its name starts as the gallery starts it.
+    const panel = PIECES.find((piece) => piece.key === kind)?.panel ?? { kind };
     void applyTreeEdit(
       planAs((_raw, key) => key),
       (node) => node.kind === "tabs"
-        ? { op: "add_panel", group: path(node), index: node.children.length, panel: { kind } }
+        ? { op: "add_panel", group: path(node), index: node.children.length, panel }
         : null,
       "Panel added to the draft",
     );
@@ -397,15 +399,6 @@ export function LayoutEditor() {
     editor.focus();
   };
 
-  const updateRegistry = (saved: LayoutDocument) => {
-    const registry = state.layoutRegistry;
-    if (!registry) return;
-    const layouts = registry.layouts.filter((document) => document.spec.id !== saved.spec.id);
-    layouts.push(saved);
-    layouts.sort((left, right) => left.spec.id.localeCompare(right.spec.id));
-    setState("layoutRegistry", { ...registry, layouts });
-  };
-
   const save = async () => {
     const current = layout();
     if (!current || saving() || current.read_only || state.readOnly) return;
@@ -436,7 +429,7 @@ export function LayoutEditor() {
       });
       if (state.vaultKey === openedForVault) {
         if (creating() || state.layoutRegistry?.layouts.some((candidate) => candidate.spec.id === current.spec.id)) {
-          updateRegistry(saved);
+          putLayout(saved);
         }
         if (creating()) setState("activeLayoutId", saved.spec.id);
       }
@@ -583,7 +576,7 @@ export function LayoutEditor() {
                     <select
                       aria-label="New panel kind"
                       value={newPanelKind()}
-                      onChange={(event) => setNewPanelKind(event.currentTarget.value as (typeof PANEL_KINDS)[number])}
+                      onChange={(event) => setNewPanelKind(event.currentTarget.value as PanelKind)}
                       disabled={!canEdit()}
                     >
                       <For each={PANEL_KINDS}>{(kind) => <option value={kind}>{kind}</option>}</For>
@@ -664,7 +657,7 @@ export function LayoutEditor() {
                             onChange={(event) => setPanelMember("kind", event.currentTarget.value)}
                             disabled={!canEdit()}
                           >
-                            <Show when={!PANEL_KINDS.some((kind) => kind === panel().kind)}>
+                            <Show when={!isPanelKind(panel().kind)}>
                               <option value={String(panel().kind ?? "")}>{`Unsupported: ${String(panel().kind ?? "unspecified")}`}</option>
                             </Show>
                             <For each={PANEL_KINDS}>{(kind) => <option value={kind}>{kind}</option>}</For>

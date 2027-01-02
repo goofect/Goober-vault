@@ -1,11 +1,14 @@
 // What a space can hold: the panel kinds that need nothing chosen, and the saved views of the folder.
 // Names are for the kinds the app supplies (REQ-WRK-03); the rest come from the person's own files.
 
-import type { LayoutOrnament, SavedViewSpec } from "../../host";
+import type { LayoutOrnament, LayoutPanelEntry, SavedViewSpec } from "../../host";
 import type { Item, Space } from "./arrangeTree";
 
-/** The word on each kind's tab, as the core names it (REQ-WRK-05). */
-export const LABELS: Readonly<Record<string, string>> = {
+/** A kind of panel a layout file can name. */
+export type PanelKind = Exclude<LayoutPanelEntry["kind"], "placeholder">;
+
+/** Every kind, with the word on its tab as the core names it (REQ-WRK-05). */
+export const LABELS: Readonly<Record<PanelKind, string>> = {
   editor: "Note",
   file_tree: "Files",
   record: "Properties",
@@ -57,7 +60,7 @@ export interface Piece extends Choice {
 }
 
 /** Every kind the app supplies, by the name it has in the Layout editor. Files keep the kind they name. */
-const NAMES: Readonly<Record<string, string>> = {
+const NAMES: Readonly<Record<PanelKind, string>> = {
   editor: "NoteEditor",
   file_tree: "FileTree",
   record: "PropertyForm",
@@ -81,9 +84,9 @@ const NAMES: Readonly<Record<string, string>> = {
   canvas: "GraphView",
 };
 
-const piece = (kind: string, group: PieceGroup, more: Partial<Piece> & { members?: Record<string, unknown> } = {}): Piece => {
+const piece = (kind: PanelKind, group: PieceGroup, more: Partial<Piece> & { members?: Record<string, unknown> } = {}): Piece => {
   const { members, ...rest } = more;
-  return { key: kind, label: NAMES[kind]!, group, panel: { kind, ...members }, ...rest };
+  return { key: kind, label: NAMES[kind], group, panel: { kind, ...members }, ...rest };
 };
 
 export const PIECES: readonly Piece[] = [
@@ -131,8 +134,10 @@ export function choiceOf(panel: Readonly<Record<string, unknown>>): string | nul
   return PIECES.some((choice) => choice.key === kind) ? String(kind) : null;
 }
 
+export const isPanelKind = (kind: unknown): kind is PanelKind => typeof kind === "string" && Object.hasOwn(LABELS, kind);
+
 /** What a panel's tab says while its file gives it no name, as the core writes it. */
-export const tabWord = (kind: unknown): string => (typeof kind === "string" && LABELS[kind]) || "";
+export const tabWord = (kind: unknown): string => isPanelKind(kind) ? LABELS[kind] : "";
 
 /** What a panel is called in the editor: its own name, or else what it shows. */
 export function labelOf(item: Item): string {
@@ -144,8 +149,8 @@ export function labelOf(item: Item): string {
     return line.length > 24 ? `${line.slice(0, 23)}…` : line;
   }
   if (kind === "picture" && typeof image === "string" && image) return image.slice(image.lastIndexOf("/") + 1);
-  if (kind === "ornament") return ORNAMENTS.find((each) => each.ornament === ornament)?.label ?? NAMES.ornament!;
-  return (typeof kind === "string" && NAMES[kind]) || "Unavailable panel";
+  if (kind === "ornament") return ORNAMENTS.find((each) => each.ornament === ornament)?.label ?? NAMES.ornament;
+  return isPanelKind(kind) ? NAMES[kind] : "Unavailable panel";
 }
 
 export function titleOf(space: Space): string {
