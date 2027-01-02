@@ -82,7 +82,7 @@ Inside a block, `focus` and a tree's root mean the note that contains the block,
 
 ## Write-backs
 
-Board columns are the declared choices in their order, then other values in order, then the notes without one. A column emptied while the board is open stays where it was, so the card can be moved back; it goes when the board is opened again, or when the view comes to group or drop by another field.
+Board columns are the declared choices in their order, then other values in order, then the notes without one. Equal numbers share a column, whether a note holds the value, a default gives it or a formula computes it. A column emptied while the board is open stays where it was, so the card can be moved back; it goes when the board is opened again, or when the view comes to group or drop by another field.
 
 A board card moves by dragging it to a column, or with Alt and an arrow key (`REQ-VUE-24`). The value written is the column's, so `on_drop.set` must name the field in `group_by`, or in `column_field` when there is no `group_by`. A note with unsaved edits is saved first by the person; the move is refused until then.
 

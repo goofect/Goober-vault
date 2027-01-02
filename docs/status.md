@@ -25,7 +25,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-STO-09 | verified | `a_read_only_vault_has_an_in_memory_index_and_writes_nothing`, the folder-prompt tests in `app/src/state/vault.test.ts` (CI) |
 | REQ-STO-10 | verified | `a_read_only_vault_stays_current_and_refresh_rescans`, `a_read_only_vault_has_an_in_memory_index_and_writes_nothing`, `file-tree/readOnly.test.tsx`, `NoteView.readOnly.test.tsx` (CI) |
 | REQ-STO-11 | verified | `save_is_compare_and_swap`, `d151_save_conflicts_when_another_writer_holds_the_note_file_lock` (CI) |
-| REQ-STO-12 | verified | `token_matches_only_the_issued_bytes`, `deletion_token_matches_only_an_absent_path`, `app_saves_are_reported_as_saves_not_external_changes` (CI) |
+| REQ-STO-12 | verified | `token_matches_only_the_issued_bytes`, `deletion_token_matches_only_an_absent_path`, `app_saves_are_reported_as_saves_not_external_changes`, `a_settings_file_the_app_creates_is_not_reported_as_an_outside_change` (CI) |
 | REQ-STO-13 | verified | `reading_an_unavailable_note_keeps_its_indexed_blocks`, `rebuilding_with_an_unavailable_note_keeps_its_effective_cache_and_block_identity`, `unavailable_source_note_does_not_become_a_relink_review`, release gate 3 (`gate_sync_resilience`) (CI) |
 | REQ-STO-14 | verified | `active_download_is_visible_as_a_diagnostic`, `hydration_worker_pool_keeps_bulk_reads_within_its_concurrency_limit` |
 | REQ-STO-15 | verified | `a_note_emptied_from_outside_is_flagged_until_it_has_text_again` passes (CI) |
@@ -107,8 +107,8 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-PAT-12 | waiting | The spike has not been run |
 | REQ-PAT-13 | verified | `moving_a_tab_nested_item_keeps_its_sibling`, `extracting_a_nested_item_keeps_the_list_around_it`, `a_move_that_would_change_a_remaining_block_is_refused`, `recovery_leaves_a_block_whose_removal_would_now_change_others` (CI) |
 | REQ-PAT-14 | verified | `moving_a_nested_item_with_children_completes`, `a_destination_ending_in_an_unclosed_fence_or_comment_is_refused`, `a_change_inside_a_list_item_is_refused` (CI) |
-| REQ-PAT-15 | verified | `removing_the_last_item_of_an_unindented_list_keeps_the_front_matter_valid`, `a_front_matter_patch_that_breaks_the_yaml_or_changes_another_property_is_refused` (CI) |
-| REQ-PAT-16 | verified | `an_empty_front_matter_block_does_not_swallow_the_body`, `removing_the_only_property_leaves_the_body_readable`, `a_property_line_after_an_empty_front_matter_block_belongs_to_its_block` (CI) |
+| REQ-PAT-15 | verified | `removing_the_last_item_of_an_unindented_list_keeps_the_front_matter_valid`, `a_front_matter_patch_that_breaks_the_yaml_or_changes_another_property_is_refused`, `a_fence_inside_a_text_value_does_not_end_the_front_matter` (CI) |
+| REQ-PAT-16 | verified | `an_empty_front_matter_block_does_not_swallow_the_body`, `removing_the_only_property_leaves_the_body_readable`, `a_property_line_after_an_empty_front_matter_block_belongs_to_its_block`, `text_the_parser_shows_as_body_holds_no_front_matter_properties` (CI) |
 | REQ-PAT-17 | verified | `an_inline_value_that_would_not_read_back_is_refused`, `an_inline_value_that_reaches_past_its_own_text_is_refused`, `inline_values_that_read_back_are_written`, `a_refused_property_edit_leaves_the_file_and_the_draft_unchanged`, `spaces_around_an_inline_value_are_trimmed_not_refused` (CI) |
 | REQ-PAT-18 | verified | `setting_an_empty_list_item_keeps_its_comment_apart` (CI) |
 | REQ-PAT-19 | verified | `a_new_name_that_links_cannot_spell_is_refused_and_writes_nothing`, `existing_names_that_links_cannot_spell_can_still_be_moved_and_renamed`, `markdown_links_encode_hash_and_percent`, `a_markdown_link_naming_a_file_with_a_hash_follows_that_file`, `a_wikilink_is_never_rewritten_into_a_folder_it_cannot_spell` (CI) |
@@ -125,9 +125,9 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-PRP-03 | verified | `extracts_typed_values_and_flags_duplicate_scope_keys`, `inline_span_brackets_are_balanced`, `code_creates_no_properties` (CI) |
 | REQ-PRP-04 | verified | `heading_property_paragraph_attachment_obeys_blank_and_block_boundaries` (CI) |
 | REQ-PRP-05 | verified | `extracts_typed_values_and_flags_duplicate_scope_keys`, `a_store_conflict_belongs_to_the_scope_that_holds_it` (CI) |
-| REQ-PRP-06 | verified | `seed_defaults_are_lowest_precedence_and_empty_or_null_are_not_unset`, `catalog_unset_stops_inheritance_and_remove_resumes_it_in_views_and_cache` (CI) |
+| REQ-PRP-06 | verified | `seed_defaults_are_lowest_precedence_and_empty_or_null_are_not_unset`, `catalog_unset_stops_inheritance_and_remove_resumes_it_in_views_and_cache`, `a_cleared_app_value_reads_as_no_value_on_a_note_and_in_its_blocks` (CI) |
 | REQ-PRP-07 | verified | `gate_oracle_fuzz`, `one_wrong_typed_scope_is_an_invalid_type_in_every_combining_mode`, `a_wrong_typed_scope_is_an_invalid_type_in_the_live_app` (CI) |
-| REQ-PRP-08 | verified | `merge_strategies_and_unset_resolve_structural_scopes_without_mutation`, `effective_merge_views_cache_and_resolver_match_d103` (CI) |
+| REQ-PRP-08 | verified | `merge_strategies_and_unset_resolve_structural_scopes_without_mutation`, `effective_merge_views_cache_and_resolver_match_d103`, `a_field_without_a_type_reads_the_same_on_a_note_and_in_its_blocks` (CI) |
 | REQ-PRP-09 | verified | `combining_modes_skip_a_conflicted_scope`, `conflicted_or_misstored_unset_does_not_stop_a_combining_merge`, `a_conflicted_scope_adds_nothing_to_a_combining_merge_in_the_schema`, `gate_oracle_fuzz` (CI) |
 | REQ-PRP-10 | verified | `union_and_intersect_keep_json_types_distinct`, `min_max_mixing_numbers_and_dates_is_a_type_conflict`, `datetime_min_merge_uses_epoch_millisecond_tie_order_across_oracles`, `mixed_numbers_and_dates_are_a_type_conflict_in_the_live_app` (CI) |
 | REQ-PRP-11 | verified | `integers_beyond_two_to_the_53_are_stored_and_read_exactly`, `effective_property_json_sends_big_integers_as_strings`, `integers_above_two_to_the_53_stay_exact_in_max`, `a_big_integer_in_a_min_or_max_field_is_merged_exactly` (CI) |
@@ -154,10 +154,10 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-ONT-04 | verified | `declared_predicates_build_inverse_closure_and_non_blocking_diagnostics`, `reads_predicate_options_and_caps_transitive_depth` (CI) |
 | REQ-ONT-05 | verified | `invalid_predicate_documents_are_diagnostics_not_load_failures`, `bad_declarations_are_reported_and_never_stop_indexing`, `a_malformed_rule_is_reported_and_the_other_rules_still_apply` (CI) |
 | REQ-ONT-06 | verified | `declared_predicates_build_inverse_closure_and_non_blocking_diagnostics`, `property_link_suggestions_use_the_range_and_field_ranking` (CI) |
-| REQ-ONT-07 | verified | `promoted_links_respect_heading_scopes_and_skip_embeds_and_code` (CI) |
+| REQ-ONT-07 | verified | `promoted_links_respect_heading_scopes_and_skip_embeds_and_code`, `a_promotion_scope_uses_a_default_only_where_nothing_is_written` (CI) |
 | REQ-ONT-08 | verified | `relational_collections_and_nearest_use_declared_predicates_and_schema_binding`, `unavailable_formula_names_are_reported_once_and_evaluate_silently` (CI) |
 | REQ-ONT-09 | verified | `ambiguous_bare_links_and_duplicate_aliases_are_diagnostics`, "uses a collision label while keeping alias insertion intact" in `completion.test.ts` (CI) |
-| REQ-ONT-10 | verified | `schema_disambiguation_ranks_only_completion_candidates`, `alias_suggestion_labels_use_each_candidates_ordered_link_keys` (CI) |
+| REQ-ONT-10 | verified | `schema_disambiguation_ranks_only_completion_candidates`, `alias_suggestion_labels_use_each_candidates_ordered_link_keys`, `a_shared_alias_label_shows_a_number_as_the_note_writes_it` (CI) |
 | REQ-ONT-11 | verified | `link_metrics_exclude_self_edges_and_inferred_rows`, `in_degree_distinct_and_in_edge_count_exclude_self_edges_and_count_occurrences`, `inferred_edges_never_count_in_link_metrics`, `in_degree_is_not_a_formula_name` (CI) |
 | REQ-ONT-12 | verified | `effective_properties_report_the_structural_axis_and_defer_declared_axes` (CI) |
 | REQ-ONT-13 | verified | `relational_collections_and_nearest_use_declared_predicates_and_schema_binding`, `nearest_skips_conflicted_file_roots_and_ignores_block_values` (CI) |
@@ -175,7 +175,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-ONT-25 | waiting | The indexer side is tested; the gate has not been passed |
 | REQ-ONT-26 | verified | `inferred_rows_carry_a_trace_and_are_not_stored_edges`, `the_oracle_derives_symmetric_inverse_and_transitive_edges_without_duplicating_stored_ones` (CI) |
 | REQ-ONT-27 | verified | `a_sub_property_hierarchy_cycle_terminates_and_never_infers_the_predicate_itself`, `property_chain_points_to_derive_edge` (CI) |
-| REQ-ONT-28 | verified | `chain_steps_read_a_caret_as_backward`, `derive_edge_rules_load_in_file_order_and_a_bad_rule_skips_only_itself`, `a_when_guard_lets_a_derive_edge_fire_only_for_sources_it_accepts`, `a_when_guard_must_compile_and_read_only_the_source_notes_properties` (CI) |
+| REQ-ONT-28 | verified | `chain_steps_read_a_caret_as_backward`, `derive_edge_rules_load_in_file_order_and_a_bad_rule_skips_only_itself`, `a_when_guard_lets_a_derive_edge_fire_only_for_sources_it_accepts`, `a_when_guard_must_compile_and_read_only_the_source_notes_properties`, `a_when_guard_reads_number_properties` (CI) |
 | REQ-ONT-29 | verified | `a_breach_of_the_row_limit_yields_nothing_not_a_partial_result` (CI) |
 | REQ-ONT-30 | verified | `an_irreflexive_predicate_flags_a_note_that_relates_to_itself`, `an_asymmetric_predicate_flags_both_directions_of_a_pair`, `a_cycle_warns_by_default_errors_on_request_and_is_silent_when_ignored`, `disjoint_predicates_flag_the_same_pair_in_the_same_direction_once_per_edge` (CI) |
 | REQ-ONT-31 | verified | `qualifier_origin_decides_whether_an_edge_id_is_allowed`, `catalog_qualifiers_survive_an_edge_rebuild_and_markdown_ones_do_not` (CI) |
@@ -198,7 +198,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | ID | State | Evidence |
 | --- | --- | --- |
 | REQ-VUE-01 | verified | `the_expression_limits_match_the_contract`, `a_row_over_the_scan_limit_names_the_row_and_formula`, `reports_cycles_null_errors_and_collection_limits_without_partial_counts` (CI) |
-| REQ-VUE-02 | verified | `query_run_rejects_sql_and_runs_a_typed_view_spec`, `saved_views_filter_sort_group_and_page_without_sending_query_text_from_host`, `expressions_compile_with_stage_3_grammar_and_never_sql` (CI) |
+| REQ-VUE-02 | verified | `query_run_rejects_sql_and_runs_a_typed_view_spec`, `saved_views_filter_sort_group_and_page_without_sending_query_text_from_host`, `expressions_compile_with_stage_3_grammar_and_never_sql`, `a_board_keeps_equal_numbers_in_one_column_wherever_they_come_from` (CI) |
 | REQ-VUE-03 | verified | `date_functions_use_iso_dates`, `today_rules_change_with_the_date_and_report_their_use`, `declared_task_statuses_drive_rollups_diagnostics_and_reload`, `typed_queries_filter_pages_and_evaluate_schema_formulas_and_relations`, `in_degree_distinct_and_in_edge_count_exclude_self_edges_and_count_occurrences` (CI) |
 | REQ-VUE-04 | verified | `diagnostic_count_excludes_formula_diagnostics`, `shape_conditions_exclude_shape_diagnostics_but_formula_counts_include_them` (CI) |
 | REQ-VUE-05 | verified | `loads_valid_views_and_keeps_malformed_specs_as_diagnostics` (CI) |

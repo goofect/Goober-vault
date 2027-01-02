@@ -1845,6 +1845,41 @@ fn general_property_move_changes_note_scope_and_storage_safely() {
 }
 
 #[test]
+fn a_number_from_a_declared_list_of_values_can_be_moved() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
+    fs::write(
+        dir.path().join(".notes-app/schemas/fixture.schema.json"),
+        r#"{"$id":"fixture","x-notes":{"match":[{"folder":"**"}]},"properties":{"level":{"enum":[1,2]}}}"#,
+    )
+    .unwrap();
+    fs::write(dir.path().join("Alpha.md"), "---\nlevel: 1\n---\nEntry.\n").unwrap();
+    let (_index_dir, session, _events) = open(&dir);
+    let block = session.blocks("Alpha.md").unwrap().blocks[0].block.clone();
+    let revision = session.vault().read_note("Alpha.md").unwrap().revision;
+    let outcome = session.move_property_value(crate::metadata::PropertyMoveRequest {
+        source_path: "Alpha.md".into(),
+        source_revision: revision.clone(),
+        source_target: PropertyTarget::File,
+        source_storage: crate::metadata::PropertyStorage::Markdown,
+        source_app_revision: None,
+        destination_path: "Alpha.md".into(),
+        destination_revision: revision,
+        destination_target: PropertyTarget::Block(block.block_id),
+        destination_storage: crate::metadata::PropertyStorage::Markdown,
+        destination_app_revision: None,
+        key: "level".into(),
+    });
+    assert!(
+        matches!(
+            outcome,
+            Ok(crate::metadata::PropertyMoveOutcome::Saved { .. })
+        ),
+        "{outcome:?}"
+    );
+}
+
+#[test]
 fn app_property_move_changes_scope_without_touching_markdown() {
     let dir = tempfile::tempdir().unwrap();
     let original = "Entry.\n";
@@ -4933,6 +4968,100 @@ fn an_external_layout_edit_notifies_the_open_session_for_reload() {
         session.layouts().get("Alpha").unwrap().spec.name.as_deref(),
         Some("Bravo")
     );
+}
+
+/// Makes one new settings file of every kind that is created by name, and returns their paths.
+fn create_settings_files(root: &Path, session: &VaultSession) -> Vec<std::path::PathBuf> {
+    session
+        .save_layout(crate::layouts::LayoutSaveRequest {
+            id: "Alpha".into(),
+            raw: serde_json::json!({ "format": 2, "id": "Alpha", "root": { "tabs": [] } }),
+            expected_hash: None,
+        })
+        .unwrap();
+    let view = serde_json::json!({
+        "id": "item", "name": "Item", "kind": "list", "source": "notes", "fields": []
+    });
+    session
+        .save_saved_view(crate::views::SavedViewSaveRequest {
+            view: serde_json::from_value(view).unwrap(),
+            expected_hash: None,
+        })
+        .unwrap();
+    session
+        .define_type(&item_type("item", TypeMatch::Folder("Items".into())))
+        .unwrap();
+    session
+        .define_relation("linked", &inverse_draft("linked_from"), None)
+        .unwrap();
+    session
+        .concept_add(&NewConcept {
+            new_scheme: Some("Topics".into()),
+            ..new_concept("Entry", "topics", "entry", None)
+        })
+        .unwrap();
+    [
+        "layouts/Alpha.json",
+        "views/item.json",
+        "schemas/item.schema.json",
+        "predicates.json",
+        "schemes/topics.json",
+        "concepts/topics.ndjson",
+    ]
+    .map(|path| root.join(".notes-app").join(path))
+    .into()
+}
+
+#[test]
+fn a_settings_file_the_app_creates_is_not_reported_as_an_outside_change() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join(".notes-app/layouts")).unwrap();
+    let keymap = dir.path().join(".notes-app/keymap.json");
+    fs::write(&keymap, "[]").unwrap();
+    let (_index_dir, session, events) = open(&dir);
+    session.watch().unwrap();
+
+    for path in create_settings_files(dir.path(), &session) {
+        assert!(
+            crate::write_token::is_own_write(&path),
+            "{} looks like someone else's file",
+            path.display()
+        );
+    }
+
+    // Someone else's edit, made last, is the first change the watcher reports.
+    fs::write(&keymap, "[ ]").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        assert!(Instant::now() < deadline, "the outside edit is reported");
+        for event in events
+            .recv_timeout(Duration::from_millis(100))
+            .unwrap_or_default()
+        {
+            match event {
+                VaultEvent::LayoutsChanged => panic!("the app's own layout was reported"),
+                VaultEvent::KeymapChanged => return,
+                _ => {}
+            }
+        }
+    }
+}
+
+#[test]
+fn settings_files_are_created_on_a_disk_without_hard_links() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::write_token::NO_HARD_LINKS.set(true);
+    let (_index_dir, session, _events) = open(&dir);
+    for path in create_settings_files(dir.path(), &session) {
+        assert!(path.is_file(), "{}", path.display());
+    }
+    // A name that is taken is still refused there, and the file in it stays.
+    let path = dir.path().join(".notes-app/views/item.json");
+    let before = fs::read(&path).unwrap();
+    let taken = crate::write_token::write_new_atomic(&path, b"other").unwrap_err();
+    assert_eq!(taken.kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(fs::read(&path).unwrap(), before);
+    crate::write_token::NO_HARD_LINKS.set(false);
 }
 
 #[test]
