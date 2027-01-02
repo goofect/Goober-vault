@@ -1957,12 +1957,13 @@ fn resume_replans_changed_referrer_after_destination_commit() {
 
 /// The usual fixture with the moved block nested between a parent and a sibling.
 fn nested_fixture() -> Fixture {
+    fixture_with_source("- parent\n\t- child ^block-a\n\t- sibling\n")
+}
+
+/// `Source.md` with this text. The block to move is the one with the anchor `block-a`.
+fn fixture_with_source(source: &str) -> Fixture {
     let mut fixture = fixture(false);
-    fs::write(
-        fixture.vault.root().join("Source.md"),
-        "- parent\n\t- child ^block-a\n\t- sibling\n",
-    )
-    .unwrap();
+    fs::write(fixture.vault.root().join("Source.md"), source).unwrap();
     fixture.vault = Vault::open(fixture.vault.root()).unwrap();
     let file = fixture.vault.read_note("Source.md").unwrap();
     let text = file.text().unwrap();
@@ -2125,6 +2126,40 @@ fn an_extraction_into_a_constructor_that_leaves_a_fence_open_is_refused() {
     assert!(matches!(error, Error::UnsafePatch(_)), "{error:?}");
     assert_eq!(note(&fixture, "Source.md"), source);
     assert!(!fixture.vault.root().join("Fresh.md").exists());
+}
+
+/// A link to the anchor would find the template's block instead of the extracted one.
+#[test]
+fn an_extraction_into_a_template_that_has_the_anchor_is_refused() {
+    let plan = |source: &str, skeleton: &str| {
+        let fixture = fixture_with_source(source);
+        plan_block_extract(
+            &fixture.vault,
+            &fixture.catalog,
+            &fixture.index.reader().unwrap(),
+            BlockExtractRequest {
+                source: fixture.source.clone(),
+                destination: "Fresh.md".into(),
+                title: "Fresh".into(),
+                skeleton: skeleton.into(),
+                expected_source: fixture.source_revision.clone(),
+                carry_over: Vec::new(),
+            },
+        )
+        .map(|plan| plan.journal.destination_after)
+    };
+    let heading = "## Part ^block-a\n\nUnder it.\n";
+    for source in [heading, "Text. ^block-a\n"] {
+        let result = plan(source, "From the template. ^block-a\n");
+        assert!(
+            matches!(result, Err(Error::DuplicateAnchor(_))),
+            "{source}: {result:?}"
+        );
+    }
+
+    // The title heading stands for the extracted heading, so there the anchor is the same one.
+    let after = plan(heading, "# Fresh ^block-a\n").unwrap();
+    assert_eq!(after.matches("^block-a").count(), 1, "{after}");
 }
 
 /// A block that has never been moved is named by a provisional handle over the note's

@@ -38,6 +38,19 @@ impl Drop for TestDirectory {
     }
 }
 
+fn copy_directory(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let path = entry.unwrap().path();
+        let target = to.join(path.file_name().unwrap());
+        if path.is_dir() {
+            copy_directory(&path, &target);
+        } else {
+            fs::copy(&path, &target).unwrap();
+        }
+    }
+}
+
 fn arg(value: impl Into<OsString>) -> OsString {
     value.into()
 }
@@ -628,6 +641,95 @@ fn remap_value_updates_an_app_stored_value_and_schema() {
     )
     .unwrap();
     assert_eq!(schema["properties"]["status"]["enum"][0], "paused");
+}
+
+/// One device changed a value while another cleared it. Neither answer may be lost, so every
+/// kind of step leaves the value alone and says so.
+#[test]
+fn a_value_changed_on_one_device_and_cleared_on_another_is_reported_by_every_step() {
+    let temp = TestDirectory::new();
+    let vault = temp.path().join("vault");
+    let app_data = temp.path().join("app-data");
+    fs::create_dir_all(vault.join(".notes-app/migrations")).unwrap();
+    fs::create_dir_all(vault.join(".notes-app/schemas")).unwrap();
+    fs::create_dir_all(&app_data).unwrap();
+    fs::write(vault.join("Alpha.md"), "A neutral entry.\n").unwrap();
+    fs::write(
+        vault.join(".notes-app/schemas/entry.schema.json"),
+        br#"{"$id":"entry","x-notes":{"match":[{"folder":"**"}]},"properties":{"status":{"type":"string","x-notes":{"storage":"app"}}}}"#,
+    )
+    .unwrap();
+    let steps = [
+        (
+            "move",
+            r#"{"change_storage":{"field":"status","from":"app","to":"markdown"}}"#,
+        ),
+        (
+            "remap",
+            r#"{"remap_value":{"field":"status","map":{"active":"paused"}}}"#,
+        ),
+        (
+            "rename",
+            r#"{"rename_field":{"from":"status","to":"state"}}"#,
+        ),
+    ];
+    for (id, step) in steps {
+        fs::write(
+            vault.join(format!(".notes-app/migrations/{id}.json")),
+            format!(r#"{{"id":"{id}","steps":[{step}]}}"#),
+        )
+        .unwrap();
+    }
+    let first = Catalog::open(&vault, &app_data.join("first.json")).unwrap();
+    let note_id = first.ensure_note_identity("Alpha.md").unwrap();
+    let active = serde_json::json!("active");
+    let shared = first
+        .set_app_property(&note_id, "status", active, &[])
+        .unwrap();
+
+    // The second device has the first one's history, then works on its own copy.
+    let other_vault = temp.path().join("other-vault");
+    copy_directory(&vault, &other_vault);
+    let second = Catalog::open(&other_vault, &app_data.join("second.json")).unwrap();
+    first
+        .set_app_property(
+            &note_id,
+            "status",
+            serde_json::json!("later"),
+            &shared.heads,
+        )
+        .unwrap();
+    second
+        .set_app_property(&note_id, "other", serde_json::json!("value"), &[])
+        .unwrap();
+    second
+        .retire_app_property(&note_id, "status", &shared.heads)
+        .unwrap();
+    copy_directory(
+        &other_vault.join(".notes-app/catalog"),
+        &vault.join(".notes-app/catalog"),
+    );
+    let state = Catalog::open_read_only(&vault)
+        .unwrap()
+        .app_property(&note_id, "status");
+    assert!(state.conflicted && !state.present, "{state:?}");
+
+    for (id, _) in steps {
+        let plan = invoke(&[
+            arg("migrate"),
+            vault.as_os_str().to_owned(),
+            arg(id),
+            arg("--data-dir"),
+            app_data.as_os_str().to_owned(),
+        ]);
+        let plan = json(&plan);
+        assert_eq!(
+            plan["skipped"],
+            serde_json::json!([{"path": "Alpha.md", "reason": "catalog_conflict:status"}]),
+            "{id}"
+        );
+        assert_eq!(plan["catalog_changes"], serde_json::json!([]), "{id}");
+    }
 }
 
 #[test]

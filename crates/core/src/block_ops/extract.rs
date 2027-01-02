@@ -8,6 +8,7 @@ use uuid::Uuid;
 use crate::catalog::Catalog;
 use crate::index::{ExtractScopePreview, IndexReader};
 use crate::markdown::{Analysis, Block, analyze, front_matter};
+use crate::metadata::line_table;
 use crate::source_offset::SourceOffsetMap;
 use crate::vault::Vault;
 use crate::{Error, Result};
@@ -22,7 +23,7 @@ use super::note_fs::validate_new_note_path;
 use super::recovery::unique_move_anchor;
 use super::spans::{
     block_fragment, block_span, descendants, hash, line_break_count_at_end, line_ending_text,
-    line_table, require_arrival, require_kept_blocks, require_own_line, select_block,
+    require_arrival, require_kept_blocks, require_own_line, select_block,
 };
 use super::{
     BlockExtractPlan, BlockExtractPlanSummary, BlockExtractRequest, BlockMoveReferrer,
@@ -493,6 +494,18 @@ pub fn plan_block_extract(
     } else {
         skeleton.to_string()
     };
+    // The title heading carries the anchor of a heading. No other block may have it already.
+    let same_anchor = analyze(&rendered_skeleton)
+        .blocks
+        .iter()
+        .filter_map(|block| block.anchor.as_deref())
+        .filter(|found| found.eq_ignore_ascii_case(&anchor))
+        .count();
+    if same_anchor > usize::from(root.kind == "heading") {
+        return Err(Error::DuplicateAnchor(
+            "constructor skeleton already contains this authored anchor".into(),
+        ));
+    }
     let (destination_after, content_start) =
         append_extracted_fragment(&rendered_skeleton, &fragment, newline)?;
     let skeleton_end = rendered_skeleton.len();

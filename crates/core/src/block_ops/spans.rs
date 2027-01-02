@@ -4,6 +4,7 @@ use std::ops::Range;
 
 use crate::catalog::Catalog;
 use crate::markdown::{Analysis, Block, analyze};
+use crate::metadata::line_table;
 use crate::source_offset::{LineTerminator, SourceOffsetMap};
 use crate::{Error, Result};
 
@@ -11,30 +12,6 @@ use super::{BlockMoveDestination, BlockMovePosition, SelectedBlock, structure};
 
 pub(super) fn hash(text: &str) -> String {
     blake3::hash(text.as_bytes()).to_hex().to_string()
-}
-
-pub(super) fn line_table(source: &str) -> Vec<(usize, usize, usize)> {
-    let bytes = source.as_bytes();
-    let mut lines = Vec::new();
-    let mut start = 0;
-    let mut at = 0;
-    while at < bytes.len() {
-        let ending = match bytes[at] {
-            b'\n' => 1,
-            b'\r' if bytes.get(at + 1) == Some(&b'\n') => 2,
-            b'\r' => 1,
-            _ => 0,
-        };
-        if ending == 0 {
-            at += 1;
-            continue;
-        }
-        lines.push((start, at, at + ending));
-        at += ending;
-        start = at;
-    }
-    lines.push((start, source.len(), source.len()));
-    lines
 }
 
 pub(super) fn select_block(

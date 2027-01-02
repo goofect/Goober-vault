@@ -179,7 +179,7 @@ pub(super) fn rename_mapped_terms(
             else {
                 continue;
             };
-            let json = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
+            let json = crate::source_offset::without_bom(&bytes);
             let Ok(value) = serde_json::from_slice::<Value>(json) else {
                 continue;
             };

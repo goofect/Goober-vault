@@ -2,6 +2,19 @@
 
 use super::*;
 
+/// The `$id` a working schema file declares, else the name its file has.
+fn declared_schema_id(bytes: &[u8], path: &Path) -> String {
+    serde_json::from_slice::<Value>(crate::source_offset::without_bom(bytes))
+        .ok()
+        .and_then(|value| value.get("$id").and_then(Value::as_str).map(str::to_owned))
+        .or_else(|| {
+            path.file_stem()
+                .and_then(|stem| stem.to_str())
+                .map(|stem| stem.strip_suffix(".schema").unwrap_or(stem).to_owned())
+        })
+        .unwrap_or_else(|| "schema".into())
+}
+
 /// The current leaf versions, replayed in causal (Lamport) order: each version replaces
 /// the heads it cites as parents. Replay, not "versions nobody cites", because a version
 /// may repeat a known hash: restoring older content, or keeping one branch, must make that
@@ -106,15 +119,7 @@ impl Catalog {
             .into_iter()
             .map(|path| {
                 let bytes = fs::read(&path).map_err(|error| io_error(&path, error))?;
-                let schema_id = serde_json::from_slice::<Value>(&bytes)
-                    .ok()
-                    .and_then(|value| value.get("$id").and_then(Value::as_str).map(str::to_owned))
-                    .or_else(|| {
-                        path.file_stem()
-                            .and_then(|stem| stem.to_str())
-                            .map(|stem| stem.strip_suffix(".schema").unwrap_or(stem).to_owned())
-                    })
-                    .unwrap_or_else(|| "schema".into());
+                let schema_id = declared_schema_id(&bytes, &path);
                 let relative = path
                     .strip_prefix(&self.vault_root)
                     .map_err(|_| Error::Catalog("schema working file escaped the vault".into()))?;
@@ -293,15 +298,7 @@ impl Catalog {
         let mut versions = Vec::new();
         for path in files {
             let bytes = fs::read(&path).map_err(|e| io_error(&path, e))?;
-            let id = serde_json::from_slice::<Value>(&bytes)
-                .ok()
-                .and_then(|v| v.get("$id").and_then(Value::as_str).map(str::to_string))
-                .or_else(|| {
-                    path.file_stem()
-                        .and_then(|s| s.to_str())
-                        .map(|s| s.strip_suffix(".schema").unwrap_or(s).to_string())
-                })
-                .unwrap_or_else(|| "schema".into());
+            let id = declared_schema_id(&bytes, &path);
             versions.push((id, bytes));
         }
         let mut counts = BTreeMap::<&str, usize>::new();
