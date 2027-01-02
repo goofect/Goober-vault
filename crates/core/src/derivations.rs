@@ -1,7 +1,6 @@
 //! Read-only property derivation rules from `.notes-app/rules/*.toml`.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::fs;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -9,7 +8,6 @@ use serde_json::Value;
 use ts_rs::TS;
 
 use crate::formula::FormulaProgram;
-use crate::rules::{RuleFileReadError, read_bounded_rule_text};
 
 #[derive(Debug, Clone)]
 pub struct DerivationRule {
@@ -68,30 +66,6 @@ fn diagnostic(
     }
 }
 
-fn line_at(contents: &str, offset: usize) -> u32 {
-    contents
-        .get(..offset.min(contents.len()))
-        .unwrap_or_default()
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        .saturating_add(1)
-        .try_into()
-        .unwrap_or(u32::MAX)
-}
-
-fn derivation_table_lines(contents: &str) -> Vec<u32> {
-    contents
-        .lines()
-        .enumerate()
-        .filter_map(|(index, line)| {
-            let header = line.trim();
-            (header == "[[derive]]" || header.starts_with("[[derive]] #"))
-                .then(|| u32::try_from(index + 1).unwrap_or(u32::MAX))
-        })
-        .collect()
-}
-
 #[derive(Debug, Clone, Default)]
 pub struct DerivationRegistry {
     pub rules: Vec<DerivationRule>,
@@ -102,95 +76,37 @@ pub struct DerivationRegistry {
 
 impl DerivationRegistry {
     pub fn load(root: &Path) -> Self {
-        let directory = root.join(".notes-app/rules");
-        let entries = match fs::read_dir(&directory) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Self::default(),
-            Err(error) => {
-                return Self {
-                    diagnostics: vec![diagnostic(
-                        Some(".notes-app/rules"),
+        let (files, problems) = crate::rules::read_rule_files(root);
+        let mut registry = Self {
+            diagnostics: problems
+                .into_iter()
+                .map(|problem| {
+                    let path = problem.path.as_deref();
+                    diagnostic(
+                        path,
+                        problem.line,
+                        &problem.code,
+                        problem.message,
                         None,
-                        "rules_unreadable",
-                        format!("Could not read .notes-app/rules: {error}"),
                         None,
-                        None,
-                    )],
-                    ..Self::default()
-                };
-            }
+                    )
+                })
+                .collect(),
+            ..Self::default()
         };
-        let mut paths = entries
-            .filter_map(std::result::Result::ok)
-            .map(|entry| entry.path())
-            .filter(|path| {
-                path.extension()
-                    .is_some_and(|extension| extension == "toml")
-            })
-            .collect::<Vec<_>>();
-        paths.sort();
-
-        let mut registry = Self::default();
         let mut seen_ids = HashSet::new();
         let predicates = crate::predicates::PredicateRegistry::load(root).unwrap_or_default();
-        for path in paths {
-            let relative = path
-                .strip_prefix(root)
-                .unwrap_or(&path)
-                .to_string_lossy()
-                .replace('\\', "/");
-            let contents = match fs::File::open(&path)
-                .map_err(RuleFileReadError::Io)
-                .and_then(|mut file| read_bounded_rule_text(&mut file))
-            {
-                Ok(contents) => contents,
-                Err(RuleFileReadError::TooLarge) => {
-                    registry.diagnostics.push(diagnostic(
-                        Some(&relative),
-                        None,
-                        "rules_size_limit",
-                        format!("{relative} exceeds the 1 MiB rule file limit."),
-                        None,
-                        None,
-                    ));
-                    continue;
-                }
-                Err(RuleFileReadError::Io(error)) => {
-                    registry.diagnostics.push(diagnostic(
-                        Some(&relative),
-                        None,
-                        "rules_unreadable",
-                        format!("Could not read {relative}: {error}"),
-                        None,
-                        None,
-                    ));
-                    continue;
-                }
-            };
-            let document = match toml::from_str::<toml::Value>(&contents) {
-                Ok(document) => document,
-                Err(error) => {
-                    let line = error.span().map(|span| line_at(&contents, span.start));
-                    registry.diagnostics.push(diagnostic(
-                        Some(&relative),
-                        line,
-                        "rules_invalid_toml",
-                        format!("Could not parse {relative}: {error}"),
-                        None,
-                        None,
-                    ));
-                    continue;
-                }
-            };
-            let Some(derives) = document.get("derive").and_then(toml::Value::as_array) else {
+        for file in files {
+            let relative = &file.path;
+            let Some(derives) = file.document.get("derive").and_then(toml::Value::as_array) else {
                 continue;
             };
-            let table_lines = derivation_table_lines(&contents);
+            let table_lines = file.table_lines("derive");
             for (index, declaration) in derives.iter().enumerate() {
                 let line = table_lines.get(index).copied().unwrap_or(1);
                 let Some(table) = declaration.as_table() else {
                     registry.diagnostics.push(diagnostic(
-                        Some(&relative),
+                        Some(relative),
                         Some(line),
                         "derive_invalid_shape",
                         format!("A derivation in {relative} must be a table."),
@@ -204,7 +120,7 @@ impl DerivationRegistry {
                 let set = table.get("set").and_then(toml::Value::as_table);
                 let (Some(id), Some(when), Some(set)) = (id, when, set) else {
                     registry.diagnostics.push(diagnostic(
-                        Some(&relative),
+                        Some(relative),
                         Some(line),
                         "derive_invalid_shape",
                         format!(
@@ -217,7 +133,7 @@ impl DerivationRegistry {
                 };
                 if id.trim().is_empty() || set.is_empty() {
                     registry.diagnostics.push(diagnostic(
-                        Some(&relative),
+                        Some(relative),
                         Some(line),
                         "derive_invalid_shape",
                         format!("Derivation in {relative} needs an ID and at least one value."),
@@ -228,7 +144,7 @@ impl DerivationRegistry {
                 }
                 if !seen_ids.insert(id.to_string()) {
                     registry.diagnostics.push(diagnostic(
-                        Some(&relative),
+                        Some(relative),
                         Some(line),
                         "derive_duplicate_id",
                         format!("Derivation ID '{id}' is declared more than once."),
@@ -241,7 +157,7 @@ impl DerivationRegistry {
                     Ok(program) => program,
                     Err(error) => {
                         registry.diagnostics.push(diagnostic(
-                            Some(&relative),
+                            Some(relative),
                             Some(line),
                             "derive_invalid_expression",
                             format!("Derivation '{id}' could not compile: {error}"),
@@ -259,7 +175,7 @@ impl DerivationRegistry {
                     .collect::<Vec<_>>();
                 if !unavailable_predicates.is_empty() {
                     registry.diagnostics.push(diagnostic(
-                        Some(&relative),
+                        Some(relative),
                         Some(line),
                         "derive_unavailable_name",
                         format!(
@@ -273,7 +189,7 @@ impl DerivationRegistry {
                 }
                 if program.relation_hop_depth() > 2 {
                     registry.diagnostics.push(diagnostic(
-                        Some(&relative),
+                        Some(relative),
                         Some(line),
                         "derive_relation_depth",
                         format!("Derivation '{id}' traverses more than two relation hops."),
@@ -288,7 +204,7 @@ impl DerivationRegistry {
                         Ok(value) => Some((key.clone(), value)),
                         Err(error) => {
                             registry.diagnostics.push(diagnostic(
-                                Some(&relative),
+                                Some(relative),
                                 Some(line),
                                 "derive_invalid_value",
                                 format!(
@@ -476,6 +392,8 @@ fn reaches_rule(
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
 
     #[test]
@@ -579,5 +497,45 @@ mod tests {
         );
         assert_eq!(too_deep.line, Some(5));
         assert_eq!(registry.rules.len(), 0);
+    }
+
+    #[test]
+    fn a_problem_names_its_own_rule_after_a_byte_order_mark_or_a_comment() {
+        let root = tempfile::tempdir().unwrap();
+        let rules = root.path().join(".notes-app/rules");
+        fs::create_dir_all(&rules).unwrap();
+        fs::write(
+            rules.join("10-first.toml"),
+            concat!(
+                "\u{feff}[[derive]]\nid = \"alpha\"\n",
+                "[[derive]]  # two spaces\nid = \"beta\"\n",
+                "[[derive]]# no space\nid = \"gamma\"\n",
+            ),
+        )
+        .unwrap();
+
+        let registry = DerivationRegistry::load(root.path());
+
+        let lines: Vec<_> = registry
+            .diagnostics
+            .iter()
+            .map(|problem| (problem.rule_id.as_deref().unwrap(), problem.line.unwrap()))
+            .collect();
+        assert_eq!(lines, [("alpha", 1), ("beta", 3), ("gamma", 5)]);
+    }
+
+    /// Visual rules read the same folder, so neither may pass over an entry in silence.
+    #[test]
+    fn a_folder_named_like_a_rule_file_is_reported() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir_all(root.path().join(".notes-app/rules/10-first.toml")).unwrap();
+
+        let problems = DerivationRegistry::load(root.path()).diagnostics;
+        assert_eq!(problems.len(), 1);
+        assert_eq!(problems[0].code, "rules_unreadable");
+        assert_eq!(
+            crate::rules::read_rule_files(root.path()).1[0].code,
+            "rules_unreadable"
+        );
     }
 }

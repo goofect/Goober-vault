@@ -167,6 +167,7 @@ fn read_definition_file(path: &Path) -> Result<DefinitionFile> {
     let entries = match bytes.as_deref() {
         None | Some([]) => serde_json::Map::new(),
         Some(bytes) => {
+            let bytes = crate::source_offset::without_bom(bytes);
             // A repeated member would be dropped by a rewrite, so it stops one.
             crate::layouts::check_unique_members(bytes).map_err(unreadable)?;
             let Value::Object(entries) = serde_json::from_slice(bytes).map_err(unreadable)? else {
@@ -369,9 +370,9 @@ impl VaultSession {
 }
 
 impl VaultSession {
-    /// Replaces the definition file's entries, keeping its line endings, provided it is still
-    /// what `file` read. With `refuse_new`, a write that adds a problem is refused. The caller
-    /// holds the save lock.
+    /// Replaces the definition file's entries, keeping its line endings and byte order mark,
+    /// provided it is still what `file` read. With `refuse_new`, a write that adds a problem is
+    /// refused. The caller holds the save lock.
     fn write_relation_entries(
         &self,
         path: &Path,
@@ -386,6 +387,9 @@ impl VaultSession {
         // Keep the file's line endings.
         if previous.windows(2).any(|pair| pair == b"\r\n") {
             text = text.replace('\n', "\r\n");
+        }
+        if crate::source_offset::without_bom(previous).len() < previous.len() {
+            text.insert(0, '\u{feff}');
         }
         let bytes = text.into_bytes();
 

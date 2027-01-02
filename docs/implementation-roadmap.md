@@ -826,7 +826,7 @@ A block move MUST be journaled, and after an interruption MUST offer Finish and 
 
 `block.extract_to_note` MUST create the note through a constructor, keep the `block_id`s of the whole extracted subtree, repair anchor and heading links, and replace the source with `![[New Title]]`.
 
-- **Done when:** `extract_heading_to_new_note_shifts_headings_heals_links_and_keeps_block_ids`, `extracting_a_heading_makes_a_note_beside_the_source_and_leaves_an_embed` pass.
+- **Done when:** `extract_heading_to_new_note_shifts_headings_heals_links_and_keeps_block_ids`, `an_extraction_into_a_template_that_has_the_anchor_is_refused`, `extracting_a_heading_makes_a_note_beside_the_source_and_leaves_an_embed` pass.
 - **Approval:** approved
 - **Detail:** [Patching and moves](spec/patching-and-moves.md#block-moves)
 
@@ -1133,7 +1133,7 @@ A computed null MUST yield nothing, and a schema formula and a rule that give di
 
 A rule that does not compile MUST be reported once on its file, rules in a dependency cycle MUST be disabled without disabling others, and a rule that fails on one note MUST give null and a warning there.
 
-- **Done when:** `rule_compile_errors_are_reported_once_on_the_rule_file_with_a_line`, `disables_only_rules_in_a_dependency_cycle`, `derivation_failures_are_note_warnings_and_summarized_once_per_note` pass.
+- **Done when:** `rule_compile_errors_are_reported_once_on_the_rule_file_with_a_line`, `a_problem_names_its_own_rule_after_a_byte_order_mark_or_a_comment`, `disables_only_rules_in_a_dependency_cycle`, `derivation_failures_are_note_warnings_and_summarized_once_per_note` pass.
 - **Approval:** approved
 - **Detail:** [Properties and schemas](spec/properties-and-schemas.md#computed-properties)
 
@@ -1149,9 +1149,9 @@ A property whose value is a `[[link]]` MUST be stored as a relation under its ow
 
 #### REQ-ONT-02: Saving a relation definition loses nothing
 
-Saving a relation definition MUST change only that relation's answers in `.notes-app/predicates.json`, keeping other entries and unknown keys. A file that changed since it was read, or cannot be read, MUST be left as it is.
+Saving a relation definition MUST change only that relation's answers in `.notes-app/predicates.json`, keeping other entries, unknown keys and a byte order mark. A file that changed since it was read, or cannot be read, MUST be left as it is.
 
-- **Done when:** `defining_a_relation_keeps_other_entries_and_unknown_keys`, `a_hand_edit_made_meanwhile_is_kept` and `an_unreadable_definition_file_is_left_alone` pass.
+- **Done when:** `defining_a_relation_keeps_other_entries_and_unknown_keys`, `editing_a_relation_keeps_the_byte_order_mark`, `a_hand_edit_made_meanwhile_is_kept` and `an_unreadable_definition_file_is_left_alone` pass.
 - **Approval:** approved
 - **Basis:** INV-OPEN-01
 - **Detail:** [Ontology and relations](spec/ontology-and-relations.md#defining-a-relation)
@@ -2123,7 +2123,7 @@ Styling MUST NOT change a Live Preview line height between cursor states.
 
 `[[style]]` rules MUST set only `--rule-*` tokens from a closed list, and an invalid value MUST be reported.
 
-- **Done when:** `style_shapes_targets_keys_and_values_are_closed_and_typed`, `values_must_be_valid_css_for_their_property` pass.
+- **Done when:** `style_shapes_targets_keys_and_values_are_closed_and_typed`, `values_must_be_valid_css_for_their_property`, `a_value_left_open_is_refused` pass.
 - **Approval:** approved
 - **Detail:** [Workbench and styling](spec/workbench-and-styling.md#look)
 
@@ -2660,7 +2660,7 @@ Concurrent patches from one revision MUST give one save and one conflict, withou
 
 A migration MUST apply only the reviewed plan and record its spec hash and outcome, so it runs once across devices.
 
-- **Done when:** `migrations_from_the_app_apply_only_the_reviewed_plan`, `concurrent_apply_processes_record_one_migration_result` pass.
+- **Done when:** `migrations_from_the_app_apply_only_the_reviewed_plan`, `concurrent_apply_processes_record_one_migration_result`, `a_value_changed_on_one_device_and_cleared_on_another_is_reported_by_every_step` pass.
 - **Approval:** approved
 - **Basis:** INV-SAFE-01
 - **Detail:** [Extensions and cli](spec/extensions-and-cli.md#migrations)

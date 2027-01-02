@@ -323,7 +323,7 @@ fn read_spec(vault: &Vault, id: &str) -> Result<(MigrationSpec, String)> {
 }
 
 fn parse_spec(id: &str, bytes: &[u8]) -> Result<(MigrationSpec, String)> {
-    let json = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    let json = crate::source_offset::without_bom(bytes);
     let spec: MigrationSpec = serde_json::from_slice(json)
         .map_err(|error| Error::Catalog(format!("invalid migration spec '{id}': {error}")))?;
     if spec.id != id || spec.steps.is_empty() {
@@ -464,7 +464,7 @@ fn safe_schema_files(root: &Path) -> Result<Vec<SchemaFile>> {
         let relative = format!("{relative_dir}/{name}");
         let (bytes, revision) = read_app_file(root, &relative, Some(MAX_MIGRATION_CONFIG_BYTES))?
             .ok_or_else(|| Error::FileUnavailable(relative.clone()))?;
-        let json = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
+        let json = crate::source_offset::without_bom(&bytes);
         let value = serde_json::from_slice(json).map_err(|error| {
             Error::Catalog(format!("invalid schema file '{relative}': {error}"))
         })?;
@@ -951,11 +951,30 @@ struct MigrationNoteContext<'a> {
     catalog_values: &'a CatalogMigrationValues,
 }
 
-struct StorageStepPlan {
-    source: String,
+#[derive(Default)]
+struct StepPlan {
     actions: Vec<JournalCatalogAction>,
     changes: Vec<MigrationCatalogChange>,
     skipped: Vec<MigrationSkip>,
+}
+
+impl StepPlan {
+    /// Adds a catalog write and its line in the report.
+    fn push(&mut self, action: JournalCatalogAction) {
+        let operation = if action.value.is_some() {
+            "set"
+        } else {
+            "retire"
+        };
+        self.changes.push(MigrationCatalogChange {
+            path: action.path.clone(),
+            target: action.target.clone(),
+            key: action.key.clone(),
+            operation: operation.into(),
+            value: action.value.clone(),
+        });
+        self.actions.push(action);
+    }
 }
 
 fn property_type(value: &Value) -> PropertyType {
@@ -1021,26 +1040,57 @@ fn target_for_property(
         .cloned()
 }
 
-fn migration_catalog_change(
+/// Sets `key` once its note is written, or retires it after every file when `value` is `None`.
+fn catalog_action(
     path: &str,
     scope: &MigrationScope,
+    entity: Option<String>,
     key: &str,
-    operation: &str,
     value: Option<Value>,
-) -> MigrationCatalogChange {
-    MigrationCatalogChange {
+    expected_heads: Vec<String>,
+) -> JournalCatalogAction {
+    JournalCatalogAction {
         path: path.to_string(),
         target: scope.target.clone(),
+        fingerprint: scope.fingerprint.clone(),
+        entity,
         key: key.to_string(),
-        operation: operation.to_string(),
+        phase: if value.is_some() {
+            CatalogPhase::AfterNotes
+        } else {
+            CatalogPhase::AfterFiles
+        },
         value,
+        expected_heads,
+        dependencies: Vec::new(),
+        requires_file: false,
     }
+}
+
+/// Whether devices disagree about a stored value, or the same block has it twice. A value one
+/// device changed and another cleared is not present, but it is a conflict.
+fn catalog_conflict(
+    values: &CatalogMigrationValues,
+    key: &str,
+    scope: &MigrationScope,
+    state: &AppPropertyState,
+) -> bool {
+    state.conflicted
+        || (state.present
+            && values
+                .iter()
+                .filter(|(candidate, candidate_scope, _, _)| {
+                    candidate.key.eq_ignore_ascii_case(key)
+                        && candidate_scope.target == scope.target
+                })
+                .count()
+                > 1)
 }
 
 fn storage_step_plan(
     note: &MigrationNoteContext<'_>,
     change: &ChangeStorage,
-) -> Result<StorageStepPlan> {
+) -> Result<(String, StepPlan)> {
     let analysis = analyze(note.source);
     let markdown = extract_properties(note.source, &analysis, note.block_ids);
     let mut all_properties = markdown.properties.clone();
@@ -1056,37 +1106,21 @@ fn storage_step_plan(
         .iter()
         .find(|(key, _)| key.eq_ignore_ascii_case(&change.field))
     else {
-        return Ok(StorageStepPlan {
-            source: note.source.to_string(),
-            actions: Vec::new(),
-            changes: Vec::new(),
-            skipped: Vec::new(),
-        });
+        return Ok((note.source.to_string(), StepPlan::default()));
     };
     if field.storage != change.from {
-        return Ok(StorageStepPlan {
-            source: note.source.to_string(),
-            actions: Vec::new(),
-            changes: Vec::new(),
-            skipped: Vec::new(),
-        });
+        return Ok((note.source.to_string(), StepPlan::default()));
     }
+    let mut plan = StepPlan::default();
     if field.formula.is_some() {
-        return Ok(StorageStepPlan {
-            source: note.source.to_string(),
-            actions: Vec::new(),
-            changes: Vec::new(),
-            skipped: vec![MigrationSkip {
-                path: note.path.to_string(),
-                reason: format!("derived_field:{}", field_name),
-            }],
+        plan.skipped.push(MigrationSkip {
+            path: note.path.to_string(),
+            reason: format!("derived_field:{}", field_name),
         });
+        return Ok((note.source.to_string(), plan));
     }
 
     let mut out = note.source.to_string();
-    let mut actions = Vec::new();
-    let mut changes = Vec::new();
-    let mut skipped = Vec::new();
     if change.from == "markdown" {
         let matching = markdown
             .properties
@@ -1109,7 +1143,7 @@ fn storage_step_plan(
                     .count()
                     != 1
             {
-                skipped.push(MigrationSkip {
+                plan.skipped.push(MigrationSkip {
                     path: note.path.to_string(),
                     reason: format!("property_conflict:{}", property.key),
                 });
@@ -1129,7 +1163,7 @@ fn storage_step_plan(
                 })
                 .collect::<Vec<_>>();
             if existing_apps.len() > 1 {
-                skipped.push(MigrationSkip {
+                plan.skipped.push(MigrationSkip {
                     path: note.path.to_string(),
                     reason: format!("catalog_conflict:{}", property.key),
                 });
@@ -1156,32 +1190,21 @@ fn storage_step_plan(
             };
             if state.conflicted || (state.present && state.value.as_ref() != Some(&property.value))
             {
-                skipped.push(MigrationSkip {
+                plan.skipped.push(MigrationSkip {
                     path: note.path.to_string(),
                     reason: format!("catalog_conflict:{}", property.key),
                 });
                 continue;
             }
             if !state.present {
-                actions.push(JournalCatalogAction {
-                    path: note.path.to_string(),
-                    target: scope.target.clone(),
-                    fingerprint: scope.fingerprint.clone(),
-                    entity: app_entity
-                        .filter(|entity| !entity.starts_with(crate::catalog::PROVISIONAL_PREFIX)),
-                    key: property.key.clone(),
-                    value: Some(property.value.clone()),
-                    expected_heads: state.heads,
-                    dependencies: Vec::new(),
-                    phase: CatalogPhase::AfterNotes,
-                    requires_file: false,
-                });
-                changes.push(migration_catalog_change(
+                plan.push(catalog_action(
                     note.path,
                     &scope,
+                    app_entity
+                        .filter(|entity| !entity.starts_with(crate::catalog::PROVISIONAL_PREFIX)),
                     &property.key,
-                    "set",
                     Some(property.value.clone()),
+                    state.heads,
                 ));
             }
             out = crate::metadata::migration_property_patch_text(
@@ -1199,24 +1222,8 @@ fn storage_step_plan(
             if !property.key.eq_ignore_ascii_case(field_name) {
                 continue;
             }
-            if note
-                .catalog_values
-                .iter()
-                .filter(|(candidate, candidate_scope, _, _)| {
-                    candidate.key.eq_ignore_ascii_case(&property.key)
-                        && candidate_scope.target == scope.target
-                })
-                .count()
-                > 1
-            {
-                skipped.push(MigrationSkip {
-                    path: note.path.to_string(),
-                    reason: format!("catalog_conflict:{}", property.key),
-                });
-                continue;
-            }
-            if state.conflicted {
-                skipped.push(MigrationSkip {
+            if catalog_conflict(note.catalog_values, &property.key, scope, state) {
+                plan.skipped.push(MigrationSkip {
                     path: note.path.to_string(),
                     reason: format!("catalog_conflict:{}", property.key),
                 });
@@ -1236,7 +1243,7 @@ fn storage_step_plan(
             if crate::metadata::validate_property_placement("markdown", placement, &scope.target)
                 .is_err()
             {
-                skipped.push(MigrationSkip {
+                plan.skipped.push(MigrationSkip {
                     path: note.path.to_string(),
                     reason: format!("unrepresentable_placement:{}", property.key),
                 });
@@ -1251,7 +1258,7 @@ fn storage_step_plan(
                 })
                 .collect::<Vec<_>>();
             if existing.len() > 1 || existing.iter().any(|candidate| candidate.conflicted) {
-                skipped.push(MigrationSkip {
+                plan.skipped.push(MigrationSkip {
                     path: note.path.to_string(),
                     reason: format!("property_conflict:{}", property.key),
                 });
@@ -1261,7 +1268,7 @@ fn storage_step_plan(
                 .first()
                 .is_some_and(|candidate| candidate.value == property.value);
             if !existing.is_empty() && !already_equal {
-                skipped.push(MigrationSkip {
+                plan.skipped.push(MigrationSkip {
                     path: note.path.to_string(),
                     reason: format!("property_conflict:{}", property.key),
                 });
@@ -1278,33 +1285,20 @@ fn storage_step_plan(
                     PropertyPatch::Add(property.value.clone()),
                 )?;
             }
-            actions.push(JournalCatalogAction {
-                path: note.path.to_string(),
-                target: scope.target.clone(),
-                fingerprint: scope.fingerprint.clone(),
-                entity: Some(entity.clone()),
-                key: property.key.clone(),
-                value: None,
-                expected_heads: state.heads.clone(),
-                dependencies: Vec::new(),
-                phase: CatalogPhase::AfterFiles,
+            plan.push(JournalCatalogAction {
                 requires_file: !already_equal,
+                ..catalog_action(
+                    note.path,
+                    scope,
+                    Some(entity.clone()),
+                    &property.key,
+                    None,
+                    state.heads.clone(),
+                )
             });
-            changes.push(migration_catalog_change(
-                note.path,
-                scope,
-                &property.key,
-                "retire",
-                None,
-            ));
         }
     }
-    Ok(StorageStepPlan {
-        source: out,
-        actions,
-        changes,
-        skipped,
-    })
+    Ok((out, plan))
 }
 
 fn app_step_plan(
@@ -1315,11 +1309,7 @@ fn app_step_plan(
     block_ids: &[String],
     catalog_values: &CatalogMigrationValues,
     step: &MigrationStep,
-) -> Result<(
-    Vec<JournalCatalogAction>,
-    Vec<MigrationCatalogChange>,
-    Vec<MigrationSkip>,
-)> {
+) -> Result<StepPlan> {
     let analysis = analyze(source);
     let metadata = extract_properties(source, &analysis, block_ids);
     let mut properties = metadata.properties;
@@ -1354,38 +1344,24 @@ fn app_step_plan(
             None,
             step.split_slot.schema.as_deref(),
         ),
-        _ => return Ok((Vec::new(), Vec::new(), Vec::new())),
+        _ => return Ok(StepPlan::default()),
     };
     if !schema_matches(schema) {
-        return Ok((Vec::new(), Vec::new(), Vec::new()));
+        return Ok(StepPlan::default());
     }
-    let mut actions = Vec::new();
-    let mut changes = Vec::new();
-    let mut skipped = Vec::new();
+    let mut plan = StepPlan::default();
     for (property, scope, state, entity) in catalog_values {
-        if !property.key.eq_ignore_ascii_case(from) || !state.present {
+        if !property.key.eq_ignore_ascii_case(from) {
             continue;
         }
-        if catalog_values
-            .iter()
-            .filter(|(candidate, candidate_scope, _, _)| {
-                candidate.key.eq_ignore_ascii_case(&property.key)
-                    && candidate_scope.target == scope.target
-            })
-            .count()
-            > 1
-        {
-            skipped.push(MigrationSkip {
+        if catalog_conflict(catalog_values, &property.key, scope, state) {
+            plan.skipped.push(MigrationSkip {
                 path: path.to_string(),
                 reason: format!("catalog_conflict:{}", property.key),
             });
             continue;
         }
-        if state.conflicted {
-            skipped.push(MigrationSkip {
-                path: path.to_string(),
-                reason: format!("catalog_conflict:{}", property.key),
-            });
+        if !state.present {
             continue;
         }
         if let Some(to) = to {
@@ -1393,103 +1369,59 @@ fn app_step_plan(
             if destination.conflicted
                 || (destination.present && destination.value.as_ref() != Some(&property.value))
             {
-                skipped.push(MigrationSkip {
+                plan.skipped.push(MigrationSkip {
                     path: path.to_string(),
                     reason: format!("catalog_conflict:{to}"),
                 });
                 continue;
             }
             if !destination.present {
-                actions.push(JournalCatalogAction {
-                    path: path.to_string(),
-                    target: scope.target.clone(),
-                    fingerprint: scope.fingerprint.clone(),
-                    entity: Some(entity.clone()),
-                    key: to.to_string(),
-                    value: Some(property.value.clone()),
-                    expected_heads: destination.heads,
-                    dependencies: Vec::new(),
-                    phase: CatalogPhase::AfterNotes,
-                    requires_file: false,
-                });
-                changes.push(migration_catalog_change(
+                plan.push(catalog_action(
                     path,
                     scope,
+                    Some(entity.clone()),
                     to,
-                    "set",
                     Some(property.value.clone()),
+                    destination.heads,
                 ));
             }
-            actions.push(JournalCatalogAction {
-                path: path.to_string(),
-                target: scope.target.clone(),
-                fingerprint: scope.fingerprint.clone(),
-                entity: Some(entity.clone()),
-                key: property.key.clone(),
-                value: None,
-                expected_heads: state.heads.clone(),
-                dependencies: Vec::new(),
-                phase: CatalogPhase::AfterFiles,
-                requires_file: false,
-            });
-            changes.push(migration_catalog_change(
+            plan.push(catalog_action(
                 path,
                 scope,
+                Some(entity.clone()),
                 &property.key,
-                "retire",
                 None,
+                state.heads.clone(),
             ));
         } else if let MigrationStep::RemapValue(remap) = step
             && let Some(replacement) = remap.remap_value.map.get(&value_key(&property.value))
             && replacement != &property.value
         {
-            actions.push(JournalCatalogAction {
-                path: path.to_string(),
-                target: scope.target.clone(),
-                fingerprint: scope.fingerprint.clone(),
-                entity: Some(entity.clone()),
-                key: property.key.clone(),
-                value: Some(replacement.clone()),
-                expected_heads: state.heads.clone(),
-                dependencies: Vec::new(),
-                phase: CatalogPhase::AfterNotes,
-                requires_file: false,
-            });
-            changes.push(migration_catalog_change(
+            plan.push(catalog_action(
                 path,
                 scope,
+                Some(entity.clone()),
                 &property.key,
-                "set",
                 Some(replacement.clone()),
+                state.heads.clone(),
             ));
         } else if let MigrationStep::SplitSlot(split) = step
             && let Some(value) = property.value.as_str()
         {
             let replacement = split_slot_value(value, &split.split_slot.delimiter);
             if replacement != property.value {
-                actions.push(JournalCatalogAction {
-                    path: path.to_string(),
-                    target: scope.target.clone(),
-                    fingerprint: scope.fingerprint.clone(),
-                    entity: Some(entity.clone()),
-                    key: property.key.clone(),
-                    value: Some(replacement.clone()),
-                    expected_heads: state.heads.clone(),
-                    dependencies: Vec::new(),
-                    phase: CatalogPhase::AfterNotes,
-                    requires_file: false,
-                });
-                changes.push(migration_catalog_change(
+                plan.push(catalog_action(
                     path,
                     scope,
+                    Some(entity.clone()),
                     &property.key,
-                    "set",
                     Some(replacement),
+                    state.heads.clone(),
                 ));
             }
         }
     }
-    Ok((actions, changes, skipped))
+    Ok(plan)
 }
 
 fn diff_patch(before: &str, after: &str) -> Vec<MigrationPatch> {
@@ -1553,7 +1485,7 @@ fn config_changes(root: &Path, spec: &MigrationSpec) -> Result<ConfigChangePlan>
     let predicates = read_app_file(root, predicates_path, Some(MAX_MIGRATION_CONFIG_BYTES))?;
     let mut predicate_doc = predicates
         .map(|(bytes, revision)| {
-            let json = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
+            let json = crate::source_offset::without_bom(&bytes);
             let value = serde_json::from_slice::<Value>(json)
                 .map_err(|error| Error::Catalog(format!("invalid relation file: {error}")))?;
             Ok::<_, Error>((value, bytes, revision, false))
@@ -1712,68 +1644,41 @@ fn build_journal(
         let mut after = source.to_string();
         let plan_result = (|| -> Result<()> {
             for step in &spec.steps {
-                match step {
-                    MigrationStep::ChangeStorage(step) => {
-                        let context = MigrationNoteContext {
-                            registry: &schemas,
-                            catalog,
-                            path: &entry.path,
-                            source: &after,
-                            block_ids: &block_ids,
-                            scopes: &scopes,
-                            catalog_values: &catalog_values,
-                        };
-                        let planned = storage_step_plan(&context, &step.change_storage)?;
-                        after = planned.source;
-                        catalog_actions.extend(planned.actions);
-                        catalog_changes.extend(planned.changes);
-                        skipped.extend(planned.skipped);
-                    }
-                    MigrationStep::SplitSlot(_) => {
-                        let (actions, changes, app_skipped) = app_step_plan(
-                            &schemas,
-                            catalog,
-                            &entry.path,
-                            &after,
-                            &block_ids,
-                            &catalog_values,
-                            step,
-                        )?;
-                        catalog_actions.extend(actions);
-                        catalog_changes.extend(changes);
-                        skipped.extend(app_skipped);
-                        after = apply_note_step(
-                            &schemas,
-                            &entry.path,
-                            &after,
-                            &block_ids,
-                            &catalog_metadata,
-                            step,
-                        )?;
-                    }
-                    _ => {
-                        let (actions, changes, app_skipped) = app_step_plan(
-                            &schemas,
-                            catalog,
-                            &entry.path,
-                            &after,
-                            &block_ids,
-                            &catalog_values,
-                            step,
-                        )?;
-                        catalog_actions.extend(actions);
-                        catalog_changes.extend(changes);
-                        skipped.extend(app_skipped);
-                        after = apply_note_step(
-                            &schemas,
-                            &entry.path,
-                            &after,
-                            &block_ids,
-                            &catalog_metadata,
-                            step,
-                        )?;
-                    }
-                }
+                let planned = if let MigrationStep::ChangeStorage(step) = step {
+                    let context = MigrationNoteContext {
+                        registry: &schemas,
+                        catalog,
+                        path: &entry.path,
+                        source: &after,
+                        block_ids: &block_ids,
+                        scopes: &scopes,
+                        catalog_values: &catalog_values,
+                    };
+                    let (source, planned) = storage_step_plan(&context, &step.change_storage)?;
+                    after = source;
+                    planned
+                } else {
+                    app_step_plan(
+                        &schemas,
+                        catalog,
+                        &entry.path,
+                        &after,
+                        &block_ids,
+                        &catalog_values,
+                        step,
+                    )?
+                };
+                catalog_actions.extend(planned.actions);
+                catalog_changes.extend(planned.changes);
+                skipped.extend(planned.skipped);
+                after = apply_note_step(
+                    &schemas,
+                    &entry.path,
+                    &after,
+                    &block_ids,
+                    &catalog_metadata,
+                    step,
+                )?;
             }
             Ok(())
         })();
@@ -1932,6 +1837,17 @@ fn already_applied(id: &str, spec_hash: &str) -> MigrationReport {
     }
 }
 
+/// The answer for a migration that already ran, unless it ran with a different spec.
+fn recorded(catalog: &Catalog, id: &str, spec_hash: &str) -> Result<Option<MigrationReport>> {
+    match catalog.migration_application(id) {
+        None => Ok(None),
+        Some((hash, _)) if hash == spec_hash => Ok(Some(already_applied(id, spec_hash))),
+        Some(_) => Err(Error::Catalog(format!(
+            "migration '{id}' was already recorded with a different spec"
+        ))),
+    }
+}
+
 fn ensure_real_directory(path: &Path, create: bool) -> Result<()> {
     match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
@@ -2056,13 +1972,8 @@ pub fn plan(vault: &Vault, migration_id: &str, data_path: &Path) -> Result<Migra
     let data_dir = data_dir(vault, data_path)?;
     let (spec, spec_hash) = read_spec(vault, migration_id)?;
     let catalog = Catalog::open_read_only(vault.root())?;
-    if let Some((applied_hash, _)) = catalog.migration_application(migration_id) {
-        if applied_hash != spec_hash {
-            return Err(Error::Catalog(format!(
-                "migration '{migration_id}' was already recorded with a different spec"
-            )));
-        }
-        return Ok(already_applied(migration_id, &spec_hash));
+    if let Some(report) = recorded(&catalog, migration_id, &spec_hash)? {
+        return Ok(report);
     }
     Ok(build_journal(vault, &data_dir, &catalog, &spec, &spec_hash)?.report)
 }
@@ -2292,20 +2203,31 @@ fn run_catalog_phase(
     Ok(())
 }
 
+/// Binds a migrated note's blocks and its own identity to the text it has now.
+fn keep_identities(catalog: &Catalog, change: &JournalFile) -> Result<()> {
+    if change.path.starts_with(".notes-app/") {
+        return Ok(());
+    }
+    crate::metadata::preserve_app_edit_identities(
+        catalog,
+        &change.path,
+        &change.before,
+        &change.after,
+    )?;
+    if catalog.note_identity_for_path(&change.path).is_some() {
+        catalog.update_note_identity_hash(&change.path, &change.after_hash)?;
+    }
+    Ok(())
+}
+
 fn run_journal(
     vault: &Vault,
     data_dir: &Path,
     catalog: &Catalog,
     journal: &MigrationJournal,
 ) -> Result<MigrationReport> {
-    if let Some((hash, _)) = catalog.migration_application(&journal.report.id) {
-        if hash != journal.report.spec_hash {
-            return Err(Error::Catalog(format!(
-                "migration '{}' was already recorded with a different spec",
-                journal.report.id
-            )));
-        }
-        return Ok(already_applied(&journal.report.id, &hash));
+    if let Some(report) = recorded(catalog, &journal.report.id, &journal.report.spec_hash)? {
+        return Ok(report);
     }
     let mut report = journal.report.clone();
     let mut skipped = report.skipped.clone();
@@ -2349,17 +2271,7 @@ fn run_journal(
                 }
             };
         if current.revision.hash == change.after_hash {
-            if !change.path.starts_with(".notes-app/") {
-                crate::metadata::preserve_app_edit_identities(
-                    catalog,
-                    &change.path,
-                    &change.before,
-                    &change.after,
-                )?;
-                if catalog.note_identity_for_path(&change.path).is_some() {
-                    catalog.update_note_identity_hash(&change.path, &change.after_hash)?;
-                }
-            }
+            keep_identities(catalog, change)?;
             applied.push(change.path.clone());
             continue;
         }
@@ -2386,35 +2298,15 @@ fn run_journal(
             &change.before_hash,
             change.before_size,
         ) {
-            Ok(None) => {
-                if !change.path.starts_with(".notes-app/") {
-                    crate::metadata::preserve_app_edit_identities(
-                        catalog,
-                        &change.path,
-                        &change.before,
-                        &change.after,
-                    )?;
-                    if catalog.note_identity_for_path(&change.path).is_some() {
-                        catalog.update_note_identity_hash(&change.path, &change.after_hash)?;
-                    }
-                }
+            Ok(disk)
+                if disk
+                    .as_ref()
+                    .is_none_or(|disk| disk.hash == change.after_hash) =>
+            {
+                keep_identities(catalog, change)?;
                 applied.push(change.path.clone());
             }
-            Ok(Some(disk)) if disk.hash == change.after_hash => {
-                if !change.path.starts_with(".notes-app/") {
-                    crate::metadata::preserve_app_edit_identities(
-                        catalog,
-                        &change.path,
-                        &change.before,
-                        &change.after,
-                    )?;
-                    if catalog.note_identity_for_path(&change.path).is_some() {
-                        catalog.update_note_identity_hash(&change.path, &change.after_hash)?;
-                    }
-                }
-                applied.push(change.path.clone());
-            }
-            Ok(Some(_)) => skipped.push(MigrationSkip {
+            Ok(_) => skipped.push(MigrationSkip {
                 path: change.path.clone(),
                 reason: "revision_conflict".into(),
             }),
@@ -2490,13 +2382,8 @@ pub fn apply(vault: &Vault, migration_id: &str, data_path: &Path) -> Result<Migr
     let data_dir = data_dir(vault, data_path)?;
     let (spec, spec_hash) = read_spec(vault, migration_id)?;
     let read_catalog = Catalog::open_read_only(vault.root())?;
-    if let Some((applied_hash, _)) = read_catalog.migration_application(migration_id) {
-        if applied_hash != spec_hash {
-            return Err(Error::Catalog(format!(
-                "migration '{migration_id}' was already recorded with a different spec"
-            )));
-        }
-        return Ok(already_applied(migration_id, &spec_hash));
+    if let Some(report) = recorded(&read_catalog, migration_id, &spec_hash)? {
+        return Ok(report);
     }
     let store = writable_store(vault, &data_dir)?;
     let journal_dir = store.join("migration-journals");
@@ -2504,13 +2391,8 @@ pub fn apply(vault: &Vault, migration_id: &str, data_path: &Path) -> Result<Migr
     let lock_path = journal_dir.join(format!("{migration_id}.lock"));
     let _migration_lock = acquire_migration_lock(&lock_path)?;
     let read_catalog = Catalog::open_read_only(vault.root())?;
-    if let Some((applied_hash, _)) = read_catalog.migration_application(migration_id) {
-        if applied_hash != spec_hash {
-            return Err(Error::Catalog(format!(
-                "migration '{migration_id}' was already recorded with a different spec"
-            )));
-        }
-        return Ok(already_applied(migration_id, &spec_hash));
+    if let Some(report) = recorded(&read_catalog, migration_id, &spec_hash)? {
+        return Ok(report);
     }
     let journal_path = store
         .join("migration-journals")

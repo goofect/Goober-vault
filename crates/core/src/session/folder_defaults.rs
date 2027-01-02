@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::ordered_json::OrderedValue;
+use crate::source_offset::without_bom;
 
 /// What the readers of both files take. A larger file is not one of them.
 const MAX_BYTES: u64 = 4096;
@@ -53,10 +54,7 @@ impl VaultSession {
             .as_deref()
             .is_some_and(|bytes| bytes.starts_with(BOM));
         let mut value = match &current {
-            Some(bytes) => {
-                serde_json::from_slice(bytes.strip_prefix(BOM).unwrap_or(bytes.as_slice()))
-                    .map_err(|_| refused())?
-            }
+            Some(bytes) => serde_json::from_slice(without_bom(bytes)).map_err(|_| refused())?,
             None => OrderedValue::Object(Vec::new()),
         };
         value
