@@ -1,35 +1,20 @@
-import { createMemo, createResource, createSignal, createEffect, For, on, Show } from "solid-js";
-import { createVirtualizer, defaultRangeExtractor } from "@tanstack/solid-virtual";
-import { errorText, host, type Backlink } from "../../host";
+import { createMemo, For, on, Show } from "solid-js";
+import { host, type Backlink } from "../../host";
 import { openFrom } from "../tabs/tabState";
 import { openNote, state } from "../../state/vault";
-import { onAppearanceChange } from "../../state/appearance";
 import { PanelNotice } from "../states/PanelNotice";
+import { createRowList, rowHeightToken } from "../views/rowList";
 import { LinkLine, lineReader } from "./LinkLine";
+import { linksOf } from "./linksOf";
 import "./backlinks.css";
 
 let nextTreeId = 0;
 
 /** Notes that link here, under the note's text. Read again whenever the index changes. */
 export function Backlinks(props: { path: string }) {
-  let scroller!: HTMLDivElement;
   const treeId = `backlink-tree-${++nextTreeId}`;
   const rowId = (path: string) => `${treeId}-row-${encodeURIComponent(path)}`;
-  const [focusedSource, setFocusedSource] = createSignal<string | null>(null);
-  type Read = { path: string; found: Backlink[]; problem: string | null };
-  const [links, { refetch }] = createResource(
-    () => [props.path, state.indexVersion] as const,
-    async ([path]): Promise<Read> => {
-      try {
-        return { path, found: await host.linkBacklinks(path), problem: null };
-      } catch (error) {
-        return { path, found: [], problem: `Could not read the links: ${errorText(error)}` };
-      }
-    },
-    { initialValue: null as Read | null },
-  );
-  // `.latest` never suspends, so the workspace stays on the page while the links are read.
-  const read = () => (links.latest?.path === props.path ? links.latest : undefined);
+  const { read, refetch } = linksOf(() => props.path, (path) => host.linkBacklinks(path));
   const shown = () => read()?.found;
   const bySource = createMemo(() => {
     const groups = new Map<string, Backlink[]>();
@@ -43,26 +28,13 @@ export function Backlinks(props: { path: string }) {
   });
   // A new reader after every index change, so an edited line is read again.
   const lines = createMemo(on(() => [props.path, state.indexVersion], () => lineReader()));
-  const focusedIndex = createMemo(() => bySource().findIndex(([source]) => source === focusedSource()));
-  // Two lines: the note, and the line in it that links.
-  const rowHeight = () =>
-    2 * (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--row-height")) || 28);
-  const virtual = createVirtualizer({
-    get count() {
-      return bySource().length;
-    },
-    getScrollElement: () => scroller,
-    estimateSize: rowHeight,
-    overscan: 12,
-    getItemKey: (index) => bySource()[index]?.[0] ?? index,
-    rangeExtractor: (range) => {
-      const indexes = defaultRangeExtractor(range);
-      const active = focusedIndex();
-      if (active < 0 || indexes.includes(active)) return indexes;
-      return [...indexes, active].sort((left, right) => left - right);
-    },
+  const list = createRowList({
+    count: () => bySource().length,
+    keyAt: (index) => bySource()[index]?.[0],
+    // Two lines: the note, and the line in it that links.
+    rowHeight: () => 2 * rowHeightToken("--row-height"),
   });
-  onAppearanceChange(() => virtual.measure());
+  const { virtual, scroller, activeKey: focusedSource, activeIndex: focusedIndex } = list;
   const virtualItems = createMemo(() => virtual.getVirtualItems());
   const focusedGroup = createMemo(() => bySource()[focusedIndex()] ?? null);
   const focusedOutsideWindow = createMemo(() => {
@@ -81,40 +53,17 @@ export function Backlinks(props: { path: string }) {
     return `${group[0].replace(/\.md$/i, "")}, ${summary}`;
   };
 
-  createEffect(() => {
-    const groups = bySource();
-    const index = groups.findIndex(([source]) => source === focusedSource());
-    if (!groups.length) {
-      if (focusedSource() !== null) setFocusedSource(null);
-      return;
-    }
-    if (index < 0) setFocusedSource(groups[0][0]);
-    virtual.scrollToIndex(index < 0 ? 0 : index, { align: "auto" });
-  });
-
   function openAt(index: number, event?: MouseEvent | KeyboardEvent) {
     const group = bySource()[index];
     if (!group) return;
-    setFocusedSource(group[0]);
-    scroller.focus();
+    list.setActiveKey(group[0]);
+    scroller()?.focus();
     void openFrom(event, () => openNote(group[0], group[1][0].line));
   }
 
   function onKeyDown(event: KeyboardEvent) {
-    const groups = bySource();
-    if (!groups.length) return;
-    const index = Math.max(0, focusedIndex());
-    let next = index;
-    switch (event.key) {
-      case "ArrowDown": next = Math.min(groups.length - 1, index + 1); break;
-      case "ArrowUp": next = Math.max(0, index - 1); break;
-      case "Home": next = 0; break;
-      case "End": next = groups.length - 1; break;
-      case "Enter":
-      case " ": openAt(index, event); break;
-      default: return;
-    }
-    if (event.key !== "Enter" && event.key !== " ") setFocusedSource(groups[next][0]);
+    if (!bySource().length || list.moveByKey(event) || (event.key !== "Enter" && event.key !== " ")) return;
+    openAt(Math.max(0, focusedIndex()), event);
     event.preventDefault();
   }
 
@@ -131,7 +80,7 @@ export function Backlinks(props: { path: string }) {
       <div
         class="backlinks-scroll"
         hidden={!!shown() && !bySource().length}
-        ref={scroller}
+        ref={list.attach}
         role="tree"
         aria-label="Backlink sources"
         aria-activedescendant={focusedIndex() >= 0 ? rowId(focusedSource()!) : undefined}

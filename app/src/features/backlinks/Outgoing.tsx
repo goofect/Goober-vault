@@ -1,12 +1,13 @@
 // The notes the open note links to, with the ones that don't exist yet marked (REQ-VUE-30).
 
-import { createMemo, createResource, For, Show } from "solid-js";
-import { errorText, host, type OutgoingLink } from "../../host";
+import { createMemo, For, Show } from "solid-js";
+import { host, type OutgoingLink } from "../../host";
 import { followLink, isRelativeLink, openNote, state } from "../../state/vault";
 import { openConstructorCreation } from "../constructors/actions";
 import { NewNoteIcon } from "../icons";
 import { PanelNotice } from "../states/PanelNotice";
 import { folderName } from "../views/viewField";
+import { linksOf } from "./linksOf";
 import "./backlinks.css";
 
 const noteName = (path: string) => path.split("/").pop()!.replace(/\.md$/i, "");
@@ -21,20 +22,7 @@ function open(link: OutgoingLink) {
 }
 
 export function Outgoing(props: { path: string }) {
-  type Read = { path: string; found: OutgoingLink[]; problem: string | null };
-  const [links, { refetch }] = createResource(
-    () => [props.path, state.indexVersion] as const,
-    async ([path]): Promise<Read> => {
-      try {
-        return { path, found: await host.linkOutgoing(path), problem: null };
-      } catch (error) {
-        return { path, found: [], problem: `Could not read the links: ${errorText(error)}` };
-      }
-    },
-    { initialValue: null as Read | null },
-  );
-  // `.latest` never suspends, so the panel stays on the page while the links are read.
-  const read = () => (links.latest?.path === props.path ? links.latest : undefined);
+  const { read, refetch } = linksOf(() => props.path, (path) => host.linkOutgoing(path));
   // One row for each note, however often it is linked.
   const notes = createMemo(() => {
     const found = new Map<string, OutgoingLink>();

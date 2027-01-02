@@ -1,9 +1,8 @@
-import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack, onMount } from "solid-js";
-import { createVirtualizer, defaultRangeExtractor } from "@tanstack/solid-virtual";
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack } from "solid-js";
 import { host, type InferredEdgeRow, type QueryRow, type SavedViewEdge, type SavedViewSpec } from "../../host";
-import { onAppearanceChange } from "../../state/appearance";
 import { ruleStyleTags, ruleStyleVariables } from "../rules";
 import { setState, state } from "../../state/vault";
+import { createRowList, rowHeightToken } from "./rowList";
 import { besideName, fieldLabel, fieldValue, fileName, folderName } from "./viewField";
 import { PanelNotice } from "../states/PanelNotice";
 
@@ -196,13 +195,8 @@ export function QueryTree(props: {
   wholeWhenUnrelated?: boolean;
   onOpenEntry?: (row: QueryRow, event?: MouseEvent | KeyboardEvent) => void;
 }) {
-  // A signal, so the virtualizer moves to each new scroller: it comes and goes with the rows.
-  // Set once mounted: before that the element belongs to no window and cannot be observed.
-  const [scroller, setScroller] = createSignal<HTMLDivElement>();
   const treeId = `query-tree-${++nextTreeId}`;
-  const [activeEntityId, setActiveEntityId] = createSignal<string | null>(null);
   const [collapsed, setCollapsed] = createSignal<ReadonlySet<string>>(new Set());
-  let lastFocusedIndex = 0;
 
   // Inferred relations are an opt-in layer: the switch shows only when the vault has some
   // for this view's predicate, and a stored edge always wins over an inferred one.
@@ -238,27 +232,16 @@ export function QueryTree(props: {
   ]);
   const branches = createMemo(() => treeBranches(props.rows, edges(), props.view, props.focusedNote, inferredRows(), props.wholeWhenUnrelated));
   const visibleNodes = createMemo(() => flattenVisible(branches(), collapsed()));
-  const focusedIndex = createMemo(() =>
-    activeEntityId() === null ? -1 : visibleNodes().findIndex((node) => node.row.entity_id === activeEntityId()),
-  );
+  const list = createRowList({
+    count: () => visibleNodes().length,
+    keyAt: (index) => visibleNodes()[index]?.row.entity_id,
+    rowHeight: () => rowHeightToken("--tree-row-height"),
+    overscan: 10,
+  });
+  const { virtual, scroller, activeKey: activeEntityId, setActiveKey: setActiveEntityId, moveTo } = list;
   const activeOptionId = createMemo(() =>
     activeEntityId() ? `${treeId}-item-${encodeURIComponent(activeEntityId()!)}` : undefined,
   );
-  const rowHeight = () => Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--tree-row-height"));
-  const virtual = createVirtualizer({
-    get count() { return visibleNodes().length; },
-    getScrollElement: () => scroller() ?? null,
-    estimateSize: rowHeight,
-    overscan: 10,
-    getItemKey: (index) => visibleNodes()[index]?.row.entity_id ?? index,
-    rangeExtractor: (range) => {
-      const indexes = defaultRangeExtractor(range);
-      const active = focusedIndex();
-      if (active < 0 || indexes.includes(active)) return indexes;
-      return [...indexes, active].sort((left, right) => left - right);
-    },
-  });
-  onAppearanceChange(() => virtual.measure());
   const virtualItems = createMemo(() =>
     virtual.getVirtualItems().filter((item) => item.index < visibleNodes().length),
   );
@@ -282,34 +265,8 @@ export function QueryTree(props: {
     }
   });
 
-  createEffect(() => {
-    const nodes = visibleNodes();
-    const active = activeEntityId();
-    if (!nodes.length) {
-      if (active !== null) setActiveEntityId(null);
-      lastFocusedIndex = 0;
-      return;
-    }
-    const index = active === null ? -1 : nodes.findIndex((node) => node.row.entity_id === active);
-    if (index < 0) {
-      const nextIndex = Math.min(lastFocusedIndex, nodes.length - 1);
-      setActiveEntityId(nodes[nextIndex].row.entity_id);
-      lastFocusedIndex = nextIndex;
-      return;
-    }
-    lastFocusedIndex = index;
-  });
-
   function itemId(row: QueryRow) {
     return `${treeId}-item-${encodeURIComponent(row.entity_id)}`;
-  }
-
-  function moveFocus(index: number) {
-    const node = visibleNodes()[index];
-    if (!node) return;
-    setActiveEntityId(node.row.entity_id);
-    // Only a move by the person scrolls: rows read again leave the view where it is.
-    virtual.scrollToIndex(index, { align: "auto" });
   }
 
   function toggleCollapsed(entityId: string) {
@@ -323,19 +280,15 @@ export function QueryTree(props: {
 
   function onKeyDown(event: KeyboardEvent) {
     const nodes = visibleNodes();
-    if (!nodes.length) return;
-    const index = Math.max(0, focusedIndex());
+    if (!nodes.length || list.moveByKey(event)) return;
+    const index = Math.max(0, list.activeIndex());
     const current = nodes[index];
     switch (event.key) {
-      case "ArrowDown": moveFocus(Math.min(nodes.length - 1, index + 1)); break;
-      case "ArrowUp": moveFocus(Math.max(0, index - 1)); break;
-      case "Home": moveFocus(0); break;
-      case "End": moveFocus(nodes.length - 1); break;
       case "ArrowRight":
         if (current.hasChildren && collapsed().has(current.row.entity_id)) {
           toggleCollapsed(current.row.entity_id);
         } else if (current.hasChildren) {
-          moveFocus(index + 1);
+          moveTo(index + 1);
         }
         break;
       case "ArrowLeft":
@@ -343,7 +296,7 @@ export function QueryTree(props: {
           toggleCollapsed(current.row.entity_id);
         } else if (current.parent) {
           const parent = nodes.findIndex((node) => node.row.note === current.parent);
-          if (parent >= 0) moveFocus(parent);
+          if (parent >= 0) moveTo(parent);
         }
         break;
       case "Enter":
@@ -384,7 +337,7 @@ export function QueryTree(props: {
       </Show>
       <Show when={status()} fallback={
         <div
-          ref={(element) => onMount(() => setScroller(element))}
+          ref={list.attach}
           class="query-tree-scroll"
           role="tree"
           aria-label={props.view.name}

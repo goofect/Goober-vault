@@ -1743,9 +1743,9 @@ A list row, tree row or board card MUST NOT repeat the note's name, and shows it
 
 #### REQ-VUE-27: A linking note shows the line that links
 
-Each note in the links list MUST show the first line in it that links here, without its Markdown brackets, with the linked name marked. When no note links here the list MUST take no room and no focus, and a click on the blank page under a note's text MUST put the cursor at the end of the text.
+Each note in the links list MUST show the first line in it that links here, without its Markdown brackets, with the linked name marked. When no note links here the list MUST take no room and no focus, and a click on the blank page under a note's text MUST put the cursor at the end of the text. When the links are read again the list MUST stay where it was scrolled.
 
-- **Done when:** The tests "shows the line that links, with the link marked, reading each note once", "keeps an explicit empty state when no source links are present" and "puts the cursor at the end of the text on a click below it, but not beside it" pass.
+- **Done when:** The tests "shows the line that links, with the link marked, reading each note once", "stays where it was scrolled when the index changes, and follows the arrow keys", "keeps an explicit empty state when no source links are present" and "puts the cursor at the end of the text on a click below it, but not beside it" pass.
 - **Approval:** provisional
 - **Detail:** [Queries and views](spec/queries-and-views.md#linking-notes)
 
