@@ -6,11 +6,12 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::arrange::{parse_layout_line, valid_line_color};
+use super::forms::has_form;
 use super::motion::parse_motion;
 use super::{
-    LayoutButton, LayoutDiagnostic, LayoutMenuList, LayoutNode, LayoutOrnament, LayoutPanelEntry,
-    LayoutPanelTarget, LayoutPictureFit, LayoutStatus, LayoutStatusItem, LayoutStatusPart,
-    LayoutStatusPlace, NotePropertiesPlace,
+    LayoutButton, LayoutDiagnostic, LayoutLabelValue, LayoutMenuList, LayoutNode, LayoutOrnament,
+    LayoutPanelEntry, LayoutPanelTarget, LayoutPictureFit, LayoutPieceForm, LayoutStatus,
+    LayoutStatusItem, LayoutStatusPart, LayoutStatusPlace, NotePropertiesPlace,
 };
 
 pub(super) fn parse_panel(
@@ -135,6 +136,22 @@ pub(super) fn parse_panel(
             Some(_) => None,
         }
     };
+    let words = |key: &str| -> Option<String> {
+        match object.get(key) {
+            None => Some(String::new()),
+            Some(Value::String(text)) => Some(text.clone()),
+            Some(_) => None,
+        }
+    };
+    let form = || -> Option<Option<LayoutPieceForm>> {
+        match object.get("form") {
+            None => Some(None),
+            Some(form) => LayoutPieceForm::deserialize(form)
+                .ok()
+                .filter(|form| has_form(kind, *form))
+                .map(Some),
+        }
+    };
     let raw = raw.clone();
 
     match kind {
@@ -155,25 +172,39 @@ pub(super) fn parse_panel(
                 raw,
             }
         }
-        "diagnostics" | "search" | "tags" | "outline" | "links" | "relations" | "trash" => {
+        "diagnostics" | "search" | "tags" | "outline" | "links" | "relations" | "trash"
+        | "path" | "surface" => {
             if ["source", "scope", "follow_focus", "target", "view"]
                 .iter()
                 .any(|field| object.contains_key(*field))
             {
                 return binding_invalid();
             }
+            let Some(form) = form() else {
+                return binding_invalid();
+            };
             match kind {
                 "diagnostics" => LayoutPanelEntry::Diagnostics { id, name, raw },
-                "search" => LayoutPanelEntry::Search { id, name, raw },
+                "search" => LayoutPanelEntry::Search {
+                    id,
+                    name,
+                    form,
+                    raw,
+                },
                 "tags" => LayoutPanelEntry::Tags { id, name, raw },
                 "outline" => LayoutPanelEntry::Outline { id, name, raw },
                 "links" => LayoutPanelEntry::Links { id, name, raw },
                 "relations" => LayoutPanelEntry::Relations { id, name, raw },
                 "trash" => LayoutPanelEntry::Trash { id, name, raw },
+                "path" => LayoutPanelEntry::Path { id, name, raw },
+                "surface" => LayoutPanelEntry::Surface { id, name, raw },
                 _ => unreachable!(),
             }
         }
         "buttons" => {
+            let Some(form) = form() else {
+                return binding_invalid();
+            };
             let items = match object.get("items") {
                 None => Vec::new(),
                 Some(Value::Array(items)) => read_buttons(items, path, "items", diagnostics),
@@ -183,6 +214,7 @@ pub(super) fn parse_panel(
                 id,
                 name,
                 items,
+                form,
                 raw,
             }
         }
@@ -256,6 +288,46 @@ pub(super) fn parse_panel(
                 ornament,
                 color,
                 motion: parse_motion(object, path, diagnostics),
+                raw,
+            }
+        }
+        "label" => {
+            let (Some(text), Some(property), Some(form)) =
+                (words("text"), words("property"), form())
+            else {
+                return binding_invalid();
+            };
+            let value = match object.get("value").map(LayoutLabelValue::deserialize) {
+                None => None,
+                Some(Ok(value)) => Some(value),
+                Some(Err(_)) => return binding_invalid(),
+            };
+            LayoutPanelEntry::Label {
+                id,
+                name,
+                text,
+                value,
+                property: Some(property.trim().to_string()).filter(|key| !key.is_empty()),
+                form,
+                motion: parse_motion(object, path, diagnostics),
+                raw,
+            }
+        }
+        "property" => {
+            let (Some(property), Some(form)) = (words("property"), form()) else {
+                return binding_invalid();
+            };
+            let options = match object.get("options").map(Vec::<String>::deserialize) {
+                None => Vec::new(),
+                Some(Ok(options)) => options,
+                Some(Err(_)) => return binding_invalid(),
+            };
+            LayoutPanelEntry::Property {
+                id,
+                name,
+                property: property.trim().to_string(),
+                form,
+                options,
                 raw,
             }
         }
@@ -641,6 +713,10 @@ fn read_either(item: &Value) -> Option<LayoutButton> {
         label: text("label")?,
         command: text("command")?,
         layout: text("layout")?,
+        note: match item.get("note") {
+            None => None,
+            Some(note) => Some(note.as_str()?.trim().to_string()),
+        },
         menu: match item.get("menu") {
             None => None,
             Some(Value::Array(entries)) => {
@@ -661,6 +737,7 @@ fn read_either(item: &Value) -> Option<LayoutButton> {
     let does = [
         button.command.is_some(),
         button.layout.is_some(),
+        button.note.is_some(),
         button.menu.is_some(),
         button.list.is_some(),
     ];
@@ -689,6 +766,10 @@ pub(super) fn panel_label(kind: &str) -> Option<&'static str> {
         "picture" => Some("Picture"),
         "line" => Some("Line"),
         "ornament" => Some("Ornament"),
+        "label" => Some("Label"),
+        "property" => Some("Property"),
+        "path" => Some("Path"),
+        "surface" => Some("Surface"),
         "canvas" => Some("Canvas"),
         _ => None,
     }

@@ -10,6 +10,7 @@ use ts_rs::TS;
 mod arrange;
 mod directory;
 mod edit;
+mod forms;
 mod motion;
 mod ordered;
 mod parse;
@@ -19,6 +20,7 @@ mod tree_edits;
 
 pub(crate) use directory::{ensure_app_directory, ensure_layout_directory, layout_directory};
 pub use edit::{apply_layout_edit, apply_layout_maker_edit, validate_layout_text};
+pub use forms::{LayoutLabelValue, LayoutOrnament, LayoutPieceForm};
 pub use motion::{
     LayoutMotion, LayoutMotionChange, LayoutMotionEase, LayoutMotionMark, LayoutMotionMarkPlace,
     LayoutMotionOrder, LayoutMotionParts, LayoutMotionPath, LayoutMotionPathShape,
@@ -263,16 +265,6 @@ pub enum LayoutPictureFit {
     Contain,
     /// It fills the space, and what does not fit is cut off.
     Cover,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "kebab-case")]
-pub enum LayoutOrnament {
-    Burst,
-    Sparkle,
-    Curl,
-    Dots,
-    Arch,
 }
 
 /// The corner of the window a floating piece is measured from.
@@ -532,6 +524,10 @@ pub enum LayoutPanelEntry {
     Search {
         id: String,
         name: String,
+        /// `field`: the box alone, with what it finds under it while it is used.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        form: Option<LayoutPieceForm>,
         #[ts(type = "unknown")]
         raw: Value,
     },
@@ -570,6 +566,10 @@ pub enum LayoutPanelEntry {
         id: String,
         name: String,
         items: Vec<LayoutButton>,
+        /// How they are drawn: `filled`, `toggle`, `switch`, `link` or `bar`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        form: Option<LayoutPieceForm>,
         #[ts(type = "unknown")]
         raw: Value,
     },
@@ -633,6 +633,60 @@ pub enum LayoutPanelEntry {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         motion: Option<LayoutMotion>,
+        #[ts(type = "unknown")]
+        raw: Value,
+    },
+    /// A few words with something the app knows in them (REQ-WRK-73).
+    Label {
+        id: String,
+        name: String,
+        /// `{}` in it stands for the value. Without any, the value shows with its own words.
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        value: Option<LayoutLabelValue>,
+        /// Which property, where the value is one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        property: Option<String>,
+        /// `badge`, or plain words.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        form: Option<LayoutPieceForm>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        motion: Option<LayoutMotion>,
+        #[ts(type = "unknown")]
+        raw: Value,
+    },
+    /// One property of the open note. Empty until one is named.
+    Property {
+        id: String,
+        name: String,
+        property: String,
+        /// The box of a property that no type declares: `text`, `number`, `date`, `select` or
+        /// `checkbox`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        form: Option<LayoutPieceForm>,
+        /// What a `select` offers.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[ts(optional, as = "Option<Vec<String>>")]
+        options: Vec<String>,
+        #[ts(type = "unknown")]
+        raw: Value,
+    },
+    /// The folders the open note is in, and its name.
+    Path {
+        id: String,
+        name: String,
+        #[ts(type = "unknown")]
+        raw: Value,
+    },
+    /// An empty card, for other pieces to stand on.
+    Surface {
+        id: String,
+        name: String,
         #[ts(type = "unknown")]
         raw: Value,
     },
@@ -734,7 +788,7 @@ pub enum LayoutMenuList {
 }
 
 /// One button, or one entry of a button's menu. It holds exactly one of a command ID, a layout
-/// ID, a menu and a list. A menu is only for a button and a list only for an entry, so menus do
+/// ID, a note, a menu and a list. A menu is only for a button and a list only for an entry, so menus do
 /// not nest. Whether what it names exists is for the UI to say, since only it knows every command.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct LayoutButton {
@@ -747,6 +801,10 @@ pub struct LayoutButton {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub layout: Option<String>,
+    /// A note, as a link in a note would name it. Empty until one is chosen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub note: Option<String>,
     /// What pressing the button offers, in order.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -791,6 +849,10 @@ impl LayoutPanelEntry {
             Self::Picture { .. } => "picture",
             Self::Line { .. } => "line",
             Self::Ornament { .. } => "ornament",
+            Self::Surface { .. } => "surface",
+            Self::Path { .. } => "path",
+            Self::Property { .. } => "property",
+            Self::Label { .. } => "label",
             Self::Editor { .. } => "editor",
             Self::Record { .. } => "record",
             Self::List { .. } => "list",
@@ -818,6 +880,10 @@ impl LayoutPanelEntry {
             | Self::Picture { id, .. }
             | Self::Line { id, .. }
             | Self::Ornament { id, .. }
+            | Self::Surface { id, .. }
+            | Self::Path { id, .. }
+            | Self::Property { id, .. }
+            | Self::Label { id, .. }
             | Self::Editor { id, .. }
             | Self::Record { id, .. }
             | Self::List { id, .. }
@@ -845,6 +911,10 @@ impl LayoutPanelEntry {
             | Self::Picture { name, .. }
             | Self::Line { name, .. }
             | Self::Ornament { name, .. }
+            | Self::Surface { name, .. }
+            | Self::Path { name, .. }
+            | Self::Property { name, .. }
+            | Self::Label { name, .. }
             | Self::Editor { name, .. }
             | Self::Record { name, .. }
             | Self::List { name, .. }
@@ -872,6 +942,10 @@ impl LayoutPanelEntry {
             | Self::Picture { raw, .. }
             | Self::Line { raw, .. }
             | Self::Ornament { raw, .. }
+            | Self::Surface { raw, .. }
+            | Self::Path { raw, .. }
+            | Self::Property { raw, .. }
+            | Self::Label { raw, .. }
             | Self::Editor { raw, .. }
             | Self::Record { raw, .. }
             | Self::List { raw, .. }
@@ -922,6 +996,10 @@ impl LayoutPanelEntry {
             | Self::Picture { name, .. }
             | Self::Line { name, .. }
             | Self::Ornament { name, .. }
+            | Self::Surface { name, .. }
+            | Self::Path { name, .. }
+            | Self::Property { name, .. }
+            | Self::Label { name, .. }
             | Self::Editor { name, .. }
             | Self::Record { name, .. }
             | Self::List { name, .. }

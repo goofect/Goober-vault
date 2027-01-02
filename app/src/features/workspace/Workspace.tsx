@@ -11,7 +11,7 @@ import { state } from "../../state/vault";
 import { arrangeOpen } from "../arrange/arrangeState";
 import { publishDeviceDockSizes, publishDeviceKeptSizes, publishDeviceSplitWeights, publishWorkbenchSize } from "./deviceSplitWeights";
 import { FALLBACK_LAYOUT_KEY } from "./fallbackLayout";
-import { filledSpace } from "./filledSpace";
+import { filledSpace, setSideShown } from "./filledSpace";
 import { FloatingPieces } from "./FloatingPieces";
 import { activeLayout } from "./layoutSetting";
 import { bringPanelForward } from "./panelsOnScreen";
@@ -119,6 +119,7 @@ export function Workspace() {
     shell: shellElement, saved, dockAreas, declaredDockAreas, shellDimensions, mainAreaVisible, setProblemsShown,
     setKeptSize: spaces.setKeptSize,
   });
+  createEffect(() => setSideShown(Object.fromEntries(dockAreas().map(({ dock }) => [dock.side, !docks.isDockFolded(state.activeLayoutId ?? FALLBACK_LAYOUT_KEY, dock.id)]))));
   const writes = createLayoutWrites({
     saved, spaces, panels, applied, timing, areaApis, declaredDockAreas, shellDimensions, shapeOf,
   });

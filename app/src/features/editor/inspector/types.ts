@@ -1,5 +1,5 @@
 import type { Setter } from "solid-js";
-import type { PropertyInspector as PropertyInspectorData, PropertyMoveOutcome, PropertyMoveRequest, PropertyPatch, PropertyTarget } from "../../../host";
+import type { LayoutPieceForm, PropertyInspector as PropertyInspectorData, PropertyMoveOutcome, PropertyMoveRequest, PropertyPatch, PropertyTarget } from "../../../host";
 import type { PaneDiagnostic } from "../paneDiagnostics";
 import type { AppPart } from "../session";
 
@@ -18,6 +18,8 @@ export interface Props {
   onEditInSource?: () => void;
   /** The keys in the order the note holds them. Rows that no type declares follow it. */
   keyOrder?: () => string[];
+  /** One property and nothing else. Where no type declares it, `form` says which box it has. */
+  only?: { key: string; form?: LayoutPieceForm; options: readonly string[] };
   /** In a note: what comes from elsewhere starts folded. */
   compact?: boolean;
   /** Each part scrolls by itself, so one that holds only words is a stop for the Tab key. */

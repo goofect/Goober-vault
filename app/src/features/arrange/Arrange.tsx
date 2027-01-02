@@ -1187,7 +1187,7 @@ function drawn({ items: [item, more] }: Float) {
   return kind === "picture" && image ? <PicturePiece image={String(image)} cover={fit === "cover"} /> : null;
 }
 
-const WORDS = new Set(["heading", "text"]);
+const WORDS = new Set(["heading", "text", "label"]);
 /** The first thing in a space that can move. */
 const movesIn = (what: { items: readonly Item[] }) => what.items.find(({ panel }) => WORDS.has(String(panel.kind)) || ["picture", "line", "ornament"].includes(String(panel.kind)));
 const holds = (what: { items: readonly Item[] }) => what.items.length > 0;

@@ -7,6 +7,7 @@ import { followedNote } from "../editor/followed";
 import { editorSessionFor, focusEditorForNote, holdEditorSession } from "../editor/registry";
 import { viewAt } from "../editor/viewAt";
 import { showPropertiesOf, type ShownPlace } from "../editor/shownProperties";
+import type { Props as InspectorProps } from "../editor/inspector/types";
 import { PropertyInspector } from "../editor/PropertyInspector";
 import { OverlaySections } from "./OverlaySections";
 import { paneDiagnosticCounts, type PaneDiagnostic } from "../editor/paneDiagnostics";
@@ -24,7 +25,9 @@ function unavailableForEdit(kind: string | undefined): boolean {
 /** The properties of a note. As a panel they follow the last focused editor's
  *  note. With a `place` they are part of a note, always that note's own: the card that a button
  *  opens, boxes above or below its text, or a strip along its bottom. */
-export function RecordPanel(props: { path?: string; target?: PropertyTarget; place?: ShownPlace; onClose?: () => void } = {}) {
+export function RecordPanel(props: { path?: string; target?: PropertyTarget; place?: ShownPlace; onClose?: () => void;
+  /** One property and nothing else, as a piece of the layout. */
+  only?: InspectorProps["only"] } = {}) {
   const inNote = () => props.place !== undefined;
   const [diagnostics, setDiagnostics] = createSignal<PaneDiagnostic[]>([]);
   const path = () => props.path ?? followedNote();
@@ -46,7 +49,7 @@ export function RecordPanel(props: { path?: string; target?: PropertyTarget; pla
   const [seen, setSeen] = createSignal(false);
   let panel!: HTMLElement;
   onMount(() => {
-    if (inNote() || typeof IntersectionObserver !== "function") return;
+    if (inNote() || props.only || typeof IntersectionObserver !== "function") return;
     const observer = new IntersectionObserver((entries) => setSeen(entries.at(-1)!.isIntersecting));
     observer.observe(panel);
     onCleanup(() => observer.disconnect());
@@ -87,9 +90,10 @@ export function RecordPanel(props: { path?: string; target?: PropertyTarget; pla
   return (
     <section
       ref={panel}
-      class={inNote() ? "note-properties" : "record-panel"}
+      class={props.only ? "record-field" : inNote() ? "note-properties" : "record-panel"}
       data-place={props.place}
-      aria-label="Properties"
+      aria-label={props.only?.key ?? "Properties"}
+      data-form={props.only?.form}
       data-note-path={path() ?? undefined}
       onKeyDown={(event) => {
         if (props.place !== "card" || event.key !== "Escape" || event.defaultPrevented || composing(event)) return;
@@ -108,7 +112,7 @@ export function RecordPanel(props: { path?: string; target?: PropertyTarget; pla
           </Show>
         </div>
       </Show>
-      <Show when={!inNote()}>
+      <Show when={!inNote() && !props.only}>
       <header class="record-panel-header">
         <h2>Properties</h2>
         <For each={paneDiagnosticCounts(diagnostics())}>{(issue) => (
@@ -126,7 +130,7 @@ export function RecordPanel(props: { path?: string; target?: PropertyTarget; pla
         </Show>
       </header>
       </Show>
-      <Show when={path() === state.current && state.treeParents}>
+      <Show when={!props.only && path() === state.current && state.treeParents}>
         {(treeParents) => (
           <section class="record-tree-parents" aria-label={`Other parents of ${treeParents().note}`}>
             <h3>Other parents of {treeParents().note}</h3>
@@ -140,16 +144,17 @@ export function RecordPanel(props: { path?: string; target?: PropertyTarget; pla
           </section>
         )}
       </Show>
-      <Show when={path()} fallback={<p class="record-panel-empty">Open a note to see its properties.</p>}>
+      <Show when={path()} fallback={<p class="record-panel-empty">{props.only ? "No note open." : "Open a note to see its properties."}</p>}>
         {(notePath) => (
           <PropertyInspector
                 path={notePath()}
-                line={inNote() ? null : cursorLine()}
+                only={props.only}
+                line={props.only || inNote() ? null : cursorLine()}
                 compact={inNote()}
                 scrolls={props.place === "strip"}
                 target={props.target}
                 indexVersion={state.indexVersion}
-                onDefineRelation={state.readOnly ? undefined : openDefineRelation}
+                onDefineRelation={props.only || state.readOnly ? undefined : openDefineRelation}
                 onDiagnostics={setDiagnostics}
                 keyOrder={keyOrder}
                 onEditInSource={editYaml}
@@ -201,7 +206,7 @@ export function RecordPanel(props: { path?: string; target?: PropertyTarget; pla
               />
         )}
       </Show>
-      <Show when={path()}>{(notePath) => <OverlaySections path={notePath()} scrolls={props.place === "strip"} />}</Show>
+      <Show when={!props.only && path()}>{(notePath) => <OverlaySections path={notePath()} scrolls={props.place === "strip"} />}</Show>
     </section>
   );
 }

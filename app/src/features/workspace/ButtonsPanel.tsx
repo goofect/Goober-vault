@@ -3,40 +3,46 @@
 
 import { For, Show } from "solid-js";
 import { commandListed, commandsForCurrentWorkspace } from "../../commands";
-import type { LayoutButton } from "../../host";
+import type { LayoutButton, LayoutPieceForm } from "../../host";
 import { arrangeOpen, LAYOUT_EDITOR } from "../arrange/arrangeState";
-import { setState, state } from "../../state/vault";
+import { followLink, setState, state } from "../../state/vault";
+import { openFrom } from "../tabs/tabState";
 import { IconButton } from "../icons/IconButton";
+import { COMMAND_STATES } from "./commandStates";
 import { LAYOUT_ICONS } from "./layoutIcons";
 import { openLayoutMenu } from "./layoutMenu";
 
-export function ButtonsPanel(props: { items: readonly LayoutButton[] }) {
+export function ButtonsPanel(props: { items: readonly LayoutButton[]; form?: LayoutPieceForm }) {
   return (
-    <div data-part="buttons" role="toolbar" aria-label="Layout buttons">
+    <div data-part="buttons" data-form={props.form} role="toolbar" aria-label="Layout buttons">
       <For each={props.items} fallback={<p class="empty">No buttons yet. Add them in the {LAYOUT_EDITOR}.</p>}>
-        {(item) => <LayoutButtonView item={item} />}
+        {(item) => <LayoutButtonView item={item} form={props.form} />}
       </For>
     </div>
   );
 }
 
 /** One button from a layout file, in a panel or on the status bar. */
-export function LayoutButtonView(props: { item: LayoutButton }) {
+export function LayoutButtonView(props: { item: LayoutButton; form?: LayoutPieceForm }) {
   const command = () => commandsForCurrentWorkspace().find(({ id }) => id === props.item.command);
   const layout = () => state.layoutRegistry?.layouts.find(({ spec }) => spec.id === props.item.layout)?.spec;
   /** What it does, in words, or nothing when that is not here. */
   const found = () => props.item.menu ? props.item.label ?? "Menu"
+    : props.item.note !== undefined ? props.item.note || undefined
     : props.item.layout === undefined ? command()?.title : layout() && (layout()!.name ?? layout()!.id);
-  const missing = () => props.item.layout === undefined ? `There is no command "${props.item.command}" here.` : `There is no layout "${props.item.layout}".`;
+  const missing = () => props.item.note !== undefined ? `Choose a note in the ${LAYOUT_EDITOR}.` : props.item.layout === undefined ? `There is no command "${props.item.command}" here.` : `There is no layout "${props.item.layout}".`;
   const icon = () => LAYOUT_ICONS[props.item.icon ?? ""];
-  const press = (button: HTMLElement) => {
+  /** What it turns on and off, where it is drawn so. */
+  const turns = () => props.form === "toggle" || props.form === "switch" ? COMMAND_STATES[props.item.command ?? ""] : undefined;
+  const press = (button: HTMLElement, event?: MouseEvent) => {
     if (props.item.menu) void openLayoutMenu(button, props.item.menu);
+    else if (props.item.note) void openFrom(event, () => followLink(props.item.note!));
     else if (props.item.layout === undefined) command()?.run();
     else setState("activeLayoutId", props.item.layout);
   };
   // While Arrange is open the workspace is out of sight, so a command would act unseen.
   const off = () => found() === undefined || arrangeOpen();
-  const pressed = () => props.item.layout === undefined ? undefined : state.activeLayoutId === props.item.layout;
+  const pressed = () => props.item.layout === undefined ? turns()?.on() : state.activeLayoutId === props.item.layout;
   let pictured!: HTMLButtonElement;
   return (
     <Show
@@ -46,13 +52,15 @@ export function LayoutButtonView(props: { item: LayoutButton }) {
           type="button"
           disabled={off()}
           title={found() ?? missing()}
-          aria-pressed={pressed()}
+          role={props.form === "switch" && turns() ? "switch" : props.item.note === undefined ? undefined : "link"}
+          aria-checked={props.form === "switch" ? turns()?.on() : undefined}
+          aria-pressed={props.form === "switch" ? undefined : pressed()}
           aria-haspopup={props.item.menu ? "menu" : undefined}
           // The command acts on what is in use, so the button must not take the focus from it.
           onMouseDown={(event) => event.preventDefault()}
-          onClick={(event) => press(event.currentTarget)}
+          onClick={(event) => press(event.currentTarget, event)}
         >
-          {props.item.label ?? found() ?? props.item.command ?? props.item.layout}
+          {props.item.label ?? turns()?.name ?? found() ?? (props.item.note === undefined ? props.item.command ?? props.item.layout : missing())}
         </button>
       }
     >

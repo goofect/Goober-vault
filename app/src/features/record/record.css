@@ -235,4 +235,18 @@
   .note-properties[data-place="strip"] .property-inspector-list > .property-inspector-row > .property-inspector-key { grid-area: 1 / 1; }
   .note-properties[data-place="strip"] .property-inspector-define { position: static; grid-area: 1 / 1; justify-self: end; margin-inline-end: var(--space); min-height: 0; line-height: 1.2; }
   .note-properties[data-place="strip"] .property-inspector > :is(.property-inspector-diagnostics, .property-inspector-message, .property-inspector-new, .property-inspector-transitions) { padding-block: calc(1.5 * var(--space)); }
+
+  /* One property as a piece of the layout: its name over a box that can be seen (REQ-WRK-73). */
+  .record-field { @apply flex h-full min-w-0 flex-col justify-center overflow-hidden px-3 font-ui; }
+  .record-field .property-inspector { @apply grid items-center gap-1 pb-0; grid-template-columns: minmax(0, 1fr) auto; }
+  .record-field .property-inspector > :not(.property-inspector-steps) { grid-column: 1; }
+  .record-field .property-inspector-steps { @apply flex self-end; grid-column: 2; }
+  .record-field .property-inspector-row { grid-template-columns: minmax(0, 1fr); }
+  .record-field .property-inspector-row > :not(.property-inspector-key, .property-inspector-define) { grid-column: 1; }
+  .record-field .property-inspector-key { @apply text-label; line-height: 1.5; }
+  .record-field .property-inspector-row > select.property-inspector-control { @apply w-full; margin: 0; min-height: var(--property-height); padding-inline-end: calc(6 * var(--space)); appearance: none; background: linear-gradient(45deg, transparent 50%, currentColor 50%) right 13px center / 5px 5px no-repeat, linear-gradient(-45deg, transparent 50%, currentColor 50%) right 8px center / 5px 5px no-repeat; }
+  .record-field .property-inspector-row .property-inspector-control:not([type="checkbox"]) { @apply border-solid; border-color: var(--border-control); }
+  .record-field[data-form="checkbox"] .property-inspector-row { grid-template-columns: auto minmax(0, 1fr); align-items: center; }
+  .record-field[data-form="checkbox"] .property-inspector-key { grid-area: 1 / 2; font-size: inherit; color: inherit; }
+  .record-field[data-form="checkbox"] .property-inspector-control { grid-area: 1 / 1; margin: 0; }
 }

@@ -3,6 +3,7 @@
 export { default as BackIcon } from "lucide-solid/icons/arrow-left";
 export { default as UpIcon } from "lucide-solid/icons/arrow-up";
 export { default as DownIcon } from "lucide-solid/icons/arrow-down";
+export { default as MinusIcon } from "lucide-solid/icons/minus";
 export { default as ForwardIcon } from "lucide-solid/icons/arrow-right";
 export { default as AlertIcon } from "lucide-solid/icons/circle-exclamation-point";
 export { default as FileIcon } from "lucide-solid/icons/file";

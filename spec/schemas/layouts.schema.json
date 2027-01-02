@@ -138,9 +138,10 @@
           "icon": { "type": "string", "pattern": "\\S" },
           "command": { "type": "string", "pattern": "\\S" },
           "layout": { "type": "string", "pattern": "\\S" },
+          "note": { "type": "string" },
           "menu": { "$ref": "#/$defs/menu" }
         },
-        "oneOf": [{ "required": ["command"] }, { "required": ["layout"] }, { "required": ["menu"] }],
+        "oneOf": [{ "required": ["command"] }, { "required": ["layout"] }, { "required": ["note"] }, { "required": ["menu"] }],
         "not": { "required": ["list"] }
       }
     },
@@ -153,9 +154,10 @@
           "line": { "type": "boolean" },
           "command": { "type": "string", "pattern": "\\S" },
           "layout": { "type": "string", "pattern": "\\S" },
+          "note": { "type": "string" },
           "list": { "enum": ["views", "layouts", "extensions"] }
         },
-        "oneOf": [{ "required": ["command"] }, { "required": ["layout"] }, { "required": ["list"] }],
+        "oneOf": [{ "required": ["command"] }, { "required": ["layout"] }, { "required": ["note"] }, { "required": ["list"] }],
         "not": { "required": ["menu"] }
       }
     },
@@ -245,10 +247,15 @@
       },
       "oneOf": [
         {
-          "properties": { "kind": { "enum": ["file_tree", "diagnostics", "search", "tags", "outline", "links", "relations", "trash"] } },
+          "properties": { "kind": { "enum": ["file_tree", "diagnostics", "search", "tags", "outline", "links", "relations", "trash", "path", "surface"] } },
           "required": ["kind"],
           "if": { "properties": { "kind": { "const": "file_tree" } } },
           "then": { "properties": { "items": { "$ref": "#/$defs/buttons" }, "menu": { "$ref": "#/$defs/menu" } } },
+          "else": {
+            "if": { "properties": { "kind": { "const": "search" } } },
+            "then": { "properties": { "form": { "const": "field" } } },
+            "else": { "not": { "required": ["form"] } }
+          },
           "not": { "anyOf": [{ "required": ["source"] }, { "required": ["scope"] }, { "required": ["follow_focus"] }, { "required": ["target"] }, { "required": ["view"] }] }
         },
         {
@@ -291,7 +298,28 @@
         {
           "properties": {
             "kind": { "const": "buttons" },
-            "items": { "$ref": "#/$defs/buttons" }
+            "items": { "$ref": "#/$defs/buttons" },
+            "form": { "enum": ["filled", "toggle", "switch", "link", "bar"] }
+          },
+          "required": ["kind"]
+        },
+        {
+          "properties": {
+            "kind": { "const": "label" },
+            "text": { "type": "string" },
+            "value": { "enum": ["notes", "problems", "note", "folder", "property"] },
+            "property": { "type": "string" },
+            "form": { "const": "badge" },
+            "motion": { "$ref": "#/$defs/motion" }
+          },
+          "required": ["kind"]
+        },
+        {
+          "properties": {
+            "kind": { "const": "property" },
+            "property": { "type": "string" },
+            "form": { "enum": ["text", "number", "date", "select", "checkbox"] },
+            "options": { "type": "array", "items": { "type": "string" } }
           },
           "required": ["kind"]
         },

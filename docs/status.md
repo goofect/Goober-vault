@@ -337,6 +337,7 @@ The states are `verified` (built, and the named check passes), `built` (built, b
 | REQ-WRK-70 | built | "tries a look and goes back, and remembers none of it" in `Arrange.test.tsx`, "turns a layout the other way round and back, and keeps only some of its spaces" in `arrangeTree.test.ts`. Tried in the real app on Linux, light and dark. Not tried on macOS or Windows |
 | REQ-WRK-71 | built | `a_piece_says_how_it_moves_and_a_motion_that_cannot_be_used_is_reported`, `timing.test.ts`, `drawn.test.ts`, `Moving.test.tsx`, `MotionPanel.test.tsx`. Effects made with the Layout editor alone in the real app on Linux (2027-01-02). Not tried on macOS or Windows, or with a screen reader |
 | REQ-WRK-72 | built | `path.test.ts`, "stands on a path, spaces and copies too" in `Moving.test.tsx`, "puts a piece on a path, and it goes round at once" in `MotionPanel.test.tsx`. Each shape tried in the real app on Linux (2027-01-02). Not tried on macOS or Windows |
+| REQ-WRK-73 | built | `small_pieces_are_read_and_a_form_of_another_kind_is_reported`, `layouts_schema_accepts_unbound_builtin_panels_and_rejects_dead_bindings`, `SmallPieces.test.tsx`, "is a switch for what a command turns on and off, and a link to a note" in `ButtonsPanel.test.tsx`, "adds the small pieces, and turns one into another of its kind" in `Arrange.test.tsx`. Each piece used in the real app on Linux (2027-01-02). Not tried on macOS or Windows, or with a screen reader |
 
 ## EXT: Extensions and CLI
 

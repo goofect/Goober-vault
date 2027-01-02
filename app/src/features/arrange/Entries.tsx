@@ -7,6 +7,7 @@ import type { LayoutButton, LayoutMenuList } from "../../host";
 import { state } from "../../state/vault";
 import { ChevronDownIcon, ChevronUpIcon, GripVerticalIcon, NoneIcon, PlusIcon, TrashIcon } from "../icons";
 import { IconButton } from "../icons/IconButton";
+import { COMMAND_STATES } from "../workspace/commandStates";
 import { LAYOUT_ICONS } from "../workspace/layoutIcons";
 import type { Item } from "./arrangeTree";
 import { Fold } from "./Fold";
@@ -36,12 +37,14 @@ export function ButtonList(props: {
       legend={props.legend ?? "Buttons"}
       entries={(Array.isArray(held()) ? held() : props.unset ?? []) as Entry[]}
       inMenu={member() === "menu"}
+      form={member() === "items" ? props.item.panel.form : undefined}
       write={(next) => props.change({ ...props.item.panel, [member()]: next })}
     />
   );
 }
 
 const actionOf = (button: Panel) => Array.isArray(button.menu) ? "menu:"
+  : typeof button.note === "string" ? "note:"
   : typeof button.list === "string" ? `list:${button.list}`
   : typeof button.layout === "string" ? `layout:${button.layout}` : `command:${String(button.command)}`;
 
@@ -51,7 +54,7 @@ export const moved = <T,>(all: readonly T[], from: number, to: number): T[] => {
   return [...rest.slice(0, to), all[from]!, ...rest.slice(to)];
 };
 
-function Entries(props: { legend: string; entries: readonly Entry[]; inMenu: boolean; write: (next: readonly Panel[]) => void }) {
+function Entries(props: { legend: string; entries: readonly Entry[]; inMenu: boolean; form?: unknown; write: (next: readonly Panel[]) => void }) {
   let list!: HTMLDivElement;
   const items = () => props.entries;
   const noun = () => (props.inMenu ? "entry" : "button");
@@ -59,16 +62,22 @@ function Entries(props: { legend: string; entries: readonly Entry[]; inMenu: boo
   const put = (index: number, by: (button: Panel) => Panel) => props.write(items().map((each, at) => at === index ? by(each) : each));
   /** Sets a member that is left out of the file when it says nothing. */
   const set = (index: number, name: string, value: unknown) => put(index, ({ [name]: _before, ...rest }) => value ? { ...rest, [name]: value } : rest);
-  const commands = createMemo(() => [...commandsForCurrentWorkspace()].sort((left, right) => left.title.localeCompare(right.title)));
+  /** A switch is for what can be on or off, by the word for that. */
+  const turns = () => props.form === "switch" || props.form === "toggle";
+  const fresh = (): Panel => turns() ? { command: "toggle-density" } : props.form === "link" ? { note: "" } : { command: "new-note" };
+  const commands = createMemo(() => (turns()
+    ? Object.entries(COMMAND_STATES).map(([id, { name }]) => ({ id, title: name }))
+    : [...commandsForCurrentWorkspace()]).sort((left, right) => left.title.localeCompare(right.title)));
   const layouts = () => (state.layoutRegistry?.layouts ?? []).map(({ spec }) => ({ id: spec.id, title: spec.name ?? spec.id }));
   const titles = createMemo(() => new Map<string, string>([
     ...commands().map(({ id, title }) => [`command:${id}`, title] as const),
     ...layouts().map(({ id, title }) => [`layout:${id}`, title] as const),
     ...LISTS.map(({ list: id, label }) => [`list:${id}`, label] as const),
     ["menu:", "Open a menu"] as const,
+    ["note:", "Open a note"] as const,
   ]));
-  const nameOf = (button: Panel) => (typeof button.label === "string" && button.label) || titles().get(actionOf(button)) || "Not available here";
-  const act = (index: number, action: string) => put(index, ({ command: _command, layout: _layout, list: _list, menu: _menu, ...rest }) => {
+  const nameOf = (button: Panel) => (typeof button.label === "string" && button.label) || (typeof button.note === "string" && button.note) || titles().get(actionOf(button)) || "Not available here";
+  const act = (index: number, action: string) => put(index, ({ command: _command, layout: _layout, note: _note, list: _list, menu: _menu, ...rest }) => {
     const at = action.indexOf(":");
     return { ...rest, [action.slice(0, at)]: action === "menu:" ? [] : action.slice(at + 1) };
   });
@@ -147,6 +156,7 @@ function Entries(props: { legend: string; entries: readonly Entry[]; inMenu: boo
                   <select aria-label="What it does" onChange={(event) => act(index, event.currentTarget.value)}>
                     {!titles().has(actionOf(button())) && <option value={actionOf(button())} selected>Not available here</option>}
                     <Show when={!props.inMenu}>{option("menu:", "Open a menu", button())}</Show>
+                    {option("note:", "Open a note", button())}
                     <Show when={props.inMenu}>
                       <optgroup label="List"><For each={LISTS}>{({ list: id, label }) => option(`list:${id}`, label, button())}</For></optgroup>
                     </Show>
@@ -158,6 +168,12 @@ function Entries(props: { legend: string; entries: readonly Entry[]; inMenu: boo
                     </optgroup>
                   </select>
                 </label>
+                <Show when={typeof button().note === "string"}>
+                  <label class="arrange-field">
+                    <span>Name of a note in this folder</span>
+                    <input type="text" value={String(button().note)} onChange={(event) => put(index, (each) => ({ ...each, note: event.currentTarget.value.trim() }))} />
+                  </label>
+                </Show>
                 <label class="arrange-field">
                   <span>Name</span>
                   <input
@@ -197,7 +213,7 @@ function Entries(props: { legend: string; entries: readonly Entry[]; inMenu: boo
           );
         }}
       </For>
-      <button type="button" class="arrange-row" onClick={() => { const at = items().length; props.write([...items(), { command: "new-note" }]); setOpened(at); }}>
+      <button type="button" class="arrange-row" onClick={() => { const at = items().length; props.write([...items(), fresh()]); setOpened(at); }}>
         <PlusIcon class="icon" aria-hidden="true" />{props.inMenu ? "Add entry" : "Add button"}
       </button>
     </div>

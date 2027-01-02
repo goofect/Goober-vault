@@ -1,7 +1,7 @@
 import { createEffect, createSignal, For, lazy, Show, Suspense } from "solid-js";
 import { render } from "solid-js/web";
 import { host } from "../../../host";
-import type { LayoutButton, NotePropertiesPlace, PanelViewState, SavedViewTree } from "../../../host";
+import type { LayoutButton, LayoutLabelValue, LayoutMotion, LayoutPieceForm, NotePropertiesPlace, PanelViewState, SavedViewTree } from "../../../host";
 import { state } from "../../../state/vault";
 import { CanvasPanel } from "../../canvas/CanvasPanel";
 import { FillIcon, FoldIcon, GripVerticalIcon, StyleIcon, UnfillIcon } from "../../icons";
@@ -17,6 +17,7 @@ import { ButtonsPanel } from "../ButtonsPanel";
 import { filledSpace, toggleFill, toggleFold } from "../filledSpace";
 import { layoutMoveTargets } from "../layoutMovement";
 import { drawPiece } from "../Pieces";
+import { LabelPiece, PathPiece, PropertyPiece, SearchBoxPiece } from "../SmallPieces";
 import { PROBLEMS_PANEL } from "../problemsDock";
 import { setPanelDragPayload } from "../workspaceDnd";
 import { FILE_TREE_COMPONENT, NOTE_COMPONENT, RECORD_COMPONENT } from "./constants";
@@ -140,13 +141,17 @@ export function panelContent(
             : <RecordPanel />;
         }
         if (name === "diagnostics") return <ProblemsPanel />;
-        if (name === "search") return <SearchPanel />;
+        if (name === "search") return params?.form === "field" ? <SearchBoxPiece /> : <SearchPanel />;
         if (name === "tags") return <TagsPanel />;
         if (name === "outline") return <OutlinePanel />;
         if (name === "links") return <LinksPanel />;
         if (name === "relations") return <RelationsPanel />;
         if (name === "trash") return <TrashPanel />;
-        if (name === "buttons") return <ButtonsPanel items={params?.items as LayoutButton[] | undefined ?? []} />;
+        if (name === "buttons") return <ButtonsPanel items={params?.items as LayoutButton[] | undefined ?? []} form={params?.form as LayoutPieceForm | undefined} />;
+        if (name === "label") return <LabelPiece text={String(params?.text ?? "")} value={params?.value as LayoutLabelValue | undefined} property={params?.property as string | undefined} badge={params?.form === "badge"} motion={params?.motion as LayoutMotion | undefined} />;
+        if (name === "property") return <PropertyPiece property={String(params?.property ?? "")} form={params?.form as LayoutPieceForm | undefined} options={params?.options as string[] | undefined} />;
+        if (name === "path") return <PathPiece />;
+        if (name === "surface") return <div data-part="surface" />;
         const piece = drawPiece(name, params ?? {});
         if (piece) return piece;
         if (name === "layout-placeholder") {

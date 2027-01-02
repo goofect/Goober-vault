@@ -827,6 +827,27 @@ describe("Arrange", () => {
     }]);
   });
 
+  it("adds the small pieces, and turns one into another of its kind", async () => {
+    await open("alpha");
+    const panel = () => root.querySelector<HTMLElement>(".arrange-panel")!;
+    const change = async (label: string, value: string) => {
+      const field = [...panel().querySelectorAll("label")].find((each) => each.querySelector("span")?.textContent?.startsWith(label))!
+        .querySelector<HTMLInputElement>("input, select, textarea")!;
+      field.value = value;
+      field.dispatchEvent(new Event("change", { bubbles: true }));
+      await settle();
+    };
+    await float("TextField");
+    await openMore("TextField");
+    await change("Property", "state");
+    await openMore("state");
+    await change("Shown as", "select");
+    await change("Choices", "open\n\n done ");
+    expect(json("alpha").floating).toMatchObject([{ tabs: [{ kind: "property", property: "state", form: "select", options: ["open", "done"] }] }]);
+    await press(button("Undo"));
+    expect((json("alpha").floating as { tabs: Record<string, unknown>[] }[])[0].tabs[0]).not.toHaveProperty("options");
+  });
+
   it("picks several pieces, groups them, moves them as one, and copies them with the keys", async () => {
     await open("alpha");
     await float("Shape");

@@ -246,6 +246,20 @@
   .piece-buttons > span:first-child { border-radius: 7px 0 0 7px; }
   .piece-buttons > span:last-child { border-inline-start: 0; border-radius: 0 7px 7px 0; }
   .piece-field { display: flex; align-items: center; gap: 5px; margin-bottom: 9px; padding: 3px 7px; border-radius: 7px; background: var(--selection); color: var(--text-secondary); font-size: 11px; }
+  .piece-field[data-plain] { margin: 0; background: none; color: var(--text-primary); }
+  .piece-buttons[data-form] { align-items: center; gap: 8px; }
+  .piece-buttons[data-form] > span { border-radius: 7px; border-color: transparent; }
+  .piece-buttons[data-form="filled"] > span { background: var(--accent); color: var(--accent-contrast); font-weight: 600; }
+  .piece-buttons[data-form="toggle"] > span { background: color-mix(in oklab, var(--accent) 18%, transparent); }
+  .piece-buttons[data-form="bar"] { padding: 6px 9px; border-radius: 8px; background: var(--selection); }
+  .piece-switch { width: 24px; height: 14px; border-radius: 7px; background: radial-gradient(circle at 17px 50%, var(--surface-base) 4.5px, transparent 5px), var(--accent); }
+  .piece-check { display: grid; place-items: center; width: 14px; height: 14px; border-radius: 4px; background: var(--accent); }
+  .piece-preview .piece-check svg { width: 10px; height: 10px; color: var(--accent-contrast); }
+  .piece-link { color: var(--accent); font-size: 12px; text-decoration: underline; }
+  .piece-labelled { display: grid; gap: 3px; width: 100px; font-size: 10px; text-align: start; }
+  .piece-labelled .piece-field { margin: 0; color: var(--text-primary); }
+  .piece-labelled b { flex: 1; font-weight: 400; }
+  .piece-surface { width: 76px; height: 46px; border: 1px solid var(--border-subtle); border-radius: 9px; background: var(--selection); box-shadow: var(--shadow); }
   .piece-form { display: grid; grid-template-columns: auto 56px; gap: 7px 10px; align-items: center; color: var(--text-secondary); font-size: 10px; }
   .piece-form i { height: 5px; border-radius: 3px; background: color-mix(in oklab, var(--text-secondary) 55%, transparent); }
   .piece-tags { display: flex; flex-wrap: wrap; justify-content: center; gap: 5px; }

@@ -5,7 +5,7 @@ import { createMemo, createSignal, For, Show, type Component, type JSX } from "s
 import { Dynamic } from "solid-js/web";
 import type { SavedViewSpec } from "../../host";
 import {
-  AlertIcon, ButtonsIcon, FilesIcon, FolderIcon, GraphicIcon, HeadingIcon, ImageIcon, LinkIcon, ListViewIcon, NoteIcon, OutlineIcon, PropertiesIcon,
+  AlertIcon, BackIcon, ButtonsIcon, CheckIcon, ChevronDownIcon, FilesIcon, FolderIcon, ForwardIcon, MinusIcon, PlusIcon, GraphicIcon, HeadingIcon, ImageIcon, LinkIcon, ListViewIcon, NoteIcon, OutlineIcon, PropertiesIcon,
   RelationsIcon, RuleIcon, SaveViewIcon, SearchIcon, TableViewIcon, TagIcon, TrashIcon, TypefaceIcon,
 } from "../icons";
 import { OrnamentPiece } from "../workspace/Pieces";
@@ -31,6 +31,10 @@ const ICONS: Readonly<Record<string, Component>> = {
   list: ListViewIcon,
   table: TableViewIcon,
   canvas: RelationsIcon,
+  label: TypefaceIcon,
+  property: PropertiesIcon,
+  path: FolderIcon,
+  surface: NoteIcon,
 };
 export const pieceIcon = (kind: unknown): Component => ICONS[String(kind)] ?? SaveViewIcon;
 
@@ -50,9 +54,26 @@ function Bars(props: { of: readonly (number | { in: number })[]; icon?: Componen
   );
 }
 
+const Labelled = (props: { of: string; children: JSX.Element }) => <span class="piece-labelled">{props.of}<span class="piece-field">{props.children}</span></span>;
+
 function Preview(props: { kind: string }) {
   const draw: Readonly<Record<string, () => JSX.Element>> = {
     heading: () => <b class="piece-heading">Alpha</b>,
+    label: () => <span class="piece-text">38 notes</span>,
+    "label:badge": () => <span class="piece-tags"><span>2 problems</span></span>,
+    "buttons:filled": () => <span class="piece-buttons" data-form="filled"><span>New note</span></span>,
+    "buttons:toggle": () => <span class="piece-buttons" data-form="toggle"><span>Left side</span></span>,
+    "buttons:switch": () => <span class="piece-field" data-plain=""><i class="piece-switch" />Compact</span>,
+    "buttons:link": () => <span class="piece-link">Alpha</span>,
+    "buttons:bar": () => <span class="piece-buttons" data-form="bar"><BackIcon aria-hidden="true" /><ForwardIcon aria-hidden="true" /><SearchIcon aria-hidden="true" /><PlusIcon aria-hidden="true" /></span>,
+    "search:field": () => <span class="piece-field"><SearchIcon aria-hidden="true" />alp</span>,
+    "property:text": () => <Labelled of="owner">Alpha</Labelled>,
+    "property:number": () => <Labelled of="count"><b>12</b><MinusIcon aria-hidden="true" /><PlusIcon aria-hidden="true" /></Labelled>,
+    "property:date": () => <Labelled of="due">2027-01-08</Labelled>,
+    "property:select": () => <Labelled of="state"><b>open</b><ChevronDownIcon aria-hidden="true" /></Labelled>,
+    "property:checkbox": () => <span class="piece-field" data-plain=""><i class="piece-check"><CheckIcon aria-hidden="true" /></i>done</span>,
+    path: () => <span class="piece-text">items / <b>Alpha</b></span>,
+    surface: () => <span class="piece-surface" />,
     text: () => <span class="piece-text">Alpha goes here,<br />and Bravo after it.</span>,
     buttons: () => <span class="piece-buttons"><span>Alpha</span><span>Bravo</span></span>,
     search: () => <><span class="piece-field"><SearchIcon aria-hidden="true" />alp</span><Bars of={[70, 52]} /></>,
@@ -103,7 +124,7 @@ export function AddTray(props: {
       // A press of the pointer ends in `hold`, so that a drag does not also add the piece.
       onClick={(event) => { if (event.detail === 0) props.add(piece); }}
     >
-      <Preview kind={String(piece.panel.kind)} />
+      <Preview kind={piece.group === "Your views" ? String(piece.panel.kind) : piece.key} />
       <span>{piece.label}</span>
     </button>
   );
