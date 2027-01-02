@@ -1,7 +1,7 @@
 import { createEffect, createSignal, For, lazy, Show, Suspense } from "solid-js";
 import { render } from "solid-js/web";
 import { host } from "../../../host";
-import type { LayoutButton, LayoutLine, LayoutOrnament, NotePropertiesPlace, PanelViewState, SavedViewTree } from "../../../host";
+import type { LayoutButton, NotePropertiesPlace, PanelViewState, SavedViewTree } from "../../../host";
 import { state } from "../../../state/vault";
 import { CanvasPanel } from "../../canvas/CanvasPanel";
 import { FillIcon, FoldIcon, GripVerticalIcon, StyleIcon, UnfillIcon } from "../../icons";
@@ -16,7 +16,7 @@ import { BoardPanel } from "../BoardPanel";
 import { ButtonsPanel } from "../ButtonsPanel";
 import { filledSpace, toggleFill, toggleFold } from "../filledSpace";
 import { layoutMoveTargets } from "../layoutMovement";
-import { LinePiece, OrnamentPiece, PicturePiece, TextPiece } from "../Pieces";
+import { drawPiece } from "../Pieces";
 import { PROBLEMS_PANEL } from "../problemsDock";
 import { setPanelDragPayload } from "../workspaceDnd";
 import { FILE_TREE_COMPONENT, NOTE_COMPONENT, RECORD_COMPONENT } from "./constants";
@@ -147,13 +147,8 @@ export function panelContent(
         if (name === "relations") return <RelationsPanel />;
         if (name === "trash") return <TrashPanel />;
         if (name === "buttons") return <ButtonsPanel items={params?.items as LayoutButton[] | undefined ?? []} />;
-        if (name === "text") return <TextPiece text={typeof params?.text === "string" ? params.text : ""} />;
-        if (name === "picture") return <PicturePiece image={typeof params?.image === "string" ? params.image : ""} cover={params?.fit === "cover"} />;
-        if (name === "line") return <LinePiece line={params?.line as LayoutLine | undefined} />;
-        if (name === "ornament") {
-          return <OrnamentPiece ornament={params?.ornament as LayoutOrnament} color={typeof params?.color === "string" ? params.color : undefined} />;
-        }
-        if (name === "heading") return <h2 data-part="heading">{typeof params?.text === "string" ? params.text : ""}</h2>;
+        const piece = drawPiece(name, params ?? {});
+        if (piece) return piece;
         if (name === "layout-placeholder") {
           const message = typeof params?.message === "string"
             ? params.message

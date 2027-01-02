@@ -7,10 +7,10 @@ vi.mock("../../host", async (importOriginal) => ({
   host: { ...(await importOriginal<typeof import("../../host")>()).host, ...hostMock },
 }));
 
-import { LinePiece, OrnamentPiece, PicturePiece, TextPiece } from "./Pieces";
+import { LinePiece, OrnamentPiece, PicturePiece, drawPiece } from "./Pieces";
 
 let dispose: (() => void) | undefined;
-const show = (piece: () => ReturnType<typeof TextPiece>) => {
+const show = (piece: () => ReturnType<typeof LinePiece>) => {
   dispose = render(piece, document.body);
   return () => document.body.firstElementChild as HTMLElement;
 };
@@ -25,7 +25,7 @@ afterEach(() => {
 
 describe("drawn pieces", () => {
   it("shows words as they were written, never as markup", () => {
-    const piece = show(() => <TextPiece text={"Alpha <b>Bravo</b>\nsecond"} />);
+    const piece = show(() => drawPiece("text", { text: "Alpha <b>Bravo</b>\nsecond" }));
     expect(piece().textContent).toBe("Alpha <b>Bravo</b>\nsecond");
     expect(piece().querySelector("b")).toBeNull();
   });

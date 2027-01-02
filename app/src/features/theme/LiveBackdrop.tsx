@@ -3,7 +3,7 @@
 
 import { createEffect, createSignal, Match, on, onCleanup, onMount, Show, Switch } from "solid-js";
 import { errorText, host } from "../../host";
-import { holdStill } from "../../state/guards";
+import { createStill } from "../../state/still";
 import { paused } from "./backdropMotion";
 import "./liveBackdrop.css";
 
@@ -15,22 +15,14 @@ export const backdropType = (name: string): string => TYPES[name.slice(name.last
 
 export function LiveBackdrop(props: { name: string; show: number }) {
   const [url, setUrl] = createSignal<string | null>(null);
-  const [still, setStill] = createSignal(holdStill());
+  const still = createStill();
   const [hidden, setHidden] = createSignal(document.hidden);
   const stopped = () => paused() || still() || hidden();
 
   onMount(() => {
-    const motion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
-    const look = () => setStill(holdStill());
     const seen = () => setHidden(document.hidden);
-    // The guard is a root attribute, so a command that turns it over is seen here.
-    const observer = new MutationObserver(look);
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-guard-motion"] });
-    motion?.addEventListener?.("change", look);
     document.addEventListener("visibilitychange", seen);
     onCleanup(() => {
-      observer.disconnect();
-      motion?.removeEventListener?.("change", look);
       document.removeEventListener("visibilitychange", seen);
       document.documentElement.removeAttribute("data-backdrop");
       document.documentElement.style.removeProperty("--backdrop-cover");

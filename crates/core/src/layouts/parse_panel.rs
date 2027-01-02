@@ -6,6 +6,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::arrange::{parse_layout_line, valid_line_color};
+use super::motion::parse_motion;
 use super::{
     LayoutButton, LayoutDiagnostic, LayoutMenuList, LayoutNode, LayoutOrnament, LayoutPanelEntry,
     LayoutPanelTarget, LayoutPictureFit, LayoutStatus, LayoutStatusItem, LayoutStatusPart,
@@ -195,6 +196,7 @@ pub(super) fn parse_panel(
                 id,
                 name,
                 text,
+                motion: parse_motion(object, path, diagnostics),
                 raw,
             }
         }
@@ -208,6 +210,7 @@ pub(super) fn parse_panel(
                 id,
                 name,
                 text,
+                motion: parse_motion(object, path, diagnostics),
                 raw,
             }
         }
@@ -227,11 +230,13 @@ pub(super) fn parse_panel(
                 name,
                 image,
                 fit,
+                motion: parse_motion(object, path, diagnostics),
                 raw,
             }
         }
         "line" => LayoutPanelEntry::Line {
             line: parse_layout_line(object, path, diagnostics),
+            motion: parse_motion(object, path, diagnostics),
             id,
             name,
             raw,
@@ -250,6 +255,7 @@ pub(super) fn parse_panel(
                 name,
                 ornament,
                 color,
+                motion: parse_motion(object, path, diagnostics),
                 raw,
             }
         }
