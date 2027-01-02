@@ -263,6 +263,7 @@ export type * from "./SavedViewValidation";
 export type * from "./SavedViewWriteBack";
 export type * from "./SavedViewWriteBackOutcome";
 export type * from "./SchemaDiagnostic";
+export type * from "./SchemaFile";
 export type * from "./SchemaOutcome";
 export type * from "./SchemaResolution";
 export type * from "./SchemaSeverity";

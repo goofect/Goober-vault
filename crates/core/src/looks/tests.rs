@@ -143,6 +143,23 @@ fn a_look_cannot_hide_what_it_is_on_or_name_an_address() {
 }
 
 #[test]
+fn only_a_note_can_name_a_theme_and_not_for_dark_alone() {
+    let change = |target, change| change_looks(None, target, "alpha", &[change]);
+    let json = change(LookTarget::Note, set("theme", "paper")).unwrap();
+    assert_eq!(
+        values(&parse_looks(&json).looks[0].values),
+        [("theme", "paper")]
+    );
+    assert!(change(LookTarget::Space, set("theme", "paper")).is_err());
+    assert!(change(LookTarget::Note, in_dark(set("theme", "paper"))).is_err());
+    for id in ["", "../paper", "a b", "\"]{}"] {
+        assert!(change(LookTarget::Note, set("theme", id)).is_err(), "{id}");
+    }
+    let by_hand = "{\"version\":1,\"spaces\":{\"alpha\":{\"values\":{\"theme\":\"paper\"}}}}";
+    assert_eq!(parse_looks(by_hand).problems.len(), 1);
+}
+
+#[test]
 fn the_app_writes_the_css_and_dark_replaces_light() {
     let json = change_looks(
         None,

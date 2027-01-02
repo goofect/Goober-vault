@@ -82,7 +82,7 @@ use notes_core::{
     NoteAnchors, NoteBadge, NoteBlocks, NoteIdentityReview, NoteOverlay, NoteSource, NoteState,
     OutgoingLink, PortableEdit, PropertyKey, RelationDefinition, RelationDraft, RelationRename,
     RelationSchema, RelationSchemas, RenameLine, RenameReport, RenderedNote, Revision, SaveOutcome,
-    SchemaOutcome, SchemaResolution, SchemaSeverity, SchemaState, SchemaStatus,
+    SchemaFile, SchemaOutcome, SchemaResolution, SchemaSeverity, SchemaState, SchemaStatus,
     SchemaStatusDiagnostic, SchemeOption, SkippedBlockReferrer, TagCount, TrashEntry, TreeEntry,
     TypeDraft, TypeField, TypeMatch, VaultEvent, VaultInfo,
 };
@@ -355,6 +355,7 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         ViewBlockTarget,
         ViewLens,
         ViewQualifierFilter,
+        SchemaFile,
         SchemaOutcome,
         SchemaResolution,
         SchemaSeverity,

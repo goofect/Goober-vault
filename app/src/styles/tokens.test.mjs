@@ -48,6 +48,15 @@ describe("theme token contract", () => {
     }
   });
 
+  it("gives a note with a theme of its own every base token again, under that theme's own", () => {
+    // Each block is the root's too, so a token added to one cannot be missed for the other.
+    expect(read("./tokens.css")).toContain("[data-note-theme], :root {\n  color-scheme: light;");
+    const dark = read("./tokens-dark.css");
+    for (const root of [':root:not([data-theme="light"])', ':root[data-theme="dark"]']) {
+      expect(dark).toContain(`:where(${root}) [data-note-theme], ${root} {`);
+    }
+  });
+
   it("declares the app layer order before the Tailwind reference and layered files", () => {
     const index = read("./index.css");
     const order = "@layer reset, tokens, shell, editor, plugin, theme-parts, theme-css, user-override, looks;";

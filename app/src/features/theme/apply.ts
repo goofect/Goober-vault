@@ -16,19 +16,12 @@ export function dressOf(part: "bar" | "menu") {
   const sets = (what: string) => (themeParts().has(`${part}-${what}`) ? "" : undefined);
   return { "data-own-colors": sets("ink"), "data-own-size": sets("size") };
 }
-const SELECTOR = ":root[data-active-theme]";
 let themeLoadGeneration = 0;
 const [activeThemeWarnings, setActiveThemeWarnings] = createSignal<ThemeDiagnostic[]>([]);
 
 export function currentThemeWarnings(): ThemeDiagnostic[] {
   return activeThemeWarnings();
 }
-
-/** The rules that hold one appearance's colors: chosen by the person, or else by the system. */
-const APPEARANCES = [
-  ["light", `${SELECTOR}[data-theme="light"]`, `@media (prefers-color-scheme: light) { ${SELECTOR}:not([data-theme]) {} }`],
-  ["dark", `${SELECTOR}[data-theme="dark"]`, `@media (prefers-color-scheme: dark) { ${SELECTOR}:not([data-theme]) {} }`],
-] as const;
 
 /** Theme values that need rules of their own (themeMaterials.css), and the flag for each. */
 const MATERIALS: Readonly<Record<string, string>> = {
@@ -52,11 +45,21 @@ const MATERIALS: Readonly<Record<string, string>> = {
 /** Theme words that choose between two ways of drawing; each one is flagged as `name-word`. */
 const WORDS = ["--lines", "--chosen-mark", "--link-style"];
 
-/** Flags the root with what the theme paints, and loads the rules only then. */
-function showMaterials(sets: (Record<string, string> | undefined)[]): void {
+type Values = Record<string, string> | undefined;
+const setsOf = (theme: ThemeLoad | null) =>
+  [theme?.css_variables, theme?.light_css_variables, theme?.dark_css_variables] as Values[];
+
+/** The flags of what a theme paints. */
+function flagsOf(sets: Values[]): Set<string> {
   const names = sets.flatMap((set) => Object.keys(set ?? {}));
   const words = sets.flatMap((set) => WORDS.flatMap((name) => (set?.[name] ? `${name.slice(2)}-${set[name]}` : [])));
-  const flags = new Set([...names.flatMap((name) => MATERIALS[name] ?? []), ...words]);
+  return new Set([...names.flatMap((name) => MATERIALS[name] ?? []), ...words]);
+}
+
+/** Flags the root with what the theme paints, and loads the rules only then. */
+function showMaterials(sets: Values[]): void {
+  const names = sets.flatMap((set) => Object.keys(set ?? {}));
+  const flags = flagsOf(sets);
   const parts = new Set(names.filter((name) => PART_SETTING.test(name)).map((name) => name.slice(2)));
   setThemeParts(parts);
   const root = document.documentElement;
@@ -67,11 +70,20 @@ function showMaterials(sets: (Record<string, string> | undefined)[]): void {
   if (flags.size || parts.size) void import("../../styles/themeMaterials.css");
 }
 
-function tokenLayer(style: HTMLStyleElement): CSSGroupingRule {
+/** The tokens layer of one of this file's stylesheets, emptied. */
+function tokenLayer(id: string): CSSGroupingRule {
+  let style = document.getElementById(id) as HTMLStyleElement | null;
+  if (!style) {
+    style = document.createElement("style");
+    style.id = id;
+    document.head.append(style);
+  }
   const sheet = style.sheet;
   if (!sheet) throw new Error("The active theme stylesheet is unavailable.");
   if (sheet.cssRules.length === 0) sheet.insertRule("@layer tokens {}", 0);
-  return sheet.cssRules[0] as CSSGroupingRule;
+  const layer = sheet.cssRules[0] as CSSGroupingRule;
+  while (layer.cssRules.length > 0) layer.deleteRule(0);
+  return layer;
 }
 
 /** Appends one rule to the layer and sets its values through the CSS object model. */
@@ -79,6 +91,39 @@ function addRule(layer: CSSGroupingRule, text: string, variables: { [name: strin
   const added = layer.cssRules[layer.insertRule(text, layer.cssRules.length)]!;
   const rule = ("style" in added ? added : (added as CSSGroupingRule).cssRules[0]) as CSSStyleRule;
   for (const [name, value] of Object.entries(variables)) rule.style.setProperty(name, value);
+}
+
+/** A theme's values on the root, or on what `inside` selects under it. One appearance's colors
+ *  have rules of their own: for the one the person chose, or else the system's. */
+function addTheme(layer: CSSGroupingRule, theme: ThemeLoad, root: string, inside = ""): void {
+  // Typography tokens apply too: editor line boxes are fixed lengths (D23, D102).
+  addRule(layer, `${root}${inside} {}`, theme.css_variables);
+  for (const appearance of ["light", "dark"] as const) {
+    const variables = theme[`${appearance}_css_variables`];
+    if (!variables) continue;
+    addRule(layer, `${root}[data-theme="${appearance}"]${inside} {}`, variables);
+    addRule(layer, `@media (prefers-color-scheme: ${appearance}) { ${root}:not([data-theme])${inside} {} }`, variables);
+  }
+}
+
+/** The themes single notes have (REQ-WRK-30), and the flags of what each paints. */
+const [noteThemes, setNoteThemes] = createSignal<ReadonlyMap<string, string>>(new Map());
+export { noteThemes };
+let noteThemesDrawn = "[]";
+
+/** Draws the themes that notes have, each inside `[data-note-theme]` alone. */
+export function showNoteThemes(themes: readonly ThemeLoad[]): void {
+  const next = JSON.stringify(themes);
+  if (next === noteThemesDrawn) return;
+  noteThemesDrawn = next;
+  const layer = tokenLayer("note-theme-tokens");
+  const flags = new Map(themes.map((theme) => {
+    addTheme(layer, theme, ":root", ` [data-note-theme="${theme.theme_id}"]`);
+    return [theme.theme_id!, [...flagsOf(setsOf(theme))].join(" ")] as const;
+  }));
+  if ([...flags.values()].some(Boolean)) void import("../../styles/themeMaterials.css");
+  setNoteThemes(flags);
+  notifyAppearanceChanged();
 }
 
 /** The background the drawn theme names, and how much of it shows through the spaces. */
@@ -103,7 +148,7 @@ export function applyTheme(theme: ThemeLoad | null): void {
     theme?.diagnostics.filter((issue) => issue.severity === "warning") ?? [],
   );
   const root = document.documentElement;
-  const sets = [theme?.css_variables, theme?.light_css_variables, theme?.dark_css_variables] as (Record<string, string> | undefined)[];
+  const sets = setsOf(theme);
   if (!theme?.theme_id || sets.every((set) => Object.keys(set ?? {}).length === 0)) {
     root.removeAttribute("data-active-theme");
     document.getElementById(STYLE_ID)?.remove();
@@ -113,22 +158,7 @@ export function applyTheme(theme: ThemeLoad | null): void {
     return;
   }
 
-  let style = document.getElementById(STYLE_ID) as HTMLStyleElement | null;
-  if (!style) {
-    style = document.createElement("style");
-    style.id = STYLE_ID;
-    document.head.append(style);
-  }
-  const layer = tokenLayer(style);
-  while (layer.cssRules.length > 0) layer.deleteRule(0);
-  // Typography tokens apply too: editor line boxes are fixed lengths (D23, D102).
-  addRule(layer, `${SELECTOR} {}`, theme.css_variables);
-  for (const [appearance, chosen, system] of APPEARANCES) {
-    const variables = theme[`${appearance}_css_variables`];
-    if (!variables) continue;
-    addRule(layer, `${chosen} {}`, variables);
-    addRule(layer, system, variables);
-  }
+  addTheme(tokenLayer(STYLE_ID), theme, ":root[data-active-theme]");
   root.setAttribute("data-active-theme", theme.theme_id);
   showMaterials(sets);
   showBackdrop(theme.css_variables);
